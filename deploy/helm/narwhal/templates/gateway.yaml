@@ -1,0 +1,325 @@
+{{- /*
+The fleet behind a Gateway API Gateway the cluster already runs, when gateway.mode is set.
+
+Both modes attach an HTTPRoute whose matches are the routes HAProxy forwards. It reads them from
+files/serving-routes.json, the file from which narwhal.deployment.balancer renders HAProxy's route
+filter. Every other path, /narwhal/* among them, matches no rule and gets 404 at the Gateway.
+
+- httpRoute: the route's backend is the Service haproxy. HAProxy forwards to the router in rotation
+  and holds a request while the routers take over.
+- inferencePool: the route's backend is an InferencePool of the router pods, from the Gateway API
+  Inference Extension's inference.networking.k8s.io/v1 API. Its endpoint picker, the Deployment
+  <release>-endpoint-picker, sends each request to the router that holds the router Lease. It
+  answers 503 while no router may take the request. The picker runs as a non-root user on a
+  read-only root filesystem and holds no engine key or control token. It may only get and watch the
+  Lease and the two router pods. Its NetworkPolicy admits only gateway.peers to its gRPC port.
+*/ -}}
+{{- $gateway := .Values.gateway }}
+{{- if $gateway.mode }}
+{{- $pool := eq $gateway.mode "inferencePool" }}
+{{- if and $pool .Values.networkPolicy.enabled (not $gateway.peers) }}
+{{- fail "gateway.mode inferencePool sends requests from the Gateway's pods to the routers and the endpoint picker, which the NetworkPolicies admit only from gateway.peers; name the Gateway's pods there" }}
+{{- end }}
+{{- $routes := (.Files.Get "files/serving-routes.json" | fromJson).routes }}
+{{- if not $routes }}
+{{- fail "files/serving-routes.json lists no routes; it links src/narwhal/deployment/serving-routes.json" }}
+{{- end }}
+{{- $picker := printf "%s-endpoint-picker" .Release.Name }}
+{{- $lease := include "narwhal.routerName" . }}
+{{- /* The router pods, kubernetes_objects.ROUTER_PODS, and their port, ROUTER_PORT. */}}
+{{- $routerPods := list "router-0" "router-1" }}
+{{- $routerPort := 8000 }}
+{{- $grpcPort := 9002 }}
+{{- $metricsPort := 9090 }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "gateway") | nindent 4 }}
+spec:
+  parentRefs:
+    {{- toYaml $gateway.parentRefs | nindent 4 }}
+  {{- with $gateway.hostnames }}
+  hostnames:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - matches:
+        {{- range $routes }}
+        - path:
+            type: Exact
+            value: {{ .path | quote }}
+          method: {{ .method }}
+          {{- with $gateway.headers }}
+          headers:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        {{- end }}
+      backendRefs:
+        {{- if $pool }}
+        - group: inference.networking.k8s.io
+          kind: InferencePool
+          name: {{ .Release.Name }}
+        {{- else }}
+        - kind: Service
+          name: haproxy
+          port: {{ $routerPort }}
+        {{- end }}
+{{- if $pool }}
+{{- $picking := $gateway.endpointPicker }}
+---
+apiVersion: inference.networking.k8s.io/v1
+kind: InferencePool
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "gateway") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: narwhal
+      app.kubernetes.io/component: router
+  targetPorts:
+    - number: {{ $routerPort }}
+  endpointPickerRef:
+    name: {{ $picker }}
+    port:
+      number: {{ $grpcPort }}
+    # While the Gateway cannot reach the picker it answers with an error. FailOpen would let it
+    # send the request to any router pod, the standby too.
+    failureMode: FailClose
+---
+# The picker reads the router Lease, whose holderIdentity starts with the holder's pod name, and
+# the two router pods' readiness, each by name, and nothing else.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $picker }}
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "endpoint-picker") | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $picker }}
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "endpoint-picker") | nindent 4 }}
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [{{ $lease }}]
+    verbs: [get, watch]
+  - apiGroups: [""]
+    resources: [pods]
+    resourceNames: [{{ join ", " $routerPods }}]
+    verbs: [get, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $picker }}
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "endpoint-picker") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $picker }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $picker }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $picker }}
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "endpoint-picker") | nindent 4 }}
+spec:
+  replicas: {{ $picking.replicas }}
+  selector:
+    matchLabels:
+      {{- include "narwhal.selector" (dict "root" . "component" "endpoint-picker") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "narwhal.labels" (dict "root" . "component" "endpoint-picker") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $picker }}
+      # Only the picker container mounts the token, a projected one of an hour.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # The Narwhal image's own user. The picker mounts no volume of the fleet.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with $picking.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $picking.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "narwhal.selector" (dict "root" . "component" "endpoint-picker") | nindent 14 }}
+      containers:
+        - name: endpoint-picker
+          image: {{ .Values.images.narwhal }}
+          command:
+            - python3
+            - -I
+            - -m
+            - narwhal.gateway.cli
+            - --lease
+            - {{ $lease }}
+            {{- range $routerPods }}
+            - --pod
+            - {{ . }}
+            {{- end }}
+            - --router-port
+            - {{ $routerPort | quote }}
+            - --grpc-port
+            - {{ $grpcPort | quote }}
+            - --metrics-port
+            - {{ $metricsPort | quote }}
+            - --lease-safety-margin
+            - {{ $picking.leaseSafetyMargin | quote }}
+            - --hold-seconds
+            - {{ $picking.holdSeconds | quote }}
+          ports:
+            - name: grpc
+              containerPort: {{ $grpcPort }}
+            - name: metrics
+              containerPort: {{ $metricsPort }}
+          readinessProbe:
+            grpc:
+              port: {{ $grpcPort }}
+              service: readiness
+            periodSeconds: 2
+          livenessProbe:
+            grpc:
+              port: {{ $grpcPort }}
+              service: liveness
+            periodSeconds: 10
+            failureThreshold: 3
+          {{- with $picking.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: api
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+      terminationGracePeriodSeconds: 40
+      volumes:
+        - name: api
+          projected:
+            defaultMode: 0444
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $picker }}
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "endpoint-picker") | nindent 4 }}
+spec:
+  selector:
+    {{- include "narwhal.selector" (dict "root" . "component" "endpoint-picker") | nindent 4 }}
+  ports:
+    - name: grpc
+      port: {{ $grpcPort }}
+      targetPort: grpc
+      appProtocol: http2
+    - name: metrics
+      port: {{ $metricsPort }}
+      targetPort: metrics
+{{- if .Values.networkPolicy.enabled }}
+---
+# The Gateway's pods reach the picker's gRPC port, and monitoring reaches its metrics port. Nothing
+# else reaches the picker.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $picker }}
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "endpoint-picker") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "narwhal.selector" (dict "root" . "component" "endpoint-picker") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- toYaml $gateway.peers | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: {{ $grpcPort }}
+    {{- $monitors := list }}
+    {{- if and .Values.monitoring.enabled (not (.Values.monitoring.serviceMonitors).enabled) }}
+    {{- $monitors = append $monitors (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "narwhal" "app.kubernetes.io/component" "prometheus"))) }}
+    {{- end }}
+    {{- $monitors = concat $monitors .Values.networkPolicy.monitoring }}
+    {{- with $monitors }}
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: {{ $metricsPort }}
+    {{- end }}
+{{- with .Values.monitoring }}
+{{- if and .enabled (.serviceMonitors).enabled }}
+---
+# The cluster's Prometheus scrapes each picker pod. The bundled Prometheus, whose configuration
+# is the one make observe runs, does not.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ $picker }}
+  labels:
+    {{- merge (fromYaml (include "narwhal.labels" (dict "root" $ "component" "monitoring"))) (.serviceMonitors.labels | default (dict)) | toYaml | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "narwhal.selector" (dict "root" $ "component" "endpoint-picker") | nindent 6 }}
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      relabelings:
+        - targetLabel: job
+          replacement: endpoint-picker
+        - targetLabel: fleet
+          replacement: {{ .fleet | default $.Release.Name | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

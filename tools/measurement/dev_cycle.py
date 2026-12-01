@@ -15,9 +15,9 @@ import httpx
 
 from narwhal.config import FleetConfig
 from narwhal.config.serialization import document
+from narwhal.deployment import load_trial as trial
 from narwhal.dev import lifecycle
 from narwhal.provenance import stamp
-from tools.measurement import load_trial as trial
 
 
 def plan(root):
@@ -159,11 +159,13 @@ async def replay(client, out, instance, template):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--instance", type=Path, default=Path("runs/dev"))
+    parser.add_argument(
+        "--run", type=Path, default=Path("runs/dev"), help="the fleet's run directory"
+    )
     parser.add_argument("--out", type=Path, help="Fresh directory for the replay records")
     parser.add_argument("--dry-run", action="store_true", help="Check and print the saved recipe")
     args = parser.parse_args(argv)
-    root = args.instance.expanduser().resolve()
+    root = args.run.expanduser().resolve()
     out = (args.out or root / f"cycle-{uuid.uuid4().hex[:12]}").resolve()
     try:
         instance, template = plan(root)
@@ -182,7 +184,7 @@ def main(argv=None):
             return 0
         status = lifecycle.status(root)
         if status["status"] != "ready":
-            raise ValueError("run dev up and dev verify before replay")
+            raise ValueError("run narwhal deploy run --target local before replay")
         run = Path(status["run"])
         effective = check_config(run / "fleet.json", template)
         out.mkdir(mode=0o700, parents=True, exist_ok=False)

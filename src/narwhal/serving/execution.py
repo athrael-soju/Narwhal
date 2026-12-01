@@ -111,14 +111,23 @@ def _failed_leg(
     if isinstance(exc, RequestExpired | ResponseLimitExceeded):
         return
     router = state.router
-    # A retry avoids every engine whose leg failed for this request.
-    if decode:
-        state.failed_engines["decode"].add(inst.iid)
-        # Without output, the producer's KV handoff may be the fault.
-        if not state.output_started and state.prefill_iid is not None:
-            state.failed_engines["prefill"].add(state.prefill_iid)
-    else:
+    reason = leg_failure_reason(exc)
+    # A retry avoids every engine whose leg failed for this request. An engine that did not answer
+    # at all may have lost its process, so it takes neither leg, although aggregate fallback would
+    # otherwise let it. An engine that answered with an error may still serve the other leg.
+    state.failed_engines["decode" if decode else "prefill"].add(inst.iid)
+    if reason == "engine_dead":
         state.failed_engines["prefill"].add(inst.iid)
+        state.failed_engines["decode"].add(inst.iid)
+    # Without output, the producer's KV handoff may be the fault, unless the decode leg never
+    # reached its engine and so read nothing of it.
+    if (
+        decode
+        and not state.output_started
+        and state.prefill_iid is not None
+        and not isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout)
+    ):
+        state.failed_engines["prefill"].add(state.prefill_iid)
     router.verifier.leg_failed(
         inst.iid,
         exc,
@@ -126,7 +135,6 @@ def _failed_leg(
         decode_leg=decode,
         progressed=router.monitor.output_since(inst.iid, started),
     )
-    reason = leg_failure_reason(exc)
     if decode and first_output_timeout(exc):
         router.controller.safety.note_risk_event("first_token_timeout")
     if reason is not None and reason != "local_pool":
@@ -250,7 +258,7 @@ def _check_ttft(state: RequestLifecycle, priced: float) -> None:
 def _decode_slot_check(
     state: RequestLifecycle, prefill: Instance, priced: float | None
 ) -> DecodeCheck:
-    """Check decode admission for a request priced at `priced` on `prefill`; record the wait.
+    """Check decode admission for a request priced at `priced` on `prefill`. Record the wait.
 
     `priced` is None for a retry, which rechecks decode as a fresh handoff without the TTFT test.
     """

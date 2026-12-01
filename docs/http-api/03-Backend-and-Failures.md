@@ -80,7 +80,7 @@ from narwhal.engines.connector import PrefillResult
 
 A timeout-shaped engine fault maps to HTTP `504`, and every other engine fault maps to HTTP `502`. A timeout-shaped fault is an engine HTTP `408` or `504` status, or a connect, connection-pool, prefill, first-token, between-token, or exact-count timeout.
 
-Exact-count failures, prefill failures, non-streaming decode failures, and streaming decode failures before the first output return that HTTP error status when the request does not [retry](#retries). The error `type` and `code` both name the request phase in which the fault ended the request:
+When the request does not [retry](#retries), these failures return that HTTP error status: exact-count, prefill, non-streaming decode, and streaming decode before the first output. The error `type` and `code` both name the request phase where the fault ended the request:
 
 | Condition | HTTP | Error `type` | Error `code` |
 | --- | :---: | --- | --- |
@@ -152,7 +152,7 @@ A fresh attempt starts for a transient fault before visible output when:
 
 The retry delay is a random value up to `serving.retry_base_s`, doubled for each earlier attempt and capped at `serving.retry_cap_s`.
 
-A retry reserves one retry credit when it is scheduled and spends that credit when its prefill dispatches. A retry that ends before dispatch returns its credit.
+The router reserves one retry credit when it schedules a retry, and spends that credit when the retry's prefill dispatches. A retry that ends before dispatch returns its credit.
 
 Each retry receives:
 
@@ -162,14 +162,19 @@ Each retry receives:
 
 #### Retry placement
 
-A retry excludes, for each role, every engine whose leg failed earlier in the same request:
+A retry excludes every engine whose leg failed earlier in the same request. An engine that gave no answer, because the connection failed or dropped, may have lost its process. It takes neither leg of the retry, although it could under [aggregate fallback](../concepts/02-Role-Control.md#aggregate-fallback). The retry excludes an engine that answered with an error, or timed out, from the leg it failed:
 
-| Failed leg                         | Engines the retry excludes                     |
-| ---------------------------------- | ---------------------------------------------- |
-| Prefill                            | That prefill engine                            |
-| Decode, before visible output      | That decode engine and the attempt's producer  |
+| Failed leg | Engines the retry excludes |
+| --- | --- |
+| Prefill, with an error or a timeout | That engine, from prefill |
+| Prefill, with no answer | That engine, from both legs |
+| Decode before visible output, with an error or a timeout | That engine, from decode, and the attempt's producer, from prefill, since its KV handoff may be the fault |
+| Decode before visible output, with a dropped connection | That engine, from both legs, and the attempt's producer, from prefill |
+| Decode before visible output, with a failed connect | That engine, from both legs |
 
-Each exclusion lasts for that request only.
+A decode leg that could not connect never reached its engine, so it read none of the producer's KV. The retry may prefill on the same producer. Each exclusion lasts for that request only. The failure also counts toward the engine's [breaker](../concepts/03-Failure-and-State.md#failure-evidence). After `recovery.eject_after` connect failures in a row (3 by default), the router ejects the engine.
+
+With one prefill engine and two decode engines, a request whose decode engine just died retries once on the two engines left. The client gets the retry's answer.
 
 When no live engine outside the exclusions can take a role's legs, the request ends with HTTP `503` and error type `backend_unavailable`. Under [aggregate fallback](../concepts/02-Role-Control.md#aggregate-fallback), an unpinned engine of the other role can still take them. The journal records reason `no_engine`, and the final attempt entry carries `retry_reason` `not_dispatched`.
 

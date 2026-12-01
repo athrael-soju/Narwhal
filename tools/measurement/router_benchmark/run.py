@@ -15,14 +15,14 @@ from pathlib import Path
 
 import httpx
 
-from tools.measurement import load_trial as trial
+from narwhal.deployment import load_trial as trial
 from tools.measurement.simulated_engine import SIMULATED_VERSION
 
 from .client import client_argv, sleep_until
 from .cpus import Allocation
 from .files import open_private, write_private
 from .fleet import Shape, engine_roles, write_fleet
-from .processes import ROOT, Children, child_env, free_port, ready_line
+from .processes import ROOT, Children, child_env, free_port, ready_line, router_env
 from .render import report_text
 from .report import REPORT_KIND, VERSION, rate_row, select_point, stop_reason
 from .sampling import edge_sample, steady_sample
@@ -88,7 +88,7 @@ class Run:
         self.ramp_s = args.output_tokens * args.token_interval
 
     async def execute(self) -> int:
-        """Run the sweep and write the report; return 1 when a client failed."""
+        """Run the sweep and write the report. Return 1 when a client failed."""
         args, out = self.args, self.out
         out.mkdir(mode=0o700, parents=True)
         probe = subprocess.run(
@@ -258,7 +258,7 @@ class Run:
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 cwd=self.out,
-                env=child_env(str(self.router_src)),
+                env=router_env(str(self.router_src)),
             )
         self.children.record()
         deadline = time.monotonic() + 60.0
@@ -288,7 +288,7 @@ class Run:
         *,
         sampled: bool,
     ) -> dict:
-        """Offer `rate` for `duration` from the clients; sample the router when `sampled`."""
+        """Offer `rate` for `duration` from the clients. Sample the router when `sampled`."""
         args = self.args
         directory.mkdir(mode=0o700, parents=True)
         requests = round(rate * duration)

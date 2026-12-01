@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import hmac
 import json
 import logging
 import math
 import os
+import threading
 import time
 import uuid
 from collections import Counter
@@ -16,9 +20,10 @@ from typing import TYPE_CHECKING, Any
 
 from ..config.loading import read_engine_spec
 from ..config.serialization import engine_row
-from ..contracts import HANDOFF, validate_document, versioned
+from ..contracts import CONTRACTS, HANDOFF, current, validate_document, versioned
 from ..profiling.membership import engine_set_problem
 from ..profiling.store import ProfileStore
+from ..serving.control_token import signature_matches
 from ..types import Role
 
 if TYPE_CHECKING:
@@ -92,6 +97,73 @@ def snapshot(router: NarwhalRouter) -> dict[str, Any]:
         "demand_risk": (controller.safety.risk_handoff() if controller is not None else None),
     }
     return versioned(HANDOFF, out)
+
+
+# The response header that carries the primary's signature of its handoff body.
+SIGNATURE_HEADER = "X-Narwhal-Handoff-Signature"
+
+
+class HandoffRefused(ValueError):
+    """A handoff that did not come from a router holding the control token, or not now."""
+
+
+class HandoffIncompatible(HandoffRefused):
+    """A handoff of a version this build does not read: the primary runs another release."""
+
+
+def incompatibility(doc: dict[str, Any]) -> str:
+    """Why the handoff `doc` comes from a release whose handoff this build cannot read, or ""."""
+    spec = CONTRACTS[HANDOFF]
+    version = doc.get("schema_version")
+    if (
+        doc.get("schema") != spec.schema
+        or not isinstance(version, int)
+        or isinstance(version, bool)
+        or version in spec.reads()
+    ):
+        return ""
+    release = "an earlier" if version < current(HANDOFF) else "a later"
+    return (
+        f"incompatible handoff version: the primary writes version {version} and this router "
+        f"reads version {current(HANDOFF)}, so the primary runs {release} release; upgrade both "
+        "routers together by stopping both and starting both on the same release"
+    )
+
+
+def _signed(doc: dict[str, Any], body: bytes) -> bytes:
+    # The epoch, holder and time are also in the body; naming them first binds the signature to
+    # the lease term and moment a standby checks, whatever the body's encoding.
+    head = json.dumps([HANDOFF, doc.get("epoch"), doc.get("holder"), doc.get("at")])
+    return head.encode() + b"\n" + body
+
+
+def sign(doc: dict[str, Any], body: bytes, token: str) -> str:
+    """HMAC-SHA256 of the handoff `body`, encoding `doc`, under the router control token."""
+    if not token:
+        raise HandoffRefused("no control token to sign the handoff with")
+    digest = hmac.new(token.encode(), _signed(doc, body), hashlib.sha256).hexdigest()
+    return f"sha256={digest}"
+
+
+def verified(body: bytes, signature: str | None, token: str) -> dict[str, Any]:
+    """Return the handoff `body` once its `signature` proves the router control token signed it.
+
+    A handoff of a version this build does not read is refused first, with `HandoffIncompatible`,
+    since a primary of an earlier release signs none. Like a bad signature, that refusal only
+    counts as a failed poll, so an unsigned document cannot end a standby's shadowing with a
+    version it made up. The signature is checked before the rest of the document is validated.
+    """
+    try:
+        doc = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HandoffRefused(f"handoff is not JSON: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise HandoffRefused("handoff is not an object")
+    if problem := incompatibility(doc):
+        raise HandoffIncompatible(problem)
+    if not signature_matches(signature, sign(doc, body, token)):
+        raise HandoffRefused("handoff signature does not match the control token")
+    return validate(doc)
 
 
 def validate(doc: Any) -> dict[str, Any]:
@@ -255,18 +327,69 @@ def _adoption_problem(router: NarwhalRouter, saved: Membership) -> tuple[str, Pr
     return "", store
 
 
+class HandoffWriter:
+    """Write one router's handoffs in the order the event loop took them.
+
+    A write fsyncs the file, which a busy disk can hold for seconds, so the event loop hands
+    the routine writes to worker threads. Each handoff gets a sequence number on the event
+    loop, and a write never replaces a later one, from any thread.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+        self._issued = 0
+        self._written = 0
+
+    def take(self) -> int:
+        """Return the sequence number of a handoff the event loop takes."""
+        self._issued += 1
+        return self._issued
+
+    def write(self, sequence: int, doc: dict[str, Any]) -> None:
+        """Write `doc` unless a later handoff was written already."""
+        with self._lock:
+            if sequence <= self._written:
+                return
+            write(self.path, doc)
+            self._written = sequence
+
+
+def writer(router: NarwhalRouter) -> HandoffWriter:
+    """Return the router's handoff writer, made on first use."""
+    found = getattr(router, "handoff_writer", None)
+    if found is None or found.path != router.cfg.state_path:
+        found = HandoffWriter(router.cfg.state_path)
+        router.handoff_writer = found
+    return found
+
+
+def save(router: NarwhalRouter, doc: dict[str, Any]) -> None:
+    """Write `doc` as the router's handoff now, on the calling thread."""
+    handoffs = writer(router)
+    handoffs.write(handoffs.take(), doc)
+
+
+async def publish(router: NarwhalRouter, doc: dict[str, Any] | None = None) -> None:
+    """Write `doc` in a worker thread, so that a slow disk never stalls the event loop.
+
+    `doc` defaults to the router's snapshot taken at the call.
+    """
+    handoffs = writer(router)
+    sequence = handoffs.take()
+    await asyncio.to_thread(handoffs.write, sequence, snapshot(router) if doc is None else doc)
+
+
 def persist(router: NarwhalRouter) -> None:
     """Write the router's handoff now; log a failure, which the next monitoring pass retries."""
     try:
-        write(router.cfg.state_path, snapshot(router))
+        save(router, snapshot(router))
     except OSError as exc:
         log.warning("handoff write to %s failed: %s", router.cfg.state_path, exc)
 
 
 def write(path: Path, doc: dict[str, Any]) -> None:
-    """Validate the handoff, fsync a unique temporary file and atomically
-    replace the destination.
-    """
+    """Validate the handoff, then replace the destination atomically through an fsynced file."""
     validate(doc)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")

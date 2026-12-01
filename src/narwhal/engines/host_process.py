@@ -29,9 +29,16 @@ def container_start(container: str) -> float:
         check=True,
     )
     running, _, started = result.stdout.strip().partition(" ")
-    match = _STARTED_AT.fullmatch(started)
-    if running != "true" or match is None:
+    if running != "true" or _STARTED_AT.fullmatch(started) is None:
         raise ValueError(f"container {container} is not running")
+    return started_at_seconds(started)
+
+
+def started_at_seconds(started: str) -> float:
+    """Seconds since the epoch of a container's `State.StartedAt`."""
+    match = _STARTED_AT.fullmatch(started)
+    if match is None:
+        raise ValueError(f"container start {started!r} is not a UTC RFC 3339 time")
     seconds = datetime.fromisoformat(match.group(1) + "+00:00").timestamp()
     # Microseconds keep the value exact across reads of one container start.
     return seconds + int((match.group(2) or "0")[:6].ljust(6, "0")) / 1e6
@@ -46,7 +53,7 @@ def _reported_boot_time() -> int:
 
 
 def _records() -> int:
-    """Open this user's record directory, creating it; raise when others can reach it."""
+    """Open this user's record directory, creating it. Raise an error when others can reach it."""
     path = BOOT_RECORDS / f"narwhal-{os.geteuid()}"
     with contextlib.suppress(FileExistsError):
         os.mkdir(path, 0o700)
@@ -99,12 +106,12 @@ def _record(directory: int, name: str, reported: int) -> None:
 
 
 def boot_time() -> int:
-    """The boot time the host reported when one of this user's processes first read it in
-    this boot, kept in a private directory under `BOOT_RECORDS`.
+    """Return the host's boot time as first read by one of this user's processes in this boot.
 
-    /proc/stat derives btime from the wall clock less the uptime, so each clock correction
-    moves it. Readers that take the record agree on one value for the whole boot. A reader
-    that cannot use the record logs a warning and returns the reported value.
+    The record sits in a private directory under `BOOT_RECORDS`. /proc/stat derives btime from the
+    wall clock less the uptime, so each clock correction moves it. Readers that take the record
+    agree on one value for the whole boot. A reader that cannot use the record logs a warning and
+    returns the reported value.
     """
     reported = _reported_boot_time()
     try:

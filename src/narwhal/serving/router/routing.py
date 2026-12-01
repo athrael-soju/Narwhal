@@ -16,12 +16,14 @@ from ...config import EngineSpec, FleetConfig
 from ...contracts import STATE, versioned
 from ...engines.attestation import attested_launch
 from ...engines.client import EngineClient, client_options
+from ...engines.trust import EngineTrust
 from ...engines.wire import Dial, dial_tcp
 from ...observability.journal import RunJournal
 from ...observability.metrics.exposition import Histogram, buckets_for, slo_histogram, slo_label
 from ...observability.metrics.traffic import AdoptedCounts
 from ...profiling.calibration import CalibrationCheck
 from ...profiling.store import ProfileStore
+from ...runtime.lifecycle.identity import exclude_refused
 from ...runtime.lifecycle.manager import LifecycleManager
 from ...runtime.monitoring import MonitoringLedger
 from ...runtime.release import PeerRelease
@@ -64,7 +66,8 @@ from .sizing import RequestSizer
 from .verification import SuspectVerifier
 
 if TYPE_CHECKING:
-    from ...runtime.lease import FileLease
+    from ...runtime.lease import RouterLease
+    from ...runtime.state import HandoffWriter
 
 log = logging.getLogger("narwhal.router")
 
@@ -95,9 +98,17 @@ class NarwhalRouter:
         # Whether the standby's last probe found its primary controlling the fleet.
         self.primary_seen = False
         self.takeover_gap_s: float | None = None
-        self.lease: FileLease | None = None
+        self.lease: RouterLease | None = None
         self.lease_epoch = 0
         self.lease_holder = ""
+        # Set while a renewal of the lease this process held failed. Once the router can reach the
+        # lease store, it serves again if the store still holds its epoch. Otherwise only a new
+        # process may control the fleet, so the router exits with `exit_status` and its supervisor
+        # starts it again as the standby.
+        self.lease_lost = False
+        self.exit_status = 0
+        # Orders the handoffs the router writes from its event loop and worker threads.
+        self.handoff_writer: HandoffWriter | None = None
         self._failover_blocked = ""
         self._lifecycle_blocked = ""
         self.first_token_calibration = CalibrationCheck("uncalibrated")
@@ -182,7 +193,19 @@ class NarwhalRouter:
         self.lifecycle_transport = transport
         self.residency_client = httpx.AsyncClient(timeout=cfg.health_timeout_s, transport=transport)
         self.backend = load_backend(cfg.backend)
-        self.engines = EngineClient(**client_options(cfg), transport=transport, dial=dial)
+        # The engine credential goes only to the engines this trusts: under a contract, those
+        # whose attestation verified for the process they run.
+        self.trust = EngineTrust(
+            attested=cfg.engine_contract is not None,
+            configured=(spec.url for spec in self.membership),
+        )
+        self.engines = EngineClient(
+            **client_options(cfg),
+            transport=transport,
+            dial=dial,
+            trust=self.trust,
+            on_refused=lambda url: exclude_refused(self, url),
+        )
         self.verifier = SuspectVerifier(self)
         self.peer_release = PeerRelease(self._clock, self.backend.fabric)
         self.transfer_refresh = TransferRefresh()
@@ -304,11 +327,9 @@ class NarwhalRouter:
         """Replace the snapshot and bring every per-engine table to its engine set.
 
         This is the only writer of membership in the router process. Callers that remove engines
-        hold `lifecycle.lock` or run with no await between their checks and the change, so no
-        lifecycle validation is in progress. A new member starts in its spec's role with no
-        resident work. A removed member's entries leave the monitor,
-        availability, drift, verifier, sizer, peer release, lifecycle, attested limits, launch
-        records, role changes and switch holds.
+        hold `lifecycle.lock` or run with no await between their checks and the change. A new member
+        starts in its spec's role with no resident work. A removed member's entries leave every
+        per-engine table.
         """
         current = self.membership
         if membership.generation <= current.generation:
@@ -367,6 +388,7 @@ class NarwhalRouter:
             self._forget_engine(spec)
         for spec in added:
             self.monitor.add(Instance(iid=spec.iid, url=spec.url, role=spec.role))
+            self.trust.configure(spec.url)
             # A probe that finished after an earlier departure leaves a verification time.
             self.verifier.verified_at.pop(spec.iid, None)
         # The monitor keeps the snapshot's order, which placement iterates.
@@ -394,6 +416,7 @@ class NarwhalRouter:
             table.pop(iid, None)
         self.role_switch.forget(spec.url)
         self.engines.kv.forget(spec.url)
+        self.trust.forget(spec.url)
         if self.transfer_refresh.held == iid:
             self.transfer_refresh.held = None
 
@@ -485,7 +508,7 @@ class NarwhalRouter:
         try:
             async with httpx.AsyncClient(
                 timeout=ROLE_SWITCH_TIMEOUT_S,
-                headers=self.cfg.engine_headers(),
+                headers=self.engines._auth(None, url),
                 transport=self.lifecycle_transport,
             ) as client:
                 change = switcher.refresh if refresh else switcher.switch
@@ -737,7 +760,11 @@ class NarwhalRouter:
                 "dwell_s": self.cfg.thresholds.dwell_s,
                 "panic_ratio": self.cfg.thresholds.panic_ratio,
             },
-            "slo": {"ttft_s": self.cfg.slo.ttft_s, "tpot_s": self.cfg.slo.tpot_s},
+            "slo": {
+                "ttft_s": self.cfg.slo.ttft_s,
+                "tpot_s": self.cfg.slo.tpot_s,
+                "origin": self.cfg.slo.origin,
+            },
             "first_token_timeout_s": self.cfg.first_token_timeout_s,
             "first_token_calibration": self.first_token_calibration.at_starts(
                 self.lifecycle.process_starts

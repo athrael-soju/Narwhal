@@ -19,6 +19,7 @@ from narwhal.profiling.probe import drain as drain_probe
 from narwhal.profiling.probe import fleet as fleet_probe
 from narwhal.serving import app as serving_app
 from narwhal.types import Role
+from tests import CONTROL_HEADERS
 from tests.fixtures import fleet, profile
 from tests.profiling.test_colocated_pairs import WORKLOAD, SglangGroup, sglang_engines, split_fleet
 from tests.wire import routed
@@ -38,7 +39,7 @@ def record(state="active", *, ready=False, accepts=True, resident=0, pending=0):
 
 
 DRAINED = record("drained", ready=True, accepts=False)
-# The test resolver's answers; every other host fails to resolve.
+# The test resolver's answers. Every other host fails to resolve.
 ADDRESSES = {"localhost": {"127.0.0.1", "::1"}, "127.0.0.1": {"127.0.0.1"}}
 
 
@@ -311,7 +312,7 @@ class RouterDrainTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_busy_group_neighbour_is_refused_under_colocated_only(self):
         with tempfile.TemporaryDirectory() as folder:
-            # e0 and e1 prefill, e2 and e3 decode; e0 pairs with e2, and e1 and e3 carry load.
+            # e0 and e1 prefill, e2 and e3 decode. e0 pairs with e2, and e1 and e3 carry load.
             cfg = split_fleet(Path(folder), 2)
         members = {"e1": DRAINED, "e2": DRAINED, "e3": record()}
         outcome = await self.sweep(members, cfg=cfg, router_url=ROUTER, colocated_workload=WORKLOAD)
@@ -480,7 +481,7 @@ class LiveRouterTests(unittest.IsolatedAsyncioTestCase):
                 "capture_process_identities",
                 new=AsyncMock(return_value=({peer.iid: 100}, {})),
             ):
-                async with Routed(base_url="http://router") as client:
+                async with Routed(base_url="http://router", headers=CONTROL_HEADERS) as client:
                     response = await client.post(
                         "/narwhal/lifecycle/drain", json={"engines": [peer.iid]}
                     )

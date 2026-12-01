@@ -190,7 +190,7 @@ class ResidencyIndexTests(unittest.TestCase):
                 kv_cache_spec_sliding_window=5,
             ),
         )
-        # The window frees early blocks; a 5-token window needs one block before each end.
+        # The window frees early blocks. A 5-token window needs one block before each end.
         self.apply(index, 1, {"type": "BlockRemoved", "block_hashes": [1, 2], "group_idx": 1})
         self.assertEqual(index.cached_prefix_blocks(names), 6)
         self.apply(index, 2, {"type": "BlockRemoved", "block_hashes": [6], "group_idx": 1})
@@ -422,10 +422,47 @@ class ResidencyFeedTests(unittest.TestCase):
         for _ in range(12):
             publisher.publish(batch())
         index = ResidencyIndex(MODEL, TOKENIZER)
-        run_feed(self, publisher, index, VLLM_EVENTS, replay_timeout_s=0.3)
-        self.assertTrue(wait_for(lambda: index.sequence == 12, timeout=8))
+        run_feed(self, publisher, index, VLLM_EVENTS, paced=True)
+        # The feed marks the index current once its catch-up rounds end.
+        self.assertTrue(wait_for(lambda: index.sequence == 12 and index.current))
         self.assertTrue(index.known)
         self.assertEqual(index.cached_prefix_blocks(identities(prompt)), 1)
+        starts = [int(request[-1], 16) for request in publisher.requests]
+        self.assertEqual(starts, [0, 4, 8, 12])
+
+    def test_a_replay_round_that_times_out_after_applied_rounds_leaves_residency_unknown(self):
+        class Stalling(FakePublisher):
+            """Serves the first replay request, truncated, and answers none after it."""
+
+            def serve_replay(self):
+                while not self.stopped.is_set():
+                    if not self.router.poll(50):
+                        continue
+                    client, *_ = self.router.recv_multipart()
+                    sent = 0
+                    if not self.requests:
+                        with self.lock:
+                            for sequence, payload in list(self.buffer)[:4]:
+                                self.router.send_multipart(
+                                    [client, b"", sequence.to_bytes(8, "big"), payload]
+                                )
+                                sent += 1
+                    self.requests.append(sent)
+                    with self.replied:
+                        self.replies.append(sent)
+                        self.replied.notify_all()
+
+        publisher = Stalling(self.directory)
+        self.addCleanup(publisher.close)
+        for _ in range(8):
+            publisher.publish(batch())
+        index = ResidencyIndex(MODEL, TOKENIZER)
+        run_feed(self, publisher, index, VLLM_EVENTS, paced=True)
+        self.assertTrue(wait_for(lambda: index.current))
+        # Batches 4 to 7 never arrived, so the index cannot claim the engine's cache.
+        self.assertEqual(index.sequence, 3)
+        self.assertFalse(index.known)
+        self.assertIn("replay is unavailable", index.reason)
 
     def test_history_outside_the_replay_buffer_waits_for_a_reset(self):
         publisher = FakePublisher(self.directory, buffer=2)

@@ -24,6 +24,9 @@ if TYPE_CHECKING:
     from ..serving.router.routing import NarwhalRouter
 
 log = logging.getLogger("narwhal.monitoring_loop")
+# Monitor intervals between the identity checks of a contracted fleet whose
+# `recovery.liveness_every` is 0. Those sweeps eject no engine for a silent health route.
+IDENTITY_EVERY = 10
 
 MONITOR_STAGES = (
     "controller",
@@ -51,8 +54,10 @@ class MonitoringStage:
 
 
 class MonitoringLedger:
-    """After `monitor_failure_limit` consecutive failed passes, the router admits no
-    new request until a pass with zero stage failures.
+    """The count of consecutive failed monitoring passes.
+
+    After `monitor_failure_limit` consecutive failed passes, the router admits no new request until
+    a pass with zero stage failures.
     """
 
     def __init__(
@@ -178,12 +183,17 @@ class MonitoringLedger:
 
 
 async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
-    """A declared engine contract adds the attestation, generation and fabric gates
-    of planned restarts.
+    """Probe the engines due for readmission and return those readmitted.
+
+    A declared engine contract adds the attestation, generation and fabric gates of planned
+    restarts. A router that does not control the fleet acts on no engine.
     """
+    if not controls_fleet(router):
+        return []
     if router.cfg.engine_restart_policy == "whole_wave" and router.scheduler.ejected:
         async with router.lifecycle.lock:
-            router.lifecycle.require_restart_wave("an engine was excluded")
+            if controls_fleet(router):
+                router.lifecycle.require_restart_wave("an engine was excluded")
         return []
     for iid in sorted(router.scheduler.inference_suspects):
         if iid in router.scheduler.ejected or iid in router.scheduler.draining:
@@ -195,14 +205,20 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
             router.scheduler.verifying.add(key)
             router.verifier.start(iid, "verify_inference")
     due = router.scheduler.probe_due(after_s)
-    if not due:
-        return []
     # After a total outage, contract validation probes the whole cohort together.
     recovery_wave = router.cfg.engine_contract is not None and not router.scheduler.live_instances()
     if recovery_wave:
+        if not due:
+            return []
         due = router.scheduler.probe_due(0.0)
         if set(due) != set(router.membership.ids):
             return []
+    elif router.cfg.engine_contract is not None:
+        # The router tries an engine that a failed recovery holds out again with backoff while it
+        # stays held. A check that failed while its node or fabric came back may pass later.
+        due += [iid for iid in router.lifecycle.due_retries() if iid not in due]
+    if not due:
+        return []
     answers = await asyncio.gather(
         *(router.engines.healthy(router.monitor.instances[iid].url) for iid in due),
         return_exceptions=True,
@@ -218,6 +234,9 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
     groups = [healthy] if recovery_wave else [[iid] for iid in healthy]
     for engines in groups:
         iid = engines[0]
+        if not controls_fleet(router):
+            # The router lost control during the probes or an earlier recovery.
+            break
         if not set(engines).issubset(router.membership.ids):
             # Membership changed while the health probes ran.
             continue
@@ -227,8 +246,8 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
                 if iid not in router.scheduler.ejected:
                     back.append(iid)
                 continue
-            # Health-only readmission clears the health-evidence classes;
-            # inference classes wait on request-path or probe evidence.
+            # Health-only readmission clears the health-evidence classes. Inference classes wait
+            # on request-path or probe evidence.
             if not await allow_profile_recovery(router, iid):
                 continue
             router.scheduler.record_answer(iid, "health")
@@ -236,6 +255,9 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
             log.info("readmitted %s: /health answered", iid)
             continue
         async with router.lifecycle.lock:
+            # The router can lose control while it waits for the lock.
+            if not controls_fleet(router):
+                break
             if not router.lifecycle.start_recovery_validation(engines, wave=recovery_wave):
                 continue
             try:
@@ -257,7 +279,16 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
                 log.info("readmitted %s: recovery validation passed", ", ".join(engines))
             else:
                 router.lifecycle.validation_failed(outcome)
-                log.warning("held %s out: recovery validation failed", iid)
+                if recovery_wave:
+                    log.warning("held %s out: recovery validation failed", iid)
+                else:
+                    wait = router.lifecycle.retry_later(iid)
+                    log.warning(
+                        "held %s out: recovery validation failed: %s; trying again in %.0fs",
+                        iid,
+                        "; ".join(outcome.failures.get(iid, [])) or "no reason",
+                        wait,
+                    )
     return back
 
 
@@ -280,7 +311,12 @@ async def attested(router: NarwhalRouter, engines: list[str]) -> list[str]:
     return [iid for iid, ok in zip(engines, results, strict=True) if ok]
 
 
-async def sweep_liveness(router: NarwhalRouter) -> list[str]:
+async def sweep_liveness(router: NarwhalRouter, *, eject: bool = True) -> list[str]:
+    """Probe each placed engine's health, then check the identities of those that answered.
+
+    Without `eject`, a silent engine counts no miss and stays. A router that does not control
+    the fleet ejects and releases no engine. Return the engines ejected.
+    """
     misses = router.scheduler.liveness_misses
     live = [
         iid
@@ -293,8 +329,10 @@ async def sweep_liveness(router: NarwhalRouter) -> list[str]:
         *(router.engines.healthy(router.monitor.instances[iid].url) for iid in live),
         return_exceptions=True,
     )
-    gone = []
+    gone: list[str] = []
     for iid, ok in zip(live, answers, strict=True):
+        if not controls_fleet(router):
+            return gone
         if (
             iid in router.scheduler.ejected
             or iid in router.scheduler.draining
@@ -312,6 +350,8 @@ async def sweep_liveness(router: NarwhalRouter) -> list[str]:
         if ok is None:
             # Pool exhaustion leaves the engine's miss counter unchanged.
             log.info("liveness %s: probe waited out the control pool; sweep skipped", iid)
+            continue
+        if not eject:
             continue
         misses[iid] = misses.get(iid, 0) + 1
         if misses[iid] < router.cfg.liveness_misses:
@@ -344,8 +384,10 @@ def run_controller(
     urgent: bool = False,
     scheduled: bool = True,
 ) -> Instance | None:
-    """Urgent evaluations preserve the periodic demand-sampling cadence while
-    allowing a revalidated prefill-risk event through the step timer.
+    """Run one controller step and return the engine whose role it changed, if any.
+
+    An urgent evaluation preserves the periodic demand-sampling cadence while it lets a revalidated
+    prefill-risk event through the step timer.
     """
     below_floor = router.scheduler.decode_live() < router.scheduler.min_decode
     out: Instance | None = None
@@ -367,7 +409,7 @@ async def urgent_control_once(router: NarwhalRouter) -> Instance | None:
         flipped = run_controller(router, urgent=True, scheduled=False)
     if flipped is not None:
         with router.monitoring.stage("handoff"):
-            handoff_state.write(router.cfg.state_path, handoff_state.snapshot(router))
+            await handoff_state.publish(router)
     if router.controller.prefill_risk_pending or router.controller.decode_risk_pending:
         router.control_wakeup.set()
     router.dispatcher.notify()
@@ -390,17 +432,22 @@ async def monitor_once(router: NarwhalRouter, *, urgent: bool = False) -> Instan
             body()
     with router.monitoring.stage("readmission"):
         await readmit(router, interval * router.cfg.readmit_every)
-        release_peers(router)
+        # Readmission awaits engines, and the router can lose control meanwhile.
+        if controls_fleet(router):
+            release_peers(router)
         # A lifecycle action in progress finishes before a leaving engine is removed.
         if not router.lifecycle.lock.locked() and controls_fleet(router):
             complete_leaves(router)
     with router.monitoring.stage("transfer_refresh"):
-        refresh_consumers(router)
-    if router.cfg.liveness_every and router.scheduler.sweep_due(
-        interval * router.cfg.liveness_every
-    ):
+        if controls_fleet(router):
+            refresh_consumers(router)
+    every = router.cfg.liveness_every
+    if not every and router.cfg.engine_contract is not None:
+        # A process that replaced an attested one keeps the engine key until a check sees it.
+        every = IDENTITY_EVERY
+    if every and router.scheduler.sweep_due(interval * every):
         with router.monitoring.stage("liveness"):
-            await sweep_liveness(router)
+            await sweep_liveness(router, eject=bool(router.cfg.liveness_every))
     with router.monitoring.stage("telemetry"):
         router.scheduler.refresh_floor_state()
         lp = router.scheduler.pool_load(Role.PREFILL)
@@ -417,7 +464,7 @@ async def monitor_once(router: NarwhalRouter, *, urgent: bool = False) -> Instan
         )
     # A degraded primary still publishes a handoff every pass.
     with router.monitoring.stage("handoff"):
-        handoff_state.write(router.cfg.state_path, handoff_state.snapshot(router))
+        await handoff_state.publish(router)
     router.monitoring.finish_pass(router.cfg.monitor_failure_limit)
     if router.controller.prefill_risk_pending or router.controller.decode_risk_pending:
         router.control_wakeup.set()
@@ -436,11 +483,14 @@ async def residency_loop(router: NarwhalRouter) -> None:
             await router.residency.refresh(router.residency_client)
 
 
-async def monitor_loop(router: NarwhalRouter) -> None:
+async def monitor_loop(
+    router: NarwhalRouter, *, cpu_time: Callable[[], float] = time.thread_time
+) -> None:
+    """`cpu_time` reads CPU seconds of the calling thread, which is the event-loop thread."""
     loop = asyncio.get_running_loop()
     interval = router.cfg.monitor_interval_s
     next_pass = loop.time() + interval
-    busy_from = time.thread_time()
+    busy_from = cpu_time()
     while True:
         timeout = max(0.0, next_pass - loop.time())
         try:
@@ -450,14 +500,15 @@ async def monitor_loop(router: NarwhalRouter) -> None:
             woke = False
         if woke:
             router.control_wakeup.clear()
-        router.monitoring.observe_event_loop_busy(time.thread_time() - busy_from)
+        router.monitoring.observe_event_loop_busy(cpu_time() - busy_from)
         due = loop.time() >= next_pass
         if due:
             router.monitoring.observe_event_loop_lag(loop.time() - next_pass)
             while next_pass <= loop.time():
                 next_pass += interval
-        if router.standby or router.lifecycle_blocked:
-            # The primary owns standby actuation. A whole wave freezes roles.
+        if not controls_fleet(router) or router.lifecycle_blocked:
+            # Only the lease holder acts on engines: a standby and a fenced primary wait.
+            # A whole wave freezes roles.
             router.controller.reactive.interrupt()
             continue
         if due:

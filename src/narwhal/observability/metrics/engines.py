@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
+from ...scheduling.availability import EJECTION_CAUSES, READMISSION_EVIDENCE
 from .exposition import metric_lines
 
 
@@ -102,12 +103,16 @@ def render_availability(state: dict) -> list[str]:
         ],
     )
     breaker = state.get("breaker") or {}
+    # The breaker streaks list every member engine. Its ejection and readmission counters start
+    # at 0, so that `increase()` and an `offset` comparison see the first of each.
+    members = sorted(breaker.get("failures") or {})
     out += _count_lines(
         breaker,
         "ejections",
         "narwhal_engine_ejections_total",
         "Engine ejections since router start or engine join, by cause",
         ("iid", "cause"),
+        zeros=[(iid, cause) for iid in members for cause in EJECTION_CAUSES],
     )
     out += _count_lines(
         breaker,
@@ -139,6 +144,7 @@ def render_availability(state: dict) -> list[str]:
             "by recovery evidence"
         ),
         ("iid", "evidence"),
+        zeros=[(iid, evidence) for iid in members for evidence in READMISSION_EVIDENCE],
     )
     streak_samples: list[tuple[Mapping[str, str], float | int]] = [
         ({"iid": iid, "class": klass}, count)
@@ -183,16 +189,28 @@ def render_availability(state: dict) -> list[str]:
 
 
 def _count_lines(
-    breaker: Mapping, key: str, name: str, help_text: str, labels: tuple[str, ...]
+    breaker: Mapping,
+    key: str,
+    name: str,
+    help_text: str,
+    labels: tuple[str, ...],
+    *,
+    zeros: Sequence[tuple[str, ...]] = (),
 ) -> list[str]:
-    """Render one counter family from the breaker's count rows."""
+    """Render one counter family from the breaker's count rows.
+
+    Each label tuple of `zeros` that no row counts gets a 0 sample.
+    """
+    counts: dict[tuple[str, ...], float | int] = dict.fromkeys(zeros, 0)
+    for row in breaker.get(key, []):
+        counts[tuple(str(row.get(label, "")) for label in labels)] = row.get("count", 0)
     return metric_lines(
         name,
         help_text,
         "counter",
         [
-            ({label: str(row.get(label, "")) for label in labels}, row.get("count", 0))
-            for row in breaker.get(key, [])
+            (dict(zip(labels, values, strict=True)), count)
+            for values, count in sorted(counts.items())
         ],
     )
 

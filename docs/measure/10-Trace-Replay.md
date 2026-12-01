@@ -4,7 +4,7 @@ description: Convert public LLM inference traces to replay files and find the hi
 
 # Shifting-demand traces
 
-`tools/measurement/trace_convert.py` converts a public LLM inference trace to a `mooncake_trace` JSONL file. AIPerf replays the file at its recorded arrival times, as a [`timestamped_trace`](../operate/fleet-control/09-Configuration-Reference.md#workloads) load job or as a [benchmark runner](05-Benchmark-Runner.md) point. The benchmark runner scores each replay and reports, for each trace, the highest offered rate at which a set share of requests meets both the TTFT and TPOT SLOs.
+`tools/measurement/trace_convert.py` converts a public LLM inference trace to a `mooncake_trace` JSONL file. AIPerf replays the file at its recorded arrival times as a [benchmark runner](05-Benchmark-Runner.md) point. The benchmark runner scores each replay. For each trace, it reports the highest offered rate at which a set share of requests meets both the TTFT and TPOT SLOs.
 
 ## Source traces
 
@@ -16,7 +16,7 @@ description: Convert public LLM inference traces to replay files and find the hi
 
 Keep source and converted traces under `runs/traces/`.
 
-The converter skips requests with no input tokens or no output tokens, and requests over `--max-total-tokens`. BurstGPT records a failed request with zero response tokens.
+The converter skips requests with no input tokens, requests with no output tokens, and requests over `--max-total-tokens`. BurstGPT records a failed request with zero response tokens.
 
 ## Converting a trace
 
@@ -45,7 +45,7 @@ Output for the 2023 code trace:
 
 The first request of the clip replays at time 0. `--out` names a new file. The converter keeps `hash_ids` from a Mooncake trace.
 
-`offered_rps` in the output is the replay's mean arrival rate: one less than the request count, divided by the seconds from the first arrival to the last.
+`offered_rps` in the output is the replay's mean arrival rate. It equals one less than the request count, divided by the seconds from the first arrival to the last.
 
 ## Finding the highest rate within the SLOs
 
@@ -95,7 +95,7 @@ Replay the whole file. A point that ends the replay early, such as with `--reque
 
 ### Attainment rate
 
-A point's attainment rate is the number of requests that completed within both limits, divided by the number of requests in its trace file. A request's TTFT is AIPerf's `time_to_first_token` and its TPOT is AIPerf's `inter_token_latency`. A request with one output token is scored on TTFT alone. Failed and cancelled requests, and requests without a record, count as misses. Warm-up requests are left out.
+A point's attainment rate is the number of requests that completed within both limits, divided by the number of requests in its trace file. A request's TTFT is AIPerf's `time_to_first_token` and its TPOT is AIPerf's `inter_token_latency`. The runner scores a request with one output token on TTFT alone. Failed and cancelled requests, and requests without a record, count as misses. The runner leaves out warm-up requests.
 
 After a traced point completes, its `result.json` holds an `attainment` object with `trace`, `trace_sha256`, `offered_rps`, `offered`, `recorded`, `within_slo`, `attainment` and `met`. `met` is `true` when `attainment` is at least `share`.
 

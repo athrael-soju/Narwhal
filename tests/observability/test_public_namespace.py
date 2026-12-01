@@ -4,25 +4,26 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx
 
 from narwhal.backends import load as load_backend
 from narwhal.config import SLO, EngineSpec, FleetConfig
 from narwhal.contracts import METRICS, current
+from narwhal.observability.metrics.deployment import render_deployment
+from narwhal.observability.restarts import render_restarts
+from narwhal.observability.stack.artifacts import render_dashboard
+from narwhal.observability.stack.start import readiness as observe_readiness
 from narwhal.observability.tools import ToolActivity
 from narwhal.runtime.lease import FileLease
 from narwhal.runtime.lifecycle.records import DrainRecord
 from narwhal.runtime.release import PeerRelease
+from narwhal.runtime.witness import StateFile, Witness
 from narwhal.scheduling.scheduler.placement import GlobalScheduler
 from narwhal.serving.app import create_app
 from narwhal.serving.router.routing import NarwhalRouter
 from narwhal.types import Instance, Request, Role
-from tools.fleet_control.engines import Availability, AvailableEngine
-from tools.fleet_control.signals import metrics as control_metrics
-from tools.observability.artifacts import render_dashboard
-from tools.observability.start import readiness as observe_readiness
+from tests import CONTROL_HEADERS
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -61,7 +62,7 @@ DASHBOARD_PALETTE = {
 
 def dashboard():
     return render_dashboard(
-        json.loads((ROOT / "tools/observability/grafana-narwhal.json").read_text())
+        json.loads((ROOT / "src/narwhal/observability/stack/grafana-narwhal.json").read_text())
     )
 
 
@@ -110,7 +111,7 @@ def override_colors(panel):
 
 
 def alert_rules():
-    text = (ROOT / "tools/observability/prometheus-alerts.yml").read_text()
+    text = (ROOT / "src/narwhal/observability/stack/prometheus-alerts.yml").read_text()
     rules = {}
     for block in re.split(r"\n\s*- alert: ", text)[1:]:
         name, _, body = block.partition("\n")
@@ -136,7 +137,9 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         self.router = self.app.state.router
         self.addAsyncCleanup(self.router.engines.aclose)
         self.client = httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=self.app), base_url="http://router"
+            transport=httpx.ASGITransport(app=self.app),
+            base_url="http://router",
+            headers=CONTROL_HEADERS,
         )
         self.addAsyncCleanup(self.client.aclose)
 
@@ -184,16 +187,22 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual({group["labels"]["backend"] for group in response.json()}, {"vllm"})
 
-    async def test_metrics_use_narwhal_prefix_and_contract_version_three(self):
+    async def test_metrics_use_narwhal_prefix_and_contract_version_four(self):
         self.router.served = 7
         response = await self.client.get("/metrics")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(current(METRICS), 3)
-        self.assertIn('narwhal_contract_info{contract="metrics",version="3"} 1', response.text)
+        self.assertEqual(current(METRICS), 4)
+        self.assertIn('narwhal_contract_info{contract="metrics",version="4"} 1', response.text)
         self.assertIn("narwhal_served_total 7", response.text)
         self.assertIn('narwhal_instance_role{iid="p",role="prefill"} 1', response.text)
-        self.assertIn('narwhal_slo_seconds{metric="ttft",slo="1"} 1.0', response.text)
-        self.assertIn('narwhal_slo_seconds{metric="tpot",slo="0.02"} 0.02', response.text)
+        # The fleet set these targets, so they are configured, not derived.
+        self.assertIn(
+            'narwhal_slo_seconds{metric="ttft",slo="1",origin="configured"} 1.0', response.text
+        )
+        self.assertIn(
+            'narwhal_slo_seconds{metric="tpot",slo="0.02",origin="configured"} 0.02',
+            response.text,
+        )
         # Latency histograms carry the target that scaled their bucket edges.
         self.assertIn('narwhal_ttft_seconds_bucket{slo="1",le="0.025"}', response.text)
         self.assertIn('narwhal_tpot_seconds_count{slo="0.02"}', response.text)
@@ -384,14 +393,14 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(dashboard()["metadata"]["name"], "narwhal-router")
         response = await self.client.get("/metrics")
         required = {
-            "tools/observability/grafana-narwhal.json": (
+            "src/narwhal/observability/stack/grafana-narwhal.json": (
                 "narwhal_failed_total",
                 "narwhal_served_total",
                 "narwhal_engine_lifecycle_state",
                 "narwhal_slo_met_total",
                 "narwhal_event_loop_busy_seconds_total",
             ),
-            "tools/observability/prometheus-alerts.yml": (
+            "src/narwhal/observability/stack/prometheus-alerts.yml": (
                 "narwhal_failed_total",
                 "narwhal_pool_instances",
                 "narwhal_unserved_total",
@@ -407,12 +416,14 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
     async def test_dashboard_and_alert_queries_name_exported_metrics(self):
         response = await self.client.get("/metrics")
         exported = set()
-        # The fleet control service exports the dashboard's narwhal_control_* series.
-        control = control_metrics(
-            SimpleNamespace(session=None, jobs=None, status=lambda: {"in_progress": None}),
-            Availability((AvailableEngine("e1", "vllm", True, True),)),
+        # A router with a deployment status exports its series, and a sidecar its restarts.
+        deployment = "\n".join([*render_deployment({}), *render_restarts({}, {})])
+        # The lease witness of a router pair on SSH hosts exports its own.
+        with tempfile.TemporaryDirectory() as folder:
+            witness = Witness(StateFile(Path(folder) / "witness.json")).metrics()
+        exposition = "\n".join(
+            (response.text + ToolActivity("preflight").render() + deployment, witness)
         )
-        exposition = response.text + ToolActivity("preflight").render() + control
         for name, kind in re.findall(r"^# TYPE (\S+) (\w+)$", exposition, re.M):
             exported.add(name)
             if kind == "histogram":
@@ -429,7 +440,7 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             for template in load_backend("vllm").metrics.dashboard_series.values()
             for name in re.findall(r"vllm:\w+", template)
         }
-        readme = (ROOT / "tools/observability/README.md").read_text()
+        readme = (ROOT / "src/narwhal/observability/stack/README.md").read_text()
         engine = {name for expr in expressions for name in re.findall(r"vllm:\w+", expr)}
         self.assertEqual(engine, series)
         for name in series:
@@ -517,7 +528,10 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             for rule in alert_rules().values()
             for selector in re.findall(r"\bup(\{[^}]*\})?", rule["expr"])
         ]
-        self.assertEqual(sorted(set(selectors)), ['{job="engines"}', '{job="narwhal-router"}'])
+        self.assertEqual(
+            sorted(set(selectors)),
+            ['{job="engines"}', '{job="narwhal-router"}', '{job="sidecars"}'],
+        )
 
     def test_warning_alerts_cover_rejected_expired_and_denied_retry_shares(self):
         rules = alert_rules()
@@ -580,10 +594,21 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         ttft_queries = panels["Time to first token"]["spec"]["data"]["spec"]["queries"]
         self.assertEqual(
             [query["spec"]["query"]["spec"]["legendFormat"] for query in ttft_queries],
-            ["p50", "p95", "p99", "SLO"],
+            ["p50", "p95", "p99", "SLO ({{origin}})"],
         )
         self.assertIn('metric="ttft"', panel_queries(panels["Time to first token"])[-1])
         self.assertIn('metric="tpot"', panel_queries(panels["Time per output token"])[-1])
+        for title in ("Time to first token", "Time per output token"):
+            with self.subTest(title=title):
+                # Each SLO line names whether the fleet set the target or fleet-limits
+                # derived it, and keeps the SLO line's dashed style under either name.
+                panel = panels[title]
+                self.assertIn("max by (metric, slo, origin)", panel_queries(panel)[-1])
+                matchers = [
+                    override["matcher"]
+                    for override in panel["spec"]["vizConfig"]["spec"]["fieldConfig"]["overrides"]
+                ]
+                self.assertIn({"id": "byRegexp", "options": "^SLO \\("}, matchers)
         waiting = " ".join(panel_queries(panels["Request waiting time"]))
         self.assertIn("narwhal_queue_wait_seconds_bucket", waiting)
         self.assertIn("narwhal_seat_seconds_bucket", waiting)
@@ -630,9 +655,9 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(source, state)
         # An aggregated engine holds both roles and serves both phases.
         self.assertIn("unless on(iid) (count by(iid) (count by(iid, role) (", state)
-        # Probing needs engine-side work in a window that ends 8 seconds ago and at the latest
-        # scrape, and no work any router sent or held on the engine, and no tool report, over a
-        # wider window.
+        # Probing needs two things. Engine-side work must fall in a window that ends 8 seconds ago
+        # and at the latest scrape. No router may have sent or held work on the engine, and no tool
+        # may have reported it, over a wider window.
         self.assertIn("label_replace(3 * clamp_max(((max_over_time(((sum by(iid) (", state)
         for source in (
             "[15s:1s] offset 8s) > 0) or (changes(((sum by(iid) ({__name__=~",

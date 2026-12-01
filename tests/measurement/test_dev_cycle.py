@@ -163,13 +163,13 @@ class CycleTests(unittest.TestCase):
                 patch.object(dev_cycle.asyncio, "sleep", new=AsyncMock()),
             ):
                 out = root / "results"
-                self.assertEqual(dev_cycle.main(["--instance", str(root), "--out", str(out)]), 0)
+                self.assertEqual(dev_cycle.main(["--run", str(root), "--out", str(out)]), 0)
                 self.assertEqual(seen, [(256, 1731, 24), (3840, 1730, 35), (3840, 1730, 12)])
                 result = json.loads((out / "summary.json").read_text())
                 self.assertTrue(result["passed"])
                 self.assertFalse(result["phases"][2]["candidate_pass"])
                 self.assertLessEqual(result["grafana_range"]["from"], result["grafana_range"]["to"])
-                self.assertEqual(dev_cycle.main(["--instance", str(root), "--dry-run"]), 0)
+                self.assertEqual(dev_cycle.main(["--run", str(root), "--dry-run"]), 0)
                 run.assert_awaited()
             fleet["controller"]["reactive"]["step_s"] = 5
             (root / "fleet.json").write_text(json.dumps(fleet))

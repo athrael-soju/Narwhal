@@ -696,7 +696,7 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         cohorts = (1, 4, 16, 48, 256)
         self.assertEqual(decode_probe.decode_cells(8192, cohorts, 64, None), cohorts)
         self.assertEqual(decode_probe.decode_cells(512, cohorts, 64, 600_000), cohorts)
-        # 256 streams of 4,160 tokens exceed 600,000; 115 streams fill 80% of it.
+        # 256 streams of 4,160 tokens exceed 600,000. 115 streams fill 80% of it.
         self.assertEqual(decode_probe.decode_cells(4096, cohorts, 64, 600_000), (1, 4, 16, 48, 115))
         # The largest cohort that fits is measured only when it exceeds every cohort that fits.
         self.assertEqual(decode_probe.decode_cells(4096, (1, 4, 64, 256), 64, 70_000), (1, 4, 13))
@@ -749,8 +749,10 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         return calls, samples
 
     async def test_engine_error_reruns_the_cohort_and_keeps_its_intervals(self):
-        """A lost KV transfer fails one cohort; its rerun supplies the cell, and a third
-        consecutive engine error stops the sweep."""
+        """A lost KV transfer fails one cohort.
+
+        Its rerun supplies the cell, and a third consecutive engine error stops the sweep.
+        """
         errors = (
             decode_probe.DecodeEngineError("decode probe returned an error"),
             httpx.ReadTimeout("timed out"),
@@ -809,7 +811,10 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(out.getvalue().count("rerun after engine error"), failures)
 
     async def test_decode_sweep_measures_the_same_cells_when_every_cohort_fits(self):
-        """A 64-sequence engine with a large KV cache measures what it measured before."""
+        """A 64-sequence engine with a large KV cache fits every cohort.
+
+        The KV bound changes no cell.
+        """
         cohorts = (1, 4, 16, 48, 64)
         warmup = [(512, c, 64) for c in cohorts]
         cells = [(n, c, 64) for n in (512, 4096, 8192) for c in cohorts]
@@ -948,7 +953,7 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         """A dropped KV-bound cohort that leaves one cohort at its length drops the length."""
 
         async def cohort(client, url, model, prompt, input_len, size, tokens, dialect):
-            # Only the requested cohorts complete; the 2-stream KV-bound cohort never overlaps.
+            # Only the requested cohorts complete. The 2-stream KV-bound cohort never overlaps.
             if size not in (1, 4):
                 return [], {"cohort": size}
             return [(float(size), float(size * input_len), 0.01 + size * 1e-4)] * (2 * size), {
@@ -1299,6 +1304,162 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(calls, [64] * 4 + [64] * 4 + [192] * 4)
 
+    async def test_a_slowdown_through_consecutive_prefills_moves_one_sample_of_each_length(self):
+        def answer(request):
+            body = json.loads(request.content)
+            n = int(body["prompt"].removeprefix("p"))
+            return httpx.Response(
+                200,
+                json={
+                    "usage": {"prompt_tokens": n, "completion_tokens": 1},
+                    "choices": [{"finish_reason": "length"}],
+                },
+            )
+
+        clock = {"now": 0.0, "calls": 0}
+        order: list[int] = []
+
+        def monotonic():
+            # Each request reads the clock before and after. The second to fourth requests run 50 ms
+            # slow.
+            clock["calls"] += 1
+            if clock["calls"] % 2 == 0:
+                request = clock["calls"] // 2
+                n = order[request - 1]
+                clock["now"] += n / 10_000 + (0.05 if 2 <= request <= 4 else 0.0)
+            return clock["now"]
+
+        async def prompt(client, url, model, target, *args, **kwargs):
+            return f"p{target}", target
+
+        real_post = httpx.AsyncClient.post
+
+        async def post(self, url, *, json=None, **kwargs):
+            order.append(int(json["prompt"].removeprefix("p")))
+            return await real_post(self, url, json=json, **kwargs)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            with (
+                patch.object(prefill_probe, "make_prompt", side_effect=prompt),
+                patch.object(prefill_probe, "time", SimpleNamespace(monotonic=monotonic)),
+                patch.object(httpx.AsyncClient, "post", post),
+                redirect_stdout(io.StringIO()),
+            ):
+                samples = await probe_prefill(
+                    client, "http://e", "stub", DIALECT, lens=(100, 200, 300), repeats=3
+                )
+        self.assertEqual(order, [100, 200, 300] * 3)
+        medians = {
+            n: sorted(elapsed for length, elapsed in samples if length == n)[1]
+            for n in (100, 200, 300)
+        }
+        for n, median in medians.items():
+            self.assertAlmostEqual(median, n / 10_000)
+
+    async def test_a_step_in_the_engines_pace_stays_out_of_the_decode_cells(self):
+        """Each repeat is a pass over every cell.
+
+        A cell over its pass's level does not carry a step that holds from the middle of a pass to
+        the end of the sweep.
+        """
+        calls: list[tuple[int, int]] = []
+
+        def base(input_len, size):
+            return 0.010 + 1e-4 * size + 1e-8 * size * input_len
+
+        async def cohort(client, url, model, prompt, input_len, size, tokens, dialect):
+            calls.append((input_len, size))
+            # Three warm-up cohorts, nine in the first pass, then a step 8% slower from the
+            # fifth cohort of the second pass on.
+            level = 1.08 if len(calls) > 3 + 9 + 4 else 1.0
+            gap = base(input_len, size) * level
+            return [(float(size), float(size * input_len), gap)] * (2 * size), {"cohort": size}
+
+        evidence: list[dict[str, object]] = []
+        with (
+            patch.object(decode_probe, "make_prompt", side_effect=lambda *a, **k: ("p", a[3])),
+            patch.object(decode_probe, "_decode_cohort", side_effect=cohort),
+            redirect_stdout(io.StringIO()),
+        ):
+            samples = await probe_decode(
+                None,
+                "http://e",
+                "stub",
+                DIALECT,
+                concurrency=(1, 4, 8),
+                input_lens=(512, 4096, 8192),
+                tokens=64,
+                repeats=3,
+                evidence=evidence,
+            )
+        # Every pass visits every cell before the next pass starts.
+        self.assertEqual(calls[3:12], calls[12:21])
+        self.assertEqual(calls[12:21], calls[21:30])
+        ratios = [gap / base(int(kv / requests), int(requests)) for requests, kv, gap in samples]
+        for ratio in ratios:
+            self.assertAlmostEqual(ratio, ratios[0], places=9)
+        self.assertEqual(
+            sorted({row["repeat"] for row in evidence}), [0, 1, 2], "each replicate is a pass"
+        )
+        self.assertTrue(all("pass_level" in row for row in evidence))
+
+    def test_pass_levels_follow_the_cells_of_each_pass(self):
+        gaps = {
+            (512, 1): [0.010, 0.0108, 0.010],
+            (512, 4): [0.011, 0.01188, 0.011],
+            # One slowed cohort moves its cell's pass and not the level.
+            (4096, 1): [0.010, 0.0108, 0.015],
+        }
+        levels = decode_probe.pass_levels(gaps)
+        self.assertEqual([round(level, 6) for level in levels], [1.0, 1.08, 1.0])
+        self.assertEqual(decode_probe.pass_levels({(512, 1): [0.01, 0.02]}), [1.0, 1.0])
+        self.assertEqual(decode_probe.pass_levels({}), [])
+
+    async def test_decode_sweep_measures_a_repeated_length_or_cohort_once(self):
+        """A repeated input length, cohort or tokenized length is one cell in each pass."""
+        calls: list[tuple[int, int]] = []
+
+        async def cohort(client, url, model, prompt, input_len, size, tokens, dialect):
+            calls.append((input_len, size))
+            return [(float(size), float(size * input_len), 0.01 + 1e-4 * size)] * (2 * size), {}
+
+        async def prompt(client, url, model, target, *args, **kwargs):
+            # 500 and 512 tokenize to the same prompt length.
+            return "p", 512 if target == 500 else target
+
+        for lens, cohorts in (
+            ((512, 512, 4096), (1, 4)),
+            ((512, 4096), (1, 1, 4)),
+            ((500, 512, 4096), (1, 4)),
+        ):
+            for repeats in (1, 3):
+                calls.clear()
+                with (
+                    self.subTest(lens=lens, cohorts=cohorts, repeats=repeats),
+                    patch.object(decode_probe, "make_prompt", side_effect=prompt),
+                    patch.object(decode_probe, "_decode_cohort", side_effect=cohort),
+                    redirect_stdout(io.StringIO()) as out,
+                ):
+                    samples = await probe_decode(
+                        None,
+                        "http://e",
+                        "stub",
+                        DIALECT,
+                        concurrency=cohorts,
+                        input_lens=lens,
+                        tokens=64,
+                        repeats=repeats,
+                    )
+                    cells = [(512, 1), (512, 4), (4096, 1), (4096, 4)]
+                    self.assertEqual(calls, [(512, 1), (512, 4)] + cells * repeats)
+                    self.assertEqual(sorted((int(kv / n), int(n)) for n, kv, _ in samples), cells)
+                    self.assertRegex(out.getvalue(), r"repeated|tokenizes to a measured length")
+
+    def test_pass_levels_refuse_cells_with_different_pass_counts(self):
+        gaps = {(512, 1): [0.01, 0.01], (512, 4): [0.011] * 4, (4096, 1): [0.01, 0.01]}
+        with self.assertRaisesRegex(ValueError, "one gap from each pass"):
+            decode_probe.pass_levels(gaps)
+
     async def test_decode_sweep_uses_total_service_time_when_tokens_burst(self):
 
         async def burst(client, url, model, prompt, input_len, state, observed, tokens, dialect):
@@ -1314,6 +1475,42 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                 None, "http://e", "stub", DIALECT, concurrency=(1,), input_lens=(128,), tokens=4
             )
         self.assertAlmostEqual(samples[0][2], 0.03)
+
+    async def test_a_slowdown_through_one_cohort_stays_out_of_the_cell(self):
+        # The second of three measured cohorts runs while the engine slows every stream, as a live
+        # sweep's first concurrent cell did. The warm-up cohort comes first.
+        cohorts: list[int] = []
+
+        async def slowed(client, url, model, prompt, input_len, state, observed, *_):
+            cohorts.append(1)
+            gap = 0.03 if len(cohorts) == 3 else 0.01
+            observed.extend((1.0, float(input_len + index), gap) for index in range(3))
+
+        self.assertEqual(Sweep().decode_repeats, 3)
+        evidence: list[dict[str, object]] = []
+        with (
+            patch.object(decode_probe, "make_prompt", AsyncMock(return_value=("p", 128))),
+            patch.object(decode_probe, "_one_decode_stream", side_effect=slowed),
+        ):
+            samples = await probe_decode(
+                None,
+                "http://e",
+                "stub",
+                DIALECT,
+                concurrency=(1,),
+                input_lens=(128,),
+                tokens=4,
+                repeats=Sweep().decode_repeats,
+                evidence=evidence,
+            )
+        self.assertEqual(len(cohorts), 4)
+        self.assertAlmostEqual(samples[0][2], 0.01)
+        # Each replicate keeps its mean. Only the one the cell takes keeps its raw intervals.
+        self.assertEqual(
+            [(row["repeat"], round(row["mean_interval_s"], 3)) for row in evidence],
+            [(0, 0.01), (1, 0.03), (2, 0.01)],
+        )
+        self.assertEqual([("intervals" in row) for row in evidence], [False, False, True])
 
     async def test_a_first_batch_size_compile_stays_out_of_the_fit(self):
         seen: set[int] = set()
@@ -1344,8 +1541,10 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             decode_probe.share_cohort(replace(row, decode_min_kv_tokens=1, decode_max_kv_tokens=40))
 
     async def test_prefill_share_step_measures_resident_intervals_beside_poisson_legs(self):
-        """A run's stall counts the legs that completed in the full cohort's window, and its
-        interval is the window over each stream's delivered tokens, bundled ones included."""
+        """A run's stall counts the legs that completed in the full cohort's window.
+
+        Its interval is the window over each stream's delivered tokens, bundled ones included.
+        """
         row = profile(ttft_a=0.0, ttft_b=0.001, ttft_c=0.0, decode_max_requests=4)
         legs, active = [], []
 
@@ -1368,8 +1567,8 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         runs = []
 
         async def cohort(client, url, model, prompt, input_len, size, tokens, dialect):
-            # Each in-window leg costs 0.5 s of prefill, which slows decode by 0.8 s per second
-            # of stall; each stream delivers 1,000 tokens at a 10 ms base interval.
+            # Each in-window leg costs 0.5 s of prefill, which slows decode by 0.8 s per second of
+            # stall. Each stream delivers 1,000 tokens at a 10 ms base interval.
             legs_in = sum(0 <= at < 100 for at in active[0].done) if active else 0
             window = 1000 * 0.01 + 0.8 * 0.5 * legs_in
             runs.append((size, input_len, tokens))
@@ -1709,7 +1908,7 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved["engines"]["e0"]["max_num_seqs"], 8)
             self.assertEqual(saved["engines"]["e0"]["limits_path"], str(limits_path.resolve()))
             self.assertEqual(max(saved["engines"]["e0"]["sweep"]["prefill_lens"]), 16300)
-            # A run without warm-up writes the sidecar it wrote before the option existed.
+            # A run without warm-up writes no warmup_requests field to the sidecar.
             self.assertNotIn("warmup_requests", saved["sweep"])
             self.assertNotIn("warmup_requests", saved["engines"]["e0"]["sweep"])
 

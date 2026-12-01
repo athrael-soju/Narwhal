@@ -27,6 +27,8 @@ classifiers = [
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "Topic :: System :: Distributed Computing",
 ]
@@ -40,8 +42,13 @@ dependencies = [
   "fastapi>=0.136.3",
   "httptools>=0.8.0",
   "httpx>=0.28.1",
+  # The Kubernetes API client speaks httpx2, the HTTP library lightkube 1.x runs on.
+  "httpx2>=2.16.2",
+  "lightkube>=1.0.2,<2",
   "msgpack>=1.2.2",
   "pydantic>=2.13.5",
+  # Fleet files are YAML.
+  "pyyaml>=6.0.3",
   "pyzmq>=27.2.0",
   "rich>=14.0.0",
   "uvicorn>=0.52.4",
@@ -55,11 +62,23 @@ dev = [
   "mypy==2.3.1",
   "pre-commit>=4",
   "build>=1.2",
+  # The packaging tests build the wheel and sdist without an isolated environment.
+  "setuptools>=77",
   "twine>=5",
+  # The endpoint picker's tests run its gRPC service.
+  "narwhal-inference[gateway]",
 ]
 docs = [
   "mkdocs-material==9.7.7",
   "mkdocs-glightbox==0.5.2",
+]
+# The endpoint picker of the Gateway API Inference Extension: gRPC, its health service, and the
+# Envoy ext_proc protos that gRPC generates from envoyproxy/data-plane-api as xds-protos.
+gateway = [
+  "grpcio>=1.85.1",
+  "grpcio-health-checking>=1.85.1",
+  "protobuf>=7.36.2",
+  "xds-protos>=1.85.1",
 ]
 
 [project.scripts]
@@ -69,6 +88,7 @@ narwhal-check = "narwhal.diagnostics.check.cli:main"
 narwhal-attest = "narwhal.engines.attestation:main"
 narwhal-serve = "narwhal.cli:serve"
 narwhal-profile = "narwhal.profiling.probe.cli:main"
+narwhal-witness = "narwhal.runtime.witness:main"
 
 [project.entry-points."narwhal.backends"]
 llamacpp = "narwhal.backends.llamacpp:backend"
@@ -83,6 +103,11 @@ Issues = "https://github.com/athrael-soju/Narwhal/issues"
 Changelog = "https://github.com/athrael-soju/Narwhal/blob/main/CHANGELOG.md"
 "Release notes" = "https://github.com/athrael-soju/Narwhal/releases"
 
+[tool.setuptools]
+# The wheel ships the modules and the package data listed below, and nothing else that
+# MANIFEST.in matches, so an untracked file in a package directory stays out of it.
+include-package-data = false
+
 [tool.setuptools.dynamic]
 readme = { file = ["README.md", "CHANGELOG.md"], content-type = "text/markdown" }
 
@@ -96,6 +121,15 @@ narwhal = ["py.typed", "fleet.example.json"]
   "direct-qwen35-08b-v1.json",
   "direct-ernie45-03b-v1.json",
 ]
+"narwhal.observability.stack" = [
+  "compose.yml",
+  "prometheus.yml",
+  "prometheus-alerts.yml",
+  "grafana-narwhal.json",
+  "grafana/provisioning/dashboards/narwhal.yml",
+  "grafana/provisioning/datasources/prometheus.yml",
+]
+"narwhal.deployment" = ["haproxy.cfg", "serving-routes.json"]
 "narwhal.backends.vllm" = ["icon.png"]
 "narwhal.backends.sglang" = ["icon.png"]
 "narwhal.backends.llamacpp" = ["icon.png"]
@@ -105,7 +139,12 @@ narwhal = ["py.typed", "fleet.example.json"]
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PERF", "RUF", "S"]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PERF", "RUF", "S", "D"]
+# PEP 257 docstrings. A missing docstring is allowed.
+ignore = ["D1"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
 
 [tool.ruff.lint.per-file-ignores]
 # Standalone drivers adjust sys.path and may contain long evidence lines.
@@ -118,6 +157,8 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PERF", "RUF", "S"]
 "src/narwhal/backends/sglang/*.py" = ["S"]
 "src/narwhal/backends/llamacpp/*.py" = ["S"]
 "src/narwhal/backends/trtllm/*.py" = ["S"]
+# The monitoring stack uses the lint baseline of tools/.
+"src/narwhal/observability/stack/**/*.py" = ["S"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -128,3 +169,13 @@ check_untyped_defs = true
 disallow_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true
+
+# PyYAML ships no type hints; the fleet file readers check every value they take from it.
+[[tool.mypy.overrides]]
+module = ["yaml"]
+ignore_missing_imports = true
+
+# gRPC, its health service and the generated Envoy protos ship no type information.
+[[tool.mypy.overrides]]
+module = ["grpc", "grpc.*", "grpc_health.*", "envoy.*", "google.protobuf.*"]
+ignore_missing_imports = true

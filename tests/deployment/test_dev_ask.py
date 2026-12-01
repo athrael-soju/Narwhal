@@ -1,4 +1,6 @@
 import asyncio
+import contextlib
+import io
 import itertools
 import json
 from pathlib import Path
@@ -149,7 +151,7 @@ class AskTests(DirectInstance):
         prompts = [body["messages"][0]["content"] for body in self.bodies]
         self.assertEqual(sorted(prompts), sorted([*ask.PROMPTS, *ask.PROMPTS[:2]]))
         with patch.object(ask, "run", return_value=result):
-            arguments = ["dev", "ask", "--instance", str(self.root), "--repeat", "14"]
+            arguments = ["dev", "ask", "--run", str(self.root), "--repeat", "14"]
             self.assertEqual(cli._main(arguments), 1)
 
     def test_repeat_sends_the_given_prompt_and_rounds_its_figures(self):
@@ -194,8 +196,16 @@ class AskTests(DirectInstance):
             ["x", "--max-tokens", "0"],
         ):
             with self.subTest(arguments=arguments), self.assertRaises(SystemExit) as stopped:
-                cli._main(["dev", "ask", "--instance", str(self.folder / "absent"), *arguments])
+                cli._main(["dev", "ask", "--run", str(self.folder / "absent"), *arguments])
             self.assertEqual(stopped.exception.code, 2)
+        # The retired --instance names its replacement.
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            code = cli._main(["dev", "ask", "--instance", str(self.root), "x"])
+        self.assertEqual(code, 2)
+        self.assertIn(
+            f"--instance is retired; name the run directory with --run {self.root}",
+            errors.getvalue(),
+        )
 
     def test_a_failed_single_request_fails_the_command(self):
         self.replies = [httpx.Response(429, text="refused")]

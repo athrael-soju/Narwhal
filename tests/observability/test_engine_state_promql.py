@@ -11,8 +11,8 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-from tools.observability import artifacts
-from tools.observability.start.services import PROMETHEUS_IMAGE, PROMETHEUS_VERSION
+from narwhal.observability.stack import artifacts
+from narwhal.observability.stack.start.services import PROMETHEUS_IMAGE, PROMETHEUS_VERSION
 
 SHIPPED = json.loads((artifacts.BASE / "grafana-narwhal.json").read_text())
 MAJOR = PROMETHEUS_VERSION.split(".")[0]
@@ -73,8 +73,8 @@ def _source() -> str | None:
 
 def promtool(folder: Path) -> list[str] | None:
     """Return the promtool command for files in `folder`, or None when none is available."""
-    # The pinned image runs promtool when it is already present; the test never pulls it.
-    # The container runs as this user so it can read the private test folder.
+    # The pinned image runs promtool when it is already present. The test never pulls it. The
+    # container runs as this user so it can read the private test folder.
     source = _source()
     if source == "docker":
         return [
@@ -128,7 +128,7 @@ def flags(times: list[float], on: set[int]) -> Samples:
 
 
 def counter(times: list[float], steps: dict[float, int]) -> Samples:
-    """A counter scraped at `times` that has risen by `steps[t]` at each request time t."""
+    """Return a counter scraped at `times` that has risen by `steps[t]` at each request time t."""
     out, total = {}, 0
     events = sorted(steps.items())
     for t in times:
@@ -141,8 +141,11 @@ def counter(times: list[float], steps: dict[float, int]) -> Samples:
 def engine(
     running: set[int], start: int = 0, waiting: set[int] = frozenset()
 ) -> list[tuple[str, Samples]]:
-    """An engine scraped every 5 s from `start`, running requests at the seconds in `running`
-    and holding waiting requests at the seconds in `waiting`."""
+    """Return an engine scraped every 5 s from `start`.
+
+    It runs requests at the seconds in `running` and holds waiting requests at the seconds in
+    `waiting`.
+    """
     times = scrapes(start)
     tokens = dict.fromkeys(sorted(running), 8)
     labels = {**ENGINE, "model_name": "m"}
@@ -155,8 +158,11 @@ def engine(
 
 
 def sglang_engine(running: set[int], finished: dict[float, int]) -> list[tuple[str, Samples]]:
-    """An SGLang engine scraped every 5 s, reporting running requests at the seconds in
-    `running` and counting a request's tokens when it finishes, at the times in `finished`."""
+    """Return an SGLang engine scraped every 5 s.
+
+    It reports running requests at the seconds in `running` and counts a request's tokens when it
+    finishes, at the times in `finished`.
+    """
     times = scrapes(0)
     labels = {**ENGINE, "model_name": "m"}
     return [
@@ -178,10 +184,10 @@ def router(
     restart: float | None = None,
     delay: float = 0.0,
 ) -> list[tuple[str, Samples]]:
-    """A router scraped every 5 s from second 3, offset from the engine's scrapes.
+    """Return a router scraped every 5 s from second 3, offset from the engine's scrapes.
 
-    A router that restarts at `restart`, between two scrapes, counts from zero again. Each
-    sample lands `delay` seconds after its scrape starts, as from a slow scrape.
+    A router that restarts at `restart`, between two scrapes, counts from zero again. Each sample
+    lands `delay` seconds after its scrape starts, as from a slow scrape.
     """
     up = up if up is not None else scrapes(3)
     target = {**ROUTER, "instance": instance}
@@ -214,8 +220,10 @@ ROUTER_DOWN = router({}, up=[], down=scrapes(3))
 
 
 def tool(gone: float) -> list[tuple[str, Samples]]:
-    """A tool scraped every 5 s from second 2 that reports calibrating the engine until it exits,
-    just before its scrape at `gone`."""
+    """Return a tool scraped every 5 s from second 2.
+
+    It reports calibrating the engine until it exits, just before its scrape at `gone`.
+    """
     up = scrapes(2, gone)
     return [
         series("up", TOOL, {**constant(up, "1"), **constant(scrapes(gone), "0")}),
@@ -329,7 +337,7 @@ class EngineStateQueryTests(unittest.TestCase):
         self.check(inputs, dict.fromkeys(range(22, 120, 7), SERVING))
 
     def test_requests_from_either_of_two_routers_read_serving(self):
-        # The second router routes requests until 40 s; direct requests follow from 60 s.
+        # The second router routes requests until 40 s. Direct requests follow from 60 s.
         starts = range(4, 40, 5)
         running = seconds(*((s, s + 2) for s in starts), (60, 110))
         inputs = [
@@ -486,8 +494,10 @@ class PromtoolAvailabilityTests(unittest.TestCase):
             self.addCleanup(patch.stop)
 
     def run_cases(self, run) -> tuple[unittest.TestResult, list[list[str]]]:
-        """Run two State cases with `run` in place of `subprocess.run`, and return the result
-        and the commands they ran."""
+        """Run two State cases with `run` in place of `subprocess.run`.
+
+        Return the result and the commands they ran.
+        """
         result = unittest.TestResult()
         with mock.patch.object(subprocess, "run", side_effect=run) as patched:
             for name in self.CASES:

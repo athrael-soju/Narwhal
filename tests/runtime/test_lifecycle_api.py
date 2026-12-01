@@ -1,5 +1,7 @@
 """Check lifecycle HTTP controls, identity capture and validation fencing."""
 
+import asyncio
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,11 +11,12 @@ import httpx
 
 from narwhal.runtime.lifecycle.records import ValidationOutcome
 from narwhal.serving import app as serving_app
-from tests.fixtures import fleet
+from tests import CONTROL_HEADERS
+from tests.fixtures import ROOT, fleet
 
 
 class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
-    """Exercise drain and readmission with failed validation and fleet-control changes."""
+    """Exercise drain and readmission with failed validation and changes of router control."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -25,7 +28,9 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
         self.router = app.state.router
         self.addAsyncCleanup(self.router.engines.aclose)
         self.client = httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://router"
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://router",
+            headers=CONTROL_HEADERS,
         )
         self.addAsyncCleanup(self.client.aclose)
 
@@ -43,6 +48,13 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(capture.call_args.args[1], names)
         self.assertTrue(self.router.cfg.state_path.is_file())
+
+    async def test_the_lifecycle_names_the_fleet_file_the_router_loaded(self):
+        """A client compares this digest with the fleet file it expects the router to load."""
+        response = await self.client.get("/narwhal/lifecycle")
+        self.assertEqual(response.status_code, 200, response.text)
+        loaded = hashlib.sha256((ROOT / "tests/data/fleet.json").read_bytes()).hexdigest()
+        self.assertEqual(response.json()["router"]["fleet_sha256"], loaded)
 
     async def test_standby_rejects_both_mutations_before_engine_calls(self):
         """A standby returns 503 for drain, readmission and lifecycle state."""
@@ -217,3 +229,36 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(self.router.lifecycle.records["e0"].state, "blocked")
         self.assertIn("e0", self.router.scheduler.draining)
+
+    async def test_a_router_fenced_while_waiting_for_the_lifecycle_lock_acts_on_nothing(self):
+        """A drain or readmission queued behind another lifecycle action checks control again."""
+        await self.drain()
+        with (
+            patch.object(
+                serving_app,
+                "capture_process_identities",
+                new=AsyncMock(return_value=({"e3": 100}, {})),
+            ) as capture,
+            patch.object(
+                serving_app,
+                "validate_readmission",
+                new=AsyncMock(return_value=ValidationOutcome(starts={"e0": 101})),
+            ) as validate,
+        ):
+            async with self.router.lifecycle.lock:
+                queued = [
+                    asyncio.create_task(
+                        self.client.post("/narwhal/lifecycle/readmit", json={"engines": ["e0"]})
+                    ),
+                    asyncio.create_task(
+                        self.client.post("/narwhal/lifecycle/drain", json={"engines": ["e3"]})
+                    ),
+                ]
+                await asyncio.sleep(0.1)
+                self.router.standby = True
+            responses = await asyncio.gather(*queued)
+        self.assertEqual([response.status_code for response in responses], [503, 503])
+        validate.assert_not_awaited()
+        capture.assert_not_awaited()
+        self.assertEqual(self.router.lifecycle.records["e0"].state, "drained")
+        self.assertNotIn("e3", self.router.lifecycle.records)

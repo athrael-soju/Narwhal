@@ -72,8 +72,10 @@ class EngineDialect(ABC):
     def token_id_fields(self) -> dict[str, Any]: ...
 
     def leg_transfer_seconds(self, payloads: list[dict[str, Any]]) -> float | None:
-        """Seconds a decode leg spent receiving its KV cache, from the data payloads of a
-        reply that `transfer_report_headers` requested, or None when the reply reports none.
+        """Return the seconds a decode leg spent receiving its KV cache, or None.
+
+        The seconds come from the data payloads of a reply that `transfer_report_headers`
+        requested. None means the reply reports none.
         """
         return None
 
@@ -112,8 +114,9 @@ class EngineDialect(ABC):
     def rendered_tokenize_request(
         self, model: str | None, prompt: str, body: dict[str, Any]
     ) -> dict[str, Any]:
-        """The tokenize request that counts `prompt`, the render of the chat request `body`,
-        as the engine counts that request.
+        """Return the tokenize request that counts `prompt` as the engine counts `body`.
+
+        `prompt` is the render of the chat request `body`.
         """
         return {"model": model, "prompt": prompt, "add_special_tokens": False}
 
@@ -138,8 +141,9 @@ class EngineDialect(ABC):
         return tokens
 
     def stream_output_tokens(self, payload: dict[str, Any]) -> int | None:
-        """The reply's output token count as a stream chunk reports it, for an engine whose
-        chunks carry no token IDs; None for a chunk that reports none.
+        """Return the reply's output token count that a stream chunk reports, or None.
+
+        This serves an engine whose chunks carry no token IDs. None means the chunk reports none.
         """
         return None
 

@@ -1,0 +1,2094 @@
+# Generated from src/narwhal/deployment/fleet_resource.py by tools/maintenance/crd_schema.py. Edit the schema, then run the tool.
+apiVersion: "apiextensions.k8s.io/v1"
+kind: "CustomResourceDefinition"
+metadata:
+  name: "narwhalfleets.narwhal.example.com"
+  labels:
+    "app.kubernetes.io/name": "narwhal"
+    "app.kubernetes.io/part-of": "narwhal"
+  annotations:
+    "narwhal.example.com/schema-sha256": "826abb944f14f33801cc9d176c4e9882e552ba04967232c5f53a965060f54250"
+spec:
+  group: "narwhal.example.com"
+  names:
+    kind: "NarwhalFleet"
+    listKind: "NarwhalFleetList"
+    plural: "narwhalfleets"
+    singular: "narwhalfleet"
+    categories:
+      - "narwhal"
+  scope: "Namespaced"
+  versions:
+    - name: "v1alpha1"
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: "object"
+          description: "A Narwhal fleet: the engines, routers and gate Jobs of one namespace, and the inputs of its stage graph"
+          properties:
+            apiVersion:
+              type: "string"
+              description: "The resource's API version"
+              maxLength: 64
+            kind:
+              type: "string"
+              description: "The resource's kind"
+              maxLength: 64
+            metadata:
+              type: "object"
+            spec:
+              type: "object"
+              description: "The deployment inputs of the fleet"
+              properties:
+                release:
+                  type: "object"
+                  description: "The Narwhal release the fleet deploys: narwhal deploy reads its release manifest, from --release-manifest or the GitHub release, and refuses one whose SHA-256 differs. On Kubernetes the controller reads the narwhal chart's releaseManifest, refuses the fleet unless it matches and names the chart's images, and runs its images wherever the fleet names none"
+                  properties:
+                    version:
+                      type: "string"
+                      description: "The release, MAJOR.MINOR.PATCH"
+                      maxLength: 32
+                      pattern: "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+                    manifestSha256:
+                      type: "string"
+                      description: "The SHA-256 of the release's narwhal-release-manifest.json"
+                      maxLength: 64
+                      pattern: "^[0-9a-f]{64}$"
+                  required:
+                    - "version"
+                    - "manifestSha256"
+                images:
+                  type: "object"
+                  description: "The images the fleet runs besides the engine's, each in place of the release's. The routers, gate Jobs and attestation sidecars run the controller's own image on Kubernetes, which the narwhal chart's images.narwhal pins"
+                  properties:
+                    haproxy:
+                      type: "string"
+                      description: "The HAProxy image of a router pair, by registry digest. SSH hosts run the release manifest's, which this field may only repeat. On Kubernetes, by default the manifest of spec.release names it, and without spec.release the narwhal chart's images.haproxy"
+                      maxLength: 512
+                      pattern: "^(sha256:[0-9a-f]{64}|[^\\s@\\x00-\\x1f\\x7f-\\x9f]+@sha256:[0-9a-f]{64})$"
+                    host:
+                      type: "string"
+                      description: "The narwhal-host image, by registry digest, which the fabric Jobs run iperf3 and ib_write_bw from. By default the manifest of spec.release names it; without spec.release, the narwhal chart's images.host"
+                      maxLength: 512
+                      pattern: "^[^\\s@\\x00-\\x1f\\x7f-\\x9f]+@sha256:[0-9a-f]{64}$"
+                  default: {}
+                engines:
+                  type: "object"
+                  description: "The engines"
+                  properties:
+                    image:
+                      type: "string"
+                      description: "The engine image: on SSH hosts its image ID, sha256:<hex>, or a registry digest, and required there; on Kubernetes a registry digest, <repository>@sha256:<hex>, by default the image the manifest of spec.release names for the engines' backend, else the narwhal chart's"
+                      maxLength: 512
+                      pattern: "^(sha256:[0-9a-f]{64}|[^\\s@\\x00-\\x1f\\x7f-\\x9f]+@sha256:[0-9a-f]{64})$"
+                    model:
+                      type: "object"
+                      description: "The checkpoint the engines serve"
+                      properties:
+                        name:
+                          type: "string"
+                          description: "The served model name"
+                          maxLength: 256
+                          minLength: 1
+                          pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
+                        treeSha256:
+                          type: "string"
+                          description: "The checkpoint's model_tree_sha256, required on SSH hosts and with fetch. Without it on Kubernetes, the first discover pins the tree every engine node holds, reports it in status.model.treeSha256, and every later discover of the fleet refuses another tree"
+                          maxLength: 64
+                          pattern: "^[0-9a-f]{64}$"
+                        file:
+                          type: "string"
+                          description: "For an engine that serves one model file, its path below spec.ssh.modelDir on SSH hosts, or in the model volume on Kubernetes"
+                          maxLength: 1024
+                          pattern: "^[^/\\x00-\\x1f\\x7f-\\x9f]+(/[^/\\x00-\\x1f\\x7f-\\x9f]+)*$"
+                          x-kubernetes-validations:
+                            - rule: "!self.matches(r'(^|/)\\.\\.?(/|$)')"
+                              message: "must not hold a . or .. segment"
+                        fileSha256:
+                          type: "string"
+                          description: "The model file's SHA-256"
+                          maxLength: 64
+                          pattern: "^[0-9a-f]{64}$"
+                        fetch:
+                          type: "object"
+                          description: "Where the model stage fetches the checkpoint from, before discovery. The stage writes the tree into the model volume, and runs again when a field here or treeSha256 changes. Leave it out to stage the checkpoint by hand."
+                          properties:
+                            source:
+                              type: "string"
+                              description: "hf://<owner>/<name> for a Hugging Face Hub model repository, or s3://<bucket>/<prefix> for the objects under a prefix of an S3-compatible bucket. On SSH hosts, an absolute workstation path or host:<path> on every engine host too"
+                              maxLength: 1024
+                              minLength: 1
+                              pattern: "^(hf://[A-Za-z0-9][A-Za-z0-9._/-]*|s3://[a-z0-9][a-z0-9.-]*[a-z0-9](/[^\\x00-\\x1f\\x7f-\\x9f]*)?|(host:|file://)?/[^\\x00-\\x1f\\x7f-\\x9f]+)$"
+                            revision:
+                              type: "string"
+                              description: "For an hf:// source, the full 40-character commit hash to fetch. A branch or tag can move, so neither is accepted"
+                              maxLength: 40
+                              pattern: "^[0-9a-f]{40}$"
+                            endpoint:
+                              type: "string"
+                              description: "The service's https URL, for a Hub mirror or an S3-compatible store other than AWS. Defaults to https://huggingface.co, or the AWS endpoint of region"
+                              maxLength: 512
+                              pattern: "^https://[^\\s/?#\\x00-\\x1f\\x7f-\\x9f]+(/[^\\s?#\\x00-\\x1f\\x7f-\\x9f]*)?$"
+                            region:
+                              type: "string"
+                              description: "For an s3:// source, the bucket's region, which signs each request. Defaults to us-east-1"
+                              maxLength: 32
+                              pattern: "^[a-z0-9-]+$"
+                            tokenSecret:
+                              type: "object"
+                              description: "The Secret that holds the access token: a Hub token, or <access key ID>:<secret access key>[:<session token>] for object storage. Only the model Job reads it"
+                              properties:
+                                name:
+                                  type: "string"
+                                  description: "The Secret's name"
+                                  maxLength: 253
+                                  pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+                                key:
+                                  type: "string"
+                                  description: "The key in the Secret"
+                                  maxLength: 253
+                                  pattern: "^[-._A-Za-z0-9]+$"
+                              required:
+                                - "name"
+                                - "key"
+                          required:
+                            - "source"
+                          x-kubernetes-validations:
+                            - rule: "self.source.startsWith('hf://') == has(self.revision)"
+                              message: "set revision for an hf:// source, and only for one"
+                            - rule: "!has(self.region) || self.source.startsWith('s3://')"
+                              message: "set region only for an s3:// source"
+                      required:
+                        - "name"
+                      x-kubernetes-validations:
+                        - rule: "has(self.file) == has(self.fileSha256)"
+                          message: "set file and fileSha256 together"
+                        - rule: "!has(self.fetch) || has(self.treeSha256)"
+                          message: "set treeSha256 with fetch: the model stage checks the fetched tree against it"
+                    modelVolume:
+                      type: "object"
+                      description: "The volume that serves the staged checkpoint to every engine pod, read-only. Set exactly one source."
+                      properties:
+                        persistentVolumeClaim:
+                          type: "object"
+                          description: "A PersistentVolumeClaim in the fleet's namespace"
+                          properties:
+                            claimName:
+                              type: "string"
+                              description: "The claim's name"
+                              maxLength: 253
+                              pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+                            readOnly:
+                              type: "boolean"
+                              description: "Always true: engines read the model and never write it"
+                              default: true
+                              x-kubernetes-validations:
+                                - rule: "self"
+                                  message: "the model volume is mounted read-only"
+                          required:
+                            - "claimName"
+                        hostPath:
+                          type: "object"
+                          description: "A directory on every engine node. The controller refuses it unless the cluster admin lists hostPath in the narwhal chart's modelVolumeSources and a prefix that holds it in modelHostPathPrefixes, which is empty by default."
+                          properties:
+                            path:
+                              type: "string"
+                              description: "The directory's normalised absolute path on the node"
+                              maxLength: 4096
+                              pattern: "^(/[^/\\x00-\\x1f\\x7f-\\x9f]+)+$"
+                              x-kubernetes-validations:
+                                - rule: "!self.matches(r'(^|/)\\.\\.?(/|$)')"
+                                  message: "must not hold a . or .. segment"
+                                - rule: "!self.matches(r'^/(proc|sys|dev|run|var/run|etc|boot|root|home|host|var/log|var/snap|opt/cni|var/lib/(kubelet|etcd|containerd|docker|containers|cri-o|crio|rancher|k0s|cni))(/|$)|^/(var|var/lib|opt)$')"
+                                  message: "must not be or lie in a node's system, kubelet or container runtime directory"
+                            type:
+                              type: "string"
+                              description: "Directory: the kubelet refuses a path that is not an existing directory"
+                              maxLength: 16
+                              enum:
+                                - "Directory"
+                              default: "Directory"
+                          required:
+                            - "path"
+                        nfs:
+                          type: "object"
+                          description: "An NFS export. The controller refuses it unless the cluster admin lists nfs in the narwhal chart's modelVolumeSources, its server in modelNfsServers and a directory that holds its path in modelNfsPathPrefixes, and refuses one that is, holds or lies in the export behind the state volume."
+                          properties:
+                            server:
+                              type: "string"
+                              description: "The NFS server's host name or address"
+                              maxLength: 253
+                              pattern: "^[A-Za-z0-9.:\\[\\]-]+$"
+                            path:
+                              type: "string"
+                              description: "The exported directory"
+                              maxLength: 4096
+                              pattern: "^(/[^/\\x00-\\x1f\\x7f-\\x9f]+)+$"
+                              x-kubernetes-validations:
+                                - rule: "!self.matches(r'(^|/)\\.\\.?(/|$)')"
+                                  message: "must not hold a . or .. segment"
+                            readOnly:
+                              type: "boolean"
+                              description: "Always true: engines read the model and never write it"
+                              default: true
+                              x-kubernetes-validations:
+                                - rule: "self"
+                                  message: "the model volume is mounted read-only"
+                          required:
+                            - "server"
+                            - "path"
+                        csi:
+                          type: "object"
+                          description: "A CSI ephemeral volume. The controller refuses it unless the cluster admin lists csi in the narwhal chart's modelVolumeSources and its driver in modelCsiDrivers. A listed driver must not reach the state volume's storage: the controller can refuse only server and share attributes, as NFS CSI drivers take them, that name the export behind the state volume."
+                          properties:
+                            driver:
+                              type: "string"
+                              description: "The CSI driver's name"
+                              maxLength: 63
+                              pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+                            readOnly:
+                              type: "boolean"
+                              description: "Always true: engines read the model and never write it"
+                              default: true
+                              x-kubernetes-validations:
+                                - rule: "self"
+                                  message: "the model volume is mounted read-only"
+                            volumeAttributes:
+                              type: "object"
+                              description: "The driver's volume attributes"
+                              maxProperties: 32
+                              additionalProperties:
+                                type: "string"
+                                maxLength: 1024
+                                pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
+                              x-kubernetes-validations:
+                                - rule: "self.all(k, k.size() <= 253)"
+                                  message: "an attribute name holds at most 253 characters"
+                          required:
+                            - "driver"
+                      x-kubernetes-validations:
+                        - rule: "[has(self.persistentVolumeClaim), has(self.hostPath), has(self.nfs), has(self.csi)].filter(set, set).size() == 1"
+                          message: "set exactly one of persistentVolumeClaim, hostPath, nfs, csi"
+                    resources:
+                      type: "object"
+                      description: "The device plugins' extended resources, and the engine pods' RuntimeClass"
+                      properties:
+                        gpu:
+                          type: "string"
+                          description: "The GPU device plugin's extended resource name, <domain>/<name>. Without it, access takes the one <domain>/gpu resource the engine nodes offer"
+                          maxLength: 316
+                          pattern: "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"
+                          x-kubernetes-validations:
+                            - rule: "!self.matches(r'^([^/]*\\.)?(kubernetes|k8s)\\.io/')"
+                              message: "the kubernetes.io and k8s.io domains are reserved"
+                        rdma:
+                          type: "string"
+                          description: "The RDMA device plugin's extended resource name, which ucx_rdma engines need. On each engine node it holds only the HCA the engine's NARWHAL_TRANSFER_NET_DEVICES names, shared by the engine pods and the fabric Jobs"
+                          maxLength: 316
+                          pattern: "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"
+                          x-kubernetes-validations:
+                            - rule: "!self.matches(r'^([^/]*\\.)?(kubernetes|k8s)\\.io/')"
+                              message: "the kubernetes.io and k8s.io domains are reserved"
+                        runtimeClassName:
+                          type: "string"
+                          description: "The RuntimeClass of nodes whose default container runtime exposes no GPUs"
+                          maxLength: 253
+                          pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+                      default: {}
+                      x-kubernetes-validations:
+                        - rule: "!has(self.rdma) || !has(self.gpu) || self.gpu != self.rdma"
+                          message: "gpu and rdma must name two resources"
+                    fabricInterface:
+                      type: "string"
+                      description: "The network interface that carries every engine's KV transfers, unless its entry of nodes sets its own. Without either, discover derives each engine's: the chosen HCA's interface for ucx_rdma, else the default route's"
+                      maxLength: 15
+                      pattern: "^[A-Za-z0-9_.@-]{1,15}$"
+                    rdma:
+                      type: "object"
+                      description: "The RDMA port settings of every ucx_rdma engine, unless its entry of nodes sets its own. Without either, discover derives each engine's from its HCA port"
+                      properties:
+                        gidIndex:
+                          type: "integer"
+                          description: "The GID index of the HCA port"
+                          minimum: 0
+                          maximum: 255
+                        roceMode:
+                          type: "string"
+                          description: "v2 or v1 for RoCE, or infiniband for a native InfiniBand port"
+                          maxLength: 16
+                          enum:
+                            - "v2"
+                            - "v1"
+                            - "infiniband"
+                    ports:
+                      type: "object"
+                      description: "The ports every engine serves on, unless its entry of nodes sets its own. Engine n, the first being 1, takes by default engine port 8000+n, attestation port 9000+n, side channel port 5600+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, so engines that share a host never share a port"
+                      properties:
+                        engine:
+                          type: "integer"
+                          description: "The engine's HTTP port"
+                          minimum: 1
+                          maximum: 65535
+                        attestation:
+                          type: "integer"
+                          description: "The attestation sidecar's HTTP port"
+                          minimum: 1
+                          maximum: 65535
+                        sideChannel:
+                          type: "integer"
+                          description: "The port the engine's KV connector listens on for its peers' handshakes"
+                          minimum: 1
+                          maximum: 65535
+                        ucxTcpPortRange:
+                          type: "string"
+                          description: "LOW-HIGH, the ports UCX TCP listeners take"
+                          maxLength: 11
+                          pattern: "^[0-9]{1,5}-[0-9]{1,5}$"
+                      x-kubernetes-validations:
+                        - rule: "(!has(self.engine) || !has(self.attestation) || self.engine != self.attestation) && (!has(self.engine) || !has(self.sideChannel) || self.engine != self.sideChannel) && (!has(self.attestation) || !has(self.sideChannel) || self.attestation != self.sideChannel)"
+                          message: "the engine, attestation and side channel ports must differ"
+                        - rule: "!has(self.ucxTcpPortRange) || [has(self.engine) ? self.engine : -1, has(self.attestation) ? self.attestation : -1, has(self.sideChannel) ? self.sideChannel : -1].all(p, p < int(self.ucxTcpPortRange.split('-')[0]) || p > int(self.ucxTcpPortRange.split('-')[1]))"
+                          message: "the engine, attestation and side channel ports must lie outside the UCX TCP port range"
+                    nodes:
+                      type: "array"
+                      description: "The engines, one entry each, in place of the engines discover derives from the hosts or nodes. Without it, every host in ssh.hosts, or on Kubernetes the nodes nodeCount and nodeSelector choose, runs the fewest engines each that give the fleet two, and on Kubernetes keep two through the loss of any one node where their GPUs allow, each engine with an equal share of the GPUs"
+                      items:
+                        type: "object"
+                        description: "One engine, in role order, so the first entry is engine-1: the host or node it runs on, and any value it overrides of those discover derives. Two engines may share a host or node, each with its own ports."
+                        properties:
+                          node:
+                            type: "string"
+                            description: "On SSH hosts, the name of the engine's host in spec.ssh.hosts; on Kubernetes, the node its pod runs on"
+                            maxLength: 253
+                            pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+                          fabricInterface:
+                            type: "string"
+                            description: "The network interface that carries this engine's KV transfers, in place of engines.fabricInterface and the one discover derives"
+                            maxLength: 15
+                            pattern: "^[A-Za-z0-9_.@-]{1,15}$"
+                          rdma:
+                            type: "object"
+                            description: "This engine's RDMA port settings, in place of engines.rdma and those discover derives"
+                            properties:
+                              gidIndex:
+                                type: "integer"
+                                description: "The GID index of the HCA port"
+                                minimum: 0
+                                maximum: 255
+                              roceMode:
+                                type: "string"
+                                description: "v2 or v1 for RoCE, or infiniband for a native InfiniBand port"
+                                maxLength: 16
+                                enum:
+                                  - "v2"
+                                  - "v1"
+                                  - "infiniband"
+                          ports:
+                            type: "object"
+                            description: "This engine's ports in place of engines.ports. Engines that share a host or node need ports no other engine there uses: engine pods run on the node's host network, and the controller checks them"
+                            properties:
+                              engine:
+                                type: "integer"
+                                description: "The engine's HTTP port"
+                                minimum: 1
+                                maximum: 65535
+                              attestation:
+                                type: "integer"
+                                description: "The attestation sidecar's HTTP port"
+                                minimum: 1
+                                maximum: 65535
+                              sideChannel:
+                                type: "integer"
+                                description: "The port the engine's KV connector listens on for its peers' handshakes"
+                                minimum: 1
+                                maximum: 65535
+                              ucxTcpPortRange:
+                                type: "string"
+                                description: "LOW-HIGH, the ports UCX TCP listeners take"
+                                maxLength: 11
+                                pattern: "^[0-9]{1,5}-[0-9]{1,5}$"
+                            x-kubernetes-validations:
+                              - rule: "(!has(self.engine) || !has(self.attestation) || self.engine != self.attestation) && (!has(self.engine) || !has(self.sideChannel) || self.engine != self.sideChannel) && (!has(self.attestation) || !has(self.sideChannel) || self.attestation != self.sideChannel)"
+                                message: "the engine, attestation and side channel ports must differ"
+                              - rule: "!has(self.ucxTcpPortRange) || [has(self.engine) ? self.engine : -1, has(self.attestation) ? self.attestation : -1, has(self.sideChannel) ? self.sideChannel : -1].all(p, p < int(self.ucxTcpPortRange.split('-')[0]) || p > int(self.ucxTcpPortRange.split('-')[1]))"
+                                message: "the engine, attestation and side channel ports must lie outside the UCX TCP port range"
+                        required:
+                          - "node"
+                      minItems: 2
+                      maxItems: 64
+                      x-kubernetes-list-type: "atomic"
+                    nodeCount:
+                      type: "integer"
+                      description: "How many nodes the engines run on: the first, by name, of the Ready, schedulable nodes that offer the GPU resource and match nodeSelector. Every such node by default"
+                      minimum: 1
+                      maximum: 64
+                    nodeSelector:
+                      type: "object"
+                      description: "The labels a node must carry for the engines to run on it"
+                      maxProperties: 16
+                      additionalProperties:
+                        type: "string"
+                        maxLength: 63
+                        pattern: "^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$"
+                      x-kubernetes-validations:
+                        - rule: "self.all(k, k.size() <= 317)"
+                          message: "a label key holds at most 317 characters"
+                    apiKeySecret:
+                      type: "object"
+                      description: "The Secret that holds the engines' API key. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns"
+                      properties:
+                        name:
+                          type: "string"
+                          description: "The Secret's name"
+                          maxLength: 253
+                          pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+                        key:
+                          type: "string"
+                          description: "The key in the Secret"
+                          maxLength: 253
+                          pattern: "^[-._A-Za-z0-9]+$"
+                      required:
+                        - "name"
+                        - "key"
+                    launch:
+                      type: "array"
+                      description: "More launch inputs of the engine backend, as the variables discovery reads, such as NARWHAL_ENGINE_BACKEND or NARWHAL_TRANSFER_NET_DEVICES. A name another field of the fleet sets, or that names a credential, is refused."
+                      items:
+                        type: "object"
+                        description: "One launch input"
+                        properties:
+                          name:
+                            type: "string"
+                            description: "The variable's name"
+                            maxLength: 128
+                            pattern: "^NARWHAL_[A-Z0-9_]+$"
+                            x-kubernetes-validations:
+                              - rule: "!self.matches(r'^NARWHAL_(NODE_[0-9]+_)?(KUBERNETES_.*|KUBECTL|HELM|ENGINE_(IMAGE|MODEL_NAME|PORT|LAUNCH_CONFIG)|ATTEST_PORT|KV_SIDE_CHANNEL_PORT|UCX_TCP_PORT_RANGE|MODEL_(TREE_SHA256|PATH|SHA256|DIR|SOURCE(_.*)?)|URL|ATTESTATION_URL|IP|FABRIC_.*|RDMA_.*|RUN_DIR|ROUTER_.*|TTFT_S|TPOT_S|FIRST_TOKEN_MARGIN_S|PROFILE_.*|CALIBRATION_.*|STAGE_.*|TRIAL_.*|SSH.*|HOSTS|FLEET(_.*)?|LAUNCH_CONFIG|WHEEL.*|REQUIREMENTS.*|TOOLS_COMMIT|DEPLOYMENT_.*|ROLE|POD_.*|NODE_NAME|.*(SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY).*|(.*_)?(TOKENS?|KEYS?|CREDS)(_.*)?)$')"
+                                message: "another field of the fleet sets this variable, or it names a credential, which belongs in engines.apiKeySecret or controlTokenSecret"
+                          value:
+                            type: "string"
+                            description: "The variable's value"
+                            maxLength: 4096
+                            pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
+                        required:
+                          - "name"
+                          - "value"
+                      maxItems: 64
+                      x-kubernetes-list-type: "map"
+                      x-kubernetes-list-map-keys:
+                        - "name"
+                  required:
+                    - "model"
+                  x-kubernetes-validations:
+                    - rule: "!has(self.nodes) || !(has(self.nodeCount) || has(self.nodeSelector))"
+                      message: "nodes places every engine itself; leave out nodeCount and nodeSelector"
+                slo:
+                  type: "object"
+                  description: "The fleet's service-level objective, in seconds. Without ttftS and tpotS, fleet-limits derives both from the profiles and calibration and marks them derived"
+                  properties:
+                    ttftS:
+                      type: "string"
+                      description: "The time-to-first-token target"
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                      x-kubernetes-validations:
+                        - rule: "double(self) > 0.0"
+                          message: "must be greater than 0"
+                    tpotS:
+                      type: "string"
+                      description: "The time-per-output-token target"
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                      x-kubernetes-validations:
+                        - rule: "double(self) > 0.0"
+                          message: "must be greater than 0"
+                    routerOverheadS:
+                      type: "string"
+                      description: "The router's own share of each request, which router-start measures"
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                      default: "0.05"
+                  x-kubernetes-validations:
+                    - rule: "has(self.ttftS) == has(self.tpotS)"
+                      message: "set both spec.slo.ttftS and spec.slo.tpotS, or neither"
+                  default: {}
+                firstTokenMarginS:
+                  type: "string"
+                  description: "Seconds the first-token deadline adds to the calibrated candidate"
+                  maxLength: 16
+                  pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                  default: "0.1"
+                  x-kubernetes-validations:
+                    - rule: "double(self) > 0.0"
+                      message: "must be greater than 0"
+                controller:
+                  type: "object"
+                  description: "The role controller of the routers. A field left out keeps the router's default"
+                  properties:
+                    advisory:
+                      type: "boolean"
+                      description: "Advise role changes without applying them. Default false"
+                    minPrefill:
+                      type: "integer"
+                      description: "Engines the prefill role keeps at least. Default 1"
+                      minimum: 0
+                      maximum: 2147483647
+                    minDecode:
+                      type: "integer"
+                      description: "Engines the decode role keeps at least. Default 1"
+                      minimum: 0
+                      maximum: 2147483647
+                    monitorIntervalS:
+                      type: "string"
+                      description: "Seconds between controller ticks. Default \"1.0\""
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                    monitorFailureLimit:
+                      type: "integer"
+                      description: "Failed ticks in a row before the controller reports itself unhealthy. Default 5"
+                      minimum: 0
+                      maximum: 2147483647
+                    flipHistory:
+                      type: "integer"
+                      description: "Role changes the controller keeps in history. Default 1000"
+                      minimum: 0
+                      maximum: 2147483647
+                    thresholds:
+                      type: "object"
+                      description: "The thresholds settings"
+                      properties:
+                        expand:
+                          type: "string"
+                          description: "Pressure that grows a role. Default \"1.0\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        shrink:
+                          type: "string"
+                          description: "Pressure that shrinks a role. Default \"0.5\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        cooldownS:
+                          type: "string"
+                          description: "Seconds between role changes. Default \"10.0\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        sustainedIntervals:
+                          type: "integer"
+                          description: "Ticks a pressure must last before a role changes. Default 3"
+                          minimum: 0
+                          maximum: 2147483647
+                        dwellS:
+                          type: "string"
+                          description: "Seconds an engine stays in a role. Default \"0.0\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        panicRatio:
+                          type: "string"
+                          description: "Pressure that skips the cooldown. Default \"0.0\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        flipResidentGuard:
+                          type: "integer"
+                          description: "Resident requests above which an engine keeps its role. Default 0"
+                          minimum: 0
+                          maximum: 2147483647
+                    reactive:
+                      type: "object"
+                      description: "The reactive settings"
+                      properties:
+                        windowS:
+                          type: "string"
+                          description: "Seconds of demand evidence kept. Default \"120.0\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        evidenceSpanS:
+                          type: "string"
+                          description: "Seconds of evidence a decision needs. Default \"60.0\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        evidenceMaxSpanS:
+                          type: "string"
+                          description: "Seconds of evidence a decision reads at most. Default \"120.0\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        evidenceMinArrivals:
+                          type: "integer"
+                          description: "Arrivals the evidence needs. Default 10"
+                          minimum: 0
+                          maximum: 2147483647
+                        demandRiseTolerance:
+                          type: "string"
+                          description: "Rise in demand a decision tolerates. Default \"0.25\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        confirmations:
+                          type: "integer"
+                          description: "Decisions in a row before acting. Default 2"
+                          minimum: 0
+                          maximum: 2147483647
+                        utilization:
+                          type: "string"
+                          description: "Target utilization of each role. Default \"0.8\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        minArrivals:
+                          type: "integer"
+                          description: "Arrivals a window needs. Default 10"
+                          minimum: 0
+                          maximum: 2147483647
+                        demandFloor:
+                          type: "string"
+                          description: "Requests a second below which to wait. Default \"0.5\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        movementMargin:
+                          type: "string"
+                          description: "Gain a role change must bring. Default \"0.05\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        stepS:
+                          type: "string"
+                          description: "Seconds between reactive decisions. Default \"5.0\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        decodeCorrectionMin:
+                          type: "string"
+                          description: "Lowest decode profile correction. Default \"0.5\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        decodeCorrectionMax:
+                          type: "string"
+                          description: "Highest decode profile correction. Default \"2.0\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        decodeCorrectionAlpha:
+                          type: "string"
+                          description: "Smoothing of the decode profile correction. Default \"0.2\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        decodeCorrectionMinSamples:
+                          type: "integer"
+                          description: "Samples before the decode correction applies. Default 8"
+                          minimum: 0
+                          maximum: 2147483647
+                        decodeRecovery:
+                          type: "boolean"
+                          description: "Move engines back to decode when decode recovers. Default false"
+                serving:
+                  type: "object"
+                  description: "Admission, the queue, retries and request limits of the routers. A field left out keeps the router's default"
+                  properties:
+                    admission:
+                      type: "string"
+                      description: "predictive refuses a request that would miss the TTFT target; open admits every one. Default \"predictive\""
+                      maxLength: 32
+                      enum:
+                        - "predictive"
+                        - "open"
+                    admissionMargin:
+                      type: "string"
+                      description: "Fraction of the TTFT target added to the admission budget. Default \"0.0\""
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                    maxConnections:
+                      type: "integer"
+                      description: "Requests in flight at once, the in-flight limit. Default 768"
+                      minimum: 0
+                      maximum: 2147483647
+                    queueCapacity:
+                      type: "integer"
+                      description: "Requests that wait for a seat; 0 answers 429 at once. Default 0"
+                      minimum: 0
+                      maximum: 2147483647
+                    queueTimeoutS:
+                      type: "string"
+                      description: "Seconds a queued request waits for prefill; positive with a queue. Default \"0.0\""
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                    maxAttempts:
+                      type: "integer"
+                      description: "Complete prefill and decode attempts per request, 1 to 3. Default 2"
+                      minimum: 0
+                      maximum: 2147483647
+                    retryBaseS:
+                      type: "string"
+                      description: "Seconds before the first retry. Default \"0.1\""
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                    retryCapS:
+                      type: "string"
+                      description: "Longest delay before a retry. Default \"1.0\""
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                    retryBudget:
+                      type: "integer"
+                      description: "Retry credits in the pool. Default 10"
+                      minimum: 0
+                      maximum: 2147483647
+                    retryReplenish:
+                      type: "string"
+                      description: "Credits each successful original request adds, at most 1. Default \"0.1\""
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                    maxRequestBytes:
+                      type: "integer"
+                      description: "Largest request body. Default 4194304"
+                      minimum: 0
+                      maximum: 2147483647
+                    maxResponseBytes:
+                      type: "integer"
+                      description: "Largest response body retained. Default 16777216"
+                      minimum: 0
+                      maximum: 2147483647
+                    prefillOnDecode:
+                      type: "boolean"
+                      description: "Let a prefill leg run on a decode engine inside its profiled envelope. Default false"
+                    requestTimeoutS:
+                      type: "string"
+                      description: "Seconds a request may take. Default \"600.0\""
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                    prefillTimeoutS:
+                      type: "string"
+                      description: "Seconds a prefill leg may take. Default \"120.0\""
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                    gracefulTimeoutS:
+                      type: "string"
+                      description: "Seconds a stopping router lets requests finish. Default \"30.0\""
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                recovery:
+                  type: "object"
+                  description: "How the routers take a failing engine out of placement and back. A field left out keeps the router's default"
+                  properties:
+                    ejectAfter:
+                      type: "integer"
+                      description: "Failed checks before an engine leaves placement. Default 3"
+                      minimum: 0
+                      maximum: 2147483647
+                    readmitEvery:
+                      type: "integer"
+                      description: "Ticks between readmission checks. Default 10"
+                      minimum: 0
+                      maximum: 2147483647
+                    livenessEvery:
+                      type: "integer"
+                      description: "Monitor intervals between liveness checks. 0 stops the health probes that eject an engine, and a fleet with an engine contract still checks process identities every 10 monitor intervals. Default 10"
+                      minimum: 0
+                      maximum: 2147483647
+                    livenessMisses:
+                      type: "integer"
+                      description: "Missed liveness checks before an engine leaves. Default 2"
+                      minimum: 0
+                      maximum: 2147483647
+                    engineRestartPolicy:
+                      type: "string"
+                      description: "Restart engines one at a time, or as a whole wave. Default \"individual\""
+                      maxLength: 32
+                      enum:
+                        - "individual"
+                        - "whole_wave"
+                    failureQuarantineS:
+                      type: "string"
+                      description: "Seconds an engine that failed a request leg stays out of placement; 0 turns it off. Default \"0.0\""
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                    resume:
+                      type: "boolean"
+                      description: "Resume from the router's saved state on start. Default false"
+                    health:
+                      type: "object"
+                      description: "The health settings"
+                      properties:
+                        windowS:
+                          type: "string"
+                          description: "Seconds of latency evidence per window. Default \"30.0\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        driftBand:
+                          type: "string"
+                          description: "Latency ratio to the profile that drifts. Default \"2.0\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        minSamples:
+                          type: "integer"
+                          description: "Samples a window needs. Default 3"
+                          minimum: 0
+                          maximum: 2147483647
+                        probationWindows:
+                          type: "integer"
+                          description: "Drifting windows before probation. Default 3"
+                          minimum: 0
+                          maximum: 2147483647
+                        evictWindows:
+                          type: "integer"
+                          description: "Drifting windows before eviction. Default 5"
+                          minimum: 0
+                          maximum: 2147483647
+                        recoveryWindows:
+                          type: "integer"
+                          description: "Healthy windows before recovery. Default 3"
+                          minimum: 0
+                          maximum: 2147483647
+                        probationPenaltyS:
+                          type: "string"
+                          description: "Seconds added to the price of an engine on probation. Default \"1.5\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                        relativeBand:
+                          type: "string"
+                          description: "Latency ratio to the other engines that drifts. Default \"1.5\""
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                profiling:
+                  type: "object"
+                  description: "The profiling sweep. The sweep drops the lengths that do not fit an engine's live context"
+                  properties:
+                    prefillLens:
+                      type: "array"
+                      description: "The prompt lengths of the prefill sweep"
+                      items:
+                        type: "integer"
+                        description: "A token count"
+                        minimum: 1
+                        maximum: 10000000
+                      minItems: 1
+                      maxItems: 64
+                      x-kubernetes-list-type: "atomic"
+                      default:
+                        - 1024
+                        - 1300
+                        - 2300
+                        - 4096
+                        - 4300
+                        - 8192
+                        - 8300
+                        - 12300
+                    decodeInputLens:
+                      type: "array"
+                      description: "The input lengths of the decode sweep"
+                      items:
+                        type: "integer"
+                        description: "A token count"
+                        minimum: 1
+                        maximum: 10000000
+                      minItems: 1
+                      maxItems: 64
+                      x-kubernetes-list-type: "atomic"
+                      default:
+                        - 512
+                        - 4096
+                        - 8192
+                    decodeConcurrency:
+                      type: "array"
+                      description: "The concurrency levels of the decode sweep; narwhal-profile's own by default"
+                      items:
+                        type: "integer"
+                        description: "A token count"
+                        minimum: 1
+                        maximum: 10000000
+                      minItems: 1
+                      maxItems: 64
+                      x-kubernetes-list-type: "atomic"
+                    warmupRequests:
+                      type: "integer"
+                      description: "Requests sent before measuring"
+                      minimum: 0
+                      maximum: 100000
+                      default: 2
+                  default: {}
+                calibration:
+                  type: "object"
+                  description: "The first-token calibration"
+                  properties:
+                    inputTokens:
+                      type: "array"
+                      description: "The input lengths calibration measures. The longest must leave two output tokens within every engine's live context"
+                      items:
+                        type: "integer"
+                        description: "A token count"
+                        minimum: 1
+                        maximum: 10000000
+                      minItems: 1
+                      maxItems: 64
+                      x-kubernetes-list-type: "atomic"
+                      default:
+                        - 256
+                        - 1024
+                        - 4096
+                    samples:
+                      type: "integer"
+                      description: "Samples per group, at least the 100 that preflight accepts"
+                      minimum: 100
+                      maximum: 100000
+                      default: 100
+                    observationTimeoutS:
+                      type: "string"
+                      description: "Seconds calibration waits for one observation"
+                      maxLength: 16
+                      pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                      default: "20"
+                      x-kubernetes-validations:
+                        - rule: "double(self) > 0.0"
+                          message: "must be greater than 0"
+                  default: {}
+                fabric:
+                  type: "object"
+                  description: "Fabric qualification. The default workload sizes each edge for one handoff of 1024 prompt tokens a second; set the workload you serve"
+                  properties:
+                    workload:
+                      type: "object"
+                      description: "The workload the fabric budget sizes each edge for"
+                      properties:
+                        promptTokens:
+                          type: "integer"
+                          description: "Prompt tokens per KV handoff"
+                          minimum: 1
+                          maximum: 10000000
+                          default: 1024
+                        handoffsPerS:
+                          type: "string"
+                          description: "Peak remote KV handoffs per second on each directed edge, for each source cache group"
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                          default: "1"
+                          x-kubernetes-validations:
+                            - rule: "double(self) > 0.0"
+                              message: "must be greater than 0"
+                        burst:
+                          type: "integer"
+                          description: "Handoffs in a burst"
+                          minimum: 1
+                          maximum: 1000000
+                          default: 1
+                        transferBudgetS:
+                          type: "string"
+                          description: "Seconds in which one burst must transfer"
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                          default: "1"
+                          x-kubernetes-validations:
+                            - rule: "double(self) > 0.0"
+                              message: "must be greater than 0"
+                        headroom:
+                          type: "string"
+                          description: "Multiplier on the required rate"
+                          maxLength: 16
+                          pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                          default: "1.25"
+                          x-kubernetes-validations:
+                            - rule: "double(self) >= 1.0"
+                              message: "must be at least 1"
+                      default: {}
+                    testPort:
+                      type: "integer"
+                      description: "The TCP port the fabric test listens on at each destination. The firewall between the fabric addresses must allow it"
+                      minimum: 1
+                      maximum: 65535
+                      default: 5201
+                  default: {}
+                routers:
+                  type: "object"
+                  description: "The router pair on Kubernetes"
+                  properties:
+                    storageClassName:
+                      type: "string"
+                      description: "The storage class of a PersistentVolumeClaim for each router's journal and handoff state. Without it, each router keeps them in an emptyDir on its node"
+                      maxLength: 253
+                      pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+                    size:
+                      type: "string"
+                      description: "The size of each router's volume: the claim's request, or the emptyDir's size limit, by default 1Gi"
+                      maxLength: 32
+                      pattern: "^[0-9]+(\\.[0-9]+)?([KMGTPE]i?)?$"
+                    args:
+                      type: "array"
+                      description: "More narwhal-serve options, such as --lease-ttl 6"
+                      items:
+                        type: "string"
+                        description: "One option or value"
+                        maxLength: 256
+                        pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
+                      maxItems: 32
+                      x-kubernetes-list-type: "atomic"
+                  x-kubernetes-validations:
+                    - rule: "!has(self.storageClassName) || has(self.size)"
+                      message: "spec.routers.size is required with spec.routers.storageClassName"
+                controlTokenSecret:
+                  type: "object"
+                  description: "The Secret that holds the routers' control token, which the routes that change membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits or 43 base64url characters. Name a new Secret to rotate the token. Without it, the controller generates the Secret narwhal-router-token, key token, which the fleet owns"
+                  properties:
+                    name:
+                      type: "string"
+                      description: "The Secret's name"
+                      maxLength: 253
+                      pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+                    key:
+                      type: "string"
+                      description: "The key in the Secret"
+                      maxLength: 253
+                      pattern: "^[-._A-Za-z0-9]+$"
+                  required:
+                    - "name"
+                    - "key"
+                haproxy:
+                  type: "object"
+                  description: "The HAProxy load balancer in front of the routers on Kubernetes"
+                  properties:
+                    replicas:
+                      type: "integer"
+                      description: "HAProxy pods. By default, one for each node the engines run on, at most 2"
+                      minimum: 1
+                      maximum: 16
+                    clusterDomain:
+                      type: "string"
+                      description: "The cluster's DNS domain"
+                      maxLength: 253
+                      pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+                      default: "cluster.local"
+                timeouts:
+                  type: "object"
+                  description: "Seconds a stage may run"
+                  properties:
+                    defaultSeconds:
+                      type: "integer"
+                      description: "Every stage's limit"
+                      minimum: 1
+                      maximum: 604800
+                    stages:
+                      type: "object"
+                      description: "One stage's limit, by stage name"
+                      properties:
+                        access:
+                          type: "integer"
+                          description: "The access stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        model:
+                          type: "integer"
+                          description: "The model stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        discover:
+                          type: "integer"
+                          description: "The discover stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        engine-prepare:
+                          type: "integer"
+                          description: "The engine-prepare stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        install:
+                          type: "integer"
+                          description: "The install stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        engine-start:
+                          type: "integer"
+                          description: "The engine-start stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        engine-check:
+                          type: "integer"
+                          description: "The engine-check stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        cache-capture:
+                          type: "integer"
+                          description: "The cache-capture stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        transfer-measure:
+                          type: "integer"
+                          description: "The transfer-measure stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        cache-groups:
+                          type: "integer"
+                          description: "The cache-groups stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        fabric-budget:
+                          type: "integer"
+                          description: "The fabric-budget stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        fabric-edge:
+                          type: "integer"
+                          description: "The fabric-edge stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        attest-capture:
+                          type: "integer"
+                          description: "The attest-capture stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        sidecar-start:
+                          type: "integer"
+                          description: "The sidecar-start stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        sidecar-verify:
+                          type: "integer"
+                          description: "The sidecar-verify stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        finalize-fleet:
+                          type: "integer"
+                          description: "The finalize-fleet stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        profile:
+                          type: "integer"
+                          description: "The profile stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        calibrate:
+                          type: "integer"
+                          description: "The calibrate stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        fleet-limits:
+                          type: "integer"
+                          description: "The fleet-limits stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        preflight:
+                          type: "integer"
+                          description: "The preflight stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        router-start:
+                          type: "integer"
+                          description: "The router-start stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        deployment-status:
+                          type: "integer"
+                          description: "The deployment-status stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        down:
+                          type: "integer"
+                          description: "The down stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        engine-inspect:
+                          type: "integer"
+                          description: "The engine-inspect stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        engine-probe:
+                          type: "integer"
+                          description: "The engine-probe stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        fleet-inventory:
+                          type: "integer"
+                          description: "The fleet-inventory stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        images:
+                          type: "integer"
+                          description: "The images stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        load-balancer:
+                          type: "integer"
+                          description: "The load-balancer stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        monitoring:
+                          type: "integer"
+                          description: "The monitoring stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        roles:
+                          type: "integer"
+                          description: "The roles stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        trial:
+                          type: "integer"
+                          description: "The trial stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                        witness-start:
+                          type: "integer"
+                          description: "The witness-start stage's limit"
+                          minimum: 1
+                          maximum: 604800
+                ssh:
+                  type: "object"
+                  description: "SSH hosts only: the hosts, how the workstation reaches them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths are relative to the directory narwhal deploy runs in"
+                  properties:
+                    knownHosts:
+                      type: "string"
+                      description: "The known-hosts file with the verified key of every host and of the jump host. narwhal deploy checks each key against it and never writes to it"
+                      maxLength: 4096
+                      minLength: 1
+                      pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                    jump:
+                      type: "string"
+                      description: "The one jump host every connection goes through, an alias or user@host. It authenticates with a key or the SSH agent"
+                      maxLength: 253
+                      pattern: "^[^-\\s\\x00-\\x1f\\x7f-\\x9f][^\\s\\x00-\\x1f\\x7f-\\x9f]*$"
+                    secretsFile:
+                      type: "string"
+                      description: "The file that holds the router control token, the engine API key and the SSH passwords. It must be a regular file the user owns, readable by nobody else, mode 0600 or 0400"
+                      maxLength: 4096
+                      minLength: 1
+                      pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                    hosts:
+                      type: "array"
+                      description: "The hosts. Engines, routers and the load balancer that name one host share it"
+                      items:
+                        type: "object"
+                        description: "One host"
+                        properties:
+                          name:
+                            type: "string"
+                            description: "The host's name, which engines.nodes[].node and the router fields use"
+                            maxLength: 63
+                            pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                          destination:
+                            type: "string"
+                            description: "The SSH destination: an alias of your SSH config, user@host, or ssh://user@host:port"
+                            maxLength: 253
+                            pattern: "^[^-\\s\\x00-\\x1f\\x7f-\\x9f][^\\s\\x00-\\x1f\\x7f-\\x9f]*$"
+                          engines:
+                            type: "boolean"
+                            description: "Whether discover places engines on the host. false for a host without GPUs that runs only a router, HAProxy or the witness"
+                            default: true
+                        required:
+                          - "name"
+                          - "destination"
+                      minItems: 1
+                      maxItems: 67
+                      x-kubernetes-list-type: "map"
+                      x-kubernetes-list-map-keys:
+                        - "name"
+                    router:
+                      type: "object"
+                      description: "The primary router. Its host is the host of engine-1 by default"
+                      properties:
+                        host:
+                          type: "string"
+                          description: "The name of the host in spec.ssh.hosts"
+                          maxLength: 63
+                          pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                        url:
+                          type: "string"
+                          description: "http://HOST:PORT the router binds. With a standby, the standby and the load balancer reach it there, so HOST is not a loopback address"
+                          maxLength: 256
+                          pattern: "^http://[^\\s/\\x00-\\x1f\\x7f-\\x9f]+/?$"
+                      required:
+                        - "url"
+                    standby:
+                      type: "object"
+                      description: "The standby router of a router pair, on another host than the primary's. Without it, the fleet runs one router with no failover"
+                      properties:
+                        host:
+                          type: "string"
+                          description: "The name of the host in spec.ssh.hosts"
+                          maxLength: 63
+                          pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                        url:
+                          type: "string"
+                          description: "http://HOST:PORT the standby router binds"
+                          maxLength: 256
+                          pattern: "^http://[^\\s/\\x00-\\x1f\\x7f-\\x9f]+/?$"
+                      required:
+                        - "host"
+                        - "url"
+                    loadBalancer:
+                      type: "object"
+                      description: "The HAProxy load balancer of a router pair. Its host is the primary router's by default"
+                      properties:
+                        host:
+                          type: "string"
+                          description: "The name of the host in spec.ssh.hosts"
+                          maxLength: 63
+                          pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                        url:
+                          type: "string"
+                          description: "http://HOST:PORT HAProxy binds, the origin clients use"
+                          maxLength: 256
+                          pattern: "^http://[^\\s/\\x00-\\x1f\\x7f-\\x9f]+/?$"
+                      required:
+                        - "url"
+                    lease:
+                      type: "object"
+                      description: "How the router pair elects its primary: through narwhal-witness, which grants the lease"
+                      properties:
+                        witnessHost:
+                          type: "string"
+                          description: "The host, from spec.ssh.hosts, that runs the witness on port 8470. It defaults to the load balancer's host. Give a host other than both router hosts, so the pair survives the loss of either"
+                          maxLength: 63
+                          pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                    modelDir:
+                      type: "string"
+                      description: "The checkpoint directory on each engine host, which the engine mounts read-only. Required unless every engine sets its own in spec.ssh.engines"
+                      maxLength: 4096
+                      minLength: 1
+                      pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                    runDir:
+                      type: "string"
+                      description: "An existing directory on each engine host. Required unless every engine sets its own in spec.ssh.engines"
+                      maxLength: 4096
+                      minLength: 1
+                      pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                    modelCache:
+                      type: "string"
+                      description: "The workstation directory the model stage fetches spec.engines.model.fetch into before it streams the tree to each engine host. Defaults to runs/models"
+                      maxLength: 4096
+                      minLength: 1
+                      pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                    engines:
+                      type: "array"
+                      description: "Settings of single engines on their hosts"
+                      items:
+                        type: "object"
+                        description: "One engine's own settings on its host, by engine number"
+                        properties:
+                          engine:
+                            type: "integer"
+                            description: "The engine's number, from 1, as discover or engines.nodes numbers them"
+                            minimum: 1
+                            maximum: 64
+                          modelDir:
+                            type: "string"
+                            description: "The checkpoint directory on this engine's host"
+                            maxLength: 4096
+                            minLength: 1
+                            pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                          runDir:
+                            type: "string"
+                            description: "An existing directory on this engine's host"
+                            maxLength: 4096
+                            minLength: 1
+                            pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                          address:
+                            type: "string"
+                            description: "The fabric address, when the interface has several global addresses"
+                            maxLength: 45
+                            pattern: "^[0-9A-Fa-f:.]+$"
+                          url:
+                            type: "string"
+                            description: "The engine's URL, when it is reachable at another address or port"
+                            maxLength: 256
+                            pattern: "^http://[^\\s/\\x00-\\x1f\\x7f-\\x9f]+/?$"
+                          attestationUrl:
+                            type: "string"
+                            description: "The attestation sidecar's URL, http://HOST:PORT/v1/attestation, when it is reachable at another address or port"
+                            maxLength: 256
+                            pattern: "^http://[^\\s/\\x00-\\x1f\\x7f-\\x9f]+/v1/attestation$"
+                        required:
+                          - "engine"
+                      maxItems: 64
+                      x-kubernetes-list-type: "map"
+                      x-kubernetes-list-map-keys:
+                        - "engine"
+                    monitoring:
+                      type: "object"
+                      description: "The monitoring stack on the primary router's host"
+                      properties:
+                        fleetName:
+                          type: "string"
+                          description: "The fleet label of every series"
+                          maxLength: 63
+                          pattern: "^[a-z0-9][a-z0-9_.-]{0,62}$"
+                          default: "default"
+                        alertmanagerUrl:
+                          type: "string"
+                          description: "The Alertmanager Prometheus sends alerts to, http(s)://HOST:PORT with an optional path. Without one, alerts show only on the Prometheus alerts page"
+                          maxLength: 512
+                          pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
+                        grafanaBindAddress:
+                          type: "string"
+                          description: "The address Grafana listens on, without a port: Grafana always listens on port 3000"
+                          maxLength: 64
+                          pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
+                        prometheusListenAddress:
+                          type: "string"
+                          description: "The address and port Prometheus listens on, ADDRESS:PORT, which the capacity trial queries"
+                          maxLength: 64
+                          pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
+                        targetsUrl:
+                          type: "string"
+                          description: "The router whose targets make observe scrapes"
+                          maxLength: 256
+                          pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
+                      default: {}
+                  required:
+                    - "knownHosts"
+                    - "secretsFile"
+                    - "hosts"
+                    - "router"
+                  x-kubernetes-validations:
+                    - rule: "!has(self.standby) || has(self.loadBalancer)"
+                      message: "a router pair needs spec.ssh.loadBalancer"
+                until:
+                  type: "string"
+                  description: "The last stage to run; every stage by default"
+                  maxLength: 63
+                  enum:
+                    - "access"
+                    - "model"
+                    - "discover"
+                    - "engine-prepare"
+                    - "install"
+                    - "engine-start"
+                    - "engine-check"
+                    - "cache-capture"
+                    - "transfer-measure"
+                    - "cache-groups"
+                    - "fabric-budget"
+                    - "fabric-edge"
+                    - "attest-capture"
+                    - "sidecar-start"
+                    - "sidecar-verify"
+                    - "finalize-fleet"
+                    - "profile"
+                    - "calibrate"
+                    - "fleet-limits"
+                    - "preflight"
+                    - "router-start"
+                stopped:
+                  type: "boolean"
+                  description: "Stop the routers, HAProxy, engines and Jobs, keeping the volumes"
+                  default: false
+                retainRuns:
+                  type: "integer"
+                  description: "Run directories kept, the current one included"
+                  minimum: 1
+                  maximum: 16
+                  default: 3
+                reuseFrom:
+                  type: "string"
+                  description: "The fleet UID of an earlier run directory of the namespace, from status.previousRuns, whose profiles and calibration a pass copies while every input they depend on matches. Pruning keeps that directory"
+                  maxLength: 36
+                  pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              required:
+                - "engines"
+              x-kubernetes-validations:
+                - rule: "has(self.engines.modelVolume)"
+                  message: "spec.engines.modelVolume is required on Kubernetes"
+                - rule: "!has(self.engines.image) || !self.engines.image.startsWith('sha256:')"
+                  message: "a cluster pulls spec.engines.image, so name it by registry digest, not image ID"
+                - rule: "!has(self.images.haproxy) || !self.images.haproxy.startsWith('sha256:')"
+                  message: "a cluster pulls spec.images.haproxy, so name it by registry digest, not image ID"
+                - rule: "!has(self.engines.apiKeySecret) || !has(self.controlTokenSecret) || self.engines.apiKeySecret.name != self.controlTokenSecret.name || self.engines.apiKeySecret.key != self.controlTokenSecret.key"
+                  message: "controlTokenSecret names the Secret and key of engines.apiKeySecret; keep the control token in its own Secret"
+            status:
+              type: "object"
+              description: "What the controller observed. Per-instance detail stays in the run record."
+              properties:
+                observedGeneration:
+                  type: "integer"
+                  format: "int64"
+                  minimum: 0
+                  description: "The generation the latest pass started from"
+                conditions:
+                  type: "array"
+                  description: "Ready, Reconciling, Stalled, Stopped, EngineNodesReady, and one per stage"
+                  items:
+                    type: "object"
+                    description: "One condition of the fleet"
+                    properties:
+                      type:
+                        type: "string"
+                        description: "The condition's type"
+                        maxLength: 316
+                        pattern: "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$"
+                      status:
+                        type: "string"
+                        description: "True, False or Unknown"
+                        maxLength: 7
+                        enum:
+                          - "True"
+                          - "False"
+                          - "Unknown"
+                      observedGeneration:
+                        type: "integer"
+                        format: "int64"
+                        minimum: 0
+                        description: "The generation the condition was set from"
+                      lastTransitionTime:
+                        type: "string"
+                        description: "When the status last changed"
+                        maxLength: 64
+                        format: "date-time"
+                      reason:
+                        type: "string"
+                        description: "A CamelCase reason"
+                        maxLength: 1024
+                        minLength: 1
+                        pattern: "^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$"
+                      message:
+                        type: "string"
+                        description: "What the reason means for this fleet"
+                        maxLength: 32768
+                    required:
+                      - "type"
+                      - "status"
+                      - "lastTransitionTime"
+                      - "reason"
+                      - "message"
+                  maxItems: 26
+                  x-kubernetes-list-type: "map"
+                  x-kubernetes-list-map-keys:
+                    - "type"
+                serving:
+                  type: "boolean"
+                  description: "The routers serve through HAProxy"
+                stage:
+                  type: "string"
+                  description: "The stage the latest pass runs or stopped at, or `stopped` once spec.stopped took effect"
+                  maxLength: 63
+                engines:
+                  type: "string"
+                  description: "Engines checked, of those the fleet names"
+                  maxLength: 16
+                  pattern: "^[0-9]+/[0-9]+$"
+                stages:
+                  type: "object"
+                  description: "Each stage's instances"
+                  properties:
+                    access:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    model:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    discover:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    engine-prepare:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    install:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    engine-start:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    engine-check:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    cache-capture:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    transfer-measure:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    cache-groups:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    fabric-budget:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    fabric-edge:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    attest-capture:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    sidecar-start:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    sidecar-verify:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    finalize-fleet:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    profile:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    calibrate:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    fleet-limits:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    preflight:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    router-start:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                model:
+                  type: "object"
+                  description: "The checkpoint discover pinned"
+                  properties:
+                    treeSha256:
+                      type: "string"
+                      description: "The tree the first discover found on every engine node, for a fleet that sets no spec.engines.model.treeSha256. Every later discover of this fleet refuses another tree"
+                      maxLength: 64
+                      pattern: "^[0-9a-f]{64}$"
+                previousRuns:
+                  type: "array"
+                  description: "The fleet UIDs of the run directories an earlier fleet of this name left"
+                  items:
+                    type: "string"
+                    description: "A fleet UID"
+                    maxLength: 36
+                    pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                  maxItems: 16
+                  x-kubernetes-list-type: "atomic"
+                exports:
+                  type: "array"
+                  description: "The export Jobs the controller made for the latest narwhal.example.com/export-request values"
+                  items:
+                    type: "object"
+                    description: "One export request's answer: its Job and, once the Job's pod succeeds, the pod and the SHA-256 and size of the log the controller read from it; or why the export failed"
+                    properties:
+                      nonce:
+                        type: "string"
+                        description: "The request's nonce"
+                        maxLength: 32
+                        pattern: "^[0-9a-f]{32}$"
+                      job:
+                        type: "string"
+                        description: "The export Job's name"
+                        maxLength: 63
+                      uid:
+                        type: "string"
+                        description: "The export Job's UID"
+                        maxLength: 36
+                        pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                      pod:
+                        type: "string"
+                        description: "The export Job's pod the controller read"
+                        maxLength: 253
+                      sha256:
+                        type: "string"
+                        description: "The SHA-256 of the pod's log"
+                        maxLength: 64
+                        pattern: "^[0-9a-f]{64}$"
+                      size:
+                        type: "integer"
+                        description: "The size of the pod's log in bytes"
+                        minimum: 0
+                        maximum: 2147483647
+                      error:
+                        type: "string"
+                        description: "Why the export failed"
+                        maxLength: 1024
+                    required:
+                      - "nonce"
+                  maxItems: 4
+                  x-kubernetes-list-type: "map"
+                  x-kubernetes-list-map-keys:
+                    - "nonce"
+                fleetRequests:
+                  type: "array"
+                  description: "The controller's answers to the latest narwhal.example.com/fleet-request values"
+                  items:
+                    type: "object"
+                    description: "One fleet request's answer: the router-check Job that runs it, then the outcome and the result document; or why the request failed"
+                    properties:
+                      nonce:
+                        type: "string"
+                        description: "The request's nonce"
+                        maxLength: 32
+                        pattern: "^[0-9a-f]{32}$"
+                      verb:
+                        type: "string"
+                        description: "The request's verb"
+                        maxLength: 16
+                        enum:
+                          - "status"
+                          - "drain"
+                          - "readmit"
+                          - "reset"
+                      job:
+                        type: "string"
+                        description: "The router-check Job's name"
+                        maxLength: 63
+                      outcome:
+                        type: "string"
+                        description: "The result's outcome"
+                        maxLength: 16
+                        enum:
+                          - "ok"
+                          - "degraded"
+                          - "refused"
+                          - "failed"
+                      result:
+                        type: "string"
+                        description: "The result document, as JSON"
+                        maxLength: 32768
+                      error:
+                        type: "string"
+                        description: "Why the request failed"
+                        maxLength: 1024
+                    required:
+                      - "nonce"
+                  maxItems: 4
+                  x-kubernetes-list-type: "map"
+                  x-kubernetes-list-map-keys:
+                    - "nonce"
+          required:
+            - "spec"
+          x-kubernetes-validations:
+            - rule: "self.metadata.name == 'fleet'"
+              message: "a namespace holds one NarwhalFleet, and it is named fleet"
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: "Serving"
+          type: "boolean"
+          jsonPath: ".status.serving"
+        - name: "Ready"
+          type: "string"
+          jsonPath: ".status.conditions[?(@.type==\"Ready\")].status"
+        - name: "Stage"
+          type: "string"
+          jsonPath: ".status.stage"
+        - name: "Engines"
+          type: "string"
+          jsonPath: ".status.engines"
+        - name: "Age"
+          type: "date"
+          jsonPath: ".metadata.creationTimestamp"

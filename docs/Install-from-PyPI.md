@@ -4,7 +4,7 @@ description: Install the narwhal-inference package from PyPI on Linux with Pytho
 
 # Installing Narwhal from PyPI
 
-`narwhal-inference` installs the `narwhal` Python package and six commands for local development, engine launch, attestation, profiling, preflight and routing. The package requires Linux and Python 3.11 or newer.
+`narwhal-inference` installs the `narwhal` Python package and seven commands for local development, engine launch, attestation, profiling, preflight, routing and router election. The package requires Linux and Python 3.11 or newer.
 
 Install the package in a virtual environment:
 
@@ -24,7 +24,7 @@ Expected `narwhal-serve --version` output:
 narwhal-inference <version>
 ```
 
-- `narwhal --help` lists the six installed commands.
+- `narwhal --help` lists the seven installed commands.
 - Each command accepts `--version` before its operational arguments.
 - Each `--version` invocation exits with status 0.
 

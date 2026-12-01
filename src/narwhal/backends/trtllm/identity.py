@@ -21,7 +21,7 @@ DEFAULT_TRANSFER_TIMEOUT_MS = 60000
 
 
 def transfer_timeout_ms(config: str) -> int | None:
-    """The `cache_transceiver_config.kv_transfer_timeout_ms` a launch configuration sets."""
+    """Return the KV transfer timeout in ms that a launch configuration sets."""
     # The launcher writes its configuration as JSON, which YAML reads unchanged.
     try:
         document = json.loads(config)

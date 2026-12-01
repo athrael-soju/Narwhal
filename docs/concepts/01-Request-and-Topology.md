@@ -19,7 +19,7 @@ The fleet's `engine_contract` lists the [compatibility fields](../configuration/
 
 ### KV transfer for vLLM engines
 
-A vLLM engine with the effective `kv_both` role transfers KV across the configured ring or mesh once [attestation capture](../deploy/05-Attest.md#capturing-the-attestation-inputs) has read its inputs from the live process and [`narwhal-check`](../cli/Check.md) has validated the attested process. The attestation sidecar binds the process to its image, NIXL connector and runtime features.
+A vLLM engine with the effective `kv_both` role transfers KV across the configured ring or mesh. Two steps come first. [Attestation capture](../deploy/05-Attest.md#capturing-the-attestation) reads the engine's inputs from the live process. Then [`narwhal-check`](../cli/Check.md) validates the attested process. The attestation sidecar binds the process to its image, NIXL connector and runtime features.
 
 ### KV transfer for SGLang engines
 
@@ -27,7 +27,7 @@ An SGLang engine transfers KV through the Mooncake connector, as its [runtime fi
 
 ## Engine membership
 
-The router serves the engines in its membership snapshot, and each snapshot has a generation. Generation 0 holds the fleet file's `engines`. Each [join or removal](../operate/08-Joining-and-Removing-Engines.md) replaces the snapshot with the next generation. A joined engine starts in the `role` its join request sets, `decode` by default, and a removed engine leaves once it has drained. A resumed restart and a standby takeover adopt the snapshot from the [state handoff](../http-api/07-Handoff-and-Lifecycle.md#membership-in-the-handoff). A router started with resume off begins again at generation 0. `--resume` or `recovery.resume` turns resume on.
+The router serves the engines in its membership snapshot, and each snapshot has a generation. Generation 0 holds the fleet file's `engines`. Each [join or removal](../operate/08-Joining-and-Removing-Engines.md) replaces the snapshot with the next generation. A joined engine starts in the `role` its join request sets, `decode` by default. A removed engine leaves after it drains. A resumed restart and a standby takeover adopt the snapshot from the [state handoff](../http-api/07-Handoff-and-Lifecycle.md#membership-in-the-handoff). A router started with resume off begins again at generation 0. `--resume` or `recovery.resume` turns resume on.
 
 ## Request execution
 
@@ -35,13 +35,13 @@ A completion request passes through these stages:
 
 1. The request takes a seat under the [router in-flight limit](../configuration/02-Serving-and-Role-Control.md#in-flight-limit).
 2. The router prices each eligible prefill engine from its profile over the prompt and its resident prefill requests, with [prefix-cache pricing](../configuration/02-Serving-and-Role-Control.md#prefix-cache-pricing) for cached prefixes.
-3. With the default `serving.admission` of `predictive`, the router rejects a request that fails the projected time to first token (TTFT) check on the cheapest available prefill path or the [decode admission check](../configuration/02-Serving-and-Role-Control.md#decode-admission-check).
+3. With the default `serving.admission` of `predictive`, the router rejects a request in two cases. One is a request that fails the projected time to first token (TTFT) check on the cheapest available prefill path. The other is a request that fails the [decode admission check](../configuration/02-Serving-and-Role-Control.md#decode-admission-check).
 4. On vLLM, the chosen prefill engine holds the prompt KV as the producer and returns a typed KV handoff. On SGLang, the router also places the decode leg and sends both legs together.
-5. The router places the decode leg on a decode engine that serves it within the time per output token (TPOT) target: the one with the fewest resident prefill tokens, then the smallest share of its decode capacity in use with the leg. Decode capacity is the number of KV tokens an engine can serve within the TPOT target, estimated from the engine's profile and corrected by live decode timing. That engine consumes the handoff and runs decode.
+5. The router places the decode leg on a decode engine that serves it within the time per output token (TPOT) target. Among those engines it picks the one with the fewest resident prefill tokens. Ties go to the engine whose decode capacity has the smallest share in use with the leg. Decode capacity is the number of KV tokens an engine can serve within the TPOT target. The router estimates it from the engine's profile and corrects it with live decode timing. The chosen engine consumes the handoff and runs decode.
 6. Tokens stream to the client.
 7. The request journal records admission, placement, retries, transfers, timing, and the final outcome.
 
-When every seat is occupied, `serving.queue_capacity` sets the outcome. With a positive capacity and space in the queue, the request waits in a [bounded FIFO queue](../configuration/02-Serving-and-Role-Control.md#queue-waits) within `serving.queue_timeout_s` and its original deadline. A full queue, or the default capacity of `0`, gives a retryable refusal.
+When every seat is taken, `serving.queue_capacity` sets the outcome. With a positive capacity and space in the queue, the request waits in a [bounded FIFO queue](../configuration/02-Serving-and-Role-Control.md#queue-waits) within `serving.queue_timeout_s` and its original deadline. A full queue, or the default capacity of `0`, gives a retryable refusal.
 
 A [retry](../configuration/02-Serving-and-Role-Control.md#waiting-engine-seats-and-retries) reruns prefill and decode with a fresh KV handoff.
 

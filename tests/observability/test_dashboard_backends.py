@@ -10,15 +10,15 @@ from unittest import mock
 
 from narwhal.backends import load as load_backend
 from narwhal.backends import names
-from tools.observability import artifacts, make_targets
-from tools.observability.start.readiness import _expressions
+from narwhal.observability.stack import artifacts, make_targets
+from narwhal.observability.stack.start.readiness import _expressions
 
 SHIPPED = json.loads((artifacts.BASE / "grafana-narwhal.json").read_text())
-RENDERED_SHA256 = "77dd2eea2e0dd3fd3231687506cf2a8e25ed8907fc48cf75432b3acf296a9569"
+RENDERED_SHA256 = "99e2159d362a4784bd041b96fa3ba3ec0667710c6250fa2a344d3f6828328177"
 
 
 def charted() -> set[str]:
-    """The backends whose engines the dashboard charts: each one that declares series."""
+    """Return the backends whose engines the dashboard charts: each one that declares series."""
     return {name for name in names() if load_backend(name).metrics.dashboard_series}
 
 
@@ -34,6 +34,17 @@ def engine_prefixes(dashboard: dict) -> set[str]:
 
 
 class BackendDashboardTests(unittest.TestCase):
+    def test_prefill_rate_leaves_out_decode_engines(self):
+        # A disaggregated decode engine counts each prompt it receives or already holds, so
+        # Prefill/s would count every prompt twice.
+        for name in ("vllm", "sglang", "trtllm"):
+            with self.subTest(backend=name):
+                query = load_backend(name).metrics.dashboard_series["prompt_tokens"]
+                self.assertRegex(
+                    query, r"\) unless on\(iid\) \(max by\(iid\) \(narwhal_instance_role"
+                )
+                self.assertTrue(query.endswith('role="decode"}) == 1))'))
+
     def test_rendering_is_pinned(self):
         text = json.dumps(artifacts.render_dashboard(SHIPPED), indent=2) + "\n"
         self.assertEqual(hashlib.sha256(text.encode()).hexdigest(), RENDERED_SHA256)

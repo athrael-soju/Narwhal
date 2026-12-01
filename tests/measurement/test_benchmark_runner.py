@@ -1,6 +1,7 @@
 """Exercise the real benchmark runner and a separate client process over HTTP."""
 
 import json
+import shutil
 import sys
 import tempfile
 import threading
@@ -17,12 +18,23 @@ class RunnerTests(unittest.TestCase):
         self.busy_polls = 0
         self.ready = True
         self.model = "test-model"
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = self.serve()
+
+    def serve(self, *, serving_only: bool = False) -> str:
+        """Serve the fake router, or with `serving_only` the load balancer in front of it.
+
+        The load balancer answers 404 on /narwhal/state and /metrics.
+        """
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 status = 200
-                if self.path == "/ready":
+                if serving_only and self.path in ("/narwhal/state", "/metrics"):
+                    status, body = 404, {"error": "not a serving route"}
+                elif self.path == "/ready":
                     status = 200 if outer.ready else 503
                     body = {"status": "ready" if outer.ready else "not_ready"}
                 elif self.path == "/v1/models":
@@ -56,15 +68,15 @@ class RunnerTests(unittest.TestCase):
             def log_message(self, *_):
                 pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.worker = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.worker.start()
-        self.base = f"http://127.0.0.1:{self.server.server_port}"
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.addCleanup(self.worker.join)
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        worker = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
+        worker.start()
+        self.addCleanup(worker.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}"
 
     def plan(self, *, exit_code=0, drain_timeout=3):
         code = (
@@ -94,15 +106,43 @@ class RunnerTests(unittest.TestCase):
             ],
         }
 
-    def execute(self, plan):
+    def execute(self, plan, *, base=None, state_base=None):
         root = Path(self.temp.name)
         path = root / "plan.json"
         path.write_text(json.dumps(plan))
         out = root / "run"
+        state = ["--state-base", state_base] if state_base else []
         status = runner.main(
-            ["--base", self.base, "--model", "test-model", "--plan", str(path), "--out", str(out)]
+            [
+                "--base",
+                base or self.base,
+                *state,
+                "--model",
+                "test-model",
+                "--plan",
+                str(path),
+                "--out",
+                str(out),
+            ]
         )
         return status, out
+
+    def test_points_offer_through_the_load_balancer_and_drain_at_the_holder(self):
+        balancer = self.serve(serving_only=True)
+        status, out = self.execute(self.plan(), base=balancer)
+        self.assertEqual(status, 1)
+        self.assertEqual(
+            json.loads((out / "slow/result.json").read_text())["condition"],
+            "initial_drain_state_error",
+        )
+        shutil.rmtree(out)
+        status, out = self.execute(self.plan(), base=balancer, state_base=self.base)
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            json.loads((out / "fast/result.json").read_text())["condition"], "completed"
+        )
+        manifest = json.loads((out / "manifest.json").read_text())
+        self.assertEqual((manifest["router"], manifest["state_base"]), (balancer, self.base))
 
     def test_two_points_wait_for_drain_and_retain_inputs(self):
         status, out = self.execute(self.plan())

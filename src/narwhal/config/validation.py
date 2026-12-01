@@ -45,6 +45,7 @@ def validate(config: FleetConfig, source: str = "config") -> None:
                 f"{config.request_timeout_s}: the request expires before this phase limit"
             )
     not_negative = [
+        ("slo.router_overhead_s", config.slo.router_overhead_s),
         ("controller.thresholds.shrink", config.thresholds.shrink),
         ("controller.thresholds.cooldown_s", config.thresholds.cooldown_s),
         ("controller.thresholds.dwell_s", config.thresholds.dwell_s),
@@ -52,7 +53,7 @@ def validate(config: FleetConfig, source: str = "config") -> None:
         ("serving.graceful_timeout_s", config.graceful_timeout_s),
         # 0 disables the gap bound between decode chunks.
         ("engine.decode_read_timeout_s", config.decode_read_timeout_s),
-        # 0 disables the guard; a positive value caps donor residency on flips.
+        # 0 disables the guard. A positive value caps donor residency on flips.
         ("controller.thresholds.flip_resident_guard", config.thresholds.flip_resident_guard),
     ]
     for name, value in not_negative:
@@ -86,6 +87,8 @@ def validate(config: FleetConfig, source: str = "config") -> None:
     elif config.control_connections == 0:
         config.control_connections = config.resolved_control_connections()
 
+    if config.slo.origin not in ("configured", "derived"):
+        problems.append(f"slo.origin must be 'configured' or 'derived', got {config.slo.origin!r}")
     if config.admission not in ("predictive", "open"):
         problems.append(
             f"serving.admission must be 'predictive' or 'open', got {config.admission!r}"

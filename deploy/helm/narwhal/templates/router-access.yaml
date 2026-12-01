@@ -1,0 +1,52 @@
+{{- $name := include "narwhal.routerName" . }}
+# The routers elect the primary through the Lease {{ $name }}, which the chart makes. Their
+# ServiceAccount may read, renew, take over and release that one Lease, and create none. RBAC cannot
+# limit a create by name, because the name is in the request body. A router that could create its
+# own Lease could create any, such as the controller's while it is missing.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "router") | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "router") | nindent 4 }}
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [{{ $name }}]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "router") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+---
+# Free until router-0's first start claims it. A router claims a Lease that was never held as it
+# would claim one it created. If someone deletes the Lease, it stays gone until the next helm
+# upgrade makes it again, and neither router can hold it until then.
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "router") | nindent 4 }}
+  annotations:
+    # helm uninstall leaves it, as it leaves the state claim. A new install's routers carry its
+    # epoch on instead of starting again from 0.
+    helm.sh/resource-policy: keep

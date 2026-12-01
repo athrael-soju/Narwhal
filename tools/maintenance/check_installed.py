@@ -32,7 +32,7 @@ async def check_http():
             slo=SLO(1, 1),
             profiles_path=root / "profiles.json",
         )
-        app = create_app(cfg, journal_path=root / "journal.jsonl")
+        app = create_app(cfg, journal_path=root / "journal.jsonl", control_token="5e" * 32)
         try:
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="http://installed"
@@ -43,6 +43,8 @@ async def check_http():
                 state = await client.get("/narwhal/state")
                 assert state.status_code == 200
                 assert state.json()["schema"] == "narwhal.state"
+                drain = await client.post("/narwhal/lifecycle/drain", json={"engines": ["e"]})
+                assert drain.status_code == 401
                 metrics = await client.get("/metrics")
                 assert metrics.status_code == 200
                 assert "narwhal_" in metrics.text
@@ -110,7 +112,8 @@ def check_command_results():
         (["narwhal-check", "--unknown-option"], 2, "invalid_input"),
         (["narwhal-profile"], 2, "invalid_input"),
         (["narwhal-engine", "check", "--run", "missing-instance"], 2, "invalid_input"),
-        (["narwhal", "dev", "status", "--instance", "missing-instance"], 2, "invalid_input"),
+        (["narwhal", "dev", "ask", "--run", "missing-run", "hello"], 2, "invalid_input"),
+        (["narwhal", "dev", "up"], 2, "invalid_input"),
     ]
     for argv, code, status in cases:
         completed = subprocess.run(
@@ -358,6 +361,7 @@ def main(argv=None):
         "narwhal-engine",
         "narwhal-profile",
         "narwhal-serve",
+        "narwhal-witness",
     }
     assert {entry.name for entry in entries} == expected_entries
     for entry in entries:
@@ -384,19 +388,25 @@ def main(argv=None):
     ):
         packaged = importlib.resources.files("narwhal.dev").joinpath(name)
         assert packaged.read_bytes() == (args.source_root / "src/narwhal/dev" / name).read_bytes()
-    for command in ("init", "up", "verify", "status", "down"):
-        subprocess.run(
-            ["narwhal", "dev", command, "--help"], check=True, timeout=30, capture_output=True
-        )
+    for command in (["dev", "ask"], ["dev", "watch"], ["dev", "demo"], ["deploy", "run"]):
+        subprocess.run(["narwhal", *command, "--help"], check=True, timeout=30, capture_output=True)
     with tempfile.TemporaryDirectory() as folder:
         result = subprocess.run(
-            ["narwhal", "dev", "status", "--instance", str(Path(folder) / "missing")],
+            ["narwhal", "dev", "ask", "--run", str(Path(folder) / "missing"), "hello"],
             capture_output=True,
             text=True,
             timeout=30,
         )
-        assert result.returncode == 2 and "no instance here" in result.stderr
-    for module in ("narwhal.benchmarking", "narwhal.diagnostics.qualification", "narwhal.fleet"):
+        assert result.returncode == 2 and "no fleet here" in result.stderr
+        result = subprocess.run(
+            ["narwhal", "deploy", "status", "--target", "local", "--run", folder],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert result.returncode == 0 and "stopped" in result.stdout
+    # narwhal.fleet is the package of `narwhal fleet`, so it is not among these.
+    for module in ("narwhal.benchmarking", "narwhal.diagnostics.qualification"):
         assert importlib.util.find_spec(module) is None, module
     check_offline_config()
     check_command_results()

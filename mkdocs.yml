@@ -76,13 +76,20 @@ nav:
       - Recovery and qualification: dev/Recovery-and-Qualification.md
   - Deploying a fleet:
       - Overview: Deploy.md
+      - Getting started:
+          - Overview and SSH hosts: deploy/Getting-Started.md
+          - SSH hosts: deploy/getting-started/SSH.md
+          - Kubernetes: deploy/getting-started/Kubernetes.md
+      - Command reference: cli/Deploy.md
       - Discovering the deployment: deploy/01-Discover.md
-      - Installing the approved revision: deploy/02-Install.md
+      - Pulling the release images: deploy/02-Install.md
       - Validating and starting engines: deploy/03-Validate-Engines.md
       - Qualifying the transfer fabric: deploy/04-Qualify-Fabric.md
       - Attesting live engines: deploy/05-Attest.md
       - Profiling and preflight: deploy/06-Profile-and-Preflight.md
       - Serving and measuring: deploy/07-Serve-and-Measure.md
+      - Deploying on Kubernetes: deploy/Kubernetes.md
+      - NarwhalFleet reference: deploy/NarwhalFleet.md
   - Deployment operations:
       - Measuring a fleet:
           - Overview: Measure.md
@@ -109,19 +116,7 @@ nav:
           - Engine restart and process replacement: operate/03-Restart-Engines.md
           - Upgrade and rollback: operate/04-Upgrade-and-Validate.md
           - Release drills: operate/05-Release-Drills.md
-          - Controlling the fleet:
-              - Overview: operate/06-Controlling-the-Fleet.md
-              - Setting up the control service: operate/fleet-control/01-Set-Up-the-Service.md
-              - Opening the console: operate/fleet-control/02-Open-the-Console.md
-              - Using the console from Grafana: operate/fleet-control/03-Grafana-Dashboard.md
-              - Running a test session: operate/fleet-control/04-Sessions.md
-              - Engine actions: operate/fleet-control/05-Engine-Actions.md
-              - Load jobs: operate/fleet-control/06-Load-Jobs.md
-              - Overlays, cold restarts and restores: operate/fleet-control/07-Configuration-Changes.md
-              - Troubleshooting the console: operate/fleet-control/08-Troubleshooting.md
-              - Configuration reference: operate/fleet-control/09-Configuration-Reference.md
-              - API reference: operate/fleet-control/10-API-Reference.md
-              - Run record: operate/fleet-control/11-Run-Record.md
+          - Controlling the fleet: operate/06-Controlling-the-Fleet.md
           - Choosing admission, queue and retry settings: operate/07-Admission-Queue-and-Retry-Settings.md
           - Joining and removing engines: operate/08-Joining-and-Removing-Engines.md
       - Troubleshooting a fleet:
@@ -148,11 +143,14 @@ nav:
           - Command results: Command-Results.md
           - narwhal diagnostics: Diagnostic-Bundles.md
           - narwhal dev: cli/Dev.md
+          - narwhal deploy: cli/Deploy.md
+          - narwhal fleet: cli/Fleet.md
           - narwhal-engine: cli/Engine.md
           - narwhal-attest: cli/Attest.md
           - narwhal-serve: cli/Serve.md
           - narwhal-profile: cli/Profile.md
           - narwhal-check: cli/Check.md
+          - narwhal-witness: cli/Witness.md
       - HTTP API:
           - Overview: HTTP-API.md
           - Completion requests: http-api/01-Requests.md
@@ -170,3 +168,4 @@ nav:
           - Metrics and role controller state: telemetry/03-Metrics-and-Control.md
           - Engine monitoring and failures: telemetry/04-Failures.md
           - Interface versions and compatibility: telemetry/05-Compatibility.md
+          - Deployment run record: telemetry/06-Deployment-Runs.md

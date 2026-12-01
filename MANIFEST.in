@@ -1,19 +1,50 @@
-# Explicit paths keep private fleet overrides and run artifacts out of the sdist.
+# Explicit paths keep private fleet overrides, Helm values and run artifacts out of the sdist.
+# deploy/ is listed file by file because an untracked values file there would match a pattern.
+# The package modules and the package data in pyproject.toml join the sdist without a line here.
+# tests/maintenance/test_supply_chain.py fails when a tracked file under deploy/ or tests/ is
+# missing. The image build files and the dev container stay in the repository.
 include LICENSE NOTICE CITATION.cff CHANGELOG.md CONTRIBUTING.md
-include Makefile .gitignore .pre-commit-config.yaml .env.example
+include Makefile .gitignore .pre-commit-config.yaml
 include .release-please-manifest.json release-please-config.json
 include constraints-dev.txt
 include mkdocs.yml
 include config/engine-attestation.example.json config/engine-launch.example.json
-include config/fleet.example.json config/hosts.example.json config/fleet-control.example.json
-include tools/fleet_control/console.html
+include config/fleet.example.json config/hosts.example.json
+include config/fleet.example.yaml config/fleet-secrets.example.yaml
 recursive-include .github *.yml
 recursive-include docs *.md *.svg *.png *.css
 recursive-include docs/assets *.html *.js
 recursive-include overrides *.html *.py
-recursive-include deploy *.cfg *.py *.txt Dockerfile
-recursive-include tools *.py *.json *.yml *.md
+include deploy/ha/haproxy.cfg
+include deploy/helm/narwhal/Chart.yaml deploy/helm/narwhal/README.md
+include deploy/helm/narwhal/values.yaml deploy/helm/narwhal/values.schema.json
+include deploy/helm/narwhal/crds/narwhalfleets.yaml
+include deploy/helm/narwhal/files/observability/grafana-dashboards.yml
+include deploy/helm/narwhal/files/observability/grafana-narwhal.json
+include deploy/helm/narwhal/files/observability/grafana-datasources.yml
+include deploy/helm/narwhal/files/observability/prometheus-alerts.yml
+include deploy/helm/narwhal/files/observability/prometheus.yml
+include deploy/helm/narwhal/files/serving-routes.json
+include deploy/helm/narwhal/templates/_fleet.tpl deploy/helm/narwhal/templates/_group.tpl
+include deploy/helm/narwhal/templates/_helpers.tpl deploy/helm/narwhal/templates/access.yaml
+include deploy/helm/narwhal/templates/admission-policy.yaml
+include deploy/helm/narwhal/templates/cluster-monitoring.yaml
+include deploy/helm/narwhal/templates/controller.yaml
+include deploy/helm/narwhal/templates/direct-engines.yaml
+include deploy/helm/narwhal/templates/disruption-budget.yaml
+include deploy/helm/narwhal/templates/monitoring.yaml
+include deploy/helm/narwhal/templates/gateway.yaml
+include deploy/helm/narwhal/templates/network-policy.yaml
+include deploy/helm/narwhal/templates/router-access.yaml
+include deploy/helm/narwhal/templates/secret-access.yaml
+include deploy/helm/narwhal/templates/storage.yaml
+include deploy/layouts/kubernetes/fleet.yaml
+include deploy/layouts/ssh/fleet.yaml
+include deploy/vllm-gguf/Dockerfile deploy/vllm-gguf/requirements.txt
+include deploy/vllm-gguf/check_packages.py deploy/vllm-gguf/install_plugin_sources.py
+include src/narwhal/observability/stack/README.md
+recursive-include tools *.py
 recursive-include tests *.py
-include tests/data/fleet.json
+include tests/data/fleet.json tests/data/vllm-0.30.0-nixl-startup.log
 recursive-include tests/characterization/golden *.json
-recursive-include src/narwhal py.typed *.json icon.png
+recursive-include tests/deployment/golden *.json

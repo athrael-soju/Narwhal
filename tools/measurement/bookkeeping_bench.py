@@ -35,7 +35,7 @@ SHAPE = Shape(
 
 
 def router(out: Path, engines: int, prefill_engines: int) -> NarwhalRouter:
-    """A router over `engines` simulated engine records, with profiles and no network."""
+    """Return a router over `engines` simulated engine records, with profiles and no network."""
     out.mkdir(parents=True)
     lines = [
         {

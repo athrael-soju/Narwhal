@@ -178,7 +178,7 @@ def _sized_in_mib(spec: dict) -> bool:
 
 
 def _fraction(mib: int, total_mib: int) -> float:
-    """The smallest fraction of the GPU, to four places, that holds `mib`."""
+    """Return the smallest fraction of the GPU, to four places, that holds `mib`."""
     share = (Decimal(mib) / Decimal(total_mib)).quantize(Decimal("0.0001"), rounding=ROUND_CEILING)
     return float(min(share, Decimal(1)))
 
@@ -196,14 +196,14 @@ def _check_budgets(allocation: dict, count: int) -> None:
 
 
 def instance_gpus(value: dict) -> list[str]:
-    """The GPU UUIDs of an instance's engines: one shared GPU, or one GPU per engine."""
+    """Return the GPU UUIDs of an instance's engines: one shared GPU, or one GPU per engine."""
     return list(value["gpu_uuids"]) if "gpu_uuids" in value else [value["gpu_uuid"]]
 
 
 def _select_gpus(
     rows: list[dict[str, str]], gpu_uuid: str | None, gpu_uuids: list[str] | None, count: int
 ) -> list[dict[str, str]]:
-    """The discovered GPU of a shared instance, or the GPU of each engine in engine order."""
+    """Return the discovered GPU of a shared instance, or the GPU of each engine in engine order."""
     if gpu_uuids is None:
         selected = [row for row in rows if gpu_uuid is None or row["uuid"] == gpu_uuid]
         if len(selected) != 1:
@@ -239,22 +239,9 @@ def check_instance_ports(value: dict, root: Path) -> None:
     missing = sorted(set(_PORT_RANGE_OFFSETS) - set(ports)) if isinstance(ports, dict) else []
     if missing:
         raise ValueError(
-            f"instance {root} has no ports.{missing[0]}. "
-            "Create a fresh instance with narwhal dev init --instance <new-directory>"
+            f"instance {root} has no ports.{missing[0]}; prepare it again with narwhal deploy "
+            "run --target local"
         )
-
-
-def _template_differences(requested: dict, existing: dict, prefix: str = "") -> list[str]:
-    differences = []
-    for key in sorted(requested.keys() | existing.keys()):
-        field = f"{prefix}.{key}" if prefix else key
-        if key not in requested or key not in existing:
-            differences.append(field)
-        elif isinstance(requested[key], dict) and isinstance(existing[key], dict):
-            differences.extend(_template_differences(requested[key], existing[key], field))
-        elif requested[key] != existing[key]:
-            differences.append(field)
-    return differences
 
 
 def materialize(
@@ -272,68 +259,56 @@ def materialize(
     device_allowance: float | None = None,
     engine_binary: Path | None = None,
     accelerated: bool | None = None,
-    prepared: bool = False,
     recorded: dict | None = None,
     engine_memory_mib: int | None = None,
     device_memory_mib: int | None = None,
 ) -> Path:
+    """Check the host against the template and the settings, then write a fresh instance's files.
+
+    The files go into `output`, which may exist but holds no instance yet. `recorded` adds facts
+    the caller keeps with the instance to `instance.json`.
+    """
     output = output.expanduser().resolve()
-    existing = None
-    saved = None
-    # A prepared directory holds downloaded files and no instance yet.
-    if output.exists() and not (prepared and not (output / "instance.json").exists()):
-        existing = json.loads((output / "instance.json").read_text())
-        if existing.get("schema") != "narwhal.dev-instance" or existing.get("schema_version") != 1:
-            raise ValueError(f"unsupported instance configuration: {output}")
-        if not starts_directly(existing):
-            check_instance_ports(existing, output)
-        saved = json.loads((output / "template.json").read_text())
+    if (output / "instance.json").exists():
+        raise ValueError(f"{output} already holds an instance")
     if gpu_uuid is not None and gpu_uuids is not None:
-        raise ValueError("select one shared GPU with --gpu or a GPU per engine with --gpus")
-    source = template if template is not None else saved
-    spec = copy.deepcopy(source if source is not None else default_template())
+        raise ValueError("select one shared GPU or a GPU per engine, not both")
+    spec = copy.deepcopy(template if template is not None else default_template())
     if spec.get("schema") != "narwhal.dev-template" or spec.get("schema_version") != 1:
         raise ValueError("Narwhal dev template requires schema version 1")
-    if existing is not None and starts_directly(existing) != starts_directly(spec):
-        raise ValueError(
-            f"existing instance {output} starts its engines another way than this template; "
-            "create a fresh instance with narwhal dev init --instance <new-directory>"
-        )
     if starts_directly(spec):
         from . import direct
 
         refused = [
-            flag
-            for flag, value in (
-                ("--model-dir", model_dir),
-                ("--gpu", gpu_uuid),
-                ("--gpus", gpu_uuids),
-                ("--interface", fabric_interface),
-                ("--gpu-memory-utilization", gpu_memory_utilization),
-                ("--device-allowance", device_allowance),
-                ("--engine-memory-mib", engine_memory_mib),
-                ("--device-memory-mib", device_memory_mib),
+            field
+            for field, value in (
+                ("tokenizer directory", model_dir),
+                ("GPU", gpu_uuid),
+                ("GPUs", gpu_uuids),
+                ("interface", fabric_interface),
+                ("memory fractions", gpu_memory_utilization or device_allowance),
+                ("memory in MiB", engine_memory_mib or device_memory_mib),
             )
             if value is not None
         ]
         if refused:
-            raise ValueError(f"this template takes no {', '.join(refused)}")
+            raise ValueError(
+                f"a template that starts its engines directly takes no {', '.join(refused)}"
+            )
         return direct.materialize(
             output,
             spec,
-            existing=existing,
-            saved=saved,
             engine_binary=engine_binary,
             model_path=model_path,
             engine_count=engine_count,
             port_base=port_base,
             accelerated=accelerated,
-            template_given=template is not None,
-            prepared=prepared,
             recorded=recorded,
         )
-    if engine_binary is not None or accelerated is not None or prepared:
-        raise ValueError("this template takes no --engine-binary or --no-accelerator")
+    if engine_binary is not None or accelerated is not None:
+        raise ValueError(
+            "a template that launches its engines takes no engine binary or accelerator"
+        )
     allocation = {
         "engine_count": engine_count,
         "gpu_memory_utilization": gpu_memory_utilization,
@@ -346,19 +321,15 @@ def materialize(
         for kind, names in (("fractions", _FRACTIONS), ("mib", _MIB))
     }
     if given["fractions"] and given["mib"]:
-        raise ValueError(
-            "size the engines by fractions of the GPU or in MiB, with one pair of options"
-        )
+        raise ValueError("size the engines by fractions of the GPU or in MiB, with one pair")
     for kind, names in (("fractions", _FRACTIONS), ("mib", _MIB)):
         other = _MIB if kind == "fractions" else _FRACTIONS
         # A pair of one kind replaces the template's pair of the other kind.
         if given[kind] and any(name in spec["allocation"] for name in other):
-            if len(given[kind]) == len(names):
-                for name in other:
-                    spec["allocation"].pop(name, None)
-            elif existing is None:
-                flags = " and ".join("--" + name.replace("_", "-") for name in names)
-                raise ValueError(f"this template needs both {flags}")
+            if len(given[kind]) != len(names):
+                raise ValueError(f"this template needs both {' and '.join(names)}")
+            for name in other:
+                spec["allocation"].pop(name, None)
     for field, allocation_value in allocation.items():
         if allocation_value is not None:
             spec["allocation"][field] = allocation_value
@@ -367,58 +338,6 @@ def materialize(
             router=port_base,
             **{key: port_base + offset for key, offset in _PORT_RANGE_OFFSETS.items()},
         )
-    if existing is not None and saved is not None:
-        conflicts = []
-        for flag, field, value in (
-            (
-                "--model-dir",
-                "model_dir",
-                str(model_dir.expanduser().resolve()) if model_dir else None,
-            ),
-            (
-                "--model",
-                "model_path",
-                str(model_path.expanduser().absolute()) if model_path else None,
-            ),
-            ("--interface", "fabric_interface", fabric_interface),
-            ("--gpu", "gpu_uuid", gpu_uuid),
-            ("--engine-count", "engine_count", engine_count),
-        ):
-            if value is not None and value != existing.get(field):
-                conflicts.append(flag)
-        # The engines run on the first GPUs of the list, one each.
-        if gpu_uuids is not None:
-            _check_gpu_list(gpu_uuids, existing["engine_count"])
-            _select_gpus(_gpu_rows(), None, gpu_uuids, existing["engine_count"])
-            if gpu_uuids[: existing["engine_count"]] != existing.get("gpu_uuids"):
-                conflicts.append("--gpus")
-        conflicts.extend(
-            "--" + field.replace("_", "-")
-            for field in (*_FRACTIONS, *_MIB)
-            if allocation[field] is not None and allocation[field] != saved["allocation"].get(field)
-        )
-        if port_base is not None and any(
-            spec["ports"][field] != existing["ports"][field]
-            for field in ("router", *_PORT_RANGE_OFFSETS)
-        ):
-            conflicts.append("--port-base")
-        if template is not None:
-            requested, recorded_spec = copy.deepcopy(spec), copy.deepcopy(saved)
-            if _sized_in_mib(spec):
-                # init wrote the fractions it derived for this GPU beside the MiB values.
-                for name in _FRACTIONS:
-                    requested["allocation"].pop(name, None)
-                    recorded_spec["allocation"].pop(name, None)
-            conflicts.extend(
-                f"--template {field}" for field in _template_differences(requested, recorded_spec)
-            )
-        if conflicts:
-            raise ValueError(
-                f"existing instance {output} conflicts with {', '.join(conflicts)}; "
-                "create a fresh instance with narwhal dev init --instance <new-directory> "
-                "and the requested settings"
-            )
-        return output
     hub = Path.home() / ".cache/huggingface/hub"
     model = spec["model"]
     snapshot = hub / ("models--" + model["repository"].replace("/", "--")) / "snapshots"
@@ -456,7 +375,7 @@ def materialize(
     ports, used_ports = _port_layout(spec, count)
     if gpu_uuids is not None:
         _check_gpu_list(gpu_uuids, count)
-    # Engines on a shared GPU split its allowance; an engine on its own GPU has the allowance
+    # Engines on a shared GPU split its allowance. An engine on its own GPU has the allowance
     # of that GPU.
     per_gpu = count if gpu_uuids is None else 1
     sized = _sized_in_mib(spec)
@@ -500,7 +419,7 @@ def materialize(
         _check_budgets(needs, per_gpu)
     fraction = spec["allocation"]["gpu_memory_utilization"]
     allowance = spec["allocation"]["device_allowance"]
-    # A shared GPU holds the whole allowance; a GPU of its own holds one engine's fraction.
+    # A shared GPU holds the whole allowance. A GPU of its own holds the fraction of one engine.
     held = allowance if gpu_uuids is None else fraction
     for uuid, memory in memories.items():
         available = memory["total_mib"] - memory["used_mib"]
@@ -519,7 +438,7 @@ def materialize(
     engine.check_dev_files(spec["runtime"])
     address = _address(fabric_interface)
     _check_free_ports(used_ports, "127.0.0.1")
-    # Engines on one GPU form its shared_device group; engines on their own GPUs form none.
+    # Engines on one GPU form its shared_device group. Engines on their own GPUs form none.
     shared = (
         {
             "group": f"{socket.gethostname()}:{gpus[0]['uuid']}",
@@ -612,11 +531,16 @@ def materialize(
         trial = Path(temporary) / "fleet.json"
         trial.write_text(json.dumps(fleet))
         load_fleet(trial)
-    output.mkdir(mode=0o700)
+    output.mkdir(mode=0o700, exist_ok=True)
+    written: list[Path] = []
     try:
-        write_private(output / "template.json", json.dumps(spec, indent=2) + "\n")
-        write_private(output / "fleet.json", json.dumps(fleet, indent=2) + "\n")
-        write_private(output / "engine-launch.json", json.dumps(launch, indent=2) + "\n")
+        for name, document in (
+            ("template.json", spec),
+            ("fleet.json", fleet),
+            ("engine-launch.json", launch),
+        ):
+            write_private(output / name, json.dumps(document, indent=2) + "\n")
+            written.append(output / name)
         write_private(
             output / "instance.json",
             json.dumps(
@@ -641,12 +565,15 @@ def materialize(
                     "engine_count": count,
                     "narwhal_version": metadata.version("narwhal-inference"),
                     "python_executable": sys.executable,
+                    **(recorded or {}),
                 },
                 indent=2,
             )
             + "\n",
         )
     except BaseException:
-        shutil.rmtree(output, ignore_errors=True)
+        # write_private refuses a file that exists, so each of these is this call's own.
+        for path in written:
+            path.unlink(missing_ok=True)
         raise
     return output

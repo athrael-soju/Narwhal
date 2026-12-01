@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
@@ -19,12 +20,14 @@ from pathlib import Path
 from subprocess import CompletedProcess, TimeoutExpired
 from unittest import mock
 
-from tools.observability.make_targets import TargetContract
-from tools.observability.start import cli as observe_cli
-from tools.observability.start import listeners as observe_listeners
-from tools.observability.start import readiness as observe_readiness
-from tools.observability.start import services as observe_services
-from tools.observability.start import stack as observe_stack
+import yaml
+
+from narwhal.observability.stack.make_targets import TargetContract
+from narwhal.observability.stack.start import cli as observe_cli
+from narwhal.observability.stack.start import listeners as observe_listeners
+from narwhal.observability.stack.start import readiness as observe_readiness
+from narwhal.observability.stack.start import services as observe_services
+from narwhal.observability.stack.start import stack as observe_stack
 
 
 def _container(
@@ -46,9 +49,20 @@ class FakeStack:
     def __init__(self, states: dict[str, list[observe_services.Container | None]]) -> None:
         self.states = {name: list(values) for name, values in states.items()}
         self.up_calls = 0
+        self.retired = 0
+        self.protected = 0
+
+    def retire_others(self) -> None:
+        self.retired += 1
 
     def up(self) -> None:
         self.up_calls += 1
+
+    def protect_grafana(self) -> None:
+        self.protected += 1
+
+    def grafana_headers(self) -> dict[str, str]:
+        return {"Authorization": f"Basic login-{self.protected}"}
 
     def container(self, service: str) -> observe_services.Container | None:
         values = self.states.get(service, [None])
@@ -57,8 +71,8 @@ class FakeStack:
         return values[0]
 
 
-def _healthy_get(url: str, timeout_s: float) -> tuple[int, str]:
-    del timeout_s
+def _healthy_get(url: str, timeout_s: float, *, headers: object = None) -> tuple[int, str]:
+    del timeout_s, headers
     if url.endswith("/-/ready"):
         return 200, "Prometheus Server is Ready."
     if url.endswith("/api/v1/status/buildinfo"):
@@ -130,6 +144,20 @@ class ListenerTests(unittest.TestCase):
     def test_invalid_prometheus_listener_reports_the_value(self) -> None:
         with self.assertRaisesRegex(observe_services.StartupError, "requires address:port"):
             observe_services.parse_prometheus_listener("127.0.0.1")
+
+    def test_grafana_bind_address_takes_no_port(self) -> None:
+        for address in ("127.0.0.1:13000", "[::1]:3000"):
+            with (
+                self.subTest(address=address),
+                self.assertRaisesRegex(observe_services.StartupError, "listens on port 3000"),
+            ):
+                observe_services.configured_services({"NARWHAL_GRAFANA_BIND_ADDRESS": address})
+        for address, host in (("192.0.2.10", "192.0.2.10"), ("::", "::"), ("[::1]", "::1")):
+            with self.subTest(address=address):
+                _, grafana = observe_services.configured_services(
+                    {"NARWHAL_GRAFANA_BIND_ADDRESS": address}
+                )
+                self.assertEqual(grafana.listener, observe_services.Listener(host, 3000))
 
     def test_expected_running_project_may_reuse_its_listener(self) -> None:
         service = observe_services.Service(
@@ -373,6 +401,28 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(launched["prometheus"].cid, self.prometheus.cid)
         self.assertEqual(launched["grafana"].cid, self.grafana.cid)
 
+    def test_grafana_reads_sign_in_once_its_admin_password_is_set(self) -> None:
+        """Health needs no login. The datasource and dashboard reads sign in as admin."""
+        stack = FakeStack({"prometheus": [self.prometheus], "grafana": [self.grafana]})
+        sent: dict[str, object] = {}
+
+        def get(url: str, timeout_s: float, *, headers: object = None) -> tuple[int, str]:
+            if ":3000" in url:
+                sent[url.rpartition(":3000")[2]] = headers
+            return _healthy_get(url, timeout_s)
+
+        observe_readiness.wait_ready(self.services, stack, get=get)
+        self.assertEqual(stack.protected, 1)
+        login = {"Authorization": "Basic login-1"}
+        self.assertEqual(
+            sent,
+            {
+                "/api/health": None,
+                "/api/datasources/name/Prometheus": login,
+                observe_readiness.DASHBOARD_PATH: login,
+            },
+        )
+
     def test_expected_image_is_required(self) -> None:
         stack = FakeStack(
             {
@@ -381,7 +431,7 @@ class ReadinessTests(unittest.TestCase):
             }
         )
         with self.assertRaisesRegex(
-            observe_services.StartupError, "expected prom/prometheus:v3.14.0"
+            observe_services.StartupError, "expected prom/prometheus:v3.16.0"
         ):
             observe_readiness.wait_ready(self.services, stack, get=_healthy_get)
 
@@ -568,12 +618,15 @@ class ReadinessTests(unittest.TestCase):
         config = (observe_stack.BASE / "prometheus.yml").read_text()
         self.assertIn("/etc/prometheus/targets/router.json", config)
         self.assertIn("url: http://<<targets>>/narwhal/targets", config)
-        self.assertNotIn("static_configs:", config)
+        # The only static list is the Alertmanager's; every scrape target is discovered.
+        self.assertEqual(config.count("static_configs:"), 1)
+        self.assertIn("        - targets: [<<alertmanagers>>]", config)
 
     def test_start_writes_targets_after_listener_ownership_check(self) -> None:
         calls: list[str] = []
         stack = mock.Mock(spec=observe_stack.Stack)
         stack.up.side_effect = lambda: calls.append("up")
+        stack.retire_others.side_effect = lambda: calls.append("retire")
         launched = {"prometheus": self.prometheus, "grafana": self.grafana}
         with (
             mock.patch.object(
@@ -588,11 +641,10 @@ class ReadinessTests(unittest.TestCase):
                 {},
                 stack,
                 self.contract,
-                target_writer=lambda contract, console, control, tools: calls.append(
-                    f"targets {console}"
-                ),
+                target_writer=lambda contract, tools: calls.append(f"targets {tools}"),
             )
-        self.assertEqual(calls, ["listeners", "targets http://127.0.0.1:18020/console", "up"])
+        # The same stack under another project gives up its listeners before they are checked.
+        self.assertEqual(calls, ["retire", "listeners", "targets None", "up"])
 
     def test_start_stages_the_tool_target_from_the_environment(self) -> None:
         stack = mock.Mock(spec=observe_stack.Stack)
@@ -609,9 +661,7 @@ class ReadinessTests(unittest.TestCase):
                 self.contract,
                 target_writer=writer,
             )
-        writer.assert_called_once_with(
-            self.contract, "http://127.0.0.1:18020/console", None, "127.0.0.1:18030"
-        )
+        writer.assert_called_once_with(self.contract, "127.0.0.1:18030")
 
     def test_start_reports_a_down_router_of_a_pair_as_a_warning(self) -> None:
         stack = mock.Mock(spec=observe_stack.Stack)
@@ -626,15 +676,15 @@ class ReadinessTests(unittest.TestCase):
             observe_cli.start({}, stack, self.contract, target_writer=mock.Mock())
         self.assertEqual(stderr.getvalue(), "warning: b reports down\n")
 
-    def test_start_refuses_an_unsafe_console_url_before_any_change(self) -> None:
+    def test_start_refuses_an_unsafe_tool_url_before_any_change(self) -> None:
         stack = mock.Mock(spec=observe_stack.Stack)
         writer = mock.Mock()
         with (
             mock.patch.object(observe_cli, "check_listeners") as listeners,
-            self.assertRaisesRegex(ValueError, "NARWHAL_CONTROL_CONSOLE_URL"),
+            self.assertRaisesRegex(ValueError, "NARWHAL_TOOL_METRICS_URL"),
         ):
             observe_cli.start(
-                {"NARWHAL_CONTROL_CONSOLE_URL": "javascript:alert(1)"},
+                {"NARWHAL_TOOL_METRICS_URL": "javascript:alert(1)"},
                 stack,
                 self.contract,
                 target_writer=writer,
@@ -651,7 +701,7 @@ class ReadinessTests(unittest.TestCase):
             }
         )
 
-        def wrong_datasource(url: str, timeout_s: float) -> tuple[int, str]:
+        def wrong_datasource(url: str, timeout_s: float, **_: object) -> tuple[int, str]:
             if url.endswith("/api/datasources/name/Prometheus"):
                 return 200, json.dumps({"type": "prometheus", "url": "http://127.0.0.9:9090"})
             return _healthy_get(url, timeout_s)
@@ -712,7 +762,9 @@ class ReadinessTests(unittest.TestCase):
                 self.assertEqual(calls[0]["NARWHAL_PROMETHEUS_URL"], expected)
                 self.assertEqual(calls[0]["NARWHAL_PROMETHEUS_LISTEN_ADDRESS"], bind)
 
-                def get(url: str, timeout_s: float, *, expected: str = expected) -> tuple[int, str]:
+                def get(
+                    url: str, timeout_s: float, *, expected: str = expected, **_: object
+                ) -> tuple[int, str]:
                     if url.endswith("/api/datasources/name/Prometheus"):
                         return 200, json.dumps({"type": "prometheus", "url": expected})
                     return _healthy_get(url, timeout_s)
@@ -742,6 +794,86 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         self.assertEqual(len(calls[0]["NARWHAL_RENDERER_TOKEN"]), 64)
         self.assertEqual(calls[0]["NARWHAL_RENDERER_TOKEN"], calls[1]["NARWHAL_RENDERER_TOKEN"])
+
+    def test_grafana_admin_password_is_random_private_and_never_on_a_command_line(self) -> None:
+        token = self._token()
+        calls: list[tuple[list[str], dict[str, object]]] = []
+
+        def runner(command: list[str], **kwargs: object) -> CompletedProcess[str]:
+            calls.append((command, kwargs))
+            return CompletedProcess(command, 0, "", "")
+
+        stack = observe_stack.ComposeStack(runner, {}, token)
+        stack.up()
+        stack.up()
+        stack.protect_grafana()
+        private = token.parent / "grafana-admin-password"
+        mounted = token.parent / "mounts" / "grafana-secrets" / "grafana-admin-password"
+        password = private.read_text()
+        self.assertRegex(password, r"^[0-9a-f]{64}$")
+        self.assertNotEqual(password, "admin")
+        self.assertEqual(stat.S_IMODE(private.stat().st_mode), 0o600)
+        # The Grafana user reads the copy. The mounts directory keeps other host users out.
+        self.assertEqual(mounted.read_text(), password)
+        self.assertEqual(stat.S_IMODE(mounted.stat().st_mode), 0o644)
+        self.assertEqual(stat.S_IMODE((token.parent / "mounts").stat().st_mode), 0o700)
+        command, kwargs = calls[-1]
+        reset = ["exec", "-T", "grafana", "grafana", "cli", "admin", "reset-admin-password"]
+        self.assertEqual(command[-8:], [*reset, "--password-from-stdin"])
+        self.assertEqual(kwargs["input"], password + "\n")
+        for command, kwargs in calls:
+            self.assertNotIn(password, " ".join(command))
+            self.assertNotIn(password, json.dumps(kwargs.get("env") or {}))
+
+    def test_the_rendered_compose_gives_grafana_the_password_file_and_no_default_anonymous(
+        self,
+    ) -> None:
+        compose = yaml.safe_load(observe_stack.COMPOSE_FILE.read_text())
+        grafana = compose["services"]["grafana"]
+        environment = grafana["environment"]
+        self.assertEqual(
+            environment["GF_SECURITY_ADMIN_PASSWORD__FILE"],
+            "/run/secrets/narwhal/grafana-admin-password",
+        )
+        self.assertNotIn("GF_SECURITY_ADMIN_PASSWORD", environment)
+        self.assertIn("./mounts/grafana-secrets:/run/secrets/narwhal:ro", grafana["volumes"])
+        self.assertEqual(
+            (environment["GF_AUTH_ANONYMOUS_ENABLED"], environment["GF_AUTH_ANONYMOUS_ORG_ROLE"]),
+            ("${NARWHAL_GRAFANA_ANONYMOUS:-false}", "Viewer"),
+        )
+
+    def test_grafana_grants_anonymous_viewers_only_on_a_loopback_listener(self) -> None:
+        for bind, anonymous in (
+            ("127.0.0.1", "true"),
+            ("127.0.0.2", "true"),
+            ("::1", "true"),
+            ("localhost", "true"),
+            ("0.0.0.0", "false"),
+            ("::", "false"),
+            ("198.51.100.7", "false"),
+            ("monitor.example", "false"),
+        ):
+            with self.subTest(bind=bind):
+                calls: list[dict[str, str]] = []
+
+                def runner(
+                    command: list[str], *, calls: list[dict[str, str]] = calls, **kwargs: object
+                ) -> CompletedProcess[str]:
+                    passed_env = kwargs.get("env")
+                    assert isinstance(passed_env, dict)
+                    calls.append(passed_env)
+                    return CompletedProcess(command, 0, "", "")
+
+                env = {"NARWHAL_GRAFANA_BIND_ADDRESS": bind, "NARWHAL_GRAFANA_ANONYMOUS": "true"}
+                observe_stack.ComposeStack(runner, env, self._token()).up()
+                self.assertEqual(calls[0]["NARWHAL_GRAFANA_ANONYMOUS"], anonymous)
+
+    def test_grafana_headers_sign_in_as_admin_with_the_private_password(self) -> None:
+        path = self._token()
+        stack = observe_stack.ComposeStack(mock.Mock(), {}, path)
+        password = observe_stack.admin_password(path.parent / observe_stack.ADMIN_PASSWORD)
+        login = base64.b64encode(f"admin:{password}".encode()).decode()
+        self.assertEqual(stack.grafana_headers(), {"Authorization": f"Basic {login}"})
 
     def test_a_changed_prometheus_config_or_rule_file_changes_the_compose_digest(self) -> None:
         config = self._token().parent / "prometheus.yml"
@@ -843,7 +975,7 @@ class ReadinessTests(unittest.TestCase):
         )
         calls = 0
 
-        def starting_get(url: str, timeout_s: float) -> tuple[int, str]:
+        def starting_get(url: str, timeout_s: float, **_: object) -> tuple[int, str]:
             nonlocal calls
             if url.endswith("/api/health"):
                 calls += 1
@@ -877,6 +1009,7 @@ class ReadinessTests(unittest.TestCase):
         with (
             mock.patch.object(observe_cli, "load_contract", return_value=self.contract),
             mock.patch.object(observe_cli, "ComposeStack"),
+            mock.patch.object(observe_cli, "compose_problem", return_value=None),
             mock.patch.object(
                 observe_cli, "start", side_effect=observe_services.StartupError("occupied")
             ),
@@ -885,6 +1018,27 @@ class ReadinessTests(unittest.TestCase):
             code = observe_cli.main(["--router-url", "http://router:8000"])
         self.assertEqual(code, 1)
         self.assertIn("observability startup failed: occupied", stderr.getvalue())
+
+    def test_a_host_without_compose_v2_is_named_before_the_stack_starts(self) -> None:
+        def missing(command: list[str]) -> CompletedProcess[str]:
+            return CompletedProcess(command, 1, "", "docker: unknown command: docker compose\n")
+
+        problem = observe_stack.compose_problem(missing)
+        self.assertIn("docker: unknown command: docker compose", problem or "")
+        self.assertIn("docker-compose-plugin", problem or "")
+        self.assertIsNone(
+            observe_stack.compose_problem(lambda command: CompletedProcess(command, 0, "", ""))
+        )
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(observe_cli, "compose_problem", return_value="no compose"),
+            mock.patch.object(observe_cli, "start") as started,
+            redirect_stderr(stderr),
+        ):
+            code = observe_cli.main(["--router-url", "http://router:8000"])
+        self.assertEqual(code, 1)
+        started.assert_not_called()
+        self.assertIn("observability startup failed: no compose", stderr.getvalue())
 
     def test_compose_commands_have_explicit_deadlines(self) -> None:
         calls: list[tuple[list[str], object]] = []
@@ -899,6 +1053,150 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(calls[0][1], observe_stack.COMPOSE_UP_TIMEOUT_S)
         self.assertEqual(calls[1][1], observe_services.COMMAND_TIMEOUT_S)
 
+    def test_the_project_is_named_after_the_fleet_in_composes_alphabet(self) -> None:
+        compose_rule = re.compile(r"[a-z0-9][a-z0-9_-]*")
+        self.assertEqual(
+            observe_stack.project_name("first-fleet"), "narwhal-observability-first-fleet"
+        )
+        names = {fleet: observe_stack.project_name(fleet) for fleet in ("a.b", "a-b", "a_b")}
+        for name in names.values():
+            self.assertRegex(name, compose_rule)
+        # A `.` that Compose does not take never makes two fleets one project.
+        self.assertEqual(len(set(names.values())), 3)
+
+    def test_stacks_of_two_fleets_run_every_compose_command_in_their_own_project(self) -> None:
+        commands: list[list[str]] = []
+
+        def runner(command: list[str], **kwargs: object) -> CompletedProcess[str]:
+            commands.append(command)
+            return CompletedProcess(command, 0, "", "")
+
+        for fleet in ("blue", "green"):
+            stack = observe_stack.ComposeStack(runner, {}, self._token(), fleet=fleet)
+            stack.up()
+            stack.container("prometheus")
+            stack.protect_grafana()
+        projects = [
+            command[command.index("--project-name") + 1]
+            for command in commands
+            if command[:2] == ["docker", "compose"]
+        ]
+        self.assertEqual(
+            projects,
+            ["narwhal-observability-blue"] * 3 + ["narwhal-observability-green"] * 3,
+        )
+
+    @staticmethod
+    def _docker(containers: dict[str, dict[str, str]], commands: list[list[str]]) -> Callable:
+        """Return a runner that answers `docker ps` from the containers' labels as Docker does."""
+
+        def runner(command: list[str], **kwargs: object) -> CompletedProcess[str]:
+            commands.append(command)
+            if command[:2] != ["docker", "ps"]:
+                return CompletedProcess(command, 0, "", "")
+            wanted = [
+                command[index + 1].removeprefix("label=").partition("=")
+                for index, word in enumerate(command)
+                if word == "--filter"
+            ]
+            template = command[command.index("--format") + 1]
+            lines = []
+            for cid, labels in containers.items():
+                if all(
+                    key in labels and (not sep or labels[key] == value)
+                    for key, sep, value in wanted
+                ):
+                    line = template.replace("{{.ID}}", cid)
+                    line = re.sub(
+                        r'\{\{\.Label "([^"]+)"\}\}',
+                        lambda match, labels=labels: labels.get(match.group(1), ""),
+                        line,
+                    )
+                    lines.append(line + "\n")
+            return CompletedProcess(command, 0, "".join(lines), "")
+
+        return runner
+
+    @staticmethod
+    def _labels(project: str, working_dir: str) -> dict[str, str]:
+        return {
+            "com.docker.compose.project": project,
+            "com.docker.compose.project.working_dir": working_dir,
+            "com.docker.compose.project.config_files": f"{working_dir}/compose.yml",
+            "com.docker.compose.service": "prometheus",
+        }
+
+    def test_retire_removes_other_projects_that_ran_from_this_state_directory(self) -> None:
+        commands: list[list[str]] = []
+        state = str(observe_stack.STATE.resolve())
+        stack_project = observe_stack.project_name("blue")
+        containers = {
+            "old2": self._labels("narwhal-observability-renamed", state),
+            "own1": self._labels(stack_project, state),
+            "other": self._labels("narwhal-observability-other", "/srv/elsewhere/runs/x"),
+        }
+        stack = observe_stack.ComposeStack(
+            self._docker(containers, commands), {}, self._token(), fleet="blue"
+        )
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            stack.retire_others()
+        self.assertEqual(commands[1], ["docker", "rm", "--force", "old2"])
+        self.assertEqual(len(commands), 2)
+        self.assertIn("Compose project narwhal-observability-renamed", stderr.getvalue())
+        self.assertIn("Its volumes stay.", stderr.getvalue())
+
+    def test_retire_removes_the_release_0_13_stack_started_from_its_checkout(self) -> None:
+        commands: list[list[str]] = []
+        # Release 0.13.0 ran `docker compose --project-directory <checkout>/tools/observability`
+        # without a project name, so Compose named the project after that directory.
+        checkout = "/home/operator/narwhal-0.13.0/tools/observability"
+        containers = {
+            f"old-{service}": {
+                **self._labels("observability", checkout),
+                "com.docker.compose.service": service,
+            }
+            for service in ("prometheus", "grafana", "renderer")
+        }
+        containers["unrelated"] = self._labels("observability", "/srv/observability")
+        stack = observe_stack.ComposeStack(
+            self._docker(containers, commands), {}, self._token(), fleet="blue"
+        )
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            stack.retire_others()
+        self.assertEqual(
+            commands[1],
+            ["docker", "rm", "--force", "old-prometheus", "old-grafana", "old-renderer"],
+        )
+        self.assertIn(
+            f"Compose project observability, which ran this stack from {checkout}",
+            stderr.getvalue(),
+        )
+
+    def test_retire_leaves_the_host_alone_when_only_this_project_ran_here(self) -> None:
+        commands: list[list[str]] = []
+        state = str(observe_stack.STATE.resolve())
+        containers = {"own1": self._labels(observe_stack.project_name("blue"), state)}
+        stack = observe_stack.ComposeStack(
+            self._docker(containers, commands), {}, self._token(), fleet="blue"
+        )
+        stack.retire_others()
+        self.assertEqual(len(commands), 1)
+
+    def test_main_names_the_project_after_the_fleet_name(self) -> None:
+        with (
+            mock.patch.dict(os.environ, {"NARWHAL_FLEET_NAME": "env-fleet"}, clear=True),
+            mock.patch.object(observe_cli, "ComposeStack") as stack,
+            mock.patch.object(observe_cli, "compose_problem", return_value=None),
+            mock.patch.object(observe_cli, "start"),
+        ):
+            argv = ["--router-url", "http://a:8000"]
+            self.assertEqual(observe_cli.main(argv), 0)
+            self.assertEqual(stack.call_args.kwargs["fleet"], "env-fleet")
+            self.assertEqual(observe_cli.main([*argv, "--fleet-name", "flag-fleet"]), 0)
+            self.assertEqual(stack.call_args.kwargs["fleet"], "flag-fleet")
+
     def test_main_reads_every_router_of_a_pair_and_the_targets_origin(self) -> None:
         cases = (
             (["--router-url", "http://a:8000", "--router-url", "http://b:8000"], {}),
@@ -911,6 +1209,7 @@ class ReadinessTests(unittest.TestCase):
                     os.environ, {**env, "NARWHAL_TARGETS_URL": "http://lb:8000"}, clear=True
                 ),
                 mock.patch.object(observe_cli, "ComposeStack"),
+                mock.patch.object(observe_cli, "compose_problem", return_value=None),
                 mock.patch.object(observe_cli, "start") as start,
             ):
                 self.assertEqual(observe_cli.main(argv), 0)
@@ -935,6 +1234,7 @@ class ReadinessTests(unittest.TestCase):
         with (
             mock.patch.object(observe_cli, "load_contract", return_value=self.contract),
             mock.patch.object(observe_cli, "ComposeStack"),
+            mock.patch.object(observe_cli, "compose_problem", return_value=None),
             mock.patch.object(observe_cli, "start", side_effect=timeout),
             redirect_stderr(stderr),
         ):

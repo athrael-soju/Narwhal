@@ -1,0 +1,44 @@
+{{- /*
+The routers accept connections only from HAProxy, the gate Jobs, the other router and
+monitoring, and with gateway.mode inferencePool from gateway.peers, the Gateway's pods. HAProxy
+and the Gateway's HTTPRoute forward only the serving routes, so a client that reaches either
+reaches no control route. The engine pods run on the host network, where a NetworkPolicy does
+not apply.
+*/ -}}
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-routers
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "router") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: narwhal
+      app.kubernetes.io/component: router
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- $peers := list "haproxy" "gate" "router" }}
+        {{- if and .Values.monitoring.enabled (not (.Values.monitoring.serviceMonitors).enabled) }}
+        {{- $peers = append $peers "prometheus" }}
+        {{- end }}
+        {{- range $peers }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: narwhal
+              app.kubernetes.io/component: {{ . }}
+        {{- end }}
+        {{- with .Values.networkPolicy.monitoring }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if eq .Values.gateway.mode "inferencePool" }}
+        {{- with .Values.gateway.peers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 8000
+{{- end }}

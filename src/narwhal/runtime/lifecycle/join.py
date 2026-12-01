@@ -92,6 +92,7 @@ def _forget_candidate(router: NarwhalRouter, spec: EngineSpec) -> None:
     if all(member.url.rstrip("/") != spec.url.rstrip("/") for member in router.membership):
         router.role_switch.forget(spec.url)
         router.engines.kv.forget(spec.url)
+        router.trust.forget(spec.url)
 
 
 async def _attestation_problem(
@@ -115,12 +116,10 @@ async def join_engine(
 ) -> JoinOutcome:
     """Validate `spec` out of placement and add it to a new generation when every check passes.
 
-    The checks are the readmission checks: health, process identity, attestation against the
-    engine contract, profile generation, the served model, the model identity of every member
-    that is not ejected or draining, one generation and a KV pair handoff with a live peer. The
-    reloaded profile store must hold a profile for every engine in the proposed set, and a
-    configured first-token calibration must cover every pair the new engine forms. The caller
-    holds `router.lifecycle.lock`.
+    The checks are the readmission checks, plus a KV pair handoff with a live peer. The reloaded
+    profile store must hold a profile for every engine in the proposed set. A configured first-token
+    calibration must cover every pair the new engine forms. The caller holds
+    `router.lifecycle.lock`.
     """
     manager = router.lifecycle
     current = router.membership

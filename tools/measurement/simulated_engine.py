@@ -387,8 +387,10 @@ class LlamacppWire:
 
 
 class TrtllmWire:
-    """trtllm-serve's routes: prompt-only tokenize, JSON iteration statistics and two-leg
-    disaggregation through `disaggregated_params`.
+    """trtllm-serve's routes.
+
+    They cover prompt-only tokenize, JSON iteration statistics and two-leg disaggregation
+    through `disaggregated_params`.
     """
 
     # Body fields the server refuses, as it refuses every field outside its request schema.

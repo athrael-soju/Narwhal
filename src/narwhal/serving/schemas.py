@@ -71,7 +71,7 @@ class AttemptFailuresOut(BaseModel):
 
 
 class EngineSeatsOut(BaseModel):
-    """One engine's seats; `0` means the engine has no seat limit for that phase."""
+    """One engine's seats. `0` means the engine has no seat limit for that phase."""
 
     prefill: int = 0
     decode: int = 0
@@ -154,10 +154,15 @@ class ThresholdsOut(BaseModel):
 
 
 class SLOOut(BaseModel):
-    """Latency targets used by placement and control."""
+    """Latency targets used by placement and control, and where they came from.
+
+    The source is the fleet's own targets, or targets `fleet-limits` derived from the profiles and
+    calibration.
+    """
 
     ttft_s: float
     tpot_s: float
+    origin: Literal["configured", "derived"] = "configured"
 
 
 class ResidentOut(BaseModel):
@@ -203,8 +208,9 @@ class AttainmentOut(BaseModel):
 
 
 class DemandEvidenceOut(BaseModel):
-    """Demand estimates, window coverage and risk events used to decide whether
-    a decode engine can move to prefill.
+    """Demand estimates, window coverage and risk events.
+
+    They decide whether a decode engine can move to prefill.
     """
 
     span_s: float = 0.0
@@ -226,7 +232,7 @@ class DemandEvidenceOut(BaseModel):
 class MonitoringStageOut(BaseModel):
     """Failure ledger for one monitoring stage.
 
-    `last_class` carries no exception message; `last_at` is on the router's monotonic clock.
+    `last_class` carries no exception message. `last_at` is on the router's monotonic clock.
     """
 
     failures: int = 0
@@ -475,6 +481,8 @@ class LifecycleRouterOut(BaseModel):
 
     controls_fleet: bool
     ready: bool
+    # SHA-256 of the fleet file the router loaded, empty when it was built in code.
+    fleet_sha256: str = ""
 
 
 class LifecycleEngineOut(BaseModel):
@@ -494,6 +502,8 @@ class LifecycleEngineOut(BaseModel):
     new_process_start: float | None
     checks: list[str]
     error: str
+    # The engine stays blocked until a new process replaces it: see the lifecycle docs.
+    relaunch: bool = False
 
 
 class LifecycleViewOut(BaseModel):

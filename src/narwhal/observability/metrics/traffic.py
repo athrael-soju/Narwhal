@@ -340,14 +340,21 @@ def render_outcomes(state: dict) -> list[str]:
 
 
 def render_slo(state: dict) -> list[str]:
-    """Render the latency budgets that define histogram buckets and admission."""
+    """Render the latency budgets that define histogram buckets and admission, with their origin.
+
+    The origin is `configured` from the fleet, or `derived` from the profiles and calibration.
+    """
     slo = state.get("slo") or {}
+    origin = str(slo.get("origin") or "configured")
     return metric_lines(
         "narwhal_slo_seconds",
-        "Configured service-level latency budget in seconds",
+        "Service-level latency budget in seconds, configured or derived as origin says",
         "gauge",
         [
-            ({"metric": metric, "slo": slo_label(float(slo[field]))}, float(slo[field]))
+            (
+                {"metric": metric, "slo": slo_label(float(slo[field])), "origin": origin},
+                float(slo[field]),
+            )
             for metric, field in (("ttft", "ttft_s"), ("tpot", "tpot_s"))
             if slo.get(field) is not None
         ],

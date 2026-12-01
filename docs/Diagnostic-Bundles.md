@@ -6,7 +6,7 @@ description: Collect a private bundle of Narwhal router state and local artifact
 
 `narwhal diagnostics collect` writes a router's `/health`, `/ready`, `/narwhal/state`, `/narwhal/lifecycle`, and `/metrics` GET responses and selected local artifacts to a fresh private directory.
 
-The collector sends the header `X-Narwhal-Diagnostic: true`, which only `/narwhal/state` and `/narwhal/lifecycle` honour. A standby or fenced router then returns its own documents from those two routes, which hold the failover block and lease state, in place of the HTTP 503 [fleet-state refusal](http-api/04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease).
+The collector sends the header `X-Narwhal-Diagnostic: true`, which only `/narwhal/state` and `/narwhal/lifecycle` honour. A standby or fenced router then returns its own documents from those two routes. They hold the failover block and lease state. The router does not return the HTTP 503 [fleet-state refusal](http-api/04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease).
 
 1. Create the parent directory.
 2. Run the collector with a fresh `--out` path per router.
@@ -30,7 +30,7 @@ The collector creates the bundle directory with mode `0700` and the bundle files
 | `--router URL` | required | Router base URL (HTTP or HTTPS) with host, optional port, and optional path. |
 | `--out PATH` | required | Fresh bundle directory inside an existing parent. |
 | `--fleet PATH` | optional | Fleet file to include. |
-| `--instance PATH` | optional | Dev instance directory with its current run, mutually exclusive with `--run`. |
+| `--instance PATH` | optional | Run directory of a `narwhal deploy --target local` fleet, such as `runs/dev`, with its current run. Mutually exclusive with `--run`. |
 | `--run PATH` | optional | Existing run directory to include, mutually exclusive with `--instance`. |
 | `--artifact PATH` | optional | Additional regular file to include, repeatable. |
 | `--source-timeout SECONDS` | `5` | Deadline for each source. |
@@ -43,12 +43,12 @@ Each source adds these files to the bundle:
 
 | Source | Selected by | Included files |
 | --- | --- | --- |
-| Dev instance | `--instance` | The instance's `instance.json`, `lifecycle.json`, and `fleet.json`, plus the run named in its lifecycle state, inside the instance directory |
-| Run directory | `--run` | `fleet.json`, `profiles.json`, `teardown.json`, `router-state.json`, command and stage records, process logs, stage stdout/stderr files, and the JSON, log, and stage output files directly under `engine-*` and `verify-*` directories |
+| Local fleet | `--instance` | The run directory's `instance.json`, `lifecycle.json`, and `fleet.json`, plus the run named in its lifecycle state, inside that directory |
+| Run directory | `--run` | `fleet.json`, `profiles.json`, `teardown.json`, `router-state.json`, command and stage records, process logs and stage stdout/stderr files. The JSON, log and stage output files directly under `engine-*` and `verify-*` directories. The stage runner's `launch/run.json`, and the JSON, log and stage output files of every attempt under `launch/stages` |
 | Request content | `--include-request-content` | `journal.jsonl` and the completion artifacts |
 | Files kept elsewhere | `--artifact` | Regular files on symlink-free paths, such as supervisor status, ingress logs, or deployment evidence |
 
-A source that exceeds `--max-source-bytes` is marked `truncated` and keeps its first `--max-source-bytes` bytes.
+When a source exceeds `--max-source-bytes`, the collector marks it `truncated` and keeps its first `--max-source-bytes` bytes.
 
 When an endpoint stalls after its headers or first bytes, its row records the HTTP status and the body received before the deadline. For a local file, the source deadline applies between reads.
 
@@ -60,7 +60,7 @@ Each source row records the source path or URL, collection timestamp, outcome, a
 
 Generated filenames are a four-digit source index plus a fixed label, such as `0003-artifact.json` or `0007-metrics.txt`.
 
-The manifest `status` is `success` when the collector collects every selected source. It is `partial` when a source fails, times out, exceeds its byte limit, or is excluded by policy.
+The manifest `status` is `success` when the collector collects every selected source. It is `partial` when a source fails, times out, exceeds its byte limit, or policy excludes it.
 
 When an artifact file write fails, its source row records `write_error`, and collection continues with the remaining sources and the manifest. A manifest file write failure exits with status `4`.
 
@@ -79,11 +79,11 @@ By default, the bundle excludes `journal.jsonl` and `completion.json`. It replac
 
 In either mode, credential redaction covers the values in:
 
-- recognised credential fields, authorization headers, URL credentials, credential query parameters, and launch arguments
+- recognised credential fields in snake case or camel case, such as `engine_key` and `engineKey`, authorization headers, URL credentials, credential query parameters, and launch arguments
 - `*_env` references in selected JSON sources
 - environment variables whose names identify credentials
 
-Selected credential files get an `excluded` outcome: `.env`, `.env.*`, `*.env`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`, `authorized_keys`, `credentials`, and `credentials.json`.
+Selected credential files get an `excluded` outcome: `*-secrets.*`, which covers the secrets file that `narwhal deploy init` writes beside a fleet, `.env`, `.env.*`, `*.env`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`, `authorized_keys`, `credentials`, and `credentials.json`.
 
 JSON and JSONL exports get field-level redaction that keeps the document structure and `*_env` reference names. In incomplete JSON and free-text logs, retained text ends at the first labelled credential or request field, including multiline and truncated values.
 

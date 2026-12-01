@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import math
 import re
 import sys
@@ -23,6 +22,7 @@ from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
+from ..logo import SMALL, art
 from . import lifecycle
 from .ask import PHASES
 
@@ -43,19 +43,6 @@ TREND_FRAMES = 240
 TICKS = "▁▂▃▄▅▆▇█"
 ROLE_STYLES = {"prefill": "cyan", "decode": "magenta"}
 STATE_STYLES = {"live": "green", "draining": "yellow", "ejected": "red", "quarantined": "red"}
-# The Narwhal logo in quadrant blocks: each row's characters and, per character, whether it
-# belongs to the tusk (t) or the body (b).
-LOGO = (
-    (" ▗▖", " tt"),
-    ("  ▝▐▖▖      ▄▖", "  tttt      bb"),
-    ("     ▀▐▌▄▟▛▀▀▀▜█▄", "     ttttbbbbbbbb"),
-    ("       ▘▜█▄▖ █  ▀█▄▖", "       ttttt b  bbbb"),
-    ("   ▗▄    ▗▖      ▐██▙", "   bb    bb      bbbb"),
-    (" ▝███▌   ▟▌    ▗▖▟█▀▀▘", " bbbbb   bb    bbbbbbb"),
-    ("    ▜▙▄▝▀▀   ▄▟██▛▘", "    bbbbbb   bbbbbb"),
-    ("      ▀▀██████▛▀▘", "      bbbbbbbbbbb"),
-)
-LOGO_STYLES = {"t": "bright_cyan", "b": "bright_white"}
 _SAMPLE = re.compile(r"^(narwhal_[a-z_]+)(?:\{([^}]*)\})?\s+(\S+)$")
 _LABEL = re.compile(r'(\w+)="([^"]*)"')
 Fetch = Callable[[str], tuple[dict[str, Any], str]]
@@ -96,9 +83,10 @@ def parse(at: float, state: dict[str, Any], metrics: str) -> Sample:
 
 
 def quantile(counts: dict[float, float], fraction: float) -> float | None:
-    """The quantile of a cumulative histogram, interpolated inside its bucket; None when empty.
+    """Return the quantile of a cumulative histogram, interpolated inside its bucket.
 
-    A quantile in the unbounded last bucket reports the highest finite bound.
+    Return None when the histogram is empty. A quantile in the unbounded last bucket reports the
+    highest finite bound.
     """
     bounds = sorted(counts)
     total = counts[bounds[-1]] if bounds else 0.0
@@ -140,7 +128,7 @@ def _rate(old: Sample | None, new: Sample, name: str) -> float | None:
 
 
 def view(old: Sample | None, new: Sample) -> dict[str, Any]:
-    """What one frame shows: `new` against `old`, the oldest sample in the window."""
+    """Return what one frame shows: `new` against `old`, the oldest sample in the window."""
     state = new.state
     pools = state.get("pools") or {}
     roles = {iid: role for role, members in pools.items() for iid in members}
@@ -163,7 +151,7 @@ def view(old: Sample | None, new: Sample) -> dict[str, Any]:
         for iid in sorted(set(roles) | set(resident))
     ]
     flips = state.get("flips") or []
-    # The flip list keeps a bounded history; the control counters keep the total.
+    # The flip list keeps a bounded history. The control counters keep the total.
     counted = (state.get("control") or {}).get("flips")
     switches = sum(counted.values()) if isinstance(counted, dict) else len(flips)
     return {
@@ -187,7 +175,7 @@ def view(old: Sample | None, new: Sample) -> dict[str, Any]:
 
 
 def _decision(state: dict[str, Any]) -> dict[str, Any] | None:
-    """The role controller's last decision: its result, the split it weighed and why."""
+    """Return the role controller's last decision: its result, the split it weighed and why."""
     decision = (state.get("control") or {}).get("last_decision")
     if not isinstance(decision, dict):
         return None
@@ -273,8 +261,10 @@ def render(shown: dict[str, Any], router: str) -> str:
 
 
 def trend(values: list[float | None]) -> str:
-    """One tick per frame between the lowest and highest value shown; a space where none was
-    read, and a middle tick while every value is the same.
+    """Return one tick per frame between the lowest and highest value shown.
+
+    A space marks a frame where no value was read. A middle tick marks every frame while all
+    values are the same.
     """
     read = [value for value in values if value is not None]
     low, high = (min(read), max(read)) if read else (0.0, 0.0)
@@ -302,8 +292,9 @@ class Context:
 
 
 class Tail:
-    """A strip as wide as the layout gives it: the newest cells at the right, and an empty
-    track to their left until enough frames arrive to fill it.
+    """A strip as wide as the layout gives it.
+
+    The newest cells sit at the right. An empty track fills the left until enough frames arrive.
     """
 
     def __init__(self, cells: list[tuple[str, str]], empty: tuple[str, str]) -> None:
@@ -335,18 +326,14 @@ class HistoryHeading:
 
 
 def logo() -> Text:
-    art = Text(no_wrap=True)
-    for row, (characters, parts) in enumerate(LOGO):
-        if row:
-            art.append("\n")
-        # One span per run of tusk or body, so each colour is set once.
-        for part, run in itertools.groupby(zip(characters, parts, strict=True), lambda c: c[1]):
-            art.append("".join(character for character, _ in run), LOGO_STYLES.get(part, ""))
-    return art
+    return art(SMALL)
 
 
 def history_cells(roles: list[str | None]) -> list[tuple[str, str]]:
-    """One cell per frame in the engine's role colour; a bar where the role changed."""
+    """Return one cell per frame in the role colour of the engine.
+
+    A bar marks a frame where the role changed.
+    """
     cells = []
     for at, role in enumerate(roles):
         before = roles[at - 1] if at else None
@@ -377,9 +364,11 @@ def panel(
     note: str | None = None,
     title: str = "narwhal dev watch",
 ) -> Panel:
-    """The terminal view of one frame; `history` holds the earlier frames, oldest first, and
-    `ages` the seconds since each recent switch that this view saw happen. `emblem` puts the
-    Narwhal logo beside the heading, and `note` adds a line about the load driving the fleet.
+    """Render the terminal view of one frame.
+
+    `history` holds the earlier frames, oldest first. `ages` holds the seconds since each recent
+    switch that this view saw happen. `emblem` puts the Narwhal logo beside the heading. `note`
+    adds a line about the load that drives the fleet.
     """
     switched = switched or set()
     counts = {role: sum(e["role"] == role for e in shown["engines"]) for role in ROLE_STYLES}
@@ -529,8 +518,10 @@ def run(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
-    """Return the last frame. Unless `once`, redraw every `interval` seconds until `frames`
-    frames are drawn or the user interrupts.
+    """Return the last frame, redrawing the view along the way.
+
+    Unless `once`, redraw every `interval` seconds until `frames` frames are drawn or the user
+    interrupts.
     """
     if not (math.isfinite(interval) and interval > 0):
         raise ValueError("--interval must be a positive number")
@@ -594,15 +585,18 @@ def _live(
     stop: Callable[[], bool] | None = None,
     note: Callable[[], str | None] | None = None,
 ) -> dict:
-    """Redraw until `frames` are drawn, `stop` returns true or the user interrupts; `note`
-    supplies a line about the load, and its presence titles the view as the demo.
+    """Redraw until `frames` are drawn, `stop` returns true or the user interrupts.
+
+    `note` supplies a line about the load. When it is present, the view has the title of the
+    demo.
     """
     title = "narwhal dev demo" if note else "narwhal dev watch"
     window: deque[Sample] = deque()
     history: deque[dict[str, Any]] = deque(maxlen=TREND_FRAMES - 1)
     shown: dict[str, Any] = {"status": "observed", "engines": []}
     roles: dict[str, str | None] = {}
-    # When this view saw each switch it counted; switches from before it began have no time.
+    # The time when this view saw each switch that it counted. Switches from before the view
+    # began have no time.
     seen: deque[float] = deque(maxlen=RECENT_SWITCHES)
     counted: int | None = None
     drawn = 0

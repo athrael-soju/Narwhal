@@ -16,7 +16,7 @@ FAST_RETRY = {"retry_base_s": 0.001, "retry_cap_s": 0.001}
 
 
 class RetryPlacementTests(HttpHarness):
-    """Two prefill and two decode engines; each test injects faults by engine or by leg."""
+    """Two prefill and two decode engines. Each test injects faults by engine or by leg."""
 
     def setUp(self):
         super().setUp()
@@ -66,7 +66,7 @@ class RetryPlacementTests(HttpHarness):
         return await self.engine(request)
 
     def inject(self, leg, fault):
-        """Fail the next `leg`; a connect fault refuses the next new connection instead."""
+        """Fail the next `leg`. A connect fault refuses the next new connection instead."""
         self.once = {"connect": True} if fault == "connect" else {leg: fault}
 
     def used(self, *legs):
@@ -120,6 +120,33 @@ class RetryPlacementTests(HttpHarness):
                     ("decode", prefill[0], decode[0], "allowed"),
                 )
                 self.assert_released()
+
+    def keep(self, *iids):
+        """Serve the fleet with only the named engines."""
+        self.cfg.engines = [spec for spec in self.cfg.engines if spec.iid in iids]
+
+    async def test_a_decode_engine_that_refuses_the_connection_keeps_its_producer(self):
+        # The decode leg never reached its engine, so the producer's KV is not suspect, and
+        # the engine left serves both legs of the retry.
+        self.keep("e0", "e3")
+        self.faults = {"e3": "connect"}
+        response = await self.post(self.client())
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            self.legs, [("e0", "prefill"), ("e3", "connect"), ("e0", "prefill"), ("e0", "decode")]
+        )
+        self.assertEqual(self.attempts(), [("decode", "e0", "e3", "allowed")])
+        self.assert_released()
+
+    async def test_an_engine_whose_decode_leg_failed_takes_no_leg_of_the_retry(self):
+        # Under aggregate fallback, the failed decode engine could otherwise take the prefill.
+        self.keep("e0", "e3")
+        self.faults = {"e3": "drop"}
+        response = await self.post(self.client())
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(response.json()["error"]["type"], "backend_unavailable")
+        self.assertEqual(self.legs, [("e0", "prefill"), ("e3", "decode")])
+        self.assert_released()
 
     async def test_a_retry_without_a_remaining_engine_ends_with_503(self):
         # Pinned engines keep their roles, so decode engines cannot take the prefill legs.

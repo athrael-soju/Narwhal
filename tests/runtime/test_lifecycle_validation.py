@@ -185,7 +185,12 @@ class LifecycleValidationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.manager.start_recovery_validation(["e0"]))
         self.manager.validation_failed(ValidationOutcome(failures={"e0": ["sidecar down"]}))
         self.assertEqual(self.manager.records["e0"].state, "blocked")
-        self.assertFalse(self.manager.start_recovery_validation(["e0"]))
+        # Its own automatic retry runs again, and fails the same way here.
+        self.assertTrue(self.manager.start_recovery_validation(["e0"]))
+        self.manager.validation_failed(ValidationOutcome(failures={"e0": ["sidecar down"]}))
+        self.assertEqual(self.manager.records["e0"].state, "blocked")
+        # A whole wave still waits for it.
+        self.assertFalse(self.manager.recovery_held("e3"))
         self.router.scheduler.eject("e3", "liveness")
         self.assertTrue(self.manager.start_recovery_validation(["e3"]))
         self.assertEqual(self.manager.records["e3"].state, "validating")
@@ -601,6 +606,8 @@ class LifecycleValidationTests(unittest.IsolatedAsyncioTestCase):
         outcome = await self.validate()
         self.assertEqual(set(outcome.failures), {"e0", "e3"})
         self.assertIn("no tokens", " ".join(outcome.failures["e0"]))
+        # Every gate before the fabric passed, so only a new process can clear it.
+        self.assertTrue(outcome.fabric_only("e0"))
         self.router.engines.prefill.side_effect = httpx.ReadTimeout("fabric")
         outcome = await self.validate()
         self.assertEqual(set(outcome.failures), {"e0", "e3"})
@@ -610,6 +617,7 @@ class LifecycleValidationTests(unittest.IsolatedAsyncioTestCase):
         self.router.engines.healthy.side_effect = [True, True, False]
         outcome = await self.validate()
         self.assertIn("final health failed after fabric validation", outcome.failures["e0"])
+        self.assertFalse(outcome.fabric_only("e0"))
         self.assertIn("e0", self.router.scheduler.draining)
 
     async def test_readmission_requires_complete_contract_and_eligible_peers(self):

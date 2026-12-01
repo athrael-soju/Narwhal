@@ -32,31 +32,40 @@ SNAPSHOTS = (
     ("metrics", "/metrics"),
 )
 # A router that does not control the fleet answers the state and lifecycle reads with its own
-# documents for this header, so the bundle keeps the evidence of a standby or a blocked takeover.
+# documents for this header. The bundle therefore keeps the evidence of a standby or a blocked
+# takeover.
 DIAGNOSTIC_HEADERS = {"x-narwhal-diagnostic": "true"}
 _REQUEST_FILES = {"journal.jsonl", "completion.json"}
 _SECRET_KEY = re.compile(
     r"(?:password|passwd|secret|token|api[_-]?key|authorization|private[_-]?key|credential)",
     re.I,
 )
+# Field names are matched in snake case, so `engineKey` reads as `engine_key`.
 _SECRET_FIELD = re.compile(
-    r"(?:^|[_-])(?:password|passwd|secret|token|api[_-]?key|authorization|"
-    r"private[_-]?key|credential[s]?|access[_-]?key)$",
+    r"(?:^|[_-])(?:password[s]?|passwd|secret|token|api[_-]?key|authorization|"
+    r"private[_-]?key|credential[s]?|access[_-]?key|engine[_-]?key)$",
     re.I,
 )
+_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _REQUEST_KEY = re.compile(
     r"^(?:messages|prompt|content|completion|request_body|response_body|text|input|output)$",
     re.I,
 )
 _SENSITIVE_TEXT = re.compile(
-    r"(?i)(?:[\"']?(?:[\w-]*[_-])?(?:password|passwd|secret|token|api[_-]?key|"
-    r"authorization|private[_-]?key|credential[s]?|access[_-]?key)[\"']?\s*[:=]\s*)"
+    r"(?i)(?:[\"']?(?:[\w-]*[_-])?(?:password[s]?|passwd|secret|token|api[_-]?key|"
+    r"authorization|private[_-]?key|credential[s]?|access[_-]?key|engine[_-]?key)[\"']?"
+    r"\s*[:=]\s*)"
 )
 _REQUEST_TEXT = re.compile(
     r"(?i)(?:\b(?:messages|prompt|content|completion|request_body|response_body|text|input|"
     r"output)[\"']?\s*[:=]\s*)"
 )
 _REDACTED = "[REDACTED]"
+
+
+def _secret_field(name: str) -> bool:
+    """Return whether a field or argument name holds a credential, in any of its spellings."""
+    return bool(_SECRET_FIELD.search(_CAMEL_BOUNDARY.sub("_", name)))
 
 
 def _now() -> str:
@@ -79,7 +88,7 @@ class Redactor:
                 if str(key).endswith("_env") and isinstance(item, str):
                     if secret := os.environ.get(item):
                         self.secrets.add(secret)
-                elif _SECRET_FIELD.search(str(key)) and isinstance(item, str) and item:
+                elif _secret_field(str(key)) and isinstance(item, str) and item:
                     self.secrets.add(item)
                 self.references(item)
         elif isinstance(value, list):
@@ -110,7 +119,7 @@ class Redactor:
             for key, item in value.items():
                 if str(key).endswith("_env") and isinstance(item, str):
                     result[key] = item
-                elif _SECRET_FIELD.search(str(key)) or (
+                elif _secret_field(str(key)) or (
                     not self.include_request_content and _REQUEST_KEY.fullmatch(str(key))
                 ):
                     result[key] = _REDACTED
@@ -130,7 +139,7 @@ class Redactor:
                     hide_next = (
                         isinstance(item, str)
                         and item.startswith("--")
-                        and bool(_SECRET_FIELD.search(item.removeprefix("--")))
+                        and _secret_field(item.removeprefix("--"))
                     )
             return result_list
         return self.text(value) if isinstance(value, str) else value
@@ -146,8 +155,8 @@ class Redactor:
                 try:
                     rows.append(json.dumps(self.value(json.loads(line)), ensure_ascii=False))
                 except ValueError:
-                    # A truncated or multiline value has no reliable closing delimiter;
-                    # all text after a sensitive field start is omitted.
+                    # A truncated or multiline value has no reliable closing delimiter.
+                    # All text after the start of a sensitive field is omitted.
                     matches = [_SENSITIVE_TEXT.search(line)]
                     if not self.include_request_content:
                         matches.append(_REQUEST_TEXT.search(line))
@@ -175,8 +184,10 @@ def _write(path: Path, data: bytes) -> None:
 
 
 def _credential_file(path: Path) -> bool:
+    # `narwhal deploy init` writes a fleet's secrets beside it as `<fleet>-secrets.yaml`.
     return (
-        path.name == ".env"
+        path.stem.endswith("-secrets")
+        or path.name == ".env"
         or path.name.startswith(".env.")
         or path.suffix.lower() in {".env", ".pem", ".key", ".p12", ".pfx"}
         or path.name
@@ -237,6 +248,12 @@ def _selected(run: Path, include_request_content: bool) -> list[Path]:
         "verify-*/*.log",
         "verify-*/*.stdout",
         "verify-*/*.stderr",
+        # A stage runner's record and each stage attempt's files, as the local target keeps them.
+        "launch/run.json",
+        "launch/stages/**/*.json",
+        "launch/stages/**/*.log",
+        "launch/stages/**/*.stdout",
+        "launch/stages/**/*.stderr",
     ):
         files.extend(sorted(run.glob(pattern)))
     if include_request_content:
@@ -465,7 +482,9 @@ def add_commands(commands: Any) -> None:
     collect_parser.add_argument("--fleet", type=Path, help="Fleet JSON to include")
     selection = collect_parser.add_mutually_exclusive_group()
     selection.add_argument(
-        "--instance", type=Path, help="Select the current run from a dev instance"
+        "--instance",
+        type=Path,
+        help="Select the current run from a local fleet's run directory, such as runs/dev",
     )
     selection.add_argument("--run", type=Path, help="Select an existing run directory")
     collect_parser.add_argument(

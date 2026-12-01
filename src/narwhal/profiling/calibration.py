@@ -36,10 +36,12 @@ from .probe.engine import engine_context_limit, make_prompt
 from .probe.fleet import device_key
 from .tasks import cancel_tasks
 
-# At an input one token below the context limit, an SGLang decode leg asked for one output token
-# ended its stream without a token in most live attempts, so each calibration request asks for
-# at least two output tokens.
+# An SGLang decode leg that asks for one output token, at an input one token below the context
+# limit, ends its stream without a token in most live attempts. Each calibration request therefore
+# asks for at least two output tokens.
 MIN_OUTPUT_TOKENS = 2
+# Fewer first-token samples per directed group and input length are not evidence.
+MIN_SAMPLES_PER_GROUP = 100
 
 SCHEMA = "narwhal.first-token-calibration"
 RECALIBRATE = "recalibrate with narwhal-check --calibrate-first-token"
@@ -65,13 +67,19 @@ def _finite(value: Any) -> TypeGuard[float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+# A group's candidate deadline: the larger of its slowest first token and this multiple of its
+# p99, plus this many seconds.
+P99_FACTOR = 1.2
+CANDIDATE_PAD_S = 0.5
+
+
 def candidate_deadline(samples: list[float]) -> tuple[float, float, float]:
     if not samples or any(not math.isfinite(value) or value < 0 for value in samples):
         raise ValueError("candidate deadline requires finite completed timings")
     ordered = sorted(samples)
     p99 = ordered[math.ceil(0.99 * len(ordered)) - 1]
     maximum = ordered[-1]
-    return p99, maximum, max(maximum, 1.2 * p99) + 0.5
+    return p99, maximum, max(maximum, P99_FACTOR * p99) + CANDIDATE_PAD_S
 
 
 def calibration_rounds(pairs: list[Pair], slots: Mapping[str, str]) -> list[list[Pair]]:
@@ -189,9 +197,12 @@ def evidence_problems(
         or any(type(value) is not int or value < 1 for value in lengths)
         or len(set(lengths)) != len(lengths)
         or type(repeats) is not int
-        or repeats < 100
+        or repeats < MIN_SAMPLES_PER_GROUP
     ):
-        problems.append("first-token calibration lacks at least 100 samples per input length")
+        problems.append(
+            f"first-token calibration lacks at least {MIN_SAMPLES_PER_GROUP} samples per "
+            "input length"
+        )
         return problems
     expected_groups = {
         (src, dst, length)
@@ -317,6 +328,8 @@ class CalibrationCheck:
     candidate_deadline_s: float | None = None
     engines: dict[str, EngineLabel] = field(default_factory=dict)
     process_starts: dict[str, float] = field(default_factory=dict)
+    # The longest target input length the calibration measured.
+    longest_input_tokens: int | None = None
 
     def at_starts(self, starts: Mapping[str, float]) -> CalibrationCheck:
         if not self.engines:
@@ -399,6 +412,7 @@ async def verify_calibration(
         candidate_deadline_s=document["candidate_deadline_s"],
         engines=labels,
         process_starts=dict(document["process_starts"]),
+        longest_input_tokens=max(document["input_tokens"]),
     )
 
 
@@ -736,7 +750,8 @@ async def calibrate(
             action="measure",
         )
     activity.use(used)
-    # Each lockstep step is one step: sweep 1 steps each group alone, later sweeps each round.
+    # In sweep 1 each group is a lockstep step on its own. In later sweeps each round is a
+    # lockstep step.
     activity.plan(
         sum(
             len(phase) * len(targets) + (samples_per_group - 1) * len(targets) * len(rounds)
@@ -788,8 +803,8 @@ async def calibrate(
                     else {}
                 )
                 if switcher.engine_held:
-                    # Only the measured engines switch roles, so only they are restored; a
-                    # serving member keeps the role its router sets meanwhile.
+                    # Only the measured engines switch roles, so only they are restored. A serving
+                    # member keeps the role its router sets meanwhile.
                     roles = await current_roles(
                         switcher,
                         sizing,
@@ -889,7 +904,7 @@ async def calibrate(
             if current.process_digest != started[spec.iid].process_digest:
                 changed.append(spec.iid)
     complete = (
-        samples_per_group >= 100
+        samples_per_group >= MIN_SAMPLES_PER_GROUP
         and not unmeasured
         and not changed
         and not generation_errors

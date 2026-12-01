@@ -14,9 +14,33 @@ AGENTS.md
 **/engine.env
 config/fleet.*.json
 config/fleet.json
+config/fleet.yaml
+config/fleet.*.yaml
 !config/fleet.example.json
+!config/fleet.example.yaml
+config/*.secrets
+config/*-secrets.*
+config/**/*-secrets.*
+config/fleet-*.yaml
+!config/fleet-secrets.example.yaml
 !config/fleet.stub.json
 **/__pycache__
 .env
 .env.*
-!.env.example
+# Private configuration and working files, as .gitignore keeps them out of the repository.
+config/deployment.env
+config/hosts.*.json
+!config/hosts.example.json
+config/engine-launch.*.json
+!config/engine-launch.example.json
+config/fleet-control.*.json
+config/helm/
+config/*.known_hosts
+.claude/
+# narwhal deploy's default run directory, and the fleet, Secrets and known-hosts files the
+# getting-started pages write in the working directory.
+.narwhal
+narwhal-fleet.yaml
+narwhal-fleet-secrets.yaml
+ssh.known_hosts
+.cache

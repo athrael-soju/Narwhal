@@ -61,7 +61,7 @@ class MonitoringLedgerTests(unittest.TestCase):
         self.assertEqual(ledger.degraded, "OSError:handoff")
 
     def test_stage_records_its_outcome_and_lets_cancellation_through(self):
-        """A failed stage logs its traceback; a cancelled stage records nothing."""
+        """A failed stage logs its traceback. A cancelled stage records nothing."""
         ledger = MonitoringLedger()
         with (
             self.assertLogs("narwhal.monitoring_loop", level="ERROR") as logs,
@@ -152,7 +152,7 @@ class MonitoringPassTests(unittest.IsolatedAsyncioTestCase):
         periodic.assert_not_awaited()
 
     async def test_a_pending_refusal_wakes_control_only_with_decode_recovery(self):
-        """Decode load alone arms nothing; a monitoring pass wakes control for a refusal."""
+        """Decode load alone arms nothing. A monitoring pass wakes control for a refusal."""
         expand = self.router.scheduler.th.expand
         # The opening move to decode waits out the cooldown, and no early evaluation arms.
         self.router.scheduler.th.cooldown_s = 0.0
@@ -192,34 +192,63 @@ class MonitoringPassTests(unittest.IsolatedAsyncioTestCase):
         observe.assert_called()
         self.assertGreaterEqual(observe.call_args.args[0], 0.0)
 
+    async def _busy_after_wake(self, woke):
+        """Wake the monitoring loop once and return the busy seconds it then reports."""
+        woke.clear()
+        self.router.control_wakeup.set()
+        await asyncio.wait_for(woke.wait(), timeout=5.0)
+        return self.router.monitoring.event_loop_busy_s
+
+    async def _woken_monitor_loop(self, **kwargs):
+        """Start a monitoring loop that wakes only when the test sets the control wakeup."""
+        self.router.cfg.monitor_interval_s = 3600.0
+        woke = asyncio.Event()
+
+        async def urgent(_router):
+            woke.set()
+
+        self.enterContext(patch.object(monitoring, "urgent_control_once", side_effect=urgent))
+        task = asyncio.create_task(monitoring.monitor_loop(self.router, **kwargs))
+
+        async def stop():
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+        self.addAsyncCleanup(stop)
+        return woke
+
+    async def test_event_loop_busy_reports_cpu_seconds_since_the_loop_started(self):
+        """Each wake publishes the CPU source's advance since the monitoring loop began."""
+        cpu = [40.0]
+        woke = await self._woken_monitor_loop(cpu_time=lambda: cpu[0])
+        self.assertEqual(await self._busy_after_wake(woke), 0.0)
+        cpu[0] = 40.25
+        self.assertEqual(await self._busy_after_wake(woke), 0.25)
+        self.assertEqual(await self._busy_after_wake(woke), 0.25)
+        cpu[0] = 42.0
+        self.assertEqual(await self._busy_after_wake(woke), 2.0)
+
     async def test_event_loop_busy_rises_with_loop_cpu_and_holds_while_idle(self):
-        """Loop-thread CPU raises the counter; sleeping and worker threads leave it flat."""
-        self.router.cfg.monitor_interval_s = 0.01
-        ledger = self.router.monitoring
+        """Loop-thread CPU raises the counter. Sleeping and worker threads leave it flat."""
 
         def spin(seconds):
             start = time.thread_time()
             while time.thread_time() - start < seconds:
                 pass
 
-        with patch.object(monitoring, "monitor_once", new=AsyncMock()):
-            task = asyncio.create_task(monitoring.monitor_loop(self.router))
-            await asyncio.sleep(0.05)
-            b0 = ledger.event_loop_busy_s
-            spin(0.1)
-            await asyncio.sleep(0.05)
-            b1 = ledger.event_loop_busy_s
-            self.assertGreaterEqual(b1 - b0, 0.09)
-            await asyncio.sleep(0.3)
-            b2 = ledger.event_loop_busy_s
-            self.assertLess(b2 - b1, 0.05)
-            await asyncio.to_thread(spin, 0.2)
-            await asyncio.sleep(0.05)
-            b3 = ledger.event_loop_busy_s
-            self.assertLess(b3 - b2, 0.05)
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
+        # The loop wakes only when the test asks, so each window holds one wake of overhead.
+        woke = await self._woken_monitor_loop()
+        b0 = await self._busy_after_wake(woke)
+        spin(0.2)
+        b1 = await self._busy_after_wake(woke)
+        self.assertGreaterEqual(b1 - b0, 0.2)
+        await asyncio.sleep(0.3)
+        b2 = await self._busy_after_wake(woke)
+        self.assertLess(b2 - b1, 0.02)
+        await asyncio.to_thread(spin, 0.3)
+        b3 = await self._busy_after_wake(woke)
+        self.assertLess(b3 - b2, 0.02)
 
     async def test_urgent_control_preserves_demand_sampling_cadence(self):
         """Scheduled monitoring passes retain ownership of demand sampling."""
@@ -309,28 +338,196 @@ class MonitoringPassTests(unittest.IsolatedAsyncioTestCase):
             self.router.lifecycle.records.clear()
             self.router.scheduler.draining.clear()
             self.router.scheduler.ejected["e0"] = self.router._clock() - 100
+            control = [True]
+
+            async def validate(*_args, outcome=outcome, fenced=fenced, control=control, **_kwargs):
+                # A fenced case loses the lease while validation runs.
+                control[0] = not fenced
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome
+
             with self.subTest(outcome=outcome, fenced=fenced), ExitStack() as stack:
                 stack.enter_context(
                     patch.object(self.router.engines, "healthy", new=AsyncMock(return_value=True))
                 )
                 stack.enter_context(patch.object(monitoring, "attested", new=answering))
                 stack.enter_context(
-                    patch.object(monitoring, "controls_fleet", return_value=not fenced)
-                )
-                stack.enter_context(
                     patch.object(
                         monitoring,
-                        "validate_readmission",
-                        new=AsyncMock(
-                            side_effect=outcome if isinstance(outcome, Exception) else None,
-                            return_value=outcome,
-                        ),
+                        "controls_fleet",
+                        side_effect=lambda _r, control=control: control[0],
                     )
                 )
+                stack.enter_context(patch.object(monitoring, "validate_readmission", new=validate))
                 stack.enter_context(self.assertLogs("narwhal.monitoring_loop", level="WARNING"))
                 self.assertEqual(await readmit(self.router, 0), [])
             self.assertEqual(self.router.lifecycle.records["e0"].state, "blocked")
             self.assertIn("e0", self.router.scheduler.ejected)
+
+    async def test_a_router_that_does_not_control_the_fleet_runs_no_monitoring_pass(self):
+        """A primary whose lease lapsed waits like a standby, before its fence."""
+        self.router.cfg.monitor_interval_s = 0.01
+        lease = self.enterContext(patch.object(self.router, "lease", create=True))
+        lease.valid.return_value = False
+        with (
+            patch.object(monitoring, "monitor_once", new=AsyncMock()) as periodic,
+            patch.object(monitoring, "urgent_control_once", new=AsyncMock()) as urgent,
+        ):
+            task = asyncio.create_task(monitoring.monitor_loop(self.router))
+            self.router.control_wakeup.set()
+            await asyncio.sleep(0.1)
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+        self.assertFalse(self.router.standby)
+        periodic.assert_not_awaited()
+        urgent.assert_not_awaited()
+
+    async def test_a_router_that_loses_control_during_the_health_probes_acts_on_no_engine(self):
+        """Neither recovery nor liveness ejects, releases or validates an engine after a fence."""
+        self.router.cfg.engine_contract = fleet(
+            self.router.cfg.profiles_path.parent
+        ).engine_contract
+        self.router.cfg.liveness_misses = 1
+        self.router.scheduler.eject("e0", "liveness")
+        lease = self.enterContext(patch.object(self.router, "lease", create=True))
+        lease.valid.return_value = True
+
+        async def fence(_url):
+            lease.valid.return_value = False
+            return False
+
+        validate = AsyncMock(return_value=ValidationOutcome(starts={"e0": 101}))
+        with (
+            patch.object(self.router.engines, "healthy", new=AsyncMock(side_effect=fence)),
+            patch.object(monitoring, "validate_readmission", new=validate),
+        ):
+            self.assertEqual(await sweep_liveness(self.router), [])
+        self.assertNotIn("e3", self.router.scheduler.ejected)
+        lease.valid.return_value = True
+
+        async def healthy(_url):
+            lease.valid.return_value = False
+            return True
+
+        with (
+            patch.object(self.router.engines, "healthy", new=AsyncMock(side_effect=healthy)),
+            patch.object(monitoring, "attested", new=answering),
+            patch.object(monitoring, "validate_readmission", new=validate),
+        ):
+            self.assertEqual(await readmit(self.router, 0), [])
+        validate.assert_not_awaited()
+        self.assertNotIn("e0", self.router.lifecycle.records)
+        self.assertIn("e0", self.router.scheduler.ejected)
+
+    async def test_a_failed_automatic_recovery_is_tried_again_with_backoff_until_it_passes(self):
+        # Two engines that come back with their node fail one fabric check 8 s after the node
+        # returns. They are retried with backoff and are not held out until an operator resets them.
+        self.router.cfg.engine_contract = fleet(
+            self.router.cfg.profiles_path.parent
+        ).engine_contract
+        now = [1000.0]
+        self.router._clock = lambda: now[0]
+        self.router.scheduler.eject("e0", "liveness")
+        failed = ValidationOutcome(
+            failures={"e0": ["fabric e0->e3: EngineError: decode leg failed (504)"]}
+        )
+        validate = AsyncMock(side_effect=[failed, failed, ValidationOutcome(starts={"e0": 101})])
+        healthy = AsyncMock(return_value=True)
+        with (
+            patch.object(self.router.engines, "healthy", new=healthy),
+            patch.object(monitoring, "attested", new=answering),
+            patch.object(monitoring, "validate_readmission", new=validate),
+            self.assertLogs("narwhal.monitoring_loop", level="INFO") as logged,
+        ):
+            self.assertEqual(await readmit(self.router, 0), [])
+            self.assertEqual(self.router.lifecycle.records["e0"].state, "blocked")
+            # What the router's Lease tells the fleet controller.
+            self.assertEqual(
+                self.router.lifecycle.held_out(),
+                {"e0": "blocked: fabric e0->e3: EngineError: decode leg failed (504)"},
+            )
+            # 5 s after the failure, then 10 s after the first retry.
+            for step, tries in ((4.9, 1), (0.1, 2), (9.9, 2), (0.1, 3)):
+                now[0] += step
+                back = await readmit(self.router, 0)
+                self.assertEqual(validate.await_count, tries, step)
+        self.assertEqual(back, ["e0"])
+        self.assertEqual(self.router.lifecycle.records["e0"].state, "active")
+        self.assertNotIn("e0", self.router.scheduler.draining)
+        self.assertEqual(self.router.lifecycle.retries, {})
+        self.assertEqual(self.router.lifecycle.held_out(), {})
+        held = [r.getMessage() for r in logged.records if r.getMessage().startswith("held")]
+        self.assertEqual(len(held), 2, held)
+        self.assertIn("decode leg failed (504); trying again in 5s", held[0])
+        self.assertIn("trying again in 10s", held[1])
+
+    async def test_an_engine_that_fails_only_its_kv_transfers_is_marked_for_a_relaunch(self):
+        # A decode engine frozen for 65 s comes back healthy and attested under its own process. It
+        # fails only the fabric pairs, since its peer has invalidated its transfer agent.
+        self.router.cfg.engine_contract = fleet(
+            self.router.cfg.profiles_path.parent
+        ).engine_contract
+        now = [1000.0]
+        self.router._clock = lambda: now[0]
+        self.router.scheduler.eject("e0", "liveness")
+        fabric = ValidationOutcome(checks={"e0": ["health", "process identity"]})
+        fabric.fail_fabric("e0", "fabric e0->e3: EngineError: decode leg failed (502)")
+        other = ValidationOutcome()
+        other.fail("e0", "attestation unreadable: HTTPStatusError")
+        validate = AsyncMock(
+            side_effect=[fabric, other, fabric, ValidationOutcome(starts={"e0": 1})]
+        )
+        lifecycle = self.router.lifecycle
+        with (
+            patch.object(self.router.engines, "healthy", new=AsyncMock(return_value=True)),
+            patch.object(monitoring, "attested", new=answering),
+            patch.object(monitoring, "validate_readmission", new=validate),
+            self.assertLogs("narwhal.monitoring_loop", level="INFO"),
+        ):
+            marks = []
+            while validate.await_count < 4:
+                before = validate.await_count
+                await readmit(self.router, 0)
+                if validate.await_count > before:
+                    marks.append(lifecycle.view()["engines"]["e0"]["relaunch"])
+                now[0] += 1.0
+        self.assertEqual(marks, [True, False, True, False])
+        self.assertEqual(lifecycle.records["e0"].state, "active")
+        self.assertEqual(lifecycle.relaunch, set())
+
+    async def test_retries_wait_up_to_a_minute_and_stop_with_an_operator_drain(self):
+        self.router.cfg.engine_contract = fleet(
+            self.router.cfg.profiles_path.parent
+        ).engine_contract
+        now = [1000.0]
+        self.router._clock = lambda: now[0]
+        self.router.scheduler.eject("e0", "liveness")
+        failed = ValidationOutcome(failures={"e0": ["fabric check failed"]})
+        validate = AsyncMock(return_value=failed)
+        times = []
+        with (
+            patch.object(self.router.engines, "healthy", new=AsyncMock(return_value=True)),
+            patch.object(monitoring, "attested", new=answering),
+            patch.object(monitoring, "validate_readmission", new=validate),
+            self.assertLogs("narwhal.monitoring_loop", level="WARNING"),
+        ):
+            await readmit(self.router, 0)
+            while validate.await_count < 8:
+                now[0] += 1.0
+                before = validate.await_count
+                await readmit(self.router, 0)
+                if validate.await_count > before:
+                    times.append(now[0] - 1000.0)
+        gaps = [later - earlier for earlier, later in zip([0.0, *times], times, strict=False)]
+        self.assertEqual(gaps, [5.0, 10.0, 20.0, 40.0, 60.0, 60.0, 60.0])
+        # An operator's drain takes the engine from automatic recovery.
+        self.router.lifecycle.records.pop("e0")
+        self.router.scheduler.draining.discard("e0")
+        self.router.lifecycle.begin(["e0"], wave=False, deadline_s=60, restart=False)
+        self.assertEqual(self.router.lifecycle.retries, {})
+        self.assertEqual(self.router.lifecycle.due_retries(), [])
 
     async def test_full_outage_recovery_waits_for_every_peer_and_readmits_atomically(self):
         """Recovery from a total outage waits for every engine to pass health and wave checks."""

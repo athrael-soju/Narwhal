@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from narwhal.deployment.launch_engine.backend import launcher
-from narwhal.deployment.launch_engine.plan import check_shared_memory
+from narwhal.deployment.launch_engine.plan import check_shared_memory, gpu_transport
 
 
 def selected_launch(document: dict, role: str, env: dict[str, str]) -> dict:
@@ -36,11 +36,7 @@ def selected_launch(document: dict, role: str, env: dict[str, str]) -> dict:
     transfer = dict(entry.get("transfer", {}))
     if transfer.get("transport") not in {"ucx_tcp", "ucx_rdma"}:
         raise ValueError(f"{role}: declare ucx_tcp or ucx_rdma transfer")
-    gpu_tls = transfer.get("gpu_tls", "cuda" if visibility == "CUDA_VISIBLE_DEVICES" else "rocm")
-    allowed_gpu_tls = {"cuda", "cuda_copy"} if visibility == "CUDA_VISIBLE_DEVICES" else {"rocm"}
-    if gpu_tls not in allowed_gpu_tls:
-        raise ValueError(f"{role}: transfer.gpu_tls is incompatible with the GPU runtime")
-    transfer["gpu_tls"] = gpu_tls
+    transfer["gpu_tls"] = gpu_transport(role, transfer, visibility)
     net = transfer.get("net_devices", "")
     if not isinstance(net, str):
         raise ValueError(f"{role}: transfer.net_devices must name the UCX devices")
@@ -114,12 +110,13 @@ def selected_launch(document: dict, role: str, env: dict[str, str]) -> dict:
 
 
 def expose_colocated_gpus(launches: dict[str, dict], hosts: list[list[str]]) -> None:
+    """Show each CUDA IPC engine the GPUs of the CUDA IPC engines on its host, after its own."""
     for roles in hosts:
         cuda = [
             role
             for role in roles
             if role in launches
-            and launches[role]["gpu_visibility_env"] == "CUDA_VISIBLE_DEVICES"
+            and launches[role]["transfer"]["gpu_tls"] == "cuda"
             and "shared_device" not in launches[role]
         ]
         for role in cuda:
@@ -135,3 +132,39 @@ def load_launches(path: Path, roles: list[str], envs: dict[str, dict[str, str]])
         raise ValueError("NARWHAL_LAUNCH_CONFIG must select the supplied per-engine launch file")
     document = json.loads(path.read_text())
     return {role: selected_launch(document, role, envs[role]) for role in roles}
+
+
+def profiling_limits(launches: dict[str, dict], fleet: dict) -> dict:
+    """Return the profiling-limits document from each engine's sequence limit."""
+    limits = {}
+    for role, record in launches.items():
+        runtime = record.get("runtime", {})
+        try:
+            limit = launcher(runtime.get("backend")).sequence_limit(runtime)
+        except ValueError as error:
+            raise ValueError(f"{role}: {error}") from None
+        limits[f"n{role.removeprefix('engine-')}"] = limit
+    if set(limits) != {engine["iid"] for engine in fleet["engines"]}:
+        raise ValueError("Engine launch roles must match the fleet IDs for profiling")
+    return {"schema": "narwhal.profiling-limits", "schema_version": 1, "engines": limits}
+
+
+def check_hardware(fleet: dict, launches: dict[str, dict]) -> None:
+    """Refuse a fleet whose `hardware` fields differ from an engine's launch record.
+
+    `narwhal-engine inspect-host` checks each launch record against its host's GPUs, so the
+    two checks together tie the fleet's hardware to the hosts.
+    """
+    hardware = fleet.get("hardware") or {}
+    for role, record in launches.items():
+        declared = {
+            "accelerator": record["accelerator"],
+            "accelerators_per_engine": len(record["gpu_ids"]),
+            "tensor_parallel": record["tensor_parallel_size"],
+        }
+        for field, value in declared.items():
+            if hardware.get(field) != value:
+                raise ValueError(
+                    f"{role}: the fleet's hardware.{field} is {hardware.get(field)!r}, but the "
+                    f"launch record gives {value!r}; correct the fleet or rerun discovery"
+                )

@@ -18,6 +18,7 @@ from narwhal.contracts import COMMAND_RESULT, ContractVersionError, manifest, va
 from narwhal.deployment import stages
 from narwhal.deployment.launch_engine import cli as engine_cli
 from narwhal.dev import cli as dev
+from narwhal.dev import target as local_target
 from narwhal.diagnostics.check import cli as check_cli
 from narwhal.diagnostics.check import preflight
 from narwhal.profiling.probe import cli as profile_cli
@@ -51,7 +52,7 @@ class CommandResultTests(unittest.TestCase):
             (check_cli.main, ["--unknown-option"]),
             (profile_cli.main, []),
             (engine_cli.main, ["start"]),
-            (dev.main, ["dev", "up", "--unknown-option"]),
+            (dev.main, ["dev", "ask", "--unknown-option"]),
         ):
             with self.subTest(command=command.__module__):
                 document, stderr = call(command, arguments)
@@ -73,7 +74,7 @@ class CommandResultTests(unittest.TestCase):
                 (check_cli.main, ["--fleet", missing]),
                 (profile_cli.main, ["--fleet", missing]),
                 (engine_cli.main, ["check", "--run", missing]),
-                (dev.main, ["dev", "status", "--instance", missing]),
+                (dev.main, ["dev", "ask", "--run", missing, "hello"]),
             ):
                 with self.subTest(command=command.__module__):
                     document, stderr = call(command, arguments)
@@ -81,50 +82,63 @@ class CommandResultTests(unittest.TestCase):
                     self.assertEqual(document["errors"][0]["code"], "input_missing")
                     self.assertNotIn("Traceback", stderr)
 
-    def test_dev_default_payload_and_json_degraded_exit(self):
+    def test_local_status_of_a_degraded_fleet_exits_3(self):
         payload = {"status": "degraded", "problems": ["e0 process identity expired"]}
-        with (
-            patch.object(dev.lifecycle, "instance", return_value={}),
-            patch.object(dev.lifecycle, "status", return_value=payload),
+        with patch.object(
+            local_target, "status", side_effect=lambda _: {**payload, "record": None, "checks": ()}
         ):
-            document, _ = call(dev.main, ["dev", "status"])
+            document, _ = call(dev.main, ["deploy", "status", "--target", "local"])
             self.assertEqual(document["status"], "degraded")
             self.assertEqual(document["exit_code"], 3)
             self.assertEqual(document["data"]["problems"], payload["problems"])
             stdout = io.StringIO()
             with redirect_stdout(stdout):
-                self.assertEqual(dev.main(["dev", "status"]), 1)
-            self.assertEqual(json.loads(stdout.getvalue()), payload)
+                self.assertEqual(dev.main(["deploy", "status", "--target", "local"]), 3)
+            self.assertIn("e0 process identity expired", stdout.getvalue())
 
-    def test_dev_json_runtime_package_failure_keeps_input_exit(self):
+    def local_run(self, error):
         with (
-            patch.object(dev.lifecycle, "instance", return_value={}),
-            patch.object(dev.lifecycle, "up", side_effect=metadata.PackageNotFoundError("vllm")),
+            patch.object(local_target, "load", return_value=object()),
+            patch.object(local_target, "run", side_effect=error),
         ):
-            document, stderr = call(dev.main, ["dev", "up"])
+            return call(dev.main, ["deploy", "run", "--target", "local"])
+
+    def test_local_run_with_a_missing_runtime_package_is_invalid_input(self):
+        document, stderr = self.local_run(metadata.PackageNotFoundError("vllm"))
         self.assertEqual(document["status"], "invalid_input")
         self.assertEqual(document["exit_code"], 2)
         self.assertEqual(document["errors"][0]["code"], "runtime_package_missing")
-        self.assertIn("load runtime package", stderr)
+        self.assertIn("runtime package missing", stderr)
 
-    def test_dev_json_timeout_retains_stage_context_after_instance_validation(self):
+    def test_an_interrupted_local_run_names_how_to_resume(self):
+        document, stderr = self.local_run(KeyboardInterrupt())
+        self.assertEqual(document["status"], "interrupted")
+        self.assertEqual(document["exit_code"], 130)
+        # As text, Ctrl+C ends the command with the next step, not a traceback.
+        stderr = io.StringIO()
+        with (
+            patch.object(local_target, "load", return_value=object()),
+            patch.object(local_target, "run", side_effect=KeyboardInterrupt()),
+            redirect_stderr(stderr),
+        ):
+            self.assertEqual(dev.main(["deploy", "run", "--target", "local"]), 130)
+        self.assertIn("run narwhal deploy run --target local to resume", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
+
+    def test_local_run_timeout_retains_stage_context(self):
         context = {
             "budget_seconds": 0.1,
             "elapsed_seconds": 0.12,
             "evidence": "retained.stage.json",
             "recovery": "inspect retained evidence",
         }
-        with (
-            patch.object(dev.lifecycle, "instance", return_value={}),
-            patch.object(
-                dev.lifecycle, "verify", side_effect=stages.StageTimeout("preflight", context)
-            ),
-        ):
-            document, _ = call(dev.main, ["dev", "verify"])
+        error = stages.StageTimeout("preflight", context)
+        error.run_stage = "verify"
+        document, _ = self.local_run(error)
         self.assertEqual(document["exit_code"], 4)
         self.assertEqual(document["errors"][0]["code"], "stage_timeout")
-        self.assertEqual(document["errors"][0]["stage"], "preflight")
-        self.assertEqual(document["errors"][0]["context"], context)
+        self.assertEqual(document["errors"][0]["stage"], "verify")
+        self.assertEqual(document["errors"][0]["context"], {"helper": "preflight", **context})
 
     def test_engine_preparation_reports_created_plan(self):
         with tempfile.TemporaryDirectory() as folder:

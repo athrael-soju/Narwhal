@@ -128,7 +128,7 @@ class WatchTests(DirectInstance):
             arguments = [
                 "dev",
                 "watch",
-                "--instance",
+                "--run",
                 str(self.root),
                 "--once",
                 "--interval",
@@ -359,14 +359,14 @@ class WatchTests(DirectInstance):
             out = Terminal()
             with patch.dict("os.environ", {"LINES": lines, "COLUMNS": "100"}):
                 watch.run(self.root, frames=1, fetch=self.fetch, out=out, sleep=lambda s: None)
-            self.assertEqual("▝███▌" in out.getvalue(), shown, lines)
+            self.assertEqual("⠰⣶⣿⣿" in out.getvalue(), shown, lines)
 
     def test_watch_needs_a_launched_instance_and_a_positive_interval(self):
         for interval in (0, -1, math.inf, math.nan):
             with self.assertRaisesRegex(ValueError, "--interval must be a positive number"):
                 watch.run(self.root, interval=interval, fetch=self.fetch)
         with self.assertRaises(SystemExit) as stopped:
-            cli._main(["dev", "watch", "--instance", str(self.root), "--interval", "inf"])
+            cli._main(["dev", "watch", "--run", str(self.root), "--interval", "inf"])
         self.assertEqual(stopped.exception.code, 2)
         self.phase("stopped")
         with self.assertRaisesRegex(

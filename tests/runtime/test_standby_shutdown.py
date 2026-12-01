@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -11,7 +12,6 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from narwhal.config import SLO, EngineSpec, FleetConfig
-from narwhal.contracts import ContractVersionError
 from narwhal.profiling.generation import GenerationEvidence
 from narwhal.profiling.model import Profile
 from narwhal.profiling.store import ProfileStore
@@ -20,6 +20,7 @@ from narwhal.runtime.lease import FileLease
 from narwhal.runtime.standby import lease_role, standby_loop
 from narwhal.serving.app import create_app
 from narwhal.types import Role
+from tests import CONTROL_TOKEN, handoff_response
 
 
 class FleetCase(unittest.IsolatedAsyncioTestCase):
@@ -68,8 +69,10 @@ class FleetCase(unittest.IsolatedAsyncioTestCase):
 
 class StandbyRoleTests(FleetCase):
     async def test_a_standby_reports_standby_again_once_shadowing_resumes(self):
-        """A takeover attempt that found no fresh handoff fences the standby until the
-        primary answers again, and no longer."""
+        """A takeover attempt without a fresh handoff fences the standby until the primary answers.
+
+        The fence lasts no longer than that.
+        """
         owner = FileLease(self.root / "lease.json", "primary", 30)
         self.assertTrue(owner.claim())
         self.addCleanup(owner.release)
@@ -88,7 +91,7 @@ class StandbyRoleTests(FleetCase):
                 return httpx.Response(503, json={"control_ready": False})
             if request.url.path == "/ready":
                 return httpx.Response(200, json={"ready": True})
-            return httpx.Response(200, json=document)
+            return handoff_response(document)
 
         async def until(condition):
             for _ in range(2000):
@@ -105,6 +108,7 @@ class StandbyRoleTests(FleetCase):
                 probe_interval_s=0.005,
                 takeover_after=2,
                 transport=httpx.MockTransport(transport),
+                token=CONTROL_TOKEN,
             )
         )
         try:
@@ -125,45 +129,324 @@ class StandbyRoleTests(FleetCase):
             with contextlib.suppress(asyncio.CancelledError):
                 await loop
 
-    async def test_a_loop_that_ends_on_an_unsupported_handoff_stops_vouching_for_the_primary(self):
+
+class ShadowCase(FleetCase):
+    """A standby on a lease file whose primary answers with `answer`."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.owner = FileLease(self.root / "lease.json", "primary", 30)
+        self.assertTrue(self.owner.claim())
+        self.addCleanup(self.owner.release)
+        primary = create_app(self.cfg).state.router
+        self.addAsyncCleanup(primary.engines.aclose)
+        primary.lease_epoch, primary.lease_holder = self.owner.epoch, self.owner.holder
+        self.document = state.snapshot(primary)
+        self.router = create_app(self.cfg).state.router
+        self.addAsyncCleanup(self.router.engines.aclose)
+        self.router.standby = True
+        self.router.lease = FileLease(self.root / "lease.json", "standby", 30)
+        self.probes = 0
+        # The primary's handoff answer, or None once it has stopped.
+        self.answer = None
+
+    def transport(self, request):
+        if self.answer is None:
+            raise httpx.ConnectError("primary stopped", request=request)
+        if request.url.path == "/ready":
+            self.probes += 1
+            return httpx.Response(200, json={"control_ready": True})
+        return self.answer()
+
+    async def shadow(self):
+        loop = asyncio.create_task(
+            standby_loop(
+                self.router,
+                "http://primary",
+                self.router.lease,
+                probe_interval_s=0.005,
+                takeover_after=2,
+                transport=httpx.MockTransport(self.transport),
+                token=CONTROL_TOKEN,
+            )
+        )
+
+        async def cancel():
+            loop.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await loop
+
+        self.addAsyncCleanup(cancel)
+        return loop
+
+    async def until(self, condition):
+        async with asyncio.timeout(10):
+            while not condition():
+                await asyncio.sleep(0.005)
+
+
+class MalformedAnswerTests(ShadowCase):
+    async def test_a_handoff_signature_outside_ascii_is_a_failed_poll_and_shadowing_goes_on(self):
+        signed = handoff_response({**self.document, "at": time.time()})
+        self.answer = lambda: httpx.Response(
+            200, content=signed.content, headers={state.SIGNATURE_HEADER: b"sha256=\xff"}
+        )
+        with self.assertLogs("narwhal.standby", "WARNING") as logs:
+            loop = await self.shadow()
+            await self.until(lambda: self.probes >= 5)
+        self.assertFalse(loop.done())
+        self.assertFalse(self.router.primary_seen)
+        self.assertIn("handoff signature does not match", "\n".join(logs.output))
+        self.answer = lambda: handoff_response({**self.document, "at": time.time()})
+        await self.until(lambda: self.router.primary_seen)
+        self.assertEqual(self.router.failover_blocked, "")
+
+    async def test_a_standby_loop_that_stops_on_an_error_names_it_instead_of_shadowing(self):
+        self.answer = lambda: handoff_response({**self.document, "at": time.time()})
+        with (
+            patch.object(self.router.lease, "read", side_effect=RuntimeError("store bug")),
+            self.assertLogs("narwhal.standby", "ERROR"),
+        ):
+            loop = await self.shadow()
+            await asyncio.wait_for(loop, timeout=10)
+        self.assertEqual(
+            self.router.failover_blocked, "standby polling stopped: RuntimeError: store bug"
+        )
+        self.assertEqual(lease_role(self.router), "fenced")
+        self.assertFalse(self.router.primary_seen)
+
+
+class IncompatibleReleaseTests(ShadowCase):
+    """A standby behind a primary of another handoff version says so once and keeps shadowing.
+
+    On a lease file it never serves.
+    """
+
+    async def test_a_standby_behind_an_earlier_release_names_it_once_and_never_serves(self):
+        # An earlier release writes handoff version 1 and signs none.
+        earlier = {**self.document, "schema_version": 1}
+        self.answer = lambda: httpx.Response(200, json={**earlier, "at": time.time()})
+        reason = (
+            "incompatible handoff version: the primary writes version 1 and this router reads "
+            "version 2, so the primary runs an earlier release; upgrade both routers together "
+            "by stopping both and starting both on the same release"
+        )
+        with self.assertLogs("narwhal.standby", "WARNING") as logs:
+            loop = await self.shadow()
+            await self.until(lambda: self.probes >= 20)
+            self.assertEqual(self.router.failover_blocked, f"no fresh handoff: {reason}")
+            self.assertFalse(self.router.primary_seen)
+            # The primary stops and frees its lease; a lease file never starts the pair cold.
+            self.answer = None
+            self.owner.release()
+            probes = self.probes
+            await asyncio.sleep(0.2)
+            self.assertEqual(self.probes, probes)
+            self.assertFalse(loop.done())
+            self.assertFalse(self.router.lease.owned)
+            self.assertTrue(self.router.standby)
+            self.assertEqual(self.router.failover_blocked, f"no fresh handoff: {reason}")
+        self.assertEqual(
+            [(record.levelname, record.getMessage()) for record in logs.records],
+            [("ERROR", f"refused the primary's handoff: {reason}")],
+        )
+        self.assertEqual(self.router.state()["ha"]["blocked"], f"no fresh handoff: {reason}")
+
+    async def test_a_signed_handoff_of_a_later_version_is_refused_and_shadowing_goes_on(self):
+        self.answer = lambda: handoff_response(self.document)
+        loop = await self.shadow()
+        await self.until(lambda: self.router.primary_seen)
+        self.answer = lambda: handoff_response({**self.document, "schema_version": 99})
+        with self.assertLogs("narwhal.standby", "ERROR") as logs:
+            await self.until(lambda: not self.router.primary_seen)
+            probes = self.probes
+            await self.until(lambda: self.probes >= probes + 10)
+        self.assertFalse(loop.done())
+        self.assertIn("so the primary runs a later release", logs.output[0])
+        self.assertEqual(len(logs.output), 1)
+
+    async def test_a_handoff_an_earlier_release_saved_does_not_end_shadowing(self):
+        self.cfg.state_path.write_text(json.dumps({**self.document, "schema_version": 1}))
+        self.answer = lambda: handoff_response({**self.document, "at": time.time()})
+        with self.assertLogs("narwhal.standby", "WARNING") as logs:
+            await self.shadow()
+            await self.until(lambda: self.router.primary_seen)
+        self.assertIn("ignoring the saved handoff", logs.output[0])
+        self.assertEqual(json.loads(self.cfg.state_path.read_text())["schema_version"], 2)
+
+    def test_an_earlier_version_is_named_before_its_missing_signature(self):
+        body = json.dumps({**self.document, "schema_version": 1}).encode()
+        with self.assertRaisesRegex(state.HandoffIncompatible, "runs an earlier release"):
+            state.verified(body, None, CONTROL_TOKEN)
+
+
+class SignedHandoffTests(FleetCase):
+    """A standby shadows only a handoff the primary signed under the pair's control token.
+
+    The handoff is at or after the newest one it accepted and within the handoff age.
+    """
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
         owner = FileLease(self.root / "lease.json", "primary", 30)
         self.assertTrue(owner.claim())
         self.addCleanup(owner.release)
-        primary = create_app(self.cfg).state.router
-        self.addAsyncCleanup(primary.engines.aclose)
-        primary.lease_epoch, primary.lease_holder = owner.epoch, owner.holder
-        document = state.snapshot(primary)
-        router = create_app(self.cfg).state.router
-        self.addAsyncCleanup(router.engines.aclose)
-        router.standby = True
-        router.lease = FileLease(self.root / "lease.json", "standby", 30)
-        upgraded = False
+        self.primary = create_app(self.cfg).state.router
+        self.addAsyncCleanup(self.primary.engines.aclose)
+        self.primary.lease_epoch, self.primary.lease_holder = owner.epoch, owner.holder
+        self.standby = create_app(self.cfg).state.router
+        self.addAsyncCleanup(self.standby.engines.aclose)
+        self.standby.standby = True
+        self.standby.lease = FileLease(self.root / "lease.json", "standby", 30)
+
+    def document(self, served, age_s=0.0):
+        self.primary.served = served
+        return {**state.snapshot(self.primary), "at": time.time() - age_s}
+
+    async def shadow(self, answers):
+        """Serve each of `answers` to one handoff read in turn, the last one from then on.
+
+        Return whether the standby vouched for the primary after each, and the handoff it saved.
+        """
+        reads, seen = [], []
 
         def transport(request):
             if request.url.path == "/ready":
+                # Each probe follows the standby's verdict on the read before it.
+                if reads:
+                    seen.append(self.standby.primary_seen)
                 return httpx.Response(200, json={"ready": True})
-            if upgraded:
-                return httpx.Response(200, json={**document, "schema_version": 99})
-            return httpx.Response(200, json=document)
+            # The standby reads the handoff without the token: only the primary signs.
+            self.assertNotIn("authorization", request.headers)
+            reads.append(None)
+            return answers[min(len(reads), len(answers)) - 1]
 
         loop = asyncio.create_task(
             standby_loop(
-                router,
+                self.standby,
                 "http://primary",
-                router.lease,
+                self.standby.lease,
                 probe_interval_s=0.005,
+                takeover_after=10_000,
                 transport=httpx.MockTransport(transport),
+                token=CONTROL_TOKEN,
             )
         )
-        for _ in range(2000):
-            if router.primary_seen:
-                break
-            await asyncio.sleep(0.005)
-        self.assertTrue(router.primary_seen)
-        upgraded = True
-        with self.assertRaises(ContractVersionError):
-            await asyncio.wait_for(loop, timeout=10)
-        self.assertFalse(router.primary_seen)
+        try:
+            async with asyncio.timeout(5):
+                while len(seen) < len(answers) + 2:
+                    await asyncio.sleep(0.001)
+        finally:
+            loop.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await loop
+        self.assertTrue(self.standby.standby)
+        return seen, state.load(self.cfg.state_path)
+
+    async def test_a_signed_current_handoff_is_shadowed(self):
+        seen, saved = await self.shadow([handoff_response(self.document(9))])
+        self.assertTrue(all(seen))
+        self.assertEqual(saved["counters"]["served"], 9)
+
+    async def test_a_forged_handoff_is_refused(self):
+        document = self.document(9)
+        body = json.dumps(document).encode()
+        signed = handoff_response(document)
+        tampered = json.dumps({**document, "ejected": ["p", "d"]}).encode()
+        forged = {
+            "unsigned": httpx.Response(200, json=document),
+            "signed with another token": handoff_response(document, token="0" * 64),
+            "a signature of another body": httpx.Response(
+                200,
+                content=tampered,
+                headers={state.SIGNATURE_HEADER: signed.headers[state.SIGNATURE_HEADER]},
+            ),
+            "an empty signature": httpx.Response(
+                200, content=body, headers={state.SIGNATURE_HEADER: ""}
+            ),
+            # An unsigned version it cannot read would otherwise end the shadowing.
+            "an unsigned newer version": httpx.Response(
+                200, json={**document, "schema_version": 99}
+            ),
+        }
+        for name, answer in forged.items():
+            with self.subTest(name):
+                self.cfg.state_path.unlink(missing_ok=True)
+                seen, saved = await self.shadow([answer])
+                self.assertFalse(any(seen))
+                self.assertIsNone(saved)
+
+    async def test_a_replayed_earlier_handoff_is_refused(self):
+        earlier = handoff_response(self.document(3, age_s=1.0))
+        later = handoff_response(self.document(9))
+        seen, saved = await self.shadow([later, earlier])
+        self.assertEqual(seen[0], True)
+        self.assertFalse(any(seen[1:]))
+        self.assertEqual(saved["counters"]["served"], 9)
+
+    async def test_a_handoff_older_than_the_handoff_age_is_refused(self):
+        seen, saved = await self.shadow([handoff_response(self.document(9, age_s=31.0))])
+        self.assertFalse(any(seen))
+        self.assertIsNone(saved)
+
+    async def test_the_primary_signs_its_handoff_and_reads_need_no_token(self):
+        app = create_app(self.cfg)
+        router = app.state.router
+        self.addAsyncCleanup(router.engines.aclose)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://router") as client:
+            response = await client.get("/narwhal/handoff")
+        self.assertEqual(response.status_code, 200)
+        signature = response.headers[state.SIGNATURE_HEADER]
+        self.assertNotIn(CONTROL_TOKEN, signature)
+        doc = state.verified(response.content, signature, CONTROL_TOKEN)
+        self.assertEqual(doc["schema"], "narwhal.handoff")
+        with self.assertRaises(state.HandoffRefused):
+            state.verified(response.content, signature, "0" * 64)
+        # A header byte outside ASCII, which the client reads as Latin-1, is a bad signature.
+        for forged in ("sha256=\xff", signature[:-1] + "\xe9", "\u00ff" * 71):
+            with self.subTest(signature=forged), self.assertRaises(state.HandoffRefused):
+                state.verified(response.content, forged, CONTROL_TOKEN)
+
+
+class ClaimFirstTests(FleetCase):
+    async def start(self, holder_first: bool):
+        if holder_first:
+            peer = FileLease(self.root / "lease.json", "peer", 30)
+            self.assertTrue(peer.claim())
+            self.addCleanup(peer.release)
+        probes = []
+
+        def transport(request):
+            probes.append(request.url.path)
+            return httpx.Response(503, json={"ready": False, "control_ready": False})
+
+        app = create_app(
+            self.cfg,
+            standby_of="http://peer",
+            claim_first=True,
+            standby_probe_interval_s=0.01,
+            standby_transport=httpx.MockTransport(transport),
+            lease=FileLease(self.root / "lease.json", "primary", 30),
+        )
+        return app, probes
+
+    async def test_a_first_start_that_loses_the_claim_shadows_its_peer(self):
+        app, probes = await self.start(holder_first=True)
+        async with app.router.lifespan_context(app):
+            async with asyncio.timeout(2):
+                while "/ready" not in probes:
+                    await asyncio.sleep(0.01)
+            self.assertTrue(app.state.router.standby)
+            self.assertEqual(app.state.router.failover_blocked, "")
+
+    async def test_a_first_start_that_wins_the_claim_runs_no_takeover_loop(self):
+        app, probes = await self.start(holder_first=False)
+        async with app.router.lifespan_context(app):
+            await asyncio.sleep(0.1)
+            self.assertFalse(app.state.router.standby)
+            self.assertEqual(app.state.router.lease_holder, "primary")
+        self.assertEqual(probes, [])
 
 
 class ShutdownHandoffTests(FleetCase):
@@ -181,7 +464,7 @@ class ShutdownHandoffTests(FleetCase):
             if request.url.path == "/ready":
                 return httpx.Response(200, json={"ready": True})
             self.assertEqual(request.url.path, "/narwhal/handoff")
-            return httpx.Response(200, json=document)
+            return handoff_response(document)
 
         app = create_app(
             self.cfg,
@@ -250,7 +533,7 @@ class YieldControlTests(FleetCase):
             router = app.state.router
             self.assertTrue(lease.owned)
             router.served = 5
-            app.state.yield_control()
+            await app.state.yield_control()
             self.assertTrue(router.standby)
             self.assertEqual(router.failover_blocked, "shutting down")
             self.assertEqual(state.load(self.cfg.state_path)["counters"]["served"], 5)
@@ -265,7 +548,7 @@ class YieldControlTests(FleetCase):
     async def test_a_router_without_a_lease_keeps_control_through_the_drain(self):
         app = create_app(self.cfg)
         async with app.router.lifespan_context(app):
-            app.state.yield_control()
+            await app.state.yield_control()
             self.assertFalse(app.state.router.standby)
             app.state.router.served = 3
         self.assertEqual(state.load(self.cfg.state_path)["counters"]["served"], 3)

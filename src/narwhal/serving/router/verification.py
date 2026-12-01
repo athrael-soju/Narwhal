@@ -86,7 +86,8 @@ class SuspectVerifier:
         if prefill_iid is not None and prefill_iid not in self.router.membership:
             prefill_iid = None
         status = exc.status if isinstance(exc, EngineError) else 500
-        if 400 <= status < 500 and status not in (408, 429):
+        # A 401 refuses the router's own engine credential, so it is no healthy answer.
+        if 400 <= status < 500 and status not in (401, 408, 429):
             self.router.scheduler.record_answer(iid, "transport")
             return
         # Decode read timeouts, including those before headers, need inference verification.
@@ -160,6 +161,12 @@ class SuspectVerifier:
             self.router.scheduler.record_answer(iid, "health")
             log.info("suspect %s passed health verification; health failure classes cleared", iid)
             return
+        if (
+            iid in self.router.scheduler.ejected
+            or iid in self.router.scheduler.availability.unattested
+        ):
+            # A refused connection already took it out of placement until it attests again.
+            return
         if not self.router.scheduler.role_covered_without(iid):
             log.warning("%s stays live after a failed /health probe: it alone serves its role", iid)
             return
@@ -184,7 +191,7 @@ class SuspectVerifier:
         log.info("suspect %s passed inference verification; failures cleared", iid)
 
     def producers(self, iid: str, recorded: str) -> list[str]:
-        """An empty ID stands for the standalone probe."""
+        """Return the producers to try for `iid`, where an empty ID is the standalone probe."""
         scheduler = self.router.scheduler
         if not recorded and not scheduler.availability.roles_bound:
             return [""]
@@ -202,7 +209,10 @@ class SuspectVerifier:
         return [*order, ""]
 
     async def _verify_path(self, iid: str, url: str, recorded: str) -> bool:
-        """A failed producer leg tests nothing on `iid`, so the next producer runs the probe."""
+        """Verify `iid` through each producer until one runs the probe.
+
+        A failed producer leg tests nothing on `iid`, so the next producer runs the probe.
+        """
         scheduler = self.router.scheduler
         if scheduler.availability.roles_bound:
             inst = self.router.monitor.instances.get(iid)

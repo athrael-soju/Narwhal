@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import shutil
 import tempfile
 import time
@@ -19,12 +20,13 @@ from narwhal.config import FleetConfig
 from narwhal.config.loading import read_engine_spec
 from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.launch_engine.plan import option
-from narwhal.dev import lifecycle, template
-from narwhal.dev.cli import main
+from narwhal.dev import launch, lifecycle, template
 from narwhal.runtime.lifecycle import leave
 from narwhal.runtime.lifecycle.join import join_refusal
 from narwhal.runtime.lifecycle.leave import begin_leave, leave_refusal
 from narwhal.serving.app import create_app
+from narwhal.serving.control_token import ROUTER_TOKEN_ENV, token_problem
+from tests import CONTROL_HEADERS, CONTROL_TOKEN
 from tests.runtime import test_join
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -81,35 +83,6 @@ class Instance(unittest.TestCase):
                 **overrides,
             )
 
-    def cli(self, *flags):
-        spec = self.parent / "template.json"
-        spec.write_text(json.dumps(self.spec))
-        with (
-            self.host(),
-            contextlib.redirect_stdout(io.StringIO()) as output,
-            contextlib.redirect_stderr(io.StringIO()) as errors,
-        ):
-            code = main(
-                [
-                    "dev",
-                    "init",
-                    "--instance",
-                    str(self.root),
-                    "--model",
-                    str(self.gguf),
-                    "--model-dir",
-                    str(self.model),
-                    "--interface",
-                    "lo",
-                    # A reused instance keeps its saved template.
-                    *([] if self.root.exists() else ["--template", str(spec)]),
-                    *flags,
-                ]
-            )
-        return code, output.getvalue(), errors.getvalue()
-
-
-class MultiGpuInitTests(Instance):
     def test_each_engine_runs_on_its_own_gpu_without_a_shared_group(self):
         self.initialize(gpu_uuids=GPUS, engine_count=3)
         document = lifecycle.read(self.root / "engine-launch.json")
@@ -182,7 +155,7 @@ class MultiGpuInitTests(Instance):
                 {"gpu_uuids": ["GPU-aaaa", "GPU-bbbb", "GPU-eeee"]},
                 "nvidia-smi lists no GPU GPU-eeee",
             ),
-            ({"gpu_uuids": GPUS[:2], "gpu_uuid": "GPU-aaaa"}, "--gpu or a GPU per engine"),
+            ({"gpu_uuids": GPUS[:2], "gpu_uuid": "GPU-aaaa"}, "one shared GPU or a GPU per engine"),
         ):
             with self.subTest(overrides=overrides), self.assertRaisesRegex(ValueError, message):
                 self.initialize(**overrides)
@@ -194,40 +167,6 @@ class MultiGpuInitTests(Instance):
         with self.assertRaisesRegex(ValueError, "template requires NVIDIA Pinned GPU"):
             self.initialize(gpu_uuids=GPUS[:2])
         self.assertFalse(self.root.exists())
-
-    def test_the_cli_takes_a_comma_separated_gpu_list(self):
-        code, output, errors = self.cli("--gpus", ",".join(GPUS), "--engine-count", "3")
-        self.assertEqual(code, 0, errors)
-        self.assertEqual(json.loads(output)["status"], "initialized")
-        self.assertEqual(lifecycle.instance(self.root)["gpu_uuids"], GPUS[:3])
-        # The same list reuses the instance; another list, or one shared GPU, conflicts.
-        code, output, _ = self.cli("--gpus", ",".join(GPUS))
-        self.assertEqual((code, json.loads(output)["status"]), (0, "reused"))
-        for flags, detail in (
-            (("--gpus", "GPU-aaaa,GPU-cccc,GPU-bbbb"), "conflicts with --gpus"),
-            (("--gpu", "GPU-aaaa"), "conflicts with --gpu"),
-            # Reuse checks the whole list as a fresh init does.
-            (("--gpus", ",".join([*GPUS, "GPU-eeee"])), "nvidia-smi lists no GPU GPU-eeee"),
-            (("--gpus", ",".join([*GPUS[:3], "GPU-aaaa"])), "names GPU-aaaa more than once"),
-        ):
-            with self.subTest(flags=flags):
-                code, output, errors = self.cli(*flags)
-                self.assertEqual((code, output), (2, ""))
-                self.assertIn(detail, errors)
-
-    def test_the_cli_refuses_an_empty_entry_and_both_gpu_options(self):
-        for flags in (("--gpus", "GPU-aaaa,,GPU-bbbb"), ("--gpu", "GPU-a", "--gpus", "GPU-b")):
-            with self.subTest(flags=flags), self.assertRaises(SystemExit) as exit:
-                self.cli(*flags)
-            self.assertEqual(exit.exception.code, 2)
-        self.assertFalse(self.root.exists())
-
-    def test_a_shared_instance_conflicts_with_a_gpu_list(self):
-        self.initialize(gpu_uuid="GPU-aaaa")
-        self.assertEqual(lifecycle.instance(self.root)["gpu_uuid"], "GPU-aaaa")
-        code, _, errors = self.cli("--gpus", "GPU-aaaa,GPU-bbbb")
-        self.assertEqual(code, 2)
-        self.assertIn("conflicts with --gpus", errors)
 
     def test_a_trtllm_engine_on_its_own_gpu_keeps_the_bound_to_its_share(self):
         from narwhal.backends.trtllm import dev as trtllm_dev
@@ -248,15 +187,13 @@ class MultiGpuInitTests(Instance):
 
     def test_a_template_that_starts_its_engines_directly_takes_no_gpu_list(self):
         spec = template._read_template("direct-qwen35-08b-v1.json")
-        with self.assertRaisesRegex(ValueError, "this template takes no --gpus"):
+        with self.assertRaisesRegex(ValueError, "starts its engines directly takes no GPUs"):
             template.materialize(self.root, template=spec, gpu_uuids=GPUS[:2])
 
 
 class MultiGpuLifecycleTests(Instance):
     def test_up_starts_each_engine_on_its_own_gpu(self):
         self.initialize(gpu_uuids=GPUS[:3], engine_count=3)
-        run = self.root / "run-test"
-        run.mkdir()
         started = {}
 
         class Started(Exception):
@@ -269,16 +206,12 @@ class MultiGpuLifecycleTests(Instance):
 
         with (
             patch.object(lifecycle, "_run", side_effect=command),
+            patch.object(lifecycle, "_check_free_ports"),
+            patch.object(lifecycle, "memory_samples", return_value=contextlib.nullcontext()),
             contextlib.redirect_stderr(io.StringIO()),
             self.assertRaises(Started),
         ):
-            lifecycle._launch(
-                self.root,
-                run,
-                lifecycle.instance(self.root),
-                self.spec,
-                {"run": str(run), "processes": []},
-            )
+            lifecycle.up(self.root)
         self.assertEqual(started["log"], "native-start")
         self.assertEqual(started["args"][0], "start-native")
         self.assertNotIn("--backend", started["args"])
@@ -300,13 +233,13 @@ class MultiGpuLifecycleTests(Instance):
         run.mkdir()
         (run / "profiles-1p2d.json").write_text('{"profiles": []}')
         with patch.object(lifecycle, "_run") as command, contextlib.redirect_stderr(io.StringIO()):
-            lifecycle._profiles(run, lifecycle.read(self.root / "fleet.json"), self.spec)
+            launch._profiles(run, lifecycle.read(self.root / "fleet.json"), self.spec)
         self.assertEqual([call.args[3] for call in command.call_args_list], ["profile-1p2d"])
         args = command.call_args.args[2]
         self.assertNotIn("--colocated", args)
         self.assertFalse(any(arg.startswith("--neighbour-") for arg in args))
         # Each engine serves discarded requests before its sweep.
-        self.assertEqual(args[args.index("--warmup-requests") + 1], str(lifecycle.WARMUP_REQUESTS))
+        self.assertEqual(args[args.index("--warmup-requests") + 1], str(launch.WARMUP_REQUESTS))
 
     def test_engines_on_one_gpu_profile_without_the_warm_up(self):
         sglang = template._read_template("small-cuda-sglang-v1.json")
@@ -321,7 +254,7 @@ class MultiGpuLifecycleTests(Instance):
                     patch.object(lifecycle, "_run") as command,
                     contextlib.redirect_stderr(io.StringIO()),
                 ):
-                    lifecycle._profiles(run, lifecycle.read(self.root / "fleet.json"), spec)
+                    launch._profiles(run, lifecycle.read(self.root / "fleet.json"), spec)
                 for call in command.call_args_list:
                     self.assertNotIn("--warmup-requests", call.args[2])
 
@@ -348,7 +281,7 @@ class MultiGpuLifecycleTests(Instance):
 
 
 def attested(cfg: FleetConfig, root: Path) -> FleetConfig:
-    """The fleet as `up` serves it, with the engine contract that attestation adds."""
+    """Return the fleet as `up` serves it, with the engine contract that attestation adds."""
     cfg.engine_contract = FleetConfig.load(ROOT / "tests/data/fleet.json").engine_contract
     cfg.profiles_path = root / "profiles.json"
     cfg.state_path = root / "handoff.json"
@@ -416,7 +349,9 @@ class DevFleetRejoinTests(test_join.JoinHarness):
         departed = next(spec for spec in self.cfg.engines if spec.iid == "n3")
         self.assertEqual(read_engine_spec(json.loads(saved)), departed)
         client = httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=self.app), base_url="http://router"
+            transport=httpx.ASGITransport(app=self.app),
+            base_url="http://router",
+            headers=CONTROL_HEADERS,
         )
         self.addAsyncCleanup(client.aclose)
         capture = AsyncMock(return_value=({"n3": 100.0}, {}))
@@ -453,3 +388,36 @@ class DevFleetRejoinTests(test_join.JoinHarness):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RouterTokenTests(unittest.TestCase):
+    """The instance's router takes the exported control token, or else one of its own."""
+
+    def test_an_instance_draws_its_token_once_and_keeps_it_private(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with patch.dict(os.environ, {ROUTER_TOKEN_ENV: ""}):
+                token = launch.router_token(root)
+                self.assertIsNone(token_problem(token))
+                path = root / launch.ROUTER_TOKEN_FILE
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(launch.router_token(root), token)
+            self.assertEqual(launch.router_token(root), CONTROL_TOKEN)
+            path.write_text("short\n")
+            with (
+                patch.dict(os.environ, {ROUTER_TOKEN_ENV: ""}),
+                self.assertRaisesRegex(ValueError, "32 random bytes"),
+            ):
+                launch.router_token(root)
+
+    def test_an_exported_token_that_is_too_short_is_refused_by_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / launch.ROUTER_TOKEN_FILE).write_text(CONTROL_TOKEN + "\n")
+            with (
+                patch.dict(os.environ, {ROUTER_TOKEN_ENV: "short"}),
+                self.assertRaisesRegex(
+                    ValueError, f"{ROUTER_TOKEN_ENV} must hold.*32 random bytes"
+                ),
+            ):
+                launch.router_token(root)

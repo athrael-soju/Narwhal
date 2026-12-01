@@ -1,8 +1,15 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import AsyncExitStack, aclosing
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterator,
+    Mapping,
+)
+from contextlib import AsyncExitStack, aclosing, contextmanager
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeGuard, TypeVar
@@ -23,6 +30,7 @@ from .connector import HandoffPhase, HandoffStepError, KvHandoff, PrefillResult
 from .dialect import EngineDialect
 from .handoff import HandoffLegs, prefill_leg
 from .stream import SseEvent, sse_batches, sse_error, sse_events, sse_token_bearing
+from .trust import EngineTrust
 from .wire import Dial, WireClient, WireResponse, dial_tcp
 
 if TYPE_CHECKING:
@@ -67,8 +75,8 @@ class _GapBoundStream(httpx.AsyncByteStream):
         await self.stream.aclose()
 
 
-# EngineError detail prefixes for failure shapes the breaker classifies explicitly;
-# the router's controller risk note matches them too.
+# EngineError detail prefixes for failure shapes that the breaker classifies explicitly.
+# The controller risk note of the router matches them too.
 FIRST_OUTPUT_DETAIL = "no first token within"
 STREAM_SILENCE_DETAIL = "engine went silent between tokens"
 STREAM_UNTERMINATED_DETAIL = "stream ended before the [DONE] terminator"
@@ -94,6 +102,9 @@ def leg_failure_class(exc: BaseException) -> str | None:
     if isinstance(exc, httpx.TimeoutException | TimeoutError):
         return LEG_TIMEOUT
     if isinstance(exc, EngineError):
+        if exc.status == 401:
+            # The router forwards no client credential, so a refused one is the engine's fault.
+            return LEG_INFERENCE_STATUS
         if 400 <= exc.status < 500:
             return LEG_OVERLOAD if exc.status in (408, 429) else None
         detail = exc.detail
@@ -159,16 +170,22 @@ class _HandoffCalls:
 
     async def get(self, url: str, path: str, *, timeout_s: float) -> dict[str, Any]:
         client = self._client
-        r = await client._control.get(
-            f"{url}{path}", timeout=client._phase_timeout(timeout_s), headers=client._auth(None)
-        )
+        with client._watched(url):
+            r = await client._control.get(
+                f"{url}{path}",
+                timeout=client._phase_timeout(timeout_s),
+                headers=client._auth(None, url),
+            )
         return self._payload(r.status_code, r.text, r.json)
 
     async def post(
         self, url: str, path: str, body: dict[str, Any], *, timeout_s: float
     ) -> dict[str, Any]:
         client = self._client
-        r = await client._wire.post(f"{url}{path}", body, client._auth(None), timeout_s=timeout_s)
+        with client._watched(url):
+            r = await client._wire.post(
+                f"{url}{path}", body, client._auth(None, url), timeout_s=timeout_s
+            )
         return self._payload(r.status_code, r.text, r.json)
 
 
@@ -190,14 +207,16 @@ class EngineClient:
         model: str = "",
         engine_api_key: str | None = None,
         dial: Dial = dial_tcp,
+        trust: EngineTrust | None = None,
+        on_refused: Callable[[str], None] | None = None,
     ) -> None:
         self.kv = kv
         self.dialect = dialect
         # The served model name used in inference-probe requests.
         self.model = model
-        # Bounds gaps between transport chunks; 0 disables the bound.
+        # Bounds gaps between transport chunks. 0 disables the bound.
         self._read_timeout = read_timeout_s if read_timeout_s > 0 else None
-        # 0 is the unvalidated config's derive marker; a standalone client uses 2.
+        # 0 is the derive marker of the unvalidated config. A standalone client uses 2.
         control_connections = control_connections if control_connections > 0 else 2
         self.control_connections = control_connections
         self._data_timeout = httpx.Timeout(
@@ -226,15 +245,42 @@ class EngineClient:
         self._pool_timeout = pool_timeout_s
         # A caller-supplied authorization header overrides the engine credential.
         self._engine_api_key = engine_api_key
+        # With `trust`, the credential goes only to the engines it trusts.
+        self.trust = trust
+        # Called with an engine's base URL once a refused connection revoked its trust.
+        self.on_refused = on_refused
         self._calls = _HandoffCalls(self)
 
-    def _auth(self, headers: dict[str, str] | None) -> dict[str, str]:
+    def _auth(self, headers: dict[str, str] | None, url: str) -> dict[str, str]:
+        """Add the engine credential to `headers` for the engine at base URL `url`."""
         out = dict(headers) if headers else {}
-        if self._engine_api_key is not None and "authorization" not in (
-            name.lower() for name in out
+        if (
+            self._engine_api_key is not None
+            and (self.trust is None or self.trust.allows(url))
+            and "authorization" not in (name.lower() for name in out)
         ):
             out["authorization"] = f"Bearer {self._engine_api_key}"
         return out
+
+    def _refused(self, url: str, exc: BaseException) -> None:
+        """Revoke the trust of an attested engine at `url` when `exc` is a refused connection.
+
+        Nothing listens there, so the attested process may be gone, and the next one must attest.
+        Until it does, it gets no credential, so `on_refused` takes it out of placement.
+        """
+        if isinstance(exc, httpx.ConnectError) and self.trust is not None and self.trust.attested:
+            self.trust.revoke(url)
+            if self.on_refused is not None:
+                self.on_refused(url)
+
+    @contextmanager
+    def _watched(self, url: str) -> Iterator[None]:
+        """Run a request to the engine at `url`, revoking its trust if it refuses the connection."""
+        try:
+            yield
+        except httpx.ConnectError as exc:
+            self._refused(url, exc)
+            raise
 
     async def aclose(self) -> None:
         await self._wire.aclose()
@@ -257,12 +303,13 @@ class EngineClient:
                 started.append(loop.time())
 
         try:
-            r = await self._control.get(
-                f"{url}{self.dialect.health_path}",
-                timeout=self._phase_timeout(self._health_timeout),
-                headers=self._auth(None),
-                extensions={"trace": trace},
-            )
+            # Health carries no credential, so it can reach an engine not yet attested.
+            with self._watched(url):
+                r = await self._control.get(
+                    f"{url}{self.dialect.health_path}",
+                    timeout=self._phase_timeout(self._health_timeout),
+                    extensions={"trace": trace},
+                )
         except httpx.PoolTimeout:
             return None
         except httpx.TimeoutException:
@@ -331,7 +378,10 @@ class EngineClient:
     async def _tokenize_call(
         self, url: str, path: str, request: dict[str, Any], timeout_s: float
     ) -> Any:
-        r = await self._wire.post(f"{url}{path}", request, self._auth(None), timeout_s=timeout_s)
+        with self._watched(url):
+            r = await self._wire.post(
+                f"{url}{path}", request, self._auth(None, url), timeout_s=timeout_s
+            )
         if r.status_code != 200:
             raise EngineError("tokenize", url, r.status_code, r.text[:200])
         try:
@@ -503,7 +553,7 @@ class EngineClient:
                 yield batch
             finished = True
         except EngineError as exc:
-            # A decode leg without its prefill only times out; the prefill error is the cause.
+            # A decode leg without its prefill only times out. The prefill error is the cause.
             failure = handoff.failure()
             if failure is not None:
                 raise failure from exc
@@ -530,13 +580,14 @@ class EngineClient:
 
         try:
             async with asyncio.timeout(self._prefill_timeout):
-                r = await self._wire.post(
-                    f"{url}{endpoint}",
-                    leg,
-                    self._auth(headers),
-                    timeout_s=self._prefill_timeout,
-                    on_connection=started,
-                )
+                with self._watched(url):
+                    r = await self._wire.post(
+                        f"{url}{endpoint}",
+                        leg,
+                        self._auth(headers, url),
+                        timeout_s=self._prefill_timeout,
+                        on_connection=started,
+                    )
         except TimeoutError as exc:
             if not io_started:
                 raise httpx.PoolTimeout(
@@ -563,8 +614,10 @@ class EngineClient:
         rendezvous: dict[str, Any] | None = None,
         trailer: bool = False,
     ) -> AsyncGenerator[list[SseEvent], None]:
-        """Stream a decode leg. With `trailer`, the stream also yields the events the engine
-        sends after its [DONE] terminator, until the engine closes the response.
+        """Stream a decode leg.
+
+        With `trailer`, the stream also yields the events the engine sends after its [DONE]
+        terminator, until the engine closes the response.
         """
         try:
             leg = self.kv.decode_body(
@@ -602,13 +655,14 @@ class EngineClient:
                     raise EngineError("decode", url, 504, _first_token_detail(budget_s, 0)) from exc
             leg, headers = self._tag(leg, headers, request_id)
             opening = stack.enter_async_context(
-                self._wire.stream(f"{url}{endpoint}", leg, self._auth(headers), gap=gap)
+                self._wire.stream(f"{url}{endpoint}", leg, self._auth(headers, url), gap=gap)
             )
             try:
                 remaining = (
                     max(0.0, deadline - asyncio.get_running_loop().time()) if deadline else None
                 )
-                r = await asyncio.wait_for(opening, timeout=remaining)
+                with self._watched(url):
+                    r = await asyncio.wait_for(opening, timeout=remaining)
             except TimeoutError as exc:
                 raise EngineError("decode", url, 504, _first_token_detail(budget_s, 0)) from exc
             if r.status_code != 200:
@@ -744,12 +798,13 @@ class EngineClient:
             if self.kv.staged:
                 seat = await self._claim(url, "prefill")
                 body = {**body, **seat}
-            r = await self._control.post(
-                f"{url}{_PROBE_ENDPOINT}",
-                json=body,
-                timeout=self._phase_timeout(self._prefill_timeout),
-                headers=self._auth(None),
-            )
+            with self._watched(url):
+                r = await self._control.post(
+                    f"{url}{_PROBE_ENDPOINT}",
+                    json=body,
+                    timeout=self._phase_timeout(self._prefill_timeout),
+                    headers=self._auth(None, url),
+                )
             if r.status_code != 200:
                 return ProbeLeg(failed=_status_class(r.status_code))
             if self.kv.concurrent:
@@ -815,7 +870,7 @@ class EngineClient:
                 "POST",
                 f"{url}{_PROBE_ENDPOINT}",
                 json=body,
-                headers=self._auth(None),
+                headers=self._auth(None, url),
                 timeout=httpx.Timeout(**timeouts),
             ) as r:
                 if r.status_code != 200:
@@ -835,6 +890,7 @@ class EngineClient:
         except httpx.PoolTimeout:
             return ProbeLeg(inconclusive=True)
         except httpx.HTTPError as exc:
+            self._refused(url, exc)
             return ProbeLeg(failed=leg_failure_class(exc))
         except HandoffStepError:
             return ProbeLeg(failed=LEG_KV_HANDOFF)
@@ -844,7 +900,8 @@ class EngineClient:
 
 
 def client_options(cfg: FleetConfig) -> dict[str, Any]:
-    # The fleet's serving timeouts, pools, backend and credential; callers add transport and dial.
+    # The serving timeouts, pools, backend and credential of the fleet. Callers add transport
+    # and dial.
     backend = load_backend(cfg.backend)
     return {
         "timeout_s": cfg.request_timeout_s,
