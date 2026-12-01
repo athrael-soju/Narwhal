@@ -68,6 +68,8 @@ Under `recovery.engine_restart_policy: individual` on vLLM, preflight warns betw
 
 When `pace`, `contract`, profile generation or `model` fails on an engine, preflight skips `produce` and `consume`.
 
+With `engine.engine_api_key_env` set, a request that carries the engine key goes only to the engine process that preflight first found at that address. On a connection that finds another process start, or none it can read, the request fails, and its gate reports the engine as it reports any failed request. [Engine authentication](../configuration/03-Recovery-and-Validation.md#engine-authentication-and-protocol-adapters) describes the check. Calibration and `--verify-evidence` check their connections the same way.
+
 On SGLang, each timed `pace` request runs its decode leg on a peer, and its time includes that leg. The peer is the first other live engine. `pace` and `consume` switch engines into the roles each request needs. At the end, preflight returns every engine to its starting role. A failed return shows as a `FAIL` on `role restore`. Calibration switches engines the same way and also returns every engine to its starting role. A failed return prints `role restore failed` and exits with status 1.
 
 ### KV transfer probes

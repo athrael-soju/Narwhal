@@ -17,13 +17,9 @@ import httpx
 from ..backends import load as load_backend
 from ..config import EngineSpec, FleetConfig
 from ..engines.attestation import attested_launches
-from ..engines.client import (
-    EngineClient,
-    EngineError,
-    client_options,
-    first_output_timeout,
-)
+from ..engines.client import EngineClient, EngineError, client_options, first_output_timeout
 from ..engines.dialect import EngineDialect
+from ..engines.engine_key import EngineKey
 from ..engines.handoff import HandoffLegs
 from ..engines.stream import sse_token_bearing
 from ..engines.validation import validation_pairs
@@ -362,11 +358,13 @@ async def verify_calibration(
     engines: Sequence[EngineSpec] | None = None,
     live: Collection[str] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    key: EngineKey | None = None,
 ) -> CalibrationCheck:
     """Check the calibration file against `engines`, the configured fleet by default.
 
     The calibration must cover every directed pair of `engines`. Only the engines in `live`,
-    every engine by default, must still run the process generation it measured.
+    every engine by default, must still run the process generation it measured. With `key`,
+    a generation read that carries the engine key passes its process check first.
     """
     engines = cfg.engines if engines is None else engines
     path = cfg.first_token_calibration_path
@@ -392,7 +390,7 @@ async def verify_calibration(
         if live is not None and spec.iid not in live:
             continue
         try:
-            current = await read_generation(cfg, spec, transport=transport)
+            current = await read_generation(cfg, spec, transport=transport, key=key)
         except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError) as exc:
             problems.append(
                 f"{spec.iid} process generation unreadable: {exc}; "
@@ -467,7 +465,9 @@ class _Lockstep:
         context_limits: dict[str, int],
         launches: Mapping[str, Mapping[str, Any]],
         switcher: RoleSwitcher,
+        key: EngineKey,
     ) -> None:
+        self.key = key
         self.launches = launches
         self.switcher = switcher
         self.cfg = cfg
@@ -497,9 +497,7 @@ class _Lockstep:
             self.rows[(src, dst, target, index)] = row
             attempts.append(_Attempt(src, dst, target, output_tokens, context_limit, row))
         if self.switcher.engine_held:
-            async with httpx.AsyncClient(
-                timeout=self.cfg.health_timeout_s, headers=self.cfg.engine_headers()
-            ) as control:
+            async with self.key.client(timeout=self.cfg.health_timeout_s) as control:
                 for src, dst in pairs:
                     await self.switcher.place(
                         control,
@@ -709,8 +707,10 @@ async def calibrate(
     if dialect.tokenize_path is None:
         raise ValueError("first-token calibration requires an exact-count tokenizer route")
     began = time.monotonic()
+    # Every connection of the run that carries the engine key passes its process check.
+    key = EngineKey(cfg)
     started = {
-        spec.iid: await read_generation(cfg, spec, timeout_s=observation_timeout_s)
+        spec.iid: await read_generation(cfg, spec, timeout_s=observation_timeout_s, key=key)
         for spec in cfg.engines
     }
     generations = {iid: generation.digest for iid, generation in started.items()}
@@ -762,14 +762,12 @@ async def calibrate(
     if base is not None:
         print(f"calibration base: {base}; reused groups: {len(reused)} of {len(groups)}")
     measured: dict[tuple[str, str, int, int], dict[str, Any]] = {}
-    client = EngineClient(**client_options(cfg))
+    client = EngineClient(**client_options(cfg), **key.engine_options())
     roles: dict[str, tuple[Role, Mapping[str, Any] | None]] = {}
     restore_error: str | None = None
     try:
         if needed:
-            async with httpx.AsyncClient(
-                timeout=observation_timeout_s, headers=cfg.engine_headers()
-            ) as sizing:
+            async with key.client(timeout=observation_timeout_s) as sizing:
                 context_limits: dict[str, int] = {}
                 attested = (
                     await attested_launches(
@@ -819,6 +817,7 @@ async def calibrate(
                     context_limits,
                     launches,
                     switcher,
+                    key,
                 )
                 rounds_per_length = max(
                     sum(len(rounds) for _, rounds in phases) for _, phases in schedule
@@ -845,9 +844,7 @@ async def calibrate(
     finally:
         try:
             if switcher.engine_held and roles:
-                async with httpx.AsyncClient(
-                    timeout=cfg.health_timeout_s, headers=cfg.engine_headers()
-                ) as control:
+                async with key.client(timeout=cfg.health_timeout_s) as control:
                     await restore_roles(switcher, control, roles)
         except (httpx.HTTPError, ValueError) as exc:
             restore_error = f"{type(exc).__name__}: {exc}"
@@ -897,7 +894,7 @@ async def calibrate(
     generation_errors: list[str] = []
     for spec in cfg.engines:
         try:
-            current = await read_generation(cfg, spec, timeout_s=observation_timeout_s)
+            current = await read_generation(cfg, spec, timeout_s=observation_timeout_s, key=key)
         except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError) as exc:
             generation_errors.append(f"{spec.iid}: {type(exc).__name__}: {exc}")
         else:

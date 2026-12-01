@@ -21,6 +21,7 @@ from ... import command_results as results
 from ...backends import load as load_backend
 from ...config import EngineSpec, FleetConfig
 from ...engines.dialect import EngineDialect
+from ...engines.engine_key import EngineKey
 from ...observability.tools import ToolActivity
 from ...provenance import stamp
 from ...runtime.role_switch import RoleSwitcher, current_roles, restore_roles
@@ -171,16 +172,17 @@ def _pair_roles(
     phases: Any = None,
     neighbour_load: NeighbourLoad | None = None,
     switched: set[str] | None = None,
+    key: EngineKey | None = None,
 ) -> Callable[[Role], Awaitable[None]]:
+    engine_key = key or EngineKey(cfg)
+
     async def serve_as(role: Role) -> None:
         if phases is not None:
             # Lanes switch phase together; a lane's KV transfers slow another lane's prefill.
             await asyncio.to_thread(phases.wait, PHASE_WAIT_S)
         own, other = (spec.url, launches.get(spec.iid)), (peer.url, launches.get(peer.iid))
         producer, consumer = (own, other) if role is Role.PREFILL else (other, own)
-        async with httpx.AsyncClient(
-            timeout=cfg.health_timeout_s, headers=cfg.engine_headers()
-        ) as control:
+        async with engine_key.client(timeout=cfg.health_timeout_s) as control:
             if neighbour_load is not None:
                 # The engine refuses a switch or a cache reset while it holds requests.
                 await neighbour_load.pause()
@@ -457,14 +459,19 @@ async def run(
         targets=targets,
     )
     pool = httpx.Limits(max_connections=connections, max_keepalive_connections=connections)
+    # Every connection of the run that carries the engine key passes its process check. Each
+    # leg of a paired request passes the check of the engine it reaches.
+    key = EngineKey(cfg)
     pairing, launches = await paired_transport(
-        lambda: httpx.AsyncHTTPTransport(limits=pool),
+        lambda: key.transport(httpx.AsyncHTTPTransport(limits=pool)),
         kv,
         dialect,
         cfg.engines,
         timeout_s=observation_timeout_s or cfg.health_timeout_s,
     )
-    kept = _KeptRoles(cfg, switcher, [spec for spec in cfg.engines if spec.iid in used], launches)
+    kept = _KeptRoles(
+        cfg, switcher, [spec for spec in cfg.engines if spec.iid in used], launches, key
+    )
     async with (
         kept,
         httpx.AsyncClient(
@@ -473,7 +480,8 @@ async def run(
                 connect=min(10.0, observation_timeout_s or 300.0),
             ),
             limits=pool,
-            headers=cfg.engine_headers(),
+            headers=key.headers,
+            event_hooks=None if pairing is not None else key.hooks(),
             transport=pairing,
         ) as client,
     ):
@@ -538,9 +546,7 @@ async def run(
                 )
             try:
                 if paired_load:
-                    async with httpx.AsyncClient(
-                        timeout=cfg.health_timeout_s, headers=cfg.engine_headers()
-                    ) as control:
+                    async with key.client(timeout=cfg.health_timeout_s) as control:
                         # Every engine in the group serves its split role under neighbour load.
                         kept.switched.update(peer.url for peer in members)
                         await restore_roles(
@@ -551,7 +557,7 @@ async def run(
                 if neighbour_load is not None:
                     await neighbour_load.start()
                 generation = await read_generation(
-                    cfg, spec, timeout_s=observation_timeout_s or cfg.health_timeout_s
+                    cfg, spec, timeout_s=observation_timeout_s or cfg.health_timeout_s, key=key
                 )
                 engine_evidence["generation_evidence"] = generation.document
                 roles = None
@@ -569,6 +575,7 @@ async def run(
                         phases,
                         neighbour_load,
                         switched=kept.switched,
+                        key=key,
                     )
                 profile = await profile_instance(
                     client,
@@ -601,7 +608,7 @@ async def run(
                         colocated_decode_rps=float(measured["decode_rps"]),
                     )
                 current = await read_generation(
-                    cfg, spec, timeout_s=observation_timeout_s or cfg.health_timeout_s
+                    cfg, spec, timeout_s=observation_timeout_s or cfg.health_timeout_s, key=key
                 )
                 if generation.process_digest != current.process_digest:
                     raise ValueError(f"{spec.iid}: engine generation changed during profiling")
@@ -695,8 +702,10 @@ class _KeptRoles:
         switcher: RoleSwitcher,
         specs: list[EngineSpec],
         launches: dict[str, dict],
+        key: EngineKey,
     ) -> None:
         self.cfg = cfg
+        self.key = key
         self.switcher = switcher
         self.launches = {spec.url: launches.get(spec.iid) for spec in specs}
         self.roles: dict[str, tuple[Role, Any]] = {}
@@ -704,9 +713,7 @@ class _KeptRoles:
         self.error: str | None = None
 
     def control(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
-            timeout=self.cfg.health_timeout_s, headers=self.cfg.engine_headers()
-        )
+        return self.key.client(timeout=self.cfg.health_timeout_s)
 
     async def __aenter__(self) -> _KeptRoles:
         if self.switcher.engine_held and self.launches:

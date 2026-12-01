@@ -116,6 +116,8 @@ On a fleet with an `engine_contract`, the router sends the credential only to an
 
 The router drops an engine's credential in three cases. A health check finds nothing listening. The router reads another process start or a failing attestation. Or the engine leaves. It sends the credential again only after the attestation verifies for the new process. A joining engine gets it only after its attestation verifies. Attestations are not signed. The network between the router and its engines must therefore be trusted. [What the router trusts](../deploy/05-Attest.md#what-the-router-trusts) explains the gap.
 
+`narwhal-check` and `narwhal-profile` check each new connection to an engine before it carries the credential, with or without an `engine_contract`. The tool reads the engine's process start without the credential, from the engine's `/metrics` on vLLM and from its attestation sidecar on the other backends. The connection carries the credential only while that start is the one the tool's first check of the engine read in the same run. Otherwise the request fails with a message that names the engine's URL and the start it read, or why it could read none. Give SGLang, TensorRT-LLM and llama.cpp engines an `attestation_url`, or the tools send them no credential.
+
 `/narwhal/state` reports the authentication mode in `admission.engine_auth`. The value is `engine-credential` when `engine.engine_api_key_env` is set, and `boundary` when it is empty. Use the same mode for workload measurement and production serving.
 
 When `engine.engine_api_key_env` names a variable at deployment export, the credential reaches the engine as:
