@@ -1,14 +1,4 @@
-"""Fleet requests: `narwhal fleet` on a Kubernetes fleet.
-
-The workstation sets the fleet's `FLEET_REQUEST` annotation to a `Request`: a nonce, the verb, the
-engines it names and, for a drain, the router's drain deadline. The fleet controller runs it in a
-router-check Job and answers in `status.fleetRequests` by the nonce. It also appends each drain,
-readmit and reset to the action log in the fleet's run directory.
-
-Anyone who may patch the fleet may set the annotation, so the controller takes one request per fleet
-every `REQUEST_INTERVAL_SECONDS`, runs one at a time, and answers `RUNNING` to one that arrives
-while another runs.
-"""
+"""Fleet requests: `narwhal fleet` on a Kubernetes fleet."""
 
 from __future__ import annotations
 
@@ -23,14 +13,11 @@ from . import fleet_resource
 
 FLEET_REQUEST = fleet_resource.FLEET_REQUEST
 VERBS = ("status", "drain", "readmit", "reset")
-# The verbs that change the fleet, which the controller's action log records.
 ACTIONS = ("drain", "readmit", "reset")
 NONCE = re.compile(r"[0-9a-f]{32}")
-# An engine ID as a request names it: no spaces, quotes or control characters.
 ENGINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 MAX_ENGINES = 256
 REQUEST_MAX_BYTES = 16 * 1024
-# The answers `status.fleetRequests` keeps, newest last, and the result one answer holds.
 KEPT_ANSWERS = 4
 RESULT_MAX_BYTES = 32 * 1024
 ERROR_MAX_BYTES = 1024
@@ -42,10 +29,7 @@ MAX_DEADLINE_SECONDS = 86400.0
 
 @dataclass(frozen=True)
 class Request:
-    """One fleet request.
-
-    `deadline_s` is the router's drain deadline, or None for its default.
-    """
+    """One fleet request."""
 
     nonce: str
     verb: str
@@ -60,7 +44,6 @@ class Request:
             raise ValueError(f"{FLEET_REQUEST}: " + "; ".join(problems))
 
     def value(self) -> str:
-        """Return the annotation's value."""
         return json.dumps(
             {
                 "nonce": self.nonce,
@@ -74,10 +57,7 @@ class Request:
 
     @classmethod
     def parse(cls, text: object) -> Request:
-        """Return the request an annotation holds.
-
-        Raise ValueError for an annotation the controller refuses.
-        """
+        """Return the request an annotation holds, or raise ValueError for one that is refused."""
         if not isinstance(text, str) or len(text.encode()) > REQUEST_MAX_BYTES:
             raise ValueError(f"{FLEET_REQUEST} must be JSON of at most {REQUEST_MAX_BYTES} bytes")
         try:
@@ -133,10 +113,7 @@ def in_flight(answer: Mapping[str, Any]) -> bool:
 
 
 def kept(answers: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Return the newest `KEPT_ANSWERS` answers, keeping an answer in flight until last.
-
-    The workstation that waits on an answer in flight still finds it.
-    """
+    """Return the newest `KEPT_ANSWERS` answers, keeping an answer in flight until last."""
     found = [dict(answer) for answer in answers]
     while len(found) > KEPT_ANSWERS:
         index = next((n for n, answer in enumerate(found) if not in_flight(answer)), 0)
