@@ -6,7 +6,7 @@ This release adds `narwhal deploy`, which takes SSH hosts, a Kubernetes cluster 
 
 ### Deployment
 
-A `NarwhalFleet` file describes the fleet on every target: hosts, engines, model, transfer backend, ports, SLO and monitoring. Its secrets live in a separate file at mode 0600.
+A `NarwhalFleet` file describes the fleet on every target: hosts, engines, model, transfer backend, ports, SLO and monitoring. The router token and engine key go in `narwhal-fleet-secrets.yaml`, so the fleet file holds no secrets.
 
 - `narwhal deploy init` discovers the hosts over SSH, read-only, and writes both files. `--router-pair` adds a standby router, HAProxy and a witness on a third host, which needs no GPU. `--interface` picks the interface the router, engines and sidecars serve on.
 - `narwhal deploy plan` reads each host once and reports what a later stage would refuse, without changing the host: ports in use, UCX port ranges that clash with the host's local port range or with each other, the checkpoint directory, GPU passthrough, the first-token budget, router and witness clock skew, and malformed addresses.
