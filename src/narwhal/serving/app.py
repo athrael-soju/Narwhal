@@ -537,6 +537,9 @@ def create_app(
             return _lifecycle_error(router, 503, "this router does not control the fleet")
         engines = action.engines or (sorted(router.membership.ids) if action.wave else [])
         async with router.lifecycle.lock:
+            # The router can lose control while it waits for the lock.
+            if not controls_fleet(router):
+                return _lifecycle_error(router, 503, "this router does not control the fleet")
             try:
                 router.lifecycle.begin(
                     engines,
@@ -577,6 +580,8 @@ def create_app(
             return _lifecycle_error(router, 503, "this router does not control the fleet")
         engines = action.engines or (sorted(router.membership.ids) if action.wave else [])
         async with router.lifecycle.lock:
+            if not controls_fleet(router):
+                return _lifecycle_error(router, 503, "this router does not control the fleet")
             if action.wave:
                 expected = {
                     iid

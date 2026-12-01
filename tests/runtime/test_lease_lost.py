@@ -1,7 +1,8 @@
 """A router whose lease renewal failed serves again once the store answers.
 
-It serves again only if it still holds its epoch. Otherwise it exits, and its supervisor starts it
-again as the standby. Meanwhile its /health tells its pod's readiness probe.
+It serves again only if no other router claimed the lease since its epoch. Otherwise it exits, and
+its supervisor starts it again as the standby. Meanwhile its /health tells its pod's readiness
+probe.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from unittest.mock import patch
 import httpx
 
 from narwhal.runtime import standby
-from narwhal.runtime.lease import FileLease, LeaseError
+from narwhal.runtime.lease import FileLease, LeaseError, LeaseRecord
 from narwhal.serving.app import create_app
 from tests.fixtures import fleet
 
@@ -25,41 +26,69 @@ from tests.fixtures import fleet
 class LostLease:
     """A lease this router held, whose every renewal fails.
 
-    The store answers a read only after `unreachable` reads.
+    The store answers a read only after `unreachable` reads, with `record`.
     """
 
     holder = "router-0:4f2a"
     epoch = 3
     owned = True
 
-    def __init__(self, unreachable: int, claims: int | None = None) -> None:
+    def __init__(
+        self,
+        unreachable: int,
+        claims: int | None = None,
+        record: LeaseRecord | None = None,
+    ) -> None:
         self.unreachable = unreachable
         self.reads = 0
+        self.record = record
         # The epoch a claim takes once the store answers, or None when another router holds it.
         self.claims = claims
+        self.claimed = 0
         self.released: list[int] = []
         # Claims the store fails after a read answered, as a store that flaps.
         self.failed_claims = 0
+        self.renews = False
 
     def claim(self) -> bool:
+        self.claimed += 1
         if self.failed_claims:
             self.failed_claims -= 1
             raise LeaseError("cannot read Lease narwhal-router: Unavailable: ReadTimeout")
         if self.claims is None:
             return False
         self.epoch = self.claims
+        self.renews = True
         return True
 
     def release(self) -> None:
         self.released.append(self.epoch)
 
     def renew(self) -> bool:
-        return False
+        return self.renews
 
-    def read(self) -> None:
+    def read(self) -> LeaseRecord | None:
         self.reads += 1
         if self.reads <= self.unreachable:
             raise LeaseError("cannot read Lease narwhal-router: Unavailable: ConnectTimeout")
+        return self.record
+
+
+def own_record(epoch: int = 3) -> LeaseRecord:
+    """Return the lease as this router left it at `epoch`, expired."""
+    return LeaseRecord(epoch, LostLease.holder, 100.0, 95.0)
+
+
+def fenced_router(lease: LostLease | FileLease) -> types.SimpleNamespace:
+    return types.SimpleNamespace(
+        lease=lease,
+        standby=False,
+        lease_lost=False,
+        failover_blocked="",
+        exit_status=0,
+        lease_epoch=lease.epoch,
+        lease_holder=lease.holder,
+    )
 
 
 class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
@@ -67,15 +96,7 @@ class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
         # A router fenced while its node was cut off stops answering 503 once the node returns and
         # the store answers. Otherwise the pair has no standby until someone deletes its pod.
         lease = LostLease(unreachable=3)
-        router = types.SimpleNamespace(
-            lease=lease,
-            standby=False,
-            lease_lost=False,
-            failover_blocked="",
-            exit_status=0,
-            lease_epoch=3,
-            lease_holder=lease.holder,
-        )
+        router = fenced_router(lease)
         stops: list[int] = []
         with (
             patch.object(standby, "STORE_RETRY_MAX_S", 0.02),
@@ -102,20 +123,115 @@ class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("waiting for the lease store to answer", lines[1])
         self.assertIn("exiting with status 3", lines[2])
 
-    async def test_a_claim_that_takes_a_new_epoch_is_released_and_the_router_exits(self):
-        # The witness or a lease file gives a new epoch once this router's own expired: other
-        # holders may have come and gone, so the router's state is no longer the fleet's.
-        lease = LostLease(unreachable=0, claims=4)
+    async def test_a_router_whose_own_lease_expired_serves_again_at_the_next_epoch(self):
+        # The store still names this router at its epoch, so no other router held the lease, and
+        # this router's state is still the fleet's. The claim takes the next epoch, and a standby
+        # that took over later would carry this router's handoff of that epoch.
+        lease = LostLease(unreachable=0, claims=4, record=own_record())
         lease.failed_claims = 2
-        router = types.SimpleNamespace(
-            lease=lease,
-            standby=False,
-            lease_lost=False,
-            failover_blocked="",
-            exit_status=0,
-            lease_epoch=3,
-            lease_holder=lease.holder,
-        )
+        router = fenced_router(lease)
+        stops: list[int] = []
+        with self.assertLogs("narwhal.standby", "WARNING") as logged:
+            task = asyncio.create_task(
+                standby.lease_renew_loop(
+                    router,  # type: ignore[arg-type]
+                    0.01,
+                    on_lost=lambda: stops.append(router.exit_status),
+                )
+            )
+            async with asyncio.timeout(5):
+                while router.standby:
+                    await asyncio.sleep(0.01)
+            await asyncio.sleep(0.05)
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        # A claim the store failed waits for the store again, and decides nothing.
+        self.assertEqual((lease.reads, lease.claimed), (3, 3))
+        self.assertEqual(lease.released, [])
+        self.assertEqual(stops, [])
+        self.assertEqual((router.standby, router.lease_lost), (False, False))
+        self.assertEqual((router.failover_blocked, router.lease_epoch), ("", 4))
+        self.assertIn("serves again at epoch 4", logged.records[-1].getMessage())
+
+    async def test_a_router_leaves_alone_a_lease_another_router_claimed_since_and_exits(self):
+        for record in (
+            LeaseRecord(4, "router-1:9c1e", 100.0, 95.0),
+            LeaseRecord(4, LostLease.holder, 100.0, 95.0),
+            None,
+        ):
+            with self.subTest(record=record):
+                lease = LostLease(unreachable=0, claims=5, record=record)
+                router = fenced_router(lease)
+                stops: list[int] = []
+                with self.assertLogs("narwhal.standby", "WARNING"):
+                    await asyncio.wait_for(
+                        standby.lease_renew_loop(
+                            router,  # type: ignore[arg-type]
+                            0.01,
+                            on_lost=lambda router=router, stops=stops: stops.append(
+                                router.exit_status
+                            ),
+                        ),
+                        timeout=5,
+                    )
+                # No claim takes an epoch that the standby's handoff would then not precede.
+                self.assertEqual((lease.claimed, lease.released), (0, []))
+                self.assertEqual(stops, [standby.LEASE_LOST_EXIT])
+
+    async def test_a_renewal_that_raises_fences_the_router_like_a_failed_one(self):
+        lease = LostLease(unreachable=0, claims=3, record=LeaseRecord(3, LostLease.holder, 9e9, 0))
+        raised = []
+
+        def renew() -> bool:
+            if not raised:
+                raised.append(True)
+                raise TypeError("comparing strings with non-ASCII characters is not supported")
+            return True
+
+        lease.renew = renew  # type: ignore[method-assign]
+        router = fenced_router(lease)
+        with self.assertLogs("narwhal.standby", "WARNING") as logged:
+            task = asyncio.create_task(standby.lease_renew_loop(router, 0.01))  # type: ignore[arg-type]
+            async with asyncio.timeout(5):
+                while "serves again" not in "\n".join(logged.output):
+                    await asyncio.sleep(0.01)
+            self.assertFalse(task.done())
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        output = "\n".join(logged.output)
+        self.assertIn("lease renewal raised an error", output)
+        self.assertIn("lease renewal failed for epoch 3", output)
+        self.assertEqual((router.standby, router.lease_epoch), (False, 3))
+
+    async def test_a_renewal_loop_that_stops_on_an_error_fences_and_asks_to_exit(self):
+        lease = LostLease(unreachable=0)
+
+        def read() -> None:
+            raise RuntimeError("store client bug")
+
+        lease.read = read  # type: ignore[method-assign]
+        router = fenced_router(lease)
+        stops: list[int] = []
+        with self.assertLogs("narwhal.standby", "ERROR") as logged:
+            await asyncio.wait_for(
+                standby.lease_renew_loop(
+                    router,  # type: ignore[arg-type]
+                    0.01,
+                    on_lost=lambda: stops.append(router.exit_status),
+                ),
+                timeout=5,
+            )
+        self.assertEqual((router.standby, router.lease_lost), (True, True))
+        self.assertEqual(router.failover_blocked, "lease renewal failed")
+        self.assertEqual(stops, [standby.LEASE_LOST_EXIT])
+        self.assertIn("lease renewal stopped", logged.output[-1])
+
+    async def test_a_claim_that_finds_another_epoch_after_the_read_is_released(self):
+        # Another router claimed and released the lease between the read and the claim.
+        lease = LostLease(unreachable=0, claims=5, record=own_record())
+        router = fenced_router(lease)
         stops: list[int] = []
         with self.assertLogs("narwhal.standby", "WARNING"):
             await asyncio.wait_for(
@@ -126,9 +242,7 @@ class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
                 ),
                 timeout=5,
             )
-        # A claim the store failed waits for the store again, and decides nothing.
-        self.assertEqual(lease.reads, 3)
-        self.assertEqual(lease.released, [4])
+        self.assertEqual(lease.released, [5])
         self.assertEqual(stops, [standby.LEASE_LOST_EXIT])
 
     async def test_a_lease_file_whose_storage_returns_in_time_keeps_the_router_serving(self):
@@ -183,6 +297,58 @@ class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(lease.epoch, epoch)
         self.assertTrue(lease.valid())
         self.assertIn("serves again", logged.records[-1].getMessage())
+
+    async def test_a_lease_file_that_expired_in_an_outage_keeps_the_router_at_the_next_epoch(self):
+        # The storage stalls for both routers past the lease's expiry. The fenced router reads it
+        # first once it returns. Its claim takes the next epoch, and the peer finds it held.
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        storage = Path(folder.name) / "lease"
+        storage.mkdir()
+        wall, boot = [1.7e9], [50.0]
+
+        def lease_of(holder: str, directory: Path) -> FileLease:
+            return FileLease(
+                directory / "lease.json",
+                holder,
+                5.0,
+                safety_margin_s=1.0,
+                wall_clock=lambda: wall[0],
+                monotonic_clock=lambda: boot[0],
+            )
+
+        lease = lease_of("router-a:4f2a", storage)
+        self.assertTrue(lease.claim())
+        epoch = lease.epoch
+        router = fenced_router(lease)
+        lost = storage.with_name("unmounted")
+        storage.rename(lost)
+        stops: list[int] = []
+        with patch.object(standby, "STORE_RETRY_MAX_S", 0.02), self.assertLogs("narwhal.standby"):
+            task = asyncio.create_task(
+                standby.lease_renew_loop(
+                    router,  # type: ignore[arg-type]
+                    0.01,
+                    on_lost=lambda: stops.append(router.exit_status),
+                )
+            )
+            async with asyncio.timeout(5):
+                while not router.lease_lost:
+                    await asyncio.sleep(0.01)
+            wall[0] += 60.0
+            boot[0] += 60.0
+            lost.rename(storage)
+            async with asyncio.timeout(5):
+                while router.lease_lost:
+                    await asyncio.sleep(0.01)
+            peer = lease_of("router-b:9c1e", storage)
+            self.assertFalse(peer.claim())
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        self.assertEqual(stops, [])
+        self.assertEqual((lease.epoch, router.lease_epoch), (epoch + 1, epoch + 1))
+        self.assertTrue(lease.valid())
 
     async def test_a_lease_file_whose_storage_returns_ends_the_fenced_router_too(self):
         # On SSH hosts the lease file's directory lies on shared storage the host can lose.

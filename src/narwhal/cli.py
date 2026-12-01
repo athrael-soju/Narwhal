@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 import uvicorn
+from uvicorn.config import STARTUP_FAILURE
 
 from .cli_errors import failure
 from .cli_support import add_version_argument
@@ -31,6 +32,8 @@ server_log = logging.getLogger("uvicorn.error")
 # listening. The shipped HAProxy configuration checks every 0.2 s. It therefore takes the
 # router out of rotation before the router closes a connection that HAProxy might open or reuse.
 SHUTDOWN_DRAIN_S = 0.5
+# The status of a router whose startup checks failed, as of any operation failure.
+STARTUP_FAILED_EXIT = 1
 
 # Map uvicorn's trace level to logging's DEBUG.
 
@@ -353,7 +356,18 @@ def serve(argv: list[str] | None = None) -> int:
     server = YieldingServer(config, drain_s=args.shutdown_drain)
     # A router that lost its lease stops the server, and exits with the status it set.
     app.state.stop_server = functools.partial(setattr, server, "should_exit", True)
-    server.run()
+    try:
+        server.run()
+    except SystemExit as exc:
+        # Uvicorn exits with status 3 when the app's startup raises. For narwhal-serve, status 3
+        # means a lost lease.
+        if exc.code != STARTUP_FAILURE:
+            raise
+        print(
+            "narwhal-serve: start router: a startup check failed; the log above names it",
+            file=sys.stderr,
+        )
+        return STARTUP_FAILED_EXIT
     status = getattr(getattr(app.state, "router", None), "exit_status", 0)
     return status if isinstance(status, int) else 0
 

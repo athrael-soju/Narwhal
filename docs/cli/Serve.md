@@ -15,7 +15,8 @@ Start a router with `narwhal-serve --fleet PATH`, with the router's [control tok
 | The fleet configuration fails to load | `2` |
 | The router configuration fails validation | `2` |
 | `NARWHAL_ROUTER_TOKEN` is unset or holds fewer than 32 random bytes | `2` |
-| A renewal of the lease the router held failed, and the lease store answered a read again | `3` |
+| A startup check fails, such as a rejected first-token calibration, a profile set that does not match the fleet or a failed engine generation check. The log above the exit names the check | `1` |
+| A renewal of the lease the router held failed, and the lease store answered a read again. No other failure exits with `3` | `3` |
 
 ## Serving options
 
@@ -58,14 +59,18 @@ On a Kubernetes Lease or a witness lease, a standby with no fresh handoff starts
 
 The claim is the same conditional update as a takeover. Only one router wins, and the other shadows it.
 
+A standby whose polling stops on an error never takes over. It logs the error and reports `fenced` from `/health` and `standby polling stopped: <error>` from `/ready`, until you restart it.
+
 A lease file never starts cold this way, because over NFS two routers can both miss a file the other just wrote. Start the pair with `--first-start-primary` on one router instead. A standby on a lease file that never received a valid handoff does not serve when the primary stops, even when the lease is free. An example is a standby behind a primary of an earlier release. It reports `no fresh handoff` from `/ready` and `/narwhal/state` until you restart the pair.
 
-A holder whose renewal fails, on any lease, fences itself at once. It reports `fenced` from `/health` with HTTP 503 and `lease renewal failed` from `/ready`. It reads the lease again every `--lease-renew-interval` for one `--lease-ttl`, then every 5 seconds at most.
+A holder whose renewal fails, on any lease, fences itself at once. A renewal that raises an error fails too. It reports `fenced` from `/health` with HTTP 503 and `lease renewal failed` from `/ready`. If the renewal task itself stops on an error, the holder fences the same way and exits with status `3` at once. It reads the lease again every `--lease-renew-interval` for one `--lease-ttl`, then every 5 seconds at most.
 
-When a read succeeds, the lease store is reachable again and the holder claims the lease. If the claim gets no answer, it waits for the store again.
+When a read succeeds, the lease store is reachable again, and the read decides what the holder does:
 
-- If the store still holds the holder's epoch, no other router controlled the fleet in between. This happens after a lease store stalls for a few seconds with no takeover. The holder logs `serves again` and controls the fleet again at that epoch.
-- Otherwise the holder never controls the fleet again in that process, because a takeover does not rebuild its scheduler, lifecycle and recovery state. It releases any new epoch its claim took, logs `the lease store answers again`, and exits with status `3`.
+- The lease still names the holder at its epoch, so no other router controlled the fleet in between. The holder claims the lease. If the claim gets no answer, it waits for the store again. The claim keeps the epoch while the lease is unexpired, as after a lease store stalls for a few seconds. Once the lease expired, as after an outage longer than `--lease-ttl`, the claim takes the next epoch. A standby that takes over later then finds the holder's handoff one epoch before its own claim. The holder logs `serves again` and controls the fleet again at the epoch its claim holds.
+- The lease names another holder or epoch, or no lease exists. The holder never controls the fleet again in that process, because a takeover does not rebuild its scheduler, lifecycle and recovery state. It leaves the lease alone, logs `the lease store answers again`, and exits with status `3`. When another router claims the lease between the read and the claim, the claim gets a later epoch, and the holder releases it and exits the same way.
+
+After an outage both routers race for the lease once the store answers. Either outcome leaves one router serving: the holder at its own epoch or the next, or the standby on the holder's last handoff.
 
 Its supervisor starts it again: Docker's restart policy on SSH hosts, or the kubelet on Kubernetes. It rejoins the pair as the standby of `--standby-of`.
 

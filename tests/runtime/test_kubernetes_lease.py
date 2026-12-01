@@ -20,7 +20,7 @@ import httpx
 import httpx2
 
 from narwhal.runtime import kubernetes_api as k
-from narwhal.runtime import kubernetes_lease, state
+from narwhal.runtime import kubernetes_lease, standby, state
 from narwhal.runtime.kubernetes_lease import KubernetesLease, check_settings
 from narwhal.runtime.lease import FileLease, LeaseError
 from narwhal.runtime.standby import lease_renew_loop, standby_loop
@@ -701,6 +701,25 @@ class UnavailableTests(LeaseCase):
         self.live(a, for_s=TTL + 1)
         self.assertFalse(b.lease.claim())
         self.assertTrue(a.lease.valid())
+
+    def test_a_holder_fenced_past_the_lease_duration_keeps_its_epoch_when_it_reads_first(self):
+        # The API server stops answering both routers for longer than the lease. Once it answers,
+        # the fenced holder finds its own last write and keeps its epoch, and the standby, which
+        # saw that version stand for a duration, is refused.
+        a, b = self.router("a", 0.0), self.router("b", 21.0)
+        self.holding(a)
+        epoch = a.lease.epoch
+        b.lease.read()
+        a.down = b.down = True
+        for _ in range(TTL * 4 + 4):
+            self.step(0.25, a.lease.renew)
+        self.assertFalse(a.lease.valid())
+        a.down = b.down = False
+        record = a.lease.read()
+        self.assertTrue(asyncio.run(standby._kept(a.lease, epoch, record)))
+        self.assertEqual((a.lease.epoch, self.stored()["spec"]["leaseTransitions"]), (epoch, epoch))
+        self.assertTrue(a.lease.valid())
+        self.assertFalse(b.lease.claim())
 
     def test_a_holder_fenced_by_a_stall_loses_the_lease_its_peer_took_meanwhile(self):
         a, b = self.router("a", 0.0), self.router("b", 21.0)

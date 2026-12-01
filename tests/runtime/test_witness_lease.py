@@ -9,6 +9,7 @@ every probe interval, whatever its probes would find, so it presses harder than 
 """
 
 import argparse
+import asyncio
 import json
 import tempfile
 import time
@@ -20,6 +21,7 @@ from unittest.mock import patch
 import httpx
 
 from narwhal import cli
+from narwhal.runtime import standby
 from narwhal.runtime.lease import LeaseError
 from narwhal.runtime.witness import (
     DEFAULT_MAX_TTL_S,
@@ -343,6 +345,11 @@ class CaseTableTests(unittest.TestCase):
         pair.stop_witness()
         pair.run(0.5)
         pair.start_witness()
+        # A start whose six-decimal stamp rounds down, as about a third of starts do. A request
+        # stamped at that rounded time would still be signed before the start.
+        started = float(f"{pair.gate.started_at:.6f}") + 3e-7
+        self.assertLess(float(f"{started:.6f}"), started)
+        pair.gate.started_at = started
         pair.run(30.0)
         self.assertTrue(pair.a.serving(), pair.events)
         self.assertIsNone(pair.b.first_valid)
@@ -506,9 +513,34 @@ class CaseTableTests(unittest.TestCase):
         self.assertTrue(pair.a.lease.claim())
         self.assertEqual(pair.a.lease.epoch, 1)
 
+    def test_a_primary_fenced_past_the_witness_ttl_serves_again_at_the_next_epoch(self):
+        # The witness stops answering both routers for longer than the TTL. A, the holder, reads
+        # the lease first once it returns: its own expired epoch. Its claim takes the next one,
+        # so a later takeover by B finds A's handoff one epoch before its claim.
+        pair = self.pair()
+        epoch = pair.a.lease.epoch
+        pair.a.link.cut = pair.b.link.cut = True
+        pair.run(30.0, until=lambda: pair.a.fenced)
+        pair.run(TTL + 1.0)
+        pair.a.link.cut = False
+        record = pair.a.lease.read()
+        self.assertTrue(asyncio.run(standby._kept(pair.a.lease, epoch, record)))
+        self.assertEqual(pair.a.lease.epoch, epoch + 1)
+        self.assertTrue(pair.a.lease.valid())
+        pair.b.link.cut = False
+        self.assertFalse(pair.b.lease.claim())
+        # A router that finds B's epoch leaves the lease alone.
+        pair.a.lease.release()
+        self.assertTrue(pair.b.lease.claim())
+        record = pair.a.lease.read()
+        self.assertFalse(asyncio.run(standby._kept(pair.a.lease, epoch + 1, record)))
+        assert pair.witness is not None
+        self.assertEqual(pair.witness.holder, pair.b.lease.holder)
+        self.assertEqual(pair.witness.epoch, epoch + 2)
+
     def test_a_primary_fenced_inside_the_witness_ttl_keeps_its_epoch_and_a_later_one_not(self):
-        # After a fence, the router claims again. The same epoch means no other router held the
-        # lease, and the router serves again. A new epoch makes it release and exit.
+        # After a fence, a claim keeps the epoch while the witness still holds it, and takes the
+        # next one once it expired.
         for since, kept in ((TTL - MARGIN / 2, True), (TTL + 1.0, False)):
             with self.subTest(since_last_renewal=since):
                 pair = self.pair()
@@ -618,6 +650,35 @@ class WitnessLeaseTests(unittest.TestCase):
         with self.assertRaises(LeaseError):
             broken.claim()
         self.assertFalse(broken.owned)
+
+    def test_an_answer_signature_outside_ascii_is_a_lease_error(self):
+        # The client reads a header byte outside ASCII as Latin-1.
+        forged = WitnessLease(
+            URL,
+            "c:1",
+            TTL,
+            CONTROL_TOKEN,
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200, json={"epoch": 1}, headers={SIGNATURE_HEADER: b"sha256=\xff"}
+                )
+            ),
+        )
+        for request in (forged.read, forged.claim):
+            with self.subTest(request=request.__name__), self.assertRaises(LeaseError):
+                request()
+        self.assertFalse(forged.owned)
+        forged._owned, forged._valid_until, forged.epoch = True, float("inf"), 1
+        self.assertTrue(forged.renew())
+
+    def test_a_request_signature_outside_ascii_is_refused_with_an_answer(self):
+        assert self.pair.witness is not None
+        headers = signed_headers(CONTROL_TOKEN, "GET", "/lease", b"", at=self.pair.gate_clock())
+        headers[SIGNATURE_HEADER] = "sha256=\xff"
+        witness, gate = self.pair.witness, self.pair.gate
+        status, payload, _ = respond(witness, gate, "GET", "/lease", headers, b"")
+        self.assertEqual(status, 401)
+        self.assertIn(b"does not match the router control token", payload)
 
     def test_requests_time_out_well_inside_the_deadline(self):
         lease = WitnessLease(URL, "c:1", 3.0, CONTROL_TOKEN, safety_margin_s=1.0)

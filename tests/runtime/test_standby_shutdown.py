@@ -130,11 +130,8 @@ class StandbyRoleTests(FleetCase):
                 await loop
 
 
-class IncompatibleReleaseTests(FleetCase):
-    """A standby behind a primary of another handoff version says so once and keeps shadowing.
-
-    On a lease file it never serves.
-    """
+class ShadowCase(FleetCase):
+    """A standby on a lease file whose primary answers with `answer`."""
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -186,6 +183,44 @@ class IncompatibleReleaseTests(FleetCase):
         async with asyncio.timeout(10):
             while not condition():
                 await asyncio.sleep(0.005)
+
+
+class MalformedAnswerTests(ShadowCase):
+    async def test_a_handoff_signature_outside_ascii_is_a_failed_poll_and_shadowing_goes_on(self):
+        signed = handoff_response({**self.document, "at": time.time()})
+        self.answer = lambda: httpx.Response(
+            200, content=signed.content, headers={state.SIGNATURE_HEADER: b"sha256=\xff"}
+        )
+        with self.assertLogs("narwhal.standby", "WARNING") as logs:
+            loop = await self.shadow()
+            await self.until(lambda: self.probes >= 5)
+        self.assertFalse(loop.done())
+        self.assertFalse(self.router.primary_seen)
+        self.assertIn("handoff signature does not match", "\n".join(logs.output))
+        self.answer = lambda: handoff_response({**self.document, "at": time.time()})
+        await self.until(lambda: self.router.primary_seen)
+        self.assertEqual(self.router.failover_blocked, "")
+
+    async def test_a_standby_loop_that_stops_on_an_error_names_it_instead_of_shadowing(self):
+        self.answer = lambda: handoff_response({**self.document, "at": time.time()})
+        with (
+            patch.object(self.router.lease, "read", side_effect=RuntimeError("store bug")),
+            self.assertLogs("narwhal.standby", "ERROR"),
+        ):
+            loop = await self.shadow()
+            await asyncio.wait_for(loop, timeout=10)
+        self.assertEqual(
+            self.router.failover_blocked, "standby polling stopped: RuntimeError: store bug"
+        )
+        self.assertEqual(lease_role(self.router), "fenced")
+        self.assertFalse(self.router.primary_seen)
+
+
+class IncompatibleReleaseTests(ShadowCase):
+    """A standby behind a primary of another handoff version says so once and keeps shadowing.
+
+    On a lease file it never serves.
+    """
 
     async def test_a_standby_behind_an_earlier_release_names_it_once_and_never_serves(self):
         # An earlier release writes handoff version 1 and signs none.
@@ -368,6 +403,10 @@ class SignedHandoffTests(FleetCase):
         self.assertEqual(doc["schema"], "narwhal.handoff")
         with self.assertRaises(state.HandoffRefused):
             state.verified(response.content, signature, "0" * 64)
+        # A header byte outside ASCII, which the client reads as Latin-1, is a bad signature.
+        for forged in ("sha256=\xff", signature[:-1] + "\xe9", "\u00ff" * 71):
+            with self.subTest(signature=forged), self.assertRaises(state.HandoffRefused):
+                state.verified(response.content, forged, CONTROL_TOKEN)
 
 
 class ClaimFirstTests(FleetCase):

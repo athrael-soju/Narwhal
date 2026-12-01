@@ -155,10 +155,10 @@ A witness that starts without its state file grants no lease for its `--max-ttl`
 While the witness is down or cut off from both routers, no router can renew or claim the lease.
 
 - A restart that ends inside the holder's deadline changes nothing. The witness keeps the lease it wrote, and the holder renews it.
-- After a longer outage the primary fences. The standby claims the lease one `--lease-ttl` after the witness returns.
+- After a longer outage the primary fences. Once the witness returns, the first router to claim the lease serves. The primary claims it as soon as it reads the lease, which keeps its state. The standby can claim it one `--lease-ttl` after the witness returns.
 - A primary cut off from the witness alone fences. The standby takes over as if the primary stopped.
 - A standby cut off from the witness changes nothing while the primary reaches the witness. Two routers cut off from each other also change nothing.
-- A fenced primary stays fenced until its supervisor restarts it. It then rejoins as the standby.
+- A fenced primary that finds the standby's epoch on the witness stays fenced until its supervisor restarts it. It then rejoins as the standby.
 
 ### Electing the primary through a lease file
 
@@ -209,7 +209,7 @@ A hypervisor that pauses a holder's virtual machine and stops its guest clock al
 
 A standby reads the Lease after every poll that reaches the primary. It also reads the Lease on each takeover attempt, once `--standby-takeover-after` polls fail. With the defaults it therefore takes over 5 to about 7 seconds after the primary's last renewal, inside the 10 seconds HAProxy holds a request. A conflict or a write whose reply was lost never counts as a lost or won Lease. The router reads the Lease again and checks the holder, the epoch and the renewal time it wrote. The Lease's `renewTime` and `acquireTime` carry the holder's wall clock for people who read the Lease. No router decision reads them.
 
-While the API server is unreachable, no router can renew or claim the Lease. An outage shorter than the holder's deadline changes nothing. A longer one fences the primary, and no router serves until the API server answers and the standby claims the Lease. The fenced primary exits once it reads the Lease again, and the kubelet starts it again as the standby. Until then its `/health` answers HTTP 503, so its pod is not `Ready`. The standby receives no handoff while it cannot read the Lease, so after an outage longer than `--standby-max-handoff-age` it reports `no fresh handoff`. When the Lease stays expired for that long, the standby claims it as a [cold start](../cli/Serve.md#standby-takeover-and-lease-fencing) and serves without a handoff.
+While the API server is unreachable, no router can renew or claim the Lease. An outage shorter than the holder's deadline changes nothing. A longer one fences the primary, and no router serves until the API server answers. The first router to claim the Lease then serves. When the fenced primary reads the Lease first, it still finds its own write there, keeps its epoch and serves again. When the standby claimed the Lease first, the fenced primary exits once it reads the Lease, and the kubelet starts it again as the standby. Until then its `/health` answers HTTP 503, so its pod is not `Ready`. The standby receives no handoff while it cannot read the Lease, so after an outage longer than `--standby-max-handoff-age` it reports `no fresh handoff`. When the Lease stays expired for that long, the standby claims it as a [cold start](../cli/Serve.md#standby-takeover-and-lease-fencing) and serves without a handoff.
 
 The Lease outlives the routers. A router that stops cleanly frees it. A first start claims only a Lease that does not exist. A pair that finds the Lease free starts cold, about 36 seconds after its start with the default timings. Delete it with `kubectl delete lease narwhal-router` only while no router runs.
 
