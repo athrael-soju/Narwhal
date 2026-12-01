@@ -1291,6 +1291,30 @@ class NodeLossTests(KubernetesTest):
         self.assertEqual(code, 0, result)
         self.assertEqual(self.record()["stages"][stage]["status"], "passed")
 
+    def test_an_engine_whose_node_is_deleted_has_the_next_pass_run_access_again(self):
+        self.assertEqual(self.deploy("run")[0], 0)
+        # Kubernetes deletes the pods of a deleted Node, and the StatefulSet makes engine-2 again.
+        self.rig.store.remove(kubernetes_node_kind(), None, "gpu-b")
+        self.rig.store.remove(POD, NAMESPACE, "engine-2")
+        self.rig.settle()
+        code, result = self.deploy("run")
+        self.assertEqual(code, 4, result)
+        entry = self.record()["stages"]["engine-start[engine-2]"]
+        self.assertEqual(entry["status"], "interrupted")
+        self.assertIn(
+            "engine-2 cannot start: node gpu-b is gone from the cluster; the next pass runs "
+            "access again, which fails until spec.engines.nodes names only nodes the cluster has",
+            entry["failure"]["message"],
+        )
+        stale = json.loads((self.run / kubernetes_target.STALE_INVENTORY_FILE).read_text())
+        self.assertEqual(stale, {"access": "stages/access/attempt-1", "gone": ["gpu-b"]})
+        # The fleet names gpu-b for engine-2, so access now fails and says so.
+        code, result = self.deploy("run")
+        self.assertNotEqual(code, 0, result)
+        access = self.record()["stages"]["access"]
+        self.assertEqual((access["status"], access["attempt"]), ("failed", 2))
+        self.assertIn("gpu-b", access["failure"]["message"])
+
     def test_an_engine_whose_node_is_lost_retries_and_starts_once_the_node_returns(self):
         self.assertEqual(self.deploy("run")[0], 0)
         self.set_ready("gpu-b", "Unknown")
@@ -2839,6 +2863,25 @@ class DerivedTopologyTests(KubernetesTest):
             self.assertEqual(code, 0, result)
             self.assertEqual(result["data"]["ran"], [])
             self.assertEqual(self.record()["stages"]["access"]["attempt"], 2)
+
+    def test_an_engine_whose_node_is_deleted_is_laid_out_again_on_the_nodes_left(self):
+        self.without_nodes()
+        code, result = self.deploy("run", "--until", "engine-start")
+        self.assertEqual(code, 0, result)
+        self.rig.store.remove(cluster_kinds.NODE, None, "gpu-c")
+        self.rig.store.remove(POD, NAMESPACE, "engine-3")
+        self.rig.settle()
+        code, result = self.deploy("run", "--until", "engine-start")
+        self.assertEqual(code, 4, result)
+        self.assertIn(
+            "takes the Ready GPU nodes the cluster has now",
+            self.record()["stages"]["engine-start[engine-3]"]["failure"]["message"],
+        )
+        code, result = self.deploy("run", "--until", "engine-start")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.record()["stages"]["access"]["attempt"], 2)
+        machines = sorted({e["machine"] for e in self.topology()["engines"]})
+        self.assertEqual(machines, ["gpu-a", "gpu-b"])
 
     def taint(self, name: str, **taint: str) -> None:
         found = copy.deepcopy(self.rig.store.get(cluster_kinds.NODE, None, name))

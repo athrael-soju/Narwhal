@@ -3063,8 +3063,12 @@ class KubernetesDeployment:
                 if gate.files:
                     self.remove(cluster, CONFIG_MAP, name)
                 raise NodeLost(
-                    f"Job {name} cannot run: node {gate.node} {why}; the controller tries again "
-                    + ("at the next pass" if why == GONE else "once the node is Ready")
+                    f"Job {name} cannot run: node {gate.node} {why}; "
+                    + (
+                        self.node_gone(gate.node)
+                        if why == GONE
+                        else "the controller tries again once the node is Ready"
+                    )
                 )
             if self.clock() > deadline:
                 raise GateFailed(
@@ -3482,18 +3486,12 @@ class KubernetesDeployment:
         gone = sorted(name for name, node in found.items() if node is None)
         named = bool(engine_nodes(self.env))
         if gone:
-            access = self.recorded("access").relative_to(self.directory).as_posix()
-            _private(self.directory / STALE_INVENTORY_FILE, {"access": access, "gone": gone})
+            self.inventory_stale(gone)
             one = len(gone) == 1
             raise NodeLost(
                 f"discover cannot run: {'node' if one else 'nodes'} {', '.join(gone)} "
                 f"{'is' if one else 'are'} gone from the cluster. It stopped no engine, and "
-                "the next pass runs access again, which "
-                + (
-                    "fails until spec.engines.nodes names only nodes the cluster has"
-                    if named
-                    else "takes the Ready GPU nodes the cluster has now"
-                )
+                + self.access_again()
             )
         lost = {name: why for name, node in found.items() if (why := node_not_ready(node))}
         # An engine pod on a lost node stays Terminating until the node returns or its Node
@@ -3519,6 +3517,39 @@ class KubernetesDeployment:
                 "controller tries again once every node is Ready. For a node that will not "
                 f"return, {leave}"
             )
+
+    def inventory_stale(self, gone: Sequence[str]) -> None:
+        """Record that the nodes `gone` left the inventory `access` took, so it runs again.
+
+        The record joins the `cluster` input of the next pass. Nodes an earlier record of the same
+        inventory names stay in it.
+        """
+        access = self.recorded("access").relative_to(self.directory).as_posix()
+        recorded = stale_inventory(self.directory) or {}
+        if recorded.get("access") == access and isinstance(recorded.get("gone"), list):
+            gone = [*gone, *map(str, recorded["gone"])]
+        record = {"access": access, "gone": sorted(set(gone))}
+        if record != recorded:
+            _private(self.directory / STALE_INVENTORY_FILE, record)
+
+    def access_again(self) -> str:
+        """Return what the pass after a node left the cluster does, as the end of a message."""
+        return "the next pass runs access again, which " + (
+            "fails until spec.engines.nodes names only nodes the cluster has"
+            if engine_nodes(self.env)
+            else "takes the Ready GPU nodes the cluster has now"
+        )
+
+    def node_gone(self, node: str) -> str:
+        """Record that `node` left the cluster, and return what the next pass does about it.
+
+        Before `access` passed there is no inventory to mark, and the next pass runs it anyway.
+        """
+        try:
+            self.inventory_stale([node])
+        except ValueError:
+            return "the next pass runs access"
+        return self.access_again()
 
     def gpu_resource(self) -> str:
         """Return the GPU resource the engine pods request."""
@@ -4108,10 +4139,15 @@ class KubernetesDeployment:
                     break
                 waiting = status.get("state", {}).get("waiting") or {}
                 if why := self.node_lost(cluster, self.node(role)):
-                    # Its pod is pinned to that node, which runs nothing new while it is lost.
+                    # Its pod is pinned to that node, which runs nothing new while it is lost. A
+                    # node gone from the cluster never returns, so access runs again.
                     raise NodeLost(
-                        f"{role} cannot start: node {self.node(role)} {why}; the controller "
-                        "tries again once the node is Ready"
+                        f"{role} cannot start: node {self.node(role)} {why}; "
+                        + (
+                            self.node_gone(self.node(role))
+                            if why == GONE
+                            else "the controller tries again once the node is Ready"
+                        )
                     )
                 cause = never_runs(pod, scheduled=True) or refused_check(pod)
                 if cause is None and waiting.get("reason") in IMAGE_FAILURES:
