@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
-import hmac
 import json
 import os
 import re
@@ -30,7 +29,13 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from narwhal.runtime.witness import NONCE_HEADER, SIGNATURE_HEADER, answer_signature, signed_headers
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
+from narwhal.serving.control_token import (
+    ROUTER_TOKEN_ENV,
+    headers,
+    read_token,
+    signature_matches,
+    token_problem,
+)
 
 CAUSE = "narwhal-host: "
 ROUTES = (
@@ -102,7 +107,7 @@ def witness(base: str) -> int:
     except urllib.error.HTTPError as error:
         code, body, signature = error.code, error.read(), error.headers
     expected = answer_signature(token, code, body, sent[NONCE_HEADER])
-    if not hmac.compare_digest(signature.get(SIGNATURE_HEADER) or "", expected):
+    if not signature_matches(signature.get(SIGNATURE_HEADER), expected):
         return _fail(
             f"{base}/lease answered HTTP {code} without the witness's signature under this "
             "host's NARWHAL_ROUTER_TOKEN; give the witness the routers' token"

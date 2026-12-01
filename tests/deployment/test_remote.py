@@ -25,7 +25,9 @@ from narwhal.deployment import host_http, remote
 from narwhal.deployment.hosts import HOST_CAUSE, Host, RemoteError
 from narwhal.deployment.role_env import write_environment
 from narwhal.runtime.lifecycle.records import ValidationOutcome
+from narwhal.runtime.witness import SIGNATURE_HEADER
 from narwhal.serving import app as serving_app
+from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_HEADERS
 from tests.fixtures import fleet
 
@@ -259,7 +261,14 @@ class _Router(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path == "/narwhal/lifecycle":
+        if self.path == "/lease":
+            # A signature header with a character outside ASCII.
+            self.send_response(200)
+            self.send_header(SIGNATURE_HEADER, "\u00e9" * 64)
+            self.send_header("content-length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+        elif self.path == "/narwhal/lifecycle":
             self._send(200, {"engines": {k: {"state": v} for k, v in self.states.items()}})
         elif self.path == "/ready":
             self._send(503, {"status": "not_ready"})
@@ -294,6 +303,12 @@ class HostHTTPTests(unittest.TestCase):
         with redirect_stdout(out), redirect_stderr(err):
             code = host_http.main(list(argv))
         return code, remote.files(out.getvalue()), err.getvalue()
+
+    def test_witness_refuses_a_lease_whose_signature_is_not_ascii(self):
+        with patch.dict(os.environ, {ROUTER_TOKEN_ENV: "a" * 64}):
+            code, _, err = self.call("witness", self.base)
+        self.assertEqual(code, 1)
+        self.assertIn("without the witness's signature", err)
 
     def test_wait_passes_on_http_200_and_names_the_route_that_never_answers(self):
         self.assertEqual(self.call("wait", self.base + "/health", "2")[0], 0)
