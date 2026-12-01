@@ -1113,9 +1113,6 @@ class Controller:
         """Reconcile the next queued fleet and return whether one was reconciled."""
         if not self.lease.valid():
             return False
-        if self._monotonic() >= self._grafana_admin_due:
-            made = self.make_grafana_admin()
-            self._grafana_admin_due = self._monotonic() + (GRAFANA_ADMIN_SECONDS if made else 0.0)
         object_key = self.queue.get(timeout_s)
         if object_key is None:
             return False
@@ -1127,6 +1124,13 @@ class Controller:
         finally:
             self.queue.done(object_key)
         return True
+
+    def grafana_admin_once(self) -> None:
+        """Create the Grafana admin Secret when its check is due, each minute once it exists."""
+        if not self.lease.valid() or self._monotonic() < self._grafana_admin_due:
+            return
+        made = self.make_grafana_admin()
+        self._grafana_admin_due = self._monotonic() + (GRAFANA_ADMIN_SECONDS if made else 0.0)
 
     def make_grafana_admin(self) -> bool:
         """Create the Grafana admin Secret the settings name, owned by its Deployment.
@@ -2204,20 +2208,25 @@ class Controller:
         while not self.elect():
             time.sleep(RETRY_SECONDS)
         log.info("holding the controller Lease")
-        stop = threading.Event()
-        threads = [
-            threading.Thread(target=self.informer.run, args=(stop,), name="informer"),
-            threading.Thread(target=self._renew, args=(stop,), name="lease"),
-            threading.Thread(target=self._work, args=(stop,), name="worker"),
-            threading.Thread(target=self._export_work, args=(stop,), name="exports"),
-            threading.Thread(target=self._fleet_work, args=(stop,), name="fleet-requests"),
-        ]
-        for thread in threads:
-            thread.daemon = True
+        for thread in self.threads(threading.Event()):
             thread.start()
         while True:
             time.sleep(FENCE_SECONDS)
             self.fence()
+
+    def threads(self, stop: threading.Event) -> list[threading.Thread]:
+        """Return the controller's daemon threads, unstarted, each ending once `stop` is set."""
+        return [
+            threading.Thread(target=target, args=(stop,), name=name, daemon=True)
+            for name, target in (
+                ("informer", self.informer.run),
+                ("lease", self._renew),
+                ("worker", self._work),
+                ("grafana-admin", self._grafana_admin_work),
+                ("exports", self._export_work),
+                ("fleet-requests", self._fleet_work),
+            )
+        ]
 
     def _renew(self, stop: threading.Event) -> None:
         while not stop.wait(RETRY_SECONDS):
@@ -2240,6 +2249,15 @@ class Controller:
             except Exception:
                 log.exception("controller fleet request worker failed")
                 time.sleep(RETRY_SECONDS)
+
+    def _grafana_admin_work(self, stop: threading.Event) -> None:
+        # Its own thread, so a pass that waits on its Jobs does not hold the Secret back.
+        while not stop.is_set():
+            try:
+                self.grafana_admin_once()
+            except Exception:
+                log.exception("controller Grafana admin worker failed")
+            stop.wait(WORK_WAIT_SECONDS)
 
     def _work(self, stop: threading.Event) -> None:
         while not stop.is_set():

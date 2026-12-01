@@ -67,7 +67,7 @@ With the chart's defaults:
 
 - The state claim takes 200Gi from the cluster's default StorageClass, which must offer ReadWriteMany. `state.storageClassName` and `state.size` change these.
 - Prometheus and Grafana run from the images the release pins. Grafana serves the dashboard the chart holds, rendered when the chart was packaged.
-- The controller creates Grafana's admin login in the Secret `grafana-admin`, unless `monitoring.grafana.admin` names a Secret you made. Read the password with `kubectl get secret grafana-admin --namespace <namespace> -o jsonpath='{.data.password}' | base64 -d`. If the Secret goes, as when someone deletes it or the Deployment `grafana` that owns it, the controller creates a new login within a minute. Grafana reads the login when its container starts, so a running Grafana pod takes the new one only when it restarts.
+- The controller creates Grafana's admin login in the Secret `grafana-admin`, unless `monitoring.grafana.admin` names a Secret you made. Read the password with `kubectl get secret grafana-admin --namespace <namespace> -o jsonpath='{.data.password}' | base64 -d`. If the Secret goes, as when someone deletes it or the Deployment `grafana` that owns it, the controller creates a new login within a minute, also while a pass runs. Grafana reads the login when its container starts, so a running Grafana pod takes the new one only when it restarts.
 
 The cluster admin's allow-lists stay off until you set them. They cover the RuntimeClasses a pod may name and the model volume sources other than a PersistentVolumeClaim. For engine nodes whose default runtime exposes no GPUs and a checkpoint in a directory on each node, pass a values file such as:
 
