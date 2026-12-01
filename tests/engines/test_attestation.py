@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import httpx
 
+from narwhal.backends import load as load_backend
 from narwhal.backends.vllm.identity import parse_process_start
 from narwhal.config import FleetConfig
 from narwhal.contracts import ATTESTATION, versioned
@@ -195,6 +196,60 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.get("/v1/attestation")).status_code, 503)
             failed = True
             self.assertEqual((await client.get("/health")).status_code, 503)
+
+    async def test_sidecar_serves_a_guarded_engines_metrics_read_with_its_key(self):
+        start = 100.0
+        seen = []
+
+        def handle(request):
+            keyed = request.headers.get("authorization") == "Bearer engine-key"
+            seen.append((request.url.path, keyed))
+            if not keyed:
+                return httpx.Response(401)
+            return httpx.Response(200, text="sglang:num_running_reqs 1\n")
+
+        app = build_app(
+            self.document,
+            "http://engine",
+            self.identity,
+            transport=httpx.MockTransport(handle),
+            reader=load_backend("sglang").identity,
+            process=lambda: start,
+            headers={"Authorization": "Bearer engine-key"},
+            metrics_path="/metrics",
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://sidecar"
+        ) as client:
+            response = await client.get(attestation.ENGINE_METRICS_PATH)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.text, "sglang:num_running_reqs 1\n")
+            self.assertEqual(seen, [("/metrics", True)])
+            # Another engine process gets neither the key nor the request.
+            start = 101.0
+            self.assertEqual((await client.get(attestation.ENGINE_METRICS_PATH)).status_code, 503)
+            self.assertEqual(seen, [("/metrics", True)])
+
+    async def test_sidecar_reads_an_open_engines_metrics_without_the_key(self):
+        seen = []
+
+        def handle(request):
+            seen.append(request.headers.get("authorization"))
+            return httpx.Response(200, text="vllm:num_requests_running 1\n")
+
+        app = build_app(
+            self.document,
+            "http://engine",
+            self.identity,
+            transport=httpx.MockTransport(handle),
+            headers={"Authorization": "Bearer engine-key"},
+            metrics_path="/metrics",
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://sidecar"
+        ) as client:
+            self.assertEqual((await client.get(attestation.ENGINE_METRICS_PATH)).status_code, 200)
+        self.assertEqual(seen, [None])
 
     async def test_sidecar_metrics_report_its_unit_and_pod_restarts(self):
         transport = httpx.MockTransport(lambda request: httpx.Response(503))

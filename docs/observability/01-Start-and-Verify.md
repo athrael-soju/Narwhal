@@ -97,7 +97,7 @@ Before it checks the listeners, the start command removes the containers of any 
 | Dashboard router queries | Every router-scoped query uses `instance=~"$router"`, with at least one present                                                     |
 | Image renderer           | `/healthz` answers `OK` at port `8081` on Grafana's address, or on loopback where Grafana listens on every address                  |
 | `narwhal-router` job     | One healthy target at each router origin in `NARWHAL_ROUTER_URL`. For a pair, one router can be down while the other answers         |
-| `engines` job            | One healthy target per engine in `/narwhal/targets` at the engine targets origin, labelled with its `iid`                           |
+| `engines` job            | One healthy target per engine in `/narwhal/targets` at the engine targets origin, labelled with its `iid`. On an SGLang or llama.cpp fleet with an engine key, the target is the engine's attestation sidecar |
 | Router readiness         | Every router that answers its scrape reports `narwhal_router_ready`, and exactly one reports `1`                                    |
 
 Each startup stage has a deadline:

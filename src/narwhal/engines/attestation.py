@@ -55,6 +55,9 @@ HCA_PATH = "/v1/hca"
 # A Kubernetes engine pod's records and published attestation. Its sidecar serves them to the
 # gate Jobs, because the pod keeps them in an emptyDir that no Job mounts.
 EVIDENCE_PATH = "/v1/pod-evidence"
+# The engine's own metrics, which the sidecar reads with the engine's key where the engine
+# guards its routes.
+ENGINE_METRICS_PATH = "/v1/engine-metrics"
 # The kernel's RDMA device tree, and the file that identifies the running host boot.
 INFINIBAND = Path("/sys/class/infiniband")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
@@ -689,13 +692,15 @@ def build_app(
     kubelet: Callable[[], dict[str, int]] | None = None,
     headers: Mapping[str, str] | None = None,
     evidence: Callable[[], dict[str, Any]] | None = None,
+    metrics_path: str | None = None,
 ) -> FastAPI:
     """Return the sidecar app.
 
     `headers` is the engine's authorization header. It goes only to an engine that guards its
     routes, on a connection whose engine process start the sidecar found to be the bound one.
     With `evidence`, a pod's sidecar serves the pod's evidence on EVIDENCE_PATH to a caller that
-    sends `headers` when the engine has a key.
+    sends `headers` when the engine has a key. With `metrics_path`, it serves the engine's
+    metrics from that route on ENGINE_METRICS_PATH.
     """
     app = FastAPI(title="narwhal-engine-attestation")
     # Each sidecar process serves its own epoch.
@@ -763,6 +768,31 @@ def build_app(
         pod = await asyncio.to_thread(kubelet) if kubelet is not None else None
         text = "".join(line + "\n" for line in render_restarts(counts, pod))
         return Response(content=text, media_type=CONTENT_TYPE)
+
+    if metrics_path is not None:
+
+        @app.get(ENGINE_METRICS_PATH, summary="The engine's metrics, read with its key")
+        async def engine_metrics() -> Response:
+            try:
+                if guarded:
+                    await bound_process()
+                async with httpx.AsyncClient(
+                    timeout=timeout_s,
+                    transport=transport,
+                    headers=headers if guarded else None,
+                    event_hooks=keyed_hooks if guarded else None,
+                ) as client:
+                    response = await client.get(engine_base.rstrip("/") + metrics_path)
+            except (httpx.HTTPError, OSError, ValueError, subprocess.SubprocessError) as exc:
+                raise HTTPException(
+                    status_code=503, detail=f"engine metrics unreadable: {exc}"
+                ) from exc
+            if response.status_code != 200:
+                raise HTTPException(
+                    status_code=503, detail=f"engine metrics returned HTTP {response.status_code}"
+                )
+            media = response.headers.get("content-type", CONTENT_TYPE)
+            return Response(content=response.content, media_type=media)
 
     @app.get(ATTESTATION_PATH)
     async def attestation() -> dict[str, Any]:
@@ -1017,6 +1047,7 @@ def main(
                 kubelet=_kubelet(args.pod),
                 headers=headers,
                 evidence=evidence,
+                metrics_path=backend.metrics.path,
             ),
             host=args.host,
             port=args.port,
