@@ -1,12 +1,4 @@
-"""Run the `images` stage: pull the release's images and write each host's role files.
-
-The stage runs once per host. Each host runs every Narwhal step from the release's
-`narwhal-host` image. The stage checks that the SSH user reaches the Docker daemon, pulls each
-image the host lacks by its pinned reference, and refuses an image whose ID differs from the
-one that the release manifest records for the host's platform. It then writes every host's
-role files and copies the host's own into its deployment directory, `Narwhal-deploy/<run ID>`
-below the SSH user's home, where the host checks each file by SHA-256.
-"""
+"""Run the `images` stage: pull the release's images and write each host's role files."""
 
 from __future__ import annotations
 
@@ -30,17 +22,13 @@ from .launch_engine.backend import launcher
 from .role_env import HELPER_DIRECTORY, helpers, select_values, write_environment
 
 STAGE = "images"
-# The deployment directory of a run on every host, below the SSH user's home.
 DEPLOY_ROOT = "Narwhal-deploy"
-# The directory of an `images` attempt that holds every host's role files, by host ID.
 ROLES = "roles"
-# The images the stage found on its host, by manifest name, with the host's platform.
 EVIDENCE = "images.json"
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
 _FOUND = re.compile(r"narwhal-image (\S+) (sha256:[0-9a-f]{64})")
 _PLATFORM = re.compile(r"narwhal-platform (\S+)")
-# The monitoring images, which the primary router's host runs through Compose. The Compose
-# file pins the same references.
+# Must match the references the Compose file pins.
 MONITORING = ("prometheus", "grafana", "grafana-image-renderer")
 
 
@@ -92,9 +80,7 @@ def target(name: str) -> str:
 def write_roles(hosts: list[Host], env: Mapping[str, str], output: Path, revision: str) -> None:
     """Write every host's role files under `output/<host ID>/`.
 
-    `revision` is the release manifest's SHA-256. Each role environment records it as
-    `NARWHAL_DEPLOYMENT_REVISION`, and launch plans and attestations carry it. Engine hosts
-    run the helper snapshots of the Narwhal that writes them, each pinned by its SHA-256.
+    Each role environment records `revision` as `NARWHAL_DEPLOYMENT_REVISION`.
     """
     fleet_path = Path(required(env, "NARWHAL_FLEET", "the fleet file that discovery wrote"))
     fleet = json.loads(fleet_path.read_text())
@@ -102,8 +88,6 @@ def write_roles(hosts: list[Host], env: Mapping[str, str], output: Path, revisio
     for host in hosts:
         for role in host.roles:
             node = int(role.split("-")[1]) if role.startswith("engine-") else None
-            # The load balancer's host runs HAProxy alone, with no Narwhal role settings. The
-            # witness needs only the control token the routers authenticate with.
             if role == "load-balancer":
                 selected[role] = {}
             elif role == "witness":
@@ -159,11 +143,7 @@ def wanted(
 ) -> dict[str, release_manifest.Image]:
     """Return the manifest's images `host` runs, by manifest name.
 
-    Every host runs its Narwhal steps, sidecars, routers and witness from the host image. The load
-    balancer's host runs the release's HAProxy, and the primary router's host its monitoring
-    images. An engine host runs the release's tested engine image when the fleet's
-    `spec.engines.image` is that image. The function refuses any other image that a host would
-    run and the manifest does not pin, apart from an engine image that the fleet names itself.
+    It refuses an image a host would run that the manifest does not pin, unless the fleet names it.
     """
     found = {release_manifest.HOST: manifest.images[release_manifest.HOST]}
     if "load-balancer" in host.roles:
@@ -206,8 +186,7 @@ def wanted(
 def _backend(env: Mapping[str, str]) -> str:
     """Return the fleet's engine backend.
 
-    It is the fleet file's backend, as the role files take it. Without one, it is the launch
-    setting, and without that, the default.
+    The order is the fleet file's backend, then the launch setting, then the default.
     """
     if env.get("NARWHAL_FLEET"):
         fleet = json.loads(Path(env["NARWHAL_FLEET"]).read_text())
@@ -232,15 +211,12 @@ def recorded(imaged: Path, name: str) -> str:
 def pull_script(images: Mapping[str, release_manifest.Image], *, pull: bool = True) -> str:
     """Return the host script that pulls the images and prints the platform and image IDs.
 
-    The script checks Docker access, and pulls each image by its reference when the host lacks it.
-    Without `pull`, it changes nothing on the host and prints no ID for an image that the host
-    lacks.
+    Without `pull`, it changes nothing on the host.
     """
     pulls = "\n".join(
         f"find {shlex.quote(name)} {shlex.quote(image.reference)}"
         for name, image in sorted(images.items())
     )
-    # A host that lacks the image pulls it, or without `pull` reports no ID for it.
     missing = (
         '    pulled=$(docker pull --quiet "$2" 2>&1) ||\n'
         '      fail "cannot pull $2: $(printf \'%s\' "$pulled" | tail -n 1)"\n'
@@ -296,11 +272,7 @@ def check(
 
 
 def copy_script(remote: str, files: Mapping[str, str]) -> str:
-    """Return the host script that installs the role files from the tar on its standard input.
-
-    The script checks each file's SHA-256 and renames the file into place in the deployment
-    directory, so a reader sees either the old file or the new one.
-    """
+    """Return the host script that installs the role files from the tar on its standard input."""
     checks = "\n".join(
         f"place {shlex.quote(name)} {expected} {shlex.quote(target(name))}"
         for name, expected in sorted(files.items())
