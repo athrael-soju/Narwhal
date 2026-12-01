@@ -4,27 +4,33 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
+import inspect
 import logging
 import math
 import socket
 import sys
+import time
+from pathlib import Path
 
 import uvicorn
+from uvicorn.config import STARTUP_FAILURE
 
 from .cli_errors import failure
 from .cli_support import add_version_argument
 from .config import FleetConfig
+from .runtime.lease import DEFAULT_SAFETY_MARGIN_S, FileLease, LeaseError, RouterLease
 from .runtime.listeners import check_http_bind
+from .runtime.standby import MAX_HANDOFF_AGE_S
 from .serving.app import create_app
+from .serving.control_token import read_token
 
-# uvicorn logs its shutdown steps here.
 server_log = logging.getLogger("uvicorn.error")
 
-# Map uvicorn's trace level to logging's DEBUG.
-# Seconds a stopping router keeps serving after its readiness fails and before it stops
-# listening. The shipped HAProxy configuration checks every 0.2 s, so it takes the router out
-# of rotation before the router closes a connection HAProxy might open or reuse.
+# Seconds a stopping router serves after readiness fails, so the 0.2 s HAProxy check drops it.
 SHUTDOWN_DRAIN_S = 0.5
+STARTUP_FAILED_EXIT = 1
+
 
 LOG_LEVELS = {
     "critical": "CRITICAL",
@@ -34,6 +40,52 @@ LOG_LEVELS = {
     "debug": "DEBUG",
     "trace": "DEBUG",
 }
+
+
+def _first_start(args: argparse.Namespace) -> bool:
+    """Return whether a `--first-start-primary` router starts as the primary and claims the lease.
+
+    Any other Kubernetes Lease, or one it cannot read, starts the router as the standby.
+    """
+    try:
+        lease: RouterLease
+        if args.kubernetes_lease:
+            from .runtime.kubernetes_lease import KubernetesLease
+
+            lease = KubernetesLease.in_cluster(
+                args.kubernetes_lease,
+                "first-start",
+                args.lease_ttl,
+                safety_margin_s=args.lease_safety_margin,
+            )
+        elif args.lease_url:
+            from .runtime.witness_lease import WitnessLease
+
+            lease = WitnessLease(
+                args.lease_url,
+                "first-start",
+                args.lease_ttl,
+                read_token(),
+                safety_margin_s=args.lease_safety_margin,
+            )
+        else:
+            lease = FileLease(
+                Path(args.lease_path),
+                "first-start",
+                args.lease_ttl,
+                witness=Path(args.lease_witness) if args.lease_witness else None,
+            )
+        record = lease.read()
+    except (LeaseError, ValueError):
+        return False
+    if args.kubernetes_lease:
+        # Every claim and creation sets leaseTransitions to 1 or more, and a release keeps it.
+        return record is None or (record.epoch == 0 and not record.holder)
+    return (
+        record is None
+        or not record.holder
+        or time.time() - record.expires_at > args.standby_max_handoff_age
+    )
 
 
 def serve(argv: list[str] | None = None) -> int:
@@ -73,17 +125,24 @@ def serve(argv: list[str] | None = None) -> int:
         "--shutdown-drain",
         type=float,
         default=SHUTDOWN_DRAIN_S,
-        help="finite nonnegative seconds a stopping router keeps serving after its readiness "
-        "fails and before it stops listening, longer than the load balancer's health-check "
-        f"interval (default {SHUTDOWN_DRAIN_S:g})",
+        help="finite nonnegative seconds that a stopping router keeps serving after its readiness "
+        "fails and before it stops listening. Set it longer than the health-check interval of "
+        f"the load balancer (default {SHUTDOWN_DRAIN_S:g})",
     )
     ap.add_argument(
         "--standby-of",
         default="",
         metavar="URL",
-        help="run as a warm standby of the primary router at URL: remain "
-        "non-ready while shadowing its handoff, then attempt fenced takeover "
-        "after the primary is silent and its shared lease expires",
+        help="run as a warm standby of the primary router at URL. The standby stays non-ready "
+        "while it shadows the handoff of the primary. It attempts a fenced takeover after the "
+        "primary is silent and its lease expires",
+    )
+    ap.add_argument(
+        "--first-start-primary",
+        action="store_true",
+        help="start as the primary while the lease is absent or free. Start as the standby of "
+        "--standby-of once another router holds the lease, so that a restart by a supervisor "
+        "rejoins the pair",
     )
     ap.add_argument(
         "--standby-probe-interval",
@@ -100,13 +159,33 @@ def serve(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--standby-max-handoff-age",
         type=float,
-        default=30.0,
+        default=MAX_HANDOFF_AGE_S,
         help="finite positive maximum state age in seconds for automatic takeover (default 30)",
     )
     ap.add_argument(
         "--lease-path",
         default="",
         help="lease JSON on storage shared by the primary and standby",
+    )
+    ap.add_argument(
+        "--lease-witness",
+        default="",
+        help="file on the shared lease storage that must exist before the router touches the "
+        "lease. The lease check of narwhal deploy leaves such a file beside the lease",
+    )
+    ap.add_argument(
+        "--kubernetes-lease",
+        default="",
+        metavar="NAME",
+        help="elect the primary through the coordination.k8s.io Lease NAME in the pod's "
+        "namespace, with the pod's ServiceAccount, instead of a --lease-path file",
+    )
+    ap.add_argument(
+        "--lease-url",
+        default="",
+        metavar="URL",
+        help="elect the primary through the lease narwhal-witness serves at http://HOST:PORT, "
+        "authenticated with NARWHAL_ROUTER_TOKEN, instead of a --lease-path file",
     )
     ap.add_argument(
         "--router-id",
@@ -117,8 +196,9 @@ def serve(argv: list[str] | None = None) -> int:
         "--lease-ttl",
         type=float,
         default=5.0,
-        help="finite lease lifetime in seconds, must exceed --lease-renew-interval plus "
-        "--lease-safety-margin (default: %(default)s)",
+        help="finite lease lifetime in seconds. It must exceed --lease-renew-interval plus "
+        "--lease-safety-margin. With --kubernetes-lease it must be a whole number "
+        "(default: %(default)s)",
     )
     ap.add_argument(
         "--lease-renew-interval",
@@ -129,9 +209,17 @@ def serve(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--lease-safety-margin",
         type=float,
-        default=1.0,
-        help="finite nonnegative relative clock skew in seconds reserved before expiry "
-        "(default: %(default)s)",
+        default=DEFAULT_SAFETY_MARGIN_S,
+        help="finite nonnegative seconds before its lease expires that the holder fences. For a "
+        "lease file, it covers the relative clock skew. With --kubernetes-lease or --lease-url, "
+        "it must be positive and cover clock rate and scheduling (default: %(default)s)",
+    )
+    ap.add_argument(
+        "--deployment-status",
+        default="",
+        metavar="PATH",
+        help="narwhal.deployment-status document. /metrics exports its stage states, times, "
+        "fabric edges and attested engines, and reads it on every scrape",
     )
     ap.add_argument(
         "--resume",
@@ -153,9 +241,10 @@ def serve(argv: list[str] | None = None) -> int:
         level=LOG_LEVELS[args.log_level],
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    # httpx logs one INFO line per engine leg.
+    # httpx logs one INFO line per engine leg, and httpx2 one per Kubernetes Lease request.
     if LOG_LEVELS[args.log_level] != "DEBUG":
-        logging.getLogger("httpx").setLevel(logging.WARNING)
+        for name in ("httpx", "httpx2"):
+            logging.getLogger(name).setLevel(logging.WARNING)
     if (error := _port_in_use(args.port, args.host)) is not None:
         return failure("narwhal-serve", f"bind {args.host}:{args.port}", OSError(error), 1)
 
@@ -186,8 +275,17 @@ def serve(argv: list[str] | None = None) -> int:
         ap.error("--standby-takeover-after must be at least 1")
     if args.standby_max_handoff_age <= 0:
         ap.error("--standby-max-handoff-age must be positive")
-    if args.standby_of and not args.lease_path:
-        ap.error("--standby-of requires --lease-path for fenced takeover")
+    if sum(bool(option) for option in (args.lease_path, args.kubernetes_lease, args.lease_url)) > 1:
+        ap.error("give one of --lease-path, --kubernetes-lease and --lease-url")
+    if args.standby_of and not (args.lease_path or args.kubernetes_lease or args.lease_url):
+        ap.error(
+            "--standby-of requires --lease-path, --kubernetes-lease or --lease-url for fenced "
+            "takeover"
+        )
+    if args.first_start_primary and not args.standby_of:
+        ap.error("--first-start-primary requires --standby-of")
+    if args.lease_witness and not args.lease_path:
+        ap.error("--lease-witness requires --lease-path")
     if args.lease_safety_margin < 0:
         ap.error("--lease-safety-margin must be nonnegative")
     if (
@@ -195,20 +293,43 @@ def serve(argv: list[str] | None = None) -> int:
         or args.lease_ttl <= args.lease_renew_interval + args.lease_safety_margin
     ):
         ap.error("--lease-ttl must exceed --lease-renew-interval plus --lease-safety-margin")
+    if args.kubernetes_lease:
+        from .runtime.kubernetes_lease import check_settings
+
+        try:
+            check_settings(args.kubernetes_lease, args.lease_ttl, args.lease_safety_margin)
+        except ValueError as exc:
+            ap.error(f"--kubernetes-lease: {exc}")
+    if args.lease_url:
+        from .runtime.witness_lease import check_settings as check_witness
+        from .runtime.witness_lease import check_url
+
+        try:
+            check_url(args.lease_url)
+            check_witness(args.lease_ttl, args.lease_safety_margin)
+        except ValueError as exc:
+            ap.error(f"--lease-url: {exc}")
+    # A first start claims the lease; if another router claims it first, this router shadows it.
+    claim_first = bool(args.first_start_primary and _first_start(args))
     try:
         app = create_app(
             cfg,
             max_concurrent=args.max_concurrent,
             journal_path=args.journal or None,
             standby_of=args.standby_of.rstrip("/") or None,
+            claim_first=claim_first,
             standby_probe_interval_s=args.standby_probe_interval,
             standby_takeover_after=args.standby_takeover_after,
             standby_max_handoff_age_s=args.standby_max_handoff_age,
             lease_path=args.lease_path or None,
+            lease_witness=args.lease_witness or None,
+            kubernetes_lease=args.kubernetes_lease or None,
+            lease_url=args.lease_url or None,
             router_id=args.router_id or f"{socket.gethostname()}:{args.port}",
             lease_ttl_s=args.lease_ttl,
             lease_renew_interval_s=args.lease_renew_interval,
             lease_safety_margin_s=args.lease_safety_margin,
+            deployment_status=args.deployment_status or None,
         )
     except (OSError, ValueError) as exc:
         return failure("narwhal-serve", f"configure router from {args.fleet}", exc, 2)
@@ -221,8 +342,22 @@ def serve(argv: list[str] | None = None) -> int:
             args.graceful_timeout if args.graceful_timeout is not None else cfg.graceful_timeout_s
         ),
     )
-    YieldingServer(config, drain_s=args.shutdown_drain).run()
-    return 0
+    server = YieldingServer(config, drain_s=args.shutdown_drain)
+    app.state.stop_server = functools.partial(setattr, server, "should_exit", True)
+    try:
+        server.run()
+    except SystemExit as exc:
+        # Uvicorn exits with status 3 when the app's startup raises. For narwhal-serve, status 3
+        # means a lost lease.
+        if exc.code != STARTUP_FAILURE:
+            raise
+        print(
+            "narwhal-serve: start router: a startup check failed; the log above names it",
+            file=sys.stderr,
+        )
+        return STARTUP_FAILED_EXIT
+    status = getattr(getattr(app.state, "router", None), "exit_status", 0)
+    return status if isinstance(status, int) else 0
 
 
 class YieldingServer(uvicorn.Server):
@@ -235,13 +370,7 @@ class YieldingServer(uvicorn.Server):
     async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
         """Run uvicorn's shutdown, releasing the lease before the open requests drain.
 
-        The router first fails its readiness and fleet-state reads, so the load balancer's next
-        check and the standby's probes fail, and serves every request for `drain_s` while the
-        load balancer takes it out of rotation. Only then does it stop listening and close its
-        idle connections. Closing either earlier resets a connection the load balancer has
-        just opened or reused, which the client receives as HTTP 502. A request that reaches
-        the router is admitted while it still holds the lease. The steps follow
-        `uvicorn.Server.shutdown`.
+        Closing earlier resets connections the load balancer just opened, giving clients HTTP 502.
         """
         state = getattr(self.config.app, "state", None)
         yield_control = getattr(state, "yield_control", None)
@@ -260,7 +389,8 @@ class YieldingServer(uvicorn.Server):
         for connection in list(self.server_state.connections):
             connection.shutdown()
         await asyncio.sleep(0.1)
-        yield_control()
+        if inspect.isawaitable(handed := yield_control()):
+            await handed
         try:
             await asyncio.wait_for(
                 self._wait_tasks_to_complete(), timeout=self.config.timeout_graceful_shutdown

@@ -7,11 +7,16 @@ from dataclasses import dataclass, field
 
 @dataclass
 class Report:
-    """Print gate outcomes and collect failures and skips."""
+    """Print gate outcomes and collect failures and skips.
+
+    `hca_unchecked` names the engines whose same-host HCA check the `hca` gate skipped for a port
+    without counter files. They count as neither failed nor skipped.
+    """
 
     failed: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    hca_unchecked: list[str] = field(default_factory=list)
     pairs: list[dict[str, object]] = field(default_factory=list)
     calibration: dict[str, object] = field(default_factory=dict)
 

@@ -12,6 +12,7 @@ from ...backends import load as load_backend
 from ...config import FleetConfig
 from ...engines.attestation import attested_launches
 from ...engines.client import EngineClient, client_options
+from ...engines.engine_key import EngineKey
 from ...observability.tools import ToolActivity
 from ...runtime.role_switch import RoleSwitcher, current_roles, restore_roles
 from ...types import Role
@@ -27,17 +28,15 @@ from .engines import (
 from .evidence import check_directed_evidence, write_directed_evidence
 from .profiles import gate_profile, gate_profile_generation, gate_slo
 from .report import Report
-from .transfer import gate_consume, gate_produce
+from .transfer import gate_consume, gate_hca, gate_produce
 
 
 async def _live_roles(
-    cfg: FleetConfig, live: set[str], switcher: RoleSwitcher
+    cfg: FleetConfig, live: set[str], switcher: RoleSwitcher, key: EngineKey
 ) -> dict[str, tuple[Role, Mapping[str, Any] | None]]:
     specs = [spec for spec in cfg.engines if spec.iid in live]
     launches = await attested_launches(specs, timeout_s=cfg.health_timeout_s)
-    async with httpx.AsyncClient(
-        timeout=cfg.health_timeout_s, headers=cfg.engine_headers()
-    ) as control:
+    async with key.client(timeout=cfg.health_timeout_s) as control:
         return await current_roles(
             switcher, control, {spec.url: launches.get(spec.iid) for spec in specs}
         )
@@ -69,14 +68,13 @@ async def run(
         else None
     )
     print(f"fleet: {len(cfg.engines)} engines, model {cfg.model}")
-    print(f"slo:   ttft <= {cfg.slo.ttft_s}s, tpot <= {cfg.slo.tpot_s}s")
+    print(f"slo:   ttft <= {cfg.slo.ttft_s}s, tpot <= {cfg.slo.tpot_s}s, {cfg.slo.origin}")
     rep = report or Report()
-    client = EngineClient(**client_options(cfg))
-    # The gates switch engines to place each pair; a running router keeps the roles it set.
+    key = EngineKey(cfg)
+    client = EngineClient(**client_options(cfg), **key.engine_options())
+    # The gates switch engines to place each pair. A running router keeps the roles it set.
     switcher = load_backend(cfg.backend).role_switcher(cfg.connector)
     roles: dict[str, tuple[Role, Mapping[str, Any] | None]] = {}
-    # Reach, calibration, contract, profile, generation, model, pace, tokenize, produce,
-    # consume and SLO, then the evidence check when evidence is written.
     activity.plan(11 + (evidence_out is not None))
     activity.use(spec.iid for spec in cfg.engines)
     try:
@@ -84,22 +82,22 @@ async def run(
         activity.use(live)
         activity.advance()
         if switcher.engine_held:
-            roles = await _live_roles(cfg, live, switcher)
+            roles = await _live_roles(cfg, live, switcher, key)
         if restart_risk := await colocated_restart_risk(cfg):
             rep.warn(restart_risk)
-        await gate_calibration(cfg, rep)
+        calibration = await gate_calibration(cfg, rep, key=key)
         activity.advance()
-        incompatible = await gate_contract(cfg, live, rep)
+        incompatible = await gate_contract(cfg, live, rep, key=key)
         activity.advance()
         store = gate_profile(cfg, rep)
         activity.advance()
-        stale = await gate_profile_generation(cfg, store, live, rep)
+        stale = await gate_profile_generation(cfg, store, live, rep, key=key)
         activity.advance()
         incompatible.update(stale)
-        incompatible.update(await gate_model(cfg, live, rep))
+        incompatible.update(await gate_model(cfg, live, rep, key=key))
         activity.advance()
         pace_store = store if not stale else None
-        slow = await gate_pace(cfg, live, rep, pace_store)
+        slow = await gate_pace(cfg, live, rep, pace_store, key=key)
         activity.advance()
         await gate_tokenize(cfg, live, client, rep)
         activity.advance()
@@ -113,28 +111,38 @@ async def run(
             rep.skip(f"produce and consume: pre-transfer gate failed on {names}")
             activity.advance(2)
         else:
+            hca = await gate_hca(cfg, live, rep)
             handoffs = await gate_produce(cfg, live, client, rep)
             activity.advance()
             if evidence_out is None:
-                await gate_consume(cfg, live, handoffs, client, rep, mesh, repeats)
+                await gate_consume(
+                    cfg, live, handoffs, client, rep, mesh, repeats, hca=hca, key=key
+                )
             else:
                 await gate_consume(
-                    cfg, live, handoffs, client, rep, mesh, repeats, evidence=rep.pairs
+                    cfg,
+                    live,
+                    handoffs,
+                    client,
+                    rep,
+                    mesh,
+                    repeats,
+                    evidence=rep.pairs,
+                    hca=hca,
+                    key=key,
                 )
             activity.advance()
-        gate_slo(cfg, store, rep)
+        gate_slo(cfg, store, rep, calibration)
         activity.advance()
         if evidence_out is not None:
             await check_directed_evidence(
-                cfg, store, rep, repeats, fleet_path, fleet_hash, profile_hash
+                cfg, store, rep, repeats, fleet_path, fleet_hash, profile_hash, key=key
             )
             activity.advance()
     finally:
         try:
             if switcher.engine_held and roles:
-                async with httpx.AsyncClient(
-                    timeout=cfg.health_timeout_s, headers=cfg.engine_headers()
-                ) as control:
+                async with key.client(timeout=cfg.health_timeout_s) as control:
                     await restore_roles(switcher, control, roles)
         except (httpx.HTTPError, ValueError) as exc:
             rep.fail(f"role restore: {type(exc).__name__}: {exc}")
@@ -151,6 +159,7 @@ async def run(
             "failed": rep.failed,
             "skipped": rep.skipped,
             "warnings": rep.warnings,
+            "hca_unchecked": rep.hca_unchecked,
             "pairs": rep.pairs,
             "first_token_calibration": rep.calibration,
         }

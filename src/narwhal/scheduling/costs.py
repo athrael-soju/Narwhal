@@ -1,5 +1,3 @@
-"""Profile-based request prices and observed phase-load ratios."""
-
 from __future__ import annotations
 
 import math
@@ -35,8 +33,7 @@ def cost(
 ) -> Cost:
     """Return the lexicographic placement cost from Arrow §5.3 (arxiv.org/abs/2505.11916).
 
-    `warm=False` prices prefill without cache evidence. `probation` is the health
-    tracker's probation set, read from `health` when None.
+    `warm=False` prices prefill without cache evidence.
     """
     profile = _profile(profiles, inst.iid)
     penalty = _penalty(inst.iid, health, probation)
@@ -79,10 +76,7 @@ def decode_price(
     health: DriftTracker | None,
     probation: Collection[str] | None = None,
 ) -> float:
-    """Return the decode placement price on `iid` beside `requests` residents of `tokens` tokens.
-
-    The price equals the second cost element for an engine holding those residents.
-    """
+    """Return the decode placement price on `iid` beside `requests` residents of `tokens` tokens."""
     return _decode_price(
         _profile(profiles, iid),
         request,
@@ -132,12 +126,7 @@ def decode_share(
     health: DriftTracker | None,
     probation: Collection[str] | None = None,
 ) -> float:
-    """Return the share of `inst`'s decode headroom that its residents and `request` would hold.
-
-    Placement ranks the decode engines that meet the TPOT budget by this share. The headroom of
-    engines on the same hardware differs by profiling noise, which the share keeps from
-    outweighing their load.
-    """
+    """Return the share of `inst`'s decode headroom that its residents and `request` would hold."""
     profile = _profile(profiles, inst.iid)
     headroom = profile.max_tokens(
         slo.tpot_s / monitor.decode_correction(inst.iid), len(inst.decode) + 1
@@ -161,14 +150,7 @@ def decode_engine_prefill(
 ) -> bool:
     """Return whether decode-role `inst` takes `request`'s prefill leg inside its envelope.
 
-    The leg's prefill and the engine's resident prefill stall each resident decode stream. A
-    resident with `left` output tokens at the corrected profile interval `d` decodes for
-    `left * d` more seconds, which the profile's slowdown raises to
-    `left * d + slowdown * stall`. Every resident with output left must keep its whole-output
-    TPOT within `slo.tpot_s`, and `prefill_share` of the stall and the residents' mean
-    `left * d` must stay within the measured share. An unknown remaining output keeps the
-    engine out, and so does a leg whose prompt, with the engine's resident decode and prefill
-    tokens, would pass the profile's measured decode range.
+    An unknown remaining output or a prompt past the measured decode range keeps the engine out.
     """
     profile = profiles.get(inst.iid)
     if (
@@ -218,10 +200,7 @@ def meets_slo(request: Request, cost: Cost, *, slo: SLO, ttft_margin: float = 0.
 def prefill_load(
     inst: Instance, *, monitor: InstanceMonitor, profiles: ProfileStore, slo: SLO
 ) -> float:
-    """Return the larger of resident and last-interval prefill price, over the TTFT target.
-
-    Both prices leave out a request whose decode leg waits for a seat.
-    """
+    """Return the larger of resident and last-interval prefill price, over the TTFT target."""
     profile = profiles.get(inst.iid)
     if profile is None:
         return 0.0

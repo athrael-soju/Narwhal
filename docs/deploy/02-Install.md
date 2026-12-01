@@ -1,109 +1,101 @@
 ---
-description: Package an approved Narwhal revision and install it on the router and engine hosts.
+description: Pull the release's narwhal-host image and the other images each SSH host runs. Check each image ID against the release manifest. After discovery, copy each host's role files.
 ---
 
-# Install the approved revision
+# Pull the release images
 
-Run these commands from the management checkout after discovery. `prepare` writes the package that `install` copies to each host.
+Two stages run once for each host.
 
-## Building an immutable deployment package
+- `images` runs right after `access`. It pulls the images the host runs from the release that `spec.release` pins, and checks every image ID against the [release manifest](Kubernetes.md#the-release-manifest).
+- `roles` runs after `discover`. It copies the host's role files into its deployment directory.
 
-In the management checkout:
+Every stage after `images`, the model staging and discovery included, runs its host commands in a container of the release's `narwhal-host` image. A host needs Docker and its accelerator runtime, and no Python.
 
-1. Load `.env` and `config/deployment.env` from deployment discovery.
-2. Set `NARWHAL_DEPLOYMENT_REVISION` to the full approved commit.
-3. Set management credentials in the workstation environment.
-4. Prepare the package into a new `--out` directory:
+## Pulling the release images
 
-    ```bash
-    python3 tools/deployment/deploy_hosts.py prepare --out runs/deployment-env/first-deploy
-    ```
+Each host needs Docker Engine, running as root, with the SSH user able to reach `/var/run/docker.sock`, usually through membership of the `docker` group. Rootless Docker does not work: the host image refuses a remapped user namespace. [Preparing SSH hosts](Getting-Started.md#preparing-ssh-hosts) lists the rest.
 
-On success the command prints:
+`images` reads the release manifest that `plan` and `run` read, from the GitHub release of `spec.release.version` or from the copy that `--release-manifest FILE` names. Its SHA-256 must equal `spec.release.manifestSha256` in both cases. Each host pulls:
+
+| Image | Hosts |
+| --- | --- |
+| `narwhal-host` | Every host. It runs every Narwhal command, and the routers, sidecars and witness |
+| `haproxy` | The load balancer's host |
+| `prometheus`, `grafana`, `grafana-image-renderer` | The primary router's host, which runs the monitoring stack |
+| The release's tested engine image for the fleet's backend | Each engine host, when `spec.engines.image` names that image by reference, digest or image ID |
+
+Every image a host runs comes from the manifest. The exception is an engine image of the fleet's own, which the operator loads on the engine hosts and `engine-check` checks by ID. The stage refuses a `spec.images.haproxy` other than the release's HAProxy:
 
 ```text
-Prepared <n> hosts in runs/deployment-env/first-deploy; private manifest and inputs ready
+spec.images.haproxy is <image>, but release <version> pins HAProxy <reference>; SSH hosts run the release's HAProxy, so remove spec.images.haproxy or pin the release whose manifest names that image
 ```
 
-Keep the `--out` directory until the deployment finishes.
+The stage also refuses a release whose Prometheus, Grafana or renderer differ from the ones that the monitoring stack of the workstation's Narwhal runs. Deploy with the Narwhal of the release the fleet pins.
 
-The prepared run holds these files at mode 0600:
+The stage pulls an image by its pinned reference only when the host lacks it, then reads its ID with `docker image inspect`. It accepts two IDs. One is the image's digest, which Docker's containerd image store reports as the ID. The other is the config digest that the manifest records for the host's platform, which the classic image store reports. Any other ID stops the stage:
 
-| Path                                                                      | Content                                                                  |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `source.bundle`                                                           | Git bundle of the approved commit                                        |
-| `<host-id>/.env.<role>`                                                   | One role environment per role on the host                                |
-| `<host-id>/engine-launch.engine-<n>.json`                                 | The selected launch record for each engine role                          |
-| `<host-id>/fleet.local.json`                                              | The fleet configuration from discovery, on the router host               |
-| `<host-id>/profiling-limits.json`                                         | Profiling limits from each engine's sequence limit, on the router host   |
-| `<host-id>/fabric_budget.py`, `cache_capture_hook.py`                     | Helper script copies for engine hosts, `cache_capture_hook.py` for vLLM and TensorRT-LLM  |
-| `manifest.json`                                                           | The private manifest                                                     |
+```text
+node-1: narwhal-host ghcr.io/athrael-soju/narwhal-host@sha256:<digest> has image ID sha256:<id> on linux/amd64, which the release manifest does not record; remove that image from the host and run again, or pin the manifest of the release it belongs to
+```
 
-The manifest records:
+The host then holds an image under that reference that is not the release's, for example one built or loaded by hand. Remove it with `docker image rm` and run again. `images` then pulls the release's image. A host where the SSH user cannot reach the daemon stops with `<user> cannot reach the Docker daemon: <Docker's error>; add the user to the docker group`.
 
-- the approved revision
-- the role-to-host mapping
-- SHA-256 hashes of the SSH destinations
-- a unique install path under `~/Narwhal-deploy/`
-- SHA-256 hashes for the source bundle, helper snapshots, and role files
+Each run checks that every image a host's `images` stage recorded is on that host. When an image is gone, `images` reruns for that host only.
 
-Helper snapshots under `runs/deployment-tools/` on the engine hosts:
+The evidence of each host is in `stages/images/<host-id>/attempt-<n>/`. `images.json` records the release, the host's platform, and each image's reference and ID. The host's log is in `logs/` beside it. Each host command of the stage may run for 1,800 seconds. `spec.timeouts.stages.images` changes this limit.
 
-| Helper snapshot                                        | Path variable                | SHA-256 variable                    |
-| ------------------------------------------------------ | ---------------------------- | ----------------------------------- |
-| `tools/deployment/fabric_budget.py`                    | `NARWHAL_FABRIC_BUDGET_TOOL` | `NARWHAL_FABRIC_BUDGET_SHA256`      |
-| `src/narwhal/backends/<backend>/cache_capture_hook.py` | `NARWHAL_CACHE_CAPTURE_HOOK` | `NARWHAL_CACHE_CAPTURE_HOOK_SHA256` |
+## Copying the role files
 
-Deployment includes the cache-capture hook of the fleet's `engine.backend` when it is `vllm`, the default, or `trtllm`.
+`roles` writes every host's role files from the configuration that `discover` wrote. It copies this host's files into its deployment directory, `~/Narwhal-deploy/<run ID>`, where every later stage of the run works. The files go over SSH as one archive, and the stage checks each against its SHA-256 on the host before it replaces the previous copy. Each file is mode 0600.
 
-## Installing engine 1 and the remaining hosts
+[Generated host-side files](../configuration/04-Deployment-Inputs.md#generated-host-side-files) lists each file, its path and its source.
 
-1. Install the engine 1 host:
+The stage refuses a fleet whose `hardware.accelerator`, `hardware.accelerators_per_engine` or `hardware.tensor_parallel` differs from an engine's launch record `accelerator`, number of `gpu_ids` or `tensor_parallel_size`. The error names the role and the field. [Inspecting every engine host](03-Validate-Engines.md#inspecting-every-engine-host) then checks each launch record against its host's GPUs.
 
-    ```bash
-    python3 tools/deployment/deploy_hosts.py install \
-      --run runs/deployment-env/first-deploy --role engine-1
-    ```
+Each role environment sets `NARWHAL_DEPLOYMENT_REVISION` to `spec.release.manifestSha256`, so every launch plan and attestation records the release the host runs.
 
-2. Confirm that the installer prints `<host-id>: installation ready`.
-3. Install the remaining hosts:
+Every value in a role environment comes from an input whose change reruns `roles`, as [Rerunning after a change](../Deploy.md#rerunning-after-a-change) lists. The router role files also hold the primary router's origin and the `spec.ssh.monitoring` settings, for a [role shell](#opening-a-role-shell) or a monitoring stack started by hand. A change to one of those settings reruns `roles` on every host and restarts no engine.
 
-    ```bash
-    python3 tools/deployment/deploy_hosts.py install --run runs/deployment-env/first-deploy
-    ```
+Engine hosts of a backend that captures its cache layout or measures its handoffs receive a helper snapshot. It comes from the Narwhal that runs `narwhal deploy`. Each engine's role environment holds the path and the SHA-256 of every snapshot:
 
-`install` reuses a finished installation or a matching transferred file. It stops at a host with a changed source checkout or a differing file. On a host with router and engine roles, it installs every role environment together.
+| Helper snapshot | Delivered for | Path variable | SHA-256 variable |
+| --- | --- | --- | --- |
+| `cache_capture_hook.py`, from `narwhal.backends.<backend>` | vLLM, the default, and TensorRT-LLM | `NARWHAL_CACHE_CAPTURE_HOOK` | `NARWHAL_CACHE_CAPTURE_HOOK_SHA256` |
+| `transfer_measure.py`, from `narwhal.backends.sglang` | SGLang | `NARWHAL_TRANSFER_MEASURE_TOOL` | `NARWHAL_TRANSFER_MEASURE_SHA256` |
 
-## Recovering a failed installation
+The snapshots use the Python standard library only. `narwhal-engine prepare` and `narwhal deploy fabric` check a snapshot against its SHA-256 before they use it.
 
-If transfer validation fails, compare the prepared hashes with the existing remote artifact before modifying it.
+`stages/roles/<host-id>/attempt-<n>/roles/` holds every host's role files as that attempt wrote them, with the host's log in `logs/` beside it.
 
-If revision validation fails, check that the bundle and role files came from the same prepared run.
+## How host steps run
 
-If a dependency installation stops early, rerun the same `install --run` until the installed `narwhal-check --help` responds.
+Every stage after `images` runs its host commands with `docker run --pull never` from the `narwhal-host` image ID that `images` recorded. The load balancer runs the HAProxy image ID that `images` recorded in the same way. A host therefore never runs a release image that the stage did not check. The container runs as the SSH user, with:
 
-If a `.install-lock` remains, remove it after the installer that created it has exited.
+- the host's network and user namespace,
+- the Docker socket, so the engine and HAProxy containers it starts run beside it on the host,
+- `/dev` read-only,
+- the deployment directory, and each engine's model and run directory, at their host paths. A path the step passes to Docker then names the same file on the host.
 
-## Opening installed role shells
+A step that needs more asks for it:
 
-Open the router shell:
+- Discovery gets whichever GPUs the host has.
+- `model` gets a writable parent of each model directory.
+- Engine inspection gets the GPUs.
+- Fabric qualification over RDMA gets the verbs devices and locked memory.
+- The monitoring stage gets the host's process namespace.
+
+The router, sidecars and witness run as detached containers of the same image, with `--init` and Docker's `on-failure` restart policy.
+
+## Opening a role shell
+
+`narwhal deploy shell --run` opens a shell in the host image on a role's host, in the run's deployment directory, with the role environment loaded. The commands that run a stage alone run there:
 
 ```bash
-python3 tools/deployment/deploy_hosts.py shell \
-  --run runs/deployment-env/first-deploy --role router
+narwhal deploy shell --role engine-1
 ```
 
-Open the engine 1 shell:
+`--run` names a run directory whose `roles` stage passed. The shell finds the host and the deployment directory from its record. The router shell takes `--role router`. Without `--run`, `shell` opens a login shell on the host itself.
 
-```bash
-python3 tools/deployment/deploy_hosts.py shell \
-  --run runs/deployment-env/first-deploy --role engine-1
-```
-
-Each shell opens with:
-
-- the prepared remote checkout as working directory
-- the role environment loaded
-- `.venv` active
+Each stage of the run works in `runs/deploy/<run-id>/stages/<stage>/<instance>/attempt-<n>/` under the deployment directory. An engine's launch directory is therefore `runs/deploy/<run-id>/stages/engine-prepare/engine-<n>/attempt-<k>/launch`. The run ID is in the run record.
 
 [Validate and start engines](03-Validate-Engines.md)

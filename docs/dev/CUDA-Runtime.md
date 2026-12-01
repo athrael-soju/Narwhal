@@ -31,12 +31,6 @@ Install from a checkout on the Linux filesystem:
     python -m pip check
     ```
 
-    A consistent environment prints:
-
-    ```text
-    No broken requirements found.
-    ```
-
 3. Overwrite the wheel's Python files with the pinned GGUF plugin sources:
 
     ```bash
@@ -70,8 +64,8 @@ Install from a checkout on the Linux filesystem:
 
 Pinned runtime rules:
 
-- `narwhal dev init` requires the package versions and GGUF plugin hashes of the selected template.
+- `narwhal deploy run --target local` requires the package versions and GGUF plugin hashes of the selected template.
 - Reapply the pinned plugin sources after every plugin wheel reinstall.
 - The GGUF plugin reads the multimodal projector `mmproj-F16.gguf` from the directory of the GGUF file.
 
-For a model outside the standard Hugging Face cache, pass the GGUF file with `--model` and the tokenizer directory with `--model-dir` to `narwhal dev init`.
+For a model outside the standard Hugging Face cache, set `spec.local.model` to the GGUF file and `spec.local.tokenizerDir` to the tokenizer directory in the [fleet file](../cli/Dev.md#the-fleet-file).

@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from narwhal.deployment.load_trial import poll_drain
 from tools.measurement.attainment import (
     DEFAULT_RECORDS,
     DEFAULT_SHARE,
@@ -28,7 +29,6 @@ from tools.measurement.attainment import (
     trace_rate,
 )
 from tools.measurement.benchmark_evidence import EvidenceCollector
-from tools.measurement.load_trial import poll_drain
 
 
 def now() -> str:
@@ -294,8 +294,14 @@ def run(
     out: Path,
     client: httpx.Client,
     rates: dict[str, dict] | None = None,
+    state_base: str | None = None,
 ) -> int:
+    """Run each point: offer load at `base`.
+
+    Drain state and evidence are read at `state_base`, which defaults to `base`.
+    """
     rates = trace_rates(plan) if rates is None else rates
+    state_base = state_base or base
     scored: list[dict] = []
     status = 0
     for point in plan["points"]:
@@ -306,7 +312,7 @@ def run(
         if record["readiness"]["condition"] != "ready":
             record["condition"] = record["readiness"]["condition"]
         else:
-            record["initial_drain"] = wait_for_drain(client, base, point["drain_timeout_s"])
+            record["initial_drain"] = wait_for_drain(client, state_base, point["drain_timeout_s"])
             if record["initial_drain"]["condition"] != "idle":
                 record["condition"] = "initial_drain_" + record["initial_drain"]["condition"]
             else:
@@ -315,11 +321,11 @@ def run(
                 try:
                     if plan.get("evidence"):
                         collector = EvidenceCollector(
-                            plan["evidence"], base, point, directory, dict(client.headers)
+                            plan["evidence"], state_base, point, directory, dict(client.headers)
                         )
                         collector.start()
                     record["client"] = run_client(command, directory, point["client_timeout_s"])
-                    record["drain"] = wait_for_drain(client, base, point["drain_timeout_s"])
+                    record["drain"] = wait_for_drain(client, state_base, point["drain_timeout_s"])
                     if collector:
                         evidence = collector.finish()
                         record["evidence"] = {
@@ -366,7 +372,14 @@ def run(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", required=True, help="private router URL")
+    parser.add_argument(
+        "--base", required=True, help="private router URL, or the router pair's load balancer"
+    )
+    parser.add_argument(
+        "--state-base",
+        help="the lease holder's own router URL, for the drain state and evidence reads, which a "
+        "load balancer at --base answers with 404 (default: --base)",
+    )
     parser.add_argument("--model", required=True, help="expected served model ID")
     parser.add_argument("--plan", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path, help="fresh private run directory")
@@ -374,21 +387,25 @@ def main(argv: list[str] | None = None) -> int:
         "--api-key-env", help="environment variable containing ingress bearer token"
     )
     args = parser.parse_args(argv)
-    url = urlsplit(args.base)
-    if (
-        url.scheme not in ("http", "https")
-        or not url.netloc
-        or url.username
-        or url.password
-        or url.query
-        or url.fragment
-    ):
-        parser.error("--base must be an HTTP URL without embedded credentials, query, or fragment")
+    for option, value in (("--base", args.base), ("--state-base", args.state_base)):
+        url = urlsplit(value or "http://unset")
+        if (
+            url.scheme not in ("http", "https")
+            or not url.netloc
+            or url.username
+            or url.password
+            or url.query
+            or url.fragment
+        ):
+            parser.error(
+                f"{option} must be an HTTP URL without embedded credentials, query, or fragment"
+            )
     if not args.model:
         parser.error("--model must be nonempty")
     try:
         plan = load_plan(args.plan)
         base = args.base.rstrip("/")
+        state_base = args.state_base.rstrip("/") if args.state_base else base
         out = args.out.resolve()
         for point in plan["points"]:
             command_for(point, base, args.model, out / point["id"])
@@ -405,6 +422,7 @@ def main(argv: list[str] | None = None) -> int:
                 "schema": 1,
                 "started_at": now(),
                 "router": base,
+                "state_base": state_base,
                 "expected_model": args.model,
                 "api_key_env": args.api_key_env,
                 "plan_sha256": hashlib.sha256(args.plan.read_bytes()).hexdigest(),
@@ -414,7 +432,7 @@ def main(argv: list[str] | None = None) -> int:
             },
         )
         with httpx.Client(headers=headers, timeout=10, trust_env=False) as client:
-            return run(plan, base, args.model, out, client, rates)
+            return run(plan, base, args.model, out, client, rates, state_base)
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
         print(f"Benchmark blocked: {error}", file=sys.stderr)
         return 1

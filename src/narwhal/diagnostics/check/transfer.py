@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Mapping
 from hashlib import sha256
 from typing import Any, cast
 
@@ -9,14 +10,117 @@ import httpx
 
 from ...backends import load as load_backend
 from ...config import FleetConfig
-from ...engines.attestation import attested_launches
+from ...engines.attestation import attested_launches, read_hca_counters
 from ...engines.client import EngineClient, EngineError, first_output_timeout
 from ...engines.connector import PrefillResult
+from ...engines.engine_key import EngineKey
 from ...engines.stream import sse_token_bearing, sse_token_count
 from ...engines.validation import can_consume, can_produce, validation_pairs
 from .engines import PROBE_PROMPT
 from .evidence import pair_snapshot, same_generation
 from .report import Report
+
+# The kernel counts an HCA port's transmitted data in words of four octets.
+HCA_WORD_BYTES = 4
+
+
+async def gate_hca(
+    cfg: FleetConfig,
+    live: set[str],
+    rep: Report,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> dict[str, Mapping[str, Any]]:
+    """Read the HCA port of each live engine that sends KV through it, even on its own host.
+
+    A port without the counter file skips the same-host check, and `rep` records the engine in
+    `hca_unchecked`.
+    """
+    readings: dict[str, Mapping[str, Any]] = {}
+    # A line is passed, failed or None for a skipped check.
+    lines: list[tuple[bool | None, str]] = []
+    unchecked: list[str] = []
+    for spec in cfg.engines:
+        if spec.iid not in live or not spec.attestation_url:
+            continue
+        try:
+            reading = await read_hca_counters(
+                spec.attestation_url, timeout_s=cfg.health_timeout_s, transport=transport
+            )
+        except (httpx.HTTPError, ValueError) as exc:
+            lines.append((False, f"{spec.iid} HCA counters: {exc}"))
+            continue
+        if reading is not None:
+            readings[spec.iid] = reading
+    by_id = {spec.iid: spec for spec in cfg.engines}
+    pairs = validation_pairs([by_id[iid] for iid in readings], mesh=True)
+    for iid, published in readings.items():
+        peers = sorted(
+            {dst if src == iid else src for src, dst in pairs if iid in (src, dst)}
+            & {
+                other
+                for other in readings
+                if other != iid and _same_host_reading(readings, iid, other)
+            }
+        )
+        if published["port_xmit_data"] is not None:
+            lines.append((True, f"{iid} sends KV through HCA {_port(published)}"))
+        elif peers and published.get("counter_missing") is True:
+            unchecked.append(iid)
+            node = published.get("host") or httpx.URL(by_id[iid].url).host
+            lines.append(
+                (
+                    None,
+                    f"{iid} on {node}: same-host HCA check skipped, because HCA "
+                    f"{_port(published)} has no counter files. Its KV with {', '.join(peers)} "
+                    "goes unchecked",
+                )
+            )
+        elif peers:
+            lines.append(
+                (
+                    False,
+                    f"{iid} HCA {_port(published)} counters are unreadable, and its same-host "
+                    f"KV with {', '.join(peers)} needs them: {published['counter_error']}",
+                )
+            )
+        else:
+            lines.append(
+                (
+                    True,
+                    f"{iid} sends KV through HCA {_port(published)} and has no same-host peer; "
+                    "the same-host HCA check does not apply",
+                )
+            )
+    if lines:
+        print("hca")
+    for passed, line in lines:
+        if passed is None:
+            print(f"  SKIP  {line}")
+        elif passed:
+            rep.ok(line)
+        else:
+            rep.fail(line)
+    rep.hca_unchecked.extend(unchecked)
+    return {iid: r for iid, r in readings.items() if r["port_xmit_data"] is not None}
+
+
+def _one_host(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    """Return whether two HCA readings come from one host."""
+    if a.get("host") and b.get("host"):
+        return bool(a["host"] == b["host"])
+    return bool(a["boot_id"] == b["boot_id"])
+
+
+def _same_host_reading(readings: Mapping[str, Mapping[str, Any]], a: str, b: str) -> bool:
+    return _one_host(readings[a], readings[b])
+
+
+def _port(reading: Mapping[str, Any]) -> str:
+    return f"{reading['device']}:{reading['port']}"
+
+
+def _same_host(hca: Mapping[str, Mapping[str, Any]], src: str, dst: str) -> bool:
+    return src in hca and dst in hca and _one_host(hca[src], hca[dst])
 
 
 async def gate_produce(
@@ -25,7 +129,6 @@ async def gate_produce(
     print("produce")
     handoffs: dict[str, PrefillResult | None] = {}
     if client.kv.concurrent:
-        # A concurrent prefill leg completes only with its decode leg.
         for spec in cfg.engines:
             if spec.iid in live:
                 handoffs[spec.iid] = None
@@ -33,7 +136,6 @@ async def gate_produce(
             else:
                 rep.skip(f"{spec.iid} produce: unreachable")
         return handoffs
-    # A model may end the probe prompt at once, and a leg that ends there hands off nothing.
     body = {
         "model": cfg.model,
         "prompt": PROBE_PROMPT,
@@ -64,7 +166,13 @@ async def gate_consume(
     mesh: bool,
     repeats: int = 1,
     evidence: list[dict[str, object]] | None = None,
+    hca: Mapping[str, Mapping[str, Any]] | None = None,
+    *,
+    key: EngineKey | None = None,
 ) -> None:
+    """Probe each selected pair's KV handoff."""
+    hca = hca or {}
+    key = key or EngineKey(cfg)
     print(f"consume ({'mesh' if mesh else 'ring'}, {repeats}x)")
     ids = [s.iid for s in cfg.engines if s.iid in live and s.iid in handoffs]
     if len(ids) < 2:
@@ -80,7 +188,6 @@ async def gate_consume(
     pairs = validation_pairs([by_id[i] for i in ids], mesh)
 
     dialect = load_backend(cfg.backend).dialect
-    # A model may end the probe prompt at once.
     body = {
         "model": cfg.model,
         "prompt": PROBE_PROMPT,
@@ -96,21 +203,25 @@ async def gate_consume(
         else {}
     )
     seen: set[tuple[str, str]] = set()
+    hca_checked: set[tuple[str, str]] = set()
     for src, dst in pairs:
         record: dict[str, object] = {"producer": src, "consumer": dst}
         decode_started: float | None = None
         first_token_seconds: float | None = None
         deadline: asyncio.Timeout | None = None
+        hca_before: Mapping[str, Any] | None = None
+        hca_bytes: int | None = None
         try:
+            if _same_host(hca, src, dst):
+                hca_checked.add((src, dst))
+                hca_before = await _hca_reading(cfg, by_id[src].attestation_url, hca[src])
             if evidence is not None:
-                before_src = await pair_snapshot(cfg, src)
-                before_dst = await pair_snapshot(cfg, dst)
+                before_src = await pair_snapshot(cfg, src, key=key)
+                before_dst = await pair_snapshot(cfg, dst, key=key)
                 record["producer_before"] = before_src
                 record["consumer_before"] = before_dst
             if switcher.engine_held:
-                async with httpx.AsyncClient(
-                    timeout=cfg.health_timeout_s, headers=cfg.engine_headers()
-                ) as control:
+                async with key.client(timeout=cfg.health_timeout_s) as control:
                     await switcher.place(
                         control,
                         (by_id[src].url, launches.get(src)),
@@ -124,7 +235,6 @@ async def gate_consume(
                 )
                 started = decode_started = time.monotonic()
                 tokens = 0
-                # An engine without a transfer counter reports the leg's transfer in its reply.
                 reported = evidence is not None and bool(dialect.transfer_report_headers)
                 payloads: list[dict[str, Any]] = []
                 async for batch in client.decode_handoff(
@@ -147,9 +257,15 @@ async def gate_consume(
                             first_token_seconds = time.monotonic() - started
                 decode_seconds = time.monotonic() - started
             record["first_token_seconds"] = first_token_seconds
+            if hca_before is not None:
+                after = await _hca_reading(cfg, by_id[src].attestation_url, hca_before)
+                hca_bytes = HCA_WORD_BYTES * (
+                    after["port_xmit_data"] - hca_before["port_xmit_data"]
+                )
+                record["hca_transmitted_bytes"] = hca_bytes
             if evidence is not None:
-                after_src = await pair_snapshot(cfg, src)
-                after_dst = await pair_snapshot(cfg, dst)
+                after_src = await pair_snapshot(cfg, src, key=key)
+                after_dst = await pair_snapshot(cfg, dst, key=key)
                 record["producer_after"] = after_src
                 record["consumer_after"] = after_dst
                 if not same_generation(before_src, after_src):
@@ -231,6 +347,13 @@ async def gate_consume(
         if not tokens:
             rep.fail(f"{src} -> {dst} accepted the handoff and produced no tokens")
             record.update(status="failed", error="consumer produced no tokens")
+        elif hca_bytes is not None and hca_bytes <= 0:
+            problem = (
+                f"{src} -> {dst}: same-host KV left no traffic on {src}'s HCA "
+                f"{_port(hca[src])}, so UCX moved it through shared memory or CUDA IPC"
+            )
+            rep.fail(problem)
+            record.update(status="failed", error=problem)
         elif (src, dst) not in seen:
             seen.add((src, dst))
             timing = (
@@ -239,5 +362,40 @@ async def gate_consume(
                 else ""
             )
             rep.ok(f"{src} -> {dst} moved KV and produced {tokens} tokens{timing}")
+            if hca_bytes is not None:
+                rep.ok(f"{src} -> {dst} sent {hca_bytes} bytes through {src}'s HCA")
         if evidence is not None:
             evidence.append(record)
+    _skip_unprobed_hca(cfg, ids, hca, hca_checked, rep)
+
+
+async def _hca_reading(
+    cfg: FleetConfig, attestation_url: str, expected: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    """Read an engine's HCA counter again, requiring the port and host of its first reading."""
+    reading = await read_hca_counters(attestation_url, timeout_s=cfg.health_timeout_s)
+    if reading is None or any(
+        reading.get(name) != expected.get(name) for name in ("device", "port", "boot_id", "host")
+    ):
+        raise ValueError(f"{attestation_url} no longer publishes HCA {_port(expected)}")
+    return reading
+
+
+def _skip_unprobed_hca(
+    cfg: FleetConfig,
+    ids: list[str],
+    hca: Mapping[str, Mapping[str, Any]],
+    checked: set[tuple[str, str]],
+    rep: Report,
+) -> None:
+    """Skip each engine whose same-host HCA path the selected pairs never carried KV over."""
+    by_id = {spec.iid: spec for spec in cfg.engines}
+    eligible = validation_pairs([by_id[iid] for iid in ids], mesh=True)
+    for src in sorted({src for src, dst in eligible if _same_host(hca, src, dst)}):
+        if any(pair[0] == src for pair in checked):
+            continue
+        peers = ", ".join(dst for s, dst in eligible if s == src and _same_host(hca, src, dst))
+        rep.skip(
+            f"{src} HCA path: no probe sent KV from {src} to {peers} on its host; "
+            "run the full mesh to check it"
+        )

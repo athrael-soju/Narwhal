@@ -1,5 +1,3 @@
-"""Check that journal events, metrics and scrape targets follow a join and a leave."""
-
 import ast
 import json
 import re
@@ -11,14 +9,15 @@ import httpx
 
 from narwhal.contracts import JOURNAL, current
 from narwhal.observability.journal import RunJournal
+from narwhal.observability.stack.artifacts import render_dashboard
 from narwhal.runtime.lifecycle import leave
 from narwhal.runtime.lifecycle.records import ValidationOutcome
 from narwhal.types import Request
+from tests import CONTROL_HEADERS
 from tests.runtime.test_join import NEW, JoinHarness
-from tools.observability.artifacts import render_dashboard
 
 ROOT = Path(__file__).resolve().parents[2]
-DASHBOARD = ROOT / "tools/observability/grafana-narwhal.json"
+DASHBOARD = ROOT / "src/narwhal/observability/stack/grafana-narwhal.json"
 NEW_ROW = {
     "iid": NEW.iid,
     "url": NEW.url,
@@ -34,7 +33,6 @@ PER_ENGINE = (
 
 
 def emitted_actions() -> set[str]:
-    """Return every action the lifecycle package writes as an `engine_lifecycle` event."""
     actions = set()
     for path in (ROOT / "src/narwhal/runtime/lifecycle").glob("*.py"):
         for node in ast.walk(ast.parse(path.read_text())):
@@ -49,8 +47,6 @@ def emitted_actions() -> set[str]:
 
 
 class MembershipCase(JoinHarness):
-    """A router that journals to a file, with identity capture for leaves patched."""
-
     def setUp(self):
         super().setUp()
         self.journal_path = Path(self.cfg.state_path).parent / "journal.jsonl"
@@ -64,7 +60,9 @@ class MembershipCase(JoinHarness):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.client = httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=self.app), base_url="http://router"
+            transport=httpx.ASGITransport(app=self.app),
+            base_url="http://router",
+            headers=CONTROL_HEADERS,
         )
         self.addAsyncCleanup(self.client.aclose)
 
@@ -212,7 +210,6 @@ class MembershipMetricTests(MembershipCase):
         )
 
     async def test_refused_joins_count_without_a_generation_change(self):
-        # A precondition refusal, then a failed check.
         response = await self.client.post(
             "/narwhal/engines", json={**NEW_ROW, "attestation_url": ""}
         )
@@ -221,7 +218,6 @@ class MembershipMetricTests(MembershipCase):
         response = await self.client.post("/narwhal/engines", json=NEW_ROW)
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(await self.membership_metrics(), self.expected(join_refused=2))
-        # An invalid entry and a router without fleet control count nothing.
         response = await self.client.post("/narwhal/engines", json={"iid": "bad iid"})
         self.assertEqual(response.status_code, 422, response.text)
         self.router.standby = True
@@ -236,7 +232,7 @@ class MembershipMetricTests(MembershipCase):
         response = await self.client.delete("/narwhal/engines/e9")
         self.assertEqual(response.status_code, 404, response.text)
         self.assertEqual(await self.membership_metrics(), self.expected(leave_refused=1))
-        # A deadline that is not positive and finite is a 409 refusal too; a 422 is not.
+        # A deadline that is not positive and finite is a 409 refusal too, not a 422.
         for deadline in ("0", "-1", "inf"):
             response = await self.client.delete(f"/narwhal/engines/e1?deadline_s={deadline}")
             self.assertEqual(response.status_code, 409, response.text)
@@ -276,7 +272,6 @@ class MembershipMetricTests(MembershipCase):
         gauges = await self.leaving()
         self.assertEqual(gauges.pop(NEW.iid), "1")
         self.assertEqual(set(gauges.values()), {"0"})
-        # Readmission cancels the removal and the gauge returns to 0.
         self.router.monitor.finished(NEW.iid, "r")
         self.manager.refresh()
         self.manager.mark_validating([NEW.iid])
@@ -310,7 +305,6 @@ class MembershipTelemetryContractTests(unittest.TestCase):
         self.assertEqual((query["step"], query["useValueForTime"]), ("15s", False))
         self.assertEqual(layer["legacyOptions"], query)
         self.assertEqual(layer["iconColor"], "#00BCD4")
-        # The marker shows on every panel.
         self.assertNotIn("filter", layer)
 
     def test_the_joins_and_leaves_panel_sits_under_fleet_events(self):
@@ -360,13 +354,14 @@ class MembershipTelemetryContractTests(unittest.TestCase):
         )
 
     def test_the_engine_variable_follows_the_router_scrape_targets(self):
-        dashboard = json.loads((ROOT / "tools/observability/grafana-narwhal.json").read_text())
+        path = ROOT / "src/narwhal/observability/stack/grafana-narwhal.json"
+        dashboard = json.loads(path.read_text())
         variable = next(v for v in dashboard["spec"]["variables"] if v["spec"]["name"] == "iid")
         query = 'label_values(up{job="engines"}, iid)'
         self.assertEqual(variable["spec"]["query"]["spec"]["query"], query)
         self.assertEqual(variable["spec"]["definition"], query)
         self.assertNotEqual(variable["spec"]["refresh"], "never")
-        config = (ROOT / "tools/observability/prometheus.yml").read_text()
+        config = (ROOT / "src/narwhal/observability/stack/prometheus.yml").read_text()
         job = config.split("- job_name: engines", 1)[1].split("- job_name:", 1)[0]
         self.assertIn("http_sd_configs:", job)
         self.assertIn("/narwhal/targets", job)

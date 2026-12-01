@@ -37,8 +37,11 @@ def backend() -> EngineBackend:
         metrics=TrtllmMetrics(),
         fabric=FabricLifecycle(),
         launcher=_launcher,
-        # A worker launched with the context settings serves both leg types, so the router
-        # alone holds each engine's role.
+        # A worker launched with the context settings serves both leg types; the router holds roles.
         role_switch=RouterRoleSwitch(),
         icon=resources.files(__name__).joinpath("icon.png").read_bytes(),
+        tested_image=(
+            "nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc3"
+            "@sha256:aa9c10c5f547dc5924682c89c87fe2b7ce52503e259844f717b54ac8299347e0"
+        ),
     )

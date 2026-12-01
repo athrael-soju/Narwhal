@@ -19,12 +19,12 @@ if TYPE_CHECKING:
 
 GROUP = "narwhal.backends"
 DEFAULT_BACKEND = "vllm"
+RETIRED_SIDE_CHANNEL_PORTS = ("NIXL_SIDE_CHANNEL_PORT", "SGLANG_BOOTSTRAP_PORT")
 
 
 @dataclass(frozen=True)
 class EngineBackend:
     name: str
-    # The engine's name in operator output, such as "vLLM".
     label: str
     dialect: EngineDialect
     connectors: Mapping[str, KvHandoff]
@@ -36,10 +36,13 @@ class EngineBackend:
     # None for a backend whose engines the launch tools do not start.
     launcher: Callable[[], EngineLauncher] | None = field(repr=False)
     role_switch: RoleSwitcher = field(repr=False)
-    # A small PNG of the engine's logo for operator views.
     icon: bytes = field(default=b"", repr=False)
-    # Starts the backend's engines as plain processes for a local development fleet.
     direct: Callable[[], DirectStart] | None = field(default=None, repr=False)
+    context_shortfall: int = 0
+    # Tag and registry digest of the qualified engine image; "" when a release does not pin it.
+    tested_image: str = ""
+    # (name, value) pairs that `narwhal deploy init` writes as documented starting values.
+    launch_defaults: tuple[tuple[str, str], ...] = ()
 
     def role_switcher(self, connector: str) -> RoleSwitcher:
         from ..runtime.role_switch import FixedRoles

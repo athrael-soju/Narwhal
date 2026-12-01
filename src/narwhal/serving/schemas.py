@@ -46,18 +46,13 @@ class AdmissionOut(BaseModel):
     waiting_prefill: int = 0
     waiting_decode: int = 0
     limit: int
-    # Router event-loop lag and the median request sizing delay, each against the
-    # threshold at which ingress answers a saturation 429.
     loop_lag_s: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
     sizing_delay_s: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
     saturation_threshold_s: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
     rejected: int
     refused: int
-    # Requests refused as a standby while its primary controlled the fleet, by reason.
     standby_refusals: dict[str, int] = Field(default_factory=dict)
-    # Engine-authentication mode: boundary or engine-credential.
     engine_auth: str = "boundary"
-    # `serving.admission` and `serving.admission_margin`.
     mode: str = "predictive"
     margin: float = 0.0
 
@@ -71,11 +66,10 @@ class AttemptFailuresOut(BaseModel):
 
 
 class EngineSeatsOut(BaseModel):
-    """One engine's seats; `0` means the engine has no seat limit for that phase."""
+    """One engine's seats. `0` means the engine has no seat limit for that phase."""
 
     prefill: int = 0
     decode: int = 0
-    # `--max-num-seqs` from the engine's verified attestation.
     sequence_limit: int | None = None
 
 
@@ -154,10 +148,15 @@ class ThresholdsOut(BaseModel):
 
 
 class SLOOut(BaseModel):
-    """Latency targets used by placement and control."""
+    """Latency targets used by placement and control, and where they came from.
+
+    The source is the fleet's own targets, or targets `fleet-limits` derived from the profiles and
+    calibration.
+    """
 
     ttft_s: float
     tpot_s: float
+    origin: Literal["configured", "derived"] = "configured"
 
 
 class ResidentOut(BaseModel):
@@ -203,8 +202,9 @@ class AttainmentOut(BaseModel):
 
 
 class DemandEvidenceOut(BaseModel):
-    """Demand estimates, window coverage and risk events used to decide whether
-    a decode engine can move to prefill.
+    """Demand estimates, window coverage and risk events.
+
+    They decide whether a decode engine can move to prefill.
     """
 
     span_s: float = 0.0
@@ -226,7 +226,7 @@ class DemandEvidenceOut(BaseModel):
 class MonitoringStageOut(BaseModel):
     """Failure ledger for one monitoring stage.
 
-    `last_class` carries no exception message; `last_at` is on the router's monotonic clock.
+    `last_class` carries no exception message. `last_at` is on the router's monotonic clock.
     """
 
     failures: int = 0
@@ -475,6 +475,8 @@ class LifecycleRouterOut(BaseModel):
 
     controls_fleet: bool
     ready: bool
+    # SHA-256 of the fleet file the router loaded, empty when it was built in code.
+    fleet_sha256: str = ""
 
 
 class LifecycleEngineOut(BaseModel):
@@ -494,6 +496,7 @@ class LifecycleEngineOut(BaseModel):
     new_process_start: float | None
     checks: list[str]
     error: str
+    relaunch: bool = False
 
 
 class LifecycleViewOut(BaseModel):
@@ -668,7 +671,6 @@ class StateOut(BaseModel):
     # Malformed client bodies rejected before admission; excluded from `failed`.
     invalid_requests: int
     controller: str
-    # How decode output is accounted: per-token identity or unmeasurable.
     token_accounting: str
     control: ControlOut = Field(default_factory=lambda: ControlOut())
     monitoring: MonitoringOut = Field(default_factory=lambda: MonitoringOut())
@@ -676,7 +678,6 @@ class StateOut(BaseModel):
     lifecycle: LifecycleViewOut
     membership: MembershipStateOut = Field(default_factory=MembershipStateOut)
     admission: AdmissionOut
-    # Failed, refused, rejected and expired counts by reason.
     outcome_reasons: dict[str, dict[str, int]] = Field(default_factory=dict)
     seats: SeatsOut = Field(default_factory=SeatsOut)
     handoff: dict[str, EngineHandoffOut] = Field(default_factory=dict)
@@ -694,10 +695,8 @@ class StateOut(BaseModel):
     min_decode: int = 1
     below_floor: BelowFloorOut
     ejected: list[str]
-    # Release rounds sent through live consumers for each ejected engine.
     peer_release: dict[str, PeerReleaseOut] = Field(default_factory=dict)
     draining: list[str] = []
-    # Probation adds the configured penalty to placement cost.
     probation: list[str] = []
     health: dict[str, HealthEngineOut] = {}
     unserved: int
@@ -707,9 +706,7 @@ class StateOut(BaseModel):
     demand_evidence: DemandEvidenceOut = Field(default_factory=lambda: DemandEvidenceOut())
     flips_refused: list[FlipRefusedOut]
     flips: list[FlipOut]
-    # Engines temporarily held out of placement after failure.
     quarantined: list[str] = []
-    # The same engines split into timed quarantines and inference holds.
     holds: HoldsOut = Field(default_factory=HoldsOut)
     breaker: BreakerOut = Field(default_factory=BreakerOut)
     residency: dict[str, ResidencyOut] = Field(default_factory=dict)

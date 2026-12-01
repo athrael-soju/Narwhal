@@ -17,7 +17,7 @@ def git(*args: str) -> bytes:
 def private_path(name: str) -> bool:
     path = PurePosixPath(name)
     return (
-        (path.name.startswith(".env") and path.name != ".env.example")
+        path.name.startswith(".env")
         or path.name == "engine.env"
         or name == "config/fleet.json"
         or name == "config/ssh.known_hosts"
@@ -33,21 +33,31 @@ def private_path(name: str) -> bool:
             and name.endswith(".json")
             and name != "config/hosts.example.json"
         )
-        or (
-            name.startswith("config/fleet-control.")
-            and name.endswith(".json")
-            and name != "config/fleet-control.example.json"
-        )
+        # Private fleet-control configurations name hosts and hooks.
+        or (name.startswith("config/fleet-control.") and name.endswith(".json"))
         or (
             name.startswith("config/fleet.")
-            and name.endswith(".json")
-            and name != "config/fleet.example.json"
+            and name.endswith((".json", ".yaml"))
+            and name not in ("config/fleet.example.json", "config/fleet.example.yaml")
+        )
+        or (name.startswith("config/") and name.endswith(".secrets"))
+        or (
+            name.startswith("config/")
+            and "-secrets." in path.name
+            and name != "config/fleet-secrets.example.yaml"
         )
     )
 
 
+def ignored_paths() -> set[str]:
+    """Return the tracked paths that the ignore rules match, after their `!` exceptions."""
+    listed = git("ls-files", "--cached", "--ignored", "--exclude-standard", "-z", "--full-name")
+    return {name.decode(errors="surrogateescape") for name in listed.split(b"\0") if name}
+
+
 def main() -> int:
     root = Path(git("rev-parse", "--show-toplevel").decode().strip())
+    ignored = ignored_paths()
     failed = False
     for entry in git("ls-files", "--stage", "-z", "--full-name").split(b"\0"):
         if not entry:
@@ -60,12 +70,13 @@ def main() -> int:
             reasons.append("unmerged index entry")
         if private_path(name):
             reasons.append("private file path")
+        if name in ignored:
+            reasons.append("path .gitignore ignores")
         if mode != b"160000":
             content = git("cat-file", "blob", oid.decode())
             if PRIVATE_KEY.search(content):
                 reasons.append("private key material")
         if reasons:
-            # repr escapes control characters in filenames.
             print(f"{name!r}: {', '.join(reasons)}", file=sys.stderr)
             failed = True
     if failed:

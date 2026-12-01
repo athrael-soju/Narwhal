@@ -78,7 +78,8 @@ class EngineTimeoutTests(unittest.IsolatedAsyncioTestCase):
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
 
-    async def consume(self, budget=0.4):
+    async def consume(self, budget=5.0):
+        # The default budget is far above every delay a test sets; a deadline test passes its own.
         return [
             event.line
             async for batch in self.client.decode(

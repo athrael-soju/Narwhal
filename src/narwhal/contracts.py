@@ -14,6 +14,7 @@ EFFECTIVE_CONFIG = "effective_config"
 PROFILES = "profiles"
 HANDOFF = "handoff"
 LEASE = "lease"
+WITNESS = "witness"
 LIFECYCLE = "lifecycle"
 JOURNAL = "journal"
 STATE = "state"
@@ -23,6 +24,15 @@ CLI = "cli"
 COMMAND_RESULT = "command_result"
 DIAGNOSTIC_BUNDLE = "diagnostic_bundle"
 MEMBERSHIP = "membership"
+DEPLOYMENT_RUN = "deployment_run"
+DEPLOYMENT_STATUS = "deployment_status"
+TRIAL = "trial"
+RELEASE_MANIFEST = "release_manifest"
+
+# The group of `NarwhalFleet` and of every Kubernetes label, annotation, condition type,
+# scheduling gate and Lease name that Narwhal writes. docs/deploy/API-Group.md gives the steps to
+# change it.
+API_GROUP = "narwhal-inference.com"
 
 
 @dataclass(frozen=True)
@@ -31,23 +41,35 @@ class Contract:
 
     schema: str
     current: int = 1
+    # Earlier versions that a reader accepts and migrates. Writers emit only `current`.
+    older: tuple[int, ...] = ()
+
+    def reads(self) -> tuple[int, ...]:
+        return (*self.older, self.current)
 
 
 CONTRACTS: dict[str, Contract] = {
     FLEET: Contract("narwhal.fleet", 2),
     EFFECTIVE_CONFIG: Contract("narwhal.effective-config", 2),
     PROFILES: Contract("narwhal.profiles"),
-    HANDOFF: Contract("narwhal.handoff"),
+    # A version 1 primary signs no handoff, so no version 2 standby can shadow it.
+    HANDOFF: Contract("narwhal.handoff", 2),
     LEASE: Contract("narwhal.router-lease"),
+    WITNESS: Contract("narwhal.witness-lease"),
     LIFECYCLE: Contract("narwhal.lifecycle"),
     MEMBERSHIP: Contract("narwhal.membership"),
     JOURNAL: Contract("narwhal.journal"),
     STATE: Contract("narwhal.state"),
-    METRICS: Contract("narwhal.metrics", 3),
+    METRICS: Contract("narwhal.metrics", 4),
     ATTESTATION: Contract("narwhal.attestation"),
     CLI: Contract("narwhal.contract-manifest"),
     COMMAND_RESULT: Contract("narwhal.command-result"),
     DIAGNOSTIC_BUNDLE: Contract("narwhal.diagnostic-bundle"),
+    # A record before version 6 reruns discover and later stages; no build reads one before 7.
+    DEPLOYMENT_RUN: Contract("narwhal.deployment-run", 7),
+    DEPLOYMENT_STATUS: Contract("narwhal.deployment-status"),
+    TRIAL: Contract("narwhal.capacity-trial"),
+    RELEASE_MANIFEST: Contract("narwhal.release-manifest"),
 }
 
 
@@ -67,7 +89,7 @@ def versioned(name: str, body: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def writer_contract(name: str, body: Mapping[str, Any]) -> Contract:
-    """Return the contract `name` writes `body` under; the body cannot set schema fields."""
+    """Return the contract that `name` writes `body` under. The body cannot set schema fields."""
     if "schema" in body or "schema_version" in body:
         fields = ", ".join(sorted({"schema", "schema_version"} & set(body)))
         raise ValueError(f"{name} body cannot replace {fields}")
@@ -94,10 +116,14 @@ def validate_document(document: Any, name: str) -> int:
     version = document["schema_version"]
     if not isinstance(version, int) or isinstance(version, bool) or version < 0:
         raise ContractVersionError(f"{name} schema_version must be a nonnegative integer")
-    if version != spec.current:
+    if version not in spec.reads():
         relation = "newer than" if version > spec.current else "not readable by"
+        readable = ", ".join(str(number) for number in spec.reads())
         raise ContractVersionError(
             f"{name} schema version {version} is {relation} this build "
+            f"(writes {spec.current}, reads {readable})"
+            if spec.older
+            else f"{name} schema version {version} is {relation} this build "
             f"(writes and reads {spec.current})"
         )
     return version
@@ -156,7 +182,7 @@ def manifest() -> dict[str, Any]:
         name: {
             "schema": spec.schema,
             "write": spec.current,
-            "read": [spec.current],
+            "read": list(spec.reads()),
         }
         for name, spec in sorted(CONTRACTS.items())
     }

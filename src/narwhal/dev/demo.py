@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import sys
 import threading
 import time
@@ -19,11 +20,9 @@ PHASE_SECONDS = 30.0
 CONCURRENCY = 8
 REPLY_TOKENS = 200
 PROMPT_TOKENS = 2
-# Seconds the live view stays after the load ends, so the last switches show.
 SETTLE_S = 4.0
 # A refused request returns at once; the pause keeps a worker from spinning on refusals.
 RETRY_PAUSE_S = 0.2
-# About 450 words: prefill outweighs decode, and an engine on a CPU still answers in seconds.
 LONG_PROMPT = "Summarise these notes in one word. " + " ".join(
     [
         "The quarterly report covers revenue, costs, hiring, product launches and regional "
@@ -69,9 +68,10 @@ class Load:
         self.done = threading.Event()
         self.ended: float | None = None
         self.error: BaseException | None = None
+        self._running: tuple[asyncio.AbstractEventLoop, asyncio.Task[Any]] | None = None
 
     def note(self) -> str | None:
-        """What the live view says about the load now."""
+        """Return what the live view says about the load now."""
         phase = self.current
         if phase is None or phase.started is None:
             return "load finished" if self.done.is_set() else None
@@ -82,11 +82,21 @@ class Load:
             f"{self.concurrency} in flight"
         )
 
+    def cancel(self) -> None:
+        """Stop the load, ending the requests in flight."""
+        self.cancelled.set()
+        if (running := self._running) is not None:
+            loop, task = running
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(task.cancel)
+
     def settled(self) -> bool:
         """Whether the load ended long enough ago for its last switches to show."""
         return self.ended is not None and self.clock() - self.ended >= SETTLE_S
 
     async def _phase(self, phase: Phase) -> None:
+        if (task := asyncio.current_task()) is not None:
+            self._running = (asyncio.get_running_loop(), task)
         phase.started = self.clock()
         self.current = phase
         deadline = phase.started + self.seconds
@@ -117,7 +127,9 @@ class Load:
                 if self.cancelled.is_set():
                     break
                 asyncio.run(self._phase(phase))
-        except Exception as exc:  # reported in the result
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
             self.error = exc
         finally:
             self.current = None
@@ -137,8 +149,9 @@ def run(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
-    """Send long replies, then long prompts, to a launched instance; in a terminal, show the
-    live view until the load ends. Return what the load sent and the roles it left.
+    """Send long replies, then long prompts, to a launched instance.
+
+    Return what the load sent and the roles it left.
     """
     if not seconds > 0 or concurrency < 1:
         raise ValueError("--phase-seconds and --concurrency must be positive")
@@ -177,7 +190,7 @@ def run(
     except KeyboardInterrupt:
         interrupted = True
     if interrupted:
-        load.cancelled.set()
+        load.cancel()
         sender.join()
     if load.error is not None:
         raise load.error

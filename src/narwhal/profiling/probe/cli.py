@@ -23,6 +23,7 @@ from .sweep import (
     CACHED_SUFFIX_LENS,
     DECODE_CONCURRENCY,
     DECODE_INPUT_LENS,
+    DECODE_REPEATS,
     DECODE_TOKENS,
     PREFILL_LENS,
     PREFILL_REPEATS,
@@ -37,16 +38,14 @@ def _int_list(text: str) -> tuple[int, ...]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the profiling CLI."""
     return results.invoke("narwhal-profile", argv, _main, operation="profile")
 
 
 def _main(argv: list[str]) -> int:
-    """Parse one profiling operation."""
     ap = argparse.ArgumentParser(
         description="Measure live prefill/decode curves into fleet profiles.path, refit saved "
         "TTFT samples, or merge measured role mixes. Refits and merges use --out and write "
-        "a .samples.json sidecar; sweep and neighbour options apply to live measurement.",
+        "a .samples.json sidecar. The sweep and neighbour options apply to live measurement.",
     )
     add_version_argument(ap)
     add_tool_metrics_argument(ap)
@@ -61,32 +60,33 @@ def _main(argv: list[str]) -> int:
     ap.add_argument(
         "--refit-samples",
         type=Path,
-        help="refit TTFT from a generation-bound sample sidecar covering the complete fleet, "
-        "retaining decode fits; requires --out; exclusive with --only and --merge",
+        help="refit TTFT from a generation-bound sample sidecar that covers the complete fleet, "
+        "and keep the decode fits. Requires --out. Cannot be combined with --only or --merge",
     )
     ap.add_argument(
         "--merge",
         type=Path,
         action="append",
         default=[],
-        help="measured profile store with a matching sidecar; repeatable. Later stores replace "
-        "earlier profiles for the same engine variant. Rows for engines outside the fleet are "
-        "dropped. Requires --out and full fleet coverage; cannot be combined with "
-        "--refit-samples, --only, or --overwrite",
+        help="measured profile store with a matching sidecar. Repeat the option for more "
+        "stores. A later store replaces earlier profiles for the same engine variant. Rows for "
+        "engines outside the fleet are dropped. Requires --out and full fleet coverage. Cannot "
+        "be combined with --refit-samples, --only, or --overwrite",
     )
     ap.add_argument(
         "--copy-from",
         metavar="IID",
         help="copy this member's measured profile at profiles.path to the one engine --only "
-        "selects, after checking that the engine attests the same generation and reports the "
-        "same KV capacity; requires --out; cannot be combined with --merge or --refit-samples",
+        "selects. The command first checks that the engine attests the same generation and "
+        "reports the same KV capacity. Requires --out. Cannot be combined with --merge or "
+        "--refit-samples",
     )
     ap.add_argument(
         "--out",
         type=Path,
-        help="fresh profile path, required for --refit-samples and --merge and optional for a "
-        "live sweep in place of profiles.path; also writes PATH with suffix replaced by "
-        ".samples.json",
+        help="fresh profile path. Required for --refit-samples and --merge. Optional for a "
+        "live sweep, where it replaces profiles.path. The command also writes PATH with the "
+        "suffix replaced by .samples.json",
     )
     ap.add_argument(
         "--limits",
@@ -98,8 +98,8 @@ def _main(argv: list[str]) -> int:
     router.add_argument(
         "--router-url",
         help="active router whose /narwhal/engines and /narwhal/lifecycle must show every engine "
-        "a role-switching sweep uses as drained or outside the fleet; a role-switching sweep "
-        "with --only requires it or --no-router",
+        "that a role-switching sweep uses as drained or outside the fleet. A role-switching "
+        "sweep with --only requires this option or --no-router",
     )
     router.add_argument(
         "--no-router",
@@ -116,8 +116,9 @@ def _main(argv: list[str]) -> int:
     ap.add_argument(
         "--overwrite",
         action="store_true",
-        help="replace live-sweep profiles and sample sidecar; --only retains selected engines "
-        "(default: require fresh outputs); refits always require fresh outputs",
+        help="replace live-sweep profiles and the sample sidecar. With --only, the command "
+        "keeps the profiles of the engines you select (default: require fresh outputs). Refits "
+        "always require fresh outputs",
     )
     ap.add_argument(
         "--prefill-lens",
@@ -141,14 +142,14 @@ def _main(argv: list[str]) -> int:
         "--cached-prefix-lens",
         default=",".join(str(n) for n in CACHED_PREFIX_LENS),
         help="comma-separated cached prefix lengths for the warm prefill sweep, which runs "
-        "when the engine reuses a cached prefix; at least two, and at least five cases "
+        "when the engine reuses a cached prefix. Use at least two, and at least five cases "
         "with --cached-suffix-lens (default: %(default)s)",
     )
     ap.add_argument(
         "--cached-suffix-lens",
         default=",".join(str(n) for n in CACHED_SUFFIX_LENS),
-        help="comma-separated uncached suffix lengths for the warm prefill sweep; "
-        "at least two (default: %(default)s)",
+        help="comma-separated uncached suffix lengths for the warm prefill sweep. "
+        "Use at least two (default: %(default)s)",
     )
     ap.add_argument(
         "--decode-tokens",
@@ -159,8 +160,9 @@ def _main(argv: list[str]) -> int:
     ap.add_argument(
         "--decode-repeats",
         type=int,
-        default=1,
-        help="repetitions per decode input/concurrency point, at least 1 (default: %(default)s)",
+        default=DECODE_REPEATS,
+        help="repetitions per decode input/concurrency point, whose median the fit takes, at "
+        "least 1 (default: %(default)s)",
     )
     ap.add_argument(
         "--warmup-requests",
@@ -174,7 +176,8 @@ def _main(argv: list[str]) -> int:
         "--prefill-repeats",
         type=int,
         default=PREFILL_REPEATS,
-        help="repetitions per prefill length, at least 3; fit the median (default: %(default)s)",
+        help="repetitions per prefill length, at least 3. The fit takes the median "
+        "(default: %(default)s)",
     )
     ap.add_argument(
         "--colocated",
@@ -185,29 +188,29 @@ def _main(argv: list[str]) -> int:
     ap.add_argument(
         "--neighbour-prefill-rps",
         type=float,
-        help="finite positive requests/second per prefill neighbour; required with --colocated",
+        help="finite positive requests/second per prefill neighbour. Required with --colocated",
     )
     ap.add_argument(
         "--neighbour-decode-rps",
         type=float,
-        help="finite positive requests/second per decode neighbour; required with --colocated",
+        help="finite positive requests/second per decode neighbour. Required with --colocated",
     )
     ap.add_argument(
         "--neighbour-prefill-tokens",
         type=int,
-        help="positive input tokens per prefill neighbour request (one output token); "
-        "required with --colocated",
+        help="positive input tokens per prefill neighbour request (one output token). "
+        "Required with --colocated",
     )
     ap.add_argument(
         "--neighbour-decode-input-tokens",
         type=int,
-        help="positive input tokens per decode neighbour request; required with --colocated",
+        help="positive input tokens per decode neighbour request. Required with --colocated",
     )
     ap.add_argument(
         "--neighbour-decode-output-tokens",
         type=int,
-        help="positive output tokens per decode neighbour request; input plus output must "
-        "fit its live max_model_len; required with --colocated",
+        help="positive output tokens per decode neighbour request. Input plus output must "
+        "fit its live max_model_len. Required with --colocated",
     )
     args = ap.parse_args(argv)
     live = not args.merge and args.refit_samples is None and args.copy_from is None
@@ -221,7 +224,6 @@ def _main(argv: list[str]) -> int:
         ap.error("--router-url and --no-router apply only to live profiling")
     if args.router_url is not None and not args.router_url.startswith(("http://", "https://")):
         ap.error("--router-url takes an http:// or https:// URL")
-    # Only live profiling sends requests to engines, so only it serves metrics.
     if args.metrics_url is not None and not live:
         ap.error("--metrics-url applies only to live profiling")
     metrics_url = tool_metrics_url(ap, args.metrics_url) if live else None

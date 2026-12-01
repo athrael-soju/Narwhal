@@ -1,0 +1,62 @@
+# Copy to narwhal-fleet.yaml and set each value to your hosts'. Relative paths are relative to the
+# directory narwhal deploy runs in.
+apiVersion: narwhal-inference.com/v1alpha1
+kind: NarwhalFleet
+metadata:
+  name: fleet
+spec:
+  engines:
+    # An image ID, the same on every engine host, or a registry digest.
+    image: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    model:
+      name: served-model
+      treeSha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    fabricInterface: eth1
+    # Engine n takes engine port 8000+n, attestation port 9000+n, side-channel port 5600+n and UCX
+    # TCP ports from 20000+100(n-1) unless engines.ports, or ports in its entry, sets them.
+    nodes:
+      - node: host-a
+      - node: host-b
+    # Launch policy:
+    # launch:
+    #   - name: NARWHAL_ENGINE_BACKEND
+    #     value: sglang
+    #   - name: NARWHAL_GPU_IDS
+    #     value: "0"
+  # Seconds, as strings.
+  slo:
+    ttftS: "2.0"
+    tpotS: "0.1"
+  release:
+    version: "0.0.0"
+    manifestSha256: "0000000000000000000000000000000000000000000000000000000000000000"
+  # serving:
+  #   queueCapacity: 64
+  #   queueTimeoutS: "2.0"
+  ssh:
+    knownHosts: ssh.known_hosts
+    # A regular file you own, at mode 0600.
+    secretsFile: narwhal-fleet-secrets.yaml
+    # jump: bastion.example.invalid
+    hosts:
+      - name: host-a
+        destination: deploy@host-a.example.invalid
+      - name: host-b
+        destination: deploy@host-b.example.invalid
+      - name: host-c
+        destination: deploy@host-c.example.invalid
+    router:
+      url: http://host-a.example.invalid:8000
+    standby:
+      host: host-b
+      url: http://host-b.example.invalid:8000
+    # On a host with neither router.
+    loadBalancer:
+      host: host-c
+      url: http://host-c.example.invalid:8080
+    lease:
+      witnessHost: host-c
+    modelDir: /srv/models/served-model
+    runDir: /srv/narwhal/runs
+    monitoring:
+      fleetName: first-fleet

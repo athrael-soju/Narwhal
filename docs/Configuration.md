@@ -12,7 +12,7 @@ Print an annotated example fleet file:
 .venv/bin/narwhal-check --print-example-config
 ```
 
-`narwhal-serve`, `narwhal-profile` and `narwhal-check` read the fleet file named by `--fleet`. `create_app()` reads the path from the `NARWHAL_FLEET` environment variable.
+`narwhal-serve`, `narwhal-profile` and `narwhal-check` read the fleet file named by `--fleet`. `create_app()` reads the path from the `NARWHAL_FLEET` environment variable and the router's [control token](HTTP-API.md#control-token) from `NARWHAL_ROUTER_TOKEN`, and refuses to start without the token.
 
 Every fleet file declares this header:
 
@@ -24,8 +24,6 @@ Every fleet file declares this header:
 ```
 
 The declared schema and version must match a [supported interface version](telemetry/05-Compatibility.md#checking-interface-compatibility-before-deployment).
-
-Ingress handles client identity and content capture. The Narwhal router holds one global admission budget, and request records hold timings, identifiers, placements and outcomes.
 
 ## Fleet and deployment contracts
 

@@ -11,18 +11,19 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+from narwhal.deployment import native_engine
 from narwhal.deployment.attestation_contract.evidence import read_native_start
 from narwhal.deployment.launch_engine import cli as engine_cli
 from narwhal.deployment.launch_engine.runtime import digest
 from narwhal.deployment.native_engine import (
     _environment,
-    _group_members,
     _ports_free,
-    _terminate,
+    group_members,
     process_identity,
     start_each,
     start_shared,
     stop,
+    terminate,
     validate_native_runs,
 )
 from tests.runtime.test_listeners import listener
@@ -45,10 +46,10 @@ class NativeEngineOwnershipTests(unittest.TestCase):
     def test_shutdown_escalates_workers_after_the_leader_exits(self):
         with process_group_with_worker() as (leader, worker):
             identity = process_identity(leader.pid)
-            self.assertIn(worker, _group_members(identity))
-            _terminate(identity, grace_seconds=0.05)
+            self.assertIn(worker, group_members(identity))
+            terminate(identity, grace_seconds=0.05)
             leader.wait(timeout=5)
-            self.assertEqual(_group_members(identity), {})
+            self.assertEqual(group_members(identity), {})
 
     def test_exited_leader_reports_survivors_without_signalling_them(self):
         with process_group_with_worker() as (leader, worker):
@@ -56,16 +57,16 @@ class NativeEngineOwnershipTests(unittest.TestCase):
             leader.terminate()
             leader.wait(timeout=5)
             with self.assertRaisesRegex(ValueError, f"surviving group PIDs \\[{worker}\\]"):
-                _terminate(identity, grace_seconds=0.05)
-            self.assertIn(worker, _group_members(identity))
+                terminate(identity, grace_seconds=0.05)
+            self.assertIn(worker, group_members(identity))
 
     def test_stale_group_identity_preserves_the_leader_and_worker(self):
         with process_group_with_worker() as (leader, worker):
             identity = process_identity(leader.pid)
             identity["start_ticks"] += 1
-            self.assertEqual(_group_members(identity), {})
+            self.assertEqual(group_members(identity), {})
             with self.assertRaisesRegex(ValueError, "refusing to signal"):
-                _terminate(identity, grace_seconds=0.05)
+                terminate(identity, grace_seconds=0.05)
             self.assertIsNone(leader.poll())
             os.kill(worker, 0)
 
@@ -323,8 +324,8 @@ class NativeEngineOwnershipTests(unittest.TestCase):
                         version="0.29.0", process_start_time_seconds=1234.5
                     ),
                 ),
-                patch("narwhal.deployment.native_engine._group_members", return_value={102: 20}),
-                patch("narwhal.deployment.native_engine._terminate") as terminate,
+                patch("narwhal.deployment.native_engine.group_members", return_value={102: 20}),
+                patch("narwhal.deployment.native_engine.terminate") as terminate,
                 patch("narwhal.deployment.native_engine.stop") as stop_first,
                 self.assertRaisesRegex(
                     ValueError, "engine-2: native launch failed with 6100 MiB used before start"
@@ -340,9 +341,24 @@ class NativeEngineOwnershipTests(unittest.TestCase):
             self.assertEqual(failed["aggregate_delta_mib"], 11000)
             self.assertEqual(failed["gpu_after_cleanup"]["used_mib"], 6500)
 
+    def test_an_engine_that_exits_before_readiness_is_quoted_with_its_key_redacted(self):
+        key = "synthetic-engine-key-" + "7" * 43
+        with tempfile.TemporaryDirectory() as folder:
+            run = own_gpu_run(Path(folder), 1, "GPU-a")
+            (run / "engine.env").write_text(f"VLLM_API_KEY={key}\n")
+            (run / "startup.log").write_text(f"args: --api-key {key}\nRuntimeError: no GPU\n")
+            plan = json.loads((run / "launch.json").read_text())
+            with (
+                patch("narwhal.deployment.native_engine.owns_process", return_value=False),
+                self.assertRaises(ValueError) as failed,
+            ):
+                native_engine._wait_ready(run, plan, {}, 5)
+        self.assertIn("args: --api-key [REDACTED]", str(failed.exception))
+        self.assertNotIn(key, str(failed.exception))
+
 
 def own_gpu_run(folder: Path, number: int, gpu: str, **changes) -> Path:
-    """A checked-looking native launch directory whose engine runs on `gpu` alone."""
+    """Return a checked-looking native launch directory whose engine runs on `gpu` alone."""
     run = folder / f"engine-{number}"
     run.mkdir()
     (run / "engine.env").write_text(f"CUDA_VISIBLE_DEVICES={gpu}\nVLLM_API_KEY=\n")
@@ -435,7 +451,7 @@ class OwnGpuStartTests(unittest.TestCase):
 
     def test_each_engine_reads_and_records_its_own_gpu(self):
         runs = [own_gpu_run(self.folder, n, f"GPU-{n}") for n in (1, 2)]
-        # The second engine grows its GPU past its fraction; no allowance bounds it.
+        # The second engine grows its GPU past its fraction. No allowance bounds it.
         memory, popen = self.start(runs, {"GPU-1": [1000, 7000], "GPU-2": [0, 20000]})
         self.assertEqual(
             [call.args[0] for call in memory.call_args_list], ["GPU-1", "GPU-1", "GPU-2", "GPU-2"]

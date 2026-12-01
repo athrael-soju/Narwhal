@@ -57,6 +57,27 @@ class ConfigTests(unittest.TestCase):
         )
         self.assertEqual(FleetConfig.load(self.path), cfg)
 
+    def test_router_overhead_defaults_to_zero_and_round_trips(self):
+        self.assertEqual(self.load(self.raw).slo.router_overhead_s, 0.0)
+        self.assertNotIn("router_overhead_s", document(self.load(self.raw))["slo"])
+        cfg = self.load(self.changed(("slo", "router_overhead_s"), 0.05))
+        self.assertEqual(cfg.slo.router_overhead_s, 0.05)
+        cfg.save(self.path)
+        self.assertEqual(FleetConfig.load(self.path), cfg)
+        with self.assertRaisesRegex(ValueError, "slo.router_overhead_s"):
+            replace(cfg, slo=replace(cfg.slo, router_overhead_s=-1)).validate()
+
+    def test_slo_origin_defaults_to_configured_and_a_derived_one_round_trips(self):
+        self.assertEqual(self.load(self.raw).slo.origin, "configured")
+        self.assertNotIn("origin", document(self.load(self.raw))["slo"])
+        cfg = self.load(self.changed(("slo", "origin"), "derived"))
+        self.assertEqual(cfg.slo.origin, "derived")
+        self.assertEqual(document(cfg)["slo"]["origin"], "derived")
+        cfg.save(self.path)
+        self.assertEqual(FleetConfig.load(self.path), cfg)
+        with self.assertRaisesRegex(ValueError, "slo.origin must be 'configured' or 'derived'"):
+            self.load(self.changed(("slo", "origin"), "guessed"))
+
     def test_packaged_example_matches_the_canonical_document(self):
         packaged = ROOT / "src/narwhal/fleet.example.json"
         canonical = ROOT / "config/fleet.example.json"
@@ -383,7 +404,6 @@ class ConfigTests(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, message):
                 replace(policy, **changes).validate()
-        # Retries and the queue need no configured handoff age; the attested lease bounds it.
         replace(policy, max_attempts=3, queue_capacity=1, queue_timeout_s=1).validate()
         with self.assertRaisesRegex(ValueError, "unknown serving key 'handoff_timeout_s'"):
             self.load({**self.raw, "serving": {"handoff_timeout_s": 5}})

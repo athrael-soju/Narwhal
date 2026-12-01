@@ -85,16 +85,16 @@ A decode cell is one combination of decode input length and concurrency.
 - For production calibration, use at least three concurrency values, including one stream and the intended operating range.
 - The effective sweep keeps the decode input lengths whose input plus `--decode-tokens` output tokens, 64 by default, stays below the engine's context limit. When fewer than two decode input lengths remain, choose shorter inputs.
 - With `--limits`, each engine drops the concurrency values above its sequence limit and adds the limit as its top value.
-- When the engine reports its [KV capacity](#kv-capacity-source), the profiler skips, at each decode input length, the concurrency values whose streams exceed it, and measures instead the largest cohort whose streams fill at most 80% of it when that cohort is larger than every value that fits. A stream counts its input plus its requested output, or plus the 512 KV tokens an SGLang decode engine holds free for each running request when that is larger. When the engine reports its cache block size, each stream rounds up to whole blocks, and a vLLM engine's capacity leaves out the block vLLM keeps as its null block. The profiler skips an input length where fewer than two cohorts fit, and fails the engine's profile when fewer than two measured input lengths remain.
+- When the engine reports its [KV capacity](#kv-capacity-source), the profiler skips each concurrency value whose streams exceed that capacity at a decode input length. It then measures the largest cohort whose streams fill at most 80% of the capacity, if that cohort is larger than every value that fits.
+    - A stream counts its input plus its requested output. An SGLang decode engine holds 512 KV tokens free for each running request. When that figure is larger than the requested output, the stream counts it instead.
+    - When the engine reports its cache block size, each stream rounds up to whole blocks. A vLLM engine's capacity leaves out the null block that vLLM keeps.
+    - The profiler skips an input length where fewer than two cohorts fit. It fails the engine's profile when fewer than two measured input lengths remain.
 - A lagged cohort's retry keeps its longer streams within the same KV capacity.
-- When the largest cohort that fills at most 80% of the KV capacity still completes too few intervals after its retries, the profiler drops that cell and records it in `decode_skipped` with its `reason`. It keeps the other cells at that input length when at least two remain. Otherwise it drops the input length and records its measured cells in `decode_skipped` with their `reason`.
-- `decode_max_requests` is the cohort of the measured cell that held the most KV tokens, so the profile's request and KV bounds meet at a measured cell.
-- Use a broader sweep for long-context deployments.
+- The largest cohort that fills at most 80% of the KV capacity may still complete too few intervals after its retries. The profiler then drops that cell and records it in `decode_skipped` with its `reason`. If at least two other cells remain at that input length, the profiler keeps them. If not, it drops the input length and records its measured cells in `decode_skipped` with their `reason`.
+- `decode_max_requests` is the cohort of the measured cell that held the most KV tokens. The profile's request and KV bounds therefore meet at a measured cell.
 - When a cold sweep fails on a rise in the prefix-cache hit counter, rerun the sweep with the engine reserved for profiling.
 
 ### Warm prefill with a cached prefix
-
-The warm sweep measures prefill for a prompt whose prefix is in the engine's prefix cache.
 
 A warm case is one `--cached-prefix-lens` and `--cached-suffix-lens` pair whose prefix, suffix, and one output token fit the live `max_model_len`.
 
@@ -133,7 +133,7 @@ The warm sweep runs on an engine when all of these hold:
 An engine keeps cold pricing when any of these hold:
 
 - The engine fails a warm sweep condition.
-- After eight padding words, a primer still ends at or before the end of its prefix's last full block, or, with blocks longer than one token, on a block boundary.
+- After eight padding words, a primer still ends at or before the end of its prefix's last full block. With blocks longer than one token, a primer that ends on a block boundary also counts.
 - The prefix-cache hit counter becomes unreadable during the warm sweep.
 - A warm case reuses zero cached tokens.
 - The measured warm cases cover fewer than two prefix lengths, two suffix lengths, or five cases.
@@ -141,10 +141,7 @@ An engine keeps cold pricing when any of these hold:
 
 The profiler records the reason in `cached_prefill.reason`.
 
-If the warm sweep fails with `a cold control reused a cached prefix; reserve the engine`:
-
-1. Reserve the engine.
-2. Rerun the profile.
+If the warm sweep fails with `a cold control reused a cached prefix; reserve the engine`, reserve the engine and rerun the profile.
 
 Roll out the warm fit:
 
@@ -163,9 +160,9 @@ Keep `profiles.json` and `profiles.samples.json` from `narwhal-profile` with the
 - sweep configuration
 - every prefill repeat
 - the per-length medians used for the TTFT fit
-- decode intervals and cell medians
+- decode cell medians, each pass's mean token interval and `pass_level`, and the raw token intervals of the pass the cell's gap comes from
 - `max_num_seqs` and `limits_path`: the engine's sequence limit from `--limits` and the absolute path of that file, present only with `--limits`
-- `decode_skipped`: the decode cells skipped because their streams exceed the engine's KV capacity or leave fewer than two cohorts at their input length, and the cells dropped after measurement, present only when the sweep skipped a cell. Each cell has a `reason` unless its streams exceed the KV capacity.
+- `decode_skipped`: present only when the sweep skipped a cell. It lists the cells skipped because their streams exceed the engine's KV capacity or leave fewer than two cohorts at their input length. It also lists the cells dropped after measurement. Each cell has a `reason` unless its streams exceed the KV capacity.
 - fitted profiles
 - `prefill_block_tokens`: the cache block size the engine exports, otherwise `null`
 - `cached_prefill`: warm prefill evidence per engine
@@ -173,7 +170,13 @@ Keep `profiles.json` and `profiles.samples.json` from `narwhal-profile` with the
     - fit points
     - `cv_mape`, `suffix_on_cold_curve_mape`, `full_prompt_cold_mape`, and `cold_control_curve_mape`
     - `reason` for an engine that keeps cold pricing
-- `prefill_share`: with `serving.prefill_on_decode`, each run of the [prefill-share step](../telemetry/02-Profiles.md#prefill-share-on-decode-engines) with its offered share, prefill requests sent and completed in the window, stall, window, tokens delivered in the window, multi-token chunks and resident token intervals, then the fitted `slowdown` and `max_share`, or the `reason` the step failed
+- `prefill_share`: with `serving.prefill_on_decode`, one entry for each run of the [prefill-share step](../telemetry/02-Profiles.md#prefill-share-on-decode-engines). Each entry holds:
+    - the offered share
+    - the prefill requests sent and completed in the window
+    - the stall and the window
+    - the tokens delivered in the window
+    - the multi-token chunks and resident token intervals
+    - the fitted `slowdown` and `max_share`, or the `reason` the step failed
 - `prefix_cache_hit_tokens`: prefix-cache hits per engine cold sweep
     - `null` when the prefix-cache hit counter is absent from engine metrics or decreases
 - the attestation response or process identity per fit
@@ -187,8 +190,6 @@ The KV capacity source is the physical KV constraint when the engine reports its
 ## Validating the profile before using it
 
 ### Prefill fit
-
-Measured prefill latency covers the HTTP round trip plus one generated token.
 
 The profiler fits the TTFT curve to the per-length medians and rejects it when its mean error exceeds 20% or its worst-point error exceeds 50%.
 
@@ -205,7 +206,7 @@ narwhal-profile \
   --out runs/profiles-refit.json
 ```
 
-The refit writes a new pair with refitted cold and warm prefill curves and copies the decode coefficients. When the refit changes an engine's cold prefill coefficients, its profile leaves out the prefill-share fit, which was measured with the saved coefficients. Profile the engine again to measure it.
+The refit writes a new pair with refitted cold and warm prefill curves and copies the decode coefficients. When the refit changes an engine's cold prefill coefficients, its profile leaves out the prefill-share fit, that the profiler measured with the saved coefficients. Profile the engine again to measure it.
 
 An engine whose saved warm evidence records a `reason` keeps cold pricing with that reason.
 
@@ -219,7 +220,9 @@ Activate the refitted pair:
 
 Near scheduler saturation, compare the profiler's client-side active-request count and resident KV memory with the engine's request and inter-token metrics.
 
-The leave-one-cell-out error measures interpolation between cells within one run. Repeated sweeps measure run-to-run stability and tail behavior.
+The decode sweep makes `--decode-repeats` passes over every cell, three by default. An engine's token interval can step by 5 to 10% and hold there for seconds, even with no other engine busy. Cohorts of one cell that run back to back share the step.
+
+Each pass gets a level. The level is the median, over the pass's cells, of each cell's interval in that pass divided by the cell's median. A cell's value is the median of its passes, each divided by its pass's level, times the median level. The profiler prints the levels as `decode  pass levels`.
 
 Fill gaps between cells with intermediate cells that match the production workload.
 

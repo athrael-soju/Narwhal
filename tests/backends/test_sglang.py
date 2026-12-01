@@ -25,6 +25,7 @@ from narwhal.deployment.attestation_contract.evidence import (
 )
 from narwhal.deployment.launch_engine.plan import option
 from narwhal.deployment.launch_engine.runtime import digest
+from narwhal.engines import host_process
 from narwhal.engines.attestation import fetch_engine_identity
 from narwhal.engines.kv_events import StoredBlocks
 from narwhal.engines.stream import SseEvent, sse_token_bearing, sse_token_count
@@ -296,7 +297,6 @@ class RoleSwitchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(posted), 3)
 
     async def test_the_switch_request_outlasts_a_short_client_timeout(self):
-        # A first switch to decode on a GPU builds the decode attention kernels.
         timeouts = {}
 
         def handle(request):
@@ -375,7 +375,6 @@ class LaunchTests(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 plan.validate_runtime(record)
         plan.validate_runtime(runtime_record(environment={"SGLANG_FOO": "1"}))
-        # Images install CUDA builds of the transfer engine under suffixed names.
         cuda_build = {"sglang": "0.5.21", "mooncake-transfer-engine-cuda13": "0.3.13"}
         plan.validate_runtime(runtime_record(expected_packages=cuda_build))
         plan.validate_runtime(
@@ -396,7 +395,6 @@ class LaunchTests(unittest.TestCase):
         self.assertIsNone(
             plan.transfer_package("mooncake", {"mooncake-transfer-engine-extra": "1"})
         )
-        # Discovery pins the same CUDA builds that validation accepts.
         package = "mooncake-transfer-engine-cuda13"
         self.assertTrue(re.fullmatch(discovery.IMAGE_PACKAGES, package), package)
         self.assertEqual(plan.transfer_package("mooncake", {package: "1"}), package)
@@ -428,16 +426,12 @@ class LaunchTests(unittest.TestCase):
             env = launcher.engine_env("192.0.2.11", 5600, "", wildcard)
             self.assertEqual(launcher.side_channel_address(env), ("192.0.2.11", 5600))
 
-    def test_the_wrapper_adds_the_bootstrap_port_and_key(self):
-        command = runtime.server_command(
+    def test_the_wrapper_adds_the_bootstrap_port_and_leaves_the_key_out(self):
+        arguments = runtime.server_args(
             ["--port", "8000"],
             {runtime.BOOTSTRAP_PORT_ENV: "5600", runtime.API_KEY_ENV: "secret"},
         )
-        self.assertEqual(command[1:3], ["-m", "sglang.launch_server"])
-        self.assertEqual(
-            command[3:],
-            ["--port", "8000", "--disaggregation-bootstrap-port", "5600", "--api-key", "secret"],
-        )
+        self.assertEqual(arguments, ["--port", "8000", "--disaggregation-bootstrap-port", "5600"])
 
     def test_model_dimensions_come_from_the_model_config(self):
         config = {
@@ -464,7 +458,7 @@ class LaunchTests(unittest.TestCase):
         (run / "launch.json").write_text(json.dumps({"engine": "sglang"}))
         (run / "checked.json").write_text(json.dumps({"plan_sha256": "0" * 64}))
         with self.assertRaisesRegex(ValueError, "another serving plan"):
-            capture_model_dimensions(run)
+            capture_model_dimensions(run, run)
         self.assertFalse((run / "model-dimensions.json").exists())
 
 
@@ -531,7 +525,6 @@ class SglangProbeTests(unittest.TestCase):
 IMAGE_ID = "sha256:" + "b" * 64
 CONTAINER_ID = "c" * 64
 PROCESS = {"pid": 1234, "boot_id": "boot", "start_ticks": 5678}
-# The evidence file behind each attested contract field.
 SOURCES = {
     "engine_version": "server-info.json",
     "image_digest": "checked.json",
@@ -620,11 +613,10 @@ class EngineDocumentTests(unittest.TestCase):
         return run
 
     def test_a_native_engine_with_fixed_roles_attests_without_an_image(self):
-        # The contract suite's attestation golden holds a container engine that switches roles.
         fixed = {"transfer_backend": "mooncake", "launch_role": "decode", "role_switch": False}
         run = self.evidence("native", fixed)
         with patch.object(attestation_evidence, "live_native", return_value=PROCESS):
-            document = engine_document(run, run / "startup.log")
+            document = engine_document(run, run)
         model_config = digest(run / "model/config.json")
         expected = {
             "schema": "narwhal.attestation",
@@ -701,13 +693,13 @@ class EngineDocumentTests(unittest.TestCase):
                 (run / "server-info.json").write_text(json.dumps(record))
                 with patch.object(attestation_evidence, "live_native", return_value=PROCESS):
                     if planned == live:
-                        document = engine_document(run, run / "startup.log")
+                        document = engine_document(run, run)
                         self.assertEqual(document["schema"], "narwhal.attestation")
                         continue
                     with self.assertRaisesRegex(
                         ValueError, "^Live decode attention backend differs from the launch plan"
                     ):
-                        engine_document(run, run / "startup.log")
+                        engine_document(run, run)
 
     def server_info(self, payload: dict):
         requests: list[httpx.Request] = []
@@ -740,13 +732,13 @@ class EngineDocumentTests(unittest.TestCase):
                 )
                 with (
                     patch.object(attestation_evidence, live, return_value=identity),
-                    patch.object(attestation, start, return_value=100.0) as started,
+                    patch.object(host_process, start, return_value=100.0) as started,
                     serving,
                 ):
-                    path = attestation.capture_server(run)
+                    path = attestation.capture_server(run, run)
                     with self.assertRaisesRegex(ValueError, "^Server evidence already exists"):
-                        attestation.capture_server(run)
-                    engine_document(run, run / "startup.log")
+                        attestation.capture_server(run, run)
+                    engine_document(run, run)
                     started.assert_called_once_with(PROCESS["pid"] if native else CONTAINER_ID)
                     [request] = requests
                     self.assertEqual(str(request.url), "http://192.0.2.11:8000/server_info")
@@ -769,7 +761,7 @@ class EngineDocumentTests(unittest.TestCase):
                     with self.assertRaisesRegex(
                         ValueError, f"^Server evidence {field} differs from the checked serving"
                     ):
-                        engine_document(run, run / "startup.log")
+                        engine_document(run, run)
 
 
 class RouterRoleTests(unittest.IsolatedAsyncioTestCase):
@@ -819,7 +811,6 @@ class RouterRoleTests(unittest.IsolatedAsyncioTestCase):
         donor, reason = router.scheduler.roles.planned_donor(Role.PREFILL, bypass_dwell=True)
         self.assertIsNone(donor)
         self.assertIn("idle", reason)
-        # Pricing a split holds no engine; only a move does.
         self.assertEqual(router.scheduler.held_for_switch(), set())
         router.scheduler.roles.planned_donor(Role.PREFILL, bypass_dwell=True, hold=True)
         self.assertEqual(len(router.scheduler.held_for_switch()), 1)

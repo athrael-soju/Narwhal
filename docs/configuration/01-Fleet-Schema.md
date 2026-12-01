@@ -33,19 +33,17 @@ A command that loads the fleet, such as `narwhal-serve`, resolves a relative `pr
 
 ### Environment loading
 
-Set these variables in the process environment, or in the workstation `.env` that the [deployment workflow](../deploy/01-Discover.md#loading-the-private-environment) loads.
+Set these variables in the process environment of the router or `make observe`. On a fleet that `narwhal deploy` runs, the router role files set them from the fleet file and its secrets file, as [Generated host-side files](04-Deployment-Inputs.md#generated-host-side-files) lists.
 
 | Variable                            | Use                                                                                                                             | Default                          |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
 | `NARWHAL_FLEET`                     | Fleet file for `create_app()` and CLI commands through `--fleet "$NARWHAL_FLEET"`                                               |                                  |
 | `NARWHAL_ENGINE_KEY`                | Example Bearer credential variable, named in `engine.engine_api_key_env`                                                        |                                  |
-| `NARWHAL_ROUTER_URL`                | Router origin that `make observe` scrapes, or the origins of a router pair separated by a comma                                |                                  |
+| `NARWHAL_ROUTER_TOKEN`              | Router [control token](../HTTP-API.md#control-token) for `create_app()` and `narwhal-serve`, at least 32 random bytes. Both routers of a pair need the same token |                                  |
+| `NARWHAL_ROUTER_URL`                | Router origin that `make observe` scrapes, or the origins of a router pair separated by a comma. On a `narwhal deploy` fleet, `spec.ssh.router.url` gives the one `http://HOST:PORT` the primary router binds, as [Router pair](04-Deployment-Inputs.md#router-pair) describes, and `narwhal deploy` runs the monitoring stack itself |                                  |
 | `NARWHAL_TARGETS_URL`               | Load balancer origin that Prometheus reads the engine targets from, required for a router pair                                 | The router origin                |
 | `NARWHAL_GRAFANA_BIND_ADDRESS`      | Grafana listener host, on port 3000                                                                                             | `127.0.0.1`                      |
 | `NARWHAL_PROMETHEUS_LISTEN_ADDRESS` | Prometheus listener host and port                                                                                               | `127.0.0.1:9090`                 |
-| `NARWHAL_CONTROL_CONSOLE_URL`       | Fleet control console address, opened by the dashboard's **Fleet control** link                                                 | `http://127.0.0.1:18020/console` |
-| `NARWHAL_CONTROL_METRICS_URL`       | Fleet control service address for Prometheus to scrape. Needs `NARWHAL_CONTROL_TOKEN`. When unset, Prometheus skips the service |                                  |
-| `NARWHAL_CONTROL_TOKEN`             | Fleet control bearer token                                                                                                      |                                  |
 | `NARWHAL_TOOL_METRICS_URL`          | Tool metrics address for `make observe` to scrape, and the default `--metrics-url` of `narwhal-check` and `narwhal-profile`     |                                  |
 
 An engine `url` or `attestation_url` expands from the environment when the entire JSON string is a single `${NAME}` reference:
@@ -76,6 +74,10 @@ A fleet needs six fields:
 | `slo.tpot_s`     | positive seconds  | Time-per-output-token (TPOT) target for admission, placement, load projection, and control. |
 
 Set both targets from measurements on the deployed engine shape.
+
+`slo.origin`, default `configured`, records where the targets came from: `configured` when the fleet's operator set them, or `derived` when [`fleet-limits` derived them](../deploy/06-Profile-and-Preflight.md#deriving-the-targets) from the profiles and calibration. The router exports it as the `origin` label of `narwhal_slo_seconds` and in the `slo` object of [`GET /narwhal/state`](../http-api/05-Live-State.md#pool-and-slo-fields). It changes no decision the router makes.
+
+`slo.router_overhead_s`, default `0`, is the time in seconds that the router adds to a request before its first token. Preflight's [`slo` gate](../cli/Check.md#the-slo-gate) checks that the first-token deadline, the slowest engine's prefill of the longest calibrated input and this overhead fit within `slo.ttft_s`.
 
 Each engine entry takes these fields:
 
@@ -113,9 +115,7 @@ The group's `gpu_memory_utilization` values sum to at most its `device_allowance
 
 ## Engine shape and compatibility contract
 
-Every production fleet needs a complete `engine_contract`.
-
-An `engine_contract` needs `engine_version` and `connector`. It is complete when every other [contract field](#contract-fields) that the fleet's `engine.backend` attests holds a nonempty string, a positive integer or a boolean. `image_digest` is optional. On vLLM, `enforce_handshake_compat` defaults to `true`, the only value it accepts. On SGLang, leave `connector_version`, `cross_layers_blocks`, `hybrid_kv_cache_manager`, `kv_role`, `transfer_mode` and `enforce_handshake_compat` unset. Loading fails when one of them is `true`, a nonempty string or a positive integer.
+Every production fleet needs a complete `engine_contract`. It needs `engine_version` and `connector`. It is complete when every other [contract field](#contract-fields) that the fleet's `engine.backend` attests holds a nonempty string, a positive integer or a boolean. `image_digest` is optional. On vLLM, `enforce_handshake_compat` defaults to `true`, the only value it accepts. On SGLang, leave `connector_version`, `cross_layers_blocks`, `hybrid_kv_cache_manager`, `kv_role`, `transfer_mode` and `enforce_handshake_compat` unset. Loading fails when one of them is `true`, a nonempty string or a positive integer.
 
 With an incomplete `engine_contract`, a lifecycle drain fails with `lifecycle drain requires a complete engine_contract`, and readmission fails with `readmission requires a complete engine_contract`.
 
@@ -131,7 +131,7 @@ The optional `hardware` block needs all three fields when present.
 
 ### Contract fields
 
-The attestation generator derives each field from the deployed engine. Fields that name only vLLM sources stay unset on SGLang. On TensorRT-LLM, `attention_backend`, `connector_version`, `cross_layers_blocks`, `hybrid_kv_cache_manager`, `kv_role`, `transfer_mode` and `enforce_handshake_compat` stay unset, and the other fields come from the sources below.
+Fields that name only vLLM sources stay unset on SGLang. On TensorRT-LLM, `attention_backend`, `connector_version`, `cross_layers_blocks`, `hybrid_kv_cache_manager`, `kv_role`, `transfer_mode` and `enforce_handshake_compat` stay unset, and the other fields come from the sources below.
 
 | Field                      | Default           | Requirement                                                                                                                                    |
 | -------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -156,22 +156,15 @@ The attestation generator derives each field from the deployed engine. Fields th
 
 On SGLang and TensorRT-LLM, `head_size` falls back to `hidden_size` divided by `num_attention_heads`, and `kv_heads` falls back to `num_attention_heads`. Both read the model's `text_config` when it has one.
 
-Capture every contract value from the deployed engine in [Capturing the attestation inputs](../deploy/05-Attest.md#capturing-the-attestation-inputs).
-
-Check the resolved `head_size` dimensions against the live engine. On vLLM, also check these values:
-
-- `connector_version`
-- `cross_layers_blocks`
-- the resolved `transfer_mode` class and mode
-- `enforce_handshake_compat`, both the configured value and the installed default
+[Capturing the attestation](../deploy/05-Attest.md#capturing-the-attestation) reads every contract value from the deployed engine.
 
 ### Attestation
 
-The [attestation generator](../deploy/05-Attest.md) writes `engine-attestation.json` into the engine's launch directory.
+The [attestation capture](../deploy/05-Attest.md) writes `engine-attestation.json` into an attempt directory under the engine's launch directory, and `published-attestation.json` names the attempt the sidecar serves.
 
 To fill in the fleet contract, start the sidecars and run [`finalize-fleet`](../deploy/05-Attest.md#finalizing-the-fleet-contract) in the router shell.
 
-Each [attestation document](https://github.com/athrael-soju/Narwhal/blob/main/config/engine-attestation.example.json) declares this identity:
+Each [attestation document](https://github.com/athrael-soju/Narwhal/blob/main/config/engine-attestation.example.json) declares:
 
 ```json
 {
@@ -190,22 +183,18 @@ For each contracted engine:
 At startup, the sidecar reads two identity values:
 
 - the engine version, from `/version` on vLLM and TensorRT-LLM or `/server_info` on SGLang
-- the engine process start time, from the `process_start_time_seconds` metric on vLLM, or on SGLang and TensorRT-LLM from the host start time of the process that `--engine-container` or `--engine-pid` names
+- the engine process start time. On vLLM it comes from the `process_start_time_seconds` metric. On SGLang and TensorRT-LLM it comes from the host start time of the process that `--engine-container` or `--engine-pid` names
 
 An SGLang or TensorRT-LLM sidecar also serves the process start time at `/v1/process`.
 
 When the engine version at startup differs from `engine_version` in the attestation document, the sidecar exits with an error. When either identity value is unreadable or differs from its startup value, every sidecar route except `/v1/process` returns HTTP 503.
 
-Each sidecar response carries:
-
-- the contract
-- its sources
-An attestation document with launch evidence adds two fields to each sidecar response:
+Each sidecar response carries the contract and its sources. An attestation document with launch evidence adds two fields to each response:
 
 - `launch`, the launch evidence
 - `launch_digest`, a digest over the contract and the launch evidence
 
-An engine restarted from an identical launch keeps its `launch_digest`. Each change to the engine's launch record, including `runtime.environment`, gives the engine a new `launch_digest`. Changing the code of Narwhal's engine launcher also gives a new `launch_digest`, and so does changing Narwhal's cache capture hook on vLLM and TensorRT-LLM. Edits to their comments, docstrings or formatting keep the `launch_digest`. Preparing a launch from changed model files gives it a new `model_tree_sha256` and `launch_digest`.
+An engine restarted from an identical launch keeps its `launch_digest`. Each change to the engine's launch record, including `runtime.environment`, gives the engine a new `launch_digest`. A change to the code of Narwhal's engine launcher gives a new `launch_digest`. So does a change to Narwhal's cache capture hook on vLLM and TensorRT-LLM. Edits to their comments, docstrings or formatting keep the `launch_digest`. Preparing a launch from changed model files gives it a new `model_tree_sha256` and `launch_digest`.
 
 The process generation is the identity that saved profiles and first-token calibrations bind to:
 
@@ -215,11 +204,8 @@ The process generation is the identity that saved profiles and first-token calib
 | `engine_contract` set, sidecar reports an attestation digest only | `attestation_digest` |
 | `engine_contract` unset | Engine version and process start time |
 
-A restarted engine keeps its first-token calibration only when its sidecar reports launch evidence and its launch is unchanged.
+A restarted engine keeps its first-token calibration only when its sidecar reports launch evidence and its launch has not changed.
 
-Treat an HTTP 503 as a changed engine process:
-
-1. Check the engine's HTTP endpoints.
-2. Restart the sidecar through its process manager.
+Treat an HTTP 503 as a changed engine process: check the engine's HTTP endpoints, then restart the sidecar through its process manager.
 
 An attested-field or process-start-time mismatch fails `narwhal-check` and skips its produce and consume KV-transfer probes.

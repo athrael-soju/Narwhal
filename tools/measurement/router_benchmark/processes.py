@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import secrets
 import signal
 import socket
 import subprocess
@@ -14,7 +15,6 @@ from pathlib import Path
 from .cpus import pinned
 from .files import write_private
 
-# Repository root holding `tools` and `src`.
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -25,6 +25,15 @@ def child_env(pythonpath: str | None) -> dict[str, str]:
     if pythonpath:
         env["PYTHONPATH"] = pythonpath
     return env
+
+
+# The control token every router this run starts takes. The measurements send none.
+ROUTER_TOKEN = secrets.token_hex(32)
+
+
+def router_env(pythonpath: str | None) -> dict[str, str]:
+    """Return the explicit environment of one router child: `child_env` and its control token."""
+    return {**child_env(pythonpath), "NARWHAL_ROUTER_TOKEN": ROUTER_TOKEN}
 
 
 async def ready_line(process: subprocess.Popen, deadline: float) -> dict:

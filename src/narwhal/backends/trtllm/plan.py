@@ -17,7 +17,6 @@ from ...deployment.launch_engine.settings import (
 )
 from .runtime import SHARED_GPU_FLAG
 
-# Cache transceiver backends of the C++ transceiver runtime, by connector name.
 CONNECTORS = {"ucx": "UCX", "nixl": "NIXL"}
 CONFIG_FILE = "engine.json"
 BLOCK_REUSE = "kv_cache_config.enable_block_reuse"
@@ -25,7 +24,7 @@ BLOCK_REUSE = "kv_cache_config.enable_block_reuse"
 KV_LEASE_S = 60
 MIN_KV_LEASE_S = 6
 MAX_BATCH_SIZE = 64
-# The scheduler's token budget per iteration; chunked prefill serves longer prompts.
+# The scheduler's token budget per iteration. Chunked prefill serves longer prompts.
 MAX_NUM_TOKENS = 8192
 # MiB a bounded engine holds for activations, CUDA graphs and transfer buffers.
 MEMORY_RESERVE_MIB = 8192
@@ -41,6 +40,7 @@ MANAGED_ENV = {
     "CUDA_VISIBLE_DEVICES",
     "UCX_NET_DEVICES",
     "UCX_TLS",
+    "UCX_SHM_DEVICES",
     "UCX_TCP_PORT_RANGE",
     "TRTLLM_UCX_INTERFACE",
     "NARWHAL_TRTLLM_TRANSFER_HOST",
@@ -63,7 +63,6 @@ SETTINGS = LaunchSettings(
         "prefix_caching": Setting(
             on=("--set", f"{BLOCK_REUSE}=true"), off=("--set", f"{BLOCK_REUSE}=false"), default=True
         ),
-        # The server publishes no cache-event stream.
         "kv_events": Setting(default=False),
     },
 )
@@ -91,7 +90,6 @@ def validate_runtime(runtime: dict) -> None:
     if type(bound) is not bool:
         raise ValueError("runtime.bound_kv_cache must be true or false")
     if bound:
-        # The wrapper sizes the bounded KV cache from this share of the GPU's total memory.
         share = memory_fraction(runtime.get("extra_args", []))
         try:
             valid = share is not None and 0 < float(share) <= 1
@@ -110,7 +108,7 @@ def validate_runtime(runtime: dict) -> None:
 
 
 def engine_config(runtime: dict) -> dict:
-    """The server configuration the launch writes, for both leg types on every worker."""
+    """Return the server configuration that the launch writes for both leg types on every worker."""
     kv_cache = {
         # The C++ transceiver requires the version 1 KV cache manager.
         "use_kv_cache_manager_v2": False,
@@ -119,14 +117,11 @@ def engine_config(runtime: dict) -> dict:
         kv_cache["tokens_per_block"] = runtime["block_size"]
     return {
         "dtype": runtime["model_dtype"],
-        # A worker that serves context legs completes none under load with the overlap
-        # scheduler on.
+        # A worker that serves context legs completes none under load with the overlap scheduler on.
         "disable_overlap_scheduler": True,
         "enable_chunked_prefill": True,
-        # The iteration statistics feed the Prometheus route that return_perf_metrics serves.
         "enable_iter_perf_stats": True,
         "return_perf_metrics": True,
-        # CUDA graphs cover every batch up to the sequence limit, padded to a captured size.
         "cuda_graph_config": {
             "max_batch_size": count(runtime, SETTINGS, "max_sequences"),
             "enable_padding": True,
@@ -177,7 +172,6 @@ def serve_args(record: dict, *, model: str, served_name: str, host: str, port: i
         args += ["--tokenizer", runtime["tokenizer"]]
     args += setting_args(runtime, SETTINGS, "prefix_caching")
     if record.get("shared_device") is not None or runtime.get("bound_kv_cache") is True:
-        # The wrapper bounds the KV cache to the engine's share of the GPU.
         args += [SHARED_GPU_FLAG, str(runtime.get("memory_reserve_mib", MEMORY_RESERVE_MIB))]
     return [*args, *runtime.get("extra_args", [])]
 

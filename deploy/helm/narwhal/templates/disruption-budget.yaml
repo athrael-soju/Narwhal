@@ -1,0 +1,14 @@
+{{- if .Values.haproxy.disruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}-haproxy
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "haproxy") | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: narwhal
+      app.kubernetes.io/component: haproxy
+{{- end }}

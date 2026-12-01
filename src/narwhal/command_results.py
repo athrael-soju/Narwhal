@@ -10,7 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext, redirect_stderr, redirect_stdout
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -143,6 +143,10 @@ class _RedactedStream:
             self.pending = ""
         self.stream.flush()
 
+    def isatty(self) -> bool:
+        """Return False: the JSON result owns standard output, so nothing draws a terminal view."""
+        return False
+
 
 @contextmanager
 def _child_stdout(diagnostics: _RedactedStream) -> Iterator[None]:
@@ -176,13 +180,22 @@ def _child_stdout(diagnostics: _RedactedStream) -> Iterator[None]:
             diagnostics.flush()
 
 
-def _redactor() -> Callable[[str], str]:
+def redact_secrets(text: str, extra: Iterable[str] = ()) -> str:
+    """Return `text` with every credential this process holds, and each value of `extra`, redacted.
+
+    Each is replaced by `[REDACTED]`.
+    """
+    return _redactor(extra)(text)
+
+
+def _redactor(extra: Iterable[str] = ()) -> Callable[[str], str]:
     secrets = sorted(
         {
             value
             for name, value in os.environ.items()
             if value and re.search(r"KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL", name, re.I)
-        },
+        }
+        | {value for value in extra if value},
         key=len,
         reverse=True,
     )
@@ -209,7 +222,7 @@ def _redactor() -> Callable[[str], str]:
 
 
 def output_arguments(argv: list[str]) -> tuple[list[str], bool]:
-    """Strip `--format` from `argv`; return the rest and whether JSON was requested."""
+    """Strip `--format` from `argv`. Return the rest and whether JSON was requested."""
     stripped: list[str] = []
     requested = False
     index = 0
@@ -335,7 +348,6 @@ def invoke(
             },
         )
 
-        # Schema identities and digest values pass through credential redaction.
         schemas = {contract.schema for contract in CONTRACTS.values()}
 
         def clean(value: Any, key: str = "") -> Any:

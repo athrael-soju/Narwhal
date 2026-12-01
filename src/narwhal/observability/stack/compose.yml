@@ -1,0 +1,46 @@
+services:
+  prometheus:
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    network_mode: host
+    restart: always
+    labels:
+      # A new value recreates Prometheus.
+      narwhal.prometheus-config-digest: "${NARWHAL_PROMETHEUS_CONFIG_DIGEST:-}"
+    volumes:
+      - ./mounts/prometheus:/etc/prometheus:ro
+      - prom-data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+      - --web.listen-address=${NARWHAL_PROMETHEUS_LISTEN_ADDRESS:-127.0.0.1:9090}
+
+  grafana:
+    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+    network_mode: host
+    restart: always
+    environment:
+      GF_SERVER_HTTP_ADDR: "${NARWHAL_GRAFANA_BIND_ADDRESS:-127.0.0.1}"
+      GF_AUTH_ANONYMOUS_ENABLED: "${NARWHAL_GRAFANA_ANONYMOUS:-false}"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/narwhal/grafana-admin-password
+      NARWHAL_PROMETHEUS_URL: "${NARWHAL_PROMETHEUS_URL:-http://127.0.0.1:9090}"
+      GF_RENDERING_SERVER_URL: "http://${NARWHAL_RENDERER_ADDRESS:-127.0.0.1:8081}/render"
+      GF_RENDERING_CALLBACK_URL: "${NARWHAL_GRAFANA_URL:-http://127.0.0.1:3000}/"
+      GF_RENDERING_RENDERER_TOKEN: "${NARWHAL_RENDERER_TOKEN:?make observe supplies the renderer token}"
+    volumes:
+      - ./mounts/grafana-provisioning:/etc/grafana/provisioning:ro
+      - ./mounts/grafana-dashboards:/var/lib/grafana/dashboards:ro
+      - ./mounts/grafana-secrets:/run/secrets/narwhal:ro
+      - grafana-data:/var/lib/grafana
+
+  renderer:
+    image: grafana/grafana-image-renderer:v5.12.12@sha256:7ec15ea713a82d0cc16aaf1575b5416a6f8b178f475f4d1685e3322a5ce3fae3
+    network_mode: host
+    restart: always
+    environment:
+      SERVER_ADDR: "${NARWHAL_RENDERER_ADDRESS:-127.0.0.1:8081}"
+      AUTH_TOKEN: "${NARWHAL_RENDERER_TOKEN:?make observe supplies the renderer token}"
+
+volumes:
+  prom-data:
+  grafana-data:

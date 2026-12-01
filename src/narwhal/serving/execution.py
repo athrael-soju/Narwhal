@@ -53,7 +53,6 @@ if TYPE_CHECKING:
 
 T = TypeVar("T")
 
-# The largest share of the TTFT target kept free as decode slot-wait headroom.
 SLOT_HEADROOM_SHARE = 0.5
 
 
@@ -111,14 +110,20 @@ def _failed_leg(
     if isinstance(exc, RequestExpired | ResponseLimitExceeded):
         return
     router = state.router
-    # A retry avoids every engine whose leg failed for this request.
-    if decode:
-        state.failed_engines["decode"].add(inst.iid)
-        # Without output, the producer's KV handoff may be the fault.
-        if not state.output_started and state.prefill_iid is not None:
-            state.failed_engines["prefill"].add(state.prefill_iid)
-    else:
+    reason = leg_failure_reason(exc)
+    # A retry skips an engine that did not answer, which may have lost its process.
+    # An engine that answered with an error may still serve the other leg.
+    state.failed_engines["decode" if decode else "prefill"].add(inst.iid)
+    if reason == "engine_dead":
         state.failed_engines["prefill"].add(inst.iid)
+        state.failed_engines["decode"].add(inst.iid)
+    if (
+        decode
+        and not state.output_started
+        and state.prefill_iid is not None
+        and not isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout)
+    ):
+        state.failed_engines["prefill"].add(state.prefill_iid)
     router.verifier.leg_failed(
         inst.iid,
         exc,
@@ -126,7 +131,6 @@ def _failed_leg(
         decode_leg=decode,
         progressed=router.monitor.output_since(inst.iid, started),
     )
-    reason = leg_failure_reason(exc)
     if decode and first_output_timeout(exc):
         router.controller.safety.note_risk_event("first_token_timeout")
     if reason is not None and reason != "local_pool":
@@ -167,7 +171,6 @@ async def _place(
                 )
             )
         except QueueExpired as exc:
-            # The wait timer can fire just before the bound on the router clock.
             if (
                 exc.at_deadline
                 and handoff_deadline is not None
@@ -193,11 +196,7 @@ async def _place(
 
 
 def _seated_decode_engines(router: NarwhalRouter, request: Request, exclude: set[str]) -> set[str]:
-    """Return the decode engines that a decode leg skips.
-
-    While an engine has a free seat, the leg skips the full engines. When every engine is full, it
-    skips all but the engine whose seat the profiles project to free first.
-    """
+    """Return the decode engines that a decode leg skips."""
     pool = router.scheduler.live_instances(Role.DECODE, exclude=exclude)
     seats = {inst.iid: decode_seats(router, inst.iid) for inst in pool}
     full = {inst.iid for inst in pool if seats[inst.iid] and len(inst.decode) >= seats[inst.iid]}
@@ -231,7 +230,6 @@ def _price_admission(state: RequestLifecycle, prefill: Instance) -> float:
     finite = math.isfinite(placement)
     state.admission_price = {
         "attempt": state.attempts + 1,
-        # Resident prefill work and any probation penalty on the priced engine.
         "backlog_s": placement - own if finite and own is not None else None,
         "own_prefill_s": own,
         "elapsed_s": elapsed,
@@ -250,10 +248,7 @@ def _check_ttft(state: RequestLifecycle, priced: float) -> None:
 def _decode_slot_check(
     state: RequestLifecycle, prefill: Instance, priced: float | None
 ) -> DecodeCheck:
-    """Check decode admission for a request priced at `priced` on `prefill`; record the wait.
-
-    `priced` is None for a retry, which rechecks decode as a fresh handoff without the TTFT test.
-    """
+    """Check decode admission for a request priced at `priced` on `prefill`. Record the wait."""
     router, req = state.router, state.request
     own = (state.admission_price or {}).get("own_prefill_s")
     headroom = router.scheduler.slot_headroom.seconds(SLOT_HEADROOM_SHARE * router.cfg.slo.ttft_s)
@@ -265,7 +260,6 @@ def _decode_slot_check(
         ttft_margin=router.cfg.admission_margin,
         seats=decode_seat_map(router),
         expected_output=router.controller.demand.output_estimator(),
-        # A concurrent connector's prefill leg runs once its decode leg holds a seat.
         post_seat_s=own if own is not None and router.engines.kv.concurrent else 0.0,
         slot_headroom_s=headroom,
     )
@@ -291,7 +285,6 @@ def price_waiting(state: RequestLifecycle) -> float | None:
     probation = scheduler.health.probation_set() if scheduler.health is not None else None
     phase, req.phase = req.phase, Phase.PREFILL
     try:
-        # Placement takes a borrowed decode engine only in its own tier.
         tier = scheduler.own_prefill_meets(req, live, probation)
         if tier is None:
             candidates, borrowed = scheduler.prefill_pool(req, live)
@@ -311,8 +304,6 @@ def price_waiting(state: RequestLifecycle) -> float | None:
         cheapest = min(tier, key=lambda inst: (placements[inst.iid], inst.iid))
         priced = _price_admission(state, cheapest)
         _check_ttft(state, priced)
-        # A queued request that would wait past its TTFT budget for a decode slot is refused
-        # while it waits, before it takes a prefill seat.
         check = _decode_slot_check(state, cheapest, priced)
         if check.refusal is not None:
             if check.refusal == "slot_wait":
@@ -352,7 +343,6 @@ async def _prepare_once(
 ) -> PreparedAttempt:
     router, req = state.router, state.request
     req.prefill_instance = None
-    # A hold that drains engines answers before their absence does.
     hold = placement_hold(router, Phase.PREFILL)
     if hold:
         raise RouterHeld(hold)
@@ -368,10 +358,8 @@ async def _prepare_once(
 
     def admit_prefill(prefill: Instance) -> None:
         # Price before the claim, so the engine's resident queue excludes this request.
-        # Open admission records the same price without enforcing it.
         priced = _price_admission(state, prefill)
         if router.cfg.admission == "predictive":
-            # A retry already passed the TTFT price; it rechecks decode as a fresh handoff.
             if not retry:
                 _check_ttft(state, priced)
             check = _decode_slot_check(state, prefill, None if retry else priced)
@@ -415,7 +403,6 @@ async def _prepare_once(
     state.begin_attempt()
     state.prefill_iid, state.prefill_role = prefill.iid, prefill_role
     await handoff.start(prefill_leg(state.leg_id("prefill")))
-    # The producer's lease starts when prefill completes.
     bound = handoff_bound(router, prefill.iid)
     expires_at = None if bound is None or state.prefilled_at is None else state.prefilled_at + bound
     try:
@@ -423,7 +410,6 @@ async def _prepare_once(
             state, prefill=False, claim=state.reserve, handoff_deadline=expires_at
         )
     except BaseException:
-        # No decode leg will consume this handoff.
         handoff.close()
         raise
     state.decode_iid = decode.iid
@@ -460,7 +446,6 @@ def _terminal_failure(state: RequestLifecycle, exc: Exception) -> JSONResponse:
 def _failure(state: RequestLifecycle, exc: Exception) -> JSONResponse:
     reason = failure_reason(exc, deadline_passed=state.router._clock() >= state.deadline)
     if reason == "deadline" and not state.output_started:
-        # Ingress answers the same deadline; both give the client one body.
         return deadline_response(state)
     status = _status_of(exc)
     expired = isinstance(exc, RequestExpired | QueueExpired | HandoffExpired)
@@ -482,7 +467,6 @@ def _failure(state: RequestLifecycle, exc: Exception) -> JSONResponse:
         public_detail = "Invalid non-streaming upstream response"
     else:
         public_detail = "Upstream request failed"
-    # An unregistered status and type raises here, before the outcome settles.
     response = error_response(
         status,
         kind,
@@ -491,7 +475,6 @@ def _failure(state: RequestLifecycle, exc: Exception) -> JSONResponse:
         code=kind,
     )
     terminal = "expired" if expired else "failed"
-    # After output starts, the stream's terminal event carries the phase and terminal state.
     error_type, error_code = (state.phase, terminal) if state.output_started else (kind, kind)
     state.finish(
         terminal,
@@ -531,7 +514,6 @@ async def serve_request(
             req.cache_checked_at = router._clock()
         finally:
             router.sizing_delays.add(router._clock() - sizing)
-        # Prefill seats follow the mean sized input length.
         router.input_lengths.add(req.input_len)
         if state.demand_observation is not None:
             req.demand_arrival = router.controller.demand.resize_arrival(
@@ -596,7 +578,6 @@ async def _decode_attempt(
     headers: dict[str, str],
 ) -> AsyncGenerator[RelayBatch, None]:
     router = state.router
-    # A lost router lease fences new prefills; a dispatched original may still decode.
     hold = placement_hold(router, Phase.DECODE)
     if hold:
         raise RouterHeld(hold)
@@ -610,7 +591,6 @@ async def _decode_attempt(
     streams_ids = dialect.token_ids and dialect.streams_token_ids(endpoint)
     engine_body = {**body, **dialect.token_id_fields()} if streams_ids else body
     options = body.get("stream_options")
-    # Only a streamed client can ask for the usage frame.
     asked_usage = bool(
         body.get("stream") and isinstance(options, dict) and options.get("include_usage")
     )
@@ -657,8 +637,6 @@ async def _decode_attempt(
                             502,
                             "decode output lacks valid token_ids",
                         )
-                    # Without token IDs, a chunk counts as one token until the stream reports
-                    # the reply's count.
                     n = len(ids) if ids is not None else sse_token_count(event)
                     if sse_token_bearing(event, dialect, endpoint):
                         now = router._clock()
@@ -680,16 +658,14 @@ async def _decode_attempt(
                             state.reported_tokens = reported
                     state.decode_tokens_observed += n
                     router.decode_tokens_observed += n
-                    # A non-streamed reply keeps the engine's usage; a streamed one did not ask.
                     if added_usage and body.get("stream") and _usage_frame(event):
                         continue
                     frame = rewrite_sse(event, strip=strip) + "\n\n"
                     if state.first_at is None:
-                        # Before output commits the attempt, metadata buffers and keepalives drop.
                         if event.line.startswith("data:"):
                             metadata_bytes += len(frame.encode())
-                            # Prompt token IDs can exceed 64 KiB; buffered metadata counts
-                            # against max_response_bytes.
+                            # Prompt token IDs can exceed 64 KiB; buffered metadata counts against
+                            # max_response_bytes.
                             if (
                                 len(metadata) >= 64
                                 or metadata_bytes > router.cfg.serving.max_response_bytes
@@ -716,7 +692,6 @@ async def _decode_attempt(
         await handoff.settle(cancel=False)
         router.scheduler.record_answer(prepared.decode.iid, "decode")
     except Exception as exc:
-        # A decode leg without its prefill fails for the prefill's reason.
         cause = await handoff.settle(cancel=True)
         if isinstance(cause, Exception):
             state.phase = "prefill"
@@ -774,7 +749,6 @@ async def run_decode(
             if not streaming:
                 for batch in buffered:
                     yield batch
-            # A buffered response succeeds only after endpoint-aware assembly.
             if streaming:
                 state.finish("completed")
             return

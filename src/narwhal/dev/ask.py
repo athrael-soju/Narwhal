@@ -17,7 +17,6 @@ from . import lifecycle
 REQUEST_TIMEOUT_S = 300.0
 # The journal row of a request is written when its stream ends.
 JOURNAL_WAIT_S = 2.0
-# A request's row is among the last the journal holds.
 JOURNAL_TAIL_BYTES = 1 << 20
 PHASES = ("launched", "ready", "degraded")
 PROMPTS = (
@@ -61,7 +60,7 @@ def _body(model: str, prompt: str, max_tokens: int, extra: dict[str, Any]) -> di
 
 
 def _piece(chunk: dict[str, Any]) -> tuple[str, bool]:
-    """A stream chunk's reply text, and whether it carries output of any kind."""
+    """Return a stream chunk's reply text and whether it carries output of any kind."""
     text, output = "", False
     choices = chunk.get("choices")
     for choice in choices if isinstance(choices, list) else []:
@@ -122,7 +121,7 @@ async def ask(
 
 
 def percentile(values: list[float], fraction: float) -> float | None:
-    """The nearest-rank percentile, None without values."""
+    """Return the nearest-rank percentile, or None without values."""
     if not values:
         return None
     ordered = sorted(values)
@@ -134,12 +133,11 @@ def _round(value: float | None, digits: int) -> float | None:
 
 
 def _spread(values: list[float]) -> dict[str, float | None]:
-    # Four places keep a tenth of a millisecond.
     return {"p50": _round(percentile(values, 0.5), 4), "p95": _round(percentile(values, 0.95), 4)}
 
 
 def _rows(journal: Path) -> list[dict]:
-    """The journal's last rows, newest first; a line still being written is skipped."""
+    """Return the journal's last rows, newest first, skipping a line still being written."""
     try:
         with journal.open("rb") as stream:
             stream.seek(0, 2)
@@ -159,7 +157,7 @@ def _rows(journal: Path) -> list[dict]:
 
 
 def _legs(journal: Path, request_id: str | None) -> dict[str, Any]:
-    """The engines that served a request, read from its journal row."""
+    """Return the engines that served a request, read from its journal row."""
     deadline = time.monotonic() + JOURNAL_WAIT_S
     while request_id is not None:
         for row in _rows(journal):
@@ -220,8 +218,7 @@ def run(
     else:
         prompts = [prompt or PROMPTS[i % len(PROMPTS)] for i in range(repeat)]
     if repeat is None:
-        # One prompt is read by a person: decode greedily, so the same prompt gets the same
-        # reply, unless the template sets its own sampling.
+        # Decode greedily so the same prompt gets the same reply, unless the template samples.
         extra = {"temperature": 0, **extra}
     bodies = [_body(model, text, max_tokens, extra) for text in prompts]
     answers, seconds = asyncio.run(_many(url, bodies, concurrency, transport))
@@ -249,7 +246,6 @@ def run(
         "ttft_s": _spread([a.ttft_s for a in served if a.ttft_s is not None]),
         "tpot_s": _spread([a.tpot_s for a in served if a.tpot_s is not None]),
         "requests_per_second": _round(len(served) / seconds if seconds > 0 else None, 1),
-        # Over the replies that reported a token count.
         "output_tokens_per_second": _round(
             sum(counts) / seconds if counts and seconds > 0 else None, 1
         ),

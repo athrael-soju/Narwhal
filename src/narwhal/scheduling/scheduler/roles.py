@@ -23,11 +23,9 @@ class RoleChanges:
         self.panic_bypasses = 0
         self._panic_sustained = 0
         self._last_flip: dict[str, float] = {}
-        # Bound telemetry retained for `/narwhal/state`.
         self._flip_history = flip_history
         self.flips: list[Flip] = []
         self.flips_refused: list[tuple[float, str, str]] = []
-        # Process-lifetime counters, independent of the bounded histories.
         self._flip_counts: Counter[tuple[str, str]] = Counter()
         self._flip_reversals = 0
         self._flip_refusals = 0
@@ -36,7 +34,6 @@ class RoleChanges:
         self._decode_floor_restores = 0
         self._last_decision: dict | None = None
         self._decision_counts: Counter[tuple[str, str]] = Counter()
-        # Engine the latest change held out of new placements for an engine-side switch.
         self.held_donor: str | None = None
 
     def joined(self, iid: str) -> None:
@@ -250,12 +247,10 @@ class RoleChanges:
                 self._panic_sustained,
             )
 
-        # Ejected and quarantined engines add no target-pool capacity.
         live = self.scheduler.live_instances(take_from)
         if len(live) <= 1:
             blocked(f"{take_from.value} floor keeps the last live engine")
             return None
-        # Pinned and dwelling engines still count toward the source pool floor.
         if take_from is Role.PREFILL and len(live) - 1 < self.scheduler.min_prefill:
             blocked(f"min_prefill keeps {self.scheduler.min_prefill} live prefill engines")
             return None
@@ -263,7 +258,6 @@ class RoleChanges:
             by, decision_details=decision_details
         ):
             return None
-        # An advisory controller reports moves and keeps every engine in service.
         chosen, donor_block = self.planned_donor(
             target,
             candidate=candidate,
@@ -382,9 +376,7 @@ class RoleChanges:
         self._panic_sustained = self._panic_sustained + 1 if armed else 0
 
     def decode_move_waits(self) -> bool:
-        """Whether the P-to-D cooldown or the dwell of every unpinned prefill engine blocks a move
-        to decode now.
-        """
+        """Return whether a cooldown or a dwell blocks a move to decode now."""
         now = self.scheduler._clock()
         if now - self._last_p2d_flip < self.scheduler.th.cooldown_s and not self._panic_now():
             return True

@@ -6,7 +6,7 @@ description: Compare SLO-qualified throughput between cold and cache-aware prefi
 
 The trial compares the throughput of requests that meet the service-level objectives (SLOs) between two arms on the same fleet. The baseline arm prices every engine cold. The cache-aware arm prices each engine that holds the request's prefix at its warm fit.
 
-Both arms run with prefix caching on, and the baseline arm turns off cache events with `runtime.kv_events: false`. Run the trial on vLLM or SGLang engines. The cache-aware arm needs the cache events they publish.
+Both arms run with prefix caching on. The baseline arm turns off cache events with `runtime.kv_events: false`. Run the trial on vLLM or SGLang engines, because the cache-aware arm needs the cache events they publish.
 
 ## Freezing the comparison
 
@@ -16,8 +16,6 @@ Record these in the private execution record before the first measured run:
 - the fleet, model, engine image, launch policy, SLOs, attainment target, and controller settings
 - the workload shape, family count, and profile lengths
 - the rate pilot rule, the seeds, and the run order
-
-The arms differ only in `runtime.kv_events`.
 
 Each run's score is its `qualified_rps_including_drain` and `attainment`. Refusals and failures count as misses.
 
@@ -69,7 +67,7 @@ Before each cache-aware run, confirm:
 Repeated-prefix workload:
 
 ```bash
-.venv/bin/python tools/measurement/load_trial.py prepare \
+.venv/bin/python -m narwhal.deployment.load_trial prepare \
   --base "$NARWHAL_TRIAL_URL" --out "$TRIAL_DIR/repeated-1" \
   --input-tokens <input-tokens> --output-tokens <output-tokens> \
   --prefix-tokens <prefix-tokens> --families <families> --seed <seed>
@@ -78,13 +76,11 @@ Repeated-prefix workload:
 Cold control:
 
 ```bash
-.venv/bin/python tools/measurement/load_trial.py prepare \
+.venv/bin/python -m narwhal.deployment.load_trial prepare \
   --base "$NARWHAL_TRIAL_URL" --out "$TRIAL_DIR/control" \
   --input-tokens <input-tokens> --output-tokens <output-tokens> \
   --prefix-tokens <prefix-tokens> --families 0 --seed <seed>
 ```
-
-Replace each `<...>` value with the recorded choice.
 
 Give the second pass's repeated-prefix workload, `repeated-2`, a distinct `--seed`.
 
@@ -113,7 +109,7 @@ In each arm:
 Run one point:
 
 ```bash
-.venv/bin/python tools/measurement/load_trial.py run \
+.venv/bin/python -m narwhal.deployment.load_trial run \
   --base "$NARWHAL_TRIAL_URL" --out "$TRIAL_DIR/<arm>-<point>" \
   --workload "$TRIAL_DIR/<workload>/workload.json" \
   --rate <rate> --requests <requests> --run-seed <run-seed> \

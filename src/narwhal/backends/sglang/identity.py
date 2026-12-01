@@ -9,7 +9,6 @@ from ...config import EngineContract
 from ...engines.attestation import EngineIdentity, EngineIdentityReader
 
 SERVER_INFO_PATH = "/server_info"
-# vLLM's connector, cache manager and handshake fields have no SGLang counterpart.
 ATTESTED_FIELDS = frozenset(EngineContract().fields()) - {
     "connector_version",
     "cross_layers_blocks",
@@ -39,11 +38,13 @@ class SglangIdentity(EngineIdentityReader):
     reports_process_start = False
     contract_fields = ATTESTED_FIELDS
     sequence_flag = "--max-running-requests"
+    # /server_info answers only with the engine credential.
+    identity_needs_key = True
 
     async def version(
         self, client: httpx.AsyncClient, base: str, headers: Mapping[str, str] | None = None
     ) -> str:
-        # /server_info also carries the engine's API keys; only the version leaves this call.
+        # /server_info also carries the engine's API keys. Only the version leaves this call.
         return server_version(await server_info(client, base, headers))
 
     async def read(

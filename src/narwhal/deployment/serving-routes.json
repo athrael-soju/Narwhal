@@ -1,0 +1,10 @@
+{
+  "routes": [
+    {"method": "POST", "path": "/v1/completions"},
+    {"method": "POST", "path": "/v1/chat/completions"},
+    {"method": "GET", "path": "/v1/models"},
+    {"method": "GET", "path": "/health"},
+    {"method": "GET", "path": "/ready"},
+    {"method": "GET", "path": "/narwhal/targets", "gateway": false}
+  ]
+}

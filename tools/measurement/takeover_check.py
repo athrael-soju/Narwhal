@@ -1,13 +1,15 @@
 """Count client errors through the shipped HAProxy configuration across router takeovers.
 
 The check starts two simulated engines, a router pair on one lease, and HAProxy in Docker
-with `deploy/ha/haproxy.cfg`. It offers open-loop Poisson load through HAProxy, stops the
-active router with a signal, and restarts it on the same port as a standby of the other
-router, as soon as it exits or `--restart-after` seconds after the new holder is ready. With
-`--both`, it also stops the standby with SIGTERM and restarts both routers at once, each a
-standby of the other. It prints one JSON report and exits 1 when a client request got a status
-other than 200 or 429, a stream that started after the signal did not complete, or both routers
-reported ready at once.
+with `deploy/ha/haproxy.cfg`. It offers open-loop Poisson load through HAProxy and stops the
+active router with a signal. It restarts that router on the same port as a standby of the
+other router. The restart comes as soon as the router exits, or `--restart-after` seconds
+after the new holder is ready. With `--both`, it also stops the standby with SIGTERM and
+restarts both routers at once, each a standby of the other.
+
+It prints one JSON report. It exits 1 in any of three cases. A client request got a status
+other than 200 or 429. A stream that started after the signal did not complete. Both
+routers reported ready at once.
 """
 
 from __future__ import annotations
@@ -32,18 +34,21 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
-from tools.measurement import load_trial as trial
+from narwhal.deployment import balancer
+from narwhal.deployment import load_trial as trial
+from narwhal.deployment.release_manifest import HAPROXY_IMAGE
 from tools.measurement.router_benchmark.client import client_bodies
 from tools.measurement.router_benchmark.fleet import Shape, write_fleet
 from tools.measurement.router_benchmark.processes import (
     child_env,
     free_port,
     ready_line,
+    router_env,
 )
 
 SHIPPED_CONFIG = ROOT / "deploy" / "ha" / "haproxy.cfg"
 SIMULATED_ENGINE = ROOT / "tools" / "measurement" / "simulated_engine.py"
-DEFAULT_IMAGE = "haproxy:3.2-alpine"
+DEFAULT_IMAGE = HAPROXY_IMAGE
 SHAPE = Shape(
     engines=2,
     prefill_engines=1,
@@ -60,19 +65,15 @@ ACCEPTED = {200, 429}
 POLL_S = 0.02
 
 
-def render_config(text: str, port: int, routers: dict[str, int]) -> str:
-    """Return the shipped configuration bound to local ports, with request logging."""
-    for name, router_port in routers.items():
-        placeholder = f"ROUTER_{name[-1].upper()}_ADDRESS:8000"
-        if placeholder not in text:
-            raise ValueError(f"{SHIPPED_CONFIG} has no {placeholder}")
-        text = text.replace(placeholder, f"127.0.0.1:{router_port}")
-    text, binds = re.subn(r"(?m)^(\s*)bind :8000$", rf"\1bind 127.0.0.1:{port}", text)
+def haproxy_config(text: str, port: int, routers: dict[str, int]) -> str:
+    """Return the shipped configuration as `narwhal deploy` renders it."""
+    addresses = (f"127.0.0.1:{routers['router-a']}", f"127.0.0.1:{routers['router-b']}")
+    rendered = balancer.render(text, f"127.0.0.1:{port}", addresses)
     logging = "defaults\n    log global\n    option httplog"
-    text, defaults = re.subn(r"(?m)^defaults$", logging, text)
-    if binds != 1 or defaults != 1:
-        raise ValueError(f"{SHIPPED_CONFIG} needs one `bind :8000` and one `defaults` section")
-    return text
+    rendered, defaults = re.subn(r"(?m)^defaults$", logging, rendered)
+    if defaults != 1:
+        raise ValueError(f"{SHIPPED_CONFIG} needs one `defaults` section")
+    return rendered
 
 
 class Routers:
@@ -126,7 +127,7 @@ class Routers:
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 cwd=self.out,
-                env=child_env(str(ROOT / "src")),
+                env=router_env(str(ROOT / "src")),
             )
         self.processes[name] = process
         return process
@@ -253,6 +254,25 @@ async def wait_holder(http: httpx.AsyncClient, routers: Routers, names: list[str
     raise RuntimeError(f"none of {names} was ready within 30 s")
 
 
+async def current_holder(http: httpx.AsyncClient, routers: Routers) -> str:
+    """Return the one router that answers `/ready` with HTTP 200, refusing two holders."""
+    deadline = time.monotonic() + 30.0
+    while time.monotonic() < deadline:
+        ready = []
+        for name in ("router-a", "router-b"):
+            try:
+                if (await http.get(routers.url(name) + "/ready")).status_code == 200:
+                    ready.append(name)
+            except httpx.TransportError:
+                pass
+        if len(ready) == 2:
+            raise RuntimeError("both routers answer /ready as the holder")
+        if ready:
+            return ready[0]
+        await asyncio.sleep(0.02)
+    raise RuntimeError("no router was ready within 30 s")
+
+
 async def takeovers(
     args: argparse.Namespace,
     http: httpx.AsyncClient,
@@ -261,16 +281,17 @@ async def takeovers(
 ) -> list[dict]:
     """Stop the active router once per takeover and return each takeover's record."""
     records = []
-    active = "router-a"
     await asyncio.sleep(args.warmup)
     for _ in range(args.takeovers):
+        # Under load the standby can take the lease during the warmup. Stop whichever router holds
+        # it at this moment, not the one that started as the primary.
+        active = await current_holder(http, routers)
         standby = "router-b" if active == "router-a" else "router-a"
         old = routers.processes[active]
         signalled = time.time()
         old.send_signal(signal.SIGKILL if args.signal == "KILL" else signal.SIGTERM)
         record: dict = {"stopped": active, "signal": args.signal, "signalled_at": signalled}
         if args.both:
-            # Both routers restart together, each a standby of the other.
             shadow = routers.processes[standby]
             shadow.send_signal(signal.SIGTERM)
             await wait_exit(old, 60.0)
@@ -360,7 +381,7 @@ async def run(args: argparse.Namespace) -> int:
         for name in routers.ports:
             (out / name).mkdir()
             write_fleet(out / name, engines, SHAPE)
-        config = render_config(args.config.read_text(), lb_port, routers.ports)
+        config = haproxy_config(args.config.read_text(), lb_port, routers.ports)
         (out / "haproxy.cfg").write_text(config)
         (out / "haproxy.cfg").chmod(0o644)
         async with httpx.AsyncClient(
@@ -436,7 +457,6 @@ async def run(args: argparse.Namespace) -> int:
                 "duration_s": round(row["ended_at"] - row["started_at"], 3),
                 "status": row["status"],
                 "outcome": row["outcome"],
-                # A request in flight on the router when it was killed cannot complete.
                 "cut": args.signal == "KILL" and started is not None and started < 0,
                 "body": row.get("error_body", row.get("error", ""))[:200],
             }
@@ -500,7 +520,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--takeover-after",
         type=int,
         default=4,
-        help="failed probes, 0.25 s apart, before the standby takes over; raise it to "
+        help="failed probes, 0.25 s apart, before the standby takes over. Raise it to "
         "delay the new holder's readiness after a SIGTERM",
     )
     options.add_argument("--seed", type=int, default=1)

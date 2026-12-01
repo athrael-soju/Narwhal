@@ -9,9 +9,7 @@ from .plan import CUDA_BUILD_SUFFIX, MAX_RUNNING_REQUESTS, SETTINGS, TRANSFER_PA
 
 # At page size 1, FlashInfer decode attention costs less per KV token in the batch than Triton.
 DECODE_ATTENTION_BACKEND = "flashinfer"
-# Engines from this release switch roles with the overlap scheduler and FlashInfer decode
-# attention. Before it, a switched decode engine with the overlap scheduler on exits under load,
-# or on its second switch back to decode; sgl-project/sglang#41927 and #43760 fix both.
+# Earlier releases exit under load on role switches with the overlap scheduler (sglang#41927).
 OVERLAP_RELEASE = (0, 5, 23)
 
 IMAGE_PACKAGES = "sglang|torch|" + "|".join(
@@ -33,9 +31,7 @@ def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) 
         and fields.get("prefix_caching") is not False
         and "--mamba-radix-cache-strategy" not in args
     ):
-        # A switched decode engine caches finished requests' SSM states. With the extra buffer a
-        # request needs three state slots, SGLang's decode admission evicts a cached state only
-        # when none is free, and the engine exits under load.
+        # A request needs three state slots here, and admission evicts only when none is free.
         args += ["--mamba-radix-cache-strategy", "no_buffer"]
         if "--disable-overlap-schedule" not in args:
             args.append("--disable-overlap-schedule")
@@ -53,13 +49,16 @@ def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) 
         record["max_sequences"] = int(sequences)
     memory = setting("DECODE_CUDA_GRAPH_MEMORY_GB", "")
     if not memory:
-        raise ValueError(f"set DECODE_CUDA_GRAPH_MEMORY_GB in .env for {connector} engines")
+        raise ValueError(
+            "set the spec.engines.launch entry NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB for "
+            f"{connector} engines"
+        )
     record["decode_cuda_graph_memory_gb"] = float(memory)
     return {**record, "environment": environment, "extra_args": args}
 
 
 def at_least(version: str, release: tuple[int, int, int]) -> bool:
-    """Whether `version` is `release` or later; a pre-release or development build is earlier."""
+    """Whether `version` is `release` or later. A pre-release or development build is earlier."""
     match = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?(.*)", version.split("+")[0].strip().lower())
     if match is None:
         return False

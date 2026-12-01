@@ -13,7 +13,8 @@ import unittest
 from dataclasses import replace
 from importlib import metadata
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import httpx
 
@@ -21,9 +22,10 @@ from narwhal.backends.sglang import dev as sglang_dev
 from narwhal.backends.sglang import plan as sglang_plan
 from narwhal.backends.vllm import dev as vllm_dev
 from narwhal.config import FleetConfig
-from narwhal.deployment import stages
+from narwhal.deployment import run_record, stages, supervision
 from narwhal.deployment.launch_engine.plan import option
-from narwhal.dev import lifecycle, template
+from narwhal.deployment.supervision import ProcessGroup
+from narwhal.dev import ask, launch, lifecycle, template
 from narwhal.dev.cli import main
 from narwhal.profiling.probe.sweep import Sweep, bounded_sweep
 
@@ -34,8 +36,56 @@ def synthetic_identity(pid=1):
     return {"pid": pid, "boot_id": "synthetic-boot", "start_ticks": 0}
 
 
+def launch_directory(run, number, attempt=1):
+    engine = f"engine-{number}"
+    return run / "launch" / "stages" / "engine-prepare" / engine / f"attempt-{attempt}" / engine
+
+
+def routed(content="5", paths=None):
+    """Answer every request with a chat completion holding `content`; 5 passes verify."""
+    client = httpx.Client
+
+    def reply(request):
+        if paths is not None:
+            paths.append((request.url.port, request.url.path))
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    return patch.object(
+        launch.httpx,
+        "Client",
+        side_effect=lambda **kwargs: client(transport=httpx.MockTransport(reply)),
+    )
+
+
+def stubbed_launch(stack, command):
+
+    def helper(root, module, args, log, default_timeout=300):
+        if log.startswith("native-start"):
+            runs = [Path(args[i + 1]) for i, arg in enumerate(args) if arg == "--run"]
+            for number, engine_run in enumerate(runs, 1):
+                lifecycle.write(engine_run / "native-process.json", synthetic_identity(number))
+
+    command.side_effect = helper
+    document = type(
+        "Document", (), {"contract": type("Contract", (), {"fields": dict}), "launch": {}}
+    )
+    for patched in (
+        patch.object(vllm_dev, "check_plugin"),
+        patch.object(lifecycle, "_check_free_ports"),
+        patch.object(launch, "_check_free_ports"),
+        patch.object(lifecycle, "memory_samples", return_value=contextlib.nullcontext()),
+        patch.object(launch, "finalize_fleet"),
+        patch.object(launch, "published_attempt"),
+        patch.object(launch.AttestationDocument, "load", return_value=document),
+        patch.object(launch.SUPERVISOR, "start", return_value=ProcessGroup(1, "synthetic-boot", 0)),
+        patch.object(launch, "_wait"),
+        patch.object(lifecycle, "_run", command),
+    ):
+        stack.enter_context(patched)
+
+
 class DevTests(unittest.TestCase):
-    def test_removed_plugin_reports_runtime_package_and_instance(self):
+    def test_removed_plugin_stops_up_naming_the_runtime_package(self):
         self.initialize()
         spec = lifecycle.read(self.root / "template.json")
         spec["runtime"]["gguf_plugin_python_sha256"] = "a" * 64
@@ -46,14 +96,10 @@ class DevTests(unittest.TestCase):
                 "distribution",
                 side_effect=metadata.PackageNotFoundError("vllm-gguf-plugin"),
             ),
-            contextlib.redirect_stdout(io.StringIO()) as stdout,
-            contextlib.redirect_stderr(io.StringIO()) as stderr,
+            self.assertRaisesRegex(metadata.PackageNotFoundError, "vllm-gguf-plugin"),
         ):
-            self.assertEqual(main(["dev", "up", "--instance", str(self.root)]), 2)
-        self.assertEqual(stdout.getvalue(), "")
-        for text in ("narwhal: dev up", str(self.root), "vllm-gguf-plugin"):
-            self.assertIn(text, stderr.getvalue())
-        self.assertNotIn("Traceback", stderr.getvalue())
+            lifecycle.up(self.root)
+        self.assertFalse((self.root / "lifecycle.json").exists())
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -169,19 +215,16 @@ class DevTests(unittest.TestCase):
         return launch["engines"]["engine-1"]["shared_device"]
 
     def test_the_small_templates_ask_every_gpu_for_the_same_memory(self):
-        # An SGLang engine takes its CUDA graphs and runtime beside the pool its fraction sizes.
         for name, allowed in (("small-cuda-v1.json", 7168), ("small-cuda-sglang-v1.json", 9728)):
             self.assertEqual(
                 template._read_template(name)["allocation"],
                 {"engine_count": 2, "engine_memory_mib": 2867, "device_memory_mib": allowed},
             )
-        # On a GPU of 8,192 MiB the vLLM template's MiB values are fractions 0.35 and 0.875.
         shared = self.small(8192)
         self.assertEqual(
             (shared["gpu_memory_utilization"], shared["device_allowance"]), (0.35, 0.875)
         )
         shutil.rmtree(self.root)
-        # A GPU of 32 GiB with 8 GiB in use holds the same two budgets.
         shared = self.small(32607, used_mib=8000)
         self.assertEqual(
             (shared["gpu_memory_utilization"], shared["device_allowance"]), (0.088, 0.2199)
@@ -223,7 +266,6 @@ class DevTests(unittest.TestCase):
             )
 
     def test_the_allowance_covers_the_engines_rounded_fractions(self):
-        # Two fractions of 0.0880 need 0.1760, more than 5734 MiB of this GPU rounds to.
         shared = self.small(32607, engine_memory_mib=2867, device_memory_mib=5734)
         self.assertEqual(
             (shared["gpu_memory_utilization"], shared["device_allowance"]), (0.088, 0.176)
@@ -234,23 +276,15 @@ class DevTests(unittest.TestCase):
         self.assertEqual(
             (shared["gpu_memory_utilization"], shared["device_allowance"]), (0.1257, 0.3067)
         )
-        # A repeated init with the same values reuses the instance, and another value conflicts.
-        self.small(32607, engine_memory_mib=4096, device_memory_mib=10000)
-        with self.assertRaisesRegex(ValueError, "conflicts with --engine-memory-mib"):
-            self.small(32607, engine_memory_mib=2048, device_memory_mib=10000)
         shutil.rmtree(self.root)
         shared = self.small(32607, gpu_memory_utilization=0.2, device_allowance=0.5)
         self.assertEqual((shared["gpu_memory_utilization"], shared["device_allowance"]), (0.2, 0.5))
         self.assertNotIn(
             "engine_memory_mib", lifecycle.read(self.root / "template.json")["allocation"]
         )
-        # The same command a second time reuses the instance, and the other kind conflicts.
-        self.small(32607, gpu_memory_utilization=0.2, device_allowance=0.5)
-        with self.assertRaisesRegex(ValueError, "conflicts with .*--engine-memory-mib"):
-            self.small(32607, engine_memory_mib=2867, device_memory_mib=7168)
         shutil.rmtree(self.root)
         for overrides, message in (
-            ({"gpu_memory_utilization": 0.2}, "needs both --gpu-memory-utilization and"),
+            ({"gpu_memory_utilization": 0.2}, "needs both gpu_memory_utilization and"),
             (
                 {"engine_memory_mib": 2000, "device_allowance": 0.5},
                 "by fractions of the GPU or in MiB",
@@ -264,9 +298,8 @@ class DevTests(unittest.TestCase):
         self.initialize(engine_memory_mib=3000, device_memory_mib=14000)
         shared = lifecycle.read(self.root / "engine-launch.json")["engines"]["engine-1"]
         self.assertEqual(shared["shared_device"]["gpu_memory_utilization"], 0.0921)
-        self.initialize(engine_memory_mib=3000, device_memory_mib=14000)
         shutil.rmtree(self.root)
-        with self.assertRaisesRegex(ValueError, "needs both --engine-memory-mib and"):
+        with self.assertRaisesRegex(ValueError, "needs both engine_memory_mib and"):
             self.initialize(engine_memory_mib=3000)
 
     def test_a_template_sets_the_engine_ready_window(self):
@@ -283,7 +316,6 @@ class DevTests(unittest.TestCase):
         self.assertEqual(
             spec["model"], template._read_template("small-cuda-sglang-v1.json")["model"]
         )
-        # TensorRT-LLM compiles kernels on its first start.
         self.assertEqual(spec["runtime"]["ready_seconds"], 900)
         engine = launcher("trtllm")
         runtime = engine.dev_runtime(spec["runtime"], self.model, 0.0625)
@@ -317,12 +349,11 @@ class DevTests(unittest.TestCase):
         self.initialize_sglang(spec)
         fleet = FleetConfig.load(self.root / "fleet.json")
         self.assertEqual((fleet.backend, fleet.connector), ("sglang", "mooncake"))
-        launch = lifecycle.read(self.root / "engine-launch.json")
-        runtime = launch["engines"]["engine-1"]["runtime"]
+        allocation = lifecycle.read(self.root / "engine-launch.json")
+        runtime = allocation["engines"]["engine-1"]["runtime"]
         self.assertEqual(runtime["backend"], "sglang")
         self.assertIn("--mem-fraction-static", runtime["extra_args"])
         self.assertEqual(runtime["extra_args"][-2:], ["--decode-attention-backend", "flashinfer"])
-        # The profile's decode cohorts fit the engine's request cap.
         self.assertEqual(runtime["max_sequences"], spec["runtime"]["max_num_seqs"])
         self.assertLessEqual(max(spec["profile"]["decode_concurrency"]), runtime["max_sequences"])
         self.assertEqual(lifecycle.instance(self.root)["model_path"], str(self.model))
@@ -330,7 +361,7 @@ class DevTests(unittest.TestCase):
         run.mkdir()
         (run / "profiles-1p1d.json").write_text("{}")
         with patch.object(lifecycle, "_run") as command:
-            lifecycle._profiles(run, lifecycle.read(self.root / "fleet.json"), spec)
+            launch._profiles(run, lifecycle.read(self.root / "fleet.json"), spec)
         args = command.call_args.args[2]
         self.assertNotIn("--colocated", args)
         self.assertFalse(any(arg.startswith("--neighbour-") for arg in args))
@@ -462,16 +493,15 @@ class DevTests(unittest.TestCase):
                 if key_env == "CUSTOM_ENGINE_KEY":
                     fleet["engine"]["engine_api_key_env"] = key_env
                     lifecycle.write(self.root / "fleet.json", fleet)
-                run = self.root / key_env
-                run.mkdir()
 
                 def inspect_preparation(
-                    root, module, args, log, default_timeout=300, run=run, key_env=key_env
+                    root, module, args, log, default_timeout=300, key_env=key_env
                 ):
                     if log != "native-start-shared":
                         return
                     runs = [Path(args[i + 1]) for i, arg in enumerate(args) if arg == "--run"]
-                    cfg = FleetConfig.load(run / "fleet.json")
+                    package = sorted((root.parents[1] / "package").glob("attempt-*"))[-1]
+                    cfg = FleetConfig.load(package / "fleet.json")
                     self.assertEqual(cfg.engine_api_key_env, key_env)
                     for engine_run in runs:
                         values = dict(
@@ -492,16 +522,16 @@ class DevTests(unittest.TestCase):
                             "CUSTOM_ENGINE_KEY": "synthetic-custom-key",
                         },
                     ),
+                    patch.object(vllm_dev, "check_plugin"),
+                    patch.object(lifecycle, "_check_free_ports"),
+                    patch.object(
+                        lifecycle, "memory_samples", return_value=contextlib.nullcontext()
+                    ),
                     patch.object(lifecycle, "_run", side_effect=inspect_preparation),
+                    contextlib.redirect_stderr(io.StringIO()),
                     self.assertRaises(Prepared),
                 ):
-                    lifecycle._launch(
-                        self.root,
-                        run,
-                        lifecycle.instance(self.root),
-                        self.spec,
-                        {"run": str(run), "processes": []},
-                    )
+                    lifecycle.up(self.root)
 
     def test_four_engine_profiles_cover_both_adjacent_splits(self):
         self.initialize()
@@ -509,7 +539,7 @@ class DevTests(unittest.TestCase):
         run = self.root / "run-profiles"
         run.mkdir()
         with patch.object(lifecycle, "_run") as command:
-            lifecycle._profiles(run, fleet, self.spec)
+            launch._profiles(run, fleet, self.spec)
         measured = {
             tuple(e["role"] for e in lifecycle.read(path)["engines"])
             for path in run.glob("profile-*.fleet.json")
@@ -536,28 +566,23 @@ class DevTests(unittest.TestCase):
         run.mkdir()
         (run / "profiles-2p2d.json").write_text('{"profiles": []}')
         with patch.object(lifecycle, "_run") as command:
-            lifecycle._profiles(run, fleet, spec)
+            launch._profiles(run, fleet, spec)
         self.assertEqual([call.args[3] for call in command.call_args_list], ["profile-2p2d"])
         self.assertNotIn("--colocated", command.call_args.args[2])
         self.assertEqual((run / "profiles.json").read_text(), '{"profiles": []}')
 
-    def test_up_keeps_profile_progress_on_stderr_and_json_on_stdout(self):
+    def test_up_keeps_profile_progress_on_stderr_and_ends_verified(self):
         self.initialize()
+        command = MagicMock()
         with (
-            patch.object(vllm_dev, "check_plugin"),
-            patch.object(lifecycle, "_check_free_ports"),
-            patch.object(lifecycle, "memory_samples", return_value=contextlib.nullcontext()),
-            patch.object(lifecycle, "finalize_fleet"),
-            patch.object(lifecycle, "_spawn", return_value={"identity": synthetic_identity()}),
-            patch.object(lifecycle, "_wait"),
-            patch.object(lifecycle, "_run") as command,
-            contextlib.redirect_stdout(io.StringIO()) as output,
+            contextlib.ExitStack() as stack,
+            routed(),
             contextlib.redirect_stderr(io.StringIO()) as progress,
         ):
-            self.assertEqual(main(["dev", "up", "--instance", str(self.root)]), 0)
+            stubbed_launch(stack, command)
+            result = lifecycle.up(self.root)
 
-        result = json.loads(output.getvalue())
-        self.assertEqual(result["status"], "launched")
+        self.assertEqual(result["status"], "ready")
         self.assertEqual(Path(result["run"]).parent, self.root)
         self.assertEqual(result["router"], lifecycle.instance(self.root)["router_url"])
         self.assertEqual(
@@ -573,7 +598,22 @@ class DevTests(unittest.TestCase):
             [f"engine-{number}" for number in (1, 2, 3, 4)]
             + ["native-start-shared"]
             + [f"attest-{number}" for number in (1, 2, 3, 4)]
-            + ["profile-1p3d", "profile-2p2d", "profile-3p1d", "profile-merge"],
+            + ["profile-1p3d", "profile-2p2d", "profile-3p1d", "profile-merge", "preflight"],
+        )
+        run = Path(result["run"])
+        self.assertEqual(
+            [
+                call.args[1:3]
+                for call in command.call_args_list
+                if call.args[3].startswith("attest")
+            ],
+            [
+                (
+                    "narwhal.deployment.attestation_contract.cli",
+                    ["capture", "--run", str(launch_directory(run, number))],
+                )
+                for number in (1, 2, 3, 4)
+            ],
         )
         budgets = {call.args[3]: call.kwargs for call in command.call_args_list}
         self.assertEqual(budgets["native-start-shared"], {"default_timeout": 720})
@@ -582,6 +622,89 @@ class DevTests(unittest.TestCase):
         )
         self.assertEqual(start[start.index("--ready-seconds") + 1], "180")
         self.assertEqual(budgets["engine-1"], {})
+        evidence = run / "launch/stages/verify/attempt-1"
+        preflight = next(c for c in command.call_args_list if c.args[3] == "preflight")
+        self.assertEqual(preflight.args[0], evidence)
+        self.assertEqual(
+            preflight.args[2],
+            ["--fleet", str(run / "fleet.json"), "--evidence-out", str(evidence / "kv.json")],
+        )
+        state = lifecycle.read(self.root / "lifecycle.json")
+        self.assertEqual((state["phase"], state["verification"]), ("ready", str(evidence)))
+
+    def test_an_interrupted_up_resumes_at_the_stage_it_left(self):
+        self.initialize()
+        command = MagicMock()
+
+        def interrupted(root, module, args, log, default_timeout=300):
+            if log == "profile-2p2d":
+                raise KeyboardInterrupt()
+            helper(root, module, args, log, default_timeout)
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            stubbed_launch(stack, command)
+            helper = command.side_effect
+            command.side_effect = interrupted
+            with self.assertRaises(KeyboardInterrupt):
+                lifecycle.up(self.root)
+            state = lifecycle.read(self.root / "lifecycle.json")
+            self.assertEqual(state["phase"], "failed")
+            self.assertEqual(
+                [record["name"] for record in state["processes"]],
+                [f"sidecar-{number}" for number in (1, 2, 3, 4)],
+            )
+            record = run_record.read(Path(state["run"]) / launch.RECORD)
+            self.assertEqual(record["stages"]["profile"]["status"], "cancelled")
+            self.assertEqual(record["stages"]["engine-start"]["status"], "passed")
+            running = supervision.Observation("running", "running")
+            stack.enter_context(patch.object(launch.SUPERVISOR, "check", return_value=running))
+            command.reset_mock()
+            command.side_effect = helper
+            progress = stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            stack.enter_context(routed())
+            self.assertEqual(lifecycle.up(self.root)["run"], state["run"])
+        self.assertEqual(
+            [call.args[3] for call in command.call_args_list],
+            ["profile-1p3d", "profile-2p2d", "profile-3p1d", "profile-merge", "preflight"],
+        )
+        self.assertEqual(progress.getvalue().splitlines()[0], f"resuming {state['run']} at profile")
+        record = run_record.read(Path(state["run"]) / launch.RECORD)
+        self.assertEqual(record["stages"]["profile"]["attempt"], 2)
+        self.assertEqual(record["stages"]["engine-start"]["attempt"], 1)
+        self.assertEqual(lifecycle.read(self.root / "lifecycle.json")["phase"], "ready")
+
+    def test_a_rerun_after_an_engine_exits_stops_the_sidecars_before_engines_start(self):
+        self.initialize()
+        command = MagicMock()
+        recorded_at_start = []
+
+        def exited_engine_2(group):
+            state = "exited" if group.pid == 2 else "running"
+            return supervision.Observation(state, state)
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            stack.enter_context(routed())
+            stubbed_launch(stack, command)
+            self.assertEqual(lifecycle.up(self.root)["status"], "ready")
+            helper = command.side_effect
+
+            def inspect_start(root, module, args, log, default_timeout=300):
+                if log.startswith("native-start"):
+                    processes = lifecycle.read(self.root / "lifecycle.json")["processes"]
+                    recorded_at_start.append([record["name"] for record in processes])
+                helper(root, module, args, log, default_timeout)
+
+            command.side_effect = inspect_start
+            stack.enter_context(
+                patch.object(launch.SUPERVISOR, "check", side_effect=exited_engine_2)
+            )
+            stop = stack.enter_context(patch.object(launch.SUPERVISOR, "stop"))
+            self.assertEqual(lifecycle.up(self.root)["status"], "ready")
+        self.assertEqual(len(recorded_at_start), 1)
+        self.assertFalse([n for n in recorded_at_start[0] if n.startswith("sidecar-")])
+        self.assertGreaterEqual(stop.call_count, 4)
 
     def test_reference_sweep_fits_engine_context_and_concurrency(self):
         profile = self.spec["profile"]
@@ -600,144 +723,19 @@ class DevTests(unittest.TestCase):
             bounded.decode_concurrency, (*sweep.decode_concurrency, runtime["max_num_seqs"])
         )
 
-    def test_repeated_init_preserves_the_existing_instance(self):
-        self.initialize()
-        path = self.root / "fleet.json"
-        path.write_text("operator edit")
-        with patch.object(template, "_gpu_rows", side_effect=AssertionError("should preserve")):
-            template.materialize(
-                self.root,
-                model_dir=self.model,
-                model_path=self.gguf,
-                fabric_interface="lo",
-                template=self.spec,
-            )
-        self.assertEqual(path.read_text(), "operator edit")
-
-    def test_an_instance_missing_a_port_field_needs_a_fresh_init(self):
+    def test_an_instance_missing_a_port_field_is_refused(self):
         self.initialize()
         path = self.root / "instance.json"
         record = json.loads(path.read_text())
         record["ports"]["earlier_first"] = record["ports"].pop("side_channel_first")
         path.write_text(json.dumps(record))
         with self.assertRaisesRegex(ValueError, "has no ports.side_channel_first"):
-            template.materialize(self.root, template=self.spec)
+            lifecycle.instance(self.root)
 
-    def test_cli_reuse_reports_all_conflicts_and_preserves_operator_edits(self):
+    def test_an_instance_is_written_once(self):
         self.initialize()
-        (self.root / "fleet.json").write_text("operator fleet edit")
-        (self.root / "notes.txt").write_text("operator notes")
-        before = {path.name: path.read_bytes() for path in self.root.iterdir()}
-        with (
-            contextlib.redirect_stdout(io.StringIO()) as output,
-            contextlib.redirect_stderr(io.StringIO()) as errors,
-            patch.object(template, "_gpu_rows", side_effect=AssertionError("reuse is local")),
-        ):
-            result = main(
-                [
-                    "dev",
-                    "init",
-                    "--instance",
-                    str(self.root),
-                    "--engine-count",
-                    "2",
-                    "--port-base",
-                    "19000",
-                ]
-            )
-        self.assertEqual(result, 2)
-        self.assertEqual(output.getvalue(), "")
-        self.assertIn("--engine-count", errors.getvalue())
-        self.assertIn("--port-base", errors.getvalue())
-        self.assertIn("narwhal dev init --instance <new-directory>", errors.getvalue())
-        self.assertEqual({path.name: path.read_bytes() for path in self.root.iterdir()}, before)
-
-    def test_cli_reuse_checks_every_explicit_setting(self):
-        self.initialize()
-        changed = lifecycle.read(self.root / "template.json")
-        changed["runtime"]["max_model_len"] += 1
-        template_path = self.parent / "changed-template.json"
-        template_path.write_text(json.dumps(changed))
-        for flag, value, detail in (
-            ("--model", str(self.parent / "other.gguf"), "--model"),
-            ("--model-dir", str(self.parent / "other-model"), "--model-dir"),
-            ("--gpu", "GPU-other", "--gpu"),
-            ("--interface", "eth0", "--interface"),
-            ("--gpu-memory-utilization", "0.11", "--gpu-memory-utilization"),
-            ("--device-allowance", "0.6", "--device-allowance"),
-            ("--template", str(template_path), "--template runtime.max_model_len"),
-        ):
-            with (
-                self.subTest(flag=flag),
-                contextlib.redirect_stdout(io.StringIO()) as output,
-                contextlib.redirect_stderr(io.StringIO()) as errors,
-            ):
-                self.assertEqual(
-                    main(["dev", "init", "--instance", str(self.root), flag, value]), 2
-                )
-                self.assertIn(detail, errors.getvalue())
-                self.assertEqual(output.getvalue(), "")
-
-    def test_cli_matching_and_omitted_settings_reuse_custom_instance(self):
-        self.initialize(engine_count=2, port_base=19000, device_allowance=0.4)
-        (self.root / "fleet.json").write_text("operator fleet edit")
-        before = {path.name: path.read_bytes() for path in self.root.iterdir()}
-        matching = [
-            "--model",
-            str(self.gguf),
-            "--model-dir",
-            str(self.model),
-            "--interface",
-            "lo",
-            "--gpu",
-            "GPU-test",
-            "--engine-count",
-            "2",
-            "--port-base",
-            "19000",
-            "--gpu-memory-utilization",
-            "0.1",
-            "--device-allowance",
-            "0.4",
-            "--template",
-            str(self.root / "template.json"),
-        ]
-        for flags in ([], matching, matching):
-            with (
-                self.subTest(flags=flags),
-                patch.object(
-                    template, "default_template", side_effect=AssertionError("use saved settings")
-                ),
-                patch.object(template, "_gpu_rows", side_effect=AssertionError("reuse is local")),
-                contextlib.redirect_stdout(io.StringIO()) as output,
-                contextlib.redirect_stderr(io.StringIO()) as errors,
-            ):
-                self.assertEqual(main(["dev", "init", "--instance", str(self.root), *flags]), 0)
-            self.assertEqual(
-                json.loads(output.getvalue()), {"status": "reused", "instance": str(self.root)}
-            )
-            self.assertEqual(errors.getvalue(), "")
-            self.assertEqual({path.name: path.read_bytes() for path in self.root.iterdir()}, before)
-
-    def test_materialize_rejects_conflicting_explicit_settings(self):
-        self.initialize()
-        with self.assertRaisesRegex(ValueError, "--engine-count"):
-            template.materialize(self.root, engine_count=2)
-        self.spec["allocation"]["engine_count"] = 2
-        with self.assertRaisesRegex(ValueError, "--template allocation.engine_count"):
+        with self.assertRaisesRegex(ValueError, "already holds an instance"):
             self.initialize()
-
-    def test_init_help_explains_reuse_and_configuration_changes(self):
-        with (
-            contextlib.redirect_stdout(io.StringIO()) as output,
-            self.assertRaises(SystemExit) as exit,
-        ):
-            main(["dev", "init", "--help"])
-        self.assertEqual(exit.exception.code, 0)
-        help_text = " ".join(output.getvalue().split())
-        self.assertIn("report reused", help_text)
-        self.assertIn("Reuse preserves operator edits", help_text)
-        self.assertIn("select a fresh directory with --instance", help_text)
 
     def test_invalid_memory_and_overlapping_ports_reject_init(self):
         self.spec["allocation"]["device_allowance"] = 0.3
@@ -819,10 +817,10 @@ class DevTests(unittest.TestCase):
             spec = lifecycle.read(self.root / "template.json")
             spec["ports"]["router"] = occupied.getsockname()[1]
             lifecycle.write(self.root / "template.json", spec)
-            with patch.object(lifecycle, "_launch") as launch:
+            with patch.object(launch, "run") as launched:
                 with self.assertRaisesRegex(ValueError, "unavailable"):
                     lifecycle.up(self.root)
-                launch.assert_not_called()
+                launched.assert_not_called()
         self.assertFalse((self.root / "lifecycle.json").exists())
 
     def test_port_closed_by_its_server_stays_available(self):
@@ -852,27 +850,31 @@ class DevTests(unittest.TestCase):
         self.addCleanup(cleanup)
         return process
 
-    def test_partial_startup_stops_the_process_it_created(self):
+    def test_down_stops_an_engine_that_a_failed_start_recorded(self):
         self.initialize()
         process = self.child()
         identity = lifecycle.native_engine.process_identity(process.pid)
 
-        def failed_launch(root, run, config, spec, state):
-            engine = run / "engine-1"
-            engine.mkdir()
-            lifecycle.write(engine / "native-process.json", identity)
-            raise ValueError("engine-2 model load failed")
+        def failed_start(root, module, args, log, default_timeout=300):
+            if log.startswith("native-start"):
+                engine = Path(args[args.index("--run") + 1])
+                lifecycle.write(engine / "native-process.json", identity)
+                raise lifecycle.LifecycleOperationError("engine-2 model load failed")
 
+        command = MagicMock()
         with (
-            patch.object(lifecycle, "_launch", side_effect=failed_launch),
-            patch.object(lifecycle, "_check_free_ports"),
-            patch.object(lifecycle, "memory_samples", return_value=contextlib.nullcontext()),
-            self.assertRaisesRegex(ValueError, "engine-2 model load failed"),
+            contextlib.ExitStack() as stack,
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaisesRegex(lifecycle.LifecycleOperationError, "engine-2 model load failed"),
         ):
+            stubbed_launch(stack, command)
+            command.side_effect = failed_start
             lifecycle.up(self.root)
+        self.assertEqual(lifecycle.read(self.root / "lifecycle.json")["phase"], "failed")
+        self.assertIsNone(process.poll())
+        self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
         process.wait(timeout=5)
         self.assertIsNotNone(process.returncode)
-        self.assertEqual(lifecycle.read(self.root / "lifecycle.json")["phase"], "stopped")
 
     def test_stale_pid_record_cannot_stop_a_reused_process(self):
         self.initialize()
@@ -892,6 +894,37 @@ class DevTests(unittest.TestCase):
         self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
         self.assertIsNone(process.poll())
 
+    def test_up_refuses_an_exported_router_token_before_any_stage(self):
+        self.initialize()
+        command = MagicMock()
+        with (
+            contextlib.ExitStack() as stack,
+            patch.dict(os.environ, {"NARWHAL_ROUTER_TOKEN": "short"}),
+            self.assertRaisesRegex(ValueError, "NARWHAL_ROUTER_TOKEN must hold"),
+        ):
+            stubbed_launch(stack, command)
+            lifecycle.up(self.root)
+        command.assert_not_called()
+        self.assertFalse((self.root / "lifecycle.json").exists())
+
+    def test_status_and_down_find_an_engine_that_0_13_0_recorded(self):
+        # 0.13.0 recorded each engine only in run/engine-<n>/native-process.json.
+        self.initialize()
+        process = self.child()
+        run = self.root / "run-0130"
+        (run / "engine-1").mkdir(parents=True)
+        lifecycle.write(
+            run / "engine-1" / "native-process.json",
+            lifecycle.native_engine.process_identity(process.pid),
+        )
+        lifecycle.write(
+            self.root / "lifecycle.json", {"phase": "launched", "run": str(run), "processes": []}
+        )
+        self.assertIn("engine-1", lifecycle.status(self.root)["processes"])
+        self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
+        process.wait(timeout=5)
+        self.assertIsNotNone(process.returncode)
+
     def test_down_waits_for_workers_after_the_leader_exits(self):
         self.initialize()
         with process_group_with_worker() as (leader, _):
@@ -906,15 +939,97 @@ class DevTests(unittest.TestCase):
                     "processes": [{"name": "router", "identity": identity}],
                 },
             )
-            terminate = lifecycle.native_engine._terminate
+            terminate = lifecycle.native_engine.terminate
             with patch.object(
                 lifecycle.native_engine,
-                "_terminate",
-                side_effect=lambda owned: terminate(owned, grace_seconds=0.05),
+                "terminate",
+                side_effect=lambda owned, grace: terminate(owned, grace_seconds=0.05),
             ):
                 self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
-            self.assertEqual(lifecycle.native_engine._group_members(identity), {})
+            self.assertEqual(lifecycle.native_engine.group_members(identity), {})
             self.assertEqual(lifecycle.read(run / "teardown.json")["stopped"], ["router"])
+
+    def test_down_gives_the_router_its_stop_timeout_and_other_processes_the_stop_grace(self):
+        self.initialize()
+        run = self.root / "run-test"
+        run.mkdir()
+        fleet = lifecycle.read(self.root / "fleet.json")
+        fleet.setdefault("serving", {})["graceful_timeout_s"] = 45
+        lifecycle.write(run / "fleet.json", fleet)
+        router, sidecar = self.child(), self.child()
+        identity = lifecycle.native_engine.process_identity
+        lifecycle.write(
+            self.root / "lifecycle.json",
+            {
+                "phase": "launched",
+                "run": str(run),
+                "processes": [
+                    {"name": "sidecar-1", "identity": identity(sidecar.pid)},
+                    {"name": "router", "identity": identity(router.pid)},
+                ],
+            },
+        )
+        graces = {}
+        terminate = lifecycle.native_engine.terminate
+
+        def recorded(owned, grace):
+            graces[owned["pid"]] = grace
+            terminate(owned, grace_seconds=0.05)
+
+        with patch.object(lifecycle.native_engine, "terminate", side_effect=recorded):
+            self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
+        self.assertEqual(
+            graces,
+            {router.pid: 45 + supervision.STOP_GRACE_SECONDS, sidecar.pid: 10},
+        )
+
+    def test_a_router_without_a_readable_fleet_file_stops_with_the_default_drain(self):
+        run = self.root / "run-test"
+        run.mkdir(parents=True)
+        default = supervision.stop_timeout(FleetConfig.graceful_timeout_s)
+        self.assertEqual(launch.supervisor(run, "router").grace_seconds, default)
+        (run / "fleet.json").write_text("{")
+        self.assertEqual(launch.supervisor(run, "router").grace_seconds, default)
+        self.assertIs(launch.supervisor(run, "sidecar-1"), launch.SUPERVISOR)
+
+    def test_router_start_stops_the_earlier_router_under_the_fleet_file_it_ran_with(self):
+        self.initialize()
+        run = self.root / "run-test"
+        outputs = run / "outputs"
+        outputs.mkdir(parents=True)
+        lifecycle.write(run / "fleet.json", {"serving": {"graceful_timeout_s": 45}})
+        lifecycle.write(
+            outputs / "fleet.json", {"serving": {"graceful_timeout_s": 5}, "profiles": {}}
+        )
+        state = {
+            "schema_version": 1,
+            "run": str(run),
+            "phase": "starting",
+            "processes": [{"name": "router", "identity": synthetic_identity()}],
+        }
+        starter = launch._Launch(
+            self.root,
+            run,
+            lifecycle.instance(self.root),
+            lifecycle.read(self.root / "template.json"),
+            state,
+            True,
+        )
+        context = SimpleNamespace(outputs=lambda name: outputs, directory=outputs)
+        graces = []
+        with (
+            patch.object(
+                supervision.ProcessGroups,
+                "stop",
+                autospec=True,
+                side_effect=lambda supervisor, group: graces.append(supervisor.grace_seconds),
+            ),
+            patch.object(launch, "_free", side_effect=RuntimeError("port check")),
+            self.assertRaisesRegex(RuntimeError, "port check"),
+        ):
+            starter.start_router(context)
+        self.assertEqual(graces, [45 + supervision.STOP_GRACE_SECONDS])
+        self.assertEqual(state["processes"], [])
 
     def test_exited_leader_keeps_surviving_workers_visible_in_status_and_down(self):
         self.initialize()
@@ -945,7 +1060,7 @@ class DevTests(unittest.TestCase):
             state = lifecycle.read(self.root / "lifecycle.json")
             self.assertEqual(state["phase"], "degraded")
             self.assertIn(str(worker), state["errors"][0])
-            self.assertIn(worker, lifecycle.native_engine._group_members(identity))
+            self.assertIn(worker, lifecycle.native_engine.group_members(identity))
 
     def test_saved_ready_state_requires_current_kv_evidence(self):
         self.initialize()
@@ -963,7 +1078,7 @@ class DevTests(unittest.TestCase):
         lifecycle.write(self.root / "lifecycle.json", state)
         transport = httpx.MockTransport(lambda request: httpx.Response(200, json={}))
         with (
-            patch.object(lifecycle.native_engine, "_owns_process", return_value=True),
+            patch.object(lifecycle.native_engine, "owns_process", return_value=True),
             patch.object(lifecycle.httpx, "Client", return_value=httpx.Client(transport=transport)),
             patch.object(
                 lifecycle, "verify_directed_kv_evidence", return_value=["consumer process changed"]
@@ -988,15 +1103,18 @@ class DevTests(unittest.TestCase):
     def test_startup_timeout_retains_failure_and_allows_status_down(self):
         self.initialize()
 
-        def launch(root, run, config, spec, state):
-            self.timeout_helper(run, "native-start-shared")
+        def start(root, module, args, log, default_timeout=300):
+            if log == "native-start-shared":
+                self.timeout_helper(root, log)
 
+        command = MagicMock()
         with (
-            patch.object(lifecycle, "_launch", side_effect=launch),
-            patch.object(lifecycle, "_check_free_ports"),
-            patch.object(lifecycle, "memory_samples", return_value=contextlib.nullcontext()),
+            contextlib.ExitStack() as stack,
+            contextlib.redirect_stderr(io.StringIO()),
             self.assertRaises(stages.StageTimeout),
         ):
+            stubbed_launch(stack, command)
+            command.side_effect = start
             lifecycle.up(self.root)
         state = lifecycle.read(self.root / "lifecycle.json")
         self.assertEqual(state["failure"]["stage"], "native-start-shared")
@@ -1004,42 +1122,19 @@ class DevTests(unittest.TestCase):
         self.assertEqual(lifecycle.status(self.root)["status"], "stopped")
         self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
 
-    def test_verification_timeout_retains_attempt_and_degraded_status(self):
-        self.initialize()
-        run = self.root / "run-test"
-        run.mkdir()
-        (run / "fleet.json").write_bytes((self.root / "fleet.json").read_bytes())
-        lifecycle.write(
-            self.root / "lifecycle.json",
-            {
-                "run": str(run),
-                "phase": "ready",
-                "processes": [],
-                "verification": "old-evidence",
-            },
-        )
+    def test_a_verification_timeout_keeps_its_evidence(self):
+        run = self.launched_instance()
 
         def preflight(path, module, args, stage):
             self.timeout_helper(path, stage)
 
         with (
             patch.object(lifecycle, "_run", side_effect=preflight),
-            patch.object(lifecycle, "memory_samples", return_value=contextlib.nullcontext()),
             self.assertRaises(stages.StageTimeout),
         ):
-            lifecycle.verify(self.root)
-        state = lifecycle.read(self.root / "lifecycle.json")
-        self.assertEqual(state["phase"], "degraded")
-        self.assertNotIn("verification", state)
-        self.assertTrue(Path(state["failed_verification"]).exists())
-        transport = httpx.MockTransport(lambda request: httpx.Response(200, json={}))
-        with patch.object(
-            lifecycle.httpx, "Client", return_value=httpx.Client(transport=transport)
-        ):
-            result = lifecycle.status(self.root)
-        self.assertEqual(result["status"], "degraded")
-        self.assertTrue(any("preflight exhausted" in problem for problem in result["problems"]))
-        self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
+            self.verify_stage(run)
+        log = run / "launch/stages/verify/attempt-1/preflight.log"
+        self.assertIn("retained output", log.read_text())
 
     def launched_instance(self):
         self.initialize()
@@ -1058,69 +1153,45 @@ class DevTests(unittest.TestCase):
         )
         return run
 
-    def test_failed_canary_survives_status_until_successful_verification(self):
-        run = self.launched_instance()
-        answer = "4"
-        transport = httpx.MockTransport(
-            lambda request: httpx.Response(
-                200, json={"choices": [{"message": {"content": answer}}]}
-            )
+    def verify_stage(self, run, attempt=1):
+        stage = launch._Launch(
+            self.root,
+            run,
+            lifecycle.instance(self.root),
+            lifecycle.read(self.root / "template.json"),
+            lifecycle.read(self.root / "lifecycle.json"),
+            False,
         )
-        client = httpx.Client
+        evidence = run / "launch/stages/verify" / f"attempt-{attempt}"
+        evidence.mkdir(parents=True)
+        router = {"name": "router", "kind": "process_group", **synthetic_identity(9)}
+        context = SimpleNamespace(directory=evidence, product=lambda fact: router)
+        return stage.verify(context)
+
+    def test_the_routed_canary_must_answer_5(self):
+        run = self.launched_instance()
         with (
-            patch.object(lifecycle.native_engine, "_owns_process", return_value=True),
-            patch.object(lifecycle, "memory_samples", return_value=contextlib.nullcontext()),
-            patch.object(lifecycle, "_run") as preflight,
-            patch.object(
-                lifecycle.httpx, "Client", side_effect=lambda **kwargs: client(transport=transport)
+            patch.object(lifecycle, "_run"),
+            routed("4"),
+            self.assertRaisesRegex(
+                lifecycle.LifecycleOperationError, "routed arithmetic canary expected 5"
             ),
-            patch.object(lifecycle, "verify_directed_kv_evidence", return_value=[]),
-            contextlib.redirect_stderr(io.StringIO()) as errors,
         ):
-            with contextlib.redirect_stdout(io.StringIO()) as output:
-                self.assertEqual(
-                    main(["dev", "verify", "--instance", str(self.root), "--format", "json"]), 4
-                )
-            self.assertEqual(json.loads(output.getvalue())["status"], "error")
-            self.assertEqual(main(["dev", "verify", "--instance", str(self.root)]), 1)
-            state = lifecycle.read(self.root / "lifecycle.json")
-            self.assertEqual(state["phase"], "degraded")
-            failure = state["verification_failure"]
-            self.assertIn("routed arithmetic canary expected 5", errors.getvalue())
-            self.assertIn("routed arithmetic canary expected 5", failure["reason"])
-            evidence = Path(failure["evidence"])
-            self.assertEqual(evidence.parent, run)
-            self.assertEqual(lifecycle.read(evidence / "failure.json"), failure)
-            self.assertEqual(
-                lifecycle.read(evidence / "completion.json")["choices"][0]["message"]["content"],
-                "4",
-            )
-            for _ in range(2):
-                with contextlib.redirect_stdout(io.StringIO()) as output:
-                    self.assertEqual(main(["dev", "status", "--instance", str(self.root)]), 1)
-                result = json.loads(output.getvalue())
-                self.assertEqual(result["status"], "degraded")
-                self.assertEqual(result["verification_failure"], failure)
-                self.assertEqual(result["problems"], [f"verification failed: {failure['reason']}"])
-
-            def inspect_retry(*args):
-                result = lifecycle.status(self.root)
-                self.assertEqual(result["status"], "degraded")
-                self.assertEqual(result["verification_failure"], failure)
-
-            preflight.side_effect = inspect_retry
-            answer = "5"
-            with contextlib.redirect_stdout(io.StringIO()) as output:
-                self.assertEqual(main(["dev", "verify", "--instance", str(self.root)]), 0)
-            result = json.loads(output.getvalue())
-            self.assertEqual(result["status"], "ready")
-            self.assertEqual(result["problems"], [])
-            self.assertNotIn("verification_failure", result)
-            state = lifecycle.read(self.root / "lifecycle.json")
-            self.assertEqual(state["phase"], "ready")
-            self.assertNotIn("verification_failure", state)
-            self.assertNotEqual(state["verification"], str(evidence))
-            self.assertEqual(lifecycle.read(evidence / "failure.json"), failure)
+            self.verify_stage(run)
+        evidence = run / "launch/stages/verify/attempt-1"
+        self.assertEqual(
+            lifecycle.read(evidence / "completion.json")["choices"][0]["message"]["content"],
+            "4",
+        )
+        with patch.object(lifecycle, "_run"), routed("5"):
+            outcome = self.verify_stage(run, attempt=2)
+        self.assertEqual(
+            outcome.products["verification"],
+            {
+                "router": synthetic_identity(9),
+                "evidence": str(run / "launch/stages/verify/attempt-2"),
+            },
+        )
 
     def test_verification_reads_engine_metrics_from_the_backend_route(self):
         run = self.launched_instance()
@@ -1128,25 +1199,8 @@ class DevTests(unittest.TestCase):
         fleet["engine"]["backend"] = "trtllm"
         (run / "fleet.json").write_text(json.dumps(fleet))
         paths = []
-
-        def reply(request):
-            paths.append((request.url.port, request.url.path))
-            return httpx.Response(200, json={"choices": [{"message": {"content": "5"}}]})
-
-        client = httpx.Client
-        with (
-            patch.object(lifecycle.native_engine, "_owns_process", return_value=True),
-            patch.object(lifecycle, "memory_samples", return_value=contextlib.nullcontext()),
-            patch.object(lifecycle, "_run"),
-            patch.object(
-                lifecycle.httpx,
-                "Client",
-                side_effect=lambda **kwargs: client(transport=httpx.MockTransport(reply)),
-            ),
-            patch.object(lifecycle, "verify_directed_kv_evidence", return_value=[]),
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
-            self.assertEqual(main(["dev", "verify", "--instance", str(self.root)]), 0)
+        with patch.object(lifecycle, "_run"), routed(paths=paths):
+            self.verify_stage(run)
         engines = {httpx.URL(e["url"]).port for e in fleet["engines"]}
         self.assertEqual(
             {path for port, path in paths if port in engines and "metrics" in path},
@@ -1154,6 +1208,7 @@ class DevTests(unittest.TestCase):
         )
         router = httpx.URL(lifecycle.read(self.root / "instance.json")["router_url"]).port
         self.assertIn((router, "/metrics"), paths)
+        self.assertIn((router, "/ready"), paths)
 
     def test_subprocess_failure_retains_diagnostic_after_progress(self):
         run = self.launched_instance()
@@ -1176,56 +1231,39 @@ class DevTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"PYTHONPATH": str(self.parent), "PYTHONUNBUFFERED": ""}),
-            patch.object(lifecycle, "memory_samples", return_value=contextlib.nullcontext()),
             patch.object(lifecycle, "_run", side_effect=preflight),
-            contextlib.redirect_stdout(io.StringIO()) as stdout,
-            contextlib.redirect_stderr(io.StringIO()) as stderr,
+            self.assertRaises(lifecycle.LifecycleOperationError) as failed,
         ):
-            self.assertEqual(main(["dev", "verify", "--instance", str(self.root)]), 1)
-        self.assertEqual(stdout.getvalue(), "")
-        state = lifecycle.read(self.root / "lifecycle.json")
-        self.assertEqual(state["phase"], "degraded")
-        failure = state["verification_failure"]
-        evidence = Path(failure["evidence"])
+            self.verify_stage(run)
+        evidence = run / "launch/stages/verify/attempt-1"
         log = evidence / "preflight.log"
         lines = log.read_text().splitlines()
         stage = lifecycle.read(next(evidence.glob("preflight.log.*.stage.json")))
         self.assertEqual(Path(stage["stdout"]).read_text().splitlines(), ["profile"])
         self.assertIn("Expecting property name enclosed in double quotes", lines[-1])
         for detail in ("preflight exited 2", str(profile), lines[-1], str(log)):
-            self.assertIn(detail, failure["reason"])
-            self.assertIn(detail, stderr.getvalue())
-        self.assertEqual(lifecycle.read(evidence / "failure.json"), failure)
+            self.assertIn(detail, str(failed.exception))
 
-    def test_completed_teardown_resolves_failed_verification(self):
-        run = self.launched_instance()
-        state = lifecycle.read(self.root / "lifecycle.json")
-        failure = {"reason": "failed qualification", "evidence": str(run / "verify-test")}
-        state.update(phase="degraded", verification_failure=failure)
-        lifecycle.write(self.root / "lifecycle.json", state)
+    def test_a_failed_teardown_degrades_until_a_down_completes(self):
+        self.launched_instance()
         with (
-            patch.object(lifecycle.native_engine, "_group_members", return_value={1: {}}),
-            patch.object(lifecycle.native_engine, "_terminate", side_effect=ValueError("owned")),
-            contextlib.redirect_stderr(io.StringIO()),
+            patch.object(lifecycle.native_engine, "group_members", return_value={1: {}}),
+            patch.object(lifecycle.native_engine, "terminate", side_effect=ValueError("owned")),
+            self.assertRaisesRegex(ValueError, "require operator inspection"),
         ):
-            self.assertEqual(main(["dev", "down", "--instance", str(self.root)]), 1)
-        state = lifecycle.read(self.root / "lifecycle.json")
-        self.assertEqual(state["phase"], "degraded")
-        self.assertEqual(state["verification_failure"], failure)
+            lifecycle.down(self.root)
+        self.assertEqual(lifecycle.read(self.root / "lifecycle.json")["phase"], "degraded")
         with (
-            patch.object(lifecycle.native_engine, "_group_members", return_value={}),
-            patch.object(lifecycle.native_engine, "_owns_process", return_value=False),
-            contextlib.redirect_stdout(io.StringIO()) as output,
+            patch.object(lifecycle.native_engine, "group_members", return_value={}),
+            patch.object(lifecycle.native_engine, "owns_process", return_value=False),
         ):
-            self.assertEqual(main(["dev", "down", "--instance", str(self.root)]), 0)
-        self.assertEqual(json.loads(output.getvalue())["status"], "stopped")
-        self.assertNotIn("verification_failure", lifecycle.read(self.root / "lifecycle.json"))
+            self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
+        self.assertEqual(lifecycle.read(self.root / "lifecycle.json")["phase"], "stopped")
 
     def test_new_instance_status_and_down_are_stopped(self):
         self.initialize()
         for operation in (lifecycle.status, lifecycle.down, lifecycle.down):
             self.assertEqual(operation(self.root)["status"], "stopped")
-        self.assertEqual(main(["dev", "status", "--instance", str(self.root)]), 0)
 
     def test_malformed_lifecycle_reports_its_path_and_field_before_operating(self):
         self.initialize()
@@ -1242,96 +1280,64 @@ class DevTests(unittest.TestCase):
                 {"run": str(self.root), "phase": "degraded", "processes": [], "failure": []},
                 "failure",
             ),
-            (
-                {
-                    "run": str(self.root),
-                    "phase": "degraded",
-                    "processes": [],
-                    "failed_verification": 123,
-                },
-                "failed_verification",
-            ),
         ):
             lifecycle.write(path, document)
             original = path.read_bytes()
-            for action in ("up", "verify", "status", "down"):
+            for operation in (lifecycle.up, lifecycle.status, lifecycle.down):
                 with (
-                    self.subTest(document=document, action=action),
-                    contextlib.redirect_stdout(io.StringIO()) as stdout,
-                    contextlib.redirect_stderr(io.StringIO()) as stderr,
+                    self.subTest(document=document, operation=operation.__name__),
+                    self.assertRaises(lifecycle.LifecycleDocumentError) as failed,
                 ):
-                    self.assertEqual(main(["dev", action, "--instance", str(self.root)]), 2)
-                self.assertEqual(stdout.getvalue(), "")
-                for text in (f"narwhal: dev {action}", str(path), field):
-                    self.assertIn(text, stderr.getvalue())
-                self.assertNotIn("Traceback", stderr.getvalue())
+                    operation(self.root)
+                for text in (str(path), field):
+                    self.assertIn(text, str(failed.exception))
                 self.assertEqual(path.read_bytes(), original)
 
-    def test_malformed_completion_retains_failure_and_degraded_status(self):
+    def test_a_malformed_completion_fails_verification_and_keeps_it(self):
         run = self.launched_instance()
         client = httpx.Client
-        for result in ({}, [], {"choices": []}, {"choices": [{"message": {"content": None}}]}):
+        for attempt, result in enumerate(
+            ({}, [], {"choices": []}, {"choices": [{"message": {"content": None}}]}), 1
+        ):
             transport = httpx.MockTransport(
                 lambda request, body=result: httpx.Response(200, json=body)
             )
             with (
                 self.subTest(result=result),
-                patch.object(lifecycle.native_engine, "_owns_process", return_value=True),
-                patch.object(lifecycle, "memory_samples", return_value=contextlib.nullcontext()),
                 patch.object(lifecycle, "_run"),
                 patch.object(
-                    lifecycle.httpx,
+                    launch.httpx,
                     "Client",
                     side_effect=lambda transport=transport, **kwargs: client(transport=transport),
                 ),
-                contextlib.redirect_stdout(io.StringIO()) as stdout,
-                contextlib.redirect_stderr(io.StringIO()) as stderr,
+                self.assertRaises(lifecycle.LifecycleOperationError) as failed,
             ):
-                self.assertEqual(main(["dev", "verify", "--instance", str(self.root)]), 1)
-                self.assertEqual(stdout.getvalue(), "")
-                state = lifecycle.read(self.root / "lifecycle.json")
-                self.assertEqual(state["phase"], "degraded")
-                failure = state["verification_failure"]
-                evidence = Path(failure["evidence"])
-                self.assertEqual(evidence.parent, run)
-                self.assertEqual(json.loads((evidence / "completion.json").read_text()), result)
-                self.assertEqual(lifecycle.read(evidence / "failure.json"), failure)
-                self.assertIn("choices[0].message.content", failure["reason"])
-                self.assertIn(str(evidence / "completion.json"), stderr.getvalue())
-                self.assertNotIn("Traceback", stderr.getvalue())
-                with contextlib.redirect_stdout(io.StringIO()) as status:
-                    self.assertEqual(main(["dev", "status", "--instance", str(self.root)]), 1)
-                current = json.loads(status.getvalue())
-                self.assertEqual(current["status"], "degraded")
-                self.assertEqual(current["verification_failure"], failure)
+                self.verify_stage(run, attempt=attempt)
+            completion = run / "launch/stages/verify" / f"attempt-{attempt}" / "completion.json"
+            self.assertEqual(json.loads(completion.read_text()), result)
+            self.assertIn("choices[0].message.content", str(failed.exception))
+            self.assertIn(str(completion), str(failed.exception))
 
     def test_unexpected_lifecycle_code_error_propagates(self):
         self.initialize()
         with (
-            patch.object(lifecycle, "status", side_effect=RuntimeError("implementation")),
+            patch.object(ask, "run", side_effect=RuntimeError("implementation")),
             self.assertRaisesRegex(RuntimeError, "implementation"),
         ):
-            main(["dev", "status", "--instance", str(self.root)])
+            main(["dev", "ask", "--run", str(self.root), "x"])
 
-    def test_malformed_saved_template_retains_the_input_error_diagnostic(self):
+    def test_a_malformed_saved_template_stops_up_naming_its_field(self):
         self.initialize()
         lifecycle.write(self.root / "template.json", {})
-        with (
-            contextlib.redirect_stdout(io.StringIO()) as stdout,
-            contextlib.redirect_stderr(io.StringIO()) as stderr,
-        ):
-            self.assertEqual(main(["dev", "up", "--instance", str(self.root)]), 2)
-        self.assertEqual(stdout.getvalue(), "")
-        for text in ("narwhal: dev up", str(self.root), "runtime"):
-            self.assertIn(text, stderr.getvalue())
-        self.assertNotIn("Traceback", stderr.getvalue())
+        with self.assertRaisesRegex(KeyError, "runtime"):
+            lifecycle.up(self.root)
 
     def test_malformed_process_identities_fail_before_native_inspection(self):
         run = self.launched_instance()
         state_path = self.root / "lifecycle.json"
         state = lifecycle.read(state_path)
-        engine = run / "engine-1"
-        engine.mkdir()
+        engine = launch_directory(run, 1)
+        engine.mkdir(parents=True)
         identity_path = engine / "native-process.json"
         invalid = [({}, "pid")]
         invalid.extend(
@@ -1357,20 +1363,19 @@ class DevTests(unittest.TestCase):
                     path = identity_path
                     context = f"identity.{field}"
                 original = path.read_bytes()
-                for action in ("status", "down"):
+                for operation in (lifecycle.status, lifecycle.down):
                     with (
-                        self.subTest(location=location, identity=identity, action=action),
-                        patch.object(lifecycle.native_engine, "_owns_process") as owns,
-                        patch.object(lifecycle.native_engine, "_group_members") as groups,
-                        patch.object(lifecycle.native_engine, "_terminate") as terminate,
-                        contextlib.redirect_stdout(io.StringIO()) as stdout,
-                        contextlib.redirect_stderr(io.StringIO()) as stderr,
+                        self.subTest(
+                            location=location, identity=identity, operation=operation.__name__
+                        ),
+                        patch.object(lifecycle.native_engine, "owns_process") as owns,
+                        patch.object(lifecycle.native_engine, "group_members") as groups,
+                        patch.object(lifecycle.native_engine, "terminate") as terminate,
+                        self.assertRaises(lifecycle.LifecycleDocumentError) as failed,
                     ):
-                        self.assertEqual(main(["dev", action, "--instance", str(self.root)]), 2)
-                    self.assertEqual(stdout.getvalue(), "")
-                    for text in (f"narwhal: dev {action}", str(path), context):
-                        self.assertIn(text, stderr.getvalue())
-                    self.assertNotIn("Traceback", stderr.getvalue())
+                        operation(self.root)
+                    for text in (str(path), context):
+                        self.assertIn(text, str(failed.exception))
                     self.assertEqual(path.read_bytes(), original)
                     owns.assert_not_called()
                     groups.assert_not_called()

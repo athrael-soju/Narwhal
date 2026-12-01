@@ -29,6 +29,8 @@ class FakePublisher:
         self.buffer = deque(maxlen=buffer)
         self.sequence = 0
         self.requests = []
+        self.replies = []
+        self.replied = threading.Condition()
         self.lock = threading.Lock()
         self.stopped = threading.Event()
         self.thread = None
@@ -68,6 +70,15 @@ class FakePublisher:
                     self.router.send_multipart(
                         [client, b"", (-1).to_bytes(8, "big", signed=True), b""]
                     )
+                    sent += 1
+            with self.replied:
+                self.replies.append(sent)
+                self.replied.notify_all()
+
+    def reply_frames(self, request, timeout=30.0):
+        with self.replied:
+            self.replied.wait_for(lambda: len(self.replies) > request, timeout)
+            return self.replies[request] if len(self.replies) > request else 0
 
     def close(self):
         self.stopped.set()
@@ -78,7 +89,51 @@ class FakePublisher:
         self.context.term()
 
 
-def run_feed(case, publisher, index, decoder, *, replay_timeout_s=1):
+class PacedDealer:
+    """A replay socket whose poll times out exactly when the fake has nothing more to send.
+
+    On a loaded host a real timeout can expire before a reply's first frame arrives.
+    """
+
+    def __init__(self, socket, publisher, request):
+        self._socket = socket
+        self._publisher = publisher
+        self._request = request
+        self._received = 0
+
+    def __getattr__(self, name):
+        return getattr(self._socket, name)
+
+    def poll(self, timeout=None, flags=zmq.POLLIN):
+        if self._received >= self._publisher.reply_frames(self._request):
+            return 0
+        # A frame is on its way. The bound stops a broken test from hanging.
+        return self._socket.poll(30_000, flags)
+
+    def recv_multipart(self, *args, **kwargs):
+        frames = self._socket.recv_multipart(*args, **kwargs)
+        self._received += 1
+        return frames
+
+
+class PacedContext:
+    def __init__(self, context, publisher):
+        self._context = context
+        self._publisher = publisher
+        self._requests = 0
+
+    def socket(self, kind):
+        socket = self._context.socket(kind)
+        if kind != zmq.DEALER:
+            return socket
+        self._requests += 1
+        return PacedDealer(socket, self._publisher, self._requests - 1)
+
+    def term(self):
+        self._context.term()
+
+
+def run_feed(case, publisher, index, decoder, *, replay_timeout_s=1, paced=False):
     feed = ResidencyFeed(
         index,
         publisher.endpoint,
@@ -87,5 +142,7 @@ def run_feed(case, publisher, index, decoder, *, replay_timeout_s=1):
         poll_s=0.02,
         decoder=decoder,
     )
+    if paced:
+        feed._context = PacedContext(feed._context, publisher)
     feed.start()
     case.addCleanup(feed.stop)

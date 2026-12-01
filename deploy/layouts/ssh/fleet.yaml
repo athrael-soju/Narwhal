@@ -1,0 +1,88 @@
+# The reference layout for SSH hosts, which
+# https://athrael-soju.github.io/Narwhal/deploy/getting-started/SSH/ deploys.
+# It is the fleet narwhal deploy init --engine-key writes for two hosts with two GPUs and an ACTIVE
+# HCA port each, word for word. Run init on your own hosts rather than copying it: init reads every
+# value here from them and the release.
+# Every field: https://athrael-soju.github.io/Narwhal/deploy/NarwhalFleet/
+
+apiVersion: "narwhal-inference.com/v1alpha1"
+kind: "NarwhalFleet"
+metadata:
+  name: "fleet"
+spec:
+  engines:
+    # From: the release manifest's tested vllm engine image
+    image: "ghcr.io/example/engine@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    model:
+      # From: the --model directory's name
+      name: "served-model"
+      # From: the checkpoint at /srv/models/served-model, the same on every engine host
+      treeSha256: "c251dfa0c2383c3191f6b32887a4b6265b9470ce54166cea76aedc0cd05ba910"
+    launch:
+      # From: /srv/models/served-model/config.json on node-1: max_position_embeddings 32768, capped at 16384, the longest context init writes
+      - name: "NARWHAL_CONTEXT_LENGTH"
+        value: "16384"
+  # fleet-limits derives slo.ttftS and slo.tpotS from the measured fleet. Set both to fix them instead.
+  slo:
+    # From: documented starting value. router-start measures it
+    routerOverheadS: "0.05"
+  # From: documented starting value
+  firstTokenMarginS: "0.1"
+  profiling:
+    # From: the documented starting lengths below the context of 16384 tokens
+    prefillLens: [1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300]
+    # From: the documented starting lengths below the context of 16384 tokens
+    decodeInputLens: [512, 4096, 8192]
+    # From: documented starting value
+    warmupRequests: 2
+  calibration:
+    # From: the context of 16384 tokens: 256, half the context, and the longest input that leaves 2 output tokens within the live context, the context itself on vLLM
+    inputTokens: [256, 8192, 16382]
+    # From: documented starting value, the fewest preflight accepts
+    samples: 100
+    # From: documented starting value
+    observationTimeoutS: "20"
+  fabric:
+    workload:
+      # From: documented starting value
+      promptTokens: 1024
+      # From: documented starting value
+      handoffsPerS: "1"
+      # From: documented starting value
+      burst: 1
+      # From: documented starting value
+      transferBudgetS: "1"
+      # From: documented starting value
+      headroom: "1.25"
+    # From: documented starting value
+    testPort: 5201
+  ssh:
+    # From: --known-hosts, which init checked keys against
+    knownHosts: "ssh.known_hosts"
+    # From: the secrets file init wrote, mode 0600
+    secretsFile: "narwhal-fleet-secrets.yaml"
+    hosts:
+      # From: discovery's host ID
+      - name: "node-1"
+        # From: --hosts
+        destination: "deploy@host-a"
+      # From: discovery's host ID
+      - name: "node-2"
+        # From: --hosts
+        destination: "deploy@host-b"
+    # From discovery: the router runs on node-1, engine 1's host.
+    router:
+      # From: discovery: the default route's address on node-1, port 8000
+      url: "http://192.0.2.10:8000"
+    # From: the run directory init created below the SSH user's home, ~/narwhal/runs
+    runDir: "/home/deploy/narwhal/runs"
+    # From: --model: every engine host holds the checkpoint there
+    modelDir: "/srv/models/served-model"
+    monitoring:
+      # From: init's default without --name, first-fleet: the fleet label of every series, and the name of the fleet's run directory
+      fleetName: "first-fleet"
+  release:
+    # From: the installed Narwhal's release
+    version: "1.0.0"
+    # From: the SHA-256 of the release manifest
+    manifestSha256: "37435f936d3815ef78aca5884164a556a4fb95eb950c84691df3d187855e4580"

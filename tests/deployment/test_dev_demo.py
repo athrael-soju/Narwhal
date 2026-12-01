@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 import io
 import json
 import threading
@@ -5,7 +7,7 @@ from unittest.mock import patch
 
 import httpx
 
-from narwhal.dev import cli, demo, lifecycle
+from narwhal.dev import cli, demo, lifecycle, target
 from tests.deployment.test_dev_ask import chat_stream
 from tests.deployment.test_dev_direct import DirectInstance
 from tests.deployment.test_dev_watch import STATE, metrics
@@ -68,7 +70,6 @@ class DemoTests(DirectInstance):
         self.assertEqual(result["failed"], prompts["failed"])
         self.assertEqual(result["split"], {"prefill": 1, "decode": 3})
         self.assertEqual(result["role_switches"], 7)
-        # Long replies cycle the short prompts; long prompts ask for two tokens.
         first, last = self.bodies[0], self.bodies[-1]
         self.assertEqual(first["max_tokens"], demo.REPLY_TOKENS)
         self.assertEqual(first["model"], "served")
@@ -93,26 +94,107 @@ class DemoTests(DirectInstance):
         with self.assertRaisesRegex(ValueError, "requires a launched instance"):
             demo.run(self.root)
         with self.assertRaises(SystemExit) as stopped:
-            cli._main(["dev", "demo", "--instance", str(self.root), "--concurrency", "0"])
+            cli._main(["dev", "demo", "--run", str(self.root), "--concurrency", "0"])
         self.assertEqual(stopped.exception.code, 2)
 
-    def test_the_command_starts_a_stopped_fleet_and_fails_on_failed_requests(self):
-        self.state("stopped")
-        outcome = {"status": "completed", "failed": 2, "requests": 9}
+    def demo_command(self, *flags, prepared=True, status="ready"):
+        """Run the command with the local target faked. Return the code and the fakes."""
+        outcome = {"status": "completed", "failed": self.failed, "requests": 9}
+        fleet = object()
         with (
-            patch.object(lifecycle, "up") as up,
+            patch.object(lifecycle, "status", return_value={"status": status}),
+            patch.object(target, "init") as init,
+            patch.object(target, "load", return_value=fleet),
+            patch.object(target, "prepared", return_value=prepared),
+            patch.object(target, "run") as started,
             patch.object(demo, "run", return_value=outcome) as ran,
+            contextlib.redirect_stderr(io.StringIO()) as errors,
         ):
-            code = cli._main(["dev", "demo", "--instance", str(self.root), "--phase-seconds", "5"])
-        up.assert_called_once()
+            code = cli._main(["dev", "demo", "--run", str(self.root), *flags])
+        return code, init, started, ran, errors.getvalue()
+
+    def test_the_command_writes_the_fleet_file_starts_the_fleet_and_fails_on_failed_requests(
+        self,
+    ):
+        self.state("stopped")
+        self.failed = 2
+        code, init, started, ran, errors = self.demo_command(
+            "--phase-seconds", "5", "--engine-count", "3", "--accelerator", "none", status="stopped"
+        )
+        init.assert_called_once_with(
+            self.root, template_name=None, local={"accelerator": "none", "engineCount": 3}
+        )
+        started.assert_called_once()
+        self.assertEqual(started.call_args.args[1], self.root)
         self.assertEqual(ran.call_args.kwargs["seconds"], 5.0)
         self.assertEqual(code, 1)
-        self.state("launched")
-        outcome["failed"] = 0
-        with (
-            patch.object(lifecycle, "up") as up,
-            patch.object(demo, "run", return_value=outcome),
-        ):
-            code = cli._main(["dev", "demo", "--instance", str(self.root)])
-        up.assert_not_called()
+        self.assertIn("starting the fleet", errors)
+
+    def test_the_command_exercises_a_fleet_that_is_up(self):
+        (self.root / target.FLEET_FILE).write_text("written by init")
+        self.failed = 0
+        code, init, started, _, _ = self.demo_command()
+        init.assert_not_called()
+        started.assert_not_called()
         self.assertEqual(code, 0)
+        code, _, started, _, _ = self.demo_command(prepared=False)
+        started.assert_called_once()
+        self.assertEqual(code, 0)
+
+    def test_the_command_starts_a_fleet_whose_processes_ended_since_it_was_ready(self):
+        (self.root / target.FLEET_FILE).write_text("written by init")
+        self.state("ready")
+        self.failed = 0
+        code, _, started, _, _ = self.demo_command(status="degraded")
+        started.assert_called_once()
+        self.assertEqual(code, 0)
+
+    def test_cancelling_the_load_ends_the_requests_in_flight(self):
+        arrived = threading.Event()
+
+        async def hang(request):
+            arrived.set()
+            await asyncio.sleep(60)
+
+        load = demo.Load("http://router.test", "served", {}, 60.0, 2, httpx.MockTransport(hang))
+        sender = threading.Thread(target=load.run, daemon=True)
+        sender.start()
+        self.assertTrue(arrived.wait(5))
+        load.cancel()
+        sender.join(5)
+        self.assertFalse(sender.is_alive())
+        self.assertIsNone(load.error)
+        self.assertTrue(load.done.is_set())
+
+    def test_the_command_reports_the_demo_as_one_json_result(self):
+        (self.root / target.FLEET_FILE).write_text("written by init")
+        sent = demo.run
+
+        def run(root, **settings):
+            settings.update(fetch=self.fetch, transport=httpx.MockTransport(self.handle))
+            return sent(root, **{**settings, "seconds": 0.2})
+
+        with (
+            patch.object(lifecycle, "status", return_value={"status": "ready"}),
+            patch.object(target, "load", return_value=object()),
+            patch.object(target, "prepared", return_value=True),
+            patch.object(demo, "RETRY_PAUSE_S", 0.0),
+            patch.object(demo, "run", side_effect=run),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            code = cli.main(["--format", "json", "dev", "demo", "--run", str(self.root)])
+        document = json.loads(output.getvalue().strip().splitlines()[-1])
+        self.assertEqual(code, document["exit_code"], document)
+        self.assertEqual(document["data"]["status"], "completed")
+        self.assertEqual(document["data"]["requests"], len(self.bodies))
+
+    def test_the_command_leaves_an_existing_fleet_file_to_its_own_settings(self):
+        (self.root / target.FLEET_FILE).write_text("written by init")
+        self.failed = 0
+        code, init, started, ran, errors = self.demo_command("--engine-count", "3")
+        self.assertEqual(code, 2)
+        self.assertIn("already sets the fleet", errors)
+        init.assert_not_called()
+        started.assert_not_called()
+        ran.assert_not_called()

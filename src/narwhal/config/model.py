@@ -21,7 +21,6 @@ class EngineSpec:
     role: Role = Role.DECODE
     # Pinning excludes the engine from every role-change path, including resume.
     pin: bool = False
-    # Full URL served by the engine-side attestation process.
     attestation_url: str = ""
     shared_device: SharedDeviceAllocation | None = None
 
@@ -123,9 +122,8 @@ class HardwareSpec:
 
 @dataclass(frozen=True)
 class ProfileValidationPolicy:
-    # In-sample MAPE limit; must not exceed the controller's movement margin.
+    # In-sample MAPE limit. It must not exceed the controller's movement margin.
     max_decode_fit_mape: float = 0.05
-    # Leave-one-cell-out cross-validation MAPE limit.
     max_decode_cv_mape: float = 0.13
 
     def __post_init__(self) -> None:
@@ -148,12 +146,10 @@ class FleetConfig:
     # Compute and expose controller decisions without changing engine roles.
     advisory: bool = False
     reactive_window_s: float = 120.0
-    # Minimum elapsed arrival-evidence span before D-to-P consolidation.
     reactive_evidence_span_s: float = 60.0
     # The evidence window closes when arrivals or time since the last risk
     # event span this duration.
     reactive_evidence_max_span_s: float = 120.0
-    # Minimum arrival samples inside the evidence span.
     reactive_evidence_min_arrivals: int = 10
     # D-to-P consolidation is refused while the short-horizon decode estimate
     # exceeds the long-horizon estimate by more than this fraction.
@@ -162,62 +158,48 @@ class FleetConfig:
     reactive_utilization: float = 0.8
     reactive_min_arrivals: int = 10
     reactive_demand_floor: float = 0.5
-    # Minimum reduction in the worst projected SLO ratio before a role change.
     reactive_movement_margin: float = 0.05
     reactive_step_s: float = 5.0
     reactive_decode_correction_min: float = 0.5
     reactive_decode_correction_max: float = 2.0
     reactive_decode_correction_alpha: float = 0.2
     reactive_decode_correction_min_samples: int = 8
-    # Decode pressure schedules an early evaluation of one move to decode.
     reactive_decode_recovery: bool = False
-    # Reactive breaker threshold and readmission cadence.
     eject_after: int = 3
     readmit_every: int = 10
-    # Liveness sweeps detect dead engines while traffic is idle. Zero disables sweeps.
+    # Zero disables sweeps.
     liveness_every: int = 10
     liveness_misses: int = 2
-    # "individual" or "whole_wave"; whole_wave drains and readmits engines as one wave.
+    # "individual" or "whole_wave". whole_wave drains and readmits engines as one wave.
     engine_restart_policy: str = "individual"
     tokenize_timeout_s: float = 2.0
-    # Data-pool capacity also bounds admitted originals; phase waits hold no connection.
     max_connections: int = 768
     serving: ServingPolicy = field(default_factory=ServingPolicy)
-    # Reserved connections for health and recovery probes. Validation resolves
-    # zero to max(4, 2 per engine) and stores the result here.
+    # Validation resolves zero to max(4, 2 per engine).
     control_connections: int = 0
     pool_timeout_s: float = 5.0
     connect_timeout_s: float = 10.0
-    # Shared by breaker readmission and preflight checks.
     health_timeout_s: float = 5.0
-    # Retained telemetry rows exposed through `/narwhal/state`.
     flip_history: int = 1000
     # Uvicorn drain time after SIGTERM. Zero terminates active streams immediately.
     graceful_timeout_s: float = 30.0
     profiles_path: Path = Path("runs/profiles.json")
     request_timeout_s: float = 600.0
-    # Prefill-leg deadline, separate from `request_timeout_s`.
     prefill_timeout_s: float = 120.0
-    # Character-ratio fallback; calibrate against the served tokenizer.
+    # Fallback ratio; calibrate it against the served tokenizer.
     chars_per_token: float = 3.8
     tokenize: bool = True
-    # Environment variable supplying the credential attached to each engine leg.
     engine_api_key_env: str = ""
     # Maximum gap between decode chunks; size it from the TPOT failure budget.
     # 0 disables the bound.
     decode_read_timeout_s: float = 10.0
     # Set above the measured crossed-handoff p99 for the served context range.
     first_token_timeout_s: float = 2.5
-    # Ignored run output containing process-bound crossed-handoff measurements.
     first_token_calibration_path: Path | None = None
-    # Seconds a failed engine stays out of placement.
     failure_quarantine_s: float = 0.0
-    # Predictive admission returns 429 when every placement exceeds the TTFT
-    # budget. The margin supplies hysteresis at the boundary.
+    # Predictive admission returns 429 when every placement exceeds the TTFT budget.
     admission: str = "predictive"
     admission_margin: float = 0.0
-    # Drift windows compare each engine with its trailing healthy baseline.
-    # Probation adds placement cost; sustained drift requests ejection.
     health_window_s: float = 30.0
     health_drift_band: float = 2.0
     health_min_samples: int = 3
@@ -227,7 +209,6 @@ class FleetConfig:
     health_probation_penalty_s: float = 1.5
     # Peer-relative outliers bypass the fleet-wide surge veto. Zero disables it.
     health_relative_band: float = 1.5
-    # Atomic handoff for role, breaker, lifecycle, and counter state.
     state_path: Path = Path("runs/state.json")
     resume: bool = False
     # Role changes preserve this live-prefill floor. Breaker ejections may breach it.
@@ -240,8 +221,9 @@ class FleetConfig:
     dialect: str = ""
     engine_contract: EngineContract | None = None
     hardware: HardwareSpec | None = None
-    # Decode error limits applied by preflight.
     profile_validation: ProfileValidationPolicy = field(default_factory=ProfileValidationPolicy)
+    # SHA-256 of the fleet file's bytes. Empty for a configuration built in code; not compared.
+    source_sha256: str = field(default="", compare=False, repr=False)
 
     def __post_init__(self) -> None:
         problems = [

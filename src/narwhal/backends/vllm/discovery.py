@@ -11,12 +11,11 @@ from ...deployment.launch_engine.plan import (
 from .plan import GGUF_PLUGIN_PINS
 
 IMAGE_PACKAGES = r"vllm|torch|nixl|nixl-rocm"
-# vLLM loads a GGUF model file through this plugin.
 GGUF_PLUGIN = "vllm-gguf-plugin"
 DEFAULT_ARGS = ["--gpu-memory-utilization", "0.9", "--enforce-eager"]
 # A GGUF file reads its Hugging Face configuration and tokenizer from the model directory.
 GGUF_ARGS = (("--load-format", "gguf"), ("--hf-config-path", MODEL_MOUNT))
-# A GGUF file holds the language model; this flag leaves out a multimodal model's encoders.
+# A GGUF file holds the language model. This flag leaves out a multimodal model's encoders.
 LANGUAGE_MODEL_ONLY = "--language-model-only"
 # Every engine must accept the same request inputs, so this choice applies to the whole fleet.
 FLEET_SETTINGS = frozenset({"LANGUAGE_MODEL_ONLY"})
@@ -38,7 +37,9 @@ def runtime(observed: dict, setting: Callable[[str, str], str]) -> dict:
     launch = discovered_launch_settings(setting)
     text_only = setting("LANGUAGE_MODEL_ONLY", "")
     if text_only not in ("", "true", "false"):
-        raise ValueError("set LANGUAGE_MODEL_ONLY to true or false in .env")
+        raise ValueError(
+            "set the spec.engines.launch entry NARWHAL_LANGUAGE_MODEL_ONLY to true or false"
+        )
     if observed.get("model_file"):
         if not observed["model_file"].endswith(".gguf"):
             raise ValueError("set NARWHAL_MODEL_PATH to a .gguf file")
@@ -54,8 +55,9 @@ def runtime(observed: dict, setting: Callable[[str, str], str]) -> dict:
             pinned = setting(name.upper(), "")
             if not re.fullmatch(r"[0-9a-f]{64}", pinned):
                 raise ValueError(
-                    "set GGUF_PLUGIN_PYTHON_SHA256 and GGUF_PLUGIN_EXTENSION_SHA256 in .env "
-                    "to the SHA-256 digests of the qualified GGUF plugin"
+                    "set the spec.engines.launch entry NARWHAL_GGUF_PLUGIN_PYTHON_SHA256 and the "
+                    "spec.engines.launch entry NARWHAL_GGUF_PLUGIN_EXTENSION_SHA256 to the SHA-256 "
+                    "digests of the qualified GGUF plugin"
                 )
             launch[name] = pinned
     return {

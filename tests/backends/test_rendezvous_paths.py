@@ -22,6 +22,7 @@ from narwhal.engines.attestation import (
     build_app,
 )
 from narwhal.engines.client import EngineClient, InferenceProbe, ProbeLeg
+from narwhal.engines.engine_key import EngineKey
 from narwhal.observability.tools import ToolActivity
 from narwhal.profiling import calibration
 from narwhal.profiling.generation import GenerationEvidence
@@ -130,6 +131,7 @@ class SglangPreflightTests(PairedEngines):
                 {"e0": 4096, "e3": 4096},
                 {"e0": LAUNCH, "e3": LAUNCH},
                 self.backend.role_switcher(self.connector),
+                EngineKey(self.cfg),
             )
             for pair in pairs:
                 await lockstep.step([pair], 128, 1, None)
@@ -157,6 +159,7 @@ class SglangPreflightTests(PairedEngines):
             decode_tokens=8,
             prefill_repeats=1,
             decode_input_lens=(64, 128),
+            decode_repeats=1,
         )
         async with httpx.AsyncClient(transport=pairing, timeout=10) as client:
             profile = await profile_instance(

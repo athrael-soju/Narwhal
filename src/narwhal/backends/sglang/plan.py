@@ -13,7 +13,6 @@ from ...deployment.launch_engine.settings import LaunchSettings, Setting, check_
 from ...deployment.launch_engine.settings import serve_args as render
 
 CONNECTORS = ("mooncake",)
-# Engines on these transfer backends switch roles at runtime.
 ROLE_SWITCH_CONNECTORS = CONNECTORS
 TRANSFER_PACKAGES = {"mooncake": "mooncake-transfer-engine"}
 # Images install CUDA builds under suffixed names, such as mooncake-transfer-engine-cuda13.
@@ -22,11 +21,9 @@ _CUDA_BUILD = re.compile(CUDA_BUILD_SUFFIX)
 # Both roles must agree on page size, and some hybrid models force page 1 with Triton in prefill.
 PAGE_SIZE = 1
 ATTENTION_BACKEND = "triton"
-# An uncapped request pool sized from the whole GPU fails decode kernel warmup. A launch may
-# set a lower cap.
+# An uncapped request pool sized from the whole GPU fails decode kernel warmup.
 MAX_RUNNING_REQUESTS = 256
-# Prefill gives up on an absent decode peer after this many seconds; the connector's
-# decode wait follows it.
+# Prefill gives up on an absent decode peer after this many seconds.
 BOOTSTRAP_TIMEOUT_S = 30
 VALUE_OPTIONS = {
     "--mem-fraction-static",
@@ -51,6 +48,7 @@ MANAGED_ENV = {
     "CUDA_VISIBLE_DEVICES",
     "UCX_NET_DEVICES",
     "UCX_TLS",
+    "UCX_SHM_DEVICES",
     "UCX_TCP_PORT_RANGE",
     "SGLANG_HOST_IP",
     "SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT",
@@ -76,7 +74,6 @@ SETTINGS = LaunchSettings(
         "context_length": Setting(flag="--context-length"),
         "tokenizer": Setting(flag="--tokenizer-path"),
         "prefix_caching": Setting(off=("--disable-radix-cache",), default=True),
-        # Without --kv-events-config the engine publishes no cache events.
         "kv_events": Setting(default=True),
     },
 )
@@ -142,8 +139,7 @@ def serve_args(
 ) -> tuple[list[str], dict]:
     runtime = record["runtime"]
     name = connector(runtime)
-    # Every engine starts as prefill and the router switches decode engines at admission:
-    # an engine launched as decode fails after a decode-prefill-decode round trip.
+    # Every engine starts as prefill: a decode-launched one fails after decode-prefill-decode.
     role = "prefill"
     transfer = {
         "transfer_backend": name,
@@ -170,8 +166,7 @@ def serve_args(
                 name,
                 "--enable-pd-role-switch",
             ),
-            # Without it, switched decode admission never evicts finished requests and stops
-            # admitting.
+            # Without it, switched decode admission never evicts finished requests and stalls.
             ("--disaggregation-decode-enable-radix-cache",)
             if switch(runtime, SETTINGS, "prefix_caching")
             else (),

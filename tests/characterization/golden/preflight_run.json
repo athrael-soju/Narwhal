@@ -14,6 +14,7 @@
     ],
     "failed": [],
     "fleet_sha256": "<sha256>",
+    "hca_unchecked": [],
     "model": "test-model",
     "pairs": [
       {
@@ -183,7 +184,7 @@
   "exit_code": 0,
   "output": [
     "fleet: 2 engines, model test-model",
-    "slo:   ttft <= <seconds>, tpot <= <seconds>",
+    "slo:   ttft <= <seconds>, tpot <= <seconds>, configured",
     "reach",
     "  ok    e0 /health",
     "  ok    e3 /health",
@@ -284,6 +285,13 @@
       "engine": "e0",
       "headers": {},
       "method": "GET",
+      "path": "/v1/attestation"
+    },
+    {
+      "body": null,
+      "engine": "e0",
+      "headers": {},
+      "method": "GET",
       "path": "/version"
     },
     {
@@ -295,7 +303,7 @@
     },
     {
       "body": null,
-      "engine": "e0",
+      "engine": "e3",
       "headers": {},
       "method": "GET",
       "path": "/v1/attestation"
@@ -313,13 +321,6 @@
       "headers": {},
       "method": "GET",
       "path": "/metrics"
-    },
-    {
-      "body": null,
-      "engine": "e3",
-      "headers": {},
-      "method": "GET",
-      "path": "/v1/attestation"
     },
     {
       "body": null,
@@ -410,6 +411,20 @@
       "headers": {},
       "method": "POST",
       "path": "/tokenize"
+    },
+    {
+      "body": null,
+      "engine": "e0",
+      "headers": {},
+      "method": "GET",
+      "path": "/v1/hca"
+    },
+    {
+      "body": null,
+      "engine": "e3",
+      "headers": {},
+      "method": "GET",
+      "path": "/v1/hca"
     },
     {
       "body": {

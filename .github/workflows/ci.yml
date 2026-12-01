@@ -1,12 +1,11 @@
 name: ci
 on:
   workflow_dispatch: {}
-  # A pull request runs the suite while "Run CI" is ticked in its description: when the box is
-  # ticked, and on each push or reopen after that. Other description edits start nothing.
+  # A pull request runs the suite only while its description ticks "Run CI".
   pull_request:
     types: [opened, edited, synchronize, reopened]
 concurrency:
-  # A run that skips the suite takes its own group, so it never cancels a running suite.
+  # A run that skips the suite must not share the suite's group, or it cancels the running suite.
   group: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) && format('ci-{0}', github.ref) || format('ci-skip-{0}', github.run_id) }}
   cancel-in-progress: true
 permissions:
@@ -21,15 +20,17 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
           cache: pip
       - run: pip install -e '.[dev]' -c constraints-dev.txt
       - name: Pull the pinned Prometheus image for the State query tests
         run: |
-          docker pull "$(sed -n 's/^ *image: *\(prom\/prometheus:.*\)$/\1/p' tools/observability/compose.yml)"
+          docker pull "$(sed -n 's/^ *image: *\(prom\/prometheus:.*\)$/\1/p' src/narwhal/observability/stack/compose.yml)"
       - run: make check VENV_PYTHON=python
+      - name: Lint, render and validate the Helm chart with the pinned helm and kubeconform
+        run: make chart-check VENV_PYTHON=python
       - name: Validate the release PR metadata
         if: github.ref_name == 'release/v0.1.0' || github.head_ref == 'release-please--branches--main' || github.ref_name == 'release-please--branches--main'
         run: python tools/maintenance/release.py check --release
@@ -37,16 +38,16 @@ jobs:
   unit:
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     strategy:
       matrix:
-        python: ['3.11', '3.13']
+        python: ['3.11', '3.13', '3.14', '3.15']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
           cache: pip
@@ -56,15 +57,15 @@ jobs:
   package:
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     strategy:
       matrix:
-        python: ['3.11', '3.12', '3.13']
+        python: ['3.11', '3.12', '3.13', '3.14', '3.15']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install build twine
@@ -91,17 +92,33 @@ jobs:
           git -c user.name='Narwhal CI' -c user.email='ci@narwhal.invalid' commit -qm 'test: stage source archive for deployment bundle checks'
           python -m pip install '.[dev,docs]' -c constraints-dev.txt
           make docs-build VENV_PYTHON=python
-          make test VENV_PYTHON=python
+          make unit VENV_PYTHON=python
+
+  image:
+    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the narwhal and narwhal-host images
+        run: |
+          set -euo pipefail
+          for target in narwhal host; do
+            docker build --target "$target" --tag "narwhal-ci-$target" .
+          done
 
   gates:
     if: ${{ always() && (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
-    needs: [checks, unit, package]
+    needs: [checks, unit, package, image]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
-      - name: Require source, version-matrix and package checks
+      - name: Require source, version-matrix, package and image checks
         env:
           CHECKS_RESULT: ${{ needs.checks.result }}
           UNIT_RESULT: ${{ needs.unit.result }}
           PACKAGE_RESULT: ${{ needs.package.result }}
-        run: test "$CHECKS_RESULT" = success && test "$UNIT_RESULT" = success && test "$PACKAGE_RESULT" = success
+          IMAGE_RESULT: ${{ needs.image.result }}
+        run: test "$CHECKS_RESULT" = success && test "$UNIT_RESULT" = success && test "$PACKAGE_RESULT" = success && test "$IMAGE_RESULT" = success

@@ -27,9 +27,9 @@ Start from the router's health and readiness:
 
 - If a request to `/health` fails, query the peer's `/ready` to identify the lease holder. Inspect the router process, host, and network path.
 - If `/health` reports `standby`, send traffic and lifecycle actions to the active lease holder.
-- If `/health` reports `fenced`, identify the current lease holder and remove the fenced router from the load balancer.
+- If `/health` reports `fenced`, identify the current lease holder and remove the fenced router from the load balancer. A fenced router whose `/health` answers HTTP 503 lost its own lease. It exits when it can reach the lease store, and its supervisor restarts it as the standby. If it keeps answering 503, check its path to the API server, the witness or the lease file's storage.
 - If `/health` reports `maintenance`, follow `/narwhal/lifecycle` through the engine wave until readiness returns.
-- If `/health` reports `degraded`, read `reason` in `/ready`. It names degraded monitoring, a lease that expired, pending engine identity validation, or no available engines.
+- If `/health` reports `degraded`, read `reason` in `/ready`. It names degraded monitoring, an expired lease, pending engine identity validation, or no available engines.
 - If both routers return HTTP 503 from `/ready`, compare their refusal reasons. Inspect backend health, lifecycle holds, engine monitoring, the lease holder, and state handoff freshness.
 
 For rising client errors:
@@ -67,11 +67,11 @@ Procedures by path:
 
 ## Fleet overload with healthy engines
 
-Use this procedure when HTTP 429, 503, or 504 responses rise while engines pass health checks. If the router has ejected or held engines, follow [Engine and whole-wave recovery](troubleshoot/01-Engine-Recovery.md) first.
+If the router ejected or held engines, follow [Engine and whole-wave recovery](troubleshoot/01-Engine-Recovery.md) first.
 
 ### Classify outcomes by reason
 
-Each rejected, refused, expired, or failed request increments one outcome counter on the router's `/metrics`, labelled with the [outcome reason](telemetry/01-Journal.md#outcome-reasons) that ended it. Query each counter over the incident window, grouped by its label:
+Each rejected, refused, expired, or failed request increments one outcome counter on `/metrics`, labelled with the [outcome reason](telemetry/01-Journal.md#outcome-reasons) that ended it. Query each counter over the incident window:
 
 ```text
 sum by (reason) (increase(narwhal_rejected_total[5m]))
@@ -88,8 +88,6 @@ jq -r 'select(.terminal != null and .terminal != "completed")
   | sort | uniq -c | sort -rn
 ```
 
-Each output line counts one combination of terminal state, reason, HTTP status, error type, and error code. A null field prints as an empty column.
-
 Match the largest counts to a class:
 
 | Counter and label                                                                                           | Journal `terminal` | Client response                                    | Class                                                                                                                                                   |
@@ -104,7 +102,7 @@ Match the largest counts to a class:
 | `narwhal_expired_total{reason="handoff"}`                                                                   | `expired`          | HTTP 504 `handoff_expired`                         | [KV handoff expiries](#kv-handoff-expiries)                                                                                                             |
 | `narwhal_failed_total{reason="engine_overloaded"}`, `{reason="engine_timeout"}`, or `{reason="local_pool"}` | `failed`           | HTTP 502 or 504                                    | [Engine-side overload](#engine-side-overload)                                                                                                           |
 
-To match a response's status, error type, and code to its cause, use [Admission and refusal semantics](http-api/02-Admission-and-Responses.md#admission-and-refusal-semantics) and [Engine failure handling](http-api/03-Backend-and-Failures.md#engine-failure-handling).
+To match a response's status, error type, and code to its cause, see [Admission and refusal semantics](http-api/02-Admission-and-Responses.md#admission-and-refusal-semantics) and [Engine failure handling](http-api/03-Backend-and-Failures.md#engine-failure-handling).
 
 ### Diagnose the class
 
@@ -112,7 +110,7 @@ To match a response's status, error type, and code to its cause, use [Admission 
 
 Check: `narwhal_http_retained` reaches `narwhal_http_retained_limit`, which is the [in-flight limit](configuration/02-Serving-and-Role-Control.md#in-flight-limit) plus `serving.queue_capacity`. `narwhal_admission_inflight` stays at `narwhal_admission_inflight_limit`.
 
-Cause: requests arrive faster than admitted requests release their seats. The router rejects each arrival before it reads the body.
+Cause: requests arrive faster than admitted requests release their seats.
 
 Action: reduce ingress traffic, or add engines that passed deployment validation. Before raising the limit, choose it with the open-admission sweep in [In-flight limit and decode gaps](operate/07-Admission-Queue-and-Retry-Settings.md#in-flight-limit-and-decode-gaps).
 
@@ -130,7 +128,7 @@ Check: read `admission_price` on the refused journal rows. Its [parts](telemetry
 
 | `cause`              | Cause                                                                                                                                                                                                                         | Action                                                                                                                                                                                                              |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `queue`              | `backlog_s` (prefill work resident on the cheapest prefill engine), `elapsed_s` (time the request already waited) and `handoff_s` (wait for the first decode token after prefill) push `price_s` past the TTFT budget. | Reduce the offered rate. Add prefill capacity when `backlog_s` dominates, or decode capacity when `handoff_s` dominates. Clients can retry after `Retry-After`, which excludes the time the request already waited. |
+| `queue`              | `backlog_s` is the prefill work resident on the cheapest prefill engine. `elapsed_s` is the time the request already waited. `handoff_s` is the wait for the first decode token after prefill. Together they push `price_s` past the TTFT budget. | Reduce the offered rate. Add prefill capacity when `backlog_s` dominates, or decode capacity when `handoff_s` dominates. Clients can retry after `Retry-After`. It excludes the time the request already waited. |
 | `prompt`             | The prompt's own prefill, `own_prefill_s`, exceeds the TTFT budget.                                                                                                                                                           | Shorten the prompt, or raise `slo.ttft_s`. Draining the prefill backlog does not clear this cause.                                                                                                                  |
 | `aggregate_unpriced` | Zero prefill engines are live, and every candidate engine carries decode work.                                                                                                                                                | Check `pools.prefill` and `ejected` in `/narwhal/state`, then restore a live prefill engine. `controller.min_prefill` sets the [prefill role floor](configuration/02-Serving-and-Role-Control.md#role-floors).      |
 
@@ -151,8 +149,6 @@ Check: read `queue_waits` on the expired journal rows, and `narwhal_queue_wait_s
 | `queue_timeout` | `admission`                 | Every admission seat stayed held for `serving.queue_timeout_s`.                                                                                  | Treat as [in-flight limit](#in-flight-limit-rejections) pressure.                             |
 | `queue_timeout` | `prefill`                   | Every prefill engine's [seats](configuration/02-Serving-and-Role-Control.md#engine-seats) stayed full for the rest of `serving.queue_timeout_s`. | Reduce the offered rate, or add prefill capacity.                                             |
 | `deadline`      | any                         | The request reached `serving.request_timeout_s`.                                                                                                 | Compare `queue_waits`, `ttft_s`, and `upstream_seconds` to find the stage that used the time. |
-
-Raising `serving.queue_timeout_s` lengthens waits without adding seats.
 
 #### KV handoff expiries
 
@@ -176,13 +172,10 @@ Action: reduce the offered rate, or add capacity. In `open` mode, compare a run 
 
 1. Keep the request mix, `serving.max_connections`, queue settings, and timeouts fixed.
 2. Test two offered rates under those conditions.
-3. Compare completed throughput and the share of requests meeting the service-level objective, from `narwhal_served_total` and `narwhal_slo_met_total`.
-4. Reduce ingress traffic, or add a fleet that passed deployment validation, before raising a limit.
+3. Compare completed throughput and the share of requests meeting the SLO, from `narwhal_served_total` and `narwhal_slo_met_total`.
 
-The fix has worked when the counter you matched in the table above stops rising at the same offered rate.
-
-Before you change an admission, queue, retry or in-flight setting, read [Choosing admission, queue and retry settings](operate/07-Admission-Queue-and-Retry-Settings.md) for the client outcomes of each value.
+The fix works when the counter you matched in the table stops rising at the same offered rate. Before you change an admission, queue, retry or in-flight setting, read [Choosing admission, queue and retry settings](operate/07-Admission-Queue-and-Retry-Settings.md) for the client outcomes of each value.
 
 ## Validating recovery
 
-Run the [release validation drills](operate/05-Release-Drills.md#validating-every-release).
+Run the [release validation drills](operate/05-Release-Drills.md#validating-every-release). To reproduce an engine that stops answering without ending its process, freeze its container with `docker pause`, as the [frozen engine drill](operate/05-Release-Drills.md#frozen-engine-drill) describes. Check the recovery with `narwhal fleet status`.

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from dataclasses import fields
@@ -27,7 +28,8 @@ from .model import (
 
 
 def load(path: str | Path) -> FleetConfig:
-    raw = json.loads(Path(path).read_text(), parse_constant=_reject_constant)
+    data = Path(path).read_bytes()
+    raw = json.loads(data.decode(), parse_constant=_reject_constant)
     try:
         validate_document(raw, FLEET)
     except ContractVersionError as exc:
@@ -38,7 +40,6 @@ def load(path: str | Path) -> FleetConfig:
             problems.append(f"missing required key {key!r}")
     if problems:
         raise ValueError(f"{path}: " + "; ".join(problems))
-    # Invalid values read as placeholders until every problem is collected.
     engines = []
     if not isinstance(raw["engines"], list):
         problems.append("engines must be a list")
@@ -57,6 +58,10 @@ def load(path: str | Path) -> FleetConfig:
         slo = SLO(
             ttft_s=_read_float(problems, "slo.ttft_s", slo_raw.get("ttft_s")),
             tpot_s=_read_float(problems, "slo.tpot_s", slo_raw.get("tpot_s")),
+            router_overhead_s=_read_float(
+                problems, "slo.router_overhead_s", slo_raw.get("router_overhead_s", 0.0)
+            ),
+            origin=_read_str(problems, "slo.origin", slo_raw.get("origin", "configured")),
         )
     controller_raw = _read_section(problems, raw, "controller")
     serving_raw = _read_section(problems, raw, "serving")
@@ -476,6 +481,7 @@ def load(path: str | Path) -> FleetConfig:
     if len(seen) != len(engines):
         raise ValueError(f"{path} repeats an instance id")
     cfg.validate(str(path))
+    cfg.source_sha256 = hashlib.sha256(data).hexdigest()
     return cfg
 
 
@@ -503,16 +509,15 @@ _KNOWN_KEYS = {
     "hardware",
 }
 
-_SLO_KEYS = {"ttft_s", "tpot_s"}
+_SLO_KEYS = {"ttft_s", "tpot_s", "router_overhead_s", "origin"}
 _ENGINE_SPEC_KEYS = {"iid", "url", "role", "pin", "attestation_url", "shared_device"}
 _SHARED_DEVICE_KEYS = {"group", "gpu_uuid", "device_allowance", "gpu_memory_utilization"}
 
 
 def read_engine_spec(raw: object, label: str = "engine", *, strict: bool = True) -> EngineSpec:
-    """Read one engine entry as the fleet file holds it; raise ValueError naming each problem.
+    """Read one engine entry as the fleet file holds it. Raise ValueError naming each problem.
 
-    With `strict` false, keys this release does not know are ignored, as a document a later
-    release wrote may carry them.
+    With `strict` false, the reader ignores keys that this release does not know.
     """
     problems: list[str] = []
     spec = _read_engine(problems, label, raw, strict=strict)
@@ -663,7 +668,7 @@ def _contract_connector(engine_raw: dict[str, Any]) -> str:
 
 
 def _reject_constant(name: str) -> NoReturn:
-    # Fleet values must be finite; NaN passes every range comparison.
+    # Fleet values must be finite. NaN passes every range comparison.
     raise ValueError(f"non-finite JSON constant {name}")
 
 

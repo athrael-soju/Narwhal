@@ -1,5 +1,3 @@
-"""Project phase pressure and resident work for a proposed role split."""
-
 from __future__ import annotations
 
 import math
@@ -125,8 +123,7 @@ class SplitSnapshot:
         if demand is None:
             demand = priced or self.demand
         elif priced is not None and prefill != self.current_prefill:
-            # An explicit decode envelope remains a floor, while the candidate
-            # role mix supplies the phase costs and measured-domain verdict.
+            # An explicit decode envelope remains a floor; the role mix supplies phase costs.
             demand = replace(
                 demand,
                 prefill_engines=priced.prefill_engines,
@@ -143,12 +140,10 @@ class SplitSnapshot:
                 self.resident_prefill_s / (prefill * self.ttft_slo),
             )
         tpot_ratio = demand.decode_engines / (decode * self.utilization)
-        # Only current residents form the simultaneous decode batch. Resident decode
-        # requests stay on their engine after a role change.
+        # Resident decode requests stay on their engine after a role change.
         resident_engines = max(decode, self.active_decode_instances or self.current_decode)
         tokens = self.resident_decode_tokens / resident_engines
         requests = self.resident_decode_requests / resident_engines
-        # A fractional per-engine average checks one request on each busy engine.
         active_requests = 1.0 if 0 < requests < 1 else requests
         active_tokens = tokens / requests if 0 < requests < 1 else tokens
         profiles = next(
@@ -269,16 +264,7 @@ class SplitScorer:
     def decode_wait_ratios(
         self, decodes: Iterable[int], refused_s: float = 0.0, refused_span_s: float = 0.0
     ) -> tuple[tuple[int, float], ...]:
-        """Return each decode engine count's largest slot wait over the remaining TTFT budget.
-
-        Decode legs waiting for a seat inside their engine, waiting decode requests and requests
-        in prefill before their decode leg is placed take the pool's slots in handoff order, as
-        decode admission projects them. A request past its TTFT
-        deadline at handoff adds nothing. The requests admission refused for their slot wait
-        follow them, each with its whole TTFT budget: those of the `refused_s` interval with the
-        most refusals within the last `refused_span_s` seconds. The measured handoff delay,
-        scaled to each count, is a floor over the TTFT target.
-        """
+        """Return each decode engine count's largest slot wait over the remaining TTFT budget."""
         current = len(self.monitor.pool(Role.DECODE))
         handoff = self.scheduler.handoff_s() * current / self.scheduler.slo.ttft_s
         queued = [r for inst in self.monitor.instances.values() for r in inst.prefill.values()]
@@ -293,7 +279,6 @@ class SplitScorer:
             if refused_s > 0
             else []
         )
-        # A refused request takes its slot behind every admitted request.
         last = max((first for first, _, _ in occupancy.queued), default=0.0) if occupancy else 0.0
         rows = []
         for decode in decodes:
@@ -342,7 +327,6 @@ class SplitScorer:
 
         waiting = [row for row in self.monitor.waiting.values() if row.phase is Phase.PREFILL]
         if request is not None:
-            # Waiting requests are keyed by request ID.
             queued = self.monitor.waiting.get(request.rid)
             if queued is None or queued.phase is not Phase.PREFILL:
                 waiting.append(request)
@@ -410,11 +394,7 @@ class SplitScorer:
         prefills: Collection[int] | None = None,
         refused_span_s: float = 0.0,
     ) -> SplitSnapshot:
-        """Resolve live request and profile inputs into immutable values.
-
-        Splits cover the live engines; unavailable engines add no capacity.
-        `prefills` limits role-mix pricing to those splits.
-        """
+        """Resolve live request and profile inputs into immutable values."""
         instances = tuple(self.scheduler.live_instances())
         profiles = tuple(
             profile
@@ -429,8 +409,7 @@ class SplitScorer:
         waiting = tuple(self.monitor.waiting.values())
         resident_prefill = 0.0
         resident_covered = True
-        # Each engine batches its seated decode legs. A leg past the engine's sequence limit
-        # waits inside the engine, and its request's prefill starts when the leg is seated.
+        # A leg past the engine's sequence limit waits inside it; its prefill starts once seated.
         seat_waiting = self.monitor.seat_waiting()
         seated_requests, seated_tokens = 0, 0
         for inst in instances:
@@ -462,7 +441,6 @@ class SplitScorer:
         )
         current_prefill = sum(inst.role is Role.PREFILL for inst in instances)
         profile_options_list: list[tuple[int, tuple[Profile, ...]]] = []
-        # Engines that run prefill under each split.
         prefill_iids: dict[int, set[str]] = {}
         for prefill in range(1, len(instances)):
             if prefills is not None and prefill not in prefills:

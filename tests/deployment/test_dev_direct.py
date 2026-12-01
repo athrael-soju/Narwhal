@@ -1,5 +1,7 @@
+import contextlib
 import copy
 import hashlib
+import io
 import json
 import os
 import random
@@ -17,9 +19,9 @@ import httpx
 
 from narwhal.backends import load
 from narwhal.backends.llamacpp.dev import PROBE_OUTPUT_TOKENS, LlamacppDirect
-from narwhal.deployment import native_engine
-from narwhal.deployment.direct_start import DirectEngine, DirectStart, NominalFigures
-from narwhal.dev import direct, lifecycle, template
+from narwhal.deployment import direct_start, native_engine, run_record
+from narwhal.deployment.direct_start import DirectEngine, DirectStart, NominalFigures, measure
+from narwhal.dev import direct, launch, lifecycle, template
 from narwhal.dev.template import _check_free_ports, _read_template
 from narwhal.profiling.store import ProfileStore
 
@@ -29,8 +31,6 @@ VERSION = "version: 1.0.0-dev (build 12365, commit ae93877c8)\nbuilt with a comp
 
 
 class Simulated(DirectStart):
-    """Starts the simulated engine in place of an engine binary."""
-
     # The port of an engine that exits at once.
     crash: int | None = None
 
@@ -134,13 +134,13 @@ class DirectInitTests(DirectInstance):
 
     def test_init_checks_the_engine_binary_the_model_file_and_host_memory(self):
         for changes, message in (
-            ({"engine_binary": None}, "requires --engine-binary and --model"),
+            ({"engine_binary": None}, "requires an engine binary and a model file"),
             ({"engine_binary": self.model}, "engine binary must name an executable file"),
             ({"model_path": self.folder / "absent.gguf"}, "model path must name a copy of"),
             ({"model_path": Path(__file__)}, "SHA-256 differs from the pinned model revision"),
             ({"engine_count": 9}, "requires 2 to 8 engines"),
-            ({"gpu_uuid": "GPU-1"}, "this template takes no --gpu"),
-            ({"engine_memory_mib": 4096}, "this template takes no --engine-memory-mib"),
+            ({"gpu_uuid": "GPU-1"}, "starts its engines directly takes no GPU"),
+            ({"engine_memory_mib": 4096}, "starts its engines directly takes no memory in MiB"),
         ):
             with self.subTest(changes=list(changes)), self.assertRaisesRegex(ValueError, message):
                 self.init(**changes)
@@ -157,34 +157,13 @@ class DirectInitTests(DirectInstance):
         with patch.object(direct, "_available_mib", return_value=100):
             self.init()
 
-    def test_a_repeated_init_keeps_the_instance_and_names_each_conflict(self):
-        self.init(port_base=(base := free_port_base(2)))
-        before = (self.root / "instance.json").read_text()
-        self.assertEqual(template.materialize(self.root), self.root)
-        self.init(port_base=base)
-        with self.assertRaisesRegex(
-            ValueError,
-            "conflicts with --engine-count, --port-base, --no-accelerator; "
-            "create a fresh instance with narwhal dev init",
-        ):
-            self.init(engine_count=4, port_base=base + 10, accelerated=False)
-        self.assertEqual((self.root / "instance.json").read_text(), before)
-        # A stock template leaves the instance's own engine count and ports alone.
-        self.assertEqual(
-            template.materialize(self.root, template=copy.deepcopy(self.spec)), self.root
-        )
-        changed = copy.deepcopy(self.spec)
-        changed["runtime"]["slots"] = 4
-        with self.assertRaisesRegex(ValueError, "conflicts with --template"):
-            template.materialize(self.root, template=changed)
-
     def test_a_template_that_launches_engines_takes_no_direct_setting(self):
-        with self.assertRaisesRegex(ValueError, "takes no --engine-binary or --no-accelerator"):
+        with self.assertRaisesRegex(ValueError, "takes no engine binary or accelerator"):
             template.materialize(self.root, engine_binary=Path(sys.executable))
 
-    def test_an_instance_keeps_the_way_its_engines_start(self):
+    def test_an_instance_is_written_once(self):
         self.init()
-        with self.assertRaisesRegex(ValueError, "starts its engines another way"):
+        with self.assertRaisesRegex(ValueError, "already holds an instance"):
             template.materialize(self.root, template=template.default_template())
 
 
@@ -210,51 +189,58 @@ class DirectLifecycleTests(DirectInstance):
         self.init()
         other = self.folder / "other"
         other.mkdir()
-        alive = {"name": "engine-1", "identity": {"pid": os.getpid()}}
+        leader = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True
+        )
+        self.addCleanup(leader.wait)
+        self.addCleanup(leader.kill)
+        alive = {"name": "engine-1", "identity": native_engine.process_identity(leader.pid)}
         launched = {"phase": "launched", "processes": [alive]}
         (other / "lifecycle.json").write_text(json.dumps(launched))
         lifecycle._started_elsewhere(other, record=True)
         with self.assertRaisesRegex(ValueError, f"a fleet is already up in {other}"):
             lifecycle.up(self.root)
         self.assertFalse((self.root / "lifecycle.json").exists())
-        self.assertEqual(lifecycle.up(self.root, alongside=True)["status"], "launched")
+        self.assertEqual(lifecycle.up(self.root, alongside=True)["status"], "ready")
         self.stop()
-        # A fleet whose processes ended holds nothing, though its record says launched.
         ended = subprocess.Popen([sys.executable, "-c", ""])
         ended.wait()
         dead = {"name": "engine-1", "identity": {"pid": ended.pid}}
         (other / "lifecycle.json").write_text(json.dumps({**launched, "processes": [dead]}))
         self.assertFalse(lifecycle._fleet_up(other))
-        # An instance whose lock is held is starting or changing.
+        reused = {"name": "engine-1", "identity": {**alive["identity"], "boot_id": "other-boot"}}
+        (other / "lifecycle.json").write_text(json.dumps({**launched, "processes": [reused]}))
+        self.assertFalse(lifecycle._fleet_up(other))
         with lifecycle.locked(other):
             self.assertTrue(lifecycle._fleet_up(other))
         (other / "lifecycle.json").write_text(json.dumps({"phase": "stopped", "processes": []}))
-        self.assertEqual(lifecycle.up(self.root)["status"], "launched")
+        self.assertEqual(lifecycle.up(self.root)["status"], "ready")
         self.stop()
         self.assertEqual(lifecycle._started_elsewhere(other, record=False), [])
 
-    def test_up_verify_status_and_down_run_the_fleet(self):
+    def test_up_verifies_the_fleet_and_status_and_down_follow_it(self):
         self.init()
-        launched = lifecycle.up(self.root)
+        started = lifecycle.up(self.root)
         self.addCleanup(self.stop)
-        self.assertEqual(launched["status"], "launched")
-        run = Path(launched["run"])
-        store = ProfileStore(run / "profiles.json")
+        self.assertEqual(started["status"], "ready")
+        run = Path(started["run"])
+        store = ProfileStore(Path(json.loads((run / "fleet.json").read_text())["profiles"]["path"]))
         profiles = [store.get(iid) for iid in ("n1", "n2")]
         self.assertTrue(all(profile.nominal for profile in profiles))
         self.assertEqual(
             (profiles[0].ttft_b, profiles[0].tpot_intercept, profiles[0].decode_max_requests),
             (0.0001, 0.002, 2),
         )
-        self.assertEqual(lifecycle.status(self.root)["status"], "launched")
-        verified = lifecycle.verify(self.root)
-        self.assertEqual(verified["status"], "ready")
-        self.assertTrue(verified["reply"].strip())
+        evidence = Path(launch.verification(run))
+        self.assertEqual(evidence, run / "launch/stages/verify/attempt-1")
+        self.assertTrue(json.loads((evidence / "routed.json").read_text())["reply"].strip())
         status = lifecycle.status(self.root)
         self.assertEqual((status["status"], status["problems"]), ("ready", []))
         self.assertEqual(sorted(status["processes"]), ["engine-1", "engine-2", "router"])
-        with self.assertRaisesRegex(ValueError, "the fleet is already up"):
-            lifecycle.up(self.root)
+        again = lifecycle.up(self.root)
+        self.assertEqual((again["status"], again["run"]), ("ready", started["run"]))
+        record = run_record.read(run / launch.RECORD)
+        self.assertEqual(record["stages"]["verify"]["attempt"], 1)
         self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
         instance = lifecycle.instance(self.root)
         ports = instance["ports"]
@@ -263,6 +249,73 @@ class DirectLifecycleTests(DirectInstance):
     def stop(self):
         if json.loads((self.root / "lifecycle.json").read_text())["phase"] != "stopped":
             lifecycle.down(self.root)
+
+    def test_up_hands_an_exported_engine_key_to_the_engines_and_the_fleet_clients(self):
+        class Keyed(Simulated):
+            key_variable = "SIMULATED_ENGINE_KEY"
+
+        key = "synthetic-engine-key-" + "0" * 43
+        backend = replace(load("llamacpp"), direct=Keyed)
+        with (
+            patch.dict(os.environ, {"NARWHAL_ENGINE_API_KEY": key}),
+            patch.object(direct, "load_backend", return_value=backend),
+            patch.object(launch.SUPERVISOR, "start", wraps=launch.SUPERVISOR.start) as start,
+            patch.object(launch, "measure", wraps=launch.measure) as measured,
+        ):
+            self.init()
+            run = Path(lifecycle.up(self.root)["run"])
+            self.addCleanup(self.stop)
+        engines = [c.args[0] for c in start.call_args_list if c.args[0].name.startswith("engine")]
+        self.assertEqual([spec.name for spec in engines], ["engine-1", "engine-2"])
+        self.assertTrue(all(spec.environment["SIMULATED_ENGINE_KEY"] == key for spec in engines))
+        self.assertEqual(measured.call_args.args[3], {"authorization": f"Bearer {key}"})
+        for fleet in (self.root / "fleet.json", run / "fleet.json"):
+            self.assertEqual(
+                json.loads(fleet.read_text())["engine"]["engine_api_key_env"],
+                "NARWHAL_ENGINE_API_KEY",
+            )
+        self.assertNotIn(key, "".join(p.read_text() for p in run.rglob("*.json")))
+
+    def test_a_keyed_fleet_names_engines_that_refuse_an_unkeyed_metrics_scrape(self):
+        keyed = {
+            "engine": {"backend": "llamacpp", "engine_api_key_env": "NARWHAL_ENGINE_API_KEY"},
+            "engines": [{"iid": "n1", "url": "http://192.0.2.10:18101"}],
+        }
+        path = load("llamacpp").metrics.path
+        for fleet, status, notice in (
+            (keyed, 401, True),
+            (keyed, 200, False),
+            ({**keyed, "engine": {"backend": "llamacpp"}}, 401, False),
+        ):
+            seen: list[httpx.Request] = []
+
+            def answer(request, status=status, seen=seen):
+                seen.append(request)
+                return httpx.Response(status)
+
+            with (
+                self.subTest(status=status, keyed="engine_api_key_env" in fleet["engine"]),
+                httpx.Client(transport=httpx.MockTransport(answer)) as client,
+                contextlib.redirect_stderr(io.StringIO()) as printed,
+            ):
+                launch._report_closed_metrics(client, fleet)
+            lines = printed.getvalue().splitlines()
+            if notice:
+                self.assertEqual(len(lines), 1)
+                self.assertIn(f"answer {path} with HTTP 401", lines[0])
+                self.assertEqual(str(seen[0].url), "http://192.0.2.10:18101" + path)
+                self.assertNotIn("authorization", seen[0].headers)
+            else:
+                self.assertEqual(lines, [])
+
+    def test_up_refuses_an_exported_engine_key_for_engines_that_take_none(self):
+        with patch.dict(os.environ, {"NARWHAL_ENGINE_API_KEY": "synthetic-engine-key"}):
+            self.init()
+            with self.assertRaisesRegex(
+                ValueError, "take no API key: unset NARWHAL_ENGINE_API_KEY"
+            ):
+                lifecycle.up(self.root)
+        self.assertEqual(lifecycle.status(self.root)["status"], "stopped")
 
     def test_every_engine_is_measured_while_all_of_them_serve(self):
         together = threading.Barrier(4, timeout=5)
@@ -277,19 +330,17 @@ class DirectLifecycleTests(DirectInstance):
                 return NominalFigures(reply["factor"] * 0.001, reply["factor"] * 0.01, 8192, 2)
 
         def handle(request: httpx.Request) -> httpx.Response:
-            # Every request of the fleet is in flight before any of them returns.
             together.wait()
             host = request.url.host
             with lock:
                 served[host] = served.get(host, 0) + 1
                 nth = served[host]
-            # The first engine's replies report 1 and 3, the second engine's 10 and 30.
             return httpx.Response(200, json={"factor": (1 if host == "e1" else 10) * (2 * nth - 1)})
 
         fleet = {"model": "m", "engines": [{"iid": f"n{i}", "url": f"http://e{i}"} for i in (1, 2)]}
         client = httpx.Client(transport=httpx.MockTransport(handle))
-        with patch.object(direct.httpx, "Client", return_value=client) as built:
-            figures = direct._measure(Loaded(), fleet, self.spec["runtime"])
+        with patch.object(direct_start.httpx, "Client", return_value=client) as built:
+            figures = measure(Loaded(), fleet, self.spec["runtime"])
         self.assertEqual(built.call_args.kwargs["limits"].max_connections, 4)
         self.assertEqual(served, {"e1": 2, "e2": 2})
         self.assertAlmostEqual(figures["n1"].prefill_token_s, 0.002)
@@ -312,10 +363,10 @@ class DirectLifecycleTests(DirectInstance):
         client = httpx.Client(transport=httpx.MockTransport(handle))
         started = time.monotonic()
         with (
-            patch.object(direct.httpx, "Client", return_value=client),
+            patch.object(direct_start.httpx, "Client", return_value=client),
             self.assertRaises(httpx.HTTPStatusError),
         ):
-            direct._measure(Simulated(), fleet, self.spec["runtime"])
+            measure(Simulated(), fleet, self.spec["runtime"])
         self.assertLess(time.monotonic() - started, 2)
 
         class Idle(Simulated):
@@ -323,7 +374,7 @@ class DirectLifecycleTests(DirectInstance):
                 return 0
 
         with self.assertRaisesRegex(ValueError, "at least one request"):
-            direct._measure(Idle(), fleet, self.spec["runtime"])
+            measure(Idle(), fleet, self.spec["runtime"])
 
     def test_an_engine_that_exits_fails_up_and_stops_the_engine_that_started(self):
         self.init()
@@ -334,30 +385,87 @@ class DirectLifecycleTests(DirectInstance):
         ):
             lifecycle.up(self.root)
         state = json.loads((self.root / "lifecycle.json").read_text())
-        self.assertEqual(state["phase"], "stopped")
+        self.assertEqual(state["phase"], "failed")
         self.assertIn("became healthy", state["failure"]["message"])
-        self.assertEqual(state["stopped"], ["engine-1"])
-        survivor = state["processes"][0]["identity"]
-        self.assertFalse(native_engine._owns_process(survivor))
+        self.assertEqual(state["processes"], [])
         _check_free_ports({first}, "127.0.0.1")
         self.assertEqual(lifecycle.status(self.root)["status"], "stopped")
 
+    def test_up_tells_the_operator_about_a_stale_lock(self):
+        self.init()
+        with (
+            patch("narwhal.dev.launch.measure", side_effect=ValueError("measurement failed")),
+            self.assertRaisesRegex(ValueError, "measurement failed"),
+        ):
+            lifecycle.up(self.root)
+        self.addCleanup(self.stop)
+        state = json.loads((self.root / "lifecycle.json").read_text())
+        directory = Path(state["run"]) / "launch"
+        ended = subprocess.Popen([sys.executable, "-c", "pass"])
+        ended.wait()
+        record = run_record.read(directory)
+        owner = {**run_record.owner(), "pid": ended.pid}
+        record["lock"] = {"owner": owner, "acquired_at": time.time()}
+        run_record.write(directory, record)
+        with contextlib.redirect_stderr(io.StringIO()) as progress:
+            lifecycle.up(self.root)
+        self.assertIn(
+            f"narwhal: deploy run: this run found a stale lock of pid {ended.pid} of",
+            progress.getvalue(),
+        )
+
+    def test_a_failed_up_resumes_at_the_stage_that_failed(self):
+        self.init()
+        with (
+            patch("narwhal.dev.launch.measure", side_effect=ValueError("measurement failed")),
+            self.assertRaisesRegex(ValueError, "measurement failed"),
+        ):
+            lifecycle.up(self.root)
+        self.addCleanup(self.stop)
+        state = json.loads((self.root / "lifecycle.json").read_text())
+        self.assertEqual(state["phase"], "failed")
+        engines = {record["name"]: record["identity"] for record in state["processes"]}
+        self.assertEqual(sorted(engines), ["engine-1", "engine-2"])
+        self.assertTrue(all(map(native_engine.owns_process, engines.values())))
+        self.assertEqual(lifecycle.status(self.root)["status"], "degraded")
+        attempt = Path(state["run"]) / "launch/stages/engine-start/attempt-1"
+        for name in engines:
+            with (attempt / f"{name}.log").open("a") as log:
+                log.write("served a request\n")
+        (attempt / "slot-files" / "slot-0.bin").write_bytes(b"kv")
+        with contextlib.redirect_stderr(io.StringIO()) as progress:
+            launched = lifecycle.up(self.root)
+        self.assertEqual(Path(launched["run"]), Path(state["run"]))
+        resumed_at = [line for line in progress.getvalue().splitlines() if "resuming" in line]
+        self.assertEqual(resumed_at, [f"resuming {state['run']} at profile"])
+        state = json.loads((self.root / "lifecycle.json").read_text())
+        self.assertEqual(state["phase"], "ready")
+        resumed = {record["name"]: record["identity"] for record in state["processes"]}
+        self.assertEqual({name: resumed[name] for name in engines}, engines)
+        self.assertEqual(lifecycle.status(self.root)["status"], "ready")
+        lifecycle.down(self.root)
+        self.assertNotEqual(lifecycle.up(self.root)["run"], launched["run"])
+
     def test_a_failed_verification_and_a_dead_engine_degrade_the_instance(self):
         self.init()
-        lifecycle.up(self.root)
-        self.addCleanup(self.stop)
-        self.assertEqual(lifecycle.verify(self.root)["status"], "ready")
         with (
-            patch.object(direct, "VERIFY_BODY", {"prompt": "x", "max_tokens": 0}),
-            self.assertRaises(httpx.HTTPStatusError),
+            patch.object(launch, "DIRECT_VERIFY_BODY", {"prompt": "x", "max_tokens": 0}),
+            self.assertRaises(httpx.HTTPStatusError) as failed,
         ):
-            lifecycle.verify(self.root)
+            lifecycle.up(self.root)
+        self.addCleanup(self.stop)
+        self.assertEqual(failed.exception.run_stage, "verify")
+        state = json.loads((self.root / "lifecycle.json").read_text())
+        self.assertEqual((state["phase"], state["failure"]["stage"]), ("failed", "verify"))
         status = lifecycle.status(self.root)
         self.assertEqual(status["status"], "degraded")
-        self.assertIn("verification failed", " ".join(status["problems"]))
-        self.assertEqual(lifecycle.verify(self.root)["status"], "ready")
+        self.assertIn(state["failure"]["message"], status["problems"])
+        with contextlib.redirect_stderr(io.StringIO()) as progress:
+            self.assertEqual(lifecycle.up(self.root)["status"], "ready")
+        self.assertIn(f"resuming {state['run']} at verify", progress.getvalue())
+        self.assertEqual(lifecycle.status(self.root)["status"], "ready")
         state = json.loads((self.root / "lifecycle.json").read_text())
-        native_engine._terminate(state["processes"][0]["identity"])
+        native_engine.terminate(state["processes"][0]["identity"])
         status = lifecycle.status(self.root)
         self.assertEqual(status["status"], "degraded")
         self.assertIn("engine-1 process identity expired", status["problems"])
@@ -366,7 +474,7 @@ class DirectLifecycleTests(DirectInstance):
         self.init()
         with (
             patch.object(Simulated, "check", return_value="simulated-2"),
-            self.assertRaisesRegex(ValueError, "engine binary changed after dev init"),
+            self.assertRaisesRegex(ValueError, "engine binary changed after the instance was"),
         ):
             lifecycle.up(self.root)
         self.model.write_bytes(b"another file")

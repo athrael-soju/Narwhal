@@ -8,7 +8,13 @@ description: Reconcile client offers with the Narwhal router journal and record 
 
 `requests.jsonl` holds one terminal record per scheduled offer, identified by request sequence and `client_rid`.
 
-A scheduling miss records `sent: false` and outcome `client_schedule_miss`. A sent offer records its scheduled and actual starts, HTTP status, output count, input count, time to first token (TTFT), time per output token (TPOT), and any error detail at termination.
+A scheduling miss records `sent: false` and outcome `client_schedule_miss`. A sent offer records these at termination:
+
+- its scheduled and actual starts
+- the HTTP status
+- the output count and input count
+- time to first token (TTFT) and time per output token (TPOT)
+- any error detail
 
 A response is complete when:
 
@@ -28,7 +34,7 @@ The join key is `client_rid`. The client sends it as the offer's `x-request-id` 
 Deployment attainment is `within_candidate_limits / offered` from the client `summary.json`. The numerator counts completed responses within the TTFT limit and, for outputs over one token, the TPOT limit. The denominator counts every scheduled scored offer, including unsent scheduling misses.
 
 - A timeout or disconnect after partial output counts as a miss.
-- The warmup in `warmup.json` is excluded from scoring.
+- Scoring excludes the warmup in `warmup.json`.
 
 ## Checking throughput denominators and client limits
 
@@ -45,15 +51,17 @@ Before assigning a serving throughput ceiling, compare:
 
 Each trial writes to a new directory with mode `0700` and creates its files with mode `0600`.
 
-The trial `manifest.json` records the management checkout Git revision and the helper SHA-256. The router journal `meta` row records the installed router package version, Git description, and source digest.
+The router journal `meta` row records the installed router package version, Git description, and source digest.
 
 ## Confirming KV transfer after load
 
-Run the post-load KV ring on the router, as in the [initial capacity trial](../deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial):
+Run the post-load KV ring on the router's host with the fleet file that `fleet-limits` wrote, as in the [initial capacity trial](../deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial):
 
 ```bash
-.venv/bin/narwhal-check --fleet runs/deployment/fleet.json --ring
+narwhal-check --fleet <fleet-limits fleet> --ring
 ```
+
+`runs/deployment/fleet.json` is the fleet before `finalize-fleet` and `fleet-limits`. With it, the ring edges pass but the `profile` gate fails on every engine, and the command exits 1.
 
 ## Recording deployment acceptance
 

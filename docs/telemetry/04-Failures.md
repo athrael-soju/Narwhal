@@ -6,9 +6,7 @@ description: Metrics for engine monitoring degradation and engine breaker state 
 
 ## Engine monitoring degradation
 
-The router runs a monitoring pass every `controller.monitor_interval_s` seconds. After `controller.monitor_failure_limit` consecutive passes with a failed stage, the router admits no new requests until a pass completes with every stage successful. The [stage table](../concepts/03-Failure-and-State.md#monitoring-and-readiness) names each stage and its work.
-
-These metrics track failed passes, monitoring-deadline delay and event-loop CPU time:
+The router runs a monitoring pass every `controller.monitor_interval_s` seconds. After `controller.monitor_failure_limit` consecutive passes with a failed stage, the router admits no new requests until a pass completes with every stage successful. The [stage table](../concepts/03-Failure-and-State.md#monitoring-and-readiness) names each stage.
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
@@ -21,11 +19,9 @@ These metrics track failed passes, monitoring-deadline delay and event-loop CPU 
 | `narwhal_event_loop_lag_high_water_seconds` | gauge | | Largest monitoring-deadline delay since router start. |
 | `narwhal_event_loop_busy_seconds_total` | counter | | CPU seconds the router's event-loop thread used since the monitoring loop started. |
 
-`rate(narwhal_event_loop_busy_seconds_total[5m])` is the share of wall time the event-loop thread spends on CPU, from `0` to `1`. The router updates the counter each time the monitoring loop wakes, at a scheduled monitoring deadline or on an urgent control wake.
+`rate(narwhal_event_loop_busy_seconds_total[5m])` is the share of wall time the event-loop thread spends on CPU, `0` to `1`.
 
 ## Engine breaker state
-
-These metrics track each engine's failure streaks, verification probes, and placement holds:
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
@@ -52,7 +48,7 @@ For the action the breaker takes on each class at `recovery.eject_after` consecu
 
 ### Dropped connections
 
-A dropped connection is an engine connection that closes or resets after the router sent the request and before the response body completes. The breaker counts it as `timeout` evidence on prefill and decode legs alike, so `recovery.eject_after` dropped connections in a row start a health probe and no inference hold. The request's [outcome reason](01-Journal.md#outcome-reasons) is `engine_connection`, and with `recovery.failure_quarantine_s` above `0` a [covered engine](../concepts/03-Failure-and-State.md#failure-evidence) enters a timed quarantine.
+A dropped connection closes or resets after the router sent the request and before the response body completes. The breaker counts it as `timeout` evidence on prefill and decode legs alike. After `recovery.eject_after` dropped connections in a row, the breaker starts a health probe and no inference hold. The request's [outcome reason](01-Journal.md#outcome-reasons) is `engine_connection`. When `recovery.failure_quarantine_s` is above `0`, a [covered engine](../concepts/03-Failure-and-State.md#failure-evidence) enters a timed quarantine.
 
 ### Hold kinds
 
@@ -63,28 +59,34 @@ A hold keeps a [covered](../concepts/03-Failure-and-State.md#failure-evidence) e
 | `timed` | A request leg fails and `recovery.failure_quarantine_s` is above `0`. A wait for a connection in the router's pool and an engine 4xx response other than 408 or 429 start no hold. | The deadline passes, or earlier when a `/health` answer or a passing inference probe meets the profile-match rule. |
 | `inference` | A `stream`, `inference_status`, or `kv_handoff` streak reaches `recovery.eject_after`. | An inference probe passes every recorded path and the profile-match rule holds. The hold has no deadline. |
 
-An inference hold replaces a running timed quarantine on the same engine. A hold of either kind also ends when the engine is ejected or drained, when lifecycle readmission validates it, or when another engine's ejection or drain leaves it uncovered. An uncovered engine whose streak calls for an inference probe stays in placement while the probe runs.
+An inference hold replaces a running timed quarantine on the same engine. A hold of either kind also ends in these cases:
 
-The first inference probe starts when the streak reaches `recovery.eject_after`. While the engine remains an inference suspect, outside ejection and drain, engine monitoring repeats the probe every `recovery.readmit_every` monitor intervals.
+- The router ejects or drains the engine.
+- Lifecycle readmission validates the engine.
+- The ejection or drain of another engine leaves the engine uncovered.
+
+An uncovered engine whose streak calls for an inference probe stays in placement while the probe runs.
+
+The first inference probe starts when the streak reaches `recovery.eject_after`. While the engine is an inference suspect and is not ejected or drained, engine monitoring repeats the probe every `recovery.readmit_every` monitor intervals.
 
 ### Inference probe producers
 
-An inference probe sends one request through a prefill leg and a decode leg to retest the path that failed. Each `stream` failure on a decode leg records the leg's producer against the decode engine, and `holds.inference[].recorded_producers` lists those producers. The probe retests each recorded path in turn. When a producer leg fails, the next producer runs the probe. The hold lifts once every recorded path has passed, through any producer, and the profile-match rule holds. A path recorded while a probe runs waits for the next probe.
+An inference probe sends one request through a prefill leg and a decode leg to retest the failed path. Each `stream` failure on a decode leg records the leg's producer against the decode engine. `holds.inference[].recorded_producers` lists those producers. When a producer leg fails, the next producer runs the probe. The hold lifts when every recorded path passes through any producer and the profile-match rule holds. A path recorded while a probe runs waits for the next probe.
 
 On vLLM, the probe of each path tries producers in this order:
 
 1. The recorded producer, while it is live and places prefill legs. A live engine is configured and outside any ejection, hold or drain.
-2. One other live engine that places prefill legs, choosing the engine with the fewest resident prefill requests and then by engine ID order. Prefill-role engines place prefill legs, and unpinned engines do when no prefill-role engine is live.
+2. One other live engine that places prefill legs. The probe picks the engine with the fewest resident prefill requests, and breaks ties by engine ID order. Prefill-role engines place prefill legs. Unpinned engines place them when no prefill-role engine is live.
 3. A standalone probe, which runs both legs on the held engine without a KV transfer.
 
-A vLLM engine held without a recorded producer, such as one held for `inference_status` evidence alone, verifies through the standalone probe.
+A vLLM engine held without a recorded producer verifies through the standalone probe.
 
 On SGLang, the probe pairs the held engine with a live peer in the other role:
 
-- A held prefill engine runs the prefill leg for the live decode engines in turn, starting with the one that has the fewest resident decode requests and then by engine ID order. When no decode engine is live, or every one has failed its leg, the probe is `inconclusive` with the reason `no_consumer`.
-- A held decode engine tries its recorded producer while it is live, and then one other live prefill-role engine, chosen as on vLLM. A held decode engine without a recorded producer, such as one held for `inference_status` evidence alone, tries only that other engine. With no prefill-role engine live, the probe is `inconclusive` with the reason `no_producer`. When every producer it tried has failed its leg, the engine stays held until the next probe.
+- A held prefill engine runs the prefill leg for each live decode engine in turn. It starts with the decode engine that has the fewest resident decode requests, and breaks ties by engine ID order. When no decode engine is live, or every one has failed its leg, the probe is `inconclusive` with the reason `no_consumer`.
+- A held decode engine tries its recorded producer while that producer is live. It then tries one other live prefill-role engine, chosen as on vLLM. A held decode engine without a recorded producer, tries only that other engine. With no prefill-role engine live, the probe is `inconclusive` with the reason `no_producer`. When every producer it tried has failed its leg, the engine stays held until the next probe.
 
-When a peer leg fails, the verifier records `producer_failed` or `consumer_failed` and moves to the next peer. A peer leg that waits out the router's control pool makes the probe `inconclusive`, and the verifier keeps the hold and tries again at the next probe.
+When a peer leg fails, the verifier records `producer_failed` or `consumer_failed` and moves to the next peer. When a peer leg waits out the router's control pool, the probe is `inconclusive`. The verifier keeps the hold and tries again at the next probe.
 
 ### Verification probe outcomes
 
@@ -94,14 +96,20 @@ When a peer leg fails, the verifier records `producer_failed` or `consumer_faile
 | --- | --- | --- |
 | `passed` | both | `/health` answered, or both legs of one inference path passed. A health pass, or the pass of the last recorded path, clears the probed failure evidence when the profile-match rule holds. A profile mismatch ejects the engine with cause `profile_generation`. |
 | `failed` | both | `/health` returned an error or timed out, or a leg on the probed engine failed. A covered engine is ejected with cause `health_probe` or `inference_probe`. An uncovered engine stays in placement, and a failed inference probe also ends its hold with cause `uncovered`. |
-| `inconclusive` | both | A probe leg waited out the router's control pool, a `/health` timeout fired more than 1.5 times `engine.health_timeout_s` after its connection started, or on SGLang the probe had no peer to run with. The hold and streaks stay unchanged. |
+| `inconclusive` | both | The probe could not decide. One of these happened:
+
+- A probe leg waited out the router's control pool.
+- A `/health` timeout fired more than 1.5 times `engine.health_timeout_s` after its connection started.
+- On SGLang, the probe had no peer to run with.
+
+The hold and streaks stay unchanged. |
 | `producer_failed` | `verify_inference` | The producer's prefill leg failed. The next producer runs the probe. |
 | `consumer_failed` | `verify_inference` | On SGLang, a decode engine's leg failed after the held prefill engine's leg passed. The next decode engine runs the probe. |
 | `unavailable` | `verify_inference` | The fleet configuration names no model to probe with. The hold stays. |
 
 ### Ejections, holds and readmissions
 
-These counters accumulate from router start:
+The ejection and readmission counters start at 0 for each `cause` or `evidence` of every member engine.
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
@@ -134,8 +142,9 @@ Hold-end `cause` values:
 | `lifecycle` | Lifecycle readmission validated the engine. |
 | `ejected` | The engine was ejected. |
 | `drained` | An operator drain removed the engine from placement. |
+| `unattested` | Under an `engine_contract`, the engine's `/health` refused a connection, so it left placement until it attests again. |
 | `uncovered` | No other live engine places the engine's roles. |
 
 Readmission `evidence` values are `health`, `verification`, and `lifecycle`. An ejected [inference suspect](../concepts/03-Failure-and-State.md#failure-evidence) returns only on `verification` or `lifecycle`.
 
-Each transition also writes a [journal event](01-Journal.md#journal-events): `engine_ejected`, `engine_hold_started`, `engine_hold_ended`, `engine_probe`, and `engine_readmitted`.
+Each transition also writes a [journal event](01-Journal.md#journal-events): `engine_ejected`, `engine_hold_started`, `engine_hold_ended`, `engine_probe` or `engine_readmitted`.

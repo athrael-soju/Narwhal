@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,6 @@ from ...deployment.direct_start import DirectEngine, DirectStart, NominalFigures
 
 VERSION_TIMEOUT_S = 20
 _BUILD = re.compile(r"\(build (\d+), commit ([0-9a-f]+)\)")
-# Requests of about a hundred prompt tokens keep startup in seconds.
 PROBE_PROMPT = " ".join(["The quick brown fox jumps over the lazy dog."] * 12)
 PROBE_OUTPUT_TOKENS = 16
 
@@ -23,11 +23,15 @@ def _positive(timings: Any, name: str) -> float:
 
 
 class LlamacppDirect(DirectStart):
-    def environment(self, binary: Path) -> dict[str, str]:
+    key_variable = "LLAMA_API_KEY"
+
+    def environment(
+        self, binary: Path, inherited: Mapping[str, str] | None = None
+    ) -> dict[str, str]:
         # A prebuilt release keeps its shared libraries beside the server binary.
-        inherited = os.environ.get("LD_LIBRARY_PATH")
+        search = (os.environ if inherited is None else inherited).get("LD_LIBRARY_PATH")
         beside = str(binary.resolve().parent)
-        return {"LD_LIBRARY_PATH": os.pathsep.join(filter(None, [beside, inherited]))}
+        return {"LD_LIBRARY_PATH": os.pathsep.join(filter(None, [beside, search]))}
 
     def check(self, binary: Path, runtime: dict[str, Any]) -> str:
         try:
@@ -41,7 +45,6 @@ class LlamacppDirect(DirectStart):
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise ValueError(f"{binary} --version failed: {exc}") from exc
-        # The server prints its version on stderr.
         found = _BUILD.search(result.stdout + result.stderr)
         if result.returncode or found is None:
             lines = (result.stderr or result.stdout).strip().splitlines()

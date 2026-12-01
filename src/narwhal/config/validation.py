@@ -45,14 +45,14 @@ def validate(config: FleetConfig, source: str = "config") -> None:
                 f"{config.request_timeout_s}: the request expires before this phase limit"
             )
     not_negative = [
+        ("slo.router_overhead_s", config.slo.router_overhead_s),
         ("controller.thresholds.shrink", config.thresholds.shrink),
         ("controller.thresholds.cooldown_s", config.thresholds.cooldown_s),
         ("controller.thresholds.dwell_s", config.thresholds.dwell_s),
         ("controller.reactive.movement_margin", config.reactive_movement_margin),
         ("serving.graceful_timeout_s", config.graceful_timeout_s),
-        # 0 disables the gap bound between decode chunks.
         ("engine.decode_read_timeout_s", config.decode_read_timeout_s),
-        # 0 disables the guard; a positive value caps donor residency on flips.
+        # 0 disables the guard. A positive value caps donor residency on flips.
         ("controller.thresholds.flip_resident_guard", config.thresholds.flip_resident_guard),
     ]
     for name, value in not_negative:
@@ -78,7 +78,6 @@ def validate(config: FleetConfig, source: str = "config") -> None:
     for name, value in at_least_one:
         if value < 1:
             problems.append(f"{name} must be at least 1, got {value}")
-    # The derived budget replaces 0 in the stored config.
     if config.control_connections < 0:
         problems.append(
             f"engine.control_connections must be nonnegative, got {config.control_connections}"
@@ -86,6 +85,8 @@ def validate(config: FleetConfig, source: str = "config") -> None:
     elif config.control_connections == 0:
         config.control_connections = config.resolved_control_connections()
 
+    if config.slo.origin not in ("configured", "derived"):
+        problems.append(f"slo.origin must be 'configured' or 'derived', got {config.slo.origin!r}")
     if config.admission not in ("predictive", "open"):
         problems.append(
             f"serving.admission must be 'predictive' or 'open', got {config.admission!r}"
@@ -182,8 +183,7 @@ def validate(config: FleetConfig, source: str = "config") -> None:
     ):
         if value < 1:
             problems.append(f"{name} must be at least 1, got {value}")
-    # Nominal count is one residual per engine per monitor pass. Slow passes
-    # and missing observations can leave fewer.
+    # Nominal count is one residual per engine per monitor pass; slow passes leave fewer.
     if config.monitor_interval_s > 0 and config.health_window_s >= 1:
         nominal_samples = math.floor(config.health_window_s / config.monitor_interval_s)
         if nominal_samples < config.health_min_samples:

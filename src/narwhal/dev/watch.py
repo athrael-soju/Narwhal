@@ -1,8 +1,12 @@
-"""Redraw a launched instance's roles, load and latency from the router's state and metrics."""
+"""Redraw a fleet's roles, load and latency from its router's state and metrics.
+
+`narwhal dev watch` reads the router of a launched instance. `narwhal fleet watch` reads the
+router that controls a deployed fleet through `follow`.
+"""
 
 from __future__ import annotations
 
-import itertools
+import dataclasses
 import math
 import re
 import sys
@@ -23,11 +27,11 @@ from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
+from ..logo import SMALL, art
 from . import lifecycle
 from .ask import PHASES
 
 FETCH_TIMEOUT_S = 5.0
-# Latency and throughput cover the samples of this many seconds.
 WINDOW_S = 30.0
 RECENT_SWITCHES = 5
 SERVED, TOKENS, FAILED = (
@@ -35,27 +39,12 @@ SERVED, TOKENS, FAILED = (
     "narwhal_output_tokens_total",
     "narwhal_failed_total",
 )
-# Requests the router turned away or timed out before an engine failed them.
 UNSERVED = ("narwhal_refused_total", "narwhal_rejected_total", "narwhal_expired_total")
 COUNTERS = (SERVED, TOKENS, FAILED, *UNSERVED)
-# Frames of history behind each trend line and role history, enough to fill a wide terminal.
 TREND_FRAMES = 240
 TICKS = "▁▂▃▄▅▆▇█"
 ROLE_STYLES = {"prefill": "cyan", "decode": "magenta"}
 STATE_STYLES = {"live": "green", "draining": "yellow", "ejected": "red", "quarantined": "red"}
-# The Narwhal logo in quadrant blocks: each row's characters and, per character, whether it
-# belongs to the tusk (t) or the body (b).
-LOGO = (
-    (" ▗▖", " tt"),
-    ("  ▝▐▖▖      ▄▖", "  tttt      bb"),
-    ("     ▀▐▌▄▟▛▀▀▀▜█▄", "     ttttbbbbbbbb"),
-    ("       ▘▜█▄▖ █  ▀█▄▖", "       ttttt b  bbbb"),
-    ("   ▗▄    ▗▖      ▐██▙", "   bb    bb      bbbb"),
-    (" ▝███▌   ▟▌    ▗▖▟█▀▀▘", " bbbbb   bb    bbbbbbb"),
-    ("    ▜▙▄▝▀▀   ▄▟██▛▘", "    bbbbbb   bbbbbb"),
-    ("      ▀▀██████▛▀▘", "      bbbbbbbbbbb"),
-)
-LOGO_STYLES = {"t": "bright_cyan", "b": "bright_white"}
 _SAMPLE = re.compile(r"^(narwhal_[a-z_]+)(?:\{([^}]*)\})?\s+(\S+)$")
 _LABEL = re.compile(r'(\w+)="([^"]*)"')
 Fetch = Callable[[str], tuple[dict[str, Any], str]]
@@ -65,12 +54,12 @@ Fetch = Callable[[str], tuple[dict[str, Any], str]]
 class Sample:
     at: float
     state: dict[str, Any]
-    # Cumulative bucket counts by upper bound, for each latency histogram.
     buckets: dict[str, dict[float, float]]
     counters: dict[str, float]
+    router: str = ""
 
 
-def parse(at: float, state: dict[str, Any], metrics: str) -> Sample:
+def parse(at: float, state: dict[str, Any], metrics: str, router: str = "") -> Sample:
     buckets: dict[str, dict[float, float]] = {"ttft": {}, "tpot": {}}
     counters: dict[str, float] = {}
     for line in metrics.splitlines():
@@ -92,13 +81,14 @@ def parse(at: float, state: dict[str, Any], metrics: str) -> Sample:
                 buckets[key][bound] = buckets[key].get(bound, 0.0) + number
         if name in COUNTERS:
             counters[name] = counters.get(name, 0.0) + number
-    return Sample(at, state, buckets, counters)
+    return Sample(at, state, buckets, counters, router)
 
 
 def quantile(counts: dict[float, float], fraction: float) -> float | None:
-    """The quantile of a cumulative histogram, interpolated inside its bucket; None when empty.
+    """Return the quantile of a cumulative histogram, interpolated inside its bucket.
 
-    A quantile in the unbounded last bucket reports the highest finite bound.
+    Return None when the histogram is empty. A quantile in the unbounded last bucket reports the
+    highest finite bound.
     """
     bounds = sorted(counts)
     total = counts[bounds[-1]] if bounds else 0.0
@@ -117,11 +107,18 @@ def quantile(counts: dict[float, float], fraction: float) -> float | None:
 
 
 def restarted(old: Sample, new: Sample) -> bool:
-    """Whether the router's counters began again between two samples."""
-    return any(new.counters.get(name, 0.0) < count for name, count in old.counters.items()) or any(
-        set(new.buckets[key]) != set(counts)
-        or any(new.buckets[key][bound] < count for bound, count in counts.items())
-        for key, counts in old.buckets.items()
+    """Whether another router answered, or the router's counters began again, between samples.
+
+    Each router of a pair counts only what it served, so a takeover starts the figures again.
+    """
+    return (
+        old.router != new.router
+        or any(new.counters.get(name, 0.0) < count for name, count in old.counters.items())
+        or any(
+            set(new.buckets[key]) != set(counts)
+            or any(new.buckets[key][bound] < count for bound, count in counts.items())
+            for key, counts in old.buckets.items()
+        )
     )
 
 
@@ -140,7 +137,7 @@ def _rate(old: Sample | None, new: Sample, name: str) -> float | None:
 
 
 def view(old: Sample | None, new: Sample) -> dict[str, Any]:
-    """What one frame shows: `new` against `old`, the oldest sample in the window."""
+    """Return what one frame shows: `new` against `old`, the oldest sample in the window."""
     state = new.state
     pools = state.get("pools") or {}
     roles = {iid: role for role, members in pools.items() for iid in members}
@@ -163,7 +160,6 @@ def view(old: Sample | None, new: Sample) -> dict[str, Any]:
         for iid in sorted(set(roles) | set(resident))
     ]
     flips = state.get("flips") or []
-    # The flip list keeps a bounded history; the control counters keep the total.
     counted = (state.get("control") or {}).get("flips")
     switches = sum(counted.values()) if isinstance(counted, dict) else len(flips)
     return {
@@ -172,7 +168,6 @@ def view(old: Sample | None, new: Sample) -> dict[str, Any]:
         "ttft_s": _spread(old, new, "ttft"),
         "tpot_s": _spread(old, new, "tpot"),
         "requests_per_second": _rate(old, new, SERVED),
-        # Counted when a request completes, so a long reply lands in one frame.
         "output_tokens_per_second": _rate(old, new, TOKENS),
         "served": int(new.counters.get(SERVED, 0)),
         "failed": int(new.counters.get(FAILED, 0)),
@@ -187,7 +182,7 @@ def view(old: Sample | None, new: Sample) -> dict[str, Any]:
 
 
 def _decision(state: dict[str, Any]) -> dict[str, Any] | None:
-    """The role controller's last decision: its result, the split it weighed and why."""
+    """Return the role controller's last decision: its result, the split it weighed and why."""
     decision = (state.get("control") or {}).get("last_decision")
     if not isinstance(decision, dict):
         return None
@@ -232,13 +227,13 @@ def _per_second(value: float | None) -> str:
     return "-" if value is None else f"{value:.1f}"
 
 
-def render(shown: dict[str, Any], router: str) -> str:
+def render(shown: dict[str, Any], router: str, title: str = "narwhal dev watch") -> str:
     counts = {
         role: sum(e["role"] == role for e in shown["engines"]) for role in ("prefill", "decode")
     }
     window = shown["window_s"]
     lines = [
-        f"narwhal dev watch  {router}",
+        f"{title}  {router}",
         f"{counts['prefill']} prefill, {counts['decode']} decode"
         + ("" if window is None else f"   figures cover the last {window:.0f} s"),
         "",
@@ -273,9 +268,7 @@ def render(shown: dict[str, Any], router: str) -> str:
 
 
 def trend(values: list[float | None]) -> str:
-    """One tick per frame between the lowest and highest value shown; a space where none was
-    read, and a middle tick while every value is the same.
-    """
+    """Return one tick per frame between the lowest and highest value shown."""
     read = [value for value in values if value is not None]
     low, high = (min(read), max(read)) if read else (0.0, 0.0)
     middle = TICKS[len(TICKS) // 2 - 1]
@@ -293,18 +286,15 @@ def trend(values: list[float | None]) -> str:
 class Context:
     """What the terminal view shows beside a frame."""
 
-    instance: Path
+    instance: Path | None
     router: str
     model: str | None
     slots: int | None
-    # Seconds between frames, one cell of the role history.
     interval: float = 1.0
 
 
 class Tail:
-    """A strip as wide as the layout gives it: the newest cells at the right, and an empty
-    track to their left until enough frames arrive to fill it.
-    """
+    """A strip as wide as the layout gives it."""
 
     def __init__(self, cells: list[tuple[str, str]], empty: tuple[str, str]) -> None:
         self.cells = cells
@@ -335,18 +325,11 @@ class HistoryHeading:
 
 
 def logo() -> Text:
-    art = Text(no_wrap=True)
-    for row, (characters, parts) in enumerate(LOGO):
-        if row:
-            art.append("\n")
-        # One span per run of tusk or body, so each colour is set once.
-        for part, run in itertools.groupby(zip(characters, parts, strict=True), lambda c: c[1]):
-            art.append("".join(character for character, _ in run), LOGO_STYLES.get(part, ""))
-    return art
+    return art(SMALL)
 
 
 def history_cells(roles: list[str | None]) -> list[tuple[str, str]]:
-    """One cell per frame in the engine's role colour; a bar where the role changed."""
+    """Return one cell per frame in the role colour of the engine."""
     cells = []
     for at, role in enumerate(roles):
         before = roles[at - 1] if at else None
@@ -377,18 +360,14 @@ def panel(
     note: str | None = None,
     title: str = "narwhal dev watch",
 ) -> Panel:
-    """The terminal view of one frame; `history` holds the earlier frames, oldest first, and
-    `ages` the seconds since each recent switch that this view saw happen. `emblem` puts the
-    Narwhal logo beside the heading, and `note` adds a line about the load driving the fleet.
-    """
+    """Render the terminal view of one frame."""
     switched = switched or set()
     counts = {role: sum(e["role"] == role for e in shown["engines"]) for role in ROLE_STYLES}
     window = shown.get("window_s")
     heading = Text.assemble(
         *(((context.model, "bold"), "   ") if context.model else ()),
         (context.router, "blue"),
-        "   ",
-        (str(context.instance), "dim"),
+        *(("   ", (str(context.instance), "dim")) if context.instance else ()),
     )
     split = Text.assemble(
         (f" {counts['prefill']} prefill ", f"bold black on {ROLE_STYLES['prefill']}"),
@@ -399,7 +378,6 @@ def panel(
     for line in (heading, split):
         line.no_wrap, line.overflow = True, "ellipsis"
     frames = [*history, shown]
-    # Bars share one scale, the larger of the slots and the busiest engine's requests.
     scale = max([context.slots or 1, *(engine["requests"] for engine in shown["engines"])])
     engines = Table(box=box.SIMPLE_HEAD, pad_edge=False, expand=True)
     for name in ("engine", "role", "requests", "state"):
@@ -467,7 +445,6 @@ def panel(
     switches = Text.assemble(
         "role switches ", (str(shown["role_switches"]), "bold"), no_wrap=True, overflow="ellipsis"
     )
-    # Newest first, so the switch just made leads the line.
     for flip, age in reversed(list(zip(recent, ages, strict=False))):
         switches.append("   ")
         switches.append(f"{flip['iid']} → {flip['to']}", style=ROLE_STYLES.get(flip["to"], ""))
@@ -481,7 +458,6 @@ def panel(
     lines: list[Any] = [top, engines, figures, totals, switches]
     decision = decision_text(shown.get("controller"))
     if decision is not None:
-        # One row, so a long reason never moves the frame.
         lines.append(
             Text.assemble(("controller  ", "dim"), decision, no_wrap=True, overflow="ellipsis")
         )
@@ -529,9 +505,7 @@ def run(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
-    """Return the last frame. Unless `once`, redraw every `interval` seconds until `frames`
-    frames are drawn or the user interrupts.
-    """
+    """Return the last frame, redrawing the view along the way."""
     if not (math.isfinite(interval) and interval > 0):
         raise ValueError("--interval must be a positive number")
     config = lifecycle.instance(root)
@@ -540,37 +514,69 @@ def run(
         raise ValueError(
             f"dev watch requires a launched instance; this one is {state.get('phase', 'stopped')}"
         )
-    url = config["router_url"]
-    fetch = fetch or http_fetch
+    return follow(
+        config["router_url"],
+        _context(root, config, interval),
+        once=once,
+        frames=frames,
+        fetch=fetch or http_fetch,
+        out=out,
+        clock=clock,
+        sleep=sleep,
+    )
+
+
+def follow(
+    url: str,
+    context: Context,
+    *,
+    once: bool = False,
+    frames: int | None = None,
+    fetch: Fetch = http_fetch,
+    out: TextIO | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+    title: str = "narwhal dev watch",
+    source: Callable[[], str] | None = None,
+) -> dict:
+    """Return the last frame of the router at `url`, redrawing the view every interval.
+
+    `source` names the router that answered the last fetch, for a fetch that follows the router
+    that controls a pair. With `once`, take two readings one interval apart and draw nothing.
+    """
+    interval = context.interval
+
+    def read() -> Sample:
+        at = clock()
+        state, metrics = fetch(url)
+        return parse(at, state, metrics, source() if source else url)
+
     if once:
-        # Two readings one interval apart give the rates their window.
-        first = parse(clock(), *fetch(url))
+        first = read()
         sleep(interval)
-        second = parse(clock(), *fetch(url))
+        second = read()
         return view(None if restarted(first, second) else first, second)
     out = out or sys.stdout
     if out.isatty():
         return _live(
-            url, _context(root, config, interval), interval, frames, fetch, out, clock, sleep
+            url, context, interval, frames, fetch, out, clock, sleep, title=title, source=source
         )
-    # A file or pipe takes the frames one after another.
     window: deque[Sample] = deque()
     shown: dict[str, Any] = {"status": "observed", "engines": []}
     drawn = 0
     try:
         while frames is None or drawn < frames:
             try:
-                sample = parse(clock(), *fetch(url))
+                sample = read()
                 if window and restarted(window[-1], sample):
                     window.clear()
                 window.append(sample)
-                # The baseline is the oldest sample inside the window, or the one before this.
                 while len(window) > 2 and sample.at - window[0].at > WINDOW_S:
                     window.popleft()
                 shown = view(window[0] if len(window) > 1 else None, sample)
-                text = render(shown, url)
+                text = render(shown, sample.router, title)
             except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
-                text = f"narwhal dev watch  {url}\nrouter unreachable: {exc}\n"
+                text = f"{title}  {source() if source else url}\nrouter unreachable: {exc}\n"
             out.write("\n" + text)
             out.flush()
             drawn += 1
@@ -593,26 +599,27 @@ def _live(
     *,
     stop: Callable[[], bool] | None = None,
     note: Callable[[], str | None] | None = None,
+    title: str | None = None,
+    source: Callable[[], str] | None = None,
 ) -> dict:
-    """Redraw until `frames` are drawn, `stop` returns true or the user interrupts; `note`
-    supplies a line about the load, and its presence titles the view as the demo.
-    """
-    title = "narwhal dev demo" if note else "narwhal dev watch"
+    """Redraw until `frames` are drawn, `stop` returns true or the user interrupts."""
+    name = title or "narwhal dev watch"
+    title = title or ("narwhal dev demo" if note else "narwhal dev watch")
     window: deque[Sample] = deque()
     history: deque[dict[str, Any]] = deque(maxlen=TREND_FRAMES - 1)
     shown: dict[str, Any] = {"status": "observed", "engines": []}
     roles: dict[str, str | None] = {}
-    # When this view saw each switch it counted; switches from before it began have no time.
     seen: deque[float] = deque(maxlen=RECENT_SWITCHES)
     counted: int | None = None
     drawn = 0
     console = Console(file=out, force_terminal=True)
-    # The alternate screen gives the terminal back as it was when the view closes.
     with Live(console=console, screen=True, auto_refresh=False) as live:
         try:
             while (frames is None or drawn < frames) and not (stop and stop()):
                 try:
-                    sample = parse(clock(), *fetch(url))
+                    at = clock()
+                    state, metrics = fetch(url)
+                    sample = parse(at, state, metrics, source() if source else url)
                     if window and restarted(window[-1], sample):
                         window.clear()
                         history.clear()
@@ -636,18 +643,18 @@ def _live(
                     known = [sample.at - at for at in list(seen)[-recent:]] if recent else []
                     ages: list[float | None] = [None] * (recent - len(known)) + list(known)
                     line = note() if note else None
-                    frame = panel(shown, context, list(history), switched, ages, True, line, title)
-                    # The logo stays only while the whole frame fits the terminal's height.
+                    reached = dataclasses.replace(context, router=sample.router)
+                    frame = panel(shown, reached, list(history), switched, ages, True, line, title)
                     if len(console.render_lines(frame, pad=False)) > console.height:
                         frame = panel(
-                            shown, context, list(history), switched, ages, False, line, title
+                            shown, reached, list(history), switched, ages, False, line, title
                         )
                     live.update(frame, refresh=True)
                 except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
                     live.update(
                         Panel(
                             Text(f"router unreachable: {exc}", style="red"),
-                            title=f"narwhal dev watch  {url}",
+                            title=f"{name}  {source() if source else url}",
                             border_style="red",
                         ),
                         refresh=True,

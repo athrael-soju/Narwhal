@@ -1,0 +1,131 @@
+# Images by registry digest, <repository>@sha256:<hex>.
+images:
+  narwhal: ""
+  host: ""
+  haproxy: "haproxy:3.4-alpine@sha256:8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7"
+  # Used when the fleet names no spec.engines.image.
+  engines:
+    vllm: "vllm/vllm-openai:v0.30.0@sha256:8a69ffad015f138d7170c4ddc429e230a3bc1c1719f67e14324749df200a4b90"
+    sglang: "lmsysorg/sglang:v0.5.23@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f"
+    trtllm: "nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc3@sha256:aa9c10c5f547dc5924682c89c87fe2b7ce52503e259844f717b54ac8299347e0"
+
+# Install with --set-file releaseManifest=narwhal-release-manifest.json. Its SHA-256 must be the
+# fleet's spec.release pin.
+releaseManifest: ""
+
+controller:
+  runAsUser: 10001
+  runAsGroup: 10001
+  # Seconds between checks of the engine API key's HMAC.
+  keyCheckPeriodSeconds: 900
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+
+# Must differ from controller.runAsUser and from 10001, the Narwhal image's own user.
+sidecarUser: 10002
+
+# For chart tests and development clusters on CPUs. Their fleet has no engine_contract.
+directEngines: {}
+
+# Must offer ReadWriteMany: engine pods, routers and gate Jobs on different nodes share it.
+# helm uninstall keeps the claim.
+state:
+  claimName: narwhal-state
+  # The StorageClass of the claim. Without one, the cluster's default StorageClass.
+  # storageClassName: ""
+  size: 200Gi
+
+haproxy:
+  clusterDomain: cluster.local
+  disruptionBudget:
+    enabled: true
+
+modelVolumeSources: [persistentVolumeClaim]
+# With hostPath listed above, the host directories the volume may be or lie in, such as
+# ["/srv/models"], matched by whole path segments. Empty turns hostPath off.
+modelHostPathPrefixes: []
+# With nfs listed above, the NFS servers the volume may name. Empty turns nfs off.
+modelNfsServers: []
+# With nfs listed above, the exported directories the volume may be or lie in, on any of those
+# servers, matched by whole path segments. Empty turns nfs off. List no directory that holds or lies
+# in the state volume's storage: the admission policy cannot see where the state claim lives.
+modelNfsPathPrefixes: []
+# With csi listed above, the CSI drivers the volume may use. Empty turns csi off. List no driver
+# that can reach the state volume's storage.
+modelCsiDrivers: []
+# The RuntimeClasses a pod may name, such as ["nvidia"]. Empty allows only the default runtime.
+runtimeClassNames: []
+
+networkPolicy:
+  enabled: true
+  # More NetworkPolicy peers that may scrape the routers, such as a cluster Prometheus:
+  # [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "monitoring"}}}].
+  monitoring: []
+
+# Without a mode, clients reach the fleet through the Service haproxy. The HTTPRoute matches only
+# the routes HAProxy forwards.
+gateway:
+  # "httpRoute" sends requests to the Service haproxy. "inferencePool" registers the routers as an
+  # InferencePool of the Gateway API Inference Extension.
+  mode: ""
+  # The Gateways, or their listeners, the HTTPRoute attaches to, as its parentRefs, such as
+  # [{"name": "inference", "namespace": "gateway"}]. Required with a mode.
+  parentRefs: []
+  # The HTTPRoute's hostnames. Empty matches every hostname of the listener.
+  hostnames: []
+  # HTTPRoute header matches every route also needs, such as
+  # [{"name": "X-Gateway-Model-Name", "value": "<served model>"}] for a Gateway that routes by
+  # model name to several pools.
+  headers: []
+  # NetworkPolicy peers that select the Gateway's pods, such as
+  # [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "gateway"}},
+  #   "podSelector": {"matchLabels": {"gateway.networking.k8s.io/gateway-name": "inference"}}}].
+  # Required with inferencePool while networkPolicy.enabled is set.
+  peers: []
+  endpointPicker:
+    replicas: 2
+    # The controller refuses a fleet whose routers' --lease-safety-margin (1 unless spec.routers.args
+    # sets it) exceeds this margin.
+    leaseSafetyMargin: 1
+    # Seconds a request is held while no ready router holds the Lease, before the picker answers 503.
+    holdSeconds: 10
+    resources: {}
+    nodeSelector: {}
+    tolerations: []
+
+monitoring:
+  enabled: true
+  # The fleet label of every series Prometheus scrapes. Empty for the release name.
+  fleet: ""
+  # The Alertmanager of the chart's Prometheus, such as http://alertmanager.monitoring:9093. The
+  # chart refuses it with serviceMonitors.
+  alertmanagerUrl: ""
+  # Leave Prometheus to the cluster's Prometheus Operator: the chart renders ServiceMonitor,
+  # PodMonitor, ScrapeConfig and PrometheusRule objects. Needs dashboardConfigMap.
+  serviceMonitors:
+    enabled: false
+    # Labels the cluster's Prometheus selects them by, such as {"release": "kube-prometheus-stack"}.
+    labels: {}
+  # Leave Grafana to the cluster: the chart renders the dashboard as a ConfigMap with the label the
+  # Grafana sidecar watches.
+  dashboardConfigMap:
+    enabled: false
+    label: grafana_dashboard
+    labelValue: "1"
+  prometheus:
+    image: "prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
+    # {"storageClassName", "size"} for a data claim; without it, data lives as long as the pod.
+    # storage: {}
+    resources: {}
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  grafana:
+    image: "grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101"
+    # {"secretName", "userKey", "passwordKey"}, all three. Without one, the controller creates the
+    # Secret grafana-admin with a random password.
+    admin: {}
+    anonymous: false
+    # storage: {}
+    resources: {}

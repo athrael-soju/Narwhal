@@ -1,5 +1,3 @@
-"""Check departures from a settled split after a sustained demand shift."""
-
 from __future__ import annotations
 
 import random
@@ -41,8 +39,6 @@ def score(prefill: int, objective: float) -> SplitScore:
 
 
 class TrackDepartureTests(unittest.TestCase):
-    """A departure opens only after a settled run and a demand shift."""
-
     def setUp(self) -> None:
         self.controller = SimpleNamespace(
             movement_margin=0.05,
@@ -253,8 +249,6 @@ class TrackDepartureTests(unittest.TestCase):
 
 
 class Sim:
-    """Real controller and scheduler driven by offered work on a fake clock."""
-
     def __init__(self, directory: str, prefill: int = 7) -> None:
         self.now = 0.0
         clock = lambda: self.now
@@ -328,8 +322,6 @@ class Sim:
 
 
 class OverloadOnsetTests(unittest.TestCase):
-    """A jump to sustained decode overload moves an engine to decode within two steps."""
-
     def test_the_confirmation_span_shows_decode_overload_before_the_window(self):
         with tempfile.TemporaryDirectory() as directory:
             sim = Sim(directory, prefill=4)
@@ -341,8 +333,6 @@ class OverloadOnsetTests(unittest.TestCase):
         self.assertLessEqual(first["at"], 70.0)
 
     def test_a_source_loaded_on_the_confirmation_span_counts_as_mixed_pressure(self):
-        # The window still reads the prefill source below shrink while the confirmation span
-        # reads it above; decode overload then moves an engine under mixed pressure.
         with tempfile.TemporaryDirectory() as directory:
             sim = Sim(directory, prefill=4)
             sim.run(60, (512, 64, 2.0))
@@ -355,8 +345,6 @@ class OverloadOnsetTests(unittest.TestCase):
 
 
 class SustainedShiftTests(unittest.TestCase):
-    """A settled fleet moves its first engine within 30 s of a sustained shift."""
-
     def run_shift(self, burst_s: int | None = None) -> tuple[list, list]:
         with tempfile.TemporaryDirectory() as directory:
             sim = Sim(directory)
@@ -396,8 +384,6 @@ class SustainedShiftTests(unittest.TestCase):
 
 
 class PostMoveHoldTests(unittest.TestCase):
-    """A departure toward decode re-arms the evidence window that prefill pressure can bypass."""
-
     def test_evidence_hold_outlasts_the_departure_hold(self):
         with tempfile.TemporaryDirectory() as directory:
             sim = Sim(directory)
@@ -415,8 +401,6 @@ class PostMoveHoldTests(unittest.TestCase):
             self.assertGreater(row["objective_delta"], sim.controller.movement_margin)
             ControllerDecisionOut.model_validate({k: v for k, v in row.items() if k != "event"})
 
-            # A departure one window old holds no reverse move, and projected prefill pressure
-            # above shrink moves back toward prefill inside the re-armed evidence window.
             sim.controller.reactive.departure = Departure(
                 -1, sim.now - sim.controller.window_s, moved=True
             )
@@ -438,7 +422,6 @@ def decode_ratio(decision: dict) -> float:
 
 
 def surge_move(decision: dict, th) -> bool:
-    """An applied source_shrink move to prefill whose decode source is above shrink."""
     return (
         decision["result"] == "applied"
         and decision["prefill"] > decision["current_prefill"]
@@ -448,8 +431,6 @@ def surge_move(decision: dict, th) -> bool:
 
 
 class SurgeTests(unittest.TestCase):
-    """A prefill surge takes a decode engine above shrink and reverses a departure to decode."""
-
     def test_a_burst_after_a_quiet_phase_moves_back_toward_prefill(self):
         with tempfile.TemporaryDirectory() as directory:
             sim = Sim(directory, prefill=2)
@@ -506,8 +487,6 @@ class ConfirmationCountTests(unittest.TestCase):
 
 
 class StandingDrainTests(unittest.TestCase):
-    """An approved move to decode stands while its donor drains, until a check ends it."""
-
     def setUp(self) -> None:
         self.holds = {"e0": 100.0}
         self.controller = SimpleNamespace(
@@ -554,11 +533,9 @@ class StandingDrainTests(unittest.TestCase):
     def test_an_approval_stands_for_the_hold_span(self):
         self.assertIs(self.stand([self.row()], now=115.0), self.approval)
         self.assertIsNone(self.stand([self.row()], now=115.5))
-        # A lapse keeps the proposal for an ordinary pass.
         self.assertEqual(self.policy.proposal, (3, False, "source_shrink"))
 
     def test_an_approval_lapses_when_the_split_changes(self):
-        # Two lost prefill engines leave the approved split one move toward prefill.
         self.assertIsNone(self.stand([self.row(prefill=1), self.row()], current_p=2))
         self.assertIsNone(self.policy.drain)
 
@@ -606,13 +583,6 @@ class StandingDrainTests(unittest.TestCase):
 
 
 class SwitchDrainTests(unittest.TestCase):
-    """A move to decode approved while busy SGLang prefill engines drain stays approved.
-
-    The replay follows the decode-heavy fleet runs: load starts after the router, the move is
-    approved before the confirmation span fills, and the next pass prices the filled span above
-    shrink at the new split.
-    """
-
     def approve(
         self,
         directory: str,
@@ -640,7 +610,6 @@ class SwitchDrainTests(unittest.TestCase):
 
     def drain(self, sim: Sim) -> str:
         donor = self.held(sim)
-        # The held donor takes no new work and finishes its prefill.
         sim.monitor.instances[donor].prefill.clear()
         return donor
 
@@ -650,8 +619,6 @@ class SwitchDrainTests(unittest.TestCase):
         self.assertEqual(sim.scheduler.roles.flips, [])
 
     def test_an_advisory_controller_holds_no_donor(self):
-        # A fixed-split run keeps every engine in service: the advisory controller takes no busy
-        # prefill engine out of placements for the move it would make.
         with tempfile.TemporaryDirectory() as directory:
             sim = Sim(directory, prefill=4)
             sim.scheduler.switch_requires_idle = True
@@ -678,8 +645,6 @@ class SwitchDrainTests(unittest.TestCase):
         self.assertEqual((move["result"], move["prefill"]), ("applied", 3))
         self.assertEqual(move["eligibility_rule"], "source_shrink")
         self.assertEqual(move["confirmations"], move["required_confirmations"])
-        # The filled confirmation span prices the new split above shrink and within expand,
-        # which with decode above expand is mixed pressure.
         th = sim.scheduler.th
         ratio = move["steady_prefill_work"] / (3 * sim.controller.utilization)
         self.assertGreater(ratio, th.shrink)
@@ -694,7 +659,6 @@ class SwitchDrainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             sim = self.approve(directory)
             donor = self.held(sim)
-            # A departure toward decode prices the later passes under their own rule.
             sim.controller.reactive.departure = Departure(-1, sim.now)
             sim.run(5, DECODE_RAMP)
             asked = sim.decisions[-1]
@@ -741,7 +705,6 @@ class SwitchDrainTests(unittest.TestCase):
         th = sim.scheduler.th
         self.assertEqual((row["result"], row["prefill"]), ("held", 3))
         self.assertGreater(row["steady_prefill_work"] / (3 * sim.controller.utilization), th.expand)
-        # The donor returns to placements with the move.
         self.assertEnded(sim)
         self.assertIsNone(sim.controller.reactive.proposal)
 
@@ -806,7 +769,6 @@ class SwitchDrainTests(unittest.TestCase):
                 inst.prefill[inst.iid] = Request(inst.iid, input_len, wanted_len=output_len)
             sim.run(35, (input_len, output_len, 0.0))
             sim.run(9, DECODE_RAMP)
-            # A decode engine is still held for a move toward prefill as the cooldown blocks.
             sim.scheduler.switch_holds = {"e7": sim.now}
             sim.scheduler.roles._last_p2d_flip = sim.now
             sim.run(1, DECODE_RAMP)
@@ -817,8 +779,6 @@ class SwitchDrainTests(unittest.TestCase):
     def test_the_approval_lapses_after_the_hold_span(self):
         with tempfile.TemporaryDirectory() as directory:
             sim = self.approve(directory)
-            # The donor still runs its prefill. Decode load below expand leaves the move to
-            # source_shrink, which the filled confirmation span blocks.
             self.held(sim)
             sim.scheduler.th = replace(sim.scheduler.th, expand=10.0)
             sim.run(15, DECODE_RAMP)
@@ -828,12 +788,10 @@ class SwitchDrainTests(unittest.TestCase):
             self.assertIn("out of new placements until it is idle", row["reason"])
         row = sim.decisions[-1]
         self.assertEqual(row["reason"], "projected prefill pressure blocks consolidation")
-        # The busy donor returns to placements with the lapsed approval.
         self.assertEnded(sim)
 
     @staticmethod
     def evaluate_after(sim: Sim, seconds: float, workload: tuple[int, int, float]) -> None:
-        """Offer `seconds` of load and run one evaluation at its end."""
         input_len, output_len, rate = workload
         sim.carry += rate * seconds
         count = int(sim.carry)
@@ -850,10 +808,8 @@ class SwitchDrainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             sim = self.approve(directory, workload=workload)
             donor = self.held(sim)
-            # Fleet evaluations run about 6 s apart, so the third falls after the hold span.
             for _ in range(2):
                 self.evaluate_after(sim, 5.99, workload)
-            # Decode load below expand would make an ordinary pass wait for three confirmations.
             sim.scheduler.th.expand = 5.0
             self.evaluate_after(sim, 5.99, workload)
         asked = sim.decisions[-3:]
@@ -873,11 +829,6 @@ class SwitchDrainTests(unittest.TestCase):
 
 
 class AlternationTests(unittest.TestCase):
-    """Demand that alternates within one window keeps window pricing.
-
-    Above capacity, every move back to prefill that leaves decode above shrink is a surge move.
-    """
-
     def test_alternation_above_the_calibrated_load_opens_no_departure(self):
         for period, intensity in ((60, 1.1), (60, 1.3), (90, 1.1), (90, 1.3)):
             with self.subTest(period=period, intensity=intensity):
@@ -899,8 +850,6 @@ class AlternationTests(unittest.TestCase):
 
 
 class ShortViewTests(unittest.TestCase):
-    """The short view prices the current split and its neighbours over the confirmation span."""
-
     def test_short_view_scores_match_a_full_capture(self):
         with tempfile.TemporaryDirectory() as directory:
             sim = Sim(directory, prefill=4)
@@ -947,8 +896,6 @@ class ShortViewTests(unittest.TestCase):
 
 
 class ReverseHoldTests(unittest.TestCase):
-    """A departure holds its reverse move until the window moves along its heading."""
-
     def test_window_move_along_the_heading_ends_the_reverse_hold(self):
         with tempfile.TemporaryDirectory() as directory:
             sim = Sim(directory)
@@ -958,7 +905,6 @@ class ReverseHoldTests(unittest.TestCase):
             self.assertEqual([flip.to for flip in sim.scheduler.roles.flips], [Role.DECODE])
             departure = policy.departure
             self.assertEqual((departure.heading, departure.moved), (-1, True))
-            # A departure whose shift has ended leaves later moves to the window.
             policy.departure = replace(departure, leading=False)
 
             sim.run(75, DECODE_HEAVY)
@@ -984,12 +930,6 @@ class ReverseHoldTests(unittest.TestCase):
 
 
 class LeadingDepartureTests(unittest.TestCase):
-    """A leading departure moves on demand over the confirmation span.
-
-    A departure that reverses recent reactive moves does so from its first move; any other
-    departure does so once it is one evidence span old.
-    """
-
     def walk(
         self, start: int, phases: tuple[tuple[int, tuple[int, int, float]], ...]
     ) -> tuple[Sim, float]:
@@ -1023,7 +963,6 @@ class LeadingDepartureTests(unittest.TestCase):
                     self.assertIs(move["departure_reverses"], False)
 
     def test_reversing_departure_leads_from_its_first_move(self):
-        # A decode-heavy shift starts within one evidence span of the prefill walk's last move.
         sim, at = self.walk(1, ((300, DECODE_HEAVY), (165, PREFILL_HEAVY), (120, DECODE_HEAVY)))
         applied = [d for d in sim.decisions if d["result"] == "applied"]
         moves = [d for d in applied if d["at"] > at]
@@ -1043,11 +982,6 @@ class LeadingDepartureTests(unittest.TestCase):
 
 
 class ReversingShiftTests(unittest.TestCase):
-    """A shift that reverses the previous phase's walk opens a departure after a shorter run.
-
-    The reversing departure leads on confirmation-span demand from its first move.
-    """
-
     def test_walk_back_soon_after_the_last_move_leads_from_its_first_move(self):
         with tempfile.TemporaryDirectory() as directory:
             sim = Sim(directory, prefill=1)
@@ -1077,8 +1011,6 @@ class ReversingShiftTests(unittest.TestCase):
 
 
 class PendingBodyTests(unittest.TestCase):
-    """A request body being read keeps demand complete and the settled run open."""
-
     def first_moves(self, pending: bool) -> list[dict[str, object]]:
         with tempfile.TemporaryDirectory() as directory:
             sim = Sim(directory)
@@ -1109,7 +1041,6 @@ class PendingBodyTests(unittest.TestCase):
 
 
 def bound_prefill(sim: Sim, max_tokens: int = 16300) -> None:
-    """End every engine's measured prefill sweep at `max_tokens`."""
     for iid in list(sim.monitor.instances):
         row = sim.scheduler.profiles.get(iid)
         sim.scheduler.profiles.put(
@@ -1118,8 +1049,6 @@ def bound_prefill(sim: Sim, max_tokens: int = 16300) -> None:
 
 
 class BeyondProfileShiftTests(unittest.TestCase):
-    """Role control keeps moving engines with prompts beyond the prefill sweep or unsized offers."""
-
     def shift(self, documents: tuple[int, int, float], *, unsized: int = 0) -> list[dict]:
         with tempfile.TemporaryDirectory() as directory:
             sim = Sim(directory, prefill=1)
@@ -1156,8 +1085,6 @@ class BeyondProfileShiftTests(unittest.TestCase):
 
 
 class PhaseTraceTests(unittest.TestCase):
-    """Each long-document phase walks to prefill after a generation phase with unsized offers."""
-
     DOC = (6.0, (16_000, 20_000), (100, 200))
     GEN = (7.1, (200, 400), (2_000, 3_000))
     CHAT = (0.5, (300, 800), (500, 1_500))
@@ -1209,7 +1136,6 @@ class PhaseTraceTests(unittest.TestCase):
         self.assertTrue(all(d["demand_complete"] for d in decisions))
         self.assertTrue(any(d.get("unsized_offers") for d in decisions))
         self.assertFalse([d for d in decisions if d["at"] <= 180 and d["result"] == "applied"])
-        # The second document phase reverses the generation phase's moves toward decode.
         for start, reverses, reached_s in ((180, False, 95), (540, True, 70)):
             with self.subTest(phase_start=start):
                 toward = [

@@ -85,15 +85,23 @@ class DocumentationContractTests(unittest.TestCase):
                 checked += 1
         self.assertGreaterEqual(checked, 85)
 
+    def test_the_install_page_counts_every_installed_command(self):
+        scripts = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["scripts"]
+        words = {6: "six", 7: "seven", 8: "eight", 9: "nine"}
+        page = (ROOT / "docs/Install-from-PyPI.md").read_text()
+        number = "|".join(words.values())
+        counts = re.findall(rf"\b({number}) (?:installed )?commands\b", page)
+        self.assertGreaterEqual(len(counts), 2, counts)
+        self.assertEqual(set(counts), {words[len(scripts)]})
+
     def test_cli_tables_name_registered_options_and_literal_defaults(self):
         project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
         sections = {}
         for page in (ROOT / "docs/cli").glob("*.md"):
             content = page.read_text()
-            # A page may title a script's subcommand, such as `narwhal dev`.
             heading = re.search(r"^# `(narwhal(?:-[^` ]+)?)(?: [a-z]+)?`\n", content, re.M)
             self.assertIsNotNone(heading, page)
-            sections[heading.group(1)] = content
+            sections[heading.group(1)] = sections.get(heading.group(1), "") + content
         self.assertEqual(set(sections), set(project["scripts"]))
         for name, entry in project["scripts"].items():
             captured = []
@@ -167,7 +175,6 @@ class DocumentationContractTests(unittest.TestCase):
         for page in sorted((ROOT / "docs/http-api").glob("*.md")):
             for status, error_type in error_table_rows(page.read_text()):
                 with self.subTest(page=page.name, status=status, error_type=error_type):
-                    # One row names one status and one error type.
                     status_match = re.fullmatch(r"`(\d{3})`", status)
                     type_match = re.fullmatch(r"`([a-z_]+)`", error_type)
                     self.assertIsNotNone(status_match)

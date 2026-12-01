@@ -1,6 +1,5 @@
-"""Validate failover timings before application construction or lease writes."""
-
 import io
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -14,8 +13,6 @@ from tests.fixtures import ROOT
 
 
 class FailoverControlTests(unittest.TestCase):
-    """CLI and direct callers share finite timing and interval constraints."""
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -25,7 +22,6 @@ class FailoverControlTests(unittest.TestCase):
         self.cfg = FleetConfig.load(self.fleet_path)
 
     def test_cli_rejects_nonfinite_timings_before_application_construction(self):
-        """Each invalid option exits with its name before constructing the router."""
         for flag in (
             "--lease-ttl",
             "--lease-renew-interval",
@@ -61,8 +57,17 @@ class FailoverControlTests(unittest.TestCase):
                     server.assert_not_called()
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_the_router_start_removes_orphaned_lease_temporary_files(self):
+        orphan = self.root / f".lease.json.4242.{'ab' * 16}.tmp"
+        other = self.root / "unrelated.tmp"
+        for path in (orphan, other):
+            path.write_text("{}")
+            os.utime(path, (1.0, 1.0))
+        create_app(self.cfg, lease_path=self.lease_path)
+        self.assertFalse(orphan.exists())
+        self.assertTrue(other.exists())
+
     def test_direct_application_rejects_nonfinite_timings(self):
-        """Application construction rejects all five timings before creating a lease."""
         for field in (
             "lease_ttl_s",
             "lease_renew_interval_s",
@@ -79,7 +84,6 @@ class FailoverControlTests(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [])
 
     def test_direct_application_preserves_timing_ranges(self):
-        """Finite timings also obey positivity, takeover count and the TTL reserve."""
         for options, message in (
             ({"lease_ttl_s": 0}, "must exceed"),
             ({"lease_ttl_s": 2}, "must exceed"),
@@ -94,7 +98,6 @@ class FailoverControlTests(unittest.TestCase):
                 create_app(self.cfg, lease_path=self.lease_path, **options)
 
     def test_cli_constructs_application_with_finite_timings(self):
-        """Finite fractional intervals and a zero safety margin reach the server."""
         with (
             patch.object(cli, "_port_in_use", return_value=None),
             patch.object(cli, "YieldingServer") as server,

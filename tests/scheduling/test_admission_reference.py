@@ -1,5 +1,3 @@
-"""Fuzz admission, projection and placement against their cb41445 implementations."""
-
 import contextlib
 import copy
 import heapq
@@ -210,7 +208,6 @@ def reference_decode_admits(
     expected_output: Callable[[Request], int] | None = None,
     trace: list[str] | None = None,
 ) -> bool:
-    """Return the cb41445 verdict, appending the deciding check to `trace`."""
     trace = [] if trace is None else trace
     estimate = expected_output or (lambda r: r.wanted_len)
     occupancy = reference_decode_occupancy(scheduler, request.input_len, expected_output=estimate)
@@ -388,7 +385,6 @@ def reference_schedule(
     scheduler: GlobalScheduler, request: Request, exclude: set[str] | None = None
 ) -> Instance:
     exclude = set(exclude or ())
-    # A decode leg avoids its producer while the decode pool holds another engine.
     if request.phase is Phase.DECODE and request.prefill_instance is not None:
         pool = scheduler.role_pool(Role.DECODE, scheduler.live_instances(exclude=exclude))
         if any(i.iid != request.prefill_instance for i in pool):
@@ -412,9 +408,6 @@ def reference_schedule(
     return chosen
 
 
-# Fuzzed fleets.
-
-
 class Clock:
     def __init__(self) -> None:
         self.now = 1000.0
@@ -436,7 +429,6 @@ class Fleet:
 
 
 def evidence(rng: random.Random, iids: list[str], input_len: int) -> dict[str, int]:
-    """Cached tokens for some engines, zero included, inside and outside the warm fit."""
     return {
         iid: rng.choice((0, rng.randint(1, max(1, input_len - 1))))
         for iid in rng.sample(iids, rng.randint(0, len(iids)))
@@ -444,7 +436,6 @@ def evidence(rng: random.Random, iids: list[str], input_len: int) -> dict[str, i
 
 
 def fuzz_request(rng: random.Random, rid: str, iids: list[str], phase: Phase) -> Request:
-    """A request whose hold is finite, past its estimate under a cap, or unbounded."""
     input_len = rng.choice((rng.randint(5, 120), rng.randint(1, 4000)))
     kind = rng.choice(("finite", "past estimate", "unbounded", "at cap"))
     wanted_len = 0 if kind == "unbounded" else rng.randint(1, 600)
@@ -524,7 +515,6 @@ def build_fleet(rng: random.Random, directory: Path) -> Fleet:
 def estimators(
     fleet: Fleet,
 ) -> list[tuple[Callable[[Request], int] | None, Callable[[Request], int] | None]]:
-    """Pairs of the current and cb41445 estimators for the same output estimate."""
     demand = fleet.demand
     _, estimates, median = demand._current_snapshot()
     return [
@@ -540,7 +530,6 @@ def estimators(
 
 
 def spans(rng: random.Random, count: int) -> tuple[ReferenceSpan, ...]:
-    """Holds in handoff order, some unbounded and some zero-length."""
     rows = []
     for _ in range(count):
         first = rng.choice((0.0, rng.uniform(0.0, 5.0)))
@@ -550,8 +539,6 @@ def spans(rng: random.Random, count: int) -> tuple[ReferenceSpan, ...]:
 
 
 class AdmissionReferenceTests(unittest.TestCase):
-    """Admission, projection and placement give the cb41445 results on fuzzed fleets."""
-
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -559,7 +546,6 @@ class AdmissionReferenceTests(unittest.TestCase):
         self.seen: Counter[str] = Counter()
 
     def fleets(self, count: int, seed: int) -> Iterator[Fleet]:
-        """Yield fuzzed fleets with their probation set and, for some, unbounded decode KV."""
         rng = random.Random(seed)
         for index in range(count):
             directory = self.root / f"{seed}-{index}"

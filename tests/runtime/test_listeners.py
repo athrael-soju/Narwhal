@@ -19,6 +19,24 @@ def listener(host, *, v6only=None, port=0):
         yield sock.getsockname()[1]
 
 
+@contextmanager
+def held(host, *free, v6only=None):
+    """Hold `host` on a port that each address in `free` could also bind when it was chosen."""
+    for _ in range(20):
+        with listener(host, v6only=v6only) as port:
+            try:
+                for address in free:
+                    with listener(address, v6only=1 if ":" in address else None, port=port):
+                        pass
+            except OSError as error:
+                if error.errno != errno.EADDRINUSE:
+                    raise
+                continue
+            yield port
+            return
+    raise OSError(errno.EADDRINUSE, f"no port is free on {host} and {', '.join(free)}")
+
+
 class ListenerBindTests(unittest.TestCase):
     def require_ipv6(self):
         try:
@@ -28,7 +46,7 @@ class ListenerBindTests(unittest.TestCase):
             self.skipTest(f"IPv6 loopback bind: {error}")
 
     def test_distinct_ipv4_addresses_share_a_port(self):
-        with listener("127.0.0.1") as port:
+        with held("127.0.0.1", "127.0.0.2") as port:
             for check in (check_http_bind, check_engine_bind):
                 with self.subTest(check=check.__name__):
                     check("127.0.0.2", port)
@@ -47,7 +65,7 @@ class ListenerBindTests(unittest.TestCase):
 
     def test_ipv6_occupied_endpoint_and_ipv4_independence(self):
         self.require_ipv6()
-        with listener("::1", v6only=1) as port:
+        with held("::1", "127.0.0.1", v6only=1) as port:
             for check in (check_http_bind, check_engine_bind):
                 with self.subTest(check=check.__name__):
                     check("127.0.0.1", port)
@@ -57,7 +75,7 @@ class ListenerBindTests(unittest.TestCase):
 
     def test_uvicorn_ipv6_wildcard_uses_ipv6_only(self):
         self.require_ipv6()
-        with listener("127.0.0.1") as port:
+        with held("127.0.0.1", "::") as port:
             check_http_bind("::", port)
             with self.assertRaises(OSError):
                 check_http_bind("", port)
@@ -68,7 +86,7 @@ class ListenerBindTests(unittest.TestCase):
         self.require_ipv6()
         with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as sock:
             v6only = sock.getsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY)
-        with listener("127.0.0.2") as port:
+        with held("127.0.0.2", *(["::"] if v6only else [])) as port:
             if v6only:
                 check_engine_bind("::", port)
             else:
@@ -88,7 +106,7 @@ class ListenerBindTests(unittest.TestCase):
         families = {info[0] for info in socket.getaddrinfo("localhost", 0, type=socket.SOCK_STREAM)}
         if socket.AF_INET6 not in families:
             self.skipTest("localhost resolves to IPv4 on this host")
-        with listener("::1", v6only=1) as port:
+        with held("::1", "127.0.0.1", v6only=1) as port:
             check_engine_bind("localhost", port)
             with self.assertRaises(OSError):
                 check_http_bind("localhost", port)

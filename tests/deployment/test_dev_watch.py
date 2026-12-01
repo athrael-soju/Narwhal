@@ -19,7 +19,6 @@ STATE = {
     },
     "ejected": ["n4"],
     "quarantined": ["n3"],
-    # The flip list holds a bounded history of the seven switches the counters record.
     "flips": [{"iid": "n2", "to": "decode"}, {"iid": "n3", "to": "decode"}],
     "control": {"flips": {"reactive:decode": 4, "reactive:prefill": 3}},
 }
@@ -128,7 +127,7 @@ class WatchTests(DirectInstance):
             arguments = [
                 "dev",
                 "watch",
-                "--instance",
+                "--run",
                 str(self.root),
                 "--once",
                 "--interval",
@@ -157,7 +156,6 @@ class WatchTests(DirectInstance):
             clock=lambda: next(ticks),
             sleep=lambda seconds: None,
         )
-        # The figures cover the second and third readings, both from the new router.
         self.assertEqual((shown["window_s"], shown["requests_per_second"]), (1.0, 10.0))
         self.assertEqual(shown["ttft_s"]["p50"], 0.375)
 
@@ -174,7 +172,6 @@ class WatchTests(DirectInstance):
             sleep=naps.append,
         )
         text = out.getvalue()
-        # A pipe or file takes the frames one after another, with no terminal codes.
         self.assertEqual((text.count("\x1b["), text.count("narwhal dev watch")), (0, 3))
         self.assertIn("router unreachable: refused", text)
         self.assertEqual(naps, [2.0, 2.0])
@@ -213,7 +210,6 @@ class WatchTests(DirectInstance):
         self.assertEqual(shown["status"], "observed")
         for text in ("narwhal dev watch", "time to first token", "role switches", "Ctrl+C"):
             self.assertIn(text, drawn)
-        # Entering and leaving the alternate screen.
         self.assertIn("\x1b[?1049h", drawn)
         self.assertIn("\x1b[?1049l", drawn)
 
@@ -278,19 +274,16 @@ class WatchTests(DirectInstance):
         console.print(watch.panel(frame("decode"), context, history, {"n1"}, [12.0]))
         text = console.export_text()
         n1 = next(line for line in text.splitlines() if " n1 " in line)
-        # Four frames so far: an empty track to their left fills the column from the start.
         self.assertIn("──███┃", n1)
         self.assertTrue(n1.rstrip(" │").endswith("███┃"))
         heading = next(line for line in text.splitlines() if "role, last" in line)
         cells = len(n1.rstrip(" │")) - n1.index("─")
         self.assertIn(f"role, last {cells * 2} s", heading)
         ttft = next(line for line in text.splitlines() if "time to first token" in line)
-        # A steady figure draws middle ticks after the empty track.
         self.assertTrue(ttft.rstrip(" │").endswith("▁▄▄▄▄"))
         self.assertIn("n1 → decode 12 s ago", text)
         self.assertIn("controller  moved to 0P:2D: decode backlog", text)
 
-        # More frames than the column holds: the newest fill it, with the switch at the right.
         long = [frame("prefill")] * 200
         console = watch.Console(width=100, record=True, file=io.StringIO())
         console.print(watch.panel(frame("decode"), context, long))
@@ -346,7 +339,6 @@ class WatchTests(DirectInstance):
         )
         drawn = out.getvalue()
         self.assertIn("5 s ago", drawn)
-        # A switch from before the view began has no time.
         self.assertNotIn("n2 → decode 1", drawn)
 
     def test_the_logo_shows_while_the_frame_fits_the_terminal(self):
@@ -359,14 +351,14 @@ class WatchTests(DirectInstance):
             out = Terminal()
             with patch.dict("os.environ", {"LINES": lines, "COLUMNS": "100"}):
                 watch.run(self.root, frames=1, fetch=self.fetch, out=out, sleep=lambda s: None)
-            self.assertEqual("▝███▌" in out.getvalue(), shown, lines)
+            self.assertEqual("⠰⣶⣿⣿" in out.getvalue(), shown, lines)
 
     def test_watch_needs_a_launched_instance_and_a_positive_interval(self):
         for interval in (0, -1, math.inf, math.nan):
             with self.assertRaisesRegex(ValueError, "--interval must be a positive number"):
                 watch.run(self.root, interval=interval, fetch=self.fetch)
         with self.assertRaises(SystemExit) as stopped:
-            cli._main(["dev", "watch", "--instance", str(self.root), "--interval", "inf"])
+            cli._main(["dev", "watch", "--run", str(self.root), "--interval", "inf"])
         self.assertEqual(stopped.exception.code, 2)
         self.phase("stopped")
         with self.assertRaisesRegex(

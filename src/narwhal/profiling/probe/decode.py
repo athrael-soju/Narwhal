@@ -16,11 +16,8 @@ from ..tasks import cancel_tasks
 from .engine import completion_body, make_prompt
 from .sweep import DECODE_CONCURRENCY, DECODE_INPUT_LENS, DECODE_TOKENS, PREFILL_SHARES
 
-# Each retry sizes the cohort's tokens from the previous attempt's join lag.
 DECODE_RETRIES = 3
-# A cohort sized to the KV cache leaves the rest free for a lagged cohort's longer retry.
 LARGEST_FIT_KV_SHARE = 0.8
-# Reruns of a cohort after a request error or a stalled stream, such as a lost KV transfer.
 ENGINE_ERROR_RETRIES = 2
 
 
@@ -53,7 +50,6 @@ async def _one_decode_stream(
         **(
             {"return_token_ids": True, "stream_interval": 1}
             if exact
-            # The usage frame confirms that the chunks counted one token each.
             else {"stream_options": {"include_usage": True}}
         ),
     }
@@ -118,13 +114,11 @@ async def _one_decode_stream(
                         state.setdefault("first_at", now)
                         if state["joined"] == state["cohort"]:
                             state["last_join_at"] = now
-                            # The window's count starts after the last joiner's first chunk.
                             state["join_delivered"] = len(ids)
                     elif len(ids) > 1 and state["requests"] == state["cohort"]:
                         state["bundles"] = state.get("bundles", 0) + 1
                     mine += len(ids)
                     state["resident"] += len(ids)
-                    # Tokens since the cohort filled, counting each token of a bundled chunk.
                     if "last_join_at" in state:
                         state["delivered"] = state.get("delivered", 0) + len(ids)
                     if (
@@ -137,8 +131,7 @@ async def _one_decode_stream(
                         samples.append(
                             (float(state["requests"]), float(state["resident"]), now - last)
                         )
-                    # vLLM can bundle final token IDs even with stream_interval=1.
-                    # Gaps adjacent to a multi-token chunk are discarded.
+                    # vLLM can bundle final token IDs with stream_interval=1. Adjacent gaps go.
                     last = now if len(ids) == 1 else None
                     last_epoch = state["epoch"]
         if not done or not finished or mine != tokens:
@@ -181,7 +174,6 @@ class PrefillLegs:
         self.rate = rate
         self.seed = seed
         self.timeout_s = timeout_s
-        # Send and completion times of the current run's legs.
         self.sent: list[float] = []
         self.done: list[float] = []
         self._legs: list[asyncio.Task[None]] = []
@@ -193,7 +185,7 @@ class PrefillLegs:
         return self
 
     async def __aexit__(self, kind: object, error: BaseException | None, trace: object) -> None:
-        """Cancel the legs in flight; raise a finished leg's failure when the cohort succeeded."""
+        """Cancel the legs in flight. Raise a finished leg's failure when the cohort succeeded."""
         failed = next(
             (
                 failure
@@ -207,7 +199,6 @@ class PrefillLegs:
             raise failed
 
     async def _send(self) -> None:
-        # A fixed seed repeats each run's arrival times.
         rng = random.Random(self.seed)  # noqa: S311
         while True:
             await asyncio.sleep(rng.expovariate(self.rate))
@@ -266,12 +257,7 @@ async def _retried_cohort(
     dialect: EngineDialect,
     beside: PrefillLegs | None = None,
 ) -> tuple[list[tuple[float, float, float]], dict[str, float]]:
-    """Run a cohort, rerunning it whole when an engine reports a request error or a stream
-    times out or drops.
-
-    `beside` sends its prefill legs while each run lasts. A rerun discards the failed attempt's
-    intervals. The last error propagates after `ENGINE_ERROR_RETRIES` reruns.
-    """
+    """Run a cohort, rerunning it whole on an engine request error or a stream failure."""
     for attempt in range(ENGINE_ERROR_RETRIES + 1):
         try:
             async with beside or nullcontext():
@@ -313,12 +299,7 @@ def decode_cells(
     reserved: int = 0,
     reserved_blocks: int = 0,
 ) -> tuple[int, ...]:
-    """Return the cohorts measured at `input_len`.
-
-    Cohorts whose streams exceed the KV cache are skipped, and the largest cohort that fills at
-    most `LARGEST_FIT_KV_SHARE` of it is measured after the ones that fit. An input length
-    where fewer than two cohorts fit is skipped whole.
-    """
+    """Return the cohorts measured at `input_len`."""
     if kv_capacity_tokens is None:
         return concurrency
     cells = _fitting_cells(
@@ -354,7 +335,6 @@ def _retry_kv_limit(
     block_tokens: int | None,
     reserved_blocks: int,
 ) -> int:
-    # A retry's longer streams must still fit in the KV cache, block by block.
     per_stream = usable_kv_tokens(kv_capacity_tokens, block_tokens, reserved_blocks) // cohort
     if block_tokens:
         per_stream -= per_stream % block_tokens
@@ -387,6 +367,48 @@ def _overlapping_tokens(state: dict[str, float], tokens: int, limit: int | None)
     return sized
 
 
+LEVEL_MIN_CELLS = 3
+
+
+def pass_levels(gaps: dict[tuple[int, int], list[float]]) -> list[float]:
+    """Return the level of each decode pass.
+
+    A sweep with too few cells has every level at 1.
+    """
+    counts = {len(values) for values in gaps.values()}
+    if len(counts) > 1:
+        raise ValueError("every decode cell must hold one gap from each pass")
+    passes = counts.pop() if counts else 0
+    if passes < 2 or len(gaps) < LEVEL_MIN_CELLS:
+        return [1.0] * passes
+    medians = {cell: statistics.median(values) for cell, values in gaps.items()}
+    return [
+        statistics.median(values[index] / medians[cell] for cell, values in gaps.items())
+        for index in range(passes)
+    ]
+
+
+def _median_evidence(
+    intervals: list[dict[str, object]],
+    replicates: list[tuple[float, float, float]],
+    levels: list[float],
+) -> list[dict[str, object]]:
+    """Return each replicate's evidence with its mean token interval and its pass's level."""
+    kept = sorted(range(len(replicates)), key=lambda i: replicates[i][2] / levels[i])[
+        (len(replicates) - 1) // 2
+    ]
+    return [
+        {
+            **(row if index == kept else {k: v for k, v in row.items() if k != "intervals"}),
+            "mean_interval_s": replicate[2],
+            "pass_level": level,
+        }
+        for index, (row, replicate, level) in enumerate(
+            zip(intervals, replicates, levels, strict=True)
+        )
+    ]
+
+
 async def probe_decode(
     client: httpx.AsyncClient,
     url: str,
@@ -405,8 +427,16 @@ async def probe_decode(
     block_tokens: int | None = None,
     skipped: list[dict[str, object]] | None = None,
 ) -> list[tuple[float, float, float]]:
+    """Measure the decode cells in `repeats` passes over every cell."""
     reserved = dialect.decode_reserved_tokens
     reserved_blocks = dialect.kv_reserved_blocks
+    repeated = [f"isl={n}" for n in input_lens if input_lens.count(n) > 1] + [
+        f"c={c}" for c in concurrency if concurrency.count(c) > 1
+    ]
+    if repeated:
+        print("    decode  measuring repeated " + ", ".join(dict.fromkeys(repeated)) + " once")
+    input_lens = tuple(dict.fromkeys(input_lens))
+    concurrency = tuple(dict.fromkeys(concurrency))
 
     def cells_at(input_len: int) -> tuple[int, ...]:
         return decode_cells(
@@ -421,11 +451,7 @@ async def probe_decode(
 
     if kv_capacity_tokens is not None and sum(bool(cells_at(n)) for n in input_lens) < 2:
         raise _too_few_lengths(url, kv_capacity_tokens, tokens)
-    samples: list[tuple[float, float, float]] = []
-    measured_lengths: set[int] = set()
-    # Each dropped cohort that left its input length with fewer than two cohorts.
-    dropped_lengths: list[str] = []
-    warmed: set[int] = set()
+    plans: list[tuple[int, str, tuple[int, ...], list[dict[str, object]]]] = []
     for target in input_lens:
         prompt, input_len = await make_prompt(
             client,
@@ -441,8 +467,10 @@ async def probe_decode(
                 f"decode input {input_len} plus {tokens} output tokens exceeds {url} "
                 f"max_model_len {max_model_len}; choose shorter --decode-input-lens"
             )
+        if any(planned == input_len for planned, *_ in plans):
+            print(f"    decode  isl={input_len:<6} input {target} tokenizes to a measured length")
+            continue
         cells = cells_at(input_len)
-        # The cohorts that fit at a length skipped because fewer than two fit there.
         alone: tuple[int, ...] = ()
         if not cells and kv_capacity_tokens is not None:
             alone = _fitting_cells(
@@ -455,18 +483,17 @@ async def probe_decode(
                 reserved_blocks,
             )
         alone_reason = f"fewer than two cohorts fit at isl={input_len}"
-        if skipped is not None:
-            skipped.extend(
-                {
-                    "input_tokens": input_len,
-                    "concurrency": c,
-                    "kv_tokens": c * stream_kv_tokens(input_len, tokens, block_tokens, reserved),
-                    "kv_capacity_tokens": kv_capacity_tokens,
-                    **({"reason": alone_reason} if c in alone else {}),
-                }
-                for c in dict.fromkeys((*concurrency, *alone))
-                if c not in cells
-            )
+        unmeasured: list[dict[str, object]] = [
+            {
+                "input_tokens": input_len,
+                "concurrency": c,
+                "kv_tokens": c * stream_kv_tokens(input_len, tokens, block_tokens, reserved),
+                "kv_capacity_tokens": kv_capacity_tokens,
+                **({"reason": alone_reason} if c in alone else {}),
+            }
+            for c in dict.fromkeys((*concurrency, *alone))
+            if c not in cells
+        ]
         missing = [c for c in concurrency if c not in cells and c not in alone]
         if missing:
             largest = [c for c in cells if c not in concurrency]
@@ -482,22 +509,21 @@ async def probe_decode(
                 + ",".join(str(c) for c in alone)
                 + f": {alone_reason}"
             )
-        # An engine's first decode at each batch size can include kernel compilation; it stays
-        # out of the fit.
-        for c in cells:
-            if c not in warmed:
-                await _retried_cohort(client, url, model, prompt, input_len, c, tokens, dialect)
-                warmed.add(c)
-        # The length's cells and interval evidence, kept once two cohorts remain.
-        length_samples: list[tuple[float, float, float]] = []
-        length_cohorts: list[int] = []
-        length_evidence: list[dict[str, object]] = []
-        length_dropped: list[tuple[int, str]] = []
-        for c in cells:
-            replicates: list[tuple[float, float, float]] = []
-            intervals: list[dict[str, object]] = []
-            dropped: str | None = None
-            for repeat in range(repeats):
+        plans.append((input_len, prompt, cells, unmeasured))
+    measured: dict[tuple[int, int], list[tuple[dict[str, object], tuple[float, float, float]]]]
+    measured = {}
+    dropped: dict[tuple[int, int], str] = {}
+    warmed: set[int] = set()
+    for repeat in range(repeats):
+        for input_len, prompt, cells, _ in plans:
+            # An engine's first decode at each batch size can include kernel compilation.
+            for c in cells:
+                if c not in warmed:
+                    await _retried_cohort(client, url, model, prompt, input_len, c, tokens, dialect)
+                    warmed.add(c)
+            for c in cells:
+                if (input_len, c) in dropped:
+                    continue
                 used = tokens
                 observed, state = await _retried_cohort(
                     client, url, model, prompt, input_len, c, used, dialect
@@ -524,31 +550,44 @@ async def probe_decode(
                         f"got {len(observed)}, need {2 * c}, isl={input_len}, c={c}, "
                         f"tokens={used}"
                     )
-                    # The KV-bound cohort adds a point past the requested cohorts, which carry
-                    # the fit without it.
                     if c in concurrency:
                         raise RuntimeError(problem)
-                    dropped = problem
-                    break
-                intervals.append(
-                    {
-                        "input_tokens": input_len,
-                        "concurrency": c,
-                        "repeat": repeat,
-                        "tokens": used,
-                        "intervals": observed,
-                    }
-                )
-                replicates.append(
+                    dropped[(input_len, c)] = problem
+                    measured.pop((input_len, c), None)
+                    continue
+                measured.setdefault((input_len, c), []).append(
                     (
-                        statistics.median(s[0] for s in observed),
-                        statistics.median(s[1] for s in observed),
-                        # Mean gap keeps total service time when stalled
-                        # tokens arrive in a burst.
-                        statistics.mean(s[2] for s in observed),
+                        {
+                            "input_tokens": input_len,
+                            "concurrency": c,
+                            "repeat": repeat,
+                            "tokens": used,
+                            "intervals": observed,
+                        },
+                        (
+                            statistics.median(s[0] for s in observed),
+                            statistics.median(s[1] for s in observed),
+                            # Mean gap keeps total service time when stalled tokens burst.
+                            statistics.mean(s[2] for s in observed),
+                        ),
                     )
                 )
-            if dropped is not None:
+    levels = pass_levels({cell: [rep[2] for _, rep in rows] for cell, rows in measured.items()})
+    scale = statistics.median(levels) if levels else 1.0
+    if repeats > 1:
+        print("    decode  pass levels " + ", ".join(f"{level:.3f}" for level in levels))
+    samples: list[tuple[float, float, float]] = []
+    measured_lengths: set[int] = set()
+    dropped_lengths: list[str] = []
+    for input_len, _, cells, skips in plans:
+        if skipped is not None:
+            skipped.extend(skips)
+        length_samples: list[tuple[float, float, float]] = []
+        length_cohorts: list[int] = []
+        length_evidence: list[dict[str, object]] = []
+        length_dropped: list[tuple[int, str]] = []
+        for c in cells:
+            if (failure := dropped.get((input_len, c))) is not None:
                 if skipped is not None:
                     skipped.append(
                         {
@@ -557,15 +596,18 @@ async def probe_decode(
                             "kv_tokens": c
                             * stream_kv_tokens(input_len, tokens, block_tokens, reserved),
                             "kv_capacity_tokens": kv_capacity_tokens,
-                            "reason": dropped,
+                            "reason": failure,
                         }
                     )
-                print(f"    decode  isl={input_len:<6} dropped c={c}: {dropped}")
-                length_dropped.append((c, dropped))
+                print(f"    decode  isl={input_len:<6} dropped c={c}: {failure}")
+                length_dropped.append((c, failure))
                 continue
-            length_evidence.extend(intervals)
-            requests, batch, gap = (
-                statistics.median(row[i] for row in replicates) for i in range(3)
+            rows = measured[(input_len, c)]
+            replicates = [rep for _, rep in rows]
+            length_evidence.extend(_median_evidence([row for row, _ in rows], replicates, levels))
+            requests, batch = (statistics.median(rep[i] for rep in replicates) for i in range(2))
+            gap = scale * statistics.median(
+                rep[2] / level for rep, level in zip(replicates, levels, strict=True)
             )
             length_samples.append((requests, batch, gap))
             length_cohorts.append(c)
@@ -611,11 +653,7 @@ async def probe_decode(
 
 
 def share_cohort(profile: Profile, max_model_len: int | None = None) -> tuple[int, int, int]:
-    """Return the prefill-share step's cohort, and each stream's input and output tokens.
-
-    Half of `decode_max_requests` streams end together at the middle of the measured KV range,
-    each with as many output tokens as input tokens.
-    """
+    """Return the prefill-share step's cohort, and each stream's input and output tokens."""
     requests, low, high = (
         profile.decode_max_requests,
         profile.decode_min_kv_tokens,
@@ -627,7 +665,6 @@ def share_cohort(profile: Profile, max_model_len: int | None = None) -> tuple[in
     stream = (low + high) // 2 // cohort
     if max_model_len is not None:
         stream = min(stream, max_model_len)
-    # Two intervals need three output tokens.
     if stream < 6:
         raise ValueError(
             f"{profile.iid}: {cohort} streams in {(low + high) // 2} KV tokens leave "
@@ -651,14 +688,7 @@ async def probe_prefill_share(
     observation_timeout_s: float | None = None,
     evidence: list[dict[str, object]] | None = None,
 ) -> list[tuple[float, float, float]]:
-    """Return (prefill stall s, window s, mean resident token interval) for each offered share.
-
-    The `share_cohort` streams decode while prefill legs of `prefill_len` prompt tokens arrive
-    at Poisson times, at the offered share of the engine's time priced with the profile's
-    prefill fit. The window runs from the full cohort's first token to its first stream's
-    end. The stall prices the legs that completed in the window, and the interval is the
-    window over the tokens each stream delivered in it.
-    """
+    """Return (prefill stall s, window s, mean resident token interval) for each offered share."""
     cohort, target, tokens = share_cohort(profile, max_model_len)
     timeout = observation_timeout_s or 30.0
     prompt, input_len = await make_prompt(
@@ -677,7 +707,6 @@ async def probe_prefill_share(
     leg_s = profile.prefill_time(leg_len)
     if leg_s <= 0:
         raise ValueError(f"{profile.iid}: the prefill fit prices a {leg_len}-token leg at 0 s")
-    # The cohort's first decode at its batch size can include kernel compilation.
     await _retried_cohort(client, url, model, prompt, input_len, cohort, tokens, dialect)
     runs: list[tuple[float, float, float]] = []
     for index, offered in enumerate(shares):

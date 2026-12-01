@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import importlib.abc
 import importlib.util
 import json
+import logging
 import os
+import runpy
 import sys
 import tempfile
 import threading
@@ -18,23 +21,113 @@ API_KEY_ENV = "NARWHAL_SGLANG_API_KEY"
 SETTINGS_TAG = "NARWHAL_IMAGE_RUNTIME="
 
 
-def server_command(args: list[str], environ: dict[str, str]) -> list[str]:
-    command = [sys.executable, "-m", "sglang.launch_server", *args]
-    command += ["--disaggregation-bootstrap-port", environ[BOOTSTRAP_PORT_ENV]]
-    # The key stays out of the recorded launch arguments.
-    if key := environ.get(API_KEY_ENV):
-        command += ["--api-key", key]
-    return command
+def server_args(args: list[str], environ: dict[str, str]) -> list[str]:
+    """SGLang's server arguments, without the engine key."""
+    return [*args, "--disaggregation-bootstrap-port", environ[BOOTSTRAP_PORT_ENV]]
 
 
 def serve(args: list[str]) -> None:
+    """Run SGLang's server in this process.
+
+    The key enters `sys.argv` in memory only, since `--api-key` on a new process shows in `ps`.
+    """
     environ = dict(os.environ)
-    command = server_command(args, environ)
-    os.execve(command[0], command, registration_environment(environ))
+    key = environ.pop(API_KEY_ENV, "")
+    arguments = server_args(args, environ)
+    os.environ.clear()
+    # SGLang spawns its scheduler, which imports the site hook. This process installs the hook here.
+    os.environ.update(registration_environment(environ))
+    keep_mooncake_registrations()
+    if key:
+        redact_output(key)
+    sys.argv = ["sglang.launch_server", *arguments, *(["--api-key", key] if key else [])]
+    runpy.run_module("sglang.launch_server", run_name="__main__", alter_sys=True)
 
 
-# SGLang starts its scheduler in a spawned process, so the fix is installed by a sitecustomize
-# module that every interpreter of the engine imports at startup.
+REDACTED = "[REDACTED]"
+
+
+def redact_output(key: str) -> None:
+    """Replace the engine key with `REDACTED` in everything this process logs or prints.
+
+    Each record is redacted as it is created; a root-logger filter would miss child loggers.
+    """
+    secrets = sorted({key, repr(key)[1:-1], json.dumps(key)[1:-1]}, key=len, reverse=True)
+    make_record = logging.getLogRecordFactory()
+
+    def record(*args: Any, **kwargs: Any) -> logging.LogRecord:
+        made = make_record(*args, **kwargs)
+        try:
+            message = made.getMessage()
+        except Exception:  # The handler reports a malformed record itself.
+            return made
+        if any(secret in message for secret in secrets):
+            made.msg, made.args = redact(message, secrets), ()
+        return made
+
+    logging.setLogRecordFactory(record)
+    for name in ("stdout", "stderr"):
+        stream = RedactingStream(getattr(sys, name), secrets)
+        setattr(sys, name, stream)
+        atexit.register(stream.finish)
+
+
+def redact(text: str, secrets: list[str]) -> str:
+    for secret in secrets:
+        text = text.replace(secret, REDACTED)
+    return text
+
+
+class RedactingStream:
+    """A text stream that replaces each secret before it writes to the stream it wraps.
+
+    A tail that could start a secret is held back until the next write.
+    """
+
+    def __init__(self, stream: Any, secrets: list[str]) -> None:
+        self._stream = stream
+        self._secrets = secrets
+        self._pending = ""
+        self._lock = threading.RLock()
+
+    def write(self, text: str) -> int:
+        with self._lock:
+            pending = redact(self._pending + text, self._secrets)
+            held = max(
+                (
+                    size
+                    for secret in self._secrets
+                    for size in range(min(len(secret) - 1, len(pending)), 0, -1)
+                    if pending.endswith(secret[:size])
+                ),
+                default=0,
+            )
+            self._pending = pending[len(pending) - held :]
+            if held < len(pending):
+                self._stream.write(pending[: len(pending) - held])
+        return len(text)
+
+    def writelines(self, lines: Any) -> None:
+        for line in lines:
+            self.write(line)
+
+    def flush(self) -> None:
+        with self._lock:
+            self._stream.flush()
+
+    def finish(self) -> None:
+        """Write the held tail at exit. It holds no whole secret."""
+        with self._lock:
+            if self._pending:
+                self._stream.write(self._pending)
+                self._pending = ""
+            self._stream.flush()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+
+# SGLang starts its scheduler in a spawned process; a sitecustomize module installs the fix there.
 SITE_HOOK = (
     "import launch_engine\n"
     "launch_engine.keep_mooncake_registrations()\n"
@@ -107,16 +200,7 @@ def missing_registration_targets(sglang_root: Path) -> list[str]:
 def keep_mooncake_registrations() -> None:
     """Keep each Mooncake memory registration for the life of the engine process.
 
-    A role switch tears down the KV manager, which deregisters the KV pool and the metadata
-    buffers, and the next role's manager registers them again under new remote keys. Peers keep
-    the keys they read earlier, so their writes fail with remote access errors. Each region is
-    registered once instead, and each metadata buffer shape is allocated once, so every key a
-    peer has read stays valid. The regions are never freed while the process runs; SGLang's
-    memory saver, which frees them, is not a launch option.
-
-    Deregistration also made a write that a prefill peer was still sending into an aborted
-    request's pages fail. Those pages stay held until the peer drains, so a switch is refused
-    while any such hold is pending instead.
+    A role switch deregisters the pools and peers keep the old remote keys, so their writes fail.
     """
     registered: set[tuple[int, int]] = set()
     buffers: dict[str, Any] = {}
@@ -253,7 +337,7 @@ def settings(expected: dict[str, str], args: list[str]) -> dict:
     parser = argparse.ArgumentParser()
     ServerArgs.add_cli_args(parser)
     parsed = parser.parse_args([*args, "--disaggregation-bootstrap-port", "1"])
-    # The launcher checks the model's metadata; a separate tokenizer resolves here.
+    # The launcher checks the model's metadata. A separate tokenizer resolves here.
     tokenizer = parsed.tokenizer_path
     if (
         tokenizer

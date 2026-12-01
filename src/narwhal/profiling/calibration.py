@@ -17,13 +17,9 @@ import httpx
 from ..backends import load as load_backend
 from ..config import EngineSpec, FleetConfig
 from ..engines.attestation import attested_launches
-from ..engines.client import (
-    EngineClient,
-    EngineError,
-    client_options,
-    first_output_timeout,
-)
+from ..engines.client import EngineClient, EngineError, client_options, first_output_timeout
 from ..engines.dialect import EngineDialect
+from ..engines.engine_key import EngineKey
 from ..engines.handoff import HandoffLegs
 from ..engines.stream import sse_token_bearing
 from ..engines.validation import validation_pairs
@@ -36,10 +32,9 @@ from .probe.engine import engine_context_limit, make_prompt
 from .probe.fleet import device_key
 from .tasks import cancel_tasks
 
-# At an input one token below the context limit, an SGLang decode leg asked for one output token
-# ended its stream without a token in most live attempts, so each calibration request asks for
-# at least two output tokens.
+# An SGLang decode leg that asks for one output token near the context limit gets none.
 MIN_OUTPUT_TOKENS = 2
+MIN_SAMPLES_PER_GROUP = 100
 
 SCHEMA = "narwhal.first-token-calibration"
 RECALIBRATE = "recalibrate with narwhal-check --calibrate-first-token"
@@ -65,13 +60,17 @@ def _finite(value: Any) -> TypeGuard[float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+P99_FACTOR = 1.2
+CANDIDATE_PAD_S = 0.5
+
+
 def candidate_deadline(samples: list[float]) -> tuple[float, float, float]:
     if not samples or any(not math.isfinite(value) or value < 0 for value in samples):
         raise ValueError("candidate deadline requires finite completed timings")
     ordered = sorted(samples)
     p99 = ordered[math.ceil(0.99 * len(ordered)) - 1]
     maximum = ordered[-1]
-    return p99, maximum, max(maximum, 1.2 * p99) + 0.5
+    return p99, maximum, max(maximum, P99_FACTOR * p99) + CANDIDATE_PAD_S
 
 
 def calibration_rounds(pairs: list[Pair], slots: Mapping[str, str]) -> list[list[Pair]]:
@@ -84,7 +83,6 @@ def calibration_rounds(pairs: list[Pair], slots: Mapping[str, str]) -> list[list
         free = min(set(range(len(at_producer) + 1)) - at_producer.keys())
         if free in at_consumer:
             other = min(set(range(len(at_consumer) + 1)) - at_consumer.keys())
-            # Swap `free` and `other` along the alternating path from the consumer slot.
             path: list[Pair] = []
             consumer_side, slot, wanted = True, slots[pair[1]], free
             while (edge := (consumed if consumer_side else produced)[slot].get(wanted)) is not None:
@@ -109,8 +107,6 @@ def calibration_rounds(pairs: list[Pair], slots: Mapping[str, str]) -> list[list
 
 
 def role_phases(pairs: list[Pair]) -> list[list[Pair]]:
-    # Each phase keeps every engine in one role, so engines that switch roles switch once per
-    # phase. A pair joins the phase of the lowest index bit where its engines differ.
     index = {iid: n for n, iid in enumerate(sorted({iid for pair in pairs for iid in pair}))}
     phases: dict[tuple[int, int], list[Pair]] = {}
     for src, dst in pairs:
@@ -120,7 +116,6 @@ def role_phases(pairs: list[Pair]) -> list[list[Pair]]:
 
 
 def exclusive_rounds(pairs: list[Pair], slots: Mapping[str, str]) -> list[list[Pair]]:
-    # Engines that switch roles serve one leg per round, so no slot repeats in a round.
     rounds: list[tuple[set[str], list[Pair]]] = []
     for pair in pairs:
         used = {slots[pair[0]], slots[pair[1]]}
@@ -189,9 +184,12 @@ def evidence_problems(
         or any(type(value) is not int or value < 1 for value in lengths)
         or len(set(lengths)) != len(lengths)
         or type(repeats) is not int
-        or repeats < 100
+        or repeats < MIN_SAMPLES_PER_GROUP
     ):
-        problems.append("first-token calibration lacks at least 100 samples per input length")
+        problems.append(
+            f"first-token calibration lacks at least {MIN_SAMPLES_PER_GROUP} samples per "
+            "input length"
+        )
         return problems
     expected_groups = {
         (src, dst, length)
@@ -317,6 +315,7 @@ class CalibrationCheck:
     candidate_deadline_s: float | None = None
     engines: dict[str, EngineLabel] = field(default_factory=dict)
     process_starts: dict[str, float] = field(default_factory=dict)
+    longest_input_tokens: int | None = None
 
     def at_starts(self, starts: Mapping[str, float]) -> CalibrationCheck:
         if not self.engines:
@@ -349,12 +348,9 @@ async def verify_calibration(
     engines: Sequence[EngineSpec] | None = None,
     live: Collection[str] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    key: EngineKey | None = None,
 ) -> CalibrationCheck:
-    """Check the calibration file against `engines`, the configured fleet by default.
-
-    The calibration must cover every directed pair of `engines`. Only the engines in `live`,
-    every engine by default, must still run the process generation it measured.
-    """
+    """Check the calibration file against `engines`, the configured fleet by default."""
     engines = cfg.engines if engines is None else engines
     path = cfg.first_token_calibration_path
     if path is None:
@@ -379,7 +375,7 @@ async def verify_calibration(
         if live is not None and spec.iid not in live:
             continue
         try:
-            current = await read_generation(cfg, spec, transport=transport)
+            current = await read_generation(cfg, spec, transport=transport, key=key)
         except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError) as exc:
             problems.append(
                 f"{spec.iid} process generation unreadable: {exc}; "
@@ -399,6 +395,7 @@ async def verify_calibration(
         candidate_deadline_s=document["candidate_deadline_s"],
         engines=labels,
         process_starts=dict(document["process_starts"]),
+        longest_input_tokens=max(document["input_tokens"]),
     )
 
 
@@ -453,7 +450,9 @@ class _Lockstep:
         context_limits: dict[str, int],
         launches: Mapping[str, Mapping[str, Any]],
         switcher: RoleSwitcher,
+        key: EngineKey,
     ) -> None:
+        self.key = key
         self.launches = launches
         self.switcher = switcher
         self.cfg = cfg
@@ -483,9 +482,7 @@ class _Lockstep:
             self.rows[(src, dst, target, index)] = row
             attempts.append(_Attempt(src, dst, target, output_tokens, context_limit, row))
         if self.switcher.engine_held:
-            async with httpx.AsyncClient(
-                timeout=self.cfg.health_timeout_s, headers=self.cfg.engine_headers()
-            ) as control:
+            async with self.key.client(timeout=self.cfg.health_timeout_s) as control:
                 for src, dst in pairs:
                     await self.switcher.place(
                         control,
@@ -654,9 +651,7 @@ async def calibrate(
 ) -> int:
     """Measure the directed first-token groups that `base` does not supply and write `out`.
 
-    With `pairs_with`, measure only the groups that include that engine and leave the rest
-    for a later run, listed in `unmeasured_groups`. With `router_url`, refuse to measure an
-    engine that the active router has not drained, so the probes meet no client traffic.
+    With `router_url`, refuse to measure an engine that the active router has not drained.
     """
     activity = activity or ToolActivity("calibration")
     if not input_tokens or any(value < 1 for value in input_tokens):
@@ -695,8 +690,9 @@ async def calibrate(
     if dialect.tokenize_path is None:
         raise ValueError("first-token calibration requires an exact-count tokenizer route")
     began = time.monotonic()
+    key = EngineKey(cfg)
     started = {
-        spec.iid: await read_generation(cfg, spec, timeout_s=observation_timeout_s)
+        spec.iid: await read_generation(cfg, spec, timeout_s=observation_timeout_s, key=key)
         for spec in cfg.engines
     }
     generations = {iid: generation.digest for iid, generation in started.items()}
@@ -736,7 +732,6 @@ async def calibrate(
             action="measure",
         )
     activity.use(used)
-    # Each lockstep step is one step: sweep 1 steps each group alone, later sweeps each round.
     activity.plan(
         sum(
             len(phase) * len(targets) + (samples_per_group - 1) * len(targets) * len(rounds)
@@ -747,14 +742,12 @@ async def calibrate(
     if base is not None:
         print(f"calibration base: {base}; reused groups: {len(reused)} of {len(groups)}")
     measured: dict[tuple[str, str, int, int], dict[str, Any]] = {}
-    client = EngineClient(**client_options(cfg))
+    client = EngineClient(**client_options(cfg), **key.engine_options())
     roles: dict[str, tuple[Role, Mapping[str, Any] | None]] = {}
     restore_error: str | None = None
     try:
         if needed:
-            async with httpx.AsyncClient(
-                timeout=observation_timeout_s, headers=cfg.engine_headers()
-            ) as sizing:
+            async with key.client(timeout=observation_timeout_s) as sizing:
                 context_limits: dict[str, int] = {}
                 attested = (
                     await attested_launches(
@@ -788,8 +781,7 @@ async def calibrate(
                     else {}
                 )
                 if switcher.engine_held:
-                    # Only the measured engines switch roles, so only they are restored; a
-                    # serving member keeps the role its router sets meanwhile.
+                    # A serving member keeps the role its router sets, so restore measured ones.
                     roles = await current_roles(
                         switcher,
                         sizing,
@@ -804,6 +796,7 @@ async def calibrate(
                     context_limits,
                     launches,
                     switcher,
+                    key,
                 )
                 rounds_per_length = max(
                     sum(len(rounds) for _, rounds in phases) for _, phases in schedule
@@ -830,9 +823,7 @@ async def calibrate(
     finally:
         try:
             if switcher.engine_held and roles:
-                async with httpx.AsyncClient(
-                    timeout=cfg.health_timeout_s, headers=cfg.engine_headers()
-                ) as control:
+                async with key.client(timeout=cfg.health_timeout_s) as control:
                     await restore_roles(switcher, control, roles)
         except (httpx.HTTPError, ValueError) as exc:
             restore_error = f"{type(exc).__name__}: {exc}"
@@ -882,14 +873,14 @@ async def calibrate(
     generation_errors: list[str] = []
     for spec in cfg.engines:
         try:
-            current = await read_generation(cfg, spec, timeout_s=observation_timeout_s)
+            current = await read_generation(cfg, spec, timeout_s=observation_timeout_s, key=key)
         except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError) as exc:
             generation_errors.append(f"{spec.iid}: {type(exc).__name__}: {exc}")
         else:
             if current.process_digest != started[spec.iid].process_digest:
                 changed.append(spec.iid)
     complete = (
-        samples_per_group >= 100
+        samples_per_group >= MIN_SAMPLES_PER_GROUP
         and not unmeasured
         and not changed
         and not generation_errors

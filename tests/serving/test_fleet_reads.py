@@ -1,5 +1,3 @@
-"""Check that only the router holding the lease answers the routes that describe the fleet."""
-
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +9,7 @@ from narwhal.runtime.lease import FileLease
 from narwhal.serving import app as serving_app
 from narwhal.serving import engines_api
 from narwhal.serving.app import create_app
+from tests import CONTROL_HEADERS
 from tests.fixtures import fleet
 
 FLEET_READS = {
@@ -20,7 +19,6 @@ FLEET_READS = {
     "/narwhal/handoff": "narwhal.handoff",
     "/narwhal/targets": None,
 }
-# The reads that answer a diagnostic request on a router that does not control the fleet.
 DIAGNOSTIC_READS = ("/narwhal/state", "/narwhal/lifecycle")
 WRITES = (
     ("post", "/narwhal/engines", {"json": {"iid": "e6", "url": "http://engine-6.invalid:8000"}}),
@@ -41,7 +39,9 @@ class FleetReadTests(unittest.IsolatedAsyncioTestCase):
         self.router = self.app.state.router
         self.addAsyncCleanup(self.router.engines.aclose)
         self.client = httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=self.app), base_url="http://router"
+            transport=httpx.ASGITransport(app=self.app),
+            base_url="http://router",
+            headers=CONTROL_HEADERS,
         )
         self.addAsyncCleanup(self.client.aclose)
 
@@ -122,10 +122,12 @@ class FleetReadTests(unittest.IsolatedAsyncioTestCase):
         app = create_app(self.cfg, lease=lease)
         self.addAsyncCleanup(app.state.router.engines.aclose)
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://router"
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://router",
+            headers=CONTROL_HEADERS,
         ) as client:
             self.assertEqual((await client.get("/narwhal/engines")).status_code, 200)
-            app.state.yield_control()
+            await app.state.yield_control()
             for path in FLEET_READS:
                 with self.subTest(path=path):
                     self.assert_refused(await client.get(path), "shutting down")

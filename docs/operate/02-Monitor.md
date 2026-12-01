@@ -4,11 +4,13 @@ description: Interpret Narwhal router health, readiness and placement state duri
 
 # Router state and placement monitoring
 
+On a fleet that `narwhal deploy` runs, [`narwhal fleet status`](../cli/Fleet.md) prints each router's readiness, the lease holder and each engine's state, on SSH hosts and on Kubernetes.
+
 ## Interpreting router state
 
 ### `/health`
 
-`/health` returns HTTP 200 in every router state with this body:
+`/health` returns HTTP 200 with this body in every router state but one. A router whose own lease renewal failed returns HTTP 503 with `status: fenced`. It stays fenced until it serves again or exits and its supervisor starts it again as the standby, so its pod's readiness probe fails meanwhile. A router that does not hold a valid lease, standby or fenced, holds out, releases and recovers no engine.
 
 | Field | Value |
 | --- | --- |
@@ -34,29 +36,20 @@ Load balancers route traffic by the HTTP status of [`/ready`](../http-api/04-Ins
 
 ## Monitoring placement and control
 
-To set up Prometheus and Grafana, follow [Setting up observability](../Observability.md).
+To set up Prometheus and Grafana, follow [Setting up observability](../Observability.md). [Metrics and control](../telemetry/03-Metrics-and-Control.md#metric-families) lists each router metric. To see the placement and timing of one request, read the [request journal](../telemetry/01-Journal.md#diagnosing-a-request-from-the-journal).
 
-Use the [router metrics](../telemetry/03-Metrics-and-Control.md#metric-families) to answer these questions:
-
-| Signal | Operational question |
-| --- | --- |
-| Readiness and lease epoch | Which router admits traffic? |
-| Pool size and normalized load | Has either phase reached its measured limit? |
-| Queue depth, pressure, and sheds | Is overload waiting, protected, or refused? |
-| Ejection, probation, and role floors | How much healthy capacity remains? |
-| TTFT, TPOT, queue wait, and seat time | Where is client latency accumulating? |
-| Retries, failures, refusals, and rejections | Which protection path is active? |
-| Role changes, reversals, and blocked decisions | Is the role controller holding a stable role assignment? |
-
-`tools/observability/prometheus-alerts.yml` defines these alert rules:
+`src/narwhal/observability/stack/prometheus-alerts.yml` defines these alert rules:
 
 | Alert | Condition | Duration | Severity |
 | --- | --- | :---: | --- |
 | `NarwhalRouterDown` | A router scrape fails while no router is [active](../telemetry/03-Metrics-and-Control.md#reading-router-lease-gauges) | 2m | `page` |
 | `NarwhalStandbyRouterDown` | A router scrape fails while another router is active | 2m | `warn` |
-| `NarwhalNoRouterReady` | Prometheus scrapes more than one router, none reports `narwhal_router_ready` `1`, and `NarwhalRouterDown` does not cover it | 1m | `page` |
+| `NarwhalNoRouterReady` | Prometheus scrapes at least one router of the fleet, none reports `narwhal_router_ready` `1`, and `NarwhalRouterDown` does not cover it | 1m | `page` |
 | `NarwhalMultipleRoutersReady` | More than one router reports `narwhal_router_ready` `1` | 30s | `page` |
 | `NarwhalEngineDown` | Engine scrape fails | 30s | `page` |
+| `NarwhalHostDown` | An attestation sidecar scrape fails: its engine host, engine or sidecar is down, after a reboot too | 1m | `page` |
+| `NarwhalEngineNodeNotReady` | On Kubernetes, the node an engine runs on is not `Ready`, as the deployment status the routers export says. [Node loss](../deploy/Kubernetes.md#node-loss) explains what the fleet loses | 1m | `page` |
+| `NarwhalWatchdog` | Always, for each fleet, while Prometheus evaluates the rules | none | `watchdog` |
 | `NarwhalEngineEjected` | At least one ejected engine | 1m | `page` |
 | `NarwhalErrorBurst` | Failed requests above 0.5/s over 5m | 5m | `warn` |
 | `NarwhalRejectedRising` | Rejected requests above 1% of offered requests over 5m | 5m | `warn` |
@@ -67,12 +60,15 @@ Use the [router metrics](../telemetry/03-Metrics-and-Control.md#metric-families)
 | `NarwhalPrefillBelowFloor` | Live prefill capacity below `min_prefill` | 1m | `warn` |
 | `NarwhalDecodeBelowFloor` | Live decode capacity below `min_decode` | 1m | `warn` |
 
-`NarwhalErrorBurst`, `NarwhalRejectedRising` and `NarwhalExpiredRising` sum their counter over its `reason` label, so each threshold applies to the whole outcome. The request rate rules also sum over the routers of a pair, since each router counts the requests it answered. No rule reads `narwhal_standby_refusals_total`, which counts the requests a standby refuses while its last probe found its primary controlling the fleet, because the load balancer retries those on the primary. Every other refusal counts in `narwhal_rejected_total`, including those of a standby that waits for a killed primary's lease to expire and of a fenced or single router.
+`NarwhalErrorBurst`, `NarwhalRejectedRising` and `NarwhalExpiredRising` sum their counter over its `reason` label. Each threshold therefore applies to the whole outcome. The request rate rules also sum over the routers of a pair, since each router counts the requests it answered. No rule reads `narwhal_standby_refusals_total`. It counts the requests a standby refuses while its last probe found its primary controlling the fleet. The load balancer retries those requests on the primary. `narwhal_rejected_total` counts every other refusal, including those of a standby that waits for a killed primary's lease to expire, and of a fenced or single router.
 
-A stopped single router raises `NarwhalRouterDown` only, and a single router that is not ready raises no router alert. The router rules count only samples scraped in the last 30 seconds.
+Prometheus takes the sidecar targets from the deployment, not from the router, so `NarwhalHostDown` fires while no router lists the engine. The router targets also come from a file, so `NarwhalRouterDown` fires after the router host reboots. Prometheus sends firing alerts to the Alertmanager that `spec.ssh.monitoring.alertmanagerUrl` names on a `narwhal deploy` fleet, or `NARWHAL_ALERTMANAGER_URL` for a stack you start yourself, as in [Starting Prometheus and Grafana](../observability/01-Start-and-Verify.md#starting-prometheus-and-grafana). Without one, the Prometheus alerts page at `/alerts` is the only place they show.
 
-`NarwhalEngineEjected`, `NarwhalPoolStarved`, `NarwhalPrefillBelowFloor` and `NarwhalDecodeBelowFloor` read the router with the highest `narwhal_router_lease_epoch` among the routers scraped in the last 30 seconds: the lease holder, or the router that held the lease last.
+Every rule matches and aggregates within one `fleet`, so one fleet's active router never hides another fleet's outage. A fleet with one router and no standby raises neither `NarwhalStandbyRouterDown` nor `NarwhalMultipleRoutersReady`. Its router exports lease epoch `0` and the `active` role. `NarwhalRouterDown` pages when it stops. `NarwhalNoRouterReady` pages when it answers but admits nothing for a minute. `narwhal deploy` runs Prometheus on the primary router's host, so while that host is down no rule fires, `NarwhalRouterDown` included. Route `NarwhalWatchdog`, which always fires, to a dead man's switch outside the fleet. The switch pages when the alert stops arriving. `NarwhalRouterDown` still fires on its own while that host is up and the pair has no active router.
+
+A stopped single router raises `NarwhalRouterDown` only, and a single router that answers but is not ready raises `NarwhalNoRouterReady`. The router rules count only samples scraped in the last 30 seconds.
+
+`NarwhalEngineEjected`, `NarwhalPoolStarved`, `NarwhalPrefillBelowFloor` and `NarwhalDecodeBelowFloor` read the router with the highest `narwhal_router_lease_epoch` among the routers scraped in the last 30 seconds. That router is the lease holder, or the router that held the lease last.
 
 `NarwhalRejectedRising`, `NarwhalExpiredRising` and `NarwhalRetryDeniedRising` divide by `narwhal_offered_total`, which includes early refusals and rejections. Their 1% threshold is the share at which the dashboard's [**Dropped** headline](../observability/05-Dashboard.md#headline-row) turns yellow.
 
-To see the placement and timing of one request, read the [request journal](../telemetry/01-Journal.md#diagnosing-a-request-from-the-journal).

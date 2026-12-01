@@ -1,5 +1,3 @@
-"""Fleet and profile fixtures for contract tests."""
-
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -28,7 +26,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DescriptorHandoffs:
-    # A fake client's prefill and decode run under the real handoff steps.
     kv = NixlConnector()
     start_handoff = EngineClient.start_handoff
     decode_handoff = EngineClient.decode_handoff
@@ -38,7 +35,6 @@ class HandoffClient(DescriptorHandoffs, SimpleNamespace): ...
 
 
 def profile(iid="e0", **changes):
-    """Return a measured decode domain with finite cost coefficients."""
     row = Profile(
         iid,
         0,
@@ -59,7 +55,6 @@ def profile(iid="e0", **changes):
 
 
 def warm(iid, **changes):
-    """Return a profile with a warm fit that makes cached prefill cheap."""
     fit = {
         "cached_ttft_a": 1e-8,
         "cached_ttft_b": 0.0001,
@@ -75,7 +70,6 @@ def warm(iid, **changes):
 
 
 def put_warm(store, iid, **changes):
-    """Store a warm profile for `iid` that keeps the stored generation digest."""
     digest = store.get(iid).generation_digest
     store.put(warm(iid, generation_digest=digest, **changes))
 
@@ -91,7 +85,6 @@ def hold_prefix(view, namespace, tokens, block, *, sequence=None):
 
 
 def fleet(root, engines=("e0", "e3"), pinned=()):
-    """Create a fleet of the named engines and write profiles under the supplied directory."""
     cfg = FleetConfig.load(ROOT / "tests/data/fleet.json")
     specs = {spec.iid: spec for spec in cfg.engines}
     cfg.engines = [
@@ -105,7 +98,6 @@ def fleet(root, engines=("e0", "e3"), pinned=()):
 
 
 def role_scheduler(root, roles, *, clock=time.monotonic):
-    """Return a scheduler over the engines in `roles`, with profiles written under `root`."""
     profiles = ProfileStore(Path(root) / "profiles.json")
     monitor = InstanceMonitor(profiles=profiles)
     for iid, role in roles.items():
@@ -115,7 +107,6 @@ def role_scheduler(root, roles, *, clock=time.monotonic):
 
 
 def contract_free_router(case, root):
-    """Return a router for the test fleet with no engine contract and its files under `root`."""
     cfg = FleetConfig.load(ROOT / "tests/data/fleet.json")
     cfg.engine_contract = None
     cfg.liveness_every = 0
@@ -128,8 +119,7 @@ def contract_free_router(case, root):
     return router
 
 
-def calibration_document(cfg, generations, starts, seconds=0.25):
-    """Return complete first-token calibration evidence with every sample at `seconds`."""
+def calibration_document(cfg, generations, starts, seconds=0.25, input_tokens=(8,)):
     pairs = validation_pairs(cfg.engines, mesh=True)
     rounds = calibration.calibration_rounds(
         pairs, {spec.iid: device_key(spec) for spec in cfg.engines}
@@ -149,7 +139,7 @@ def calibration_document(cfg, generations, starts, seconds=0.25):
         "process_starts": dict(starts),
         "changed_generations": [],
         "generation_errors": [],
-        "input_tokens": [8],
+        "input_tokens": list(input_tokens),
         "samples_per_group": 100,
         "observation_timeout_s": 10.0,
         "configured_deadline_s": cfg.first_token_timeout_s,
@@ -158,9 +148,9 @@ def calibration_document(cfg, generations, starts, seconds=0.25):
             {
                 "producer": src,
                 "consumer": dst,
-                "target_input_tokens": 8,
-                "actual_input_tokens_min": 8,
-                "actual_input_tokens_max": 8,
+                "target_input_tokens": length,
+                "actual_input_tokens_min": length,
+                "actual_input_tokens_max": length,
                 "completed": 100,
                 "failed": 0,
                 "p99_seconds": p99,
@@ -168,21 +158,23 @@ def calibration_document(cfg, generations, starts, seconds=0.25):
                 "candidate_deadline_s": candidate,
             }
             for src, dst in pairs
+            for length in input_tokens
         ],
         "attempts": [
             {
                 "producer": src,
                 "consumer": dst,
-                "target_input_tokens": 8,
+                "target_input_tokens": length,
                 "requested_output_tokens": 4,
                 "attempt": attempt,
                 "round": None if attempt == 1 else numbers[(src, dst)],
-                "actual_input_tokens": 8,
+                "actual_input_tokens": length,
                 "prefill_seconds": 0.05,
                 "first_token_seconds": seconds,
                 "status": "completed",
             }
             for src, dst in pairs
+            for length in input_tokens
             for attempt in range(1, 101)
         ],
     }
@@ -205,7 +197,6 @@ def vllm_identity_engine(request: httpx.Request, version: str, start: float) -> 
 
 
 def bind_identity_profiles(router):
-    """Bind contract-free profiles and serve identities whose start times tests can change."""
     assert router.cfg.engine_contract is None
     starts = dict.fromkeys((spec.iid for spec in router.cfg.engines), 100.0)
     by_url = {spec.url: spec.iid for spec in router.cfg.engines}
@@ -237,7 +228,6 @@ def invalid_token_choices():
 
 
 def validation_topologies():
-    """Enumerate two-to-four-engine role and pin combinations."""
     from itertools import product
 
     from narwhal.config import EngineSpec

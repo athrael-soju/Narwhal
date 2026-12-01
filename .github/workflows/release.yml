@@ -35,7 +35,7 @@ jobs:
           ref: main
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - id: candidate
@@ -55,7 +55,7 @@ jobs:
           ref: ${{ needs.inspect.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - run: pip install -e '.[dev]' -c constraints-dev.txt
@@ -63,7 +63,7 @@ jobs:
       - run: python tools/maintenance/release.py check --release
       - run: python -m build
       - run: twine check dist/*
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-distributions
           path: dist/*
@@ -75,12 +75,12 @@ jobs:
     timeout-minutes: 5
     strategy:
       matrix:
-        python: ['3.11', '3.12', '3.13']
+        python: ['3.11', '3.12', '3.13', '3.14', '3.15']
     steps:
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-distributions
           path: dist
@@ -104,8 +104,9 @@ jobs:
           print(f"Passed --help for {len(entries)} installed commands")
           PY
 
+  # Runs last: neither PyPI nor a published release takes a version twice.
   publish:
-    needs: [inspect, build, smoke]
+    needs: [inspect, build, smoke, image, charts, manifest, sign]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -120,10 +121,10 @@ jobs:
           ref: ${{ needs.inspect.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-distributions
           path: dist
@@ -137,7 +138,8 @@ jobs:
         run: python tools/maintenance/release.py publish
 
   pypi:
-    needs: [inspect, publish]
+    # The CLI downloads the manifest, so PyPI waits until the release holds it.
+    needs: [inspect, publish, attach]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment:
@@ -146,15 +148,352 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-distributions
           path: dist
       - name: Publish the verified distributions to PyPI
         if: needs.publish.outputs.pypi_status != 'matching'
-        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           skip-existing: ${{ needs.publish.outputs.pypi_status == 'partial' }}
+
+  # Runs before publish, so a failed build leaves no PyPI version and no release.
+  image:
+    needs: [inspect, build, smoke]
+    if: needs.inspect.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/athrael-soju/narwhal
+      HOST_IMAGE: ghcr.io/athrael-soju/narwhal-host
+      VERSION: ${{ needs.inspect.outputs.version }}
+      SHA: ${{ needs.inspect.outputs.sha }}
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      host-digest: ${{ steps.push.outputs.host-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.inspect.outputs.sha }}
+          persist-credentials: false
+      - name: Build and push each image GHCR does not hold at the release version
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for target in narwhal host; do
+            image=$IMAGE
+            output=digest
+            if [ "$target" = host ]; then image=$HOST_IMAGE; output=host-digest; fi
+            digest=$(python3 tools/maintenance/release_artifacts.py published \
+              "$image:$VERSION" --revision "$SHA")
+            if [ -n "$digest" ]; then
+              echo "Kept $image@$digest, which an earlier attempt pushed"
+            else
+              docker build --target "$target" \
+                --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+                --label "org.opencontainers.image.revision=$SHA" \
+                --label "org.opencontainers.image.version=$VERSION" \
+                --tag "$image:$VERSION" .
+              docker push "$image:$VERSION"
+              digest=$(python3 tools/maintenance/release_artifacts.py image-digest "$image:$VERSION")
+              echo "Pushed $image@$digest"
+            fi
+            echo "$output=$digest" >> "$GITHUB_OUTPUT"
+          done
+
+  charts:
+    needs: [inspect, image]
+    if: needs.inspect.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/athrael-soju/narwhal
+      HOST_IMAGE: ghcr.io/athrael-soju/narwhal-host
+      CHARTS: oci://ghcr.io/athrael-soju/charts
+      VERSION: ${{ needs.inspect.outputs.version }}
+      DIGEST: ${{ needs.image.outputs.digest }}
+      HOST_DIGEST: ${{ needs.image.outputs.host-digest }}
+    outputs:
+      narwhal: ${{ steps.push.outputs.narwhal }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.inspect.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      # Needs the installed package: the release tool reads engine images from its registered backends.
+      - name: Install the package
+        run: pip install . -c constraints-dev.txt
+      - name: Install the pinned helm
+        run: |
+          python3 tools/maintenance/chart_tools.py "$RUNNER_TEMP/tools"
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          printf '%s' "$GH_TOKEN" |
+            helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Package and check the chart from the release's images
+        run: |
+          set -euo pipefail
+          python3 tools/maintenance/release_artifacts.py manifest --version "$VERSION" \
+            --image "narwhal=$IMAGE@$DIGEST" --image "narwhal-host=$HOST_IMAGE@$HOST_DIGEST" \
+            --out "$RUNNER_TEMP/images.json"
+          python3 tools/maintenance/release_artifacts.py package \
+            --manifest "$RUNNER_TEMP/images.json" --out "$RUNNER_TEMP/charts"
+          python3 tools/maintenance/release_artifacts.py verify \
+            --manifest "$RUNNER_TEMP/images.json" "$RUNNER_TEMP/charts"
+      - name: Check the chart an earlier attempt pushed
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/kept"
+          for chart in narwhal; do
+            digest=$(python3 tools/maintenance/release_artifacts.py published \
+              "${CHARTS#oci://}/$chart:$VERSION")
+            if [ -n "$digest" ]; then
+              helm pull "$CHARTS/$chart" --version "$VERSION" --destination "$RUNNER_TEMP/kept"
+              echo "$chart=$digest" >> "$RUNNER_TEMP/kept/digests"
+            else
+              cp "$RUNNER_TEMP/charts/$chart-$VERSION.tgz" "$RUNNER_TEMP/kept/"
+            fi
+          done
+          python3 tools/maintenance/release_artifacts.py verify \
+            --manifest "$RUNNER_TEMP/images.json" "$RUNNER_TEMP/kept"
+      - name: Push the chart unless GHCR holds it at the release version
+        id: push
+        run: |
+          set -euo pipefail
+          touch "$RUNNER_TEMP/kept/digests"
+          for chart in narwhal; do
+            digest=$(sed -n "s/^$chart=//p" "$RUNNER_TEMP/kept/digests")
+            if [ -n "$digest" ]; then
+              echo "Kept ${CHARTS#oci://}/$chart@$digest, which an earlier attempt pushed"
+            else
+              digest=$(python3 tools/maintenance/release_artifacts.py push-chart \
+                "$RUNNER_TEMP/charts/$chart-$VERSION.tgz" "$CHARTS")
+              echo "Pushed ${CHARTS#oci://}/$chart@$digest"
+            fi
+            echo "$chart=$digest" >> "$GITHUB_OUTPUT"
+          done
+
+  manifest:
+    needs: [inspect, image, charts]
+    if: needs.inspect.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE: ghcr.io/athrael-soju/narwhal
+      HOST_IMAGE: ghcr.io/athrael-soju/narwhal-host
+      CHARTS: oci://ghcr.io/athrael-soju/charts
+      VERSION: ${{ needs.inspect.outputs.version }}
+      DIGEST: ${{ needs.image.outputs.digest }}
+      HOST_DIGEST: ${{ needs.image.outputs.host-digest }}
+      NARWHAL_CHART_DIGEST: ${{ needs.charts.outputs.narwhal }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.inspect.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      # Needs the installed package: the release tool reads engine images from its registered backends.
+      - name: Install the package
+        run: pip install . -c constraints-dev.txt
+      - name: Write the release manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          mkdir -p "$RUNNER_TEMP/manifest"
+          python3 tools/maintenance/release_artifacts.py manifest --version "$VERSION" \
+            --image "narwhal=$IMAGE@$DIGEST" --image "narwhal-host=$HOST_IMAGE@$HOST_DIGEST" \
+            --chart "narwhal=$CHARTS/narwhal:$VERSION@$NARWHAL_CHART_DIGEST" \
+            --out "$RUNNER_TEMP/manifest/narwhal-release-manifest.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-manifest
+          path: ${{ runner.temp }}/manifest/narwhal-release-manifest.json
+          if-no-files-found: error
+
+  sign:
+    needs: [inspect, image, charts, manifest]
+    if: needs.inspect.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/athrael-soju/narwhal
+      HOST_IMAGE: ghcr.io/athrael-soju/narwhal-host
+      CHARTS: ghcr.io/athrael-soju/charts
+      VERSION: ${{ needs.inspect.outputs.version }}
+      DIGEST: ${{ needs.image.outputs.digest }}
+      HOST_DIGEST: ${{ needs.image.outputs.host-digest }}
+      NARWHAL_CHART_DIGEST: ${{ needs.charts.outputs.narwhal }}
+      CERTIFICATE_IDENTITY_REGEXP: '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$'
+      CERTIFICATE_OIDC_ISSUER: https://token.actions.githubusercontent.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.inspect.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-manifest
+          path: ${{ runner.temp }}/manifest
+      - name: Install the pinned cosign and syft
+        run: |
+          python3 tools/maintenance/chart_tools.py --release "$RUNNER_TEMP/tools"
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Check each pushed artifact against this run's build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          held=()
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[].name' > "$RUNNER_TEMP/attached" 2> "$RUNNER_TEMP/release-error"; then
+            if grep -qxF narwhal-release-manifest.json "$RUNNER_TEMP/attached"; then
+              gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+                --pattern narwhal-release-manifest.json --dir "$RUNNER_TEMP/held"
+              held=(--held "$RUNNER_TEMP/held/narwhal-release-manifest.json")
+            fi
+          elif ! grep -q "release not found" "$RUNNER_TEMP/release-error"; then
+            cat "$RUNNER_TEMP/release-error" >&2
+            exit 1
+          fi
+          python3 tools/maintenance/release_artifacts.py check-pushed --version "$VERSION" \
+            --manifest "$RUNNER_TEMP/manifest/narwhal-release-manifest.json" \
+            --image "narwhal=$IMAGE@$DIGEST" --image "narwhal-host=$HOST_IMAGE@$HOST_DIGEST" \
+            --chart "narwhal=$CHARTS/narwhal@$NARWHAL_CHART_DIGEST" "${held[@]}"
+      - name: Write each image's SBOM
+        env:
+          SYFT_CHECK_FOR_APP_UPDATE: 'false'
+        run: |
+          set -euo pipefail
+          syft scan "registry:$IMAGE@$DIGEST" --quiet --output "spdx-json=$RUNNER_TEMP/sbom.spdx.json"
+          syft scan "registry:$HOST_IMAGE@$HOST_DIGEST" --quiet \
+            --output "spdx-json=$RUNNER_TEMP/host-sbom.spdx.json"
+      - name: Sign both images, the chart and the manifest, and attach the SBOMs
+        run: |
+          set -euo pipefail
+          for reference in "$IMAGE@$DIGEST" "$HOST_IMAGE@$HOST_DIGEST" \
+            "$CHARTS/narwhal@$NARWHAL_CHART_DIGEST"; do
+            cosign sign --yes "$reference"
+          done
+          cosign attest --yes --type spdxjson --predicate "$RUNNER_TEMP/sbom.spdx.json" "$IMAGE@$DIGEST"
+          cosign attest --yes --type spdxjson --predicate "$RUNNER_TEMP/host-sbom.spdx.json" \
+            "$HOST_IMAGE@$HOST_DIGEST"
+          cosign sign-blob --yes \
+            --bundle "$RUNNER_TEMP/manifest/narwhal-release-manifest.json.sigstore.json" \
+            "$RUNNER_TEMP/manifest/narwhal-release-manifest.json"
+      - name: Attest the narwhal image's build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/athrael-soju/narwhal
+          subject-digest: ${{ needs.image.outputs.digest }}
+          push-to-registry: true
+      - name: Attest the narwhal-host image's build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/athrael-soju/narwhal-host
+          subject-digest: ${{ needs.image.outputs.host-digest }}
+          push-to-registry: true
+      - name: Verify each signature as the deployment page does
+        run: |
+          set -euo pipefail
+          for reference in "$IMAGE@$DIGEST" "$HOST_IMAGE@$HOST_DIGEST" \
+            "$CHARTS/narwhal@$NARWHAL_CHART_DIGEST"; do
+            cosign verify "$reference" \
+              --certificate-identity-regexp "$CERTIFICATE_IDENTITY_REGEXP" \
+              --certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER" > /dev/null
+          done
+          for reference in "$IMAGE@$DIGEST" "$HOST_IMAGE@$HOST_DIGEST"; do
+            cosign verify-attestation --type spdxjson "$reference" \
+              --certificate-identity-regexp "$CERTIFICATE_IDENTITY_REGEXP" \
+              --certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER" > /dev/null
+          done
+          cosign verify-blob "$RUNNER_TEMP/manifest/narwhal-release-manifest.json" \
+            --bundle "$RUNNER_TEMP/manifest/narwhal-release-manifest.json.sigstore.json" \
+            --certificate-identity-regexp "$CERTIFICATE_IDENTITY_REGEXP" \
+            --certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-manifest-bundle
+          path: ${{ runner.temp }}/manifest/narwhal-release-manifest.json.sigstore.json
+          if-no-files-found: error
+
+  attach:
+    needs: [inspect, publish, manifest, sign]
+    if: needs.inspect.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.inspect.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-manifest
+          path: manifest
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-manifest-bundle
+          path: manifest
+      - name: Attach the manifest and its bundle to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          attached=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[].name')
+          upload=()
+          for file in narwhal-release-manifest.json narwhal-release-manifest.json.sigstore.json; do
+            if ! grep -qxF "$file" <<< "$attached"; then
+              upload+=("manifest/$file")
+              continue
+            fi
+            if [ "$file" = narwhal-release-manifest.json ]; then
+              gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+                --pattern "$file" --dir attached
+              if ! cmp -s "attached/$file" "manifest/$file"; then
+                echo "v$VERSION already holds another $file; a release never replaces it" >&2
+                exit 1
+              fi
+            fi
+            echo "v$VERSION already holds $file"
+          done
+          if [ "${#upload[@]}" -gt 0 ]; then
+            gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" "${upload[@]}"
+          fi
 
   release-pr:
     needs: [inspect, publish, pypi]
@@ -175,10 +514,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      # The first release comes from release/v0.1.0; release-please handles later versions.
       - id: first_release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -9,7 +9,6 @@ from dataclasses import dataclass, field
 from ...contracts import METRICS, current
 from .exposition import metric_lines, slo_label
 
-# Request totals a state handoff carries, by their `/narwhal/state` field.
 _TOP_LEVEL = (
     "offered",
     "unsized_offered",
@@ -28,16 +27,12 @@ _ADMISSION = ("rejected", "refused")
 class AdoptedCounts:
     """Counts that state handoffs added to this router process's own counts.
 
-    `/narwhal/state` and the next handoff report totals that include them. `/metrics` leaves
-    them out, so each counter counts what this process observed and changes only by its own
-    increments and its restart.
+    `/metrics` leaves them out, so each counter counts only what this process observed.
     """
 
-    # The reasons each terminal outcome exports from process start, at 0 until one occurs.
     exported: Mapping[str, Collection[str]] = field(default_factory=dict)
     totals: Counter[str] = field(default_factory=Counter)
     reasons: defaultdict[str, Counter[str]] = field(default_factory=lambda: defaultdict(Counter))
-    # Decode risk events behind narwhal_demand_evidence_risk_events_total, by kind.
     risk_events: Counter[str] = field(default_factory=Counter)
 
     def add(
@@ -68,7 +63,6 @@ class AdoptedCounts:
                     admission[name] = admission[name] - self.totals[name]
             out["admission"] = admission
         if "outcome_reasons" in out:
-            # Another reason appears once this process counts one.
             out["outcome_reasons"] = {
                 terminal: {
                     reason: local
@@ -325,7 +319,6 @@ def render_outcomes(state: dict) -> list[str]:
         "gauge",
         [({}, attainment.get("buckets", 0))],
     )
-    # Present after beyond-span evidence has been dropped.
     if attainment.get("pruned_buckets", 0) or attainment.get("pruned_outcomes", 0):
         out += metric_lines(
             "narwhal_attainment_evidence_pruned_total",
@@ -340,14 +333,18 @@ def render_outcomes(state: dict) -> list[str]:
 
 
 def render_slo(state: dict) -> list[str]:
-    """Render the latency budgets that define histogram buckets and admission."""
+    """Render the latency budgets that define histogram buckets and admission, with their origin."""
     slo = state.get("slo") or {}
+    origin = str(slo.get("origin") or "configured")
     return metric_lines(
         "narwhal_slo_seconds",
-        "Configured service-level latency budget in seconds",
+        "Service-level latency budget in seconds, configured or derived as origin says",
         "gauge",
         [
-            ({"metric": metric, "slo": slo_label(float(slo[field]))}, float(slo[field]))
+            (
+                {"metric": metric, "slo": slo_label(float(slo[field])), "origin": origin},
+                float(slo[field]),
+            )
             for metric, field in (("ttft", "ttft_s"), ("tpot", "tpot_s"))
             if slo.get(field) is not None
         ],

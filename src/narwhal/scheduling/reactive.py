@@ -43,7 +43,6 @@ class SwitchDrain:
 
     prefill: int
     donor: str
-    # Latest evaluation whose rules admitted the move.
     approved_at: float
     rule: str
     confirmations: int
@@ -63,7 +62,6 @@ class ReactivePolicy:
         # Start of the current run of evaluations that would end the departure's lead.
         self.lead_break_since: float | None = None
         self.drain: SwitchDrain | None = None
-        # Time of the latest applied early decode recovery move.
         self.early_decode_at: float | None = None
 
     def interrupt(self) -> None:
@@ -72,7 +70,6 @@ class ReactivePolicy:
     def reset(self, controller: ReactiveController) -> None:
         """Drop the pending proposal, its confirmations, an approved drain and every run."""
         self._release(controller, self.drain)
-        # A donor held for the dropped proposal returns to placement.
         controller.scheduler.switch_holds.clear()
         self.proposal, self.confirmations = None, 0
         self.drain = None
@@ -90,14 +87,11 @@ class ReactivePolicy:
     ) -> Instance | None:
         now = controller._clock()
         urgent: PrefillRecovery | DecodeRecovery | None = prefill_recovery or decode_recovery
-        # An urgent evaluation scores the one adjacent split toward the pressed role.
         urgent_heading = 1 if prefill_recovery is not None else -1
         urgent_rule = (
             "projected_ttft_recovery" if prefill_recovery is not None else "early_decode_recovery"
         )
-        # An early decode evaluation leaves the panic count, steady run, departure, and the
-        # proposal and confirmations of another split unchanged. Held, it also leaves the settled
-        # run and a drain approval unchanged.
+        # An early decode evaluation leaves other splits' proposals and the steady run unchanged.
         decode_urgent = decode_recovery is not None
         adjusted = controller.restore_floor()
         if adjusted:
@@ -115,7 +109,6 @@ class ReactivePolicy:
         if advance_cadence:
             controller._last_step = now
 
-        # Resident requests keep their serving engine after reassignment.
         # Splits cover the live engines; control holds while a role has engines but none live.
         if any(
             controller.monitor.pool(role) and not controller.scheduler.live_instances(role)
@@ -175,10 +168,8 @@ class ReactivePolicy:
         n = snapshot.current_prefill + snapshot.current_decode
         current_p = snapshot.current_prefill
         current = snapshot.score(current_p)
-        # Incomplete demand selects recovery, which acts on sustained destination pressure.
         recovery = not demand.complete
         observed_prefill, observed_decode = observed_load
-        # Recovery evidence holds while known prefill backlog exceeds the pool's latency budget.
         recovery_prefill = snapshot.prefill_recovery_ratio
         recovery_ready = (
             max(recovery_prefill, snapshot.decode_pressure) >= controller.scheduler.th.expand
@@ -244,16 +235,13 @@ class ReactivePolicy:
             )
             return None
 
-        # D-to-P candidates price decode at the larger of the short-horizon and window estimates.
         evidence = controller.safety.capture(now, estimates=estimates, correction=correction)
         envelope_demand = replace(demand, decode_engines=evidence.envelope_decode_engines)
         th = controller.scheduler.th
-        # Load is steady when both phases price alike over the confirmation span and the window.
         confirmation_s = controller.step_s * max(
             controller.confirmations_needed, th.sustained_intervals
         )
         steady_work: tuple[float, float] | None = None
-        # Urgent evaluations leave the settled and steady runs and the departure unchanged.
         if urgent is None:
             if not recovery:
                 steady_work = controller._demand(
@@ -270,7 +258,6 @@ class ReactivePolicy:
                 self.balanced_since = None
             elif self.balanced_since is None:
                 self.balanced_since = now
-        # Steady load has stayed balanced for one evidence span.
         steady_s = (
             now - self.balanced_since
             if self.balanced_since is not None and urgent is None
@@ -312,15 +299,13 @@ class ReactivePolicy:
         departure = self.departure
         short_current = short.current if short is not None else current
         short_demand = short.demand if short is not None else demand
-        # A move toward decode prices current decode pressure at the larger of the window and
-        # confirmation-span estimates, as it prices the source's prefill pressure.
+
         decode_need = max(
             current.tpot_ratio,
             current.decode_queue_ratio,
             short_current.tpot_ratio,
             short_current.decode_queue_ratio,
         )
-        # After its first move, an open departure holds the reverse move.
         held_reverse = {
             candidate.prefill
             for candidate in adjacent
@@ -360,19 +345,15 @@ class ReactivePolicy:
                     key=lambda projection: projection.projected_ttft_s,
                 )
 
-        # A move toward decode also prices the short-horizon prefill demand, so a move that a
-        # rising burst would reverse within the next steps stays held.
+        # Short-horizon prefill demand holds a move to decode that a rising burst would reverse.
         short_ttft = {p: score.ttft_ratio for p, score in (short.adjacent if short else {}).items()}
-        # Projected prefill pressure above shrink lets a move toward prefill skip the evidence
-        # window that a move to decode re-arms, and the rising-demand trend. A first-token
-        # timeout keeps its risk window.
+        # Prefill pressure above shrink skips the evidence window, except after a TTFT timeout.
         prefill_relief = (
             not urgent_ready
             and max(current.ttft_ratio, short_current.ttft_ratio) > th.shrink
             and (evidence.blocked_gate != "risk" or evidence.risk_kind == "p_to_d_recovery")
         )
-        # Projected prefill load above expand is a surge. A surge move to prefill may take a decode
-        # engine while decode load stays at or below expand, and may reverse a departure to decode.
+        # Projected prefill load above expand is a surge, which may reverse a departure to decode.
         prefill_surge = (
             prefill_relief
             and max(current.ttft_ratio, short_current.ttft_ratio) > th.expand
@@ -408,8 +389,7 @@ class ReactivePolicy:
                     or (
                         departure is None
                         and candidate.prefill < current_p
-                        # Window source load above shrink, or confirmation-span source load
-                        # above shrink and within expand: a rising burst past expand holds.
+                        # Source load above shrink; a rising burst past expand holds.
                         and (
                             candidate.ttft_ratio > controller.scheduler.th.shrink
                             or controller.scheduler.th.shrink
@@ -423,8 +403,7 @@ class ReactivePolicy:
             )
 
         window_rows = {c.prefill: evaluate(c, current) for c in adjacent}
-        # A leading departure prices its first move on the confirmation span, and later moves when
-        # it reverses or once it is one evidence span old. Mixed pressure keeps window pricing.
+        # A leading departure prices moves on the confirmation span unless pressure is mixed.
         departure_moves = {
             p: score
             for p, score in (short.adjacent.items() if short is not None else ())
@@ -456,7 +435,6 @@ class ReactivePolicy:
                     if departure is not None and departure.moved
                     else "settled_departure"
                 )
-            # Steady load compares adjacent splits on the objective alone.
             if steady and th.shrink < source_ratio <= th.expand:
                 return "steady_demand"
             return "source_shrink"
@@ -467,8 +445,7 @@ class ReactivePolicy:
         def source_safe(row: Evaluation) -> bool:
             return row[1] <= th.shrink or row[5] or rule(row) == "steady_demand" or surge_move(row)
 
-        # For one confirmation span, a move to prefill holds an early decode move, and an early
-        # decode move holds a `source_shrink` move to prefill other than a surge move.
+        # For one confirmation span, moves to prefill and early decode moves hold each other.
         reverses_prefill_move = decode_ready and any(
             flip.to is Role.PREFILL and now - flip.at < confirmation_s
             for flip in controller.scheduler.roles.flips
@@ -585,7 +562,6 @@ class ReactivePolicy:
         if not eligible:
             if not decode_urgent:
                 self._release(controller, approved)
-                # A donor draining for a move to prefill keeps the confirmed proposal and its hold.
                 if controller.scheduler.held_for_switch():
                     controller.scheduler.renew_draining_holds()
                 else:
@@ -670,7 +646,6 @@ class ReactivePolicy:
         details["eligibility_rule"] = eligibility_rule
         destination_ratio = current.ttft_ratio if direction > 0 else decode_need
         # A move from a source above shrink requires repeated pressure, even with complete demand.
-        # The settled run confirms a departure.
         confirmations = (
             1
             if urgent_ready
@@ -689,10 +664,8 @@ class ReactivePolicy:
         )
         proposal = candidate_p, recovery, eligibility_rule
         if decode_urgent:
-            # Its one confirmation leaves the scheduled proposal's count unchanged.
             count = confirmations
         elif drain is not None:
-            # The approved move keeps its confirmations while its donor drains.
             count = confirmations = self.confirmations = drain.confirmations
         else:
             count = self._confirm(proposal)
@@ -716,7 +689,6 @@ class ReactivePolicy:
         target = Role.PREFILL if direction > 0 else Role.DECODE
         moved = controller.scheduler.roles.flip(target, "reactive", decision_details=details)
         if moved is None and not decode_urgent and controller.scheduler.held_for_switch():
-            # The next pass with this proposal moves the donor once it is idle.
             self.proposal, self.confirmations = proposal, confirmations
         donor = controller.scheduler.roles.held_donor
         if moved is None and target is Role.DECODE and donor is not None:
@@ -739,7 +711,6 @@ class ReactivePolicy:
         if moved is not None and eligibility_rule == "early_decode_recovery":
             self.early_decode_at = now
         if moved is not None and target is Role.DECODE:
-            # A move to decode re-arms the consolidation evidence window.
             controller.safety.note_risk_event("p_to_d_recovery", at=now)
         return moved
 
@@ -765,11 +736,7 @@ class ReactivePolicy:
     ) -> SwitchDrain | None:
         """Return the approved move to decode whose donor still drains, if it stands.
 
-        The approval stands while its donor stays held and the live prefill count is unchanged,
-        and lapses `switch_hold_s` after the latest evaluation whose rules admitted the move. An
-        eligible move to prefill withdraws it. Unless the move is still eligible, so does a failed
-        profile or floor check, projected prefill load above expand at the new split, or an
-        objective gain below the one its rule requires.
+        The approval lapses `switch_hold_s` after the last evaluation that admitted the move.
         """
         drain, self.drain = self.drain, None
         if drain is None:
@@ -883,9 +850,7 @@ class ReactivePolicy:
         *,
         confirmation_s: float,
     ) -> None:
-        """After the first move, the lead ends when the shift ends or the best split points back
-        for one controller step.
-        """
+        """End the lead after the first move when the shift ends or the best split points back."""
         margin = controller.movement_margin
         window_gain = max(
             (
@@ -901,7 +866,6 @@ class ReactivePolicy:
             best = min(short.adjacent.values(), key=lambda c: (c.objective, c.prefill))
             if short.current.objective - best.objective >= margin:
                 heading = 1 if best.prefill > current.prefill else -1
-            # Confirmation-span demand outside the rise tolerance of window demand marks a shift.
             tolerance = controller.safety.demand_rise_tolerance
             shifted = any(
                 outside_tolerance(recent, window, tolerance)
@@ -917,7 +881,6 @@ class ReactivePolicy:
             and departure.leading
             and (heading == -departure.heading or not shifted)
         )
-        # A lead ends, and a settled run restarts, only after its condition lasts one step.
         if not breaks_lead:
             self.lead_break_since = None
         elif self.lead_break_since is None:
@@ -935,7 +898,6 @@ class ReactivePolicy:
             self.departure = replace(departure, leading=False)
         if self.departure is None and heading and shifted and self.settled_since is not None:
             reverses = self._reverses(controller, now, heading)
-            # A reversing shift needs a settled run one confirmation span shorter.
             settled_s = controller.safety.evidence_span_s - (confirmation_s if reverses else 0.0)
             if now - self.settled_since >= settled_s:
                 self.departure = Departure(heading, now, reverses=reverses)

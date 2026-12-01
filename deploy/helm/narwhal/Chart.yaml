@@ -1,0 +1,7 @@
+apiVersion: v2
+name: narwhal
+description: A Narwhal fleet on Kubernetes - the fleet controller with its RBAC and admission policy, the router pair, monitoring, and optionally the NarwhalFleet itself.
+type: application
+version: 0.13.0
+appVersion: 0.13.0
+kubeVersion: ">=1.35.0-0"

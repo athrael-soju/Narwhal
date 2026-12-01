@@ -1,4 +1,4 @@
-"""File-backed ownership lease for fenced router failover."""
+"""Ownership leases for fenced router failover, and the file-backed lease of SSH hosts."""
 
 from __future__ import annotations
 
@@ -7,14 +7,33 @@ import fcntl
 import json
 import math
 import os
+import re
+import stat
 import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import Protocol, TextIO
 
 from ..contracts import LEASE, ContractVersionError, validate_document, versioned
+
+# Seconds between attempts on a held lock. A blocking NFS lock waits out a longer backoff.
+LOCK_RETRY_S = 0.01
+# Seconds of clock skew between router hosts that a lease reserves before expiry.
+DEFAULT_SAFETY_MARGIN_S = 1.0
+# A temporary file older than this many TTLs lost its writer mid-write.
+ORPHAN_TTLS = 10
+
+
+def _boot_clock() -> float:
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+# CLOCK_BOOTTIME keeps counting while the host is suspended and CLOCK_MONOTONIC does not. Prefer it.
+FENCE_CLOCK: Callable[[], float] = (
+    _boot_clock if hasattr(time, "CLOCK_BOOTTIME") else time.monotonic
+)
 
 
 class LeaseError(RuntimeError):
@@ -23,7 +42,7 @@ class LeaseError(RuntimeError):
 
 @dataclass(frozen=True)
 class LeaseRecord:
-    """One holder's epoch and wall-clock expiry."""
+    """One holder's epoch and wall-clock expiry. An empty holder is a free lease."""
 
     epoch: int
     holder: str
@@ -31,8 +50,38 @@ class LeaseRecord:
     updated_at: float
 
 
+class RouterLease(Protocol):
+    """The lease one router of a pair holds while it controls the fleet.
+
+    `valid` is the fence: it turns false on the router's monotonic clock before another claims.
+    """
+
+    holder: str
+    epoch: int
+
+    @property
+    def owned(self) -> bool: ...
+
+    def valid(self) -> bool: ...
+
+    def serving_delay(self) -> float:
+        """Seconds a held lease waits before it is valid; 0 once it may serve."""
+        ...
+
+    def read(self) -> LeaseRecord | None: ...
+
+    def claim(self) -> bool: ...
+
+    def renew(self) -> bool: ...
+
+    def release(self) -> None: ...
+
+
 class FileLease:
     """Coordinate one active router through a shared POSIX lock and JSON file."""
+
+    # A standby never starts the pair cold on a lease file: over NFS two routers both claim epoch 1.
+    cold_start = False
 
     def __init__(
         self,
@@ -42,7 +91,9 @@ class FileLease:
         *,
         safety_margin_s: float = 0.0,
         wall_clock: Callable[[], float] = time.time,
-        monotonic_clock: Callable[[], float] = time.monotonic,
+        monotonic_clock: Callable[[], float] = FENCE_CLOCK,
+        sleep: Callable[[float], None] = time.sleep,
+        witness: Path | None = None,
     ) -> None:
         if not holder:
             raise ValueError("lease holder must not be empty")
@@ -56,11 +107,13 @@ class FileLease:
             raise ValueError("lease safety margin must be nonnegative and less than the ttl")
         self.path = path
         self.lock_path = path.with_suffix(path.suffix + ".lock")
+        self.witness = witness
         self.holder = holder
         self.ttl_s = ttl_s
         self.safety_margin_s = safety_margin_s
         self._wall_clock = wall_clock
         self._monotonic_clock = monotonic_clock
+        self._sleep = sleep
         self.epoch = 0
         self._valid_until = 0.0
         self._owned = False
@@ -73,6 +126,43 @@ class FileLease:
     def valid(self) -> bool:
         """Return whether local ownership remains inside its monotonic deadline."""
         return self._owned and self._monotonic_clock() < self._valid_until
+
+    def serving_delay(self) -> float:
+        """Return zero, since a claimed file lease is valid at once."""
+        return 0.0
+
+    def remove_orphans(self) -> list[Path]:
+        """Remove this lease's temporary files that a writer left when it died mid-write."""
+        name = re.compile(rf"\.{re.escape(self.path.name)}\.[0-9]+\.[0-9a-f]{{32}}\.(tmp|now)")
+        with self._locked():
+            cutoff = self._storage_now() - ORPHAN_TTLS * self.ttl_s
+            entries = sorted(self.path.parent.iterdir())
+            return [entry for entry in entries if self._orphaned(entry, name, cutoff)]
+
+    @staticmethod
+    def _orphaned(entry: Path, name: re.Pattern[str], cutoff: float) -> bool:
+        """Remove `entry` if it is an orphaned temporary file, and say whether it was."""
+        if not name.fullmatch(entry.name):
+            return False
+        try:
+            info = entry.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_mtime >= cutoff:
+                return False
+            entry.unlink()
+        except FileNotFoundError:
+            return False
+        return True
+
+    def _storage_now(self) -> float:
+        """Return the lease storage's clock: the modification time of a file created on it."""
+        probe = self.path.with_name(f".{self.path.name}.{os.getpid()}.{uuid.uuid4().hex}.now")
+        descriptor = os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            os.close(descriptor)
+            return os.stat(probe).st_mtime
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                probe.unlink()
 
     def read(self) -> LeaseRecord | None:
         """Read the shared record while holding the coordination lock."""
@@ -113,7 +203,7 @@ class FileLease:
             return False
         valid_until = 0.0
         try:
-            with self._locked():
+            with self._locked(self._valid_until):
                 now = self._wall_clock()
                 valid_until = self._monotonic_clock() + self.ttl_s - self.safety_margin_s
                 current = self._read_unlocked()
@@ -151,14 +241,38 @@ class FileLease:
         self._valid_until = 0.0
 
     @contextlib.contextmanager
-    def _locked(self) -> Iterator[TextIO]:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+    def _locked(self, deadline: float | None = None) -> Iterator[TextIO]:
+        """Hold the coordination lock, waiting until the monotonic deadline at most.
+
+        A renewal passes the holder's own deadline, so a lock it cannot take in time fences it.
+        """
+        if deadline is None:
+            deadline = self._monotonic_clock() + self.ttl_s - self.safety_margin_s
+        # A missing lease directory is a missing mount. Creating it would give this host a lease.
+        if not self.path.parent.is_dir():
+            raise LeaseError(f"lease directory {self.path.parent} does not exist")
+        if self.witness is not None and not self.witness.is_file():
+            raise LeaseError(
+                f"lease witness {self.witness} is missing; the shared lease directory is not "
+                "mounted here"
+            )
         lock = self.lock_path.open("a+")
         try:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            yield lock
+            while True:
+                try:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if self._monotonic_clock() >= deadline:
+                        raise LeaseError(
+                            f"lock {self.lock_path} stayed held past the wait deadline"
+                        ) from None
+                    self._sleep(LOCK_RETRY_S)
+            try:
+                yield lock
+            finally:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
         finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
             lock.close()
 
     def _read_unlocked(self) -> LeaseRecord | None:
@@ -205,6 +319,7 @@ class FileLease:
             },
         )
         temporary = self.path.with_name(f".{self.path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+        # `remove_orphans` matches exactly this name.
         try:
             temporary.write_text(json.dumps(document, sort_keys=True) + "\n")
             os.replace(temporary, self.path)

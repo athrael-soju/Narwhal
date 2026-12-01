@@ -23,8 +23,7 @@ from .monitor import InstanceMonitor
 
 log = logging.getLogger("narwhal.scheduler")
 
-# Verdict for each breaker class at `eject_after` consecutive failures.
-# Inference failures require a two-leg probe of the failing path.
+
 _VERDICT_BY_CLASS = {
     LEG_CONNECTION: "eject",
     LEG_TIMEOUT: "verify_health",
@@ -34,8 +33,7 @@ _VERDICT_BY_CLASS = {
     LEG_STREAM: "verify_inference",
 }
 
-# Failure classes cleared by each answer kind. Health and inference
-# verification also lift ejection and quarantine.
+# Health and inference verification also lift ejection and quarantine.
 _EVIDENCE_CLASSES: dict[str, tuple[str, ...]] = {
     "transport": (LEG_CONNECTION, LEG_INFERENCE_STATUS),
     "health": (LEG_CONNECTION, LEG_TIMEOUT, LEG_OVERLOAD, LIVENESS),
@@ -45,8 +43,20 @@ _EVIDENCE_CLASSES: dict[str, tuple[str, ...]] = {
 }
 _RECOVERY_EVIDENCE = ("health", "verification")
 
-# Hold kinds: a timed quarantine expires at its deadline; an inference hold lasts
-# until an inference probe resolves it.
+# Metrics start these counters at 0, so a counter's first rise shows.
+EJECTION_CAUSES = (
+    LEG_CONNECTION,
+    LIVENESS,
+    "health_probe",
+    "inference_probe",
+    "drift",
+    "process_identity",
+    "profile_generation",
+    "role_switch",
+)
+READMISSION_EVIDENCE = (*_RECOVERY_EVIDENCE, "lifecycle")
+
+# A timed quarantine expires at its deadline; an inference hold lasts until a probe resolves it.
 HOLD_TIMED = "timed"
 HOLD_INFERENCE = "inference"
 HOLD_KINDS = (HOLD_TIMED, HOLD_INFERENCE)
@@ -76,8 +86,9 @@ class EngineAvailability:
         self.on_eject = on_eject
         self.ejected: dict[str, float] = {}
         self.draining: set[str] = set()
-        # Engines changing roles on the engine side take no work until the change completes.
         self.switching: set[str] = set()
+        # Unlike an ejection, this hold leaves the liveness miss threshold in charge.
+        self.unattested: set[str] = set()
         # True when an engine serves only its current role's legs.
         self.roles_bound = False
         self.failures: dict[str, Counter[str]] = {klass: Counter() for klass in LEG_CLASSES}
@@ -87,9 +98,7 @@ class EngineAvailability:
         self.verifying: set[tuple[str, str]] = set()
         self.inference_suspects: set[str] = set()
         self.on_event = on_event
-        # Start time of each current hold.
         self.hold_since: dict[str, float] = {}
-        # Transition counts since process start, keyed by engine and cause or kind.
         self.ejections: Counter[tuple[str, str]] = Counter()
         self.hold_starts: Counter[tuple[str, str]] = Counter()
         self.hold_ends: Counter[tuple[str, str, str]] = Counter()
@@ -141,6 +150,7 @@ class EngineAvailability:
         self.ejected.pop(iid, None)
         self.draining.discard(iid)
         self.switching.discard(iid)
+        self.unattested.discard(iid)
         for counter in self.failures.values():
             counter.pop(iid, None)
         self.liveness_misses.pop(iid, None)
@@ -218,6 +228,7 @@ class EngineAvailability:
             and inst.iid not in self.ejected
             and inst.iid not in self.draining
             and inst.iid not in self.switching
+            and inst.iid not in self.unattested
             and inst.iid not in self.quarantined
         ]
 
@@ -225,6 +236,7 @@ class EngineAvailability:
         if iid in self.ejected or iid not in self.monitor.instances:
             return False
         self.ejected[iid] = self._clock()
+        self.unattested.discard(iid)
         self.ejections[(iid, cause)] += 1
         self._event("engine_ejected", iid=iid, cause=cause)
         if self.on_eject is not None:
@@ -234,10 +246,26 @@ class EngineAvailability:
         self.refresh_floor_state()
         return True
 
+    def hold_unattested(self, iid: str) -> bool:
+        """Hold an engine out of placement until it attests again; False if already out."""
+        if iid not in self.monitor.instances or iid in self.ejected or iid in self.unattested:
+            return False
+        self.unattested.add(iid)
+        self._end_hold(iid, "unattested")
+        self._release_uncovered_holds()
+        self.refresh_floor_state()
+        return True
+
+    def attested_again(self, iid: str) -> None:
+        if iid in self.unattested:
+            self.unattested.discard(iid)
+            self.refresh_floor_state()
+
     def drain(self, iid: str) -> None:
         if iid not in self.monitor.instances:
             raise KeyError(iid)
         self.draining.add(iid)
+        self.unattested.discard(iid)
         self._end_hold(iid, "drained")
         self._release_uncovered_holds()
         self.refresh_floor_state()

@@ -1,24 +1,28 @@
-# Secrets
 .env
 .env.*
-!.env.example
+config/*.secrets
+config/*-secrets.*
+config/**/*-secrets.*
 
-# Site-specific: a fleet config names real hosts, an engine.env real paths.
 config/fleet.*.json
 config/fleet.json
+config/fleet.yaml
+config/fleet.*.yaml
+config/fleet-*.yaml
 config/*.known_hosts
 config/engine-launch.*.json
 !config/engine-launch.example.json
 config/hosts.*.json
 config/fleet-control.*.json
 config/deployment.env
+config/helm/
 !config/hosts.example.json
-!config/fleet-control.example.json
 !config/fleet.example.json
+!config/fleet.example.yaml
+!config/fleet-secrets.example.yaml
 !config/fleet.stub.json
 engine.env
 
-# Python
 __pycache__/
 *.pyc
 *.pyo
@@ -28,7 +32,6 @@ venv/
 build/
 dist/
 
-# Tooling caches
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
@@ -36,13 +39,14 @@ dist/
 htmlcov/
 site/
 .hypothesis/
-# AIPerf public datasets, downloaded under the load job's working directory
 .cache/
 
-# Vendored / generated
 local/bin/
 
-# Run artifacts
 profiles/
 runs/
+.narwhal/
+narwhal-fleet.yaml
+narwhal-fleet-secrets.yaml
+ssh.known_hosts
 local/

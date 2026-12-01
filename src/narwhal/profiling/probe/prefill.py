@@ -21,7 +21,8 @@ async def probe_prefill(
     max_model_len: int | None = None,
     observation_timeout_s: float | None = None,
 ) -> list[tuple[float, float]]:
-    samples: list[tuple[float, float]] = []
+    """Time one-token completions of each length, in `repeats` passes over every length."""
+    prompts: list[tuple[str, int]] = []
     for target in lens:
         prompt, n = await make_prompt(
             client,
@@ -37,8 +38,10 @@ async def probe_prefill(
                 f"prefill input {n} plus one output token exceeds {url} max_model_len "
                 f"{max_model_len}; choose shorter --prefill-lens"
             )
-        first = len(samples)
-        for _ in range(repeats):
+        prompts.append((prompt, n))
+    samples: list[tuple[float, float]] = []
+    for _ in range(repeats):
+        for prompt, n in prompts:
             body = completion_body(model, prompt, 1, dialect, dialect.cold_probe_extras())
             start = time.monotonic()
             r = await client.post(
@@ -69,6 +72,7 @@ async def probe_prefill(
             if not valid:
                 raise RuntimeError("prefill probe lacks a complete response with exact token usage")
             samples.append((float(n), elapsed))
-        median = statistics.median(row[1] for row in samples[first:])
+    for _, n in prompts:
+        median = statistics.median(elapsed for length, elapsed in samples if length == n)
         print(f"    prefill {n:>6} tok -> {median * 1000:7.1f} ms median")
     return samples

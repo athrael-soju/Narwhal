@@ -15,7 +15,6 @@ log = logging.getLogger("narwhal.transfer_refresh")
 class TransferRefresh:
     def __init__(self) -> None:
         self.tasks: set[asyncio.Task[None]] = set()
-        # A busy decode engine held out of placement until its work drains and it refreshes.
         self.held: str | None = None
 
 
@@ -48,9 +47,7 @@ async def _refresh(router: NarwhalRouter, iid: str, producers: list[str]) -> Non
 
 
 def refresh_consumers(router: NarwhalRouter) -> None:
-    """A producer that every live decode engine holds stale cannot hand off its KV, so the pass
-    holds the least loaded of them out of new placements until its work drains.
-    """
+    """Hold the least loaded stale producer out of new placements until its work drains."""
     state = router.transfer_refresh
     if not router.role_switch.engine_held or state.tasks:
         return

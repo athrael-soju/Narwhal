@@ -14,11 +14,7 @@ from ...contracts import LIFECYCLE, MEMBERSHIP, validate_document
 
 
 async def _endpoints(url: str, timeout_s: float) -> set[tuple[str, int]]:
-    """The addresses and port that `url` reaches, plus its host and port.
-
-    Two spellings of one host, such as `localhost` and `127.0.0.1`, share an address. A host
-    that does not resolve within `timeout_s` keeps its name and port only.
-    """
+    """Return the addresses and port that `url` reaches, plus its host and port."""
     parsed = httpx.URL(url)
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     named = {(parsed.host, port)}
@@ -64,10 +60,8 @@ def _held(record: Mapping[str, Any]) -> bool:
     resident = record.get("resident")
     idle = isinstance(resident, Mapping) and not any(resident.values())
     if record.get("state") == "drained":
-        # A decode leg that still reads KV from the engine keeps it from being ready to stop.
         return record.get("ready_to_stop") is True
-    # A readmission that failed its checks holds the engine until an operator acts. A router
-    # that does not report the engine's pending handoffs cannot show that none remain.
+    # A readmission that failed its checks holds the engine until an operator acts.
     return (
         record.get("state") == "blocked"
         and record.get("accepts_new") is False
@@ -85,12 +79,7 @@ async def refuse_undrained(
     colocated: bool = False,
     action: str = "switch",
 ) -> None:
-    """Raise unless every engine in `engines` is drained or outside the router's fleet.
-
-    An engine counts as a member when a member shares its ID, or its URL's port and an address
-    of its host. A `colocated` sweep takes its peers from the target's GPU group, so no engine
-    outside the fleet can stand in for them.
-    """
+    """Raise unless every engine in `engines` is drained or outside the router's fleet."""
     base = router_url.rstrip("/")
     async with httpx.AsyncClient(timeout=timeout_s) as client:
         membership = await _document(client, f"{base}/narwhal/engines", MEMBERSHIP)
@@ -150,5 +139,4 @@ async def refuse_undrained(
             + hint
         )
     if outside:
-        # A member listed under a URL that reaches no address of the fleet file's URL shows here.
         print(f"  router {base} has no member with the ID or URL of: {', '.join(outside)}")

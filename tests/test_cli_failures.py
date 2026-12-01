@@ -1,5 +1,3 @@
-"""Keep operator input and runtime failures within the installed CLI contract."""
-
 import contextlib
 import io
 import os
@@ -121,3 +119,30 @@ class CliFailureTests(unittest.TestCase):
             self.assertRaisesRegex(AttributeError, "implementation"),
         ):
             check_cli.main(["--fleet", "fixture.json"])
+
+    def test_a_refused_router_read_ends_the_check_with_its_reason(self):
+        # A load balancer answers calibration's /narwhal/engines read with 404.
+        refused = RuntimeError("cannot read http://lb:8080/narwhal/engines: HTTP 404")
+        with (
+            patch.object(check_cli.FleetConfig, "load"),
+            patch.object(check_cli, "calibrate", AsyncMock(side_effect=refused)),
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+        ):
+            code = check_cli.main(
+                [
+                    "--fleet",
+                    "fixture.json",
+                    "--calibrate-first-token",
+                    "--input-tokens",
+                    "256",
+                    "--observation-timeout-s",
+                    "20",
+                    "--calibration-out",
+                    "out.json",
+                    "--router-url",
+                    "http://lb:8080",
+                ]
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("/narwhal/engines: HTTP 404", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())

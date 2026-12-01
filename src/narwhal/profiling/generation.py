@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from ..backends import load as load_backend
 from ..config.model import EngineSpec, FleetConfig
 from ..contracts import canonical_digest
-from ..engines.attestation import EngineIdentity, fetch_spec_identity, verify_attestation
+from ..engines.attestation import EngineIdentity, attest_spec, fetch_spec_identity
 
 if TYPE_CHECKING:
+    from ..engines.engine_key import EngineKey
     from .model import Profile
     from .store import ProfileStore
 
@@ -48,26 +51,33 @@ async def read_generation(
     *,
     timeout_s: float | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    key: EngineKey | None = None,
 ) -> GenerationEvidence:
+    """Read the engine's process generation. Under a contract, read its verified attestation."""
     contract = cfg.engine_contract
     if timeout_s is None:
         timeout_s = cfg.health_timeout_s
-    identity = await fetch_spec_identity(cfg, spec, timeout_s=timeout_s, transport=transport)
+    identify = partial(fetch_spec_identity, event_hooks=None if key is None else key.hooks())
     if contract is None:
+        keyed: dict[str, str] | None = (
+            None if load_backend(cfg.backend).identity.identity_needs_key else {}
+        )
+        identity = await identify(
+            cfg, spec, timeout_s=timeout_s, transport=transport, headers=keyed
+        )
         return identity_generation(identity)
     if not spec.attestation_url:
         raise ValueError(f"{spec.iid}: attestation_url is required for profile generation")
-    async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
-        response = await client.get(spec.attestation_url)
-        response.raise_for_status()
-        payload = response.json()
-    failures = verify_attestation(payload, contract, identity)
-    if failures:
-        raise AttestationMismatch(f"{spec.iid}: attestation: {'; '.join(failures)}")
+    attested = await attest_spec(
+        cfg, spec, timeout_s=timeout_s, transport=transport, identify=identify
+    )
+    if attested.failures:
+        raise AttestationMismatch(f"{spec.iid}: attestation: {'; '.join(attested.failures)}")
+    payload = attested.payload
     return GenerationEvidence(
         binding_digest(payload),
         payload,
-        identity.process_start_time_seconds,
+        attested.identity.process_start_time_seconds,
         payload["attestation_digest"],
     )
 
@@ -90,7 +100,7 @@ def bound_profiles(store: ProfileStore, iid: str) -> tuple[Profile, ...]:
 
 
 def nominal_problem(store: ProfileStore, iid: str) -> str | None:
-    """A fleet with an engine contract admits measured profiles only."""
+    """Return why a fleet with an engine contract refuses the engine's nominal profile."""
     if any(profile.nominal for profile in store.profiles_for_engine(iid)):
         return f"{iid} has a nominal profile; engine_contract requires a measured one"
     return None
@@ -99,10 +109,7 @@ def nominal_problem(store: ProfileStore, iid: str) -> str | None:
 def profile_generation_problems(
     store: ProfileStore, iid: str, live: str, *, contract: bool
 ) -> list[str]:
-    """Return why the engine's profiles do not fit its live generation `live`.
-
-    `contract` says whether the fleet declares an engine contract.
-    """
+    """Return why the engine's profiles do not fit its live generation `live`."""
     if not store.profiles_for_engine(iid):
         return [f"{iid} has no loaded profile; reprofile before admission"]
     if contract and (problem := nominal_problem(store, iid)):

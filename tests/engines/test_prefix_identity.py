@@ -1,5 +1,3 @@
-"""Check that request tokens and stored-block events name the same prefix blocks."""
-
 import unittest
 
 from narwhal.engines.kv_events import StoredBlocks, matched_identities, stored_identities
@@ -16,7 +14,6 @@ class PrefixIdentityTests(unittest.TestCase):
     """Synthetic events follow the vLLM 0.29.0 stored-block payload."""
 
     def test_request_and_event_identities_match_across_chunked_prefill(self):
-        """A prompt cached over two scheduler steps chains through the backend parent."""
         prompt = tokens(40)
         request = block_identities(CacheNamespace(MODEL, TOKENIZER), prompt, 8)
         self.assertEqual(len(request), 5)
@@ -27,7 +24,6 @@ class PrefixIdentityTests(unittest.TestCase):
         self.assertEqual(stored, request)
 
     def test_partial_final_block_has_no_identity(self):
-        """Trailing tokens short of a full block have no identity."""
         namespace = CacheNamespace(MODEL, TOKENIZER)
         self.assertEqual(
             block_identities(namespace, tokens(23), 8), block_identities(namespace, tokens(16), 8)
@@ -38,7 +34,6 @@ class PrefixIdentityTests(unittest.TestCase):
         )
 
     def test_equal_token_counts_and_namespaces_do_not_imply_equal_prefixes(self):
-        """Token values, block size, adapter, salt, model and tokenizer all separate identities."""
         base = block_identities(CacheNamespace(MODEL, TOKENIZER), tokens(16), 8)
         variants = [
             block_identities(CacheNamespace(MODEL, TOKENIZER), tokens(16, offset=1), 8),
@@ -52,7 +47,6 @@ class PrefixIdentityTests(unittest.TestCase):
             self.assertTrue(set(variant).isdisjoint(base))
 
     def test_salt_and_adapter_come_from_the_events_extra_keys(self):
-        """vLLM mixes the salt into the first block and the adapter name into every block."""
         prompt = tokens(16)
         namespace = CacheNamespace(MODEL, TOKENIZER, "adapter", "salt")
         event = StoredBlocks(
@@ -68,7 +62,6 @@ class PrefixIdentityTests(unittest.TestCase):
         )
 
     def test_unsupported_or_unknown_evidence_has_no_identity(self):
-        """Multimodal keys, missing parents and skipped blocks cannot be named."""
         prompt = tokens(16)
         cases = [
             StoredBlocks((1, 2), None, prompt, 8, extra_keys=(("image-hash", 0), None)),
@@ -84,7 +77,6 @@ class PrefixIdentityTests(unittest.TestCase):
         self.assertIsNone(stored_identities(continued, MODEL, TOKENIZER, None))
 
     def test_skipping_groups_reuse_identities_from_a_complete_group(self):
-        """A Mamba group's reported block takes the identity the attention group named."""
         prompt = tokens(24)
         attention = StoredBlocks((1, 2, 3), None, prompt, 8, group=3, kind="full_attention")
         mamba = StoredBlocks((3,), None, prompt, 8, group=0, kind="mamba")

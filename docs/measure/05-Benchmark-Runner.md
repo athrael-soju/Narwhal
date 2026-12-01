@@ -20,7 +20,20 @@ Prerequisites:
 - A router reserved for this run.
 - A router and engines that stay running through the benchmark.
 
-For a plan with an `evidence` object, run the runner on a host that reads the router's append-only JSONL journal as a local file and reaches the router and every engine metrics endpoint. Run other plans from the workstation repository root, through the private router tunnel.
+For a plan with an `evidence` object, run the runner on a host that meets both conditions:
+
+- It reads the router's append-only JSONL journal as a local file.
+- It reaches the router and every engine metrics endpoint.
+
+Run other plans from the workstation repository root, through the private router tunnel.
+
+A fleet that `narwhal deploy run` started keeps each router's journal in `router-start`'s attempt directory on that router's host. The hosts hold the release images, not this repository. An evidence plan for such a fleet needs a repository checkout on the router's host.
+
+The drain checks and the evidence collector read `/narwhal/state`. The collector also reads the router's `/metrics`.
+
+Only the router that holds the lease answers the state read. A standby answers it with 503. The load balancer of a router pair answers both reads with 404. A run through the load balancer alone therefore ends its first point with `initial_drain_state_error`.
+
+`--base` takes the URL that the client offers load to and the runner probes, which can be the load balancer. `--state-base` takes the lease holder's own URL for the state reads, and defaults to `--base`. If a takeover moves the lease to the other router during the run, the reads at `--state-base` fail too.
 
 ## Running a plan
 
@@ -35,7 +48,7 @@ For a plan with an `evidence` object, run the runner on a host that reads the ro
           "id": "rate-0_5",
           "workload": {"file": "runs/load-trial-EXAMPLE/workload/workload.json", "rate_rps": 0.5, "requests": 200},
           "client_argv": [
-            ".venv/bin/python", "tools/measurement/load_trial.py", "run",
+            ".venv/bin/python", "-m", "narwhal.deployment.load_trial", "run",
             "--base", "{base}", "--expected-model", "{model}",
             "--workload", "runs/load-trial-EXAMPLE/workload/workload.json",
             "--rate", "0.5", "--requests", "200",
@@ -49,7 +62,7 @@ For a plan with an `evidence` object, run the runner on a host that reads the ro
           "id": "rate-1",
           "workload": {"file": "runs/load-trial-EXAMPLE/workload/workload.json", "rate_rps": 1, "requests": 200},
           "client_argv": [
-            ".venv/bin/python", "tools/measurement/load_trial.py", "run",
+            ".venv/bin/python", "-m", "narwhal.deployment.load_trial", "run",
             "--base", "{base}", "--expected-model", "{model}",
             "--workload", "runs/load-trial-EXAMPLE/workload/workload.json",
             "--rate", "1", "--requests", "200",
@@ -163,10 +176,10 @@ The new private `--out` directory holds:
 
 | File                             | Location        | Contents                                                                                        |
 | -------------------------------- | --------------- | ----------------------------------------------------------------------------------------------- |
-| `manifest.json`                  | Output root     | Plan, its SHA-256 digest, runner digest, model, URL, and invocation                             |
+| `manifest.json`                  | Output root     | Plan, its SHA-256 digest, runner digest, model, `--base` and `--state-base` URLs, and invocation |
 | `result.json`                    | Point directory | Readiness, client exit status, initial and final drain condition, timestamps, last state snapshot, evidence diagnostic count, and a traced point's [attainment](10-Trace-Replay.md#attainment-rate) |
 | `client.stdout`, `client.stderr` | Point directory | External client output                                                                          |
-| `attainment.json`                | Output root     | Highest rate within the SLOs for each trace, when the plan has traced points                    |
+| `attainment.json`                | Output root     | Highest rate within the SLOs for each trace, when the plan contains traced points                    |
 
 The runner exits `0` when every point reaches `completed`. It exits `1` when the plan fails validation or a point ends with another `condition`.
 

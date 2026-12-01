@@ -1,5 +1,3 @@
-"""Carry membership through the handoff to a resumed router and a standby takeover."""
-
 import copy
 import json
 from dataclasses import asdict, replace
@@ -18,6 +16,7 @@ from narwhal.runtime.lease import FileLease
 from narwhal.runtime.standby import standby_loop
 from narwhal.serving.app import create_app
 from narwhal.types import Role
+from tests import CONTROL_TOKEN
 from tests.fixtures import calibration_document
 from tests.runtime.test_standby_shutdown import FleetCase
 
@@ -32,7 +31,6 @@ class MembershipHandoffTests(FleetCase):
         store.put(replace(store.get("p"), iid="x"))
         self.primary = create_app(self.cfg).state.router
         self.addAsyncCleanup(self.primary.engines.aclose)
-        # A join and a leave move the primary to generation 2 with engines d and x.
         self.primary.apply_membership(self.primary.membership.joined(JOINED))
         self.primary.apply_membership(self.primary.membership.left("p"))
         self.primary.served = 7
@@ -51,7 +49,6 @@ class MembershipHandoffTests(FleetCase):
         self.assert_membership_metrics(router, 2)
 
     def assert_membership_metrics(self, router, generation):
-        """The generation follows the snapshot; join and leave counts start at 0 per process."""
         self.assertEqual(
             router.state()["membership"],
             {
@@ -101,7 +98,6 @@ class MembershipHandoffTests(FleetCase):
         self.addAsyncCleanup(router.engines.aclose)
         doc = state.snapshot(router)
         self.assertEqual(doc["membership"]["generation"], 0)
-        # The operator edits the fleet file and restarts with --resume.
         edited = replace(
             self.cfg,
             engines=[
@@ -171,6 +167,7 @@ class MembershipHandoffTests(FleetCase):
                 probe_interval_s=0.001,
                 takeover_after=1,
                 transport=httpx.MockTransport(lambda request: httpx.Response(503)),
+                token=CONTROL_TOKEN,
             )
         return router
 
@@ -209,7 +206,6 @@ class MembershipHandoffTests(FleetCase):
         return app
 
     async def test_a_standby_starts_while_its_store_holds_a_joined_engine(self):
-        # The standby's fleet file names p and d; its store also holds x, joined on the primary.
         app = self.standby()
         with self.assertLogs("narwhal.app", level="WARNING") as logs:
             async with app.router.lifespan_context(app):
@@ -219,7 +215,6 @@ class MembershipHandoffTests(FleetCase):
     async def test_a_takeover_that_keeps_the_fleet_file_refuses_stale_profiles(self):
         router = create_app(self.cfg).state.router
         self.addAsyncCleanup(router.engines.aclose)
-        # The primary's membership never changed, so the takeover serves the fleet file.
         report = state.apply(router, state.snapshot(router))
         self.assertTrue(report.applied)
         router.checked_engines, router.checked_exact = ("p", "d"), False
@@ -251,7 +246,6 @@ class MembershipHandoffTests(FleetCase):
 
     async def test_a_resumed_restart_restores_the_snapshot(self):
         state.write(self.cfg.state_path, self.doc)
-        # The fleet file still names the original engines.
         cfg = replace(self.cfg, resume=True)
         app = create_app(cfg)
         router = app.state.router
@@ -267,7 +261,6 @@ class MembershipHandoffTests(FleetCase):
         lease = FileLease(self.root / "lease.json", "standby", 30)
         self.addCleanup(lease.release)
         router.lease = lease
-        # A standby reports its own snapshot until it takes over.
         self.assert_membership_metrics(router, 0)
         await standby_loop(
             router,
@@ -276,6 +269,7 @@ class MembershipHandoffTests(FleetCase):
             probe_interval_s=0.001,
             takeover_after=1,
             transport=httpx.MockTransport(lambda request: httpx.Response(503)),
+            token=CONTROL_TOKEN,
         )
         self.assertFalse(router.standby, router.failover_blocked)
         self.assert_restored(router)

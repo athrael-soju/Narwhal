@@ -1,11 +1,13 @@
-"""Persist router state for restart and warm-standby takeover."""
-
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import hmac
 import json
 import logging
 import math
 import os
+import threading
 import time
 import uuid
 from collections import Counter
@@ -16,9 +18,10 @@ from typing import TYPE_CHECKING, Any
 
 from ..config.loading import read_engine_spec
 from ..config.serialization import engine_row
-from ..contracts import HANDOFF, validate_document, versioned
+from ..contracts import CONTRACTS, HANDOFF, current, validate_document, versioned
 from ..profiling.membership import engine_set_problem
 from ..profiling.store import ProfileStore
+from ..serving.control_token import signature_matches
 from ..types import Role
 
 if TYPE_CHECKING:
@@ -56,7 +59,6 @@ class HandoffReport:
     failed: int = 0
     unserved: int = 0
     epoch: int = 0
-    # True when the handoff's membership replaced this router's engine set.
     membership_adopted: bool = False
     holder: str = ""
 
@@ -71,7 +73,6 @@ def snapshot(router: NarwhalRouter) -> dict[str, Any]:
         "epoch": int(router.lease_epoch),
         "holder": str(router.lease_holder),
         "engines": sorted(router.membership.ids),
-        # The engine specs and generation a replacement process adopts.
         "membership": {
             "generation": router.membership.generation,
             "engines": [engine_row(spec) for spec in router.membership],
@@ -83,15 +84,75 @@ def snapshot(router: NarwhalRouter) -> dict[str, Any]:
             for iid in sorted(router.scheduler.inference_suspects)
         },
         "counters": _totals(router),
-        # Reason counts behind the failed, refused, rejected and expired counters.
         "outcome_reasons": {
             terminal: dict(counts) for terminal, counts in router.outcome_reasons.items()
         },
         "lifecycle": router.lifecycle.handoff(),
-        # The newest risk event's age and counts, without arrival evidence.
         "demand_risk": (controller.safety.risk_handoff() if controller is not None else None),
     }
     return versioned(HANDOFF, out)
+
+
+SIGNATURE_HEADER = "X-Narwhal-Handoff-Signature"
+
+
+class HandoffRefused(ValueError):
+    """A handoff that did not come from a router holding the control token, or not now."""
+
+
+class HandoffIncompatible(HandoffRefused):
+    """A handoff of a version this build does not read: the primary runs another release."""
+
+
+def incompatibility(doc: dict[str, Any]) -> str:
+    """Why the handoff `doc` comes from a release whose handoff this build cannot read, or ""."""
+    spec = CONTRACTS[HANDOFF]
+    version = doc.get("schema_version")
+    if (
+        doc.get("schema") != spec.schema
+        or not isinstance(version, int)
+        or isinstance(version, bool)
+        or version in spec.reads()
+    ):
+        return ""
+    release = "an earlier" if version < current(HANDOFF) else "a later"
+    return (
+        f"incompatible handoff version: the primary writes version {version} and this router "
+        f"reads version {current(HANDOFF)}, so the primary runs {release} release; upgrade both "
+        "routers together by stopping both and starting both on the same release"
+    )
+
+
+def _signed(doc: dict[str, Any], body: bytes) -> bytes:
+    # The epoch, holder and time bind the signature to the lease term whatever the body encoding.
+    head = json.dumps([HANDOFF, doc.get("epoch"), doc.get("holder"), doc.get("at")])
+    return head.encode() + b"\n" + body
+
+
+def sign(doc: dict[str, Any], body: bytes, token: str) -> str:
+    """HMAC-SHA256 of the handoff `body`, encoding `doc`, under the router control token."""
+    if not token:
+        raise HandoffRefused("no control token to sign the handoff with")
+    digest = hmac.new(token.encode(), _signed(doc, body), hashlib.sha256).hexdigest()
+    return f"sha256={digest}"
+
+
+def verified(body: bytes, signature: str | None, token: str) -> dict[str, Any]:
+    """Return the handoff `body` once its `signature` proves the router control token signed it.
+
+    A handoff of an unreadable version is refused first with `HandoffIncompatible`.
+    """
+    try:
+        doc = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HandoffRefused(f"handoff is not JSON: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise HandoffRefused("handoff is not an object")
+    if problem := incompatibility(doc):
+        raise HandoffIncompatible(problem)
+    if not signature_matches(signature, sign(doc, body, token)):
+        raise HandoffRefused("handoff signature does not match the control token")
+    return validate(doc)
 
 
 def validate(doc: Any) -> dict[str, Any]:
@@ -200,9 +261,7 @@ def membership_of(doc: dict[str, Any]) -> Membership | None:
 def _merged(router: NarwhalRouter, saved: Membership) -> Membership:
     """Return `saved` with this router's own spec for each engine it already knows.
 
-    The saved generation and engine set win. An engine this router's fleet file names keeps the
-    spec from that file, so its edits and host-specific endpoints hold; an engine that joined
-    takes the saved spec.
+    The saved generation and engine set win; a fleet-file engine keeps its file spec.
     """
     from ..serving.router.membership import Membership
 
@@ -255,18 +314,67 @@ def _adoption_problem(router: NarwhalRouter, saved: Membership) -> tuple[str, Pr
     return "", store
 
 
+class HandoffWriter:
+    """Write one router's handoffs in the order the event loop took them.
+
+    A write never replaces a later handoff, from any thread.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+        self._issued = 0
+        self._written = 0
+
+    def take(self) -> int:
+        """Return the sequence number of a handoff the event loop takes."""
+        self._issued += 1
+        return self._issued
+
+    def write(self, sequence: int, doc: dict[str, Any]) -> None:
+        """Write `doc` unless a later handoff was written already."""
+        with self._lock:
+            if sequence <= self._written:
+                return
+            write(self.path, doc)
+            self._written = sequence
+
+
+def writer(router: NarwhalRouter) -> HandoffWriter:
+    """Return the router's handoff writer, made on first use."""
+    found = getattr(router, "handoff_writer", None)
+    if found is None or found.path != router.cfg.state_path:
+        found = HandoffWriter(router.cfg.state_path)
+        router.handoff_writer = found
+    return found
+
+
+def save(router: NarwhalRouter, doc: dict[str, Any]) -> None:
+    """Write `doc` as the router's handoff now, on the calling thread."""
+    handoffs = writer(router)
+    handoffs.write(handoffs.take(), doc)
+
+
+async def publish(router: NarwhalRouter, doc: dict[str, Any] | None = None) -> None:
+    """Write `doc` in a worker thread, so that a slow disk never stalls the event loop.
+
+    `doc` defaults to the router's snapshot taken at the call.
+    """
+    handoffs = writer(router)
+    sequence = handoffs.take()
+    await asyncio.to_thread(handoffs.write, sequence, snapshot(router) if doc is None else doc)
+
+
 def persist(router: NarwhalRouter) -> None:
     """Write the router's handoff now; log a failure, which the next monitoring pass retries."""
     try:
-        write(router.cfg.state_path, snapshot(router))
+        save(router, snapshot(router))
     except OSError as exc:
         log.warning("handoff write to %s failed: %s", router.cfg.state_path, exc)
 
 
 def write(path: Path, doc: dict[str, Any]) -> None:
-    """Validate the handoff, fsync a unique temporary file and atomically
-    replace the destination.
-    """
+    """Validate the handoff, then replace the destination atomically through an fsynced file."""
     validate(doc)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
@@ -325,7 +433,6 @@ def apply(router: NarwhalRouter, doc: dict[str, Any] | None) -> HandoffReport:
     declared = sorted(doc.get("engines") or [])
     saved = membership_of(doc)
     if saved is not None and saved.generation == 0:
-        # Membership never changed: the fleet file's engine set and entries apply.
         saved = None
     if saved is not None:
         saved = _merged(router, saved)
@@ -337,7 +444,6 @@ def apply(router: NarwhalRouter, doc: dict[str, Any] | None) -> HandoffReport:
                 applied=False, why=f"handoff names {declared}, this fleet is {actual}"
             )
     else:
-        # The saved membership replaces this router's engine set.
         actual = declared
         if sorted(saved.ids) != declared:
             return HandoffReport(
@@ -364,7 +470,6 @@ def apply(router: NarwhalRouter, doc: dict[str, Any] | None) -> HandoffReport:
     roles = doc.get("roles") or {}
     applied = 0
     pinned: frozenset[str] = router.scheduler.pinned
-    # Dwell and resident tracking start fresh.
     for iid, name in roles.items():
         if iid in pinned:
             # Fleet configuration owns pinned roles across restarts.

@@ -12,9 +12,7 @@ KV_SIDE_CHANNEL_PORT_ENV = "NARWHAL_KV_SIDE_CHANNEL_PORT"
 
 @dataclass(frozen=True)
 class Setting:
-    # A count or path passes its value after this flag.
     flag: str | None = None
-    # A switch passes these arguments to turn the setting on or off.
     on: tuple[str, ...] = ()
     off: tuple[str, ...] = ()
     # Passed when the record sets none; None leaves the engine's default.
@@ -33,7 +31,6 @@ class LaunchSettings:
     model_flag: str
     tensor_parallel_flag: str
     kv_events_flag: str
-    # The flag that lets the engine run model or tokenizer code shipped with the checkpoint.
     remote_code_flag: str
     # Fields an enabled cache-event configuration holds before its publisher and endpoints.
     kv_events_fields: Mapping[str, object]
@@ -146,7 +143,10 @@ def serve_args(
     port: int,
     kv_events: dict | None,
 ) -> list[str]:
-    """A string layout item names a slot: common, kv_events, extra or a setting."""
+    """Return the serve arguments `layout` lists.
+
+    A string item names a slot: common, kv_events, extra or a setting.
+    """
     runtime = record["runtime"]
     slots = {
         "common": [

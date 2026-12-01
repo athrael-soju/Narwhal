@@ -6,11 +6,12 @@ import asyncio
 from typing import TYPE_CHECKING
 
 from fastapi import Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from .control_token import UNAUTHENTICATED_ERROR, authorized
 from .lifecycle import RequestLifecycle
 from .outcomes import INFLIGHT_LIMIT_MESSAGE
 from .records import deadline_response, overloaded_response
@@ -22,6 +23,9 @@ if TYPE_CHECKING:
 
 LIFECYCLE = "narwhal.lifecycle"
 COMPLETION_PATHS = frozenset(("/v1/completions", "/v1/chat/completions"))
+READ_METHODS = frozenset(("GET", "HEAD", "OPTIONS"))
+# Bytes a control request's body may hold. The largest body, a join, takes well under 4 KiB.
+CONTROL_BODY_LIMIT = 64 * 1024
 
 
 class BodyTooLarge(Exception):
@@ -39,7 +43,6 @@ async def _overloaded(
     """Reject one request before its body is read."""
     response = overloaded_response(state, message, reason=reason)
     response.headers["x-request-id"] = state.rid
-    # No admission seat is available to retain a blocked error writer.
     async with asyncio.timeout(0):
         await response(scope, receive, send)
 
@@ -47,16 +50,18 @@ async def _overloaded(
 class ServingIngress:
     """Bound body readers, queued work and response writers as one retained pool."""
 
-    def __init__(self, app: ASGIApp, router: NarwhalRouter) -> None:
-        self.app, self.router = app, router
+    def __init__(self, app: ASGIApp, router: NarwhalRouter, control_token: str = "") -> None:
+        self.app, self.router, self.control_token = app, router, control_token
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Create one original owner before a completion endpoint reads its body."""
-        if (
-            scope["type"] != "http"
-            or scope["method"] != "POST"
-            or scope["path"] not in COMPLETION_PATHS
-        ):
+        if scope["type"] == "http" and scope["path"] not in COMPLETION_PATHS:
+            if scope["method"] in READ_METHODS:
+                await self.app(scope, receive, send)
+            else:
+                await self._control(scope, receive, send)
+            return
+        if scope["type"] != "http" or scope["method"] != "POST":
             await self.app(scope, receive, send)
             return
         router = self.router
@@ -84,7 +89,6 @@ class ServingIngress:
                 MutableHeaders(scope=message)["x-request-id"] = state.rid
                 status = message["status"]
                 if status >= 400 and state.terminal is None:
-                    # Routes settle their own refusals; this records any other early status.
                     terminal = "invalid" if status in (400, 404, 413, 422) else "rejected"
                     state.finish(terminal, error=f"HTTP {status} before dispatch", status=status)
             await send(message)
@@ -97,7 +101,6 @@ class ServingIngress:
             response = deadline_response(state, headers={"x-request-id": state.rid})
             if started:
                 raise
-            # A zero timeout cancels the write as soon as it blocks.
             async with asyncio.timeout(0):
                 await response(scope, receive, send)
         except ClientDisconnect:
@@ -113,6 +116,32 @@ class ServingIngress:
         finally:
             state.finish("cancelled")
             router.ingress_inflight -= 1
+
+    async def _control(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Refuse a control request without the token before reading any of its body."""
+        header = Headers(scope=scope).get("authorization")
+        if not self.control_token or not authorized(header, self.control_token):
+            await JSONResponse(
+                UNAUTHENTICATED_ERROR, status_code=401, headers={"WWW-Authenticate": "Bearer"}
+            )(scope, receive, send)
+            return
+        try:
+            body = await bounded_body(Request(scope, receive), CONTROL_BODY_LIMIT)
+        except BodyTooLarge:
+            await Response(status_code=413)(scope, receive, send)
+            return
+        except ClientDisconnect:
+            return
+        delivered = False
+
+        async def replay() -> Message:
+            nonlocal delivered
+            if delivered:
+                return await receive()
+            delivered = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        await self.app(scope, replay, send)
 
 
 async def bounded_body(request: Request, limit: int) -> bytes:
@@ -152,7 +181,6 @@ async def serve_connected(
             if not task.done():
                 task.cancel()
         await asyncio.gather(watching, serving, return_exceptions=True)
-        # A disconnect can arrive between stream preparation and iteration.
         if not handed_off and not serving.cancelled() and serving.exception() is None:
             response = serving.result()
             if isinstance(response, RequestStreamResponse):

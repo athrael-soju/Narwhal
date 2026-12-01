@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "narwhal.stateClaim" . }}
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "state") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteMany]
+  {{- /* An empty storageClassName would ask for a volume with no class. */}}
+  {{- with .Values.state.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.state.size }}

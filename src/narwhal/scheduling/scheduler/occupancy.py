@@ -1,5 +1,3 @@
-"""Project decode holds and admit requests that fit decode capacity."""
-
 from __future__ import annotations
 
 import heapq
@@ -37,10 +35,7 @@ def decode_span(
 
 
 def remaining_output(request: Request, estimate: Callable[[Request], int]) -> int | None:
-    """Return `request`'s remaining output tokens, None when unknown.
-
-    The estimate applies while it exceeds the delivered output, then the requested cap.
-    """
+    """Return `request`'s remaining output tokens, None when unknown."""
     expected = estimate(request)
     if expected > request.output_len:
         return expected - request.output_len
@@ -54,8 +49,7 @@ def peak_holds(
 ) -> tuple[int, float]:
     """Return peak holds and KV tokens from `start` to `end` above `held` and `held_kv`.
 
-    A hold covers `[first, last)`, so a hold ending at an instant frees its slot for a hold
-    starting then.
+    A hold covers `[first, last)`.
     """
     events = sorted(
         (t, order, kv)
@@ -81,17 +75,13 @@ class DecodeOccupancy:
     tokens: float
     # Fleet mean full-slot token interval.
     step: float
-    # Seated residents hold their slots from now.
     residents: tuple[DecodeSpan, ...]
-    # Holds that take slots in handoff order: decode legs waiting for a seat inside their
-    # engine and waiting decode requests from now, then requests in prefill without a decode
-    # leg from their predicted prefill completion.
+    # Holds in handoff order: waiting decode legs, waiting requests, then requests in prefill.
     queued: tuple[DecodeSpan, ...]
     # Seconds from now to each queued request's TTFT deadline.
     deadlines: tuple[float, ...]
     # Projected last token of each decode leg on its engine, by engine and request ID.
     ends: dict[tuple[str, str], float]
-    # KV tokens of the decode legs on each engine.
     held: dict[str, int]
 
     @cached_property
@@ -103,12 +93,10 @@ class DecodeOccupancy:
     ) -> tuple[tuple[DecodeSpan, ...], tuple[DecodeSpan, ...]]:
         """Start the queued holds and `joins` on `slots` slots as residents leave.
 
-        Each hold takes the earliest free slot at or after its handoff. A joining hold
-        follows the queued holds that reach decode no later. `joins` are in handoff order.
+        `joins` are in handoff order.
         """
         if slots > 0:
-            # Idle slots free now, then the latest `slots` resident ends. The holds take
-            # only the earliest free slots, one per hold.
+            # Idle slots free now, then the latest `slots` resident ends; one slot per hold.
             holds = len(self.queued) + len(joins)
             idle = max(0, slots - len(self.residents))
             if idle >= holds:
@@ -138,11 +126,7 @@ class DecodeOccupancy:
 
 
 class SlotWaitHeadroom:
-    """Size the TTFT budget a request waiting for a decode slot keeps free.
-
-    Each sample is how late a request that waited for a slot reached its first token against
-    its projection at admission. The headroom is a high quantile of the recent samples.
-    """
+    """Size the TTFT budget a request waiting for a decode slot keeps free."""
 
     def __init__(
         self,
@@ -208,11 +192,7 @@ class SlotRefusals:
         return self._rows[-1][0] if self._rows else None
 
     def busiest(self, step_s: float, span_s: float) -> list[Request]:
-        """Return the refusals of the `step_s` interval with the most within the last `span_s`.
-
-        Intervals count back from now. A move the controller prepares shifts or thins the
-        refusals of the passes that follow, so the shortfall is read from the busiest interval.
-        """
+        """Return the refusals of the `step_s` interval with the most within the last `span_s`."""
         now = self._clock()
         steps: dict[int, list[Request]] = {}
         for at, request in self._rows:
@@ -241,7 +221,6 @@ def decode_occupancy(
 ) -> DecodeOccupancy | None:
     """Project decode holds from now for a joining request of `input_len` prompt tokens.
 
-    An engine's positive `seats` entry caps its slots.
     Returns None without live decode engines or with an engine lacking `decode_max_requests`.
     """
     engines = tuple(scheduler.live_instances(Role.DECODE))
@@ -271,9 +250,7 @@ def decode_occupancy(
             batch, limit
         ) * scheduler.monitor.decode_correction(inst.iid)
     step = sum(steps.values()) / len(steps)
-    # Predicted prefill completion of each request in prefill. A request whose decode leg waits
-    # for a seat starts its prefill when the leg is seated, so it queues behind no prefill and
-    # delays none.
+    # A request whose decode leg waits for a seat starts its prefill when seated, so it delays none.
     gated = {r.rid for legs in unseated.values() for r in legs}
     prefilled: dict[str, float] = {}
     prefilling: list[tuple[float, Request]] = []
@@ -291,21 +268,18 @@ def decode_occupancy(
             prefilling.append((done, r))
 
     def leg(r: Request, token_s: float) -> DecodeSpan:
-        # A decode leg seated or waiting in the router while its request is in prefill, as with
-        # a concurrent KV connector, holds its slot through that prefill, then decodes.
+        # A leg whose request is in prefill holds its slot through that prefill.
         _, last, kv = decode_span(r, prefilled.get(r.rid, 0.0), token_s, estimate)
         return 0.0, last, kv
 
     residents: list[DecodeSpan] = []
     ends: dict[tuple[str, str], float] = {}
-    # Legs waiting for a seat, with the time their engine projects to seat them.
     seat_waits: list[tuple[float, DecodeSpan, Request]] = []
     for inst in engines:
         for r in seated[inst.iid]:
             resident = leg(r, steps[inst.iid])
             residents.append(resident)
             ends[inst.iid, r.rid] = resident[1]
-        # Each waiting leg takes the engine's next freed seat, runs its prefill, then decodes.
         free = sorted(ends[inst.iid, r.rid] for r in seated[inst.iid])
         for r in unseated[inst.iid]:
             _, last, kv = decode_span(r, own_prefill.get(r.rid, 0.0), steps[inst.iid], estimate)
@@ -316,7 +290,6 @@ def decode_occupancy(
             seat_waits.append((start, (0.0, last, kv), r))
     seat_waits.sort(key=lambda row: row[0])
     waiting = [r for r in scheduler.monitor.waiting.values() if r.phase is Phase.DECODE]
-    # A request with a decode leg takes no further slot when its prefill completes.
     legs = {rid for inst in scheduler.monitor.instances.values() for rid in inst.decode}
     legs.update(r.rid for r in waiting)
     handoffs = [
@@ -413,13 +386,7 @@ def decode_check(
 ) -> DecodeCheck:
     """Check `request` against decode capacity and project its wait for a decode slot.
 
-    `ttft_s` is the projected TTFT at prefill completion `ready_s`, `ready_s` by default.
-    The request takes a free slot behind earlier handoffs, and `ttft_margin` widens the
-    budget for its wait. `post_seat_s` is the part of `ready_s` that runs only once the
-    request holds its slot, as its own prefill does with a concurrent KV connector. A request
-    that waits for a slot keeps `slot_headroom_s` of its budget free. Peak KV tokens over its
-    hold must fit the fleet, and some engine must meet the TPOT budget unless every idle
-    engine misses it.
+    `post_seat_s` is the part of `ready_s` that runs once the request holds its slot.
     """
     estimate = expected_output or (lambda r: r.wanted_len)
     occupancy = decode_occupancy(
@@ -430,8 +397,7 @@ def decode_check(
     )
     if occupancy is None:
         return DecodeCheck(None)
-    # The request needs its slot from `first`, and its hold covers the work that runs once it
-    # is seated.
+
     first = max(0.0, ready_s - post_seat_s)
     _, last, kv = decode_span(request, ready_s, occupancy.step, estimate)
     started, ((start, end, request_kv),) = occupancy.schedule(occupancy.slots, ((first, last, kv),))
@@ -442,7 +408,6 @@ def decode_check(
         ttft_margin=ttft_margin,
     ):
         return DecodeCheck("slot_wait", wait)
-    # A hold ending as it starts adds no peak, and KV that fits with every hold fits every peak.
     end = start if end == math.inf else end
     if (
         end != start
@@ -464,8 +429,7 @@ def decode_check(
         price = scheduler.decode_price(decode, iid, requests, tokens, probation=probation)
         return scheduler.meets_slo(decode, (0.0, price))
 
-    # Fewer residents never raise the price, so an engine that fits all its residents
-    # fits those generating at `start`.
+    # Fewer residents never raise the price, so a fit for all residents is a fit at `start`.
     if any(
         fits(inst.iid, len(inst.decode), occupancy.held[inst.iid]) for inst in occupancy.engines
     ):
@@ -474,7 +438,6 @@ def decode_check(
         generating = [
             r.length for rid, r in inst.decode.items() if occupancy.ends[inst.iid, rid] > start
         ]
-        # The request takes a seat beside the legs that hold the engine's other seats.
         sequences = scheduler.monitor.sequence_limit(inst.iid)
         if sequences > 0:
             del generating[sequences - 1 :]
