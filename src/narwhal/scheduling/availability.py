@@ -23,8 +23,7 @@ from .monitor import InstanceMonitor
 
 log = logging.getLogger("narwhal.scheduler")
 
-# Verdict for each breaker class at `eject_after` consecutive failures.
-# Inference failures require a two-leg probe of the failing path.
+
 _VERDICT_BY_CLASS = {
     LEG_CONNECTION: "eject",
     LEG_TIMEOUT: "verify_health",
@@ -34,8 +33,7 @@ _VERDICT_BY_CLASS = {
     LEG_STREAM: "verify_inference",
 }
 
-# Failure classes cleared by each answer kind. Health and inference
-# verification also lift ejection and quarantine.
+# Health and inference verification also lift ejection and quarantine.
 _EVIDENCE_CLASSES: dict[str, tuple[str, ...]] = {
     "transport": (LEG_CONNECTION, LEG_INFERENCE_STATUS),
     "health": (LEG_CONNECTION, LEG_TIMEOUT, LEG_OVERLOAD, LIVENESS),
@@ -45,8 +43,7 @@ _EVIDENCE_CLASSES: dict[str, tuple[str, ...]] = {
 }
 _RECOVERY_EVIDENCE = ("health", "verification")
 
-# Every cause `eject` records and every evidence a readmission counts, so that metrics can
-# start each engine's counters at 0: a counter that first appears at 1 hides its first rise.
+# Metrics start these counters at 0, so a counter's first rise shows.
 EJECTION_CAUSES = (
     LEG_CONNECTION,
     LIVENESS,
@@ -59,8 +56,7 @@ EJECTION_CAUSES = (
 )
 READMISSION_EVIDENCE = (*_RECOVERY_EVIDENCE, "lifecycle")
 
-# Hold kinds. A timed quarantine expires at its deadline. An inference hold lasts until an
-# inference probe resolves it.
+# A timed quarantine expires at its deadline; an inference hold lasts until a probe resolves it.
 HOLD_TIMED = "timed"
 HOLD_INFERENCE = "inference"
 HOLD_KINDS = (HOLD_TIMED, HOLD_INFERENCE)
@@ -90,10 +86,8 @@ class EngineAvailability:
         self.on_eject = on_eject
         self.ejected: dict[str, float] = {}
         self.draining: set[str] = set()
-        # Engines changing roles on the engine side take no work until the change completes.
         self.switching: set[str] = set()
-        # Engines whose trust a refused health connection revoked take no work until they attest
-        # again. Unlike an ejection, this hold leaves the liveness miss threshold in charge.
+        # Unlike an ejection, this hold leaves the liveness miss threshold in charge.
         self.unattested: set[str] = set()
         # True when an engine serves only its current role's legs.
         self.roles_bound = False
@@ -104,9 +98,7 @@ class EngineAvailability:
         self.verifying: set[tuple[str, str]] = set()
         self.inference_suspects: set[str] = set()
         self.on_event = on_event
-        # Start time of each current hold.
         self.hold_since: dict[str, float] = {}
-        # Transition counts since process start, keyed by engine and cause or kind.
         self.ejections: Counter[tuple[str, str]] = Counter()
         self.hold_starts: Counter[tuple[str, str]] = Counter()
         self.hold_ends: Counter[tuple[str, str, str]] = Counter()
@@ -244,7 +236,6 @@ class EngineAvailability:
         if iid in self.ejected or iid not in self.monitor.instances:
             return False
         self.ejected[iid] = self._clock()
-        # Readmission attests an ejected engine before it takes work.
         self.unattested.discard(iid)
         self.ejections[(iid, cause)] += 1
         self._event("engine_ejected", iid=iid, cause=cause)
@@ -274,7 +265,6 @@ class EngineAvailability:
         if iid not in self.monitor.instances:
             raise KeyError(iid)
         self.draining.add(iid)
-        # Readmission validation attests a drained engine before it takes work.
         self.unattested.discard(iid)
         self._end_hold(iid, "drained")
         self._release_uncovered_holds()

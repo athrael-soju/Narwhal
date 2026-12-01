@@ -1,5 +1,3 @@
-"""Role-control contracts and prefill-floor breach accounting."""
-
 from __future__ import annotations
 
 import logging
@@ -33,11 +31,9 @@ class SLO:
 
     ttft_s: float
     tpot_s: float
-    # Time the router adds before a request reaches its prefill engine. Preflight fits it,
-    # the first-token deadline and the longest calibrated prefill within `ttft_s`.
+    # Time the router adds before a request reaches its prefill engine.
     router_overhead_s: float = 0.0
-    # `configured` for targets the fleet set, `derived` for targets `fleet-limits` derived
-    # from the profiles and calibration.
+    # `configured` for fleet-set targets, `derived` for those `fleet-limits` derived.
     origin: str = "configured"
 
     def __post_init__(self) -> None:
@@ -56,12 +52,9 @@ class Thresholds:
     shrink: float = 0.5
     # Applies to P-to-D changes only.
     cooldown_s: float = 10.0
-    # Consecutive threshold crossings before a role change.
     sustained_intervals: int = 3
-    # Minimum residence time before another role change.
     dwell_s: float = 0.0
-    # Sustained decode pressure may bypass cooldown while prefill remains below
-    # shrink. Zero disables the bypass.
+    # Sustained decode pressure may bypass cooldown while prefill stays below shrink; zero disables.
     panic_ratio: float = 0.0
     # Maximum resident decode streams on a decode-to-prefill donor. Zero disables the guard.
     flip_resident_guard: int = 0

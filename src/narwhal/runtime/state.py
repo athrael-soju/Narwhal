@@ -1,5 +1,3 @@
-"""Persist router state for restart and warm-standby takeover."""
-
 from __future__ import annotations
 
 import asyncio
@@ -61,7 +59,6 @@ class HandoffReport:
     failed: int = 0
     unserved: int = 0
     epoch: int = 0
-    # True when the handoff's membership replaced this router's engine set.
     membership_adopted: bool = False
     holder: str = ""
 
@@ -76,7 +73,6 @@ def snapshot(router: NarwhalRouter) -> dict[str, Any]:
         "epoch": int(router.lease_epoch),
         "holder": str(router.lease_holder),
         "engines": sorted(router.membership.ids),
-        # The engine specs and generation a replacement process adopts.
         "membership": {
             "generation": router.membership.generation,
             "engines": [engine_row(spec) for spec in router.membership],
@@ -88,18 +84,15 @@ def snapshot(router: NarwhalRouter) -> dict[str, Any]:
             for iid in sorted(router.scheduler.inference_suspects)
         },
         "counters": _totals(router),
-        # Reason counts behind the failed, refused, rejected and expired counters.
         "outcome_reasons": {
             terminal: dict(counts) for terminal, counts in router.outcome_reasons.items()
         },
         "lifecycle": router.lifecycle.handoff(),
-        # The newest risk event's age and counts, without arrival evidence.
         "demand_risk": (controller.safety.risk_handoff() if controller is not None else None),
     }
     return versioned(HANDOFF, out)
 
 
-# The response header that carries the primary's signature of its handoff body.
 SIGNATURE_HEADER = "X-Narwhal-Handoff-Signature"
 
 
@@ -131,8 +124,7 @@ def incompatibility(doc: dict[str, Any]) -> str:
 
 
 def _signed(doc: dict[str, Any], body: bytes) -> bytes:
-    # The epoch, holder and time are also in the body; naming them first binds the signature to
-    # the lease term and moment a standby checks, whatever the body's encoding.
+    # The epoch, holder and time bind the signature to the lease term whatever the body encoding.
     head = json.dumps([HANDOFF, doc.get("epoch"), doc.get("holder"), doc.get("at")])
     return head.encode() + b"\n" + body
 
@@ -148,10 +140,7 @@ def sign(doc: dict[str, Any], body: bytes, token: str) -> str:
 def verified(body: bytes, signature: str | None, token: str) -> dict[str, Any]:
     """Return the handoff `body` once its `signature` proves the router control token signed it.
 
-    A handoff of a version this build does not read is refused first, with `HandoffIncompatible`,
-    since a primary of an earlier release signs none. Like a bad signature, that refusal only
-    counts as a failed poll, so an unsigned document cannot end a standby's shadowing with a
-    version it made up. The signature is checked before the rest of the document is validated.
+    A handoff of an unreadable version is refused first with `HandoffIncompatible`.
     """
     try:
         doc = json.loads(body)
@@ -272,9 +261,7 @@ def membership_of(doc: dict[str, Any]) -> Membership | None:
 def _merged(router: NarwhalRouter, saved: Membership) -> Membership:
     """Return `saved` with this router's own spec for each engine it already knows.
 
-    The saved generation and engine set win. An engine this router's fleet file names keeps the
-    spec from that file, so its edits and host-specific endpoints hold; an engine that joined
-    takes the saved spec.
+    The saved generation and engine set win; a fleet-file engine keeps its file spec.
     """
     from ..serving.router.membership import Membership
 
@@ -330,9 +317,7 @@ def _adoption_problem(router: NarwhalRouter, saved: Membership) -> tuple[str, Pr
 class HandoffWriter:
     """Write one router's handoffs in the order the event loop took them.
 
-    A write fsyncs the file, which a busy disk can hold for seconds, so the event loop hands
-    the routine writes to worker threads. Each handoff gets a sequence number on the event
-    loop, and a write never replaces a later one, from any thread.
+    A write never replaces a later handoff, from any thread.
     """
 
     def __init__(self, path: Path) -> None:
@@ -448,7 +433,6 @@ def apply(router: NarwhalRouter, doc: dict[str, Any] | None) -> HandoffReport:
     declared = sorted(doc.get("engines") or [])
     saved = membership_of(doc)
     if saved is not None and saved.generation == 0:
-        # Membership never changed: the fleet file's engine set and entries apply.
         saved = None
     if saved is not None:
         saved = _merged(router, saved)
@@ -460,7 +444,6 @@ def apply(router: NarwhalRouter, doc: dict[str, Any] | None) -> HandoffReport:
                 applied=False, why=f"handoff names {declared}, this fleet is {actual}"
             )
     else:
-        # The saved membership replaces this router's engine set.
         actual = declared
         if sorted(saved.ids) != declared:
             return HandoffReport(
@@ -487,7 +470,6 @@ def apply(router: NarwhalRouter, doc: dict[str, Any] | None) -> HandoffReport:
     roles = doc.get("roles") or {}
     applied = 0
     pinned: frozenset[str] = router.scheduler.pinned
-    # Dwell and resident tracking start fresh.
     for iid, name in roles.items():
         if iid in pinned:
             # Fleet configuration owns pinned roles across restarts.

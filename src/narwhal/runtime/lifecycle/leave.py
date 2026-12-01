@@ -1,5 +1,3 @@
-"""Remove an engine from the fleet after it drains."""
-
 from __future__ import annotations
 
 import time
@@ -15,16 +13,11 @@ if TYPE_CHECKING:
     from ...serving.router.routing import NarwhalRouter
 
 
-# Held states a leave takes over: the engine is out of placement and stays drained.
 TAKEN_OVER = frozenset({"drained", "deadline_exceeded", "blocked"})
 
 
 def _held_alone(router: NarwhalRouter, iid: str) -> bool:
-    """Return True when a leave takes over `iid`, the only held engine.
-
-    The engine is held outside a wave, in a state a leave takes over, such as a failed
-    readmission.
-    """
+    """Return True when a leave takes over `iid`, the only held engine."""
     records = router.lifecycle.records
     record = records.get(iid)
     others = [i for i, rec in records.items() if i != iid and rec.state != "active"]
@@ -66,9 +59,7 @@ async def begin_leave(
 ) -> DrainRecord:
     """Start the drain that removes `iid` once it completes; raise LifecycleError on refusal.
 
-    The drain captures the engine's process identity as a planned drain does. A retry of a
-    leave whose identity capture failed captures it again. The caller holds
-    `router.lifecycle.lock`.
+    The caller holds `router.lifecycle.lock`.
     """
     manager = router.lifecycle
     retry = (record := manager.records.get(iid)) is not None and record.leaving
@@ -76,12 +67,9 @@ async def begin_leave(
         if not retry and (refusal := leave_refusal(router, iid)):
             raise LifecycleError(refusal)
         if retry and record is not None and record.state == "draining":
-            # The leave is already draining the engine.
             pass
         elif _held_alone(router, iid):
-            # The engine is already out of placement; a failed readmission or identity capture
-            # leaves it blocked. It drains again under the leave's deadline, so it reports
-            # drained only once its resident work is gone and its identity is recorded.
+            # A blocked engine drains again under the leave's deadline.
             record = manager.records[iid]
             if record.state == "blocked":
                 record.state = "draining"
@@ -111,8 +99,7 @@ async def begin_leave(
 def complete_leaves(router: NarwhalRouter) -> list[str]:
     """Remove each leaving engine whose drain is complete and that no handoff still reads.
 
-    An engine leaves the snapshot once it is drained with no resident request and no decode
-    leg on another engine still pulls KV from it. Returns the engines removed.
+    Returns the engines removed.
     """
     manager = router.lifecycle
     manager.refresh()

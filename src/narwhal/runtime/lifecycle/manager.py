@@ -1,5 +1,3 @@
-"""Hold engines out of placement across drains, restarts and readmission."""
-
 from __future__ import annotations
 
 import asyncio
@@ -16,10 +14,8 @@ if TYPE_CHECKING:
     from ...serving.router.routing import NarwhalRouter
 
 
-# The waits before each automatic recovery of an engine that failed its recovery validation,
-# counted from its first failure. The last wait repeats while the engine stays held.
+# The last wait repeats while the engine stays held.
 RECOVERY_RETRY_S = (5.0, 10.0, 20.0, 40.0, 60.0)
-# The longest reason `held_out` gives for one engine.
 HELD_REASON_MAX = 300
 
 
@@ -44,13 +40,9 @@ class LifecycleManager:
         self.process_starts: dict[str, float] = {}
         self.identities_ready = router.cfg.engine_contract is None
         self.membership_counts = MembershipCounts()
-        # Engines a failed automatic recovery holds out, by when the router tries again. A
-        # takeover starts each engine's schedule from the first wait.
+
         self.retries: dict[str, RecoveryRetry] = {}
-        # Blocked engines whose last validation, under the process the router had accepted,
-        # failed only the KV transfers with their peers. A peer that dropped the engine's
-        # transfer agent, as after a freeze longer than the transport's timeout, keeps failing
-        # them until a new engine process registers a new agent. A takeover finds them again.
+        # Blocked engines that failed only KV transfers until a new engine process registers.
         self.relaunch: set[str] = set()
 
     def begin(
@@ -58,8 +50,7 @@ class LifecycleManager:
     ) -> bool:
         """Start a drain, retry identity capture, or extend holds to a whole wave.
 
-        With `restart` false, the drain holds one running engine out of placement, and its
-        readmission accepts the same process.
+        With `restart` false, readmission accepts the same process.
         """
         ids = list(dict.fromkeys(engines))
         if self.router.cfg.engine_restart_policy == "whole_wave" and not wave:
@@ -95,8 +86,7 @@ class LifecycleManager:
         now = time.time()
         wave_id = f"wave-{uuid.uuid4().hex[:12]}" if wave else ""
         for iid in ids:
-            # A managed engine may have restarted while its peers failed; its
-            # pre-restart identity stays.
+            # The pre-restart identity stays; the engine may have restarted while peers failed.
             old_start = (
                 self.records[iid].old_process_start
                 if iid in held and self.records[iid].restart_required and restart
@@ -140,11 +130,7 @@ class LifecycleManager:
         self.relaunch.discard(iid)
 
     def held_out(self) -> dict[str, str]:
-        """Return each member engine the router keeps out of placement, with why.
-
-        The engines are ejected or held by a drain, a restart or a recovery. The fleet controller
-        reports them.
-        """
+        """Return each member engine the router keeps out of placement, with why."""
         held = {}
         for iid in self.router.membership.ids:
             record = self.records.get(iid)
@@ -158,10 +144,7 @@ class LifecycleManager:
         return held
 
     def recovery_held(self, iid: str) -> bool:
-        """Return whether a failed automatic recovery holds the ejected engine `iid` out.
-
-        That holds when its record is blocked, outside a whole wave, with no restart asked for.
-        """
+        """Return whether a failed automatic recovery holds the ejected engine `iid` out."""
         record = self.records.get(iid)
         return (
             record is not None
@@ -172,19 +155,13 @@ class LifecycleManager:
         )
 
     def retry_later(self, iid: str) -> float:
-        """Schedule the next automatic recovery of `iid` unless it has one.
-
-        The engine is held out by a failed recovery. Return the seconds until the recovery is due.
-        """
+        """Schedule the next automatic recovery of `iid` unless it has one."""
         now = self.router._clock()
         retry = self.retries.setdefault(iid, RecoveryRetry(0, now + RECOVERY_RETRY_S[0]))
         return max(0.0, retry.due_at - now)
 
     def due_retries(self) -> list[str]:
-        """Return the engines held out by a failed recovery whose next try is due.
-
-        Each engine has its following try scheduled. An engine that is not held loses its schedule.
-        """
+        """Return the engines held out by a failed recovery whose next try is due."""
         now = self.router._clock()
         for iid in list(self.retries):
             if not self.recovery_held(iid):
@@ -244,8 +221,7 @@ class LifecycleManager:
         if self.router.cfg.engine_restart_policy == "whole_wave":
             self.require_restart_wave("engine recovery requires a managed whole-wave restart")
             return False
-        # A failed automatic recovery holds no other engine, and an individual recovery tries
-        # the engine it held again.
+        # An individual recovery tries an engine a failed automatic recovery held again.
         held = {
             name
             for name, rec in self.records.items()
@@ -318,7 +294,6 @@ class LifecycleManager:
         for iid in engines:
             record = self.records[iid]
             record.state = "validating"
-            # Readmitting a leaving engine cancels its leave.
             self._end_leave(iid)
             record.error = ""
             record.checks = []
@@ -347,14 +322,12 @@ class LifecycleManager:
 
     def readmitted(self, engines: list[str], outcome: ValidationOutcome) -> None:
         """Return a fully validated set to placement as one mutation."""
-        # An engine that left the fleet during validation has nothing to return.
         engines = [iid for iid in engines if iid in self.records and iid in self.router.membership]
         for iid in engines:
             record = self.records[iid]
             record.state = "active"
             self.retries.pop(iid, None)
             self.relaunch.discard(iid)
-            # Readmission returns a leaving engine to service and ends its leave.
             self._end_leave(iid)
             record.new_process_start = outcome.starts[iid]
             self.process_starts[iid] = outcome.starts[iid]
