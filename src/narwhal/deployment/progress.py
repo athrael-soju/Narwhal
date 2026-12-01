@@ -31,7 +31,6 @@ from .runner import Decision, Observer
 REFRESH_PER_SECOND = 12.5
 BAR_WIDTH = 12
 LANE = 16
-TALL, SHORT = 38, 30
 CHIPS = ("cyan", "magenta", "white")
 LIVE_FINDINGS = 4
 NAMED = 3
@@ -617,11 +616,11 @@ class View(Reporter):
                 else []
             )
             headed = self.animated and self.heading is not None
+            table = self.table()
+            self._room = max(self._room, self._tallest(), len(table.rows))
             parts: list[RenderableType] = [self._head()]
             if headed:
                 parts.append(Text(""))
-            table = self.table()
-            self._room = max(self._room, self._tallest(), len(table.rows))
             free = self._room - len(table.rows)
             found = self._findings(min(LIVE_FINDINGS, free)) if free else []
             parts += [table, *found, *(Text("") for _ in range(free - len(found)))]
@@ -698,13 +697,16 @@ class View(Reporter):
             self._overall(),
         ]
         height, width = self.console.size.height, self.console.size.width
+        # Under the heading: a blank line, the table and findings, a blank line and the latest
+        # line. Above the view: the command line.
+        rest = self._room + 4
         art = (
             None
             if self.console.options.ascii_only
             else logo.LARGE
-            if height >= TALL and width >= 96
+            if height >= max(len(logo.LARGE), len(lines)) + rest and width >= 96
             else logo.SMALL
-            if height >= SHORT and width >= 80
+            if height >= max(len(logo.SMALL), len(lines)) + rest and width >= 80
             else None
         )
         if art is None:

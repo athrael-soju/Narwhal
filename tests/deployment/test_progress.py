@@ -399,14 +399,15 @@ class ViewTests(unittest.TestCase):
         self.assertRegex(out, rf"engine-inspect +▇[▄▅]{waiting} 1/{len(ENGINES)} +{ENGINES[1]}")
         self.assertIn("▸ node-1: inspect GPU devices (engine-inspect)", out)
 
-    def test_a_short_terminal_gets_the_small_logo_and_a_shorter_one_none(self):
-        for height, mark in ((32, "⠑⢦⡄"), (24, None)):
+    def test_the_logo_is_the_largest_with_which_the_view_fits_under_the_command_line(self):
+        for height, mark in ((30, "⠙⢦⣄"), (29, "⠑⢦⡄"), (25, None)):
             console, view = self.animated(width=100, height=height)
             console.print(view.frame())
             out = console.export_text()
-            self.assertNotIn("⠙⢦⣄", out)
-            self.assertEqual("⠑⢦⡄" in out, mark is not None)
+            self.assertEqual("⠙⢦⣄" in out, mark == "⠙⢦⣄")
+            self.assertEqual("⠑⢦⡄" in out, mark == "⠑⢦⡄")
             self.assertIn("Narwhal  deploy  fleet-a", out)
+            self.assertLess(len(out.splitlines()), height)
 
     def test_what_a_stage_prints_shows_as_the_latest_line_and_not_above_the_view(self):
         _, view = self.animated()
