@@ -1,5 +1,3 @@
-"""plan's check of the ports a fleet on SSH hosts listens on."""
-
 from __future__ import annotations
 
 import base64
@@ -36,8 +34,6 @@ OLD_GRAFANA = {
 
 
 class FakeSSH:
-    """Answers the port check's one script with the files a host would return."""
-
     def __init__(self, files: dict[str, bytes]) -> None:
         self.files = files
         self.scripts: list[tuple[str, str]] = []
@@ -77,7 +73,6 @@ class WantedTests(unittest.TestCase):
         self.assertEqual(
             {(p.number, p.process, p.address) for p in found["node-1"]},
             {
-                # Engine 1 takes the default ports where the fleet names none.
                 (8001, "engine-1", None),
                 (5601, "engine-1", None),
                 (9001, "sidecar-1", None),
@@ -105,7 +100,6 @@ class WantedTests(unittest.TestCase):
             {
                 ("Prometheus", 19090, "127.0.0.2"),
                 ("Grafana", 3000, "0.0.0.0"),
-                # The renderer listens on loopback beside a Grafana on every address.
                 ("Grafana's image renderer", 8081, "127.0.0.1"),
             },
         )
@@ -123,7 +117,6 @@ class WantedTests(unittest.TestCase):
             self.assertEqual(
                 (port.what, port.address), ("fabric qualification's test listener", None)
             )
-        # A host without an engine runs no sample, and one engine host has no edge to sample.
         self.assertEqual([p for p in found["node-3"] if p.number == 5201], [])
         alone = listen_ports.wanted(env, [ROUTER_HOST])["node-1"]
         self.assertEqual([p for p in alone if p.number == 5201], [])
@@ -171,14 +164,10 @@ class AskedTests(unittest.TestCase):
 
     def test_what_a_stage_brings_is_not_asked_about(self):
         env = {**ENV, "NARWHAL_MODEL_DIR": "/models/served", "NARWHAL_ENGINE_IMAGE": self.IMAGE}
-        # The model stage stages the checkpoint of a fleet that names a source.
         staged = self.asked({**env, "NARWHAL_MODEL_SOURCE": "hf://org/model"})
         self.assertEqual(staged.directories, ())
-        # The images stage pulls the release's tested engine image.
         self.assertEqual(self.asked(env, pulled=(self.IMAGE,)).images, ())
-        # Without the release manifest, nothing tells which image a stage pulls.
         self.assertEqual(self.asked(env, pulled=None).images, ())
-        # Addresses need no resolving.
         self.assertEqual(self.asked(env).names, ())
 
     def test_the_script_quotes_what_it_asks(self):
@@ -215,7 +204,6 @@ class ParseTests(unittest.TestCase):
             "14 \n"
             "not a line\n"
         )
-        # A process whose control group could not be read is left out, not called the host's.
         self.assertEqual(found, {11: cid, 12: cid, 13: ""})
 
     def test_a_listener_on_an_ipv4_mapped_address_holds_the_ipv4_address(self):
@@ -257,11 +245,6 @@ ADDRESSES = (
 
 
 class HeldAddressTests(unittest.TestCase):
-    """Each address a router, the load balancer, Prometheus or Grafana binds is one the host holds.
-
-    `plan` refuses a bind to any other address, before the last stages of a run.
-    """
-
     def check(self, env: dict[str, str], files: dict[str, bytes]) -> list[str]:
         ports = listen_ports.wanted(env, [ROUTER_HOST])["node-1"]
         asks = listen_ports.asked(env, ROUTER_HOST, ports)
@@ -328,7 +311,6 @@ class HeldAddressTests(unittest.TestCase):
         )
         own = b"192.0.2.1       STREAM router.example\n"
         self.assertEqual(self.check(env, {**files, "name.0": own}), [])
-        # A host without getent gives no answer to judge by.
         self.assertEqual(self.check(env, {**files, "name.0": b"", "name.0.status": b"127\n"}), [])
 
 
@@ -340,8 +322,6 @@ STAGED_ENV = {
 
 
 class StagedTests(unittest.TestCase):
-    """The checkpoint directory and the engine image that no stage brings are on the host."""
-
     IMAGE = STAGED_ENV["NARWHAL_ENGINE_IMAGE"]
     HOST = Host("node-1", "NARWHAL_NODE_1_SSH", None, ("engine-1", "engine-2", "router"))
 
@@ -391,8 +371,6 @@ class StagedTests(unittest.TestCase):
 
 
 class UcxRangeTests(unittest.TestCase):
-    """A ucx_tcp engine's UCX TCP port range needs ports no listener or connection takes."""
-
     HOST = Host("node-1", "NARWHAL_NODE_1_SSH", None, ("engine-1", "engine-2", "router"))
 
     def problems(self, env: dict[str, str], local: frozenset[int] = frozenset()) -> list[str]:
@@ -417,7 +395,6 @@ class UcxRangeTests(unittest.TestCase):
                 "another port or address",
             ],
         )
-        # The router listens on another address than the engine's, which leaves the port to UCX.
         [problem] = self.problems({**env, "NARWHAL_NODE_1_IP": "198.51.100.1"})
         self.assertIn("port 8001, where engine-1's HTTP server will listen", problem)
 
@@ -444,7 +421,6 @@ class UcxRangeTests(unittest.TestCase):
         self.assertIn("20100-20199 shares 20100-20119, 20121-20149 with", second)
         reserved = listen_ports.local_ports("20050 60999", "20000-20199,22")
         self.assertEqual(self.problems(ENV, reserved), [])
-        # A host that gives no range is not judged.
         self.assertEqual(listen_ports.local_ports("", ""), frozenset())
 
     def test_an_engine_on_ucx_rdma_takes_no_tcp_listener(self):
@@ -456,8 +432,6 @@ class UcxRangeTests(unittest.TestCase):
 
 
 class ClockTests(unittest.TestCase):
-    """A router host's clock lies within the witness's signature window of the witness host's."""
-
     HOSTS = (ROUTER_HOST, STANDBY_HOST, BALANCER_HOST)
 
     def test_the_offset_is_bounded_by_the_round_trip(self):
@@ -481,7 +455,6 @@ class ClockTests(unittest.TestCase):
         self.assertIn("runs at least 34.0s behind the clock of node-3", problem)
 
     def test_a_difference_the_round_trip_may_explain_or_no_time_passes(self):
-        # The bounds allow a difference of 30 s.
         offsets = {"node-1": (25.0, 31.0), "node-2": (0.0, 0.1), "node-3": (0.0, 1.0)}
         self.assertEqual(listen_ports.clock_problems(self.HOSTS, offsets), {})
         self.assertEqual(
@@ -507,12 +480,10 @@ class CheckHostTests(unittest.TestCase):
         ports = listen_ports.wanted(ENV, [ROUTER_HOST])["node-1"]
         ssh = FakeSSH(files)
         problems = listen_ports.inspect_host(ssh, ROUTER_HOST, ports, own or {}).problems  # type: ignore[arg-type]
-        # Docker and the ports are read in one round trip.
         self.assertEqual(ssh.scripts, [("node-1", listen_ports.OPERATION)])
         return problems
 
     def test_free_ports_pass(self):
-        # Another address of the router's port, and an unrelated port, hold nothing.
         self.assertEqual(self.check(answer(ss("192.0.2.9:8000") + ss("0.0.0.0:22"))), [])
 
     def test_an_older_monitoring_stack_is_named(self):
@@ -554,14 +525,11 @@ class CheckHostTests(unittest.TestCase):
         running = [{"ID": "d" * 64}, {"ID": "e" * 64}, {"ID": "f" * 64}]
         own = {"engine-1": {"d" * 64}, "router": {"e" * 64}, "monitoring": {"f" * 12}}
         self.assertEqual(self.check(answer(listeners, running), own), [])
-        # A recorded container that does not run holds nothing. The run reports the holder.
         problems = self.check(answer(listeners, running[1:]), own)
         self.assertEqual(len(problems), 1)
         self.assertTrue(problems[0].startswith("port 8001, where engine-1's HTTP server"))
 
     def test_a_port_moved_onto_another_process_is_not_the_run_s_own(self):
-        # The monitoring stack runs and publishes 9090; the fleet now asks for 9191, which a
-        # process of the host holds. The stack's containers do not make that port free.
         env = {**ENV, "NARWHAL_PROMETHEUS_LISTEN_ADDRESS": "127.0.0.1:9191"}
         ports = listen_ports.wanted(env, [ROUTER_HOST])["node-1"]
         stack = {"ID": "f" * 64, "Names": "prometheus", "Ports": "127.0.0.1:9090->9090/tcp"}
@@ -581,10 +549,8 @@ class CheckHostTests(unittest.TestCase):
                 "(PID 4242)"
             )
         )
-        # The stack's own process on that port, by its control group, holds it for the run.
         files["cgroups"] = f"4242 0::/system.slice/docker-{'f' * 64}.scope \n".encode()
         self.assertEqual(check(files), [])
-        # So does the port the stack publishes, which Docker's proxy listens on.
         files = answer(ss("127.0.0.1:9191", 'users:(("docker-proxy",pid=77,fd=4))'), [stack])
         files["cgroups"] = b"77 0::/system.slice/docker.service \n"
         self.assertEqual(len(check(files)), 1)
@@ -592,8 +558,6 @@ class CheckHostTests(unittest.TestCase):
         files = answer(ss("127.0.0.1:9191", 'users:(("docker-proxy",pid=77,fd=4))'), [published])
         files["cgroups"] = b"77 0::/system.slice/docker.service \n"
         self.assertEqual(check(files), [])
-        # A listener whose process the SSH user cannot see leaves the run's container the
-        # benefit of the doubt, as before.
         self.assertEqual(check(answer(ss("127.0.0.1:9191"), [stack])), [])
 
     def test_two_of_the_fleet_s_own_processes_on_one_port_are_a_problem(self):
@@ -617,7 +581,6 @@ class CheckHostTests(unittest.TestCase):
                 "this host; give one of them another port or address",
             ],
         )
-        # The same number on two addresses that differ is no clash.
         apart = {
             **ENV,
             "NARWHAL_ROUTER_URL": "http://192.0.2.1:9090",
@@ -644,8 +607,6 @@ class CheckHostTests(unittest.TestCase):
 
 
 class StartedTests(unittest.TestCase):
-    """The run's containers that no passed stage recorded, as a failed or interrupted one left."""
-
     RUN = "a" * 32
     ROUTER = "2" * 64
     ENGINE = "1" * 64
@@ -680,7 +641,6 @@ class StartedTests(unittest.TestCase):
             '/attempt-*/launch/docker-owner.json > "$d/launch.engine-1"',
             listen_ports.script(asks),
         )
-        # Before its first run, a run has no container to find.
         self.assertEqual(listen_ports.asked(ENV, ROUTER_HOST, []).launches, ())
 
     def test_the_run_s_unrecorded_containers_hold_their_ports(self):
@@ -728,14 +688,10 @@ class StartedTests(unittest.TestCase):
 
         own = f"/home/deploy/Narwhal-deploy/{self.RUN}/runs/observability"
         self.assertEqual(check(own, True), [])
-        # Before the run reached `monitoring`, a stack started from its directory is not its own,
-        # as for `down`. Nor is one started from another run's directory.
         self.assertEqual(len(check(own, False)), 1)
         self.assertEqual(len(check(own.replace(self.RUN, "b" * 32), True)), 1)
 
     def test_another_stack_under_the_fleet_s_compose_project_is_a_problem(self):
-        # Fleets without spec.ssh.monitoring.fleetName take the project of the name `default`.
-        # The other stack listens on other addresses, so no port check would see it.
         ports = listen_ports.wanted(ENV, [ROUTER_HOST])["node-1"]
         own = f"/home/deploy/Narwhal-deploy/{self.RUN}/runs/observability"
         other = own.replace(self.RUN, "b" * 32)
@@ -760,14 +716,11 @@ class StartedTests(unittest.TestCase):
                 "containers and volumes"
             ],
         )
-        # The run's own stack, another fleet name, or a host without the stack pass.
         self.assertEqual(check(ENV, own), [])
         self.assertEqual(check({**ENV, "NARWHAL_FLEET_NAME": "fleet-b"}, other), [])
         self.assertEqual(check(ENV, other, STANDBY_HOST), [])
 
     def test_a_port_moved_onto_another_of_the_run_s_containers_is_held(self):
-        # The router that a failed start left listens on 9191, where the fleet now puts
-        # Prometheus.
         env = {**ENV, "NARWHAL_PROMETHEUS_LISTEN_ADDRESS": "127.0.0.1:9191"}
         listeners = ss("127.0.0.1:9191", 'users:(("narwhal-serve",pid=502,fd=3))')
         router = self.router(f"narwhal-{self.RUN}-router", self.RUN)

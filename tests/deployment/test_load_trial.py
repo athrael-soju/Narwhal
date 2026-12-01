@@ -1,5 +1,3 @@
-"""Client trial accounting against synthetic HTTP responses and a fixed clock."""
-
 import argparse
 import asyncio
 import io
@@ -288,11 +286,6 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
 
 @contextmanager
 def local_router(unix_socket: Path | None = None, *, serving_only: bool = False):
-    """Serve a fake router on loopback, or on `unix_socket`, and yield its base URL and prompts.
-
-    The prompts are the ones streamed. With `serving_only` it answers as the load balancer does,
-    404 on every route but `balancer.SERVING_ROUTES`.
-    """
     prompts = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -371,8 +364,6 @@ class AccountingTests(unittest.TestCase):
         self.assertEqual(manifest["settings"]["unix_socket"], str(socket))
 
     def test_cli_offers_through_the_load_balancer_and_drains_at_the_router(self):
-        # The load balancer forwards only the serving routes, so the drain reads of
-        # /narwhal/state go to the controlling router's own socket.
         with tempfile.TemporaryDirectory(dir="/tmp") as folder:
             router = Path(folder) / "router.sock"
             with local_router(router):
@@ -382,7 +373,6 @@ class AccountingTests(unittest.TestCase):
         self.assertEqual(manifest["settings"]["state_socket"], str(router))
 
     def test_cli_offers_through_the_load_balancer_and_drains_at_the_holder_over_tcp(self):
-        # The load balancer answers /narwhal/state with 404. The lease holder answers it.
         with local_router() as (holder, _):
             manifest = self.prepare_and_run(serving_only=True, state_base=holder)
         self.assertEqual(manifest["settings"]["state_base"], holder)
@@ -545,8 +535,6 @@ class AccountingTests(unittest.TestCase):
 
 
 class SharedPrefixWorkloadTests(unittest.TestCase):
-    """Repeated-prefix prompts share family prefixes. Cold controls share none."""
-
     def workload(self, families):
         return {
             **WORKLOAD,
@@ -595,8 +583,6 @@ class SharedPrefixWorkloadTests(unittest.TestCase):
 
 
 class SharedPrefixCliTests(unittest.TestCase):
-    """`prepare` and `run` carry the shared-prefix shape and run seed to the router."""
-
     def prepare(self, base, out, families):
         with redirect_stdout(io.StringIO()):
             code = trial.main(
@@ -631,7 +617,6 @@ class SharedPrefixCliTests(unittest.TestCase):
             second = prompts[len(first) :]
         self.assertEqual(len(first), 9)
         self.assertEqual(len(second), 9)
-        # Each run's first prompt is its warm-up, whose prefix belongs to no family.
         (warm_first, *first), (warm_second, *second) = first, second
         families = {p[:24] for p in first + second}
         self.assertEqual(len(families), 2)

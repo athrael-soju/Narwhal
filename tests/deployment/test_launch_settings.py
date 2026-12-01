@@ -1,5 +1,3 @@
-"""Engine-neutral launch settings render through each backend's declared mapping."""
-
 import copy
 import tempfile
 import unittest
@@ -64,7 +62,6 @@ class NeutralSettingsTests(unittest.TestCase):
         for name in with_launcher():
             mapping = load(name).launcher().launch_settings
             if mapping.settings["kv_events"].default is False:
-                # A backend whose engine publishes no event stream has none to turn off.
                 continue
             with self.subTest(backend=name):
                 on = self.built(name, {})
