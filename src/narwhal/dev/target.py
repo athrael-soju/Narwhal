@@ -518,6 +518,7 @@ def run(
     fleet: Fleet, root: Path, *, alongside: bool = False, get: downloads.Fetch = downloads.fetch
 ) -> dict[str, Any]:
     """Prepare the instance, then run its stage graph to a verified fleet."""
+    lifecycle.check_alone(root, alongside)
     found = prepare(fleet, root, get)
     result = lifecycle.up(root, alongside=alongside)
     return {**result, "instance": found["instance"], "downloaded": found["downloaded"]}

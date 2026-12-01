@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import socket
 import sys
 import tempfile
 import unittest
@@ -392,6 +393,19 @@ class LocalRunTests(LocalFleet):
         self.assertEqual(result["data"]["instance"], "rewritten")
         router = json.loads((Path(result["data"]["run"]) / "fleet.json").read_text())
         self.assertEqual(router["slo"]["ttft_s"], 9.0)
+
+    def test_run_names_the_fleet_that_is_up_before_it_checks_the_ports_that_fleet_holds(self):
+        path = self.write()
+        port = yaml.safe_load(path.read_text())["spec"]["local"]["portBase"]
+        other = self.folder / "other"
+        with (
+            socket.create_server(("127.0.0.1", port)),
+            patch.object(lifecycle, "_started_elsewhere", return_value=[other]),
+        ):
+            code, result = self.deploy("run")
+        self.assertEqual(code, 2, result)
+        self.assertIn(f"a fleet is already up in {other}", result["errors"][0]["message"])
+        self.assertFalse((self.run_dir / "instance.json").exists())
 
     def test_down_delete_removes_the_run_directory(self):
         self.write()
