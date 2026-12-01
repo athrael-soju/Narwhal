@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from ..backends import load as load_backend
 from ..config.model import EngineSpec, FleetConfig
 from ..contracts import canonical_digest
 from ..engines.attestation import EngineIdentity, attest_spec, fetch_spec_identity
 
 if TYPE_CHECKING:
+    from ..engines.engine_key import EngineKey
     from .model import Profile
     from .store import ProfileStore
 
@@ -48,21 +51,30 @@ async def read_generation(
     *,
     timeout_s: float | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    key: EngineKey | None = None,
 ) -> GenerationEvidence:
     """Read the engine's process generation. Under a contract, read its verified attestation.
 
     Under a contract the attestation verifies before any request carries the engine credential.
+    The credential goes only to an engine whose identity routes need it. With `key`, a
+    connection carries it only after the process check of `key`.
     """
     contract = cfg.engine_contract
     if timeout_s is None:
         timeout_s = cfg.health_timeout_s
+    identify = partial(fetch_spec_identity, event_hooks=None if key is None else key.hooks())
     if contract is None:
-        identity = await fetch_spec_identity(cfg, spec, timeout_s=timeout_s, transport=transport)
+        keyed: dict[str, str] | None = (
+            None if load_backend(cfg.backend).identity.identity_needs_key else {}
+        )
+        identity = await identify(
+            cfg, spec, timeout_s=timeout_s, transport=transport, headers=keyed
+        )
         return identity_generation(identity)
     if not spec.attestation_url:
         raise ValueError(f"{spec.iid}: attestation_url is required for profile generation")
     attested = await attest_spec(
-        cfg, spec, timeout_s=timeout_s, transport=transport, identify=fetch_spec_identity
+        cfg, spec, timeout_s=timeout_s, transport=transport, identify=identify
     )
     if attested.failures:
         raise AttestationMismatch(f"{spec.iid}: attestation: {'; '.join(attested.failures)}")

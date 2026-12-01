@@ -6,6 +6,7 @@ import httpx
 
 from ...backends import load as load_backend
 from ...config import FleetConfig
+from ...engines.engine_key import EngineKey
 from ...profiling.calibration import CalibrationCheck
 from ...profiling.generation import (
     bound_profiles,
@@ -180,8 +181,11 @@ async def gate_profile_generation(
     live: set[str],
     rep: Report,
     transport: httpx.AsyncBaseTransport | None = None,
+    *,
+    key: EngineKey | None = None,
 ) -> set[str]:
     unsafe: set[str] = set()
+    key = key or EngineKey(cfg, transport=transport)
     identity = load_backend(cfg.backend).identity
     evidence, _ = measured_evidence(cfg.profiles_path.with_suffix(".samples.json"))
     for spec in cfg.engines:
@@ -191,7 +195,7 @@ async def gate_profile_generation(
         if not profiles:
             continue
         try:
-            generation = await read_generation(cfg, spec, transport=transport)
+            generation = await read_generation(cfg, spec, transport=transport, key=key)
         except (httpx.HTTPError, ValueError, KeyError) as exc:
             rep.fail(
                 f"{spec.iid} profile generation unreadable: {exc}; "

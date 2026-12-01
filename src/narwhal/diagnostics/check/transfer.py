@@ -13,6 +13,7 @@ from ...config import FleetConfig
 from ...engines.attestation import attested_launches, read_hca_counters
 from ...engines.client import EngineClient, EngineError, first_output_timeout
 from ...engines.connector import PrefillResult
+from ...engines.engine_key import EngineKey
 from ...engines.stream import sse_token_bearing, sse_token_count
 from ...engines.validation import can_consume, can_produce, validation_pairs
 from .engines import PROBE_PROMPT
@@ -158,6 +159,8 @@ async def gate_consume(
     repeats: int = 1,
     evidence: list[dict[str, object]] | None = None,
     hca: Mapping[str, Mapping[str, Any]] | None = None,
+    *,
+    key: EngineKey | None = None,
 ) -> None:
     """Probe each selected pair's KV handoff.
 
@@ -165,6 +168,7 @@ async def gate_consume(
     producer's HCA transmit counter, which shows the KV crossed the HCA.
     """
     hca = hca or {}
+    key = key or EngineKey(cfg)
     print(f"consume ({'mesh' if mesh else 'ring'}, {repeats}x)")
     ids = [s.iid for s in cfg.engines if s.iid in live and s.iid in handoffs]
     if len(ids) < 2:
@@ -209,14 +213,12 @@ async def gate_consume(
                 hca_checked.add((src, dst))
                 hca_before = await _hca_reading(cfg, by_id[src].attestation_url, hca[src])
             if evidence is not None:
-                before_src = await pair_snapshot(cfg, src)
-                before_dst = await pair_snapshot(cfg, dst)
+                before_src = await pair_snapshot(cfg, src, key=key)
+                before_dst = await pair_snapshot(cfg, dst, key=key)
                 record["producer_before"] = before_src
                 record["consumer_before"] = before_dst
             if switcher.engine_held:
-                async with httpx.AsyncClient(
-                    timeout=cfg.health_timeout_s, headers=cfg.engine_headers()
-                ) as control:
+                async with key.client(timeout=cfg.health_timeout_s) as control:
                     await switcher.place(
                         control,
                         (by_id[src].url, launches.get(src)),
@@ -260,8 +262,8 @@ async def gate_consume(
                 )
                 record["hca_transmitted_bytes"] = hca_bytes
             if evidence is not None:
-                after_src = await pair_snapshot(cfg, src)
-                after_dst = await pair_snapshot(cfg, dst)
+                after_src = await pair_snapshot(cfg, src, key=key)
+                after_dst = await pair_snapshot(cfg, dst, key=key)
                 record["producer_after"] = after_src
                 record["consumer_after"] = after_dst
                 if not same_generation(before_src, after_src):

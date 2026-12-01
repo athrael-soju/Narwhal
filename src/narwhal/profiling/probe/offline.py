@@ -15,6 +15,7 @@ from ...backends import load as load_backend
 from ...config import FleetConfig
 from ...contracts import PROFILES, versioned
 from ...engines.attestation import launch_digest
+from ...engines.engine_key import EngineKey
 from ...provenance import stamp
 from ..fitting import fit_prefill_samples
 from ..generation import binding_digest, read_generation
@@ -259,7 +260,9 @@ async def copy_profile(
             raise ValueError(f"{samples}: profile {source} lacks matching measurement evidence")
         saved.append(match)
     spec = specs[target]
-    generation = await read_generation(cfg, spec, transport=transport)
+    # Every connection that carries the engine key passes its process check.
+    key = EngineKey(cfg, transport=transport)
+    generation = await read_generation(cfg, spec, transport=transport, key=key)
     for row, item in zip(rows, saved, strict=True):
         member = item.get("generation_evidence")
         if not isinstance(member, dict) or binding_digest(member) != row.generation_digest:
@@ -274,9 +277,7 @@ async def copy_profile(
                 "files differ; profile the new engine"
             )
     metrics = load_backend(cfg.backend).metrics
-    async with httpx.AsyncClient(
-        timeout=cfg.health_timeout_s, headers=cfg.engine_headers(), transport=transport
-    ) as client:
+    async with key.client(timeout=cfg.health_timeout_s, transport=transport) as client:
         capacity = await kv_capacity(client, spec.url, metrics, cfg.health_timeout_s)
     for row in rows:
         if row.kv_capacity_tokens is not None and capacity != row.kv_capacity_tokens:

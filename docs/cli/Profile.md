@@ -173,6 +173,7 @@ A live sweep writes the profile store and sample sidecar after each engine compl
 - a neighbour's input plus output exceeds the neighbour's context limit
 - the prefill fit exceeds 20% mean error or 50% worst-point error
 - an engine's attestation fails verification, or its process changes during its measurement
+- with `engine.engine_api_key_env` set, a connection that would carry the key finds an engine process other than the one the run first found there, or cannot read the engine's process start, as [Engine authentication](../configuration/03-Recovery-and-Validation.md#engine-authentication-and-protocol-adapters) describes
 - on SGLang, `POST /pd_role_switch` fails or the engine refuses the switch, or `POST /flush_cache` fails or returns a status other than 200
 - on SGLang with `--router-url`, the router fails the [router drain check](#router-drain-check)
 

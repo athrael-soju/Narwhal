@@ -8,7 +8,7 @@ from dataclasses import asdict, replace
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 import httpx
 
@@ -402,6 +402,7 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
                         False,
                         3,
                         hca={"e0": "reading"},
+                        key=ANY,
                     )
                     self.assertEqual(report.skipped, [])
                 else:
@@ -1283,7 +1284,9 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         with patch.object(
-            evidence, "pair_snapshot", new=AsyncMock(side_effect=lambda cfg, iid: snapshot(iid))
+            evidence,
+            "pair_snapshot",
+            new=AsyncMock(side_effect=lambda cfg, iid, key=None: snapshot(iid)),
         ):
             self.assertEqual(
                 await evidence.verify_directed_kv_evidence(self.cfg, fleet_path, evidence_path), []
@@ -1291,7 +1294,7 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(
             evidence,
             "pair_snapshot",
-            new=AsyncMock(side_effect=lambda cfg, iid: snapshot(iid, start=101.0)),
+            new=AsyncMock(side_effect=lambda cfg, iid, key=None: snapshot(iid, start=101.0)),
         ):
             failures = await evidence.verify_directed_kv_evidence(
                 self.cfg, fleet_path, evidence_path
@@ -1326,6 +1329,7 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
                     restart_at=restart_at,
                     changed_file=changed_file,
                     fleet_path=fleet_path,
+                    key=None,
                 ):
                     nonlocal snapshots
                     restarted = iid == "e0" and restart_at is not None and snapshots >= restart_at
