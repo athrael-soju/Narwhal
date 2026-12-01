@@ -1,5 +1,3 @@
-"""The routes that change membership, trust or lifecycle need the router's control token."""
-
 import functools
 import os
 import tempfile
@@ -30,14 +28,12 @@ JOIN = {
     "role": CANDIDATE.role.value,
     "attestation_url": CANDIDATE.attestation_url,
 }
-# Every control route, with a body it would otherwise act on.
 CONTROL_ROUTES = (
     ("post", "/narwhal/engines", {"json": JOIN}),
     ("delete", "/narwhal/engines/e0", {}),
     ("post", "/narwhal/lifecycle/drain", {"json": {"engines": ["e0"]}}),
     ("post", "/narwhal/lifecycle/readmit", {"json": {"engines": ["e0"]}}),
 )
-# Requests that carry no control token, or another one.
 FORGED = {
     "no header": {},
     "an empty bearer": {"Authorization": "Bearer "},
@@ -84,11 +80,7 @@ class TokenTests(unittest.TestCase):
 
 
 def assert_unauthenticated(case, response, sent):
-    """Assert `response` is the 401 of a control route.
-
-    One JSON body serves every route. It names the control token's setting and holds no token, key
-    or header value.
-    """
+    """Assert `response` is the 401 of a control route."""
     case.assertEqual(response.status_code, 401, response.text)
     case.assertEqual(response.headers["www-authenticate"], "Bearer")
     case.assertEqual(response.headers["content-type"], "application/json")
@@ -102,11 +94,6 @@ def assert_unauthenticated(case, response, sent):
 
 
 class ControlRouteTests(unittest.IsolatedAsyncioTestCase):
-    """A primary and a standby both refuse a control request without the token before acting.
-
-    They name only the token's setting.
-    """
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -116,7 +103,6 @@ class ControlRouteTests(unittest.IsolatedAsyncioTestCase):
         self.app = create_app(self.cfg)
         self.router = self.app.state.router
         self.addAsyncCleanup(self.router.engines.aclose)
-        # Any engine call fails the test: a refused request reaches no engine.
         self.engines = httpx.MockTransport(self.unexpected)
         self.router.lifecycle_transport = self.engines
 
@@ -194,8 +180,7 @@ class ControlRouteTests(unittest.IsolatedAsyncioTestCase):
         return status["code"], read
 
     async def test_a_control_request_without_the_token_is_refused_before_its_body_is_read(self):
-        # A route reads its body model before its token dependency runs, so the router itself
-        # checks the token first: no unauthenticated body is read at all.
+        # A route reads its body model before its token dependency, so the router checks first.
         for path in ("/narwhal/lifecycle/drain", "/narwhal/lifecycle/readmit", "/narwhal/engines"):
             with self.subTest(path=path):
                 status, read = await self.send_body(path, [], 64 * 1024 * 1024)
@@ -217,7 +202,6 @@ class ControlRouteTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await client.get(path)).status_code, 200)
 
     async def test_a_route_refuses_with_the_same_body_as_the_router(self):
-        # The router's own check answers first. A route's token dependency answers alike.
         response = await serving_app._unauthenticated(None, serving_app.Unauthenticated())
         self.assertEqual(response.status_code, 401)
         middleware = (await self.requests(FORGED["another token"]))[0][1]
@@ -235,11 +219,6 @@ class ControlRouteTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ForgedJoinTests(unittest.IsolatedAsyncioTestCase):
-    """A host that serves a copy of a member's attestation cannot join without the token.
-
-    The router never sends it the engine key, whatever route the backend reads identity from.
-    """
-
     async def test_a_forged_join_never_receives_the_engine_key(self):
         connectors = {
             "vllm": "nixl",
@@ -260,7 +239,6 @@ class ForgedJoinTests(unittest.IsolatedAsyncioTestCase):
             cfg.engine_api_key_env = KEY_VARIABLE
             cfg.state_path = root / "handoff.json"
             guarded = backend in ("sglang", "llamacpp")
-            # The attacker's host attests the fleet's own contract, copied from a member.
             attacker = StubEngine(CANDIDATE, cfg.engine_contract, 200.0, guarded=guarded)
             stubs = Fleet(
                 [StubEngine(spec, cfg.engine_contract, 100.0) for spec in cfg.engines] + [attacker]

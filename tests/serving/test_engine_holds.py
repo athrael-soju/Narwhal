@@ -1,5 +1,3 @@
-"""Check failed-engine verification producers, hold accounting and floor restoration."""
-
 import asyncio
 import json
 import math
@@ -31,8 +29,6 @@ STREAM_FAILURE = httpx.ReadTimeout("decode")
 
 
 class HeldEngineTests(unittest.IsolatedAsyncioTestCase):
-    """A two-prefill, two-decode fleet with a controllable availability clock."""
-
     engines = ("e0", "e1", "e3", "e4")
 
     def specs(self):
@@ -69,7 +65,6 @@ class HeldEngineTests(unittest.IsolatedAsyncioTestCase):
         return router
 
     def events(self, router, *names):
-        """Return journal event rows, optionally only the named events."""
         rows = [json.loads(line) for line in router.journal.path.read_text().splitlines()]
         return [row for row in rows if "event" in row and (not names or row["event"] in names)]
 
@@ -92,8 +87,6 @@ class HeldEngineTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ProducerSelectionTests(HeldEngineTests):
-    """The inference probe of a held engine avoids an unavailable recorded producer."""
-
     async def test_an_ejected_producer_gives_way_to_another_live_producer(self):
         router = self.router()
         router.scheduler.eject("e0", "connection")
@@ -117,7 +110,6 @@ class ProducerSelectionTests(HeldEngineTests):
                 self.assertIn("e3", self.live(router))
 
     async def test_a_down_producer_gives_way_to_the_next_producer(self):
-        """A failed producer leg tests nothing on the held engine, so another producer runs."""
         router = self.router()
         with (
             self.probes(router, {"e0": PRODUCER_DOWN}) as probe,
@@ -163,7 +155,6 @@ class ProducerSelectionTests(HeldEngineTests):
         router.scheduler.eject("e1", "connection")
         with self.probes(router, {}) as probe:
             await self.stream_failure(router, "e4", "e0")
-        # Like request placement, the probe takes a prefill leg on an unpinned engine.
         self.assertEqual(
             [call.kwargs["prefill_url"] for call in probe.call_args_list], [self.urls["e3"]]
         )
@@ -197,11 +188,9 @@ class ProducerSelectionTests(HeldEngineTests):
         self.assertEqual((ejected["iid"], ejected["cause"]), ("e3", "inference_probe"))
 
     async def test_producer_kill_returns_every_held_engine_within_readmit_every(self):
-        """Engines held after a producer kill return through another live producer."""
         router = self.router(readmit_every=3)
 
-        # The killed producer's transfers fail on both decode engines. Their first probes wait out
-        # the control pool, so both holds outlive them.
+        # The first probes wait out the control pool, so both holds outlive the failed transfers.
         with self.probes(router, {"e0": POOL_TIMEOUT}):
             await self.stream_failure(router, "e3", "e0")
             await self.stream_failure(router, "e4", "e0")
@@ -228,8 +217,6 @@ class ProducerSelectionTests(HeldEngineTests):
 
 
 class HoldEventTests(HeldEngineTests):
-    """Hold, ejection, probe and readmission transitions write events and counters."""
-
     async def test_timed_quarantine_starts_expires_and_counts(self):
         router = self.router()
         self.assertTrue(router.scheduler.quarantine("e0", 5.0))
@@ -270,7 +257,6 @@ class HoldEventTests(HeldEngineTests):
         )
         self.assertEqual(state["quarantined"], ["e3"])
         self.now[0] += 60.0
-        # An inference hold has no deadline.
         self.assertNotIn("e3", self.live(router))
         with self.probes(router, {}):
             await router.verifier.verify_inference("e3", self.urls["e3"])
@@ -320,8 +306,7 @@ class HoldEventTests(HeldEngineTests):
         self.assertEqual(self.events(router, "engine_readmitted")[-1]["evidence"], "lifecycle")
 
     async def test_ejection_and_readmission_counters_start_at_zero_for_every_engine(self):
-        # A counter that first appears at 1 hides its first rise from increase() and from the
-        # dashboard's readmission marker, which compares each sample with the one before.
+        # A counter that first appears at 1 hides its first rise from increase().
         router = self.router()
         text = render(router.state(), router.ttft, router.tpot)
         for iid in sorted(router.monitor.instances):
@@ -407,8 +392,6 @@ class HoldEventTests(HeldEngineTests):
 
 
 class FloorRestorationTests(HeldEngineTests):
-    """Decode and prefill floors recover after ejections and holds."""
-
     async def test_decode_floor_restores_after_an_inference_hold_and_an_ejection(self):
         for cause in ("hold", "ejection"):
             with self.subTest(cause=cause):
@@ -429,7 +412,6 @@ class FloorRestorationTests(HeldEngineTests):
                 decode_floor = router.state()["decode_floor"]
                 self.assertEqual(decode_floor["restoration_moves"], 1)
                 self.assertFalse(decode_floor["below_floor"])
-                # The held or ejected engine returns on passing evidence.
                 with (
                     self.probes(router, {}),
                     patch.object(router.engines, "healthy", new=AsyncMock(return_value=True)),
@@ -465,7 +447,6 @@ class FloorRestorationTests(HeldEngineTests):
                 self.assertGreaterEqual(recovered[0]["duration_s"], 6.0)
 
     async def test_prefill_floor_holds_while_a_held_decode_engine_verifies_elsewhere(self):
-        """A held decode engine verified through a live producer leaves the prefill floor met."""
         router = self.router(min_prefill=2)
         with self.probes(router, {"e0": PRODUCER_DOWN}):
             await self.stream_failure(router, "e3", "e0")
@@ -475,8 +456,6 @@ class FloorRestorationTests(HeldEngineTests):
 
 
 class DroppedConnectionTests(HeldEngineTests):
-    """A connection that drops after it was established is timeout evidence."""
-
     def test_a_dropped_connection_runs_a_health_probe_under_a_timed_hold(self):
         router = self.router(failure_quarantine_s=5.0)
         dropped = (
@@ -510,7 +489,6 @@ class DroppedConnectionTests(HeldEngineTests):
                     )
                     router.scheduler.verifying.clear()
                     router.scheduler.record_answer(iid, "health")
-        # A refused connection ejects at once instead.
         router.verifier.leg_failed("e0", httpx.ConnectError("refused"))
         self.assertIn("e0", router.scheduler.ejected)
 

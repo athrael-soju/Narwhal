@@ -1,5 +1,3 @@
-"""Check how `--first-start-primary` picks the router's start as primary or standby."""
-
 import io
 import tempfile
 import time
@@ -34,7 +32,6 @@ class FirstStartTests(unittest.TestCase):
         ):
             self.assertEqual(serve(argv), 0)
         kwargs = app.call_args.kwargs
-        # The peer stays set either way, so a lost claim still shadows it.
         self.assertEqual(kwargs["standby_of"], "http://peer:8000")
         return "claim" if kwargs["claim_first"] else "shadow"
 
@@ -75,8 +72,7 @@ class FirstStartTests(unittest.TestCase):
         FileLease(self.lease, "peer:token", 5)._write_unlocked(record)
 
     def test_without_its_witness_the_first_start_shadows_the_peer(self):
-        # An unmounted lease directory holds neither the lease nor the witness; the router
-        # must not take the absent lease for a first start.
+        # An unmounted lease directory holds no lease and no witness, and is not a first start.
         witness = self.lease.with_name(".narwhal-lease-witness")
         argv = ("--standby-of", "http://peer:8000", "--first-start-primary")
         standby = self.start(*argv, "--lease-witness", str(witness))
@@ -91,8 +87,6 @@ class FirstStartTests(unittest.TestCase):
 
 
 class KubernetesFirstStartTests(unittest.TestCase):
-    """`--first-start-primary` on a Kubernetes Lease, read through the stub API server."""
-
     def setUp(self):
         self.store = ObjectStore()
         self.store.create({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "fleet"}})
@@ -154,9 +148,7 @@ class KubernetesFirstStartTests(unittest.TestCase):
         self.assertEqual(self.start(), "shadow")
 
     def test_a_released_lease_makes_it_shadow_the_peer(self):
-        # A router on an emptyDir starts with no handoff after a rolling restart. The holder that
-        # just released the Lease hands over to the other router. Claiming the free Lease would
-        # start the pair cold and drop that handoff.
+        # An emptyDir router has no handoff after a rolling restart; claiming the Lease starts cold.
         self.holder("peer:token").release()
         self.assertEqual(self.start(), "shadow")
 

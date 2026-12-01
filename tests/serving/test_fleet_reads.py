@@ -1,5 +1,3 @@
-"""Check that only the router holding the lease answers the routes that describe the fleet."""
-
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,7 +19,6 @@ FLEET_READS = {
     "/narwhal/handoff": "narwhal.handoff",
     "/narwhal/targets": None,
 }
-# The reads that answer a diagnostic request on a router that does not control the fleet.
 DIAGNOSTIC_READS = ("/narwhal/state", "/narwhal/lifecycle")
 WRITES = (
     ("post", "/narwhal/engines", {"json": {"iid": "e6", "url": "http://engine-6.invalid:8000"}}),
