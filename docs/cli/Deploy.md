@@ -196,7 +196,7 @@ On SSH hosts, when standard output is a terminal, `run` draws the run as one vie
 
 ```text
 ⠙⢦⣄                               Narwhal  deploy  first-fleet  run 7539debc
-  ⠙⢿⢰⣄                            release 0.14.0  ·  node-1
+  ⠙⢿⢰⣄                            release 0.50.0  ·  node-1
     ⠘⢿⡼⣶⡀⡀     ⢀⣀⣀⣀⣀               8 engines   ucx_tcp
        ⢿⡇⣿⣆⣄ ⣴⣿⠿⠛⠛⠛⠻⢿⣷⣤⡀          served-model · context 8192
         ⠁⠻⣿⣿⣷⣌⢀⡀     ⠈⠻⣿⣆         router  not started
