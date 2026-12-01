@@ -60,7 +60,7 @@ from .launch_engine.kubernetes import (
     MODEL_VOLUME_SOURCES,
     SIDECAR_IMAGE_ENV,
 )
-from .runner import Decision, check_directory
+from .runner import Decision, check_directory, stage_result
 
 FLEET_FILE = "kubernetes-fleet.json"
 KUBECTL_LOGS = "kubectl"
@@ -1118,10 +1118,7 @@ def stall_result(stall: Mapping[str, Any], failed: Any) -> tuple[str, str, int]:
         return "invalid_input", "invalid_input", 2
     if reason == STAGE_FAILED and failed is not None:
         _, entry = failed
-        if entry["status"] == run_record.TIMEOUT:
-            return "error", "stage_timeout", 4
-        if (entry["failure"].get("context") or {}).get("exit_status") == 1:
-            return "failed_gate", "gate_failed", 1
+        return stage_result(entry)
     return "error", "operation_failed", 4
 
 
