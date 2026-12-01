@@ -280,7 +280,9 @@ class Topology(Protocol):
     """The instances of each scope, their capabilities and the named relations between them.
 
     The runner asks for a scope's instances when it first reaches a stage of that scope, so
-    a topology can read them from the outputs of earlier stages.
+    a topology can read them from the outputs of earlier stages. A topology may also define
+    `known(scope) -> bool`, true for a scope whose instances and capabilities the run's inputs
+    decide. The runner then asks for them before the pass and tells its observer.
     """
 
     def instances(self, scope: str) -> Sequence[str]: ...
@@ -302,6 +304,9 @@ class StaticTopology:
         if scope not in self.scopes:
             raise ValueError(f"topology has no instances for scope {scope}")
         return tuple(self.scopes[scope])
+
+    def known(self, scope: str) -> bool:
+        return True
 
     def capable(self, capability: str, instance: str) -> bool:
         if capability not in self.capabilities:
@@ -344,8 +349,17 @@ class Observer:
     thread calls the others.
     """
 
-    def begin(self, stages: Sequence[Stage], record: Mapping[str, Any]) -> None:
-        """Hear that the pass starts, with the stages it runs up to and the record it found."""
+    def begin(
+        self,
+        stages: Sequence[Stage],
+        record: Mapping[str, Any],
+        instances: Mapping[str, Sequence[str]],
+    ) -> None:
+        """Hear that the pass starts, with the stages it runs up to and the record it found.
+
+        `instances` holds the instances of each of those stages whose instances the run's inputs
+        decide. The pass learns those of any other stage when it reaches the stage.
+        """
 
     def stage(self, name: str, instances: Sequence[str]) -> None:
         """Hear that the pass reached a stage, which runs for these instances."""
@@ -1047,7 +1061,7 @@ class _Run:
             stale = self._open()
             self._recover(stale)
             reached = [self.graph.stages[name] for name in self.order]
-            self.runner.observer.begin(reached, self.record)
+            self.runner.observer.begin(reached, self.record, self._known())
             spent: set[str] = set()
             while True:
                 try:
@@ -1320,6 +1334,14 @@ class _Run:
                 )
             self.stage_instances[spec.name] = instances
         return self.stage_instances[spec.name]
+
+    def _known(self) -> dict[str, tuple[str, ...]]:
+        """Return the instances of each stage the pass reaches whose scope the inputs decide."""
+        known = getattr(self.runner.topology, "known", None)
+        stages = [self.graph.stages[name] for name in self.order]
+        if known is None:
+            return {}
+        return {spec.name: self._stage_instances(spec) for spec in stages if known(spec.scope)}
 
     def _fact_instances(self, fact: Fact) -> tuple[str, ...]:
         # A product of a stage that runs for no instance, as one without its capability, has

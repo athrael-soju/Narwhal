@@ -244,7 +244,8 @@ class _Instance:
 class _Row:
     """One stage of the run, with its instances, why it runs and how long they took.
 
-    The times come from the attempts the run record holds.
+    The times come from the attempts the run record holds. A stage is `known` when the run's inputs
+    decide its instances before the pass reaches it.
     """
 
     stage: Stage
@@ -252,7 +253,18 @@ class _Row:
     earlier: list[float] = field(default_factory=list)
     instances: dict[str, _Instance] = field(default_factory=dict)
     reached: bool = False
+    known: bool = False
     reason: str = ""
+
+    @property
+    def unknown(self) -> bool:
+        """Whether the stage's instances come from a stage that has not run yet."""
+        return not (self.reached or self.known)
+
+    @property
+    def shown(self) -> bool:
+        """Whether the stage runs, or may run, for an instance."""
+        return bool(self.instances) or self.unknown
 
     def count(self, *states: str) -> int:
         return sum(found.state in states for found in self.instances.values())
@@ -380,11 +392,21 @@ class View(Reporter):
 
     # The run's events.
 
-    def begin(self, stages: Sequence[Stage], record: Mapping[str, Any]) -> None:
+    def begin(
+        self,
+        stages: Sequence[Stage],
+        record: Mapping[str, Any],
+        instances: Mapping[str, Sequence[str]],
+    ) -> None:
         with self._lock:
             self.run_id = str(record.get("run_id", ""))
             for stage in stages:
-                self.rows.setdefault(stage.name, _Row(stage, gate(stage)))
+                shown = self.rows.setdefault(stage.name, _Row(stage, gate(stage)))
+                if stage.name in instances:
+                    # A stage of no instance is left out. The others show each instance waiting.
+                    shown.known = True
+                    for instance in instances[stage.name]:
+                        shown.instances.setdefault(instance, _Instance())
             for entry in record.get("stages", {}).values():
                 row = self.rows.get(entry["stage"])
                 took = (entry.get("ended_at") or 0) - (entry.get("started_at") or 0)
@@ -474,9 +496,10 @@ class View(Reporter):
         """Return how far the run is.
 
         The result is the stages settled, each running stage counted by the share of its instances
-        that are, then the stages settled and the stages in all.
+        that are, then the stages settled and the stages in all. The count in all holds each stage
+        whose instances are not known yet.
         """
-        rows = [row for row in self.rows.values() if row.instances or not row.reached]
+        rows = [row for row in self.rows.values() if row.shown]
         done = 0.0
         settled = 0
         for row in rows:
@@ -600,7 +623,7 @@ class View(Reporter):
         another gate is waiting instead, as `Install` waits for `discover` of `Discover`.
         Otherwise the state is what its stages did.
         """
-        shown = [row for row in rows if row.instances or not row.reached]
+        shown = [row for row in rows if row.shown]
         states = {row.state for row in shown} or {HOLDS}
         others = ""
         if STOPPED in states:
@@ -626,7 +649,7 @@ class View(Reporter):
                 detail += f", {held} held"
         else:
             done = sum(row.state in _SETTLED for row in shown)
-            detail = "" if state == PENDING else f"{done} of {counted(len(shown), 'stage')}"
+            detail = "" if state == PENDING else f"{done} of {_stages(shown)}"
             if state == WAITING:
                 detail += f", waits for {others}"
         times = [took for row in shown if (took := row.elapsed(now)) is not None]
@@ -649,7 +672,7 @@ class View(Reporter):
             for name in following.stage.after
             if name not in own
             and (other := self.rows.get(name)) is not None
-            and (other.instances or not other.reached)
+            and other.shown
             and other.state not in _SETTLED
         )
 
@@ -672,7 +695,7 @@ class View(Reporter):
             # A graph without gate pages lists its stages. The final table leaves out the
             # stages the run never reached.
             for row in rows:
-                if row.instances or not (row.reached or final):
+                if row.shown and (row.reached or not final):
                     grid.add_row("", *self._stage_cells(row, now, live=not final))
         return grid
 
@@ -715,6 +738,7 @@ class View(Reporter):
         The bar shows how many stages are settled and how long the run has taken.
         """
         done, settled, total = self.progress()
+        rows = [row for row in self.rows.values() if row.shown]
         overall = Table.grid(padding=(0, 1), expand=True)
         overall.add_column(ratio=1)
         overall.add_column(no_wrap=True, justify="right")
@@ -726,7 +750,7 @@ class View(Reporter):
                 finished_style=_STYLES[DONE],
             ),
             Text(
-                f"{settled} of {counted(total, 'stage')}  {clock(self.now() - self.began)}",
+                f"{settled} of {_stages(rows)}  {clock(self.now() - self.began)}",
                 style="dim",
             ),
         )
@@ -897,6 +921,11 @@ class View(Reporter):
         self.console.print(Text(message, style="yellow"), soft_wrap=True)
         if resume:
             self.console.print(Text(f"{'Resume':<9}{resume}"), soft_wrap=True)
+
+
+def _stages(rows: Sequence[_Row]) -> str:
+    """Count the stages of `rows`, as "up to" while the instances of one are not known yet."""
+    return ("up to " if any(row.unknown for row in rows) else "") + counted(len(rows), "stage")
 
 
 def _pairs(facts: Sequence[tuple[str, str]]) -> Table:

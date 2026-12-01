@@ -70,6 +70,14 @@ def instances(stage) -> tuple[str, ...]:
     )
 
 
+def known() -> dict[str, tuple[str, ...]]:
+    """Return the instances the fleet file decides, as the SSH topology tells them before a pass.
+
+    The cache groups and the fabric edges come from earlier stages' outputs.
+    """
+    return {stage.name: instances(stage) for stage in STAGES if stage.scope not in ("G", EDGE)}
+
+
 def key(stage: str, instance: str) -> str:
     return f"{stage}[{instance}]" if instance else stage
 
@@ -88,7 +96,7 @@ class Replay:
             now=self.clock,
             refresh_per_second=0,
         )
-        self.view.begin(STAGES, record or {"run_id": "7539debc852644ac", "stages": {}})
+        self.view.begin(STAGES, record or {"run_id": "7539debc852644ac", "stages": {}}, known())
 
     def run(self, stage, reasons=("no attempt yet",), *, only=None, fail=(), status="failed"):
         """Run a stage's instances together: `only` those named, `fail` ending with `status`."""
@@ -152,7 +160,7 @@ class ViewTests(unittest.TestCase):
         self.assertRegex(lines[3], r"^● 3 Validate engines +3 of 7 stages +0:29$")
         self.assertRegex(lines[4], r"^  ✓ engine-inspect +8/8 +0:08$")
         self.assertRegex(lines[7], r"^  ● engine-start +5/8 engine-6, engine-7, engine-8 +0:05$")
-        self.assertRegex(lines[8], r"^  · engine-probe$")
+        self.assertRegex(lines[8], r"^  · engine-probe +0/8$")
         self.assertRegex(lines[11], r"^· 4 Qualify fabric$")
         self.assertEqual(len(lines), 15)
         self.assertNotIn("attempt", frame)
@@ -166,7 +174,8 @@ class ViewTests(unittest.TestCase):
         replay.view.decided(Decision(key(images.name, "node-1"), True, ("no attempt yet",)))
         replay.view.started(images.name, "node-1", 1)
         lines = [line.rstrip() for line in replay.frame().splitlines()]
-        self.assertRegex(lines[1], r"^· 1 Discover +1 of 3 stages, waits for images +0:01$")
+        # `model` runs for no instance on a fleet without a model source, so it is not counted.
+        self.assertRegex(lines[1], r"^· 1 Discover +1 of 2 stages, waits for images +0:01$")
         self.assertRegex(lines[2], r"^● 2 Install +0 of 2 stages +0:00$")
         self.assertRegex(lines[3], r"^  ● images +node-1 +0:00$")
         self.assertEqual(sum(line.startswith("● ") for line in lines), 1, lines)
@@ -191,6 +200,24 @@ class ViewTests(unittest.TestCase):
         lines = [line.rstrip() for line in replay.frame().splitlines()]
         self.assertRegex(lines[2], r"^✓ 2 Install +ran 2 stages +0:02$")
         self.assertRegex(lines[3], r"^● 3 Validate engines +1 of 7 stages +0:08$")
+
+    def test_a_gate_counts_the_stages_that_run_and_those_it_cannot_know_yet_as_up_to(self):
+        replay = Replay()
+        for found in STAGES:
+            if found.name == "transfer-measure":
+                break
+            replay.run(found)
+        frame = replay.frame()
+        # `transfer-measure` runs for no engine of this backend, so nothing waits for it.
+        self.assertRegex(frame, r"(?m)^● 3 Validate engines +6 of 7 stages +0:\d\d$")
+        self.assertNotIn("transfer-measure", frame)
+        for name in ("transfer-measure", "cache-groups", "fabric-budget"):
+            replay.run(stage(name))
+        # The fabric edges come from earlier stages' outputs, so the gate cannot count them yet.
+        self.assertRegex(replay.frame(), r"(?m)^● 4 Qualify fabric +1 of up to 2 stages +0:01$")
+        # One host has no edge.
+        replay.run(stage("fabric-edge"))
+        self.assertRegex(replay.frame(), r"(?m)^✓ 4 Qualify fabric +ran 1 stage +0:01$")
 
     def test_a_finished_run_leaves_seven_gate_lines_its_findings_and_where_the_fleet_answers(self):
         replay = Replay()
@@ -366,7 +393,7 @@ class ViewTests(unittest.TestCase):
             console, now=lambda: 30.0, refresh_per_second=0, animated=True, heading=heading
         )
         view.began = 0.0
-        view.begin(STAGES, {"run_id": "0123456789abcdef"})
+        view.begin(STAGES, {"run_id": "0123456789abcdef"}, known())
         return console, view
 
     def test_an_animated_view_is_headed_by_the_logo_the_fleet_and_one_bar(self):
@@ -388,7 +415,8 @@ class ViewTests(unittest.TestCase):
         self.assertRegex(out, r"release 1\.2\.3  ·  node-1")
         self.assertIn(" 2 engines   ucx_tcp ", out)
         self.assertRegex(out, r"router  not started")
-        self.assertRegex(out, r"━+.* 4 of \d+ stages  0:30")
+        # The cache groups and the fabric edges are not known until the run reaches them.
+        self.assertRegex(out, r"━+.* 4 of up to 24 stages  0:30")
         # One block for each engine: the first settled, the second running, the rest waiting.
         waiting = "▁" * (len(ENGINES) - 2)
         self.assertRegex(out, rf"engine-inspect +▇[▄▅]{waiting} 1/{len(ENGINES)} +{ENGINES[1]}")
@@ -455,8 +483,10 @@ class Heard(Observer):
     def __init__(self) -> None:
         self.events: list[str] = []
 
-    def begin(self, stages, record) -> None:
+    def begin(self, stages, record, instances) -> None:
         self.events.append("begin " + " ".join(stage.name for stage in stages))
+        for name, found in instances.items():
+            self.events.append(f"known {name} {','.join(found)}".rstrip())
 
     def stage(self, name, instances) -> None:
         self.events.append(f"stage {name} {','.join(instances)}".rstrip())
@@ -504,6 +534,9 @@ class ObserverTests(unittest.TestCase):
             self.run_with(third=fails),
             [
                 "begin first second third",
+                "known first",
+                "known second engine-1,engine-2",
+                "known third",
                 "stage first",
                 "runs first",
                 "started first 1",
@@ -525,6 +558,9 @@ class ObserverTests(unittest.TestCase):
             self.run_with(),
             [
                 "begin first second third",
+                "known first",
+                "known second engine-1,engine-2",
+                "known third",
                 "stage first",
                 "holds first",
                 "stage second engine-1,engine-2",
@@ -542,7 +578,7 @@ class ReporterTests(unittest.TestCase):
     def test_the_plain_reporter_prints_one_line_as_an_attempt_starts_and_one_as_it_passes(self):
         lines: list[str] = []
         reporter = progress.Reporter(lines.append)
-        reporter.begin(STAGES, {"run_id": "0" * 32, "stages": {}})
+        reporter.begin(STAGES, {"run_id": "0" * 32, "stages": {}}, known())
         reporter.stage("engine-start", ENGINES[:1])
         reporter.decided(Decision("engine-start[engine-1]", True, ("no attempt yet",)))
         reporter.started("engine-start", "engine-1", 2)
@@ -732,6 +768,25 @@ class CommandTests(unittest.TestCase):
         self.assertRegex(out, r"Prometheus +http://127\.0\.0\.1:9090")
         self.assertRegex(out, r"Ran +32 stage instances in \d+:\d\d; 0 held")
         self.assertRegex(out, r"(?m)^Next  narwhal deploy status .*--run ")
+
+    def test_a_run_tells_its_view_the_instances_the_fleet_file_decides(self):
+        told: dict = {}
+        begin = progress.View.begin
+
+        def heard(view, stages, record, instances):
+            told.update(instances)
+            begin(view, stages, record, instances)
+
+        with patch.object(progress.View, "begin", heard):
+            self.assertEqual(self.deploy("run", recording(100))[0], 0)
+        self.assertEqual(told["engine-start"], ("engine-1", "engine-2"))
+        self.assertEqual(told["router-start"], ("node-1",))
+        # No model source, no router pair, and a backend that captures its cache layout.
+        for name in ("model", "witness-start", "load-balancer", "transfer-measure"):
+            self.assertEqual(told[name], (), name)
+        # The cache groups and the fabric edges come from earlier stages' outputs.
+        self.assertNotIn("fabric-budget", told)
+        self.assertNotIn("fabric-edge", told)
 
     def test_in_a_terminal_down_prints_one_line_for_the_host(self):
         self.deploy("run")

@@ -3883,6 +3883,13 @@ class Topology:
             return [edge.name for edge in self.deployment.recorded_fabric().edges()]
         raise ValueError(f"the deployment topology has no scope {scope}")
 
+    def known(self, scope: str) -> bool:
+        """Whether the fleet file decides the scope's instances and their capabilities.
+
+        The cache groups and the fabric edges come from the outputs of earlier stages.
+        """
+        return scope not in (GROUP, EDGE)
+
     def capable(self, capability: str, instance: str) -> bool:
         backend = launcher(self.deployment.env.get("NARWHAL_ENGINE_BACKEND"))
         if capability == CACHE_CAPTURE:
