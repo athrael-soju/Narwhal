@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import ipaddress
 import json
 import math
 import posixpath
@@ -101,7 +102,7 @@ from .hosts import (
     stage_limit,
     write_private,
 )
-from .launch_engine.backend import cache_capture, launcher, transfer_measurement
+from .launch_engine.backend import cache_capture, engine_backend, launcher, transfer_measurement
 from .launch_engine.evidence import CheckFailed
 from .launch_engine.plan import API_KEY_ENV as ENGINE_KEY_ENV
 from .launch_engine.start import USED_RECORDS
@@ -454,6 +455,14 @@ def _origin(env: Mapping[str, str], name: str, what: str, problems: list[str]) -
     return address.netloc
 
 
+def _wildcard(host: str) -> bool:
+    """Return whether `host` is the wildcard address, which names no host to reach."""
+    try:
+        return ipaddress.ip_address(host).is_unspecified
+    except ValueError:
+        return False
+
+
 def paired(env: Mapping[str, str]) -> bool:
     """Return whether the fleet runs a router pair.
 
@@ -476,10 +485,17 @@ def pair(env: Mapping[str, str]) -> Pair:
     primary = _origin(env, "NARWHAL_ROUTER_URL", "the primary router", [])
     standby = _origin(env, "NARWHAL_STANDBY_ROUTER_URL", "the standby router", problems)
     for name, origin in (("NARWHAL_ROUTER_URL", primary), ("NARWHAL_STANDBY_ROUTER_URL", standby)):
-        if origin and _LOOPBACK.fullmatch(urlsplit(env[name]).hostname or ""):
+        host = urlsplit(env.get(name, "")).hostname or ""
+        if origin and _LOOPBACK.fullmatch(host):
             problems.append(
                 f"set {name} to an address the other router and the load balancer reach, "
                 "not a loopback address"
+            )
+        elif origin and _wildcard(host):
+            problems.append(
+                f"set {name} to an address the other router and the load balancer reach, "
+                f"such as http://192.0.2.10:8000, not the wildcard address {host}, which names "
+                "no host"
             )
     if primary and primary == standby:
         problems.append("set NARWHAL_STANDBY_ROUTER_URL to another origin than the primary's")
@@ -493,6 +509,11 @@ def pair(env: Mapping[str, str]) -> Pair:
             problems.append(
                 f"spec.ssh.lease: the witness would listen at {witness}, a loopback address; "
                 "give its host an address both router hosts reach"
+            )
+        elif _wildcard(urlsplit(witness).hostname or ""):
+            problems.append(
+                f"spec.ssh.lease: the routers would reach the witness at {witness}, a wildcard "
+                "address that names no host; give its host an address both router hosts reach"
             )
     else:
         problems.append(
@@ -596,6 +617,14 @@ def _router_stop_problems(env: Mapping[str, str]) -> list[str]:
     ]
 
 
+def _is_ip(text: str) -> bool:
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return True
+
+
 def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> dict[str, Input]:
     """Return the digest of every input fact of the deployment graph, after checking each input.
 
@@ -670,6 +699,28 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
                         f"{role}: {own if own in env else f'NARWHAL_{field}'} {path!r} must be "
                         "an absolute path below /, without ':', ',' or a control character"
                     )
+            # `discover` writes these into the fleet and the launch records as they are.
+            for field, form in (
+                ("URL", "http://HOST:PORT, with no path"),
+                ("ATTESTATION_URL", "http://HOST:PORT/v1/attestation"),
+            ):
+                given = env.get(f"NARWHAL_NODE_{node}_{field}", "")
+                try:
+                    if given:
+                        discovery.service_url(env, node, field)
+                except ValueError:
+                    problems.append(
+                        f"{role}: NARWHAL_NODE_{node}_{field} {given!r} must be {form}, "
+                        "such as http://192.0.2.10:8001"
+                        + ("/v1/attestation" if field == "ATTESTATION_URL" else "")
+                    )
+            address = env.get(f"NARWHAL_NODE_{node}_IP", "")
+            if address and not _is_ip(address):
+                problems.append(
+                    f"{role}: NARWHAL_NODE_{node}_IP {address!r} must be an IP address of the "
+                    "engine's fabric interface, such as 192.0.2.10 or 2001:db8::10, without "
+                    "brackets or a port"
+                )
             span = discovery.value(env, node, "UCX_TCP_PORT_RANGE")
             bounds = _PORT_RANGE.fullmatch(span)
             if span and (bounds is None or not 1 <= int(bounds[1]) <= int(bounds[2]) <= 65535):
@@ -684,6 +735,10 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
                     f"{role}: the capacity trial needs prefix caching off; set "
                     f"NARWHAL_PREFIX_CACHING or NARWHAL_NODE_{node}_PREFIX_CACHING to false"
                 )
+    try:
+        engine_backend(env.get("NARWHAL_ENGINE_BACKEND"))
+    except ValueError as error:
+        problems.append(f"NARWHAL_ENGINE_BACKEND: {error}")
     if not env.get("NARWHAL_ENGINE_MODEL_NAME"):
         problems.append("set NARWHAL_ENGINE_MODEL_NAME to the served model name")
     model = None

@@ -791,7 +791,8 @@ def witness_address(
     primary router's host unless the spec names another. The primary router's host is engine 1's
     host unless the spec names another. The address is that of a router or of the load balancer on
     the same host, as their URLs give it. If neither is on that host, it is the host part of the
-    host's SSH destination.
+    host's SSH destination. Raise ValueError for a destination whose IPv6 address lacks brackets,
+    which gives no host part.
     """
     router = str(_block(ssh, "router").get("host") or (nodes[0].get("node") if nodes else ""))
     balancer = str(_block(ssh, "loadBalancer").get("host") or router)
@@ -805,6 +806,14 @@ def witness_address(
         if owner == host and hostname:
             return f"[{hostname}]" if ":" in hostname else hostname
     destination = destinations.get(host, "")
+    authority = destination.split("://", 1)[-1].split("/", 1)[0].rpartition("@")[2]
+    if authority.count(":") > 1 and not authority.startswith("["):
+        raise ValueError(
+            f"spec.ssh.hosts[{host}].destination: the witness takes its address from "
+            f"{destination}, whose IPv6 address has no brackets; write it as "
+            "ssh://USER@[ADDRESS], such as ssh://deploy@[2001:db8::3], or set the url of a "
+            "router or load balancer on that host"
+        )
     hostname = urlsplit(destination if "://" in destination else f"ssh://{destination}").hostname
     if not hostname:
         return ""
@@ -896,7 +905,12 @@ def ssh_env(
     if "standby" in ssh:
         if named:
             hosts.role(env, "NARWHAL_WITNESS_SSH", named, "spec.ssh.lease.witnessHost")
-        if address := witness_address(ssh, nodes, hosts.destinations):
+        try:
+            address = witness_address(ssh, nodes, hosts.destinations)
+        except ValueError as error:
+            problems.append(str(error))
+            address = ""
+        if address:
             env["NARWHAL_WITNESS_URL"] = f"http://{address}:{WITNESS_PORT}"
     elif named:
         problems.append("spec.ssh.lease.witnessHost needs a router pair, spec.ssh.standby")

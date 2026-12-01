@@ -2746,6 +2746,60 @@ class InputTests(unittest.TestCase):
         for strong in (secrets.token_hex(32), secrets.token_urlsafe(32), ""):
             deploy.inputs({**self.env, "NARWHAL_ENGINE_KEY": strong})
 
+    def refused(self, **values: str) -> list[str]:
+        """Return the problems `inputs` names in the fleet with `values` changed."""
+        with self.assertRaises(deploy.InputError) as caught:
+            deploy.inputs({**self.env, **values})
+        return list(caught.exception.problems)
+
+    def test_an_engine_url_or_address_discover_would_refuse_is_named_with_its_form(self):
+        for url in ("http://192.0.2.10:8001/", "http://192.0.2.10", "https://192.0.2.10:8001"):
+            with self.subTest(url=url):
+                self.assertEqual(
+                    self.refused(NARWHAL_NODE_1_URL=url),
+                    [
+                        f"engine-1: NARWHAL_NODE_1_URL {url!r} must be http://HOST:PORT, with no "
+                        "path, such as http://192.0.2.10:8001"
+                    ],
+                )
+        [problem] = self.refused(NARWHAL_NODE_2_ATTESTATION_URL="http://192.0.2.10:9002")
+        self.assertIn("must be http://HOST:PORT/v1/attestation", problem)
+        for address in ("node-one", "[2001:db8::10]", "192.0.2.10:8001"):
+            with self.subTest(address=address):
+                self.assertEqual(
+                    self.refused(NARWHAL_NODE_1_IP=address),
+                    [
+                        f"engine-1: NARWHAL_NODE_1_IP {address!r} must be an IP address of the "
+                        "engine's fabric interface, such as 192.0.2.10 or 2001:db8::10, without "
+                        "brackets or a port"
+                    ],
+                )
+        deploy.inputs(
+            {
+                **self.env,
+                "NARWHAL_NODE_1_URL": "http://192.0.2.10:8001",
+                "NARWHAL_NODE_1_ATTESTATION_URL": "http://192.0.2.10:9001/v1/attestation",
+                "NARWHAL_NODE_1_IP": "2001:db8::10",
+            }
+        )
+
+    def test_a_router_pair_refuses_a_wildcard_origin(self):
+        for name in ("NARWHAL_ROUTER_URL", "NARWHAL_STANDBY_ROUTER_URL"):
+            for host in ("0.0.0.0", "[::]"):
+                with self.subTest(name=name, host=host):
+                    [problem] = self.refused(**{name: f"http://{host}:8000"})
+                    self.assertTrue(problem.startswith(f"set {name} to an address"), problem)
+                    self.assertIn(f"not the wildcard address {host.strip('[]')}", problem)
+        [problem] = self.refused(NARWHAL_WITNESS_URL="http://0.0.0.0:8470")
+        self.assertIn("a wildcard address that names no host", problem)
+
+    def test_an_unknown_engine_backend_is_named_with_the_known_ones(self):
+        [problem] = self.refused(NARWHAL_ENGINE_BACKEND="nonesuch")
+        self.assertRegex(
+            problem,
+            r"^NARWHAL_ENGINE_BACKEND: unknown engine backend 'nonesuch': known ones are .*vllm",
+        )
+
     def changed(self, **values: str) -> set[str]:
         before = deploy.inputs(self.env)
         after = deploy.inputs({**self.env, **values})

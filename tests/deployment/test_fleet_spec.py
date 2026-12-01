@@ -623,6 +623,21 @@ class Files(unittest.TestCase):
         with self.assertRaisesRegex(InputError, "witnessHost: nowhere is no host"):
             self.lease_env({"witnessHost": "nowhere"})
 
+    def test_a_witness_destination_with_an_unbracketed_ipv6_address_is_refused(self):
+        for destination in ("deploy@2001:db8::3", "ssh://deploy@2001:db8::3"):
+            third = {"name": "arbiter", "destination": destination}
+            with self.subTest(destination=destination), self.assertRaises(InputError) as caught:
+                self.lease_env({"witnessHost": "arbiter"}, third)
+            self.assertIn(
+                f"spec.ssh.hosts[arbiter].destination: the witness takes its address from "
+                f"{destination}, whose IPv6 address has no brackets; write it as "
+                "ssh://USER@[ADDRESS]",
+                caught.exception.problems[0],
+            )
+        third = {"name": "arbiter", "destination": "ssh://deploy@[2001:db8::3]:22"}
+        env = self.lease_env({"witnessHost": "arbiter"}, third)
+        self.assertEqual(env["NARWHAL_WITNESS_URL"], "http://[2001:db8::3]:8470")
+
     def test_a_lease_file_is_no_field(self):
         for lease in ({"path": "/srv/shared/lease.json"}, {"kind": "witness"}):
             with self.subTest(lease=lease):

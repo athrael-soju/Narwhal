@@ -543,7 +543,47 @@ def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: SSH) -> 
     if topology.transport(env, machines, engines)[0] != topology.RDMA:
         for machine, host in zip(machines, engine_hosts, strict=True):
             topology.network(machine, observed[host.id], False)
-    return topology.derive(env, machines, engines)
+    found = topology.derive(env, machines, engines)
+    _one_product(found, observed)
+    return found
+
+
+def _one_product(found: topology.Derived, observed: Mapping[str, Mapping[str, Any]]) -> None:
+    """Raise ValueError when the engines' GPUs are of more than one product.
+
+    `build_records` refuses an engine whose GPUs differ in product, and engines whose products
+    differ. A GPU ID that names no inspected GPU is left to it.
+    """
+    products: dict[str, tuple[str, str]] = {}
+    for engine in found.engines:
+        role, host = engine["role"], engine["machine"]
+        ids = [gpu for gpu in str(engine["gpu_ids"]).split(",") if gpu]
+        names = sorted(
+            {
+                str(gpu["name"])
+                for gpu in observed[host].get("gpus") or []
+                if gpu["id"] in ids or gpu.get("uuid") in ids
+            }
+        )
+        number = role.split("-")[1]
+        fix = (
+            f"give each engine GPUs of one product with the spec.engines.launch entry "
+            f"NARWHAL_NODE_{number}_GPU_IDS, its GPU indices such as 0 or 0,1"
+        )
+        if len(names) > 1:
+            raise ValueError(
+                f"{role}: its GPUs {','.join(ids)} on {host} are of {len(names)} products, "
+                f"{' and '.join(names)}; {fix}"
+            )
+        if names:
+            products[role] = (names[0], host)
+    if len({name for name, _ in products.values()}) > 1:
+        listed = "; ".join(f"{role}: {name} on {host}" for role, (name, host) in products.items())
+        raise ValueError(
+            f"the engines need one GPU product, and they have {listed}; give each engine GPUs "
+            "of one product with its spec.engines.launch entry NARWHAL_NODE_<n>_GPU_IDS, or "
+            "leave the hosts of the other product out of the fleet"
+        )
 
 
 def discover(env: Mapping[str, str], out: Path, shell: Callable[[SSH], Any] | None = None) -> Path:
