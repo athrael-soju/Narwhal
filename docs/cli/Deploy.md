@@ -259,7 +259,7 @@ Next  narwhal deploy status
       narwhal deploy tunnel --forward 19090:9090 --forward 13000:3000
 ```
 
-A run that stops at a stage opens that stage's gate and puts the cause in a panel, with any other instance that failed. The host log, the evidence directory, the recovery section and the command that resumes follow, each on its own line:
+A run that stops at a stage opens that stage's gate and puts the cause in a panel, with any other instance that failed. The host log, the evidence directory, the recovery section and the command that resumes follow, each on its own line. After a first run that wrote the fleet file, that command leaves out the options that wrote it, which `run` refuses once the file exists:
 
 ```text
 ✓ 1 Discover                  holds

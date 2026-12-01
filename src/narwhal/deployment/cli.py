@@ -1489,8 +1489,23 @@ def _console(args: argparse.Namespace) -> Any:
     return progress.terminal(results.json_mode()) if args.target == "ssh" else None
 
 
-def _invocation(action: str) -> str:
-    """Return the command line that runs this command again."""
+# The options of `run` that a run after the first one takes as the first did.
+_RESUMED = ("release", "release_manifest", "until", "trial", "concurrency", "reuse_from")
+
+
+def _invocation(action: str, args: argparse.Namespace) -> str:
+    """Return the command line that runs this command again.
+
+    After a first run wrote the fleet file, it leaves out the options that wrote the file, which
+    `run` refuses once the file exists.
+    """
+    if getattr(args, "fleet_written", None):
+        kept = [
+            f" --{name.replace('_', '-')} {shlex.quote(str(value))}"
+            for name in _RESUMED
+            if (value := getattr(args, name, None)) is not None
+        ]
+        return f"narwhal deploy {action}{_scope(args)}" + "".join(kept)
     if sys.argv[1:2] == ["deploy"]:
         return shlex.join(["narwhal", *sys.argv[1:]])
     return f"narwhal deploy {action}"
@@ -1676,7 +1691,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
                     str(evidence),
                     recovery,
                     error.others,
-                    _invocation("run"),
+                    _invocation("run", args),
                 )
             )
         if view is None or not sys.stderr.isatty():
@@ -1703,7 +1718,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
         results.record_error("stage_cancelled", str(error), stage=error.key)
         results.set_status("interrupted")
         if view is not None:
-            view.interrupted(f"Interrupted: {error}", _invocation("run"))
+            view.interrupted(f"Interrupted: {error}", _invocation("run", args))
         if view is None or not sys.stderr.isatty():
             print(f"narwhal: deploy run: {error}", file=sys.stderr)
         # The routers show the cancelled stage. A second interrupt skips the upload.
