@@ -12,8 +12,8 @@ from typing import Protocol
 
 from narwhal.observability.stack.make_targets import TargetContract
 
-from .services import Container, Service, StartupError
-from .stack import Stack
+from .services import Container, Listener, Service, StartupError
+from .stack import RENDERER_PORT, Stack
 
 DASHBOARDS = "/apis/dashboard.grafana.app/v2beta1/namespaces/default/dashboards"
 DASHBOARD_PATH = f"{DASHBOARDS}/narwhal-router"
@@ -130,6 +130,18 @@ def _verify_grafana(
     if status != 200:
         raise StartupError(f"Grafana dashboard returned HTTP {status}")
     verify_dashboard_contract(dashboard)
+
+
+def _verify_renderer(grafana: Service, get: HttpGet) -> None:
+    """Check that the image renderer answers its health check where Grafana sends renders.
+
+    The renderer listens on Grafana's address at RENDERER_PORT, or on loopback where Grafana
+    listens on every address. Its `/healthz` answers `OK` without the renderer token.
+    """
+    url = Listener(grafana.listener.host, RENDERER_PORT).url + "/healthz"
+    status, body = get(url, 2.0)
+    if status != 200 or body.strip() != "OK":
+        raise StartupError(f"the image renderer's health check at {url} returned HTTP {status}")
 
 
 def _verify_targets(
@@ -299,7 +311,8 @@ def wait_ready(
     """Wait for the launched containers and their versioned HTTP contracts.
 
     Once Grafana answers its health check, the stack sets its admin password, and the
-    datasource and dashboard checks sign in with it.
+    datasource and dashboard checks sign in with it. Grafana is ready once its image renderer
+    answers too.
     """
     prometheus = next(service for service in services if service.name == "prometheus")
     prometheus_url = prometheus.listener.url
@@ -344,6 +357,7 @@ def wait_ready(
                         stack.protect_grafana()
                         protected = True
                     _verify_grafana(service, get, prometheus_url, stack.grafana_headers())
+                    _verify_renderer(service, get)
             except (StartupError, json.JSONDecodeError, urllib.error.URLError, OSError) as exc:
                 all_ready = False
                 last_error = f"{service.label}: {exc}"
