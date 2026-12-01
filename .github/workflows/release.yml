@@ -138,7 +138,8 @@ jobs:
         run: python tools/maintenance/release.py publish
 
   pypi:
-    needs: [inspect, publish]
+    # The CLI downloads the manifest, so PyPI waits until the release holds it.
+    needs: [inspect, publish, attach]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment:

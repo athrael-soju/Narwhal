@@ -143,6 +143,7 @@ class ReleaseTriggerTests(unittest.TestCase):
         self.assertEqual(
             set(needs(self.jobs["attach"])), {"inspect", "publish", "manifest", "sign"}
         )
+        self.assertEqual(set(needs(self.jobs["pypi"])), {"inspect", "publish", "attach"})
 
     def test_pypi_and_the_github_release_wait_for_the_signed_images_and_manifest(self) -> None:
         artifacts = {"image", "charts", "manifest", "sign"}
