@@ -14,6 +14,8 @@ import httpx
 
 from narwhal.contracts import CONTRACTS, HANDOFF, METRICS
 from narwhal.deployment import balancer, remote, role_env
+from narwhal.deployment.attestation_contract import cli as attestation_cli
+from narwhal.deployment.launch_engine.cli import ACTIONS as ENGINE_ACTIONS
 from narwhal.profiling.probe.sweep import DECODE_REPEATS
 from narwhal.serving import app as serving_app
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
@@ -21,6 +23,28 @@ from tests import CONTROL_HEADERS
 from tests.fixtures import ROOT, fleet
 
 OPERATE = ROOT / "docs/operate"
+# The subcommands of release 0.13.0's `narwhal-engine`, and of its attestation module.
+ENGINE_ACTIONS_0_13 = (
+    "prepare",
+    "check",
+    "measure-cache",
+    "model-dimensions",
+    "handshake-policy",
+    "start",
+    "capture-cache",
+    "cache-registration",
+    "start-shared",
+    "start-native",
+    "stop-native",
+)
+ATTESTATION_COMMANDS_0_13 = (
+    "capture-connector",
+    "native-capture",
+    "capture-model-dimensions",
+    "generate",
+    "serve",
+    "finalize-fleet",
+)
 
 
 def page(relative):
@@ -230,6 +254,29 @@ class DeployRouteDocsTests(unittest.TestCase):
         self.assertIn(f"`narwhal-profile --decode-repeats` defaults to {DECODE_REPEATS}", upgrade)
         self.assertIn("answers `/health` with HTTP 503", upgrade)
         self.assertIn("status_code = 503", inspect.getsource(serving_app))
+
+    def test_the_upgrade_page_replaces_each_command_that_0_13_had_and_this_release_lacks(self):
+        text = page("operate/04-Upgrade-and-Validate.md")
+        self.assertIn("### Commands removed since 0.13.0\n", text)
+        removed = text.split("### Commands removed since 0.13.0\n", 1)[1].split("\n#", 1)[0]
+        rows = [line for line in removed.splitlines() if line.startswith("| `")]
+        gone = [name for name in ENGINE_ACTIONS_0_13 if name not in ENGINE_ACTIONS]
+        self.assertEqual(gone, ["handshake-policy", "cache-registration"])
+        for name in gone:
+            self.assertTrue(any(f"`narwhal-engine {name}" in row for row in rows), name)
+        source = inspect.getsource(attestation_cli)
+        for name in ATTESTATION_COMMANDS_0_13:
+            if f'"{name}"' not in source:
+                self.assertTrue(
+                    any(f"`{name}" in row or f"cli {name}" in row for row in rows), name
+                )
+        for script in ("discover_deployment.py", "prepare_host_env.py", "fabric_budget.py"):
+            self.assertTrue(any(script in row for row in rows), script)
+        for command in ("plan", "check-access", "prepare", "install", "shell", "tunnel"):
+            self.assertTrue(any(f"deploy_hosts.py {command}" in row for row in rows), command)
+        # `probe` is new in this release, so the page never lists it as changed or removed.
+        self.assertNotIn("narwhal-engine probe", removed)
+        self.assertIn("`narwhal-engine` gains `inspect-host` and `probe`", text)
 
     def test_the_upgrade_page_gives_exit_status_4_to_deploy_host_scripts(self):
         text = page("operate/04-Upgrade-and-Validate.md")

@@ -213,8 +213,8 @@ A 0.13.0 fleet cannot be upgraded in place. This release removes `tools/deployme
 These changes also affect scripts written against 0.13.0:
 
 - `python -m narwhal.deployment.load_trial` replaces `tools/measurement/load_trial.py`, with the same `prepare` and `run` commands. `narwhal deploy run --trial` runs the capacity trial as its `trial` stage from a `narwhal.capacity-trial` file. `make observe` runs the monitoring stack from the wheel.
-- The gate commands of 0.13.0 are gone: `narwhal deploy fabric` takes `--groups`, `narwhal deploy cache-groups` takes `--run`, attestation capture is `python -m narwhal.deployment.attestation_contract.cli capture --run <ENGINE_RUN>`, and `narwhal-engine probe` reads the served model name from the plan. Engine hosts do not receive `fabric_budget.py`, so their role environments carry no `NARWHAL_FABRIC_BUDGET_TOOL` or `NARWHAL_FABRIC_BUDGET_SHA256`.
-- A `narwhal deploy` stage's host script exits 4 when a host precondition fails. `narwhal-engine` keeps its 0.13.0 exit statuses.
+- The gate commands of 0.13.0 are gone, as [Commands removed since 0.13.0](#commands-removed-since-0130) lists. `narwhal deploy fabric` takes `--groups`, `narwhal deploy cache-groups` takes `--run`, and attestation capture is `python -m narwhal.deployment.attestation_contract.cli capture --run <ENGINE_RUN>`. `narwhal-engine` gains `inspect-host` and `probe`, which the `engine-inspect` and `engine-probe` stages run. Engine hosts do not receive `fabric_budget.py`, so their role environments carry no `NARWHAL_FABRIC_BUDGET_TOOL` or `NARWHAL_FABRIC_BUDGET_SHA256`.
+- A `narwhal deploy` stage's host script exits 4 when a host precondition fails. The `narwhal-engine` subcommands that 0.13.0 had keep their exit statuses.
 - A `ucx_rdma` launch record refuses `transfer.gpu_tls: cuda` and sets `UCX_SHM_DEVICES` itself, so `runtime.environment` cannot set it. A `ucx_rdma` record that leaves `transfer.gpu_tls` unset takes `cuda_copy`, or `rocm_copy` on ROCm. 0.13.0 took `cuda` or `rocm`.
 - The monitoring stack runs as the Compose project `narwhal-observability-<fleet name>`, not `observability`. Its first start on a host removes the containers of the 0.13.0 `observability` project, which `make observe` started from `tools/observability` in a checkout, and then starts its own on the same ports. The `observability_prom-data` and `observability_grafana-data` volumes stay, unmounted, with the 0.13.0 metrics. Scripts that pass `-p observability` or name `observability-prometheus-1` need the new name.
 - The metrics contract moves from `narwhal.metrics` 3 to 4. `narwhal_slo_seconds` carries an `origin` label, `configured` or `derived`, as [Schema version changes](../telemetry/05-Compatibility.md#schema-version-changes) describes. A recording rule or alert that matches its whole label set needs the new label.
@@ -229,6 +229,27 @@ To roll back, run `narwhal deploy down` and start the fleet from the rollback se
 For a workstation's fleet, follow [Moving a dev instance to the local target](#moving-a-dev-instance-to-the-local-target). A run keeps stage logs, launch directories, profiles and slot files under `launch/stages/` in its run directory, and writes `router-token` once. A failed run leaves the processes of the stages that passed running and reports `failed`.
 
 A wheel built from a source checkout before its release carries the version of the last release, so `pip install --upgrade` over that release keeps the old code. Test such a wheel with `pip install --force-reinstall --no-deps <wheel>`.
+
+### Commands removed since 0.13.0
+
+These commands of the 0.13.0 procedures are gone. Each runs as a stage of `narwhal deploy run`, or as the command in the right column:
+
+| 0.13.0 command | Replacement |
+| --- | --- |
+| `tools/deployment/discover_deployment.py --out <dir>` | `narwhal deploy discover --out <dir>`, or the `discover` stage |
+| `tools/deployment/deploy_hosts.py plan` | `narwhal deploy plan` |
+| `tools/deployment/deploy_hosts.py check-access` | `narwhal deploy access`, or the `access` stage |
+| `tools/deployment/deploy_hosts.py prepare --out <dir>` and `tools/deployment/prepare_host_env.py --role router` or `--role engine` | The `roles` stage, which writes each host's role files from the configuration `discover` generates |
+| `tools/deployment/deploy_hosts.py install` | The `images` stage. Each host runs the release's `narwhal-host` image and holds no checkout |
+| `tools/deployment/deploy_hosts.py shell --role <role>` | `narwhal deploy shell --role <role>`. Add `--run` for a shell with the role environment loaded |
+| `tools/deployment/deploy_hosts.py tunnel` | `narwhal deploy tunnel --role <role> --forward <local port>:<remote port>` |
+| `tools/deployment/fabric_budget.py calculate`, `compare`, `link`, `record-edge` and `reuse-edge` | `narwhal deploy fabric --groups <file>`, or the `fabric-budget` and `fabric-edge` stages |
+| `tools/deployment/fabric_budget.py measure-transfer` | `narwhal deploy transfer-measure`, or the `transfer-measure` stage |
+| `narwhal-engine cache-registration --run <ENGINE_RUN>` with `--startup-log` or `--runtime-layout` | `python -m narwhal.deployment.attestation_contract.cli capture --run <ENGINE_RUN>`, which writes `cache-registration.json` from the live engine. The `attest-capture` stage runs it |
+| `narwhal-engine handshake-policy --run <ENGINE_RUN>` | The same `capture`, which writes `handshake-policy.json` |
+| `python -m narwhal.deployment.attestation_contract.cli capture-connector`, `native-capture`, `capture-model-dimensions` and `generate --startup-log` | The same `capture`, which runs every capture of the engine and writes its document. `--representative-layout` replaces the comparison with the representative's layout |
+| `python -m tools.observability.start.cli` | `make observe`, `python -m narwhal.observability.stack.start.cli`, or the `monitoring` stage |
+| `docker compose -f tools/observability/compose.yml ps` or `logs` | `docker compose -p narwhal-observability-<fleet name> ps`, and `docker logs` of a container such as `narwhal-observability-<fleet name>-prometheus-1` |
 
 ## Renaming `spec.images.fabric`
 
