@@ -1966,12 +1966,16 @@ class Deployment:
         The fleet file moved the process there, so this attempt starts it on `owner` and its
         record names `owner` alone: nothing else would stop the one the earlier attempt left,
         which keeps its port and, for a witness, a second lease. A host the fleet no longer
-        names is out of reach; `down` reports what it recorded there.
+        names is out of reach. The record holds no destination for it, so the stage says how to
+        stop the process there by hand, as `plan` does.
         """
         hosts = {host.id: host for host in self.hosts()}
         for record in (context.previous or {}).get("processes", []):
             earlier = hosts.get(str(record.get("host", "")))
-            if earlier is None or earlier.id == owner.id:
+            if earlier is None:
+                self.announce(f"{context.stage}: {stranded_note(record, context.run_id)}")
+                continue
+            if earlier.id == owner.id:
                 continue
             self._stop_recorded(
                 context, ssh, earlier, record, f"which the fleet moved to {owner.id}"
@@ -3878,6 +3882,48 @@ def _at_once(
         if not done and value is not None:
             raise value
     return [value for _, value in made]
+
+
+def _container_of(process: Mapping[str, Any], run_id: str) -> str:
+    """Return the name or ID by which `docker` reaches a recorded process's container."""
+    if process.get("container"):
+        return str(process["container"])
+    if process.get("name") == "load-balancer":
+        return f"narwhal-{run_id}-load-balancer"
+    return str(process.get("container_id", ""))[:12]
+
+
+def stranded_note(process: Mapping[str, Any], run_id: str) -> str:
+    """Return what to run to stop a recorded process on a host the fleet file no longer names."""
+    name = str(process["name"]).replace("-", " ")
+    container = shlex.quote(_container_of(process, run_id))
+    return (
+        f"the {name} that the run started on {process['host']} may still run there, and the fleet "
+        f"file no longer names that host; run `docker stop {container} && docker rm {container}` "
+        "on it to stop the process"
+    )
+
+
+def stranded(directory: Path, env: Mapping[str, str]) -> list[str]:
+    """Return a note for each process the run record names on a host the fleet does not name.
+
+    The record keeps each process's host by its ID alone, with no SSH destination, so no step can
+    reach that host. Before the first run, or for a record `plan` refuses, it returns nothing.
+    """
+    from . import run_record
+
+    try:
+        record = run_record.read(directory)
+        named = {host.id for host in discovery.derive_hosts(env)}
+    except (OSError, ValueError):
+        return []
+    notes = [
+        stranded_note(process, record["run_id"])
+        for entry in record["stages"].values()
+        for process in entry.get("processes", [])
+        if str(process.get("host", "")) not in named
+    ]
+    return list(dict.fromkeys(notes))
 
 
 def recorded_roles(directory: Path) -> Path:

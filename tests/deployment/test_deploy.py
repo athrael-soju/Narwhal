@@ -665,6 +665,29 @@ class DeployTests(unittest.TestCase):
         code, result = self.deploy("down")
         self.assertEqual((code, self.units()), (0, []))
 
+    def test_plan_names_a_witness_left_on_a_host_the_fleet_no_longer_names(self):
+        os.environ["NARWHAL_WITNESS_SSH"] = "deploy@h3"
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertIn("witness:witness", self.units())
+        run_id = run_record.read(self.run)["run_id"]
+        # The fleet file drops the witness's host, so the witness moves to the balancer's host.
+        del os.environ["NARWHAL_WITNESS_SSH"]
+        note = (
+            "the witness that the run started on witness may still run there, and the fleet file "
+            f"no longer names that host; run `docker stop narwhal-{run_id}-witness && docker rm "
+            f"narwhal-{run_id}-witness` on it to stop the process"
+        )
+        code, result = self.deploy("plan")
+        self.assertEqual(code, 0, result)
+        self.assertIn(note, result["data"]["notes"])
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertIn(f"witness-start: {note}", self.stderr.getvalue())
+        # No step reaches that host, so the witness it holds stays until stopped there.
+        self.assertIn("witness:witness", self.units())
+        self.assertIn("node-1:witness", self.units())
+
     def test_a_standby_moved_to_another_host_leaves_the_pair_s_lease(self):
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)

@@ -1500,10 +1500,14 @@ def _stage_failure(error: StageFailed) -> tuple[str, str, int]:
 
 
 def _topology_notes(args: argparse.Namespace, env: dict[str, str]) -> list[str]:
-    """Return what the inventory leaves out that an operator should know before a run."""
+    """Return what the inventory leaves out that an operator should know before a run.
+
+    That includes each process the run started on a host the fleet file no longer names.
+    """
     if args.target == "ssh":
         exposed = [] if getattr(args, "fleet_written", None) else _exposure(env)
-        return [stage_run.survival(env), *exposed]
+        left = stage_run.stranded(args.run.resolve(), env)
+        return [stage_run.survival(env), *exposed, *left]
     return []
 
 
