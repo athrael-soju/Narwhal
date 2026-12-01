@@ -204,7 +204,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.engines.image` | string | Both | SSH | The engine image: on SSH hosts its image ID, sha256:<hex>, or a registry digest, and required there; on Kubernetes a registry digest, <repository>@sha256:<hex>, by default the image the manifest of spec.release names for the engines' backend, else the narwhal chart's. At most 512 characters. |
 | `spec.engines.model` | object | Both | Yes | The checkpoint the engines serve. API server rule: set file and fileSha256 together. API server rule: set treeSha256 with fetch: the model stage checks the fetched tree against it. |
 | `spec.engines.model.name` | string | Both | Yes | The served model name. 1 to 256 characters. |
-| `spec.engines.model.treeSha256` | string | Both | SSH | The checkpoint's model_tree_sha256, required on SSH hosts and with fetch. Without it on Kubernetes, the first discover pins the tree every engine node holds, reports it in status.model.treeSha256, and every later discover of the fleet refuses another tree. At most 64 characters. |
+| `spec.engines.model.treeSha256` | string | Both | SSH | The checkpoint's model_tree_sha256, required on SSH hosts and with fetch. Without it on Kubernetes, the first discover that passes pins the tree every engine node holds, reports it in status.model.treeSha256, and every later discover of the fleet refuses another tree. At most 64 characters. |
 | `spec.engines.model.file` | string | Both |  | For an engine that serves one model file, its path below spec.ssh.modelDir on SSH hosts, or in the model volume on Kubernetes. At most 1024 characters. API server rule: must not hold a . or .. segment. |
 | `spec.engines.model.fileSha256` | string | Both |  | The model file's SHA-256. At most 64 characters. |
 | `spec.engines.model.fetch` | object | Both |  | Where the model stage fetches the checkpoint from, before discovery. The stage writes the tree into the model volume, and runs again when a field here or treeSha256 changes. Leave it out to stage the checkpoint by hand. API server rule: set revision for an hf:// source, and only for one. API server rule: set region only for an s3:// source. |
@@ -256,7 +256,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.engines.nodes[].ports.ucxTcpPortRange` | string | Both |  | LOW-HIGH, the ports UCX TCP listeners take. At most 11 characters. |
 | `spec.engines.nodeCount` | integer | Kubernetes |  | How many nodes the engines run on: the first, by name, of the Ready, schedulable nodes that offer the GPU resource and match nodeSelector. Every such node by default. From 1 to 64. |
 | `spec.engines.nodeSelector` | map of strings | Kubernetes |  | The labels a node must carry for the engines to run on it. At most 16 entries. API server rule: a label key holds at most 317 characters. |
-| `spec.engines.apiKeySecret` | object | Kubernetes |  | The Secret that holds the engines' API key. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns. |
+| `spec.engines.apiKeySecret` | object | Kubernetes |  | The Secret that holds the engines' API key. The key check refuses a key under 32 random bytes before any engine starts. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns. |
 | `spec.engines.apiKeySecret.name` | string | Kubernetes | Yes | The Secret's name. At most 253 characters. |
 | `spec.engines.apiKeySecret.key` | string | Kubernetes | Yes | The key in the Secret. At most 253 characters. |
 | `spec.engines.launch` | list of objects | Both |  | More launch inputs of the engine backend, as the variables discovery reads, such as NARWHAL_ENGINE_BACKEND or NARWHAL_TRANSFER_NET_DEVICES. A name another field of the fleet sets, or that names a credential, is refused. At most 64 items. Each item's `name` is unique. |
@@ -360,7 +360,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.haproxy` | object | Kubernetes |  | The HAProxy load balancer in front of the routers on Kubernetes. |
 | `spec.haproxy.replicas` | integer | Kubernetes |  | HAProxy pods. By default, one for each node the engines run on, at most 2. From 1 to 16. |
 | `spec.haproxy.clusterDomain` | string | Kubernetes |  | The cluster's DNS domain. At most 253 characters. Default `cluster.local`. |
-| `spec.timeouts` | object | Both |  | Seconds a stage may run. |
+| `spec.timeouts` | object | Both |  | Seconds a stage may run. On Kubernetes the limit covers a whole stage attempt, with its Jobs and waits. On SSH hosts it covers each command a stage runs, on a host or on the workstation. |
 | `spec.timeouts.defaultSeconds` | integer | Both |  | Every stage's limit. From 1 to 604800. |
 | `spec.timeouts.stages` | object | Both |  | One stage's limit, by stage name. |
 | `spec.timeouts.stages.<stage>` | integer | Both |  | The stage's limit, for each stage by name. From 1 to 604800. |
@@ -507,7 +507,7 @@ The controller writes the status; nothing else may.
 | `status.stages.router-start.total` | integer | Instances the stage runs. From 0 to 1000000. |
 | `status.stages.router-start.lastPassedTime` | string | When an instance last passed. At most 64 characters. |
 | `status.model` | object | The checkpoint discover pinned. |
-| `status.model.treeSha256` | string | The tree the first discover found on every engine node, for a fleet that sets no spec.engines.model.treeSha256. Every later discover of this fleet refuses another tree. At most 64 characters. |
+| `status.model.treeSha256` | string | The tree the first discover that passed found on every engine node, for a fleet that sets no spec.engines.model.treeSha256. Every later discover of this fleet refuses another tree. At most 64 characters. |
 | `status.previousRuns` | list of strings | The fleet UIDs of the run directories an earlier fleet of this name left. At most 16 items. |
 | `status.exports` | list of objects | The export Jobs the controller made for the latest narwhal.example.com/export-request values. At most 4 items. Each item's `nonce` is unique. |
 | `status.exports[].nonce` | string | The request's nonce. At most 32 characters. |

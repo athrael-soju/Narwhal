@@ -47,6 +47,8 @@ from tests.deployment.kubernetes_cluster import (
     NODES,
     POD,
     SECRET,
+    SECRET_KEY,
+    SECRET_NAME,
     SERVICE,
     STATEFUL_SET,
     TREE,
@@ -1073,7 +1075,7 @@ class RolloutTests(KubernetesTest):
                 "apiVersion": "v1",
                 "kind": "Secret",
                 "metadata": {"name": "engine-key-v2", "namespace": NAMESPACE},
-                "data": {"api-key": "c2Vjb25k"},
+                "data": {"api-key": base64.b64encode(b"second-" + b"s" * 40).decode()},
             }
         )
         self.rig.secret = {"name": "engine-key-v2", "key": "api-key"}
@@ -1316,6 +1318,96 @@ class NodeLossTests(KubernetesTest):
         access = self.record()["stages"]["access"]
         self.assertEqual((access["status"], access["attempt"]), ("failed", 2))
         self.assertIn("gpu-b", access["failure"]["message"])
+
+    def old_engine_pod(self) -> dict:
+        """Put an engine pod on gpu-b that is being deleted and still holds the node's GPUs.
+
+        It is what a returned node runs until its kubelet ends a pod deleted while it was lost.
+        The StatefulSet that made it is gone.
+        """
+        return self.rig.store.put(
+            {
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "metadata": {
+                    "name": "engine-2",
+                    "namespace": NAMESPACE,
+                    "labels": objects.labels(objects.ENGINE),
+                    "deletionTimestamp": "2026-11-28T20:28:33Z",
+                },
+                "spec": {
+                    "nodeName": "gpu-b",
+                    "containers": [
+                        {"name": "engine", "resources": {"limits": {GPU: "2"}}},
+                    ],
+                },
+                "status": {"phase": "Running"},
+            }
+        )
+
+    def test_a_job_refused_while_the_fleets_old_pod_holds_the_node_runs_again(self):
+        old = self.old_engine_pod()
+        ticks: list[float] = []
+
+        def end_the_old_pod() -> None:
+            # The kubelet ends the old pod a few polls after it refused the Job's pod.
+            ticks.append(self.rig.store.clock())
+            if len(ticks) == 5:
+                self.rig.store.remove(POD, NAMESPACE, old["metadata"]["name"])
+
+        self.rig.on_tick = end_the_old_pod
+        code, result = self.deploy("run", "--until", "discover")
+        self.rig.on_tick = None
+        self.assertEqual(code, 4, result)
+        entry = self.record()["stages"]["discover"]
+        self.assertEqual(entry["status"], "interrupted", entry)
+        self.assertIn(f"refused the pod: OutOf{GPU}", entry["failure"]["message"])
+        self.assertIn(
+            "the fleet's pods engine-2 being deleted on node gpu-b held its resources",
+            entry["failure"]["message"],
+        )
+        self.assertGreaterEqual(len(ticks), 5)
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.record()["stages"]["discover"]["status"], "passed")
+
+    def test_a_job_refused_by_an_old_pod_that_went_before_the_gate_looked_runs_again(self):
+        old = self.old_engine_pod()
+        self.rig.hold = {"discovery"}
+        ticks: list[float] = []
+
+        def end_the_old_pod_then_release() -> None:
+            # gpu-a's Job runs a while. The old pod on gpu-b goes meanwhile, after the kubelet
+            # refused the Job pinned there.
+            ticks.append(self.rig.store.clock())
+            if len(ticks) == 1:
+                self.rig.store.remove(POD, NAMESPACE, old["metadata"]["name"])
+            if len(ticks) == 3:
+                self.rig.hold = set()
+
+        self.rig.on_tick = end_the_old_pod_then_release
+        code, result = self.deploy("run", "--until", "discover")
+        self.rig.on_tick = None
+        self.assertEqual(code, 4, result)
+        entry = self.record()["stages"]["discover"]
+        self.assertEqual(entry["status"], "interrupted", entry)
+        self.assertIn("They are gone", entry["failure"]["message"])
+
+    def test_a_job_refused_while_the_fleets_old_pod_holds_the_node_waits_within_the_limit(self):
+        self.old_engine_pod()
+        fleet = copy.deepcopy(self.rig.fleet)
+        fleet["spec"]["timeouts"] = {"stages": {"discover": 300}}
+        self.rig.fleet = self.rig.store.put(fleet)
+        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
+        start = self.rig.store.clock()
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 4, result)
+        entry = self.record()["stages"]["discover"]
+        self.assertEqual(entry["status"], "timeout", entry)
+        self.assertLess(self.rig.store.clock() - start, 300 + 60)
 
     def test_an_engine_whose_node_is_lost_retries_and_starts_once_the_node_returns(self):
         self.assertEqual(self.deploy("run")[0], 0)
@@ -1919,7 +2011,7 @@ class ReviewTests(KubernetesTest):
         self.assertEqual(self.deploy("run")[0], 0)
         kept = json.loads((self.run / kubernetes_target.CREDENTIAL_FILE).read_text())
         self.assertEqual(set(kept), {"salt", "hmac", "control_hmac"})
-        self.rig.set_key("rotated-in-place")
+        self.rig.set_key("rotated-in-place-" + "r" * 30)
         code, result = self.deploy("plan")
         # Plan reads no key, so it cannot see the edit; run can.
         self.assertNotIn(
@@ -1937,7 +2029,7 @@ class ReviewTests(KubernetesTest):
         self.assertEqual(now["salt"], kept["salt"])
         self.assertNotEqual(now["hmac"], kept["hmac"])
         stored = (self.run / kubernetes_target.CREDENTIAL_FILE).read_text()
-        for key in (SECRET, "rotated-in-place"):
+        for key in (SECRET, "rotated-in-place-" + "r" * 30):
             self.assertNotIn(key, stored)
             self.assertNotIn(hashlib.sha256(key.encode()).hexdigest(), stored)
         self.assertEqual(stat.S_IMODE((self.run / "credential.json").stat().st_mode), 0o600)
@@ -2095,6 +2187,25 @@ class ApiFailureTests(KubernetesTest):
         earlier, made = [e for e in self.rig.created if e["name"] == name]
         self.assertEqual(earlier["command"][-1], "true")
         self.assertNotEqual(made["command"][-1], "true")
+
+    def test_progress_is_each_wait_and_each_answer_and_no_unanswered_request(self):
+        deployment = self.deployment()
+        marks: list[str] = []
+        deployment.progress = lambda: marks.append("progress")
+        deployment.sleep = lambda seconds: marks.append("sleep")
+        cluster = deployment.cluster()
+        cluster.get(JOB, "absent")
+        self.assertEqual(marks, ["progress"])
+        self.rig.store.fail("get", JOB, code=403)
+        with self.assertRaises(kubernetes_target.ClusterError):
+            cluster.get(JOB, "absent")
+        self.assertEqual(marks, ["progress"] * 2)
+        self.rig.outage_until = self.rig.store.clock() + 3600
+        with self.assertRaises(kubernetes_target.ClusterError):
+            cluster.get(JOB, "absent")
+        self.assertEqual(marks, ["progress"] * 2)
+        deployment.pause(1.0)
+        self.assertEqual(marks, ["progress"] * 3 + ["sleep"])
 
 
 class FailFastTests(KubernetesTest):
@@ -2313,6 +2424,40 @@ class CredentialTests(KubernetesTest):
         env = kubernetes_target.settings_env(fleet, self.rig.settings)
         self.assertEqual(env[kubernetes_target.SIDECAR_IMAGE_ENV], NARWHAL_IMAGE)
 
+    def test_a_weak_key_in_the_named_secret_is_refused_before_any_stage(self):
+        self.rig.set_key("short-key")
+        code, result = self.deploy("run")
+        self.assertEqual(code, 2, result)
+        message = json.dumps(result)
+        self.assertIn(
+            f"the key {SECRET_KEY} of the Secret {SECRET_NAME} holds fewer than 32 random bytes",
+            message,
+        )
+        self.assertNotIn("short-key", message)
+        self.assertEqual(self.rig.kinds, ["key-check"])
+        # A key of 32 random bytes passes.
+        self.rig.set_key("ab" * 32)
+        self.assertEqual(self.deploy("run")[0], 0)
+
+    def test_the_key_check_reports_a_weak_key_by_the_rule_plan_applies_on_ssh_hosts(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        (folder / "salt").write_text("00" * 32)
+        script = kubernetes_target._KEY_HMAC.replace(
+            "/tmp/narwhal-in/salt", str(folder / "salt")
+        ).replace("/tmp/narwhal-key.json", str(folder / "key.json"))
+        source = str(Path(kubernetes_target.__file__).resolve().parents[2])
+        for key, weak in (("ab" * 32, False), ("x" * 43, False), ("ab" * 31, True), ("", True)):
+            with self.subTest(key=key):
+                subprocess.run(
+                    [sys.executable, "-c", script],
+                    env={"PYTHONPATH": source, launch_kubernetes.API_KEY_ENV: key},
+                    check=True,
+                )
+                reported = json.loads((folder / "key.json").read_text())
+                self.assertIs(reported[kubernetes_target.ENGINE_KEY_WEAK], weak)
+                self.assertNotIn(key or "-", json.dumps(reported))
+
     def test_an_environment_that_holds_the_key_is_refused(self):
         with patch.dict(os.environ, {"NARWHAL_ENGINE_KEY": SECRET}):
             code, result = self.deploy("plan")
@@ -2328,7 +2473,7 @@ class CredentialTests(KubernetesTest):
                 "apiVersion": "v1",
                 "kind": "Secret",
                 "metadata": {"name": "engine-key-v2", "namespace": NAMESPACE},
-                "data": {"api-key": "c2Vjb25k"},
+                "data": {"api-key": base64.b64encode(b"second-" + b"s" * 40).decode()},
             }
         )
         rotated = {"NARWHAL_KUBERNETES_API_KEY_SECRET": "engine-key-v2/api-key"}
@@ -3091,6 +3236,28 @@ class DerivedTopologyTests(KubernetesTest):
         self.assertNotEqual(code, 0)
         self.assertIn("the engine nodes hold different checkpoint trees", json.dumps(result))
         self.assertFalse((self.run / kubernetes_target.TREE_PIN_FILE).exists())
+
+    def test_a_discover_that_fails_after_inspecting_the_tree_pins_none(self):
+        self.without_nodes(nodeCount=2)
+        fleet = copy.deepcopy(self.rig.fleet)
+        fleet["spec"]["engines"]["model"].pop("treeSha256")
+        self.rig.fleet = self.rig.store.put(fleet)
+        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
+        # Every node holds the same tree, and another workload holds gpu-b's engine ports.
+        self.rig.listening["gpu-b"] = tuple(range(8000, 8010))
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertNotEqual(code, 0)
+        self.assertIn("already in use on node gpu-b", json.dumps(result))
+        self.assertFalse((self.run / kubernetes_target.TREE_PIN_FILE).exists())
+        # The next discover takes the tree the nodes hold then, and pins it once it passes.
+        self.rig.listening.clear()
+        self.trees({"gpu-a": "1" * 64, "gpu-b": "1" * 64})
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.deployment().pinned_tree(), "1" * 64)
 
 
 class StageTimeoutTests(KubernetesTest):

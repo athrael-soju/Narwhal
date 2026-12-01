@@ -17,7 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 from unittest.mock import patch
 
 from narwhal.deployment import (
@@ -1223,8 +1223,8 @@ class EditTests(ControllerTest):
 class GrafanaAdminTests(ControllerTest):
     """The Grafana admin Secret the chart's settings name.
 
-    The Lease holder creates it once. Grafana's Deployment owns it, and the controller never
-    replaces or reads it.
+    The Lease holder creates it whenever it is missing. Grafana's Deployment owns it, and the
+    controller never replaces or reads it.
     """
 
     ADMIN: ClassVar[dict[str, str]] = {
@@ -1319,6 +1319,30 @@ class GrafanaAdminTests(ControllerTest):
         self.store.delete(SECRET_KIND, NAMESPACE, "grafana-admin")
         self.assertTrue(first.make_grafana_admin())
         self.assertNotEqual(self.login()["password"], password)
+
+    def test_a_login_deleted_while_the_fleet_runs_is_made_again_within_a_minute(self):
+        self.grafana()
+        controller = self.leader()
+        self.work(controller)
+        password = self.login()["password"]
+        self.store.delete(SECRET_KIND, NAMESPACE, "grafana-admin")
+        controller.work_once()
+        self.assertIsNone(self.secret())
+        self.store.clock.advance(kubernetes_controller.GRAFANA_ADMIN_SECONDS)
+        controller.work_once()
+        self.assertNotEqual(self.login()["password"], password)
+        # A Deployment made again takes its Secret with the old one, and owns the next login.
+        self.store.delete(DEPLOYMENT, NAMESPACE, "grafana")
+        self.store.settle()
+        self.assertIsNone(self.secret())
+        grafana = self.grafana()
+        self.store.clock.advance(kubernetes_controller.GRAFANA_ADMIN_SECONDS)
+        controller.work_once()
+        secret = self.secret()
+        assert secret is not None
+        self.assertEqual(
+            [r["uid"] for r in secret["metadata"]["ownerReferences"]], [grafana["metadata"]["uid"]]
+        )
 
     def test_a_secret_someone_made_stays_as_it_is(self):
         self.grafana()
@@ -2118,6 +2142,75 @@ class LeaseTests(ControllerTest):
             "controller-b",
         )
 
+    def test_a_pass_that_waits_on_a_job_past_the_progress_bound_keeps_the_lease(self):
+        ttl = kubernetes_controller.LEASE_SECONDS
+        controller = self.leader("controller-a", ttl=ttl)
+        self.rig.hold = {"profile"}
+        started: list[float] = []
+
+        def wait() -> None:
+            # The renewal and fence threads, beside a pass that polls its Job.
+            controller.renew()
+            controller.fence()
+            if self.held("profile"):
+                started.append(started[0] if started else self.store.clock())
+                if self.store.clock() - started[0] > 2 * kubernetes_controller.PROGRESS_SECONDS:
+                    self.rig.hold = set()
+
+        self.rig.on_tick = wait
+        self.ready(controller)
+        self.rig.on_tick = None
+        self.assertEqual(self.exits, [])
+        self.assertEqual(self.record()["stages"]["profile"]["status"], "passed")
+
+    def test_a_pass_that_shows_no_progress_loses_the_lease_to_the_next_holder(self):
+        ttl = kubernetes_controller.LEASE_SECONDS
+        first = self.leader("controller-a", ttl=ttl)
+        self.rig.hold = {"profile"}
+        saved: dict[str, Any] = {}
+
+        def wedge() -> None:
+            # The pass hangs, as on a state volume that stopped answering, while the renewal
+            # and fence threads go on every RETRY_SECONDS.
+            if not self.held("profile") or saved:
+                return
+            saved["record"] = (self.directory() / "run.json").read_bytes()
+            saved["since"] = self.store.clock()
+            for _ in range(int(4 * kubernetes_controller.PROGRESS_SECONDS)):
+                self.store.clock.advance(kubernetes_controller.RETRY_SECONDS)
+                first.renew()
+                try:
+                    first.fence()
+                except Exited:
+                    saved["exited"] = self.store.clock()
+                    raise Crash from None
+
+        self.rig.on_tick = wedge
+        # The process ends at once. Here the pass unwinds, and its writes meet the fence.
+        with self.assertRaises((Crash, kubernetes_controller.LeaseLost)):
+            self.work(first)
+        self.rig.on_tick = None
+        silent = saved["exited"] - saved["since"]
+        self.assertGreater(silent, kubernetes_controller.PROGRESS_SECONDS)
+        self.assertLessEqual(
+            silent,
+            kubernetes_controller.PROGRESS_SECONDS
+            + kubernetes_controller.RENEW_DEADLINE_SECONDS
+            + 2 * kubernetes_controller.RETRY_SECONDS,
+        )
+        self.assertEqual(self.exits[0], ("controller-a", 1))
+        self.left_behind(saved["record"])
+        [name] = self.record()["stages"]["profile"]["jobs"]
+        second = self.controller("controller-b", ttl=ttl)
+        self.assertFalse(second.elect())
+        self.store.clock.advance(ttl)
+        self.assertTrue(second.elect())
+        self.rig.hold = set()
+        self.ready(second)
+        entry = self.record()["stages"]["profile"]
+        self.assertEqual((entry["status"], entry["attempt"], entry["jobs"]), ("passed", 1, [name]))
+        self.assertEqual(self.rig.kinds.count("profile"), 1)
+
     def test_a_restarted_controller_adopts_the_job_of_the_uid_its_record_names(self):
         # The uid survives the restart in the run record, so the new controller adopts the
         # Job the killed one created, and that Job alone.
@@ -2291,6 +2384,30 @@ class KeyCheckTests(ControllerTest):
         self.assertTrue(deletes and all(d.propagation == "Background" for d in deletes))
         self.rig.settle()
         self.assertEqual(self.rig.live_jobs(), [])
+
+
+class WeakKeyTests(ControllerTest):
+    def test_a_weak_key_stalls_the_fleet_until_a_request_after_the_fix(self):
+        self.rig.set_key("short-key")
+        controller = self.leader()
+        self.work(controller)
+        stalled = self.condition(fleet_resource.STALLED)
+        self.assertEqual((stalled["status"], stalled["reason"]), ("True", "InputRefused"))
+        self.assertIn(
+            f"the key {kubernetes_cluster.SECRET_KEY} of the Secret "
+            f"{kubernetes_cluster.SECRET_NAME} holds fewer than 32 random bytes",
+            stalled["message"],
+        )
+        self.assertNotIn("short-key", json.dumps(self.status()))
+        self.assertEqual(self.rig.kinds, ["key-check"])
+        # A resync starts no other key check while the stall holds.
+        self.store.clock.advance(self.settings.key_check_period)
+        controller.informer.resync()
+        self.work(controller)
+        self.assertEqual(self.rig.kinds, ["key-check"])
+        self.rig.set_key("ab" * 32)
+        self.annotate({fleet_resource.REQUESTED_AT: "2026-11-28T11:00:00Z"})
+        self.ready(controller)
 
 
 class ReplayTests(ControllerTest):

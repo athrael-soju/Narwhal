@@ -34,7 +34,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Any, Protocol, TypeVar, cast
 from urllib.parse import urlsplit
 
 from narwhal import provenance
@@ -61,7 +61,7 @@ from narwhal.runtime.kubernetes_api import (
 )
 
 from ..command_results import redact_secrets
-from ..serving.control_token import ROUTER_TOKEN_ENV
+from ..serving.control_token import BASE64URL_CHARACTERS, GENERATE, HEX_DIGITS, ROUTER_TOKEN_ENV
 from . import (
     cache_groups,
     deployment_status,
@@ -322,8 +322,11 @@ KEY_CHECK = "key-check"
 CREDENTIAL_FILE = "credential.json"
 HEX64 = re.compile(r"[0-9a-f]{64}")
 # The key check reports the HMAC of each credential its Job holds: the engine API key and the
-# routers' control token. Each HMAC goes in its own field.
+# routers' control token. Each HMAC goes in its own field. It also reports whether the engine API
+# key holds fewer than 32 random bytes, by the rule `plan` applies on SSH hosts, never the key.
+ENGINE_KEY_WEAK = "engine_key_weak"
 _KEY_HMAC = f"""import hashlib, hmac, json, os
+from narwhal.serving.control_token import token_problem
 salt = bytes.fromhex(open('/tmp/narwhal-in/salt').read().strip())
 names = {{"hmac_sha256": {API_KEY_ENV!r}, "control_hmac_sha256": {ROUTER_TOKEN_ENV!r}}}
 digests = {{
@@ -331,6 +334,8 @@ digests = {{
     for field, name in names.items()
     if name in os.environ
 }}
+if {API_KEY_ENV!r} in os.environ:
+    digests[{ENGINE_KEY_WEAK!r}] = token_problem(os.environ[{API_KEY_ENV!r}]) is not None
 with open('/tmp/narwhal-key.json', 'w') as out:
     json.dump(digests, out)
 """
@@ -352,6 +357,8 @@ _wall: Callable[[], float] = time.time
 # A failed request to the cluster: the API's own errors, or a kubectl that failed.
 ClusterError = KubernetesError
 
+_T = TypeVar("_T")
+
 
 class GateFailed(remote.StepFailed):
     """A gate Job failed. Exit status 1 is its check's rejection, as on an SSH host."""
@@ -365,6 +372,13 @@ class JobReplaced(ValueError):
     """A Job under a gate's name is not the one its attempt created.
 
     Another client deleted that Job and made this one, so its log is no evidence of the gate.
+    """
+
+
+class KeyRefused(InputError):
+    """The Secret that spec.engines.apiKeySecret names holds an engine API key too weak to use.
+
+    The key check finds it before any engine starts. The message names the Secret, never the key.
     """
 
 
@@ -646,6 +660,52 @@ class ApiCluster:
 
     def log(self, pod: str, container: str) -> bytes:
         return self.client.log(pod, container=container, limit_bytes=LOG_BYTES)
+
+
+class Answered:
+    """A `Cluster` that calls `answered()` after each request the API server answers.
+
+    The fleet controller counts each answer as progress of the pass that sent the request.
+    """
+
+    def __init__(self, cluster: Cluster, answered: Callable[[], None]) -> None:
+        self.cluster = cluster
+        self.answered = answered
+        self.namespace = cluster.namespace
+
+    def _call(self, call: Callable[[], _T]) -> _T:
+        try:
+            found = call()
+        except KubernetesError as error:
+            # A refusal is an answer. An outage, or a write whose reply was lost, is none.
+            if error.code and not isinstance(error, Unavailable | OutcomeUnknown):
+                self.answered()
+            raise
+        self.answered()
+        return found
+
+    def get(self, kind: Kind, name: str) -> dict[str, Any] | None:
+        return self._call(lambda: self.cluster.get(kind, name))
+
+    def list(self, kind: Kind, labels: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+        return self._call(lambda: self.cluster.list(kind, labels))
+
+    def create(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        return self._call(lambda: self.cluster.create(kind, obj))
+
+    def apply(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        return self._call(lambda: self.cluster.apply(kind, obj))
+
+    def patch(
+        self, kind: Kind, name: str, operations: Sequence[Mapping[str, Any]]
+    ) -> dict[str, Any]:
+        return self._call(lambda: self.cluster.patch(kind, name, operations))
+
+    def delete(self, kind: Kind, name: str, *, uid: str | None = None) -> bool:
+        return self._call(lambda: self.cluster.delete(kind, name, uid=uid))
+
+    def log(self, pod: str, container: str) -> bytes:
+        return self._call(lambda: self.cluster.log(pod, container))
 
 
 def in_cluster(env: Mapping[str, str], logs: Path) -> Cluster:
@@ -2273,6 +2333,8 @@ class KubernetesDeployment:
         # The uid of each gate Job this process created or adopted, by name: the gate reads
         # that Job alone, whatever holds its name later.
         self._uids: dict[str, str] = {}
+        # The fleet's pods being deleted on each gate Job's node as the Job was made, by name.
+        self._old_pods: dict[str, list[str]] = {}
         # The key check's salt and HMAC, until the run directory can keep them.
         self._credential: dict[str, str] | None = None
         self.state_root = state_root
@@ -2285,6 +2347,9 @@ class KubernetesDeployment:
         self._topology: dict[str, str] | None = None
         # The spec.timeouts limit of the stage attempt each thread runs, as `current`.
         self.limits = threading.local()
+        # Called at each wait of a stage and with each answer of the API server, as the fleet
+        # controller's sign that its pass makes progress.
+        self.progress: Callable[[], None] | None = None
 
     # The runner.
 
@@ -2416,7 +2481,8 @@ class KubernetesDeployment:
 
     def cluster(self, context: StageContext | None = None) -> Cluster:
         logs = context.directory / "logs" if context is not None else self.directory / "live"
-        return self._cluster(self.env, logs)
+        cluster = self._cluster(self.env, logs)
+        return cluster if self.progress is None else Answered(cluster, self.progress)
 
     @staticmethod
     def node_lost(cluster: Cluster, name: str) -> str:
@@ -2582,6 +2648,20 @@ class KubernetesDeployment:
             kept = self.state_root / keep
             if kept.is_dir() and not kept.is_symlink():
                 shutil.rmtree(kept, ignore_errors=True)
+        if (secret := api_key_secret(self.env)) is not None:
+            weak = reported.get(ENGINE_KEY_WEAK)
+            if not isinstance(weak, bool):
+                raise GateOutputError(f"Job {name} reported no check of the engine API key")
+            if weak:
+                raise KeyRefused(
+                    [
+                        f"spec.engines.apiKeySecret: the key {secret['key']} of the Secret "
+                        f"{secret['name']} holds fewer than 32 random bytes. Put {HEX_DIGITS} hex "
+                        f"digits or {BASE64URL_CHARACTERS} base64url characters, such as "
+                        f"{GENERATE} prints, in a new Secret and name it in "
+                        "spec.engines.apiKeySecret"
+                    ]
+                )
         return digests
 
     def owner(self) -> Owner:
@@ -2821,6 +2901,8 @@ class KubernetesDeployment:
     def pause(self, seconds: float) -> None:
         """Wait `seconds` between two reads of a wait, unless the stage attempt ran out of time."""
         self.check_limit()
+        if self.progress is not None:
+            self.progress()
         self.sleep(seconds)
 
     def check_limit(self) -> None:
@@ -3006,7 +3088,9 @@ class KubernetesDeployment:
             record(names)
         recorded: Mapping[str, str] = getattr(context, "job_uids", None) or {}
         record_uid = getattr(context, "record_job_uid", None)
-        for name, inputs, document in built:
+        for gate, (name, inputs, document) in zip(gates, built, strict=True):
+            # A refusal at admission may come from these, even once they are gone.
+            self._old_pods[name] = self.old_pods(cluster, gate.node, {}) if gate.node else []
             if isinstance(context, _LiveContext):
                 # A live check never adopts a Job: one under its name is an earlier check's.
                 self.remove(cluster, JOB, name)
@@ -3138,6 +3222,7 @@ class KubernetesDeployment:
             for pod in pods:
                 if cause := never_runs(pod, scheduled=False):
                     self.remove(cluster, JOB, name)
+                    self._refused_for_old_pods(context, cluster, gate, name, pod, cause, deadline)
                     raise GateFailed(here, f"Job {name}", 4, cause, context.directory / "logs")
             if gate.node and (
                 why := self._patient(
@@ -3189,7 +3274,8 @@ class KubernetesDeployment:
             if gate.files:
                 self._patient(name, limit, lambda: self.remove(cluster, CONFIG_MAP, name))
             raise Interrupted(f"Job {name}: {why}; the next pass runs the gate again")
-        if failed and pod and never_runs(pod, scheduled=False):
+        if failed and pod and (cause := never_runs(pod, scheduled=False)):
+            self._refused_for_old_pods(context, cluster, gate, name, pod, cause, deadline)
             # A pod the kubelet refused ran nothing, so it has no log to read.
             output = ""
         else:
@@ -3212,6 +3298,77 @@ class KubernetesDeployment:
             )
         files = {} if gate.plain else gate_files(output)
         return GateResult(name, log, output, files, pod)
+
+    def old_pods(self, cluster: Cluster, node: str, pod: Mapping[str, Any]) -> list[str]:
+        """Return the fleet's engine and gate pods, but `pod`, that are being deleted on `node`.
+
+        Such a pod holds its node's resources, such as GPUs, until the kubelet ends it. The pods
+        are found by their labels, since their StatefulSet or Job may be gone.
+        """
+        uid = (pod.get("metadata") or {}).get("uid")
+        found = set()
+        for component in (kubernetes_objects.ENGINE, kubernetes_objects.GATE):
+            for other in cluster.list(POD, kubernetes_objects.labels(component)):
+                meta = other.get("metadata") or {}
+                on_node = (other.get("spec") or {}).get("nodeName") == node
+                if on_node and meta.get("uid") != uid and meta.get("deletionTimestamp"):
+                    found.add(str(meta.get("name")))
+        return sorted(found)
+
+    def _refused_for_old_pods(
+        self,
+        context: StageContext,
+        cluster: Cluster,
+        gate: Gate,
+        name: str,
+        pod: Mapping[str, Any],
+        cause: str,
+        deadline: float,
+    ) -> None:
+        """Interrupt a gate the kubelet refused for want of what the fleet's old pods still hold.
+
+        A node that returns ends the pods deleted while it was lost only then, and refuses a new
+        pod meanwhile with `OutOf<resource>`. The gate waits for them to go, within its own and
+        its stage's limit, and the next pass runs it again. Without such a pod, now or as the Job
+        was made, the refusal is a shortage, and this returns for the caller to fail the gate.
+        """
+        reason = str((pod.get("status") or {}).get("reason") or "")
+        if not gate.node or not reason.startswith("OutOf"):
+            return
+        old = sorted({*self.old_pods(cluster, gate.node, pod), *self._old_pods.get(name, [])})
+        if not old:
+            return
+        self.remove(cluster, JOB, name)
+        if gate.files:
+            self.remove(cluster, CONFIG_MAP, name)
+        self.announce(
+            f"Job {name}: {cause}; waiting for the fleet's pods {', '.join(old)}, which node "
+            f"{gate.node} still ends, to go"
+        )
+        while left := self.old_pods(cluster, gate.node, pod):
+            if why := self.node_lost(cluster, gate.node):
+                raise NodeLost(
+                    f"Job {name} cannot run: node {gate.node} {why}; "
+                    + (
+                        self.node_gone(gate.node)
+                        if why == GONE
+                        else "the controller tries again once the node is Ready"
+                    )
+                )
+            if self.clock() > deadline:
+                raise GateFailed(
+                    gate.node,
+                    f"Job {name}",
+                    4,
+                    f"{cause}; the fleet's pods {', '.join(left)} being deleted on node "
+                    f"{gate.node} still hold it",
+                    context.directory / "logs",
+                )
+            self.pause(POLL_SECONDS)
+        raise Interrupted(
+            f"Job {name}: {cause}, while the fleet's pods {', '.join(old)} being deleted on node "
+            f"{gate.node} held its resources. They are gone, and the next pass runs the gate again"
+        )
 
     def gates(
         self, context: StageContext, gates: Sequence[Gate], into: Path | None = None
@@ -3801,7 +3958,7 @@ class KubernetesDeployment:
                 )
                 for role in unpinned
             }
-            tree = self.pin_tree(trees)
+            tree = self.tree_to_pin(trees)
             for role in unpinned:
                 derived.put(self.env, _node(role), "MODEL_TREE_SHA256", tree, PINNED_TREE)
         self._topology = derived.written()
@@ -3893,6 +4050,9 @@ class KubernetesDeployment:
             # The resource the nodes offered, which the engine pods then request.
             values[GPU_RESOURCE] = self.gpu_resource()
         write_environment(context.directory / "config" / TOPOLOGY_ENV, values)
+        if unpinned:
+            # Pinned last, once every check holds: a discover that fails leaves no pin.
+            self.pin_tree(tree)
         return Outcome({"topology": derived.product()})
 
     def pinned_tree(self) -> str | None:
@@ -3906,12 +4066,12 @@ class KubernetesDeployment:
             raise ValueError(f"{self.directory / TREE_PIN_FILE} holds no tree digest")
         return tree
 
-    def pin_tree(self, trees: Mapping[str, str]) -> str:
-        """Return the tree the engines of `trees` must hold, pinning it on first use.
+    def tree_to_pin(self, trees: Mapping[str, str]) -> str:
+        """Return the tree the engines of `trees` must hold.
 
         `trees` maps each engine to its checkpoint tree digest. The tree is the one pinned already,
-        else the one they all hold, which this call pins. A later discover of the fleet then refuses
-        a tree that changed. Raises `ValueError` when the engines hold different trees.
+        else the one they all hold, which `pin_tree` pins once `discover` passes. Raises
+        `ValueError` when the engines hold different trees.
         """
         pinned = self.pinned_tree()
         if pinned is not None:
@@ -3923,10 +4083,17 @@ class KubernetesDeployment:
                 "the engine nodes hold different checkpoint trees, so discover pins none: "
                 f"{listed}; stage one tree on every node, or set spec.engines.model.treeSha256"
             )
-        tree = found.pop()
+        return found.pop()
+
+    def pin_tree(self, tree: str) -> None:
+        """Pin `tree` in the run directory unless a tree is pinned already.
+
+        A later discover of the fleet then refuses a tree that changed.
+        """
+        if self.pinned_tree() is not None:
+            return
         _private(self.directory / TREE_PIN_FILE, {"tree_sha256": tree, "at": self.clock()})
         self.announce(f"discover: pinned the checkpoint tree {tree}")
-        return tree
 
     def _discovery_jobs(
         self,

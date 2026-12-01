@@ -671,9 +671,9 @@ _ENGINES = _object(
                 "name": _string("The served model name", 256, min_length=1, pattern=_PRINTABLE),
                 "treeSha256": _string(
                     "The checkpoint's model_tree_sha256, required on SSH hosts and with fetch. "
-                    "Without it on Kubernetes, the first discover pins the tree every engine "
-                    "node holds, reports it in status.model.treeSha256, and every later "
-                    "discover of the fleet refuses another tree",
+                    "Without it on Kubernetes, the first discover that passes pins the tree "
+                    "every engine node holds, reports it in status.model.treeSha256, and every "
+                    "later discover of the fleet refuses another tree",
                     64,
                     pattern=_SHA256,
                 ),
@@ -780,7 +780,8 @@ _ENGINES = _object(
             ],
         },
         "apiKeySecret": _object(
-            "The Secret that holds the engines' API key. Name a new Secret to rotate the key. "
+            "The Secret that holds the engines' API key. The key check refuses a key under 32 "
+            "random bytes before any engine starts. Name a new Secret to rotate the key. "
             f"Without it, the controller generates the Secret {ENGINE_KEY_SECRET['name']}, "
             f"key {ENGINE_KEY_SECRET['key']}, which the fleet owns",
             {
@@ -978,7 +979,9 @@ _HAPROXY = _object(
 )
 
 _TIMEOUTS = _object(
-    "Seconds a stage may run",
+    "Seconds a stage may run. On Kubernetes the limit covers a whole stage attempt, with its "
+    "Jobs and waits. On SSH hosts it covers each command a stage runs, on a host or on the "
+    "workstation",
     {
         "defaultSeconds": _integer("Every stage's limit", 1, WEEK_SECONDS),
         "stages": _object(
@@ -1442,9 +1445,9 @@ _STATUS = _object(
             "The checkpoint discover pinned",
             {
                 "treeSha256": _string(
-                    "The tree the first discover found on every engine node, for a fleet that "
-                    "sets no spec.engines.model.treeSha256. Every later discover of this fleet "
-                    "refuses another tree",
+                    "The tree the first discover that passed found on every engine node, for a "
+                    "fleet that sets no spec.engines.model.treeSha256. Every later discover of "
+                    "this fleet refuses another tree",
                     64,
                     pattern=_SHA256,
                 )

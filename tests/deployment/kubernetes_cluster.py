@@ -49,7 +49,7 @@ from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.role_env import helpers, write_environment
 from narwhal.runtime.kubernetes_api import ApiClient, Connection
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.serving.control_token import ROUTER_TOKEN_ENV, token_problem
 
 
 def _clone(value: Any) -> Any:
@@ -3343,8 +3343,8 @@ NARWHAL_IMAGE = "registry.example/narwhal@sha256:" + "a" * 64
 FABRIC_IMAGE = "registry.example/fabric@sha256:" + "b" * 64
 HAPROXY_IMAGE = "registry.example/haproxy@sha256:" + "c" * 64
 TREE = "f" * 64
-# The engine API key, which only the Secret holds.
-SECRET = "engine-key-value"
+# The engine API key, which only the Secret holds: 47 base64url characters.
+SECRET = "engine-key-value-" + "k" * 30
 CHART = Path(__file__).resolve().parents[2] / "deploy/helm/narwhal"
 SECRET_NAME = "engine-key-v1"
 SECRET_KEY = "api-key"
@@ -3996,18 +3996,26 @@ class Rig:
                 files[name] = b"{}"
         return files
 
-    def key_hmacs(self, entry: Mapping[str, Any]) -> dict[str, str]:
+    def key_hmacs(self, entry: Mapping[str, Any]) -> dict[str, Any]:
         """Return what a key check reports under the salt its inputs gave it.
 
-        The report holds the HMAC of the key in the engines' Secret now, and of the token in the
-        routers' Secret when its Job holds that.
+        The report holds the HMAC of the key in the engines' Secret now, whether that key holds
+        fewer than 32 random bytes, and the HMAC of the token in the routers' Secret when its Job
+        holds that.
         """
         salt = bytes.fromhex(self.files(entry)["salt"].decode())
-        reported = {"hmac_sha256": self.secret_hmac(self.secret, salt)}
+        reported: dict[str, Any] = {"hmac_sha256": self.secret_hmac(self.secret, salt)}
+        reported[kubernetes_target.ENGINE_KEY_WEAK] = token_problem(self.secret_value()) is not None
         reference = (entry["env"].get(ROUTER_TOKEN_ENV) or {}).get("valueFrom", {})
         if reference.get("secretKeyRef") == self.control_secret:
             reported["control_hmac_sha256"] = self.secret_hmac(self.control_secret, salt)
         return reported
+
+    def secret_value(self, reference: Mapping[str, str] | None = None) -> str:
+        """Return the value in the engines' Secret, or in the Secret `reference` names."""
+        reference = reference or self.secret
+        secret = self.store.get(SECRET_KIND, NAMESPACE, reference["name"])
+        return base64.b64decode(secret["data"][reference["key"]]).decode()
 
     def secret_hmac(self, reference: Mapping[str, str], salt: bytes) -> str:
         secret = self.store.get(SECRET_KIND, NAMESPACE, reference["name"])

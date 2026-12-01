@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal.example.com/schema-sha256": "826abb944f14f33801cc9d176c4e9882e552ba04967232c5f53a965060f54250"
+    "narwhal.example.com/schema-sha256": "5f4e116780fd81a0f4cec6608239fe5a87fc065123801bc0b073a25617f744b8"
 spec:
   group: "narwhal.example.com"
   names:
@@ -94,7 +94,7 @@ spec:
                           pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
                         treeSha256:
                           type: "string"
-                          description: "The checkpoint's model_tree_sha256, required on SSH hosts and with fetch. Without it on Kubernetes, the first discover pins the tree every engine node holds, reports it in status.model.treeSha256, and every later discover of the fleet refuses another tree"
+                          description: "The checkpoint's model_tree_sha256, required on SSH hosts and with fetch. Without it on Kubernetes, the first discover that passes pins the tree every engine node holds, reports it in status.model.treeSha256, and every later discover of the fleet refuses another tree"
                           maxLength: 64
                           pattern: "^[0-9a-f]{64}$"
                         file:
@@ -436,7 +436,7 @@ spec:
                           message: "a label key holds at most 317 characters"
                     apiKeySecret:
                       type: "object"
-                      description: "The Secret that holds the engines' API key. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns"
+                      description: "The Secret that holds the engines' API key. The key check refuses a key under 32 random bytes before any engine starts. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns"
                       properties:
                         name:
                           type: "string"
@@ -1050,7 +1050,7 @@ spec:
                       default: "cluster.local"
                 timeouts:
                   type: "object"
-                  description: "Seconds a stage may run"
+                  description: "Seconds a stage may run. On Kubernetes the limit covers a whole stage attempt, with its Jobs and waits. On SSH hosts it covers each command a stage runs, on a host or on the workstation"
                   properties:
                     defaultSeconds:
                       type: "integer"
@@ -1963,7 +1963,7 @@ spec:
                   properties:
                     treeSha256:
                       type: "string"
-                      description: "The tree the first discover found on every engine node, for a fleet that sets no spec.engines.model.treeSha256. Every later discover of this fleet refuses another tree"
+                      description: "The tree the first discover that passed found on every engine node, for a fleet that sets no spec.engines.model.treeSha256. Every later discover of this fleet refuses another tree"
                       maxLength: 64
                       pattern: "^[0-9a-f]{64}$"
                 previousRuns:
