@@ -174,8 +174,6 @@ A retry excludes every engine whose leg failed earlier in the same request. An e
 
 A decode leg that could not connect never reached its engine, so it read none of the producer's KV. The retry may prefill on the same producer. Each exclusion lasts for that request only. The failure also counts toward the engine's [breaker](../concepts/03-Failure-and-State.md#failure-evidence). After `recovery.eject_after` connect failures in a row (3 by default), the router ejects the engine.
 
-With one prefill engine and two decode engines, a request whose decode engine just died retries once on the two engines left. The client gets the retry's answer.
-
 When no live engine outside the exclusions can take a role's legs, the request ends with HTTP `503` and error type `backend_unavailable`. Under [aggregate fallback](../concepts/02-Role-Control.md#aggregate-fallback), an unpinned engine of the other role can still take them. The journal records reason `no_engine`, and the final attempt entry carries `retry_reason` `not_dispatched`.
 
 In `predictive` mode, a retry skips the TTFT check and runs the [decode admission check for retries](../configuration/02-Serving-and-Role-Control.md#retry-pricing).

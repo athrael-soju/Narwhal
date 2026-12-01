@@ -6,8 +6,6 @@ description: How Narwhal runs llama.cpp engines in a development fleet, with the
 
 The `llamacpp` backend routes requests over `llama-server` processes. `narwhal deploy run --target local` starts them directly from a template with `"start": "direct"`. [The quick start](Quick-Start.md) covers the commands. The [`narwhal dev` reference](../cli/Dev.md) lists their options and fleet file fields.
 
-The backend serves development fleets on one host. A [deployed fleet](../Deploy.md) uses vLLM, SGLang or TensorRT-LLM.
-
 ## Templates
 
 Narwhal installs two templates that start llama.cpp engines:
@@ -48,7 +46,7 @@ Narwhal installs two templates that start llama.cpp engines:
 | `--host`, `--port` | `127.0.0.1` and the engine's port |
 | `--parallel` | `runtime.slots` |
 | `--ctx-size` | `runtime.context_tokens` times `runtime.slots`, which the server divides among its slots |
-| `--threads` | The CPUs the process may use less one, divided among the engines and rounded down, from 1 to 8. A container's CPU quota (cgroup v1 or v2) caps the CPUs, rounded up. Engines in a `docker run --cpus` container or a Kubernetes pod with a CPU limit then do not oversubscribe it |
+| `--threads` | The CPUs the process may use less one, divided among the engines and rounded down, from 1 to 8. A container's CPU quota (cgroup v1 or v2) caps the CPUs, rounded up. |
 | `--n-gpu-layers` | `all`, or `0` with the CPU build or `spec.local.accelerator: none` |
 | `--cache-ram` | `0`, which turns off the server's host prompt cache |
 | `--slot-save-path` | The `slot-files` directory in the run's `engine-start` attempt directory, shared by every engine |
@@ -80,7 +78,6 @@ The engines publish `llamacpp:` series on `/metrics`. The router reads `llamacpp
 
 ## Limits
 
-- Engine attestation, the profiling sweep of `narwhal-profile` and KV transfer evidence apply to vLLM, SGLang and TensorRT-LLM fleets.
+- Engine attestation, the profiling sweep of `narwhal-profile`, KV transfer evidence and the [deployment stages](../Deploy.md) apply to vLLM, SGLang and TensorRT-LLM fleets.
 - A llama.cpp fleet has no engine contract, so its router refuses to [join or remove an engine](../operate/08-Joining-and-Removing-Engines.md) at runtime.
-- `narwhal-engine` and the [deployment stages](../Deploy.md) launch vLLM, SGLang and TensorRT-LLM engines.
 - The backend runs on x86-64 Linux and under WSL2, with every engine of a fleet on one host.
