@@ -1,5 +1,3 @@
-"""Check schema identity, JSONL diagnostics and versioned writer boundaries."""
-
 import json
 import tempfile
 import unittest
@@ -20,10 +18,7 @@ from narwhal.contracts import (
 
 
 class ContractTests(unittest.TestCase):
-    """Every registered contract accepts exactly its declared current version."""
-
     def test_all_current_contracts_round_trip_and_reject_other_versions(self):
-        """Schema validation rejects booleans, old revisions and future revisions."""
         for name in CONTRACTS:
             doc = versioned(name, {"value": 1})
             self.assertEqual(validate_document(doc, name), current(name))
@@ -34,7 +29,6 @@ class ContractTests(unittest.TestCase):
             for value in invalid:
                 with self.subTest(name=name, value=value), self.assertRaises(ContractVersionError):
                     validate_document({**doc, "schema_version": value}, name)
-            # A reader accepts the older versions it migrates.
             for value in older:
                 with self.subTest(name=name, older=value):
                     self.assertEqual(
@@ -43,7 +37,6 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(set(manifest()["contracts"]), set(CONTRACTS))
 
     def test_writer_owns_schema_fields(self):
-        """Supplying schema or schema_version to the writer raises ValueError."""
         for field in ("schema", "schema_version"):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
                 versioned(JOURNAL, {field: 1})
@@ -63,7 +56,6 @@ class ContractTests(unittest.TestCase):
             validate_any_document({}, ())
 
     def test_jsonl_accepts_metadata_and_numbers_bad_lines(self):
-        """The JSONL reader accepts metadata and data rows and reports malformed line numbers."""
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "rows.jsonl"
             rows = [

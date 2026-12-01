@@ -1,9 +1,4 @@
-"""`narwhal-engine inspect-host`: check an engine host against its launch record before launch.
-
-The inspection runs every check, records what it observed in `host-inspection.json`, and fails
-when any check failed, naming each one. A check that cannot run, such as a missing tool, fails
-that check only.
-"""
+"""`narwhal-engine inspect-host`: check an engine host against its launch record before launch."""
 
 from __future__ import annotations
 
@@ -30,9 +25,8 @@ from .runtime import digest
 SCHEMA = "narwhal.host-inspection"
 EVIDENCE = "host-inspection.json"
 LOG = "inspection.log"
-# Holds the label of the containers the inspection runs, so a timed-out run can be removed.
+# Label of the containers the inspection runs, to remove one after a timeout.
 OWNER = "docker-owner.json"
-# The launch record fields that fix the engine's allocation and launch policy.
 ALLOCATION = (
     "role",
     "accelerator",
@@ -43,9 +37,7 @@ ALLOCATION = (
     "transfer",
     "environment",
 )
-# Prints the credentials of a process that the engine image starts, with its user namespace
-# mappings. The serving container runs as the image's user with the image's groups, because
-# its launch sets neither.
+# Prints the credentials of a process the engine image starts, and its user namespace mappings.
 CREDENTIALS = (
     "import json, os; print(json.dumps({'uid': os.getuid(), 'gid': os.getgid(), "
     "'groups': sorted(set(os.getgroups())), "
@@ -53,6 +45,9 @@ CREDENTIALS = (
     "'gid_map': open('/proc/self/gid_map').read()}))"
 )
 ACL = "system.posix_acl_access"
+NETWORK_DEVICES = Path("/sys/class/net")
+# The values UCX reads as yes for a boolean setting such as UCX_TCP_BRIDGE_ENABLE.
+UCX_YES = {"y", "yes", "on", "1"}
 
 
 class Inputs(NamedTuple):
@@ -73,8 +68,7 @@ class Inputs(NamedTuple):
 def load_inputs(env: Mapping[str, str], backend: str, out: Path) -> Inputs:
     """Read the launch record and build the plan that `prepare` would, without writing it.
 
-    `out` stands in for the launch directory, which does not exist yet. The inspection reads
-    only the plan's addresses, ports and devices.
+    `out` stands in for the launch directory, which does not exist yet.
     """
     source = Path(env["NARWHAL_ENGINE_LAUNCH_CONFIG"])
     record = json.loads(source.read_text())
@@ -82,8 +76,7 @@ def load_inputs(env: Mapping[str, str], backend: str, out: Path) -> Inputs:
         raise ValueError(f"{source}: expected a JSON object")
     plan, values = build(record, dict(env), out, backend=backend)
     inputs = Inputs(source, record, plan, values, env, backend)
-    # The checks read these inputs. A missing or malformed input is an input error and not a
-    # failed check, so it stops the inspection before any check runs.
+    # A missing or malformed input stops the inspection as an input error, not a failed check.
     for name in ("NARWHAL_FABRIC_INTERFACE", f"NARWHAL_NODE_{inputs.node}_IP", "NARWHAL_RUN_DIR"):
         if not env.get(name):
             raise KeyError(name)
@@ -108,11 +101,7 @@ def attestation_address(env: Mapping[str, str], node: str) -> tuple[str, int]:
 def can_read_write(info: os.stat_result, uid: int, gid: int, groups: list[int]) -> bool:
     """Whether a process with these credentials may open the file for reading and writing.
 
-    Root may. Otherwise the owner bits apply to the owner, the group bits to a member of the
-    file's group, and the other bits to everyone else, as the kernel's mode check applies them.
-    The IDs must be those of the inspection's user namespace. The file must carry no access
-    control list, because the mask of a list replaces the group bits. The inspection refuses
-    the other cases before it calls this function.
+    The IDs must be those of the inspection's user namespace, and the file must have no ACL.
     """
     if uid == 0:
         return True
@@ -140,12 +129,7 @@ def _mapping(text: str) -> list[list[str]]:
 
 
 def same_ids(credentials: Mapping[str, object]) -> list[str]:
-    """Why the engine user's IDs differ from those this inspection reads device owners in.
-
-    The inspection reads each device's owner and group in its own user namespace. Those match
-    the engine user's IDs only when the engine runs in the same namespace. A native engine
-    does. A container does, unless rootless Docker or userns-remap gives it its own namespace.
-    """
+    """Why the engine user's IDs differ from those this inspection reads device owners in."""
     problems = []
     for name in ("uid_map", "gid_map"):
         mapping = credentials.get(name)
@@ -175,7 +159,6 @@ class _Inspection:
         self.failures: list[str] = []
         self.image_id: str | None = None
         self.user: dict | None = None
-        # The device nodes of the selected GPUs and those every GPU needs.
         self.gpu_devices: list[str] = []
 
     def run(self) -> dict:
@@ -258,8 +241,6 @@ class _Inspection:
         required += [(f"GPU {gpu['id']}", gpu["device"]) for gpu in selected]
         self.gpu_devices = list(dict.fromkeys([*common, *(device for _, device in required)]))
         if self.inputs.backend == "container":
-            # The launch maps these device nodes into the container, so they must be the nodes
-            # of the GPUs that gpu_ids selects.
             for owner, device in required:
                 if device not in self.record["accelerator_devices"]:
                     problems.append(f"accelerator_devices lacks {device} for {owner}")
@@ -327,8 +308,7 @@ class _Inspection:
         self.user = user
 
     def model(self, observed: dict) -> None:
-        # Prepare reads the model through the same function, so the two follow the same links
-        # and refuse the same entries.
+        # The same function as prepare, so both follow the same links and refuse the same entries.
         config = Path(self.inputs.env["NARWHAL_MODEL_DIR"]) / "config.json"
         observed["config_sha256"] = digest(config)
         files = verify_model(self.inputs.plan, self.inputs.env, self.inputs.backend)
@@ -345,7 +325,8 @@ class _Inspection:
     def fabric_interface(self, observed: dict) -> None:
         name = self.inputs.env["NARWHAL_FABRIC_INTERFACE"]
         address = ipaddress.ip_address(self.inputs.env[f"NARWHAL_NODE_{self.inputs.node}_IP"])
-        interfaces = json.loads(self.command(["ip", "-json", "address", "show", "dev", name]))
+        every = json.loads(self.command(["ip", "-json", "address", "show"]))
+        interfaces = [entry for entry in every if entry.get("ifname") == name]
         if not interfaces:
             raise CheckFailed(f"{name} is not an interface on this host")
         flags = interfaces[0].get("flags", [])
@@ -364,8 +345,36 @@ class _Inspection:
             problems.append(f"{name} is down")
         if str(address) not in {str(ipaddress.ip_address(local)) for local in addresses}:
             problems.append(f"{name} does not hold NARWHAL_NODE_{self.inputs.node}_IP {address}")
+        if self.record["transfer"]["transport"] == "ucx_tcp":
+            problems += self.ucx_tcp_devices(observed, every)
         if problems:
             raise CheckFailed("; ".join(problems))
+
+    def ucx_tcp_devices(self, observed: dict, interfaces: list[dict]) -> list[str]:
+        """Refuse a bridge in UCX_NET_DEVICES, which UCX's TCP transport does not list.
+
+        UCX lists a bridge only with UCX_TCP_BRIDGE_ENABLE set. The devices it offers are the
+        interfaces that are up, running and addressed, and no bridge.
+        """
+        values = self.inputs.values
+        if values.get("UCX_TCP_BRIDGE_ENABLE", "n").lower() in UCX_YES:
+            return []
+        named = [d for d in values.get("UCX_NET_DEVICES", "").split(",") if d.strip()]
+        bridges = [d for d in named if (NETWORK_DEVICES / d / "bridge").is_dir()]
+        offered = [
+            str(entry["ifname"])
+            for entry in interfaces
+            if {"UP", "LOWER_UP"} <= set(entry.get("flags", []))
+            and any("local" in found for found in entry.get("addr_info", []))
+            and not (NETWORK_DEVICES / str(entry["ifname"]) / "bridge").is_dir()
+        ]
+        observed["ucx_tcp_devices"] = offered
+        return [
+            f"UCX_NET_DEVICES names {device}, a bridge, which UCX does not list as a TCP device "
+            f"unless UCX_TCP_BRIDGE_ENABLE is y; UCX offers {', '.join(offered) or 'none'}; set "
+            "spec.engines.fabricInterface, or this engine's in spec.engines.nodes, to one of them"
+            for device in bridges
+        ]
 
     def ports(self, observed: dict) -> None:
         plan, node = self.inputs.plan, self.inputs.node
@@ -374,8 +383,7 @@ class _Inspection:
         host, port = endpoint.hostname, endpoint.port
         if host is None or port is None:
             raise CheckFailed(f"the engine URL {plan['endpoint']} names no host and port")
-        # A native engine binds the endpoint's host. A container engine on the host network
-        # binds every address of the endpoint's family, as the plan's serving arguments say.
+        # A native engine binds the endpoint's host; a host-network container binds its family.
         if self.inputs.backend != "native":
             host = "::" if ":" in host else "0.0.0.0"
         engine = plan_launcher(plan)
@@ -417,11 +425,7 @@ class _Inspection:
     def ucx_ports(self, observed: dict) -> list[str]:
         """UCX over TCP listens on a free port of NARWHAL_UCX_TCP_PORT_RANGE at the fabric address.
 
-        Each TP rank opens one listener on each transfer device. It takes a port of the range
-        that it can bind. The range therefore needs that many free ports, not every port.
-
-        A port that a recently closed outgoing connection holds in TIME-WAIT cannot be bound
-        until the kernel releases it. That is why other ports of the range may be busy.
+        Each TP rank opens one listener on each transfer device, so the range needs that many ports.
         """
         value = self.inputs.values["UCX_TCP_PORT_RANGE"]
         source = self.inputs.env[f"NARWHAL_NODE_{self.inputs.node}_IP"]

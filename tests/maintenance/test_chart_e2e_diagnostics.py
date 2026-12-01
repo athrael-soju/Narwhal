@@ -1,5 +1,3 @@
-"""The chart e2e's failure diagnostics keep why a router fenced, exited or restarted."""
-
 from __future__ import annotations
 
 import unittest
@@ -16,8 +14,6 @@ INFO:     10.244.2.5:36252 - "GET /narwhal/targets HTTP/1.0" 503 Service Unavail
 
 
 class Cluster:
-    """Two router pods: router-1 restarted once after its first container exited 3."""
-
     def __init__(self) -> None:
         self.calls: list[tuple[str, ...]] = []
 

@@ -1,5 +1,3 @@
-"""A Kubernetes launch plan, its engine pod's steps and the check of the pod's records."""
-
 import contextlib
 import copy
 import io
@@ -165,9 +163,6 @@ class KubernetesLaunchTests(unittest.TestCase):
             sidecar["command"][-4:],
             ["--run", str(kubernetes.LAUNCH_MOUNT), "--pod-evidence", str(pod.STATE)],
         )
-        # The sidecar runs as its own user, so root in the engine container, which has no
-        # CAP_SYS_PTRACE or CAP_DAC_OVERRIDE, reaches neither its token nor its evidence. Its
-        # primary group is the gate Jobs', which it shares its published attempt with.
         self.assertEqual(
             sidecar["securityContext"],
             {
@@ -190,7 +185,6 @@ class KubernetesLaunchTests(unittest.TestCase):
         context = spec["containers"][1]["securityContext"]
         self.assertEqual((context["runAsUser"], context["runAsGroup"]), (20001, 30000))
         self.assertEqual(spec["initContainers"][0]["command"][-1], "20001")
-        # No container of the pod reads through a supplementary group.
         self.assertNotIn("supplementalGroups", spec.get("securityContext") or {})
         for refused in ("0", "root", "-1", "4294967296"):
             with self.subTest(refused), self.assertRaisesRegex(ValueError, "non-root user ID"):
@@ -204,9 +198,6 @@ class KubernetesLaunchTests(unittest.TestCase):
             launch,
             {"name": kubernetes.LAUNCH_VOLUME, "mountPath": "/narwhal-launch", "readOnly": True},
         )
-        # The sidecar's launch files: the plan, checked against the hook copy, and the
-        # environment file, checked against the plan's digest of it. The check of the pod
-        # comes later, in the pod's annotation.
         [launch_map] = [
             item
             for item in manifests["configMaps"]
@@ -220,7 +211,6 @@ class KubernetesLaunchTests(unittest.TestCase):
         self.assertNotIn("readOnly", mounts[str(pod.STATE)])
         self.assertNotIn("subPathExpr", mounts[str(pod.STATE)])
         self.assertEqual(mounts[str(pod.ENGINE)]["name"], "narwhal-engine")
-        # Only the sidecar holds the service account's token.
         self.assertTrue(mounts["/var/run/secrets/kubernetes.io/serviceaccount"]["readOnly"])
         engine_mounts = {mount["name"] for mount in engine["volumeMounts"]}
         self.assertIn("narwhal-engine", engine_mounts)
@@ -243,12 +233,9 @@ class KubernetesLaunchTests(unittest.TestCase):
         self.assertEqual(spec["runtimeClassName"], "nvidia")
 
     def test_the_sidecar_never_runs_as_the_user_of_the_gates_that_read_its_evidence(self):
-        # That user would read the sidecar's private files, such as an attempt kept private
-        # for holding the engine's key, and could rewrite its evidence.
         for env in (
             {kubernetes.SIDECAR_USER_ENV: str(kubernetes.DEFAULT_RUN_AS)},
             {kubernetes.SIDECAR_USER_ENV: "20001", kubernetes.RUN_AS_USER_ENV: "20001"},
-            # The Narwhal image's own user, though the controller runs as another.
             {
                 kubernetes.SIDECAR_USER_ENV: str(kubernetes.DEFAULT_RUN_AS),
                 kubernetes.RUN_AS_USER_ENV: "20000",
@@ -260,7 +247,6 @@ class KubernetesLaunchTests(unittest.TestCase):
             self.prepared("same-user", NARWHAL_KUBERNETES_SIDECAR_USER="10001")
 
     def test_no_launch_file_holds_the_engine_api_key(self):
-        # The key an SSH launch carries in its files is in no file of a Kubernetes launch.
         secret = {"name": "engine-credential", "key": "api-key"}
         run, plan = self.prepared()
         self.assertEqual(plan["kubernetes"]["api_key_secret"], secret)
@@ -299,9 +285,7 @@ class KubernetesLaunchTests(unittest.TestCase):
             load_backend("vllm").launcher().pod_inspections.inspections(plan, plan_digest(run))
         )
         self.assertEqual({name: record["argv"] for name, record in records.items()}, expected)
-        # Outside the engine image the inspections cannot import the engine; each records why.
         self.assertTrue(all(record["returncode"] != 0 for record in records.values()))
-        # A later engine process in the same pod replaces the earlier processes' directories.
         (engine.path(pod.ENGINE) / "stray").write_text("")
         stat = engine.path(pod.PROC) / "self" / "stat"
         stat.write_text(
@@ -315,7 +299,6 @@ class KubernetesLaunchTests(unittest.TestCase):
         env = kubernetes_env(env)
         runtime = self.fixtures.launch_runtime
         record = launch_record(copy.deepcopy(runtime), None)
-        # A ucx_tcp pod may not take GPU IPC, which needs the host's IPC namespace.
         with self.assertRaisesRegex(ValueError, "transfer.gpu_tls is incompatible"):
             build(record, env, self.root / "tcp", backend="kubernetes")
         shared = {
@@ -360,7 +343,6 @@ class KubernetesLaunchTests(unittest.TestCase):
         def run(pins: dict) -> subprocess.CompletedProcess:
             return subprocess.run(
                 [sys.executable, "-I", "-c", bootstrap, json.dumps(pins), "serve", "--flag"],
-                # The engine's PYTHONPATH names the hook directory.
                 env={**os.environ, "PYTHONPATH": str(hooks)},
                 capture_output=True,
                 text=True,
@@ -370,7 +352,6 @@ class KubernetesLaunchTests(unittest.TestCase):
         pins = pinned()
         passed = run(pins)
         self.assertEqual((passed.returncode, passed.stdout), (0, "['serve', '--flag']\n"))
-        # Isolated mode keeps a pinned module in the hook directory off the import path.
         (hooks / "json.py").write_text("raise SystemExit('the hook directory was imported')")
         passed = run(pinned())
         self.assertEqual((passed.returncode, passed.stdout), (0, "['serve', '--flag']\n"))
@@ -413,9 +394,6 @@ class KubernetesLaunchTests(unittest.TestCase):
         record = json.loads((engine.state / pod.RUNTIME_RECORD).read_text())
         self.assertEqual(record["transfer_device"]["ucx_net_devices"], "hca0:1")
         self.assertIn("evidence", record["verdict"])
-        # The engine step replaces itself with the planned engine command, which finds no engine
-        # outside the image. Its output reaches the container's output and the startup log of
-        # the process's directory in the engine volume.
         served = engine.execute("engine")
         self.assertEqual(served.returncode, 1)
         self.assertEqual(plan["args"][0], "-m")
@@ -437,18 +415,13 @@ class KubernetesLaunchTests(unittest.TestCase):
         engine.state.chmod(0o755)
         with patch("os.chown", wraps=os.chown) as chown:
             self.assertEqual(engine.run("checkpoint"), 0, engine.stderr.getvalue())
-        # The test's user stands in for the sidecar's, which the pod spec names.
         self.assertEqual(engine.sidecar_user, kubernetes.DEFAULT_SIDECAR_USER)
         chown.assert_called_once_with(engine.state, os.getuid(), -1)
-        # The group, root's in the pod, keeps write access for the runtime check.
         self.assertEqual(engine.state.stat().st_mode & 0o777, 0o775)
 
     def test_the_runtime_and_engine_containers_run_as_root_and_keep_only_ipc_lock(self):
         run, plan = self.prepared()
         engine = self.pod(run)
-        # Root, whatever the engine image's USER says. An image that ran as the sidecar's user would
-        # reach its token and evidence through the shared process namespace. An image in the
-        # controller's group would read what the sidecar shares.
         locked = {
             "runAsUser": 0,
             "runAsGroup": 0,
@@ -461,8 +434,6 @@ class KubernetesLaunchTests(unittest.TestCase):
         spec = json.loads((run / "kubernetes.json").read_text())["podSpec"]
         self.assertTrue(spec["shareProcessNamespace"])
         self.assertFalse({"supplementalGroups", "fsGroup"} & set(spec.get("securityContext") or {}))
-        # The checkpoint step runs as root with CHOWN and FOWNER alone, to hand the pod's
-        # directory to the sidecar.
         self.assertEqual(
             engine.containers["checkpoint"]["securityContext"],
             {
@@ -478,14 +449,12 @@ class KubernetesLaunchTests(unittest.TestCase):
                 engine.containers[name]["securityContext"],
                 {**locked, "seccompProfile": {"type": "RuntimeDefault"}},
             )
-        # A ROCm engine also runs without a seccomp filter, as its Docker launch does.
         record = {**launch_record(self.fixtures.launch_runtime, None, dict(RDMA_TRANSFER))}
         rocm = {**record, "gpu_visibility_env": "ROCR_VISIBLE_DEVICES"}
         env = kubernetes_env(launcher_inputs(self.root)[1])
         amd = {**env, kubernetes.GPU_RESOURCE_ENV: "amd.com/gpu"}
         self.assertTrue(kubernetes.pod_settings(amd, rocm, plan)["seccomp_unconfined"])
         self.assertFalse(kubernetes.pod_settings(env, record, plan)["seccomp_unconfined"])
-        # The engine image's probe decides the runtime, so it alone never drops the filter.
         with self.assertRaisesRegex(ValueError, "reports a ROCm GPU, but the fleet requests"):
             kubernetes.pod_settings(env, rocm, plan)
         with self.assertRaisesRegex(ValueError, "an AMD GPU, but the engine image reports"):
@@ -499,15 +468,11 @@ class KubernetesLaunchTests(unittest.TestCase):
                 container["securityContext"],
                 {**locked, "seccompProfile": {"type": "Unconfined"}},
             )
-        # A refused check's reason reaches engine-start as its termination message.
         self.assertEqual(
             spec["initContainers"][1]["terminationMessagePolicy"], "FallbackToLogsOnError"
         )
 
     def test_a_ucx_tcp_engine_pod_holds_no_hca_and_sends_kv_over_its_network(self):
-        # As on one SSH host: the engines of one node move KV over TCP, so they need no HCA
-        # and no HCA port counters, which a node in a container may not expose.
-        # The target gives a ucx_tcp engine pod the copy transport, as it writes its launch.
         tcp = {
             "transport": "ucx_tcp",
             "net_devices": "fabric0",
@@ -531,16 +496,13 @@ class KubernetesLaunchTests(unittest.TestCase):
                     {settings["gpu_resource"]: str(settings["gpus"])},
                 )
         values = (run / "container.env").read_text().splitlines()
-        # GPU IPC between pods needs the host's IPC namespace, which the policy refuses.
         self.assertIn("UCX_TLS=tcp,sm,self,cuda_copy", values)
         self.assertIn("UCX_SHM_DEVICES=none", values)
         engine = self.pod(run, "tcp-pod", hcas=())
         engine.start(self.fixtures.check_output(plan))
-        # The engine sends KV through its node's interface, and the check passes.
         self.assertEqual(engine.executed[0][2], "fabric0")
         self.check(run, plan, engine)
         self.assertEqual(read_checked(run)["transfer_device"], pod.network_device(plan))
-        # A launch record that asks for GPU IPC is refused.
         cuda = self.root / "tcp-cuda"
         cuda.mkdir()
         with self.assertRaisesRegex(ValueError, "transfer.gpu_tls is incompatible"):
@@ -574,8 +536,6 @@ class KubernetesLaunchTests(unittest.TestCase):
         )
 
     def test_the_pod_sends_kv_through_no_hca_but_the_one_the_fabric_stages_measure(self):
-        # A device plugin that hands out any HCA of a pool gives the pod another HCA than the
-        # one transfer.net_devices names, which the fabric Jobs measured.
         run, _ = self.prepared()
         engine = self.pod(run, hcas=("mlx5_3",))
         with (
@@ -610,8 +570,6 @@ class KubernetesLaunchTests(unittest.TestCase):
         (engine.state / pod.RUNTIME_RECORD).write_text(json.dumps(changed))
         with self.assertRaisesRegex(ValueError, "pod's verdict differs from this check"):
             self.check(run, plan, engine)
-        # A restarted engine container judges the recorded output again, so a record written
-        # after the init containers ran cannot start the engine.
         self.assertEqual(engine.run("engine"), 1)
         self.assertIn("recorded verdict differs", engine.stderr.getvalue())
         forged = {**changed, "verdict": {}}
@@ -668,11 +626,9 @@ class KubernetesLaunchTests(unittest.TestCase):
         engine.executed.clear()
         engine.allocate(("hca1",))
         self.assertEqual(engine.run("engine"), 1)
-        # Another HCA than the plan's never serves, even one the runtime check did not see.
         self.assertIn("allocated HCA hca1 to this container", engine.stderr.getvalue())
         engine.allocate(("hca0",))
         command = engine.containers["engine"]["command"]
-        # The pod spec names the credentials the serve step redacts, so the step names none.
         variables = command[command.index("serve") + 1].split(",")
         self.assertIn(ROUTER_TOKEN_ENV, variables)
         self.assertEqual(len(variables), 2)
@@ -702,7 +658,6 @@ class KubernetesLaunchTests(unittest.TestCase):
         record = json.loads((engine.state / pod.CHECKPOINT_RECORD).read_text())
         self.check(run, plan, engine)
         self.assertEqual(read_checked(run)["model_status_sha256"], record["status_sha256"])
-        # A pod whose checkpoint step records no status gives the sidecar nothing to compare.
         run, plan = self.prepared("earlier")
         engine = self.pod(run, "earlier-pod")
         engine.start(self.fixtures.check_output(plan))
@@ -734,7 +689,6 @@ class KubernetesLaunchTests(unittest.TestCase):
         other, other_plan = self.prepared("other")
         with self.assertRaisesRegex(ValueError, "^the engine pod ran another launch plan"):
             self.check(other, other_plan, engine)
-        # The check keeps no record of another plan.
         self.assertFalse((other / "pods").exists())
         record = json.loads((engine.state / pod.RUNTIME_RECORD).read_text())
         record["files"][str(pod.TOOLS)]["pod.py"] = "0" * 64
@@ -792,13 +746,10 @@ class KubernetesLaunchTests(unittest.TestCase):
 
 
 class StartupLogTests(unittest.TestCase):
-    """The engine's output, which reaches the container's log and its startup.log."""
-
     KEY = "engine-only-secret-0123456789"
     TOKEN = "router-only-token-9876543210"
 
     def copy(self, *writes: bytes) -> tuple[bytes, bytes, list[str]]:
-        """Run the serve step's copy over `writes`, sent apart, with the engine's credentials."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         log = Path(folder.name) / pod.STARTUP_LOG

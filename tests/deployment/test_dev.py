@@ -37,17 +37,12 @@ def synthetic_identity(pid=1):
 
 
 def launch_directory(run, number, attempt=1):
-    """Engine `number`'s launch directory in an up run, as its prepare attempt writes it."""
     engine = f"engine-{number}"
     return run / "launch" / "stages" / "engine-prepare" / engine / f"attempt-{attempt}" / engine
 
 
 def routed(content="5", paths=None):
-    """Answer every request with a chat completion holding `content`.
-
-    The verify stage's routed canary, metrics and readiness checks pass when `content` is 5. `paths`
-    collects each request's port and path.
-    """
+    """Answer every request with a chat completion holding `content`; 5 passes verify."""
     client = httpx.Client
 
     def reply(request):
@@ -63,7 +58,6 @@ def routed(content="5", paths=None):
 
 
 def stubbed_launch(stack, command):
-    """Run up's stages without engines: `command` stands in for every helper command."""
 
     def helper(root, module, args, log, default_timeout=300):
         if log.startswith("native-start"):
@@ -221,19 +215,16 @@ class DevTests(unittest.TestCase):
         return launch["engines"]["engine-1"]["shared_device"]
 
     def test_the_small_templates_ask_every_gpu_for_the_same_memory(self):
-        # An SGLang engine takes its CUDA graphs and runtime beside the pool its fraction sizes.
         for name, allowed in (("small-cuda-v1.json", 7168), ("small-cuda-sglang-v1.json", 9728)):
             self.assertEqual(
                 template._read_template(name)["allocation"],
                 {"engine_count": 2, "engine_memory_mib": 2867, "device_memory_mib": allowed},
             )
-        # On a GPU of 8,192 MiB the vLLM template's MiB values are fractions 0.35 and 0.875.
         shared = self.small(8192)
         self.assertEqual(
             (shared["gpu_memory_utilization"], shared["device_allowance"]), (0.35, 0.875)
         )
         shutil.rmtree(self.root)
-        # A GPU of 32 GiB with 8 GiB in use holds the same two budgets.
         shared = self.small(32607, used_mib=8000)
         self.assertEqual(
             (shared["gpu_memory_utilization"], shared["device_allowance"]), (0.088, 0.2199)
@@ -275,7 +266,6 @@ class DevTests(unittest.TestCase):
             )
 
     def test_the_allowance_covers_the_engines_rounded_fractions(self):
-        # Two fractions of 0.0880 need 0.1760, more than 5734 MiB of this GPU rounds to.
         shared = self.small(32607, engine_memory_mib=2867, device_memory_mib=5734)
         self.assertEqual(
             (shared["gpu_memory_utilization"], shared["device_allowance"]), (0.088, 0.176)
@@ -326,7 +316,6 @@ class DevTests(unittest.TestCase):
         self.assertEqual(
             spec["model"], template._read_template("small-cuda-sglang-v1.json")["model"]
         )
-        # TensorRT-LLM compiles kernels on its first start.
         self.assertEqual(spec["runtime"]["ready_seconds"], 900)
         engine = launcher("trtllm")
         runtime = engine.dev_runtime(spec["runtime"], self.model, 0.0625)
@@ -365,7 +354,6 @@ class DevTests(unittest.TestCase):
         self.assertEqual(runtime["backend"], "sglang")
         self.assertIn("--mem-fraction-static", runtime["extra_args"])
         self.assertEqual(runtime["extra_args"][-2:], ["--decode-attention-backend", "flashinfer"])
-        # The profile's decode cohorts fit the engine's request cap.
         self.assertEqual(runtime["max_sequences"], spec["runtime"]["max_num_seqs"])
         self.assertLessEqual(max(spec["profile"]["decode_concurrency"]), runtime["max_sequences"])
         self.assertEqual(lifecycle.instance(self.root)["model_path"], str(self.model))
@@ -512,7 +500,6 @@ class DevTests(unittest.TestCase):
                     if log != "native-start-shared":
                         return
                     runs = [Path(args[i + 1]) for i, arg in enumerate(args) if arg == "--run"]
-                    # The changed fleet file reruns the package stage when the up resumes.
                     package = sorted((root.parents[1] / "package").glob("attempt-*"))[-1]
                     cfg = FleetConfig.load(package / "fleet.json")
                     self.assertEqual(cfg.engine_api_key_env, key_env)
@@ -635,7 +622,6 @@ class DevTests(unittest.TestCase):
         )
         self.assertEqual(start[start.index("--ready-seconds") + 1], "180")
         self.assertEqual(budgets["engine-1"], {})
-        # The verify stage recorded KV evidence against the run's fleet file, in its attempt.
         evidence = run / "launch/stages/verify/attempt-1"
         preflight = next(c for c in command.call_args_list if c.args[3] == "preflight")
         self.assertEqual(preflight.args[0], evidence)
@@ -664,7 +650,6 @@ class DevTests(unittest.TestCase):
                 lifecycle.up(self.root)
             state = lifecycle.read(self.root / "lifecycle.json")
             self.assertEqual(state["phase"], "failed")
-            # The sidecars and the router were never stopped. The engines' records stay.
             self.assertEqual(
                 [record["name"] for record in state["processes"]],
                 [f"sidecar-{number}" for number in (1, 2, 3, 4)],
@@ -672,7 +657,6 @@ class DevTests(unittest.TestCase):
             record = run_record.read(Path(state["run"]) / launch.RECORD)
             self.assertEqual(record["stages"]["profile"]["status"], "cancelled")
             self.assertEqual(record["stages"]["engine-start"]["status"], "passed")
-            # The recorded processes still run, so only the stages from profile on run again.
             running = supervision.Observation("running", "running")
             stack.enter_context(patch.object(launch.SUPERVISOR, "check", return_value=running))
             command.reset_mock()
@@ -718,7 +702,6 @@ class DevTests(unittest.TestCase):
             )
             stop = stack.enter_context(patch.object(launch.SUPERVISOR, "stop"))
             self.assertEqual(lifecycle.up(self.root)["status"], "ready")
-        # The old sidecars hold the attestation ports that the new engines bind.
         self.assertEqual(len(recorded_at_start), 1)
         self.assertFalse([n for n in recorded_at_start[0] if n.startswith("sidecar-")])
         self.assertGreaterEqual(stop.call_count, 4)
@@ -887,7 +870,6 @@ class DevTests(unittest.TestCase):
             stubbed_launch(stack, command)
             command.side_effect = failed_start
             lifecycle.up(self.root)
-        # A failed up keeps what its stages recorded, so the next up can resume.
         self.assertEqual(lifecycle.read(self.root / "lifecycle.json")["phase"], "failed")
         self.assertIsNone(process.poll())
         self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
@@ -966,6 +948,88 @@ class DevTests(unittest.TestCase):
                 self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
             self.assertEqual(lifecycle.native_engine.group_members(identity), {})
             self.assertEqual(lifecycle.read(run / "teardown.json")["stopped"], ["router"])
+
+    def test_down_gives_the_router_its_stop_timeout_and_other_processes_the_stop_grace(self):
+        self.initialize()
+        run = self.root / "run-test"
+        run.mkdir()
+        fleet = lifecycle.read(self.root / "fleet.json")
+        fleet.setdefault("serving", {})["graceful_timeout_s"] = 45
+        lifecycle.write(run / "fleet.json", fleet)
+        router, sidecar = self.child(), self.child()
+        identity = lifecycle.native_engine.process_identity
+        lifecycle.write(
+            self.root / "lifecycle.json",
+            {
+                "phase": "launched",
+                "run": str(run),
+                "processes": [
+                    {"name": "sidecar-1", "identity": identity(sidecar.pid)},
+                    {"name": "router", "identity": identity(router.pid)},
+                ],
+            },
+        )
+        graces = {}
+        terminate = lifecycle.native_engine.terminate
+
+        def recorded(owned, grace):
+            graces[owned["pid"]] = grace
+            terminate(owned, grace_seconds=0.05)
+
+        with patch.object(lifecycle.native_engine, "terminate", side_effect=recorded):
+            self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
+        self.assertEqual(
+            graces,
+            {router.pid: 45 + supervision.STOP_GRACE_SECONDS, sidecar.pid: 10},
+        )
+
+    def test_a_router_without_a_readable_fleet_file_stops_with_the_default_drain(self):
+        run = self.root / "run-test"
+        run.mkdir(parents=True)
+        default = supervision.stop_timeout(FleetConfig.graceful_timeout_s)
+        self.assertEqual(launch.supervisor(run, "router").grace_seconds, default)
+        (run / "fleet.json").write_text("{")
+        self.assertEqual(launch.supervisor(run, "router").grace_seconds, default)
+        self.assertIs(launch.supervisor(run, "sidecar-1"), launch.SUPERVISOR)
+
+    def test_router_start_stops_the_earlier_router_under_the_fleet_file_it_ran_with(self):
+        self.initialize()
+        run = self.root / "run-test"
+        outputs = run / "outputs"
+        outputs.mkdir(parents=True)
+        lifecycle.write(run / "fleet.json", {"serving": {"graceful_timeout_s": 45}})
+        lifecycle.write(
+            outputs / "fleet.json", {"serving": {"graceful_timeout_s": 5}, "profiles": {}}
+        )
+        state = {
+            "schema_version": 1,
+            "run": str(run),
+            "phase": "starting",
+            "processes": [{"name": "router", "identity": synthetic_identity()}],
+        }
+        starter = launch._Launch(
+            self.root,
+            run,
+            lifecycle.instance(self.root),
+            lifecycle.read(self.root / "template.json"),
+            state,
+            True,
+        )
+        context = SimpleNamespace(outputs=lambda name: outputs, directory=outputs)
+        graces = []
+        with (
+            patch.object(
+                supervision.ProcessGroups,
+                "stop",
+                autospec=True,
+                side_effect=lambda supervisor, group: graces.append(supervisor.grace_seconds),
+            ),
+            patch.object(launch, "_free", side_effect=RuntimeError("port check")),
+            self.assertRaisesRegex(RuntimeError, "port check"),
+        ):
+            starter.start_router(context)
+        self.assertEqual(graces, [45 + supervision.STOP_GRACE_SECONDS])
+        self.assertEqual(state["processes"], [])
 
     def test_exited_leader_keeps_surviving_workers_visible_in_status_and_down(self):
         self.initialize()
@@ -1090,7 +1154,6 @@ class DevTests(unittest.TestCase):
         return run
 
     def verify_stage(self, run, attempt=1):
-        """Run the verify stage's action alone against the instance's router."""
         stage = launch._Launch(
             self.root,
             run,

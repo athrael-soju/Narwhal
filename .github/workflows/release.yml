@@ -104,9 +104,7 @@ jobs:
           print(f"Passed --help for {len(entries)} installed commands")
           PY
 
-  # Creates the tag and the GitHub release, and hands PyPI its status. It runs only once the
-  # images, the chart and the manifest are built, checked and signed, because neither PyPI nor a
-  # published release takes a version twice.
+  # Runs last: neither PyPI nor a published release takes a version twice.
   publish:
     needs: [inspect, build, smoke, image, charts, manifest, sign]
     runs-on: ubuntu-latest
@@ -159,10 +157,7 @@ jobs:
         with:
           skip-existing: ${{ needs.publish.outputs.pypi_status == 'partial' }}
 
-  # Builds both images from the release commit and pushes them to GHCR by tag: narwhal, the default
-  # target, and narwhal-host. The manifest names the digests they report. A retry keeps an image
-  # that an earlier attempt pushed from the same commit, so no tag moves. It runs before publish, so
-  # a build that fails leaves no PyPI version and no GitHub release.
+  # Runs before publish, so a failed build leaves no PyPI version and no release.
   image:
     needs: [inspect, build, smoke]
     if: needs.inspect.outputs.release == 'true'
@@ -212,9 +207,6 @@ jobs:
             echo "$output=$digest" >> "$GITHUB_OUTPUT"
           done
 
-  # Pushes the narwhal chart at the release version to GHCR as an OCI artifact, with its CRD and
-  # dashboard. Each image default names the release manifest's image by digest. A retry keeps a
-  # chart that an earlier attempt pushed, once the chart checks against the same images.
   charts:
     needs: [inspect, image]
     if: needs.inspect.outputs.release == 'true'
@@ -240,8 +232,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      # The manifest pins each backend's tested engine image. The release tool reads those images
-      # from the backends that the installed package registers, and finds none without the package.
+      # Needs the installed package: the release tool reads engine images from its registered backends.
       - name: Install the package
         run: pip install . -c constraints-dev.txt
       - name: Install the pinned helm
@@ -299,7 +290,6 @@ jobs:
             echo "$chart=$digest" >> "$GITHUB_OUTPUT"
           done
 
-  # The release manifest: both images, the upstream images and the chart, by digest.
   manifest:
     needs: [inspect, image, charts]
     if: needs.inspect.outputs.release == 'true'
@@ -324,8 +314,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      # The manifest pins each backend's tested engine image. The release tool reads those images
-      # from the backends that the installed package registers, and finds none without the package.
+      # Needs the installed package: the release tool reads engine images from its registered backends.
       - name: Install the package
         run: pip install . -c constraints-dev.txt
       - name: Write the release manifest
@@ -345,9 +334,6 @@ jobs:
           path: ${{ runner.temp }}/manifest/narwhal-release-manifest.json
           if-no-files-found: error
 
-  # The only job that requests an OIDC token for the images, chart and manifest. Cosign signs each
-  # one keylessly as this workflow, attaches each image's SBOM as a signed attestation and writes
-  # the manifest's bundle. GitHub attests each image's SLSA build provenance.
   sign:
     needs: [inspect, image, charts, manifest]
     if: needs.inspect.outputs.release == 'true'
@@ -362,6 +348,7 @@ jobs:
       IMAGE: ghcr.io/athrael-soju/narwhal
       HOST_IMAGE: ghcr.io/athrael-soju/narwhal-host
       CHARTS: ghcr.io/athrael-soju/charts
+      VERSION: ${{ needs.inspect.outputs.version }}
       DIGEST: ${{ needs.image.outputs.digest }}
       HOST_DIGEST: ${{ needs.image.outputs.host-digest }}
       NARWHAL_CHART_DIGEST: ${{ needs.charts.outputs.narwhal }}
@@ -384,6 +371,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Check each pushed artifact against this run's build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          held=()
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[].name' > "$RUNNER_TEMP/attached" 2> "$RUNNER_TEMP/release-error"; then
+            if grep -qxF narwhal-release-manifest.json "$RUNNER_TEMP/attached"; then
+              gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+                --pattern narwhal-release-manifest.json --dir "$RUNNER_TEMP/held"
+              held=(--held "$RUNNER_TEMP/held/narwhal-release-manifest.json")
+            fi
+          elif ! grep -q "release not found" "$RUNNER_TEMP/release-error"; then
+            cat "$RUNNER_TEMP/release-error" >&2
+            exit 1
+          fi
+          python3 tools/maintenance/release_artifacts.py check-pushed --version "$VERSION" \
+            --manifest "$RUNNER_TEMP/manifest/narwhal-release-manifest.json" \
+            --image "narwhal=$IMAGE@$DIGEST" --image "narwhal-host=$HOST_IMAGE@$HOST_DIGEST" \
+            --chart "narwhal=$CHARTS/narwhal@$NARWHAL_CHART_DIGEST" "${held[@]}"
       - name: Write each image's SBOM
         env:
           SYFT_CHECK_FOR_APP_UPDATE: 'false'
@@ -441,8 +449,6 @@ jobs:
           path: ${{ runner.temp }}/manifest/narwhal-release-manifest.json.sigstore.json
           if-no-files-found: error
 
-  # Attaches the signed manifest and its bundle to the GitHub release that publish made. A retry
-  # uploads only what is missing. It fails if the release holds another manifest.
   attach:
     needs: [inspect, publish, manifest, sign]
     if: needs.inspect.outputs.release == 'true'
@@ -510,7 +516,6 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      # The first release comes from release/v0.1.0. release-please handles later versions.
       - id: first_release
         env:
           GH_TOKEN: ${{ github.token }}

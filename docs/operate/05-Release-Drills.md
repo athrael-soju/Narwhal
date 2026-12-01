@@ -4,6 +4,8 @@ description: Validate every Narwhal release with drills on an idle fleet.
 
 # Release drills
 
+The drills use engines and routers that your own supervisor starts. On a fleet that `narwhal deploy` runs, replace each supervisor step with `narwhal deploy run --run <run>`, as [Engine restart and process replacement](03-Restart-Engines.md#on-a-fleet-that-narwhal-deploy-runs) describes. Drain and readmit with [`narwhal fleet`](../cli/Fleet.md).
+
 ## Validating every release
 
 Run the release drills on an idle fleet with external admission closed:
@@ -195,7 +197,7 @@ Run the routers as in [Starting a router pair](01-Start-Routers.md#starting-a-ro
 
 ### Frozen engine drill
 
-`docker pause` freezes an engine's container without ending its process. The engine stops answering, and its process identity does not change. Use this drill to check that the router takes an engine that stops answering out of placement. The router must return the engine when it answers again, with no restart and no new profiles. Run the drill on an idle fleet, with the dashboard open:
+`docker pause` freezes an engine's container without ending its process. The engine stops answering, and its process identity does not change. Run the drill on an idle fleet, with the dashboard open:
 
 1. Run `narwhal fleet status --fleet <fleet file> --run <run>` and save the result. It exits `0`.
 2. On the engine's host, in the deployment directory, freeze the container, whose ID is in `container.id` in the engine's newest launch directory:

@@ -6,17 +6,17 @@ description: The fleet file's deployment inputs, the secrets file, generated art
 
 ## Deployment inputs and generated artifacts
 
-`narwhal deploy` reads its inputs from one [NarwhalFleet](../deploy/NarwhalFleet.md) file, which `--fleet` names, and its secrets from the file that `spec.ssh.secretsFile` names. The [reference](../deploy/NarwhalFleet.md#fields) lists every field with its target and default. This page explains what the SSH target does with them. `plan` and `run` name the field of each input that is missing or malformed before they reach a host. [Writing the fleet file](../deploy/01-Discover.md#writing-the-fleet-file) shows how to start one.
+`narwhal deploy` reads its inputs from one [NarwhalFleet](../deploy/NarwhalFleet.md) file, which `--fleet` names, and its secrets from the file that `spec.ssh.secretsFile` names. The [reference](../deploy/NarwhalFleet.md#fields) lists every field with its target and default. `plan` and `run` name the field of each input that is missing or malformed before they reach a host.
 
 `narwhal deploy` reads no `.env`. It refuses a `--fleet` that holds `NAME=value` lines. `plan` and `run` refuse an environment that sets a deployment variable, and each names the field that replaces the variable. [Moving from an .env to a fleet file](../operate/04-Upgrade-and-Validate.md#moving-from-an-env-to-a-fleet-file) maps every variable to its field.
 
-The trust inputs pin what the deployment accepts. The commands that read them refuse to run without them:
+The commands that read these trust inputs refuse to run without them:
 
 | Field | Read by | Value |
 | --- | --- | --- |
 | `spec.ssh.knownHosts` | Every `narwhal deploy` subcommand that reaches a host | Known-hosts file with the verified key of every SSH destination, as in [Known-hosts handling](#known-hosts-handling) |
 | `spec.engines.model.treeSha256` | The `model` stage, `narwhal deploy discover`, and `narwhal-engine prepare` through each engine's role environment | The checkpoint's `model_tree_sha256`, computed as in [Staging and identifying the checkpoint](../deploy/01-Discover.md#staging-and-identifying-the-checkpoint) or reported by the [`model` stage](../deploy/01-Discover.md#fetching-the-checkpoint). Every engine serves the same checkpoint |
-| `spec.release.version`, `spec.release.manifestSha256` | `narwhal deploy plan` and `run`, and the `images` stage on each host | Required on SSH hosts, optional on Kubernetes. The release whose [release manifest](../deploy/Kubernetes.md#the-release-manifest) the fleet deploys, and the SHA-256 of its `narwhal-release-manifest.json`. With both set, `plan` and `run` read the manifest from the release over HTTPS, or from `--release-manifest FILE`. They refuse it unless both values match. They pull and check the manifest's images on each SSH host, and default `spec.images.haproxy` to the manifest's HAProxy image. On Kubernetes without them, `plan` and `run` refuse `--release` and `--release-manifest` and print the two values to set |
+| `spec.release.version`, `spec.release.manifestSha256` | `narwhal deploy plan` and `run`, and the `images` stage on each host | Required on SSH hosts, optional on Kubernetes. The release whose [release manifest](../deploy/Kubernetes.md#the-release-manifest) the fleet deploys, and the SHA-256 of its `narwhal-release-manifest.json`. With both set, `plan` and `run` read the manifest from the release over HTTPS, or from `--release-manifest FILE`. They refuse it unless both values match. On SSH hosts they also refuse it unless cosign verifies its signature, as [Verifying the release manifest](../deploy/getting-started/SSH.md#verifying-the-release-manifest) describes. They pull and check the manifest's images on each SSH host, and default `spec.images.haproxy` to the manifest's HAProxy image. On Kubernetes without them, `plan` and `run` refuse `--release` and `--release-manifest` and print the two values to set |
 
 Relative paths in the file are relative to the directory `narwhal deploy` runs in.
 
@@ -39,7 +39,7 @@ sshPasswords:
 | `modelToken` | Optional access token of a private [model source](#model-fetch-inputs) |
 | `sshPasswords` | Optional SSH password of each host, by its name in `spec.ssh.hosts`. Without one, the host's connection uses a key or the SSH agent |
 
-The control token is a credential. `plan` refuses a token equal to `engineKey`, which every engine holds. `plan` also refuses a shorter `engineKey`. The run record holds the key's HMAC beside the run's salt, and a short key could be guessed from a copy of the run directory. The token reaches only the router role files, `.env.router` and `.env.standby-router` at mode 0600, which the routers and the readmission in `router-start` read. The run record holds only its HMAC under the run's salt, as part of the `discovery` input. Changing the token therefore reruns `discover` and every stage after it, as changing `engineKey` does. A Kubernetes fleet takes the token and the engine key from Secrets instead: `spec.controlTokenSecret` and `spec.engines.apiKeySecret`. `plan` reads neither Secret, so give `apiKeySecret` a key of the same length.
+`plan` refuses a token equal to `engineKey`, which every engine holds. `plan` also refuses a shorter `engineKey`. The run record holds the key's HMAC beside the run's salt, and a short key could be guessed from a copy of the run directory. The token reaches only the router role files, `.env.router` and `.env.standby-router` at mode 0600, which the routers and the readmission in `router-start` read. The run record holds only its HMAC under the run's salt, as part of the `discovery` input. Changing the token therefore reruns `discover` and every stage after it, as changing `engineKey` does. A Kubernetes fleet takes the token and the engine key from Secrets instead: `spec.controlTokenSecret` and `spec.engines.apiKeySecret`. `plan` reads neither Secret, so give `apiKeySecret` a key of the same length.
 
 `spec.ssh.jump` is optional. It names the one jump host, an alias or `user@host`, through which every connection reaches its destination, as in [Jump host](#jump-host).
 
@@ -51,8 +51,6 @@ The control token is a credential. `plan` refuses a token equal to `engineKey`, 
 | `spec.engines.nodes[].node` | Optional. The host each engine runs on, by name. Engines that name one host share it. Without it, `discover` places the engines on every host of `spec.ssh.hosts`, as [Engine topology](#engine-topology) describes |
 | `spec.ssh.router.host` | Optional host of the primary router. It defaults to engine 1's host |
 | `spec.ssh.standby.host`, `spec.ssh.loadBalancer.host`, `spec.ssh.lease.witnessHost` | The hosts of the [router pair](#router-pair)'s standby, load balancer and lease witness |
-
-[Host inventory and SSH trust](#host-inventory-and-ssh-trust) describes the inventory that discovery builds from them.
 
 ### Engine and discovery inputs
 
@@ -69,25 +67,25 @@ Discovery reads these. Each engine's role environment carries the engine values.
 | `spec.engines.ports.engine`, `spec.engines.ports.attestation` | The engine's HTTP port and its attestation sidecar's port |
 | `spec.engines.ports.sideChannel` | The vLLM NIXL side channel, SGLang bootstrap server or TensorRT-LLM transfer port |
 | `spec.engines.ports.ucxTcpPortRange` | `LOW-HIGH`, the ports UCX TCP listeners take, with `LOW` no greater than `HIGH` and both from 1 to 65535 |
-| `spec.ssh.engines[].address`, `url`, `attestationUrl` | Optional overrides of one engine's fabric address and service URLs, as [Writing the fleet file](../deploy/01-Discover.md#writing-the-fleet-file) lists |
-| `spec.engines.launch` | The optional launch policy. It takes one entry for each of `NARWHAL_ENGINE_BACKEND`, `NARWHAL_ENGINE_CONNECTOR`, `NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB`, `NARWHAL_GPU_IDS`, `NARWHAL_TENSOR_PARALLEL_SIZE`, `NARWHAL_MODEL_DTYPE`, `NARWHAL_BLOCK_SIZE`, `NARWHAL_CONTEXT_LENGTH`, `NARWHAL_MAX_SEQUENCES`, `NARWHAL_PREFIX_CACHING`. It also takes `NARWHAL_KV_EVENTS`, `NARWHAL_TOKENIZER`, `NARWHAL_LANGUAGE_MODEL_ONLY`, `NARWHAL_ENGINE_ARGS`, `NARWHAL_ENGINE_ENV`, `NARWHAL_TRANSFER_TRANSPORT`, `NARWHAL_TRANSFER_NET_DEVICES`, `NARWHAL_TRANSFER_DEVICES`, `NARWHAL_GGUF_PLUGIN_PYTHON_SHA256` and `NARWHAL_GGUF_PLUGIN_EXTENSION_SHA256`. Each also exists as `NARWHAL_NODE_<n>_<name>` for engine `<n>`, as [Confirming the launch policy](../deploy/01-Discover.md#confirming-the-launch-policy) lists |
+| `spec.ssh.engines[].address`, `url`, `attestationUrl` | Optional overrides of one engine's fabric address and service URLs, as [Engine endpoints](05-Engine-Launch.md#engine-endpoints-generated-from-node-environments) lists |
+| `spec.engines.launch` | The optional launch policy, one entry for each name in [Confirming the launch policy](../deploy/01-Discover.md#confirming-the-launch-policy). Each name also exists as `NARWHAL_NODE_<n>_<name>` for engine `<n>` |
 | `spec.slo.ttftS`, `spec.slo.tpotS` | Optional, both or neither. The fleet's latency targets, which `fleet-limits` sets as the SLO. Without them, `fleet-limits` [derives both](../deploy/06-Profile-and-Preflight.md#deriving-the-targets) from the measured fleet |
 
 Engine `n` without ports of its own or shared takes engine port `8000+n`, attestation port `9000+n`, side-channel port `5600+n` and the UCX TCP ports from `20000+100(n-1)`.
 
 ### Engine topology
 
-`discover` derives the fleet's engine topology from the inventory on every run. On SSH hosts it uses a read-only inspection of each engine host. On Kubernetes it uses the Ready, schedulable nodes that offer the GPU resource (`spec.engines.resources.gpu` or the one the nodes offer). `spec.engines.nodeSelector` and `spec.engines.nodeCount` narrow them. It also uses the interface probe Job it runs on each node. A value the fleet sets takes precedence over the derived one. This includes `spec.engines.nodes[]`, a field of `spec.engines` that every engine shares, and a `NARWHAL_NODE_<n>_<name>` or `NARWHAL_<name>` entry of `spec.engines.launch`. Leave these out unless a derived value is wrong.
+`discover` derives the fleet's engine topology from the inventory on every run. On SSH hosts it uses a read-only inspection of each engine host. On Kubernetes it uses the Ready, schedulable nodes that offer the GPU resource (`spec.engines.resources.gpu` or the one the nodes offer). `spec.engines.nodeSelector` and `spec.engines.nodeCount` narrow them. It also uses the interface probe Job it runs on each node. A value the fleet sets takes precedence over the derived one. This includes `spec.engines.nodes[]`, a field of `spec.engines` that every engine shares, and a `NARWHAL_NODE_<n>_<name>` or `NARWHAL_<name>` entry of `spec.engines.launch`.
 
 | Value | Derived as |
 | --- | --- |
-| The engines and their hosts or nodes | Each machine runs the fewest engines that give the fleet two. On Kubernetes it runs the fewest that keep two through the loss of any one node, where every node has a GPU for each. Engine `n` takes the `n`-th place in that order, the first engine of every machine before any second one. `spec.engines.nodes[]` places the engines instead |
-| `NARWHAL_NODE_<n>_GPU_IDS` | An equal share of its machine's GPUs: the GPUs of the machine with the fewest per engine, divided evenly. On Kubernetes the device plugin picks which GPUs, and the count sets how many |
+| The engines and their hosts or nodes | Each machine runs the fewest engines that give the fleet two. On Kubernetes it runs the fewest that keep two through the loss of any one node, where every node has a GPU for each. Engine `n` takes the `n`-th place in that order, the first engine of every machine before any second one. `spec.engines.nodes[]` places the engines instead. On Kubernetes without `spec.engines.nodes[]`, `spec.engines.gpusPerEngine` runs as many engines on each node as its GPUs hold, and must divide each node's GPUs |
+| `NARWHAL_NODE_<n>_GPU_IDS` | `spec.engines.gpusPerEngine` GPUs, the first free ones of its machine. Without that field, an equal share of its machine's GPUs: the GPUs of the machine with the fewest per engine, divided evenly. `discover` refuses a machine with fewer GPUs than its engines take. On Kubernetes the device plugin picks which GPUs, and the count sets how many |
 | The ports | The defaults above, by engine number across the fleet, whatever machine the engine runs on. Engine 2 on a second host takes 8002, 9002, 5602 and 20100-20199 |
 | `NARWHAL_TRANSFER_TRANSPORT` | `ucx_rdma` when the engines span machines that each have an ACTIVE HCA port with a verbs device, and on Kubernetes when the fleet names `spec.engines.resources.rdma`. Otherwise `ucx_tcp` |
-| `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES`, `NARWHAL_NODE_<n>_TRANSFER_DEVICES` | Over `ucx_rdma`, the first ACTIVE HCA port with a verbs device on the engine's machine, and that HCA's verbs device. A port whose interface has a global address comes first. When the fleet names the HCA port in `NARWHAL_TRANSFER_NET_DEVICES`, the verbs device, fabric interface, GID index and RoCE mode are that port's. None of them is derived for a port the inspection does not list |
+| `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES`, `NARWHAL_NODE_<n>_TRANSFER_DEVICES` | Over `ucx_rdma`, the first ACTIVE HCA port with a verbs device on the engine's machine, and that HCA's verbs device. A port whose interface has a global address comes first. When the fleet names the HCA port in `NARWHAL_TRANSFER_NET_DEVICES`, the verbs device, fabric interface, GID index and RoCE mode are that port's. None of them is derived for a port the inspection does not list. When the fleet names the fabric interface instead, the port is the first ACTIVE one with a verbs device on that interface. An interface of no such port leaves the port discovery chooses |
 | `spec.engines.nodes[].fabricInterface` | Over `ucx_rdma`, the chosen HCA's interface, else the default route's, when it has one global address. On an interface with both an IPv4 and an IPv6 global address, the address of the default route's IP version. When the route names a source address, that address |
-| `spec.engines.nodes[].rdma` | The GID index and RoCE mode of the chosen HCA port. An InfiniBand port gets `infiniband` and index 0. Any other port gets `v2` and the RoCE v2 GID with the lowest index on the fabric interface. A value the fleet sets reruns only `fabric-edge`. That stage measures it in place of the value an earlier `discover` derived |
+| `spec.engines.nodes[].rdma` | The GID index and RoCE mode of the chosen HCA port. An InfiniBand port gets `infiniband` and index 0. Any other port gets `v2` and the RoCE v2 GID with the lowest index on the fabric interface. A value the fleet sets reruns only `fabric-edge`. That stage measures it in place of the value an earlier `discover` derived. `discover` keeps the derived value in `deployment.env` also while the fleet sets one, so a value the fleet removes later gives way to the derived one |
 | The engine and attestation URLs on Kubernetes | The engine's headless Service name at its ports |
 
 `discover` writes the topology, with the source of each derived value, to `topology.json` in its attempt directory. It records the topology without the sources as its `topology` product in the [run record](../telemetry/06-Deployment-Runs.md). A changed topology reruns every stage after `discover`. A change to a source alone, such as an unused HCA port going down, changes no product. Without `spec.engines.nodes`, every host of `spec.ssh.hosts` runs engines. A host that should run only the lease witness therefore needs the engines listed in `spec.engines.nodes`.
@@ -114,7 +112,7 @@ Discovery writes one private set of files per fleet at mode 0600. A subcommand r
 
 ### Model fetch inputs
 
-`spec.engines.model.fetch` turns on the [`model` stage](../deploy/01-Discover.md#fetching-the-checkpoint), which fetches the checkpoint and stages it in `spec.ssh.modelDir` on every engine host. Leave it out to stage the checkpoint by hand.
+`spec.engines.model.fetch` turns on the [`model` stage](../deploy/01-Discover.md#fetching-the-checkpoint), which fetches the checkpoint and stages it in `spec.ssh.modelDir` on every engine host.
 
 | Field | Value |
 | --- | --- |
@@ -127,13 +125,9 @@ Discovery writes one private set of files per fleet at mode 0600. A subcommand r
 
 The source, revision, endpoint and region are the `model` input, with each engine's tree digest and model directory. The token and the cache are not inputs, so rotating the token or moving the cache reruns nothing.
 
-### Release images
-
-The hosts run the images of the release that `spec.release` pins. The [`images` stage](../deploy/02-Install.md#pulling-the-release-images) pulls them on each host and checks each image ID against the release manifest. The [`roles` stage](../deploy/02-Install.md#copying-the-role-files) copies the host's role files. Each role environment sets `NARWHAL_DEPLOYMENT_REVISION` to `spec.release.manifestSha256`, and launch plans record it as `revision`.
-
 ### Generated host-side files
 
-Paths are relative to the deployment directory. The sources name the variables each fleet field becomes inside `narwhal deploy`, which the role files carry. [Moving from an .env to a fleet file](../operate/04-Upgrade-and-Validate.md#moving-from-an-env-to-a-fleet-file) gives the field of each.
+Paths are relative to the deployment directory.
 
 | Remote file                                   | Contents                                                                                                                                                                       | Source                                                                                                                                                                                                   |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -196,9 +190,9 @@ Kubernetes reserves the `kubernetes.io` and `k8s.io` domains, and the command re
 
 ### Kubernetes target inputs
 
-On a cluster, the same [`NarwhalFleet`](../deploy/NarwhalFleet.md) file holds the deployment inputs. `narwhal deploy --target kubernetes` applies it as written, apart from `spec.until` and `spec.stopped`. The fleet controller turns its fields back into the variables above. Validation, digests and rerun rules are therefore the same on both targets. The controller ignores `spec.ssh`.
+On a cluster, the same [`NarwhalFleet`](../deploy/NarwhalFleet.md) file holds the deployment inputs. `narwhal deploy --target kubernetes` applies it as written, apart from `spec.until` and `spec.stopped`. The fleet controller turns its fields back into the variables above. The controller ignores `spec.ssh`.
 
-A cluster fleet needs `metadata.namespace` and `spec.engines.modelVolume`, which SSH hosts do not read. It names its engine image, when it sets one, and any HAProxy or narwhal-host image it sets, by registry digest. Without `spec.engines.image`, the engines run the image the narwhal chart names for the backend. HAProxy and the fabric Jobs run the narwhal chart's `images.haproxy` and `images.host` unless `spec.images.haproxy` or `spec.images.host` names another. The engine key and the control token stay in the Secrets that `spec.engines.apiKeySecret` and `spec.controlTokenSecret` name. When the fleet names none, they stay in Secrets that the controller generates, as [Credentials](../deploy/Kubernetes.md#credentials) describes. On a cluster, the routers, gate Jobs and attestation sidecars run the controller's own image, the narwhal chart's `images.narwhal`.
+A cluster fleet needs `metadata.namespace` and `spec.engines.modelVolume`, which SSH hosts do not read. It names its engine image, when it sets one, and any HAProxy or narwhal-host image it sets, by registry digest. Without `spec.engines.image`, the engines run the image the narwhal chart names for the backend. HAProxy and the fabric Jobs run the narwhal chart's `images.haproxy` and `images.host` unless `spec.images.haproxy` or `spec.images.host` names another. The engine key and the control token stay in the Secrets that `spec.engines.apiKeySecret` and `spec.controlTokenSecret` name, or in Secrets that the controller generates, as [Credentials](../deploy/Kubernetes.md#credentials) describes. On a cluster, the routers, gate Jobs and attestation sidecars run the controller's own image, the narwhal chart's `images.narwhal`.
 
 Engine pods and fabric Jobs run on the node's host network. The controller therefore refuses a fleet in these cases. Two engines on one node share a port or overlapping UCX TCP port ranges. An engine's port lies in its own UCX TCP port range. An engine port holds `fabric.testPort`. Run one fleet on each GPU node. Engines on one node also take their own GPUs, with the `NARWHAL_NODE_<n>_GPU_IDS` that `discover` derives or `engines.launch` sets, as on SSH hosts. The device plugin chooses which GPUs each pod gets, so the IDs set how many. The fleet refuses a launch name that another field sets, or that names a credential. A failure names the fleet field, such as `spec.engines.nodes[0].rdma.gidIndex`, or the `spec.engines.launch` entry `NARWHAL_TRANSFER_DEVICES`.
 
@@ -235,9 +229,7 @@ Pick an `ACTIVE` port. Its verbs device is `/dev/infiniband/uverbs<k>`, which go
 ls -l /dev/infiniband/uverbs<k>
 ```
 
-Choose another HCA when the node is missing. The engines need no `/dev/infiniband/rdma_cm`. On an `InfiniBand` link layer, set the RoCE mode to `infiniband` and the GID index to `0`. On `Ethernet`, set the RoCE mode to `v2`. Set the GID index to the `<i>` whose `ports/<port>/gid_attrs/types/<i>` reads `RoCE v2` and whose `ports/<port>/gid_attrs/ndevs/<i>` names the engine's fabric interface. [Getting started](../deploy/Getting-Started.md#writing-the-fleet-file) shows the fields for two engines.
-
-[Building the source budget](../deploy/04-Qualify-Fabric.md#building-the-source-budget) shows how the workload sets the required rate.
+Choose another HCA when the node is missing. The engines need no `/dev/infiniband/rdma_cm`. On an `InfiniBand` link layer, set the RoCE mode to `infiniband` and the GID index to `0`. On `Ethernet`, set the RoCE mode to `v2`. Set the GID index to the `<i>` whose `ports/<port>/gid_attrs/types/<i>` reads `RoCE v2` and whose `ports/<port>/gid_attrs/ndevs/<i>` names the engine's fabric interface.
 
 ### Deployment run inputs
 
@@ -282,8 +274,6 @@ spec:
     lease: {kind: witness}
 ```
 
-Here the witness runs on `arbiter`, the load balancer's host, so the pair keeps serving through the loss of either router host.
-
 Without `spec.ssh.standby`, the fleet runs one router at `spec.ssh.router.url` with no standby, no lease and no load balancer. It has no router failover, and `plan` and `run` say so. The `witness-start` and `load-balancer` stages do not run, clients use `spec.ssh.router.url`, and the other fields below are not read. A fleet on one SSH host lists one host in `spec.ssh.hosts`, names it in every entry of `spec.engines.nodes`, and leaves out `spec.ssh.standby`.
 
 | Field | Value |
@@ -300,6 +290,8 @@ Each router binds its own port, so a router and HAProxy on one host need differe
 
 ### Stage time limits
 
+The same fields limit different things on each target. On SSH hosts a limit applies to each command a stage runs, on a host or on the workstation. On Kubernetes it applies to a whole stage attempt, with every Job and wait of it, as [Rerunning after a change](../deploy/Kubernetes.md#rerunning-after-a-change) describes.
+
 | Input | Value |
 | --- | --- |
 | `spec.timeouts.stages.<stage>` | Optional time limit of one stage, in seconds, by its name, such as `fabric-edge`. [Host keys and time limits](../cli/Deploy.md#host-keys-and-time-limits) lists each stage's default |
@@ -310,7 +302,7 @@ None of these is a run input, so changing one reruns no stage.
 
 ### Variables that are not inputs
 
-Narwhal sets these itself, in the role environments, the units and containers it starts, or the processes it runs. No field sets them, and `spec.engines.launch` refuses them. `images` sets `NARWHAL_DEPLOYMENT_REVISION` to `spec.release.manifestSha256` in each role environment.
+Narwhal sets these itself, in the role environments, the units and containers it starts, or the processes it runs. No field sets them, and `spec.engines.launch` refuses them.
 
 | Variables | Set by and for |
 | --- | --- |
@@ -332,28 +324,10 @@ Other commands read their own variables:
 - `NARWHAL_DOCKER_RECONCILE_SECONDS`: read by the [Docker command reconciliation](../dev/Recovery-and-Qualification.md#docker-command-reconciliation) of `narwhal dev`
 - the `NARWHAL_TRIAL_` variables: read by the [measurement pages](../Measure.md)
 
-### Profiling limits
-
-Profile with the generated limits from the router shell:
-
-```bash
-narwhal-profile --fleet runs/deployment/fleet.json --limits runs/deployment/profiling-limits.json
-```
-
-### Role shells
-
-Open a shell for a role on its host. With `--run`, the shell starts in the host image, in the run's deployment directory, with the role environment loaded, as [Opening a role shell](../deploy/02-Install.md#opening-a-role-shell) shows:
-
-```bash
-narwhal deploy shell --role <role>
-```
-
-A host with both roles holds both role files in one deployment directory.
-
 
 ## Host inventory and SSH trust
 
-`narwhal deploy access`, `shell` and `tunnel` read the physical-host inventory from `--hosts PATH`, else from `hosts.local.json` in the `--config` directory, as in `narwhal deploy access --hosts <path>`.
+`narwhal deploy access`, `shell` and `tunnel` read the physical-host inventory from `--hosts PATH`, else from `hosts.local.json` in the `--config` directory.
 
 Roles that name the same host of `spec.ssh.hosts` share one physical-host record.
 
@@ -399,7 +373,7 @@ It sets `SetEnv=NARWHAL_DEPLOY=1`. This displaces any `SetEnv` in your SSH confi
 
 Write the file before discovery, with one entry for each SSH destination. Take each key from a source you trust, such as the provider console, and compare fingerprints with `ssh-keygen -lf <file>`. For a destination alias, write the entry for its `HostName`, in `[host]:port` form when the port is not 22.
 
-The workstation needs OpenSSH 8.5 or later. For password authentication, OpenSSH asks a private askpass helper, which reads the password from a FIFO that `narwhal deploy` holds open. The password stays in the pipe until OpenSSH reads it, and is never written to a file.
+The workstation needs OpenSSH 8.5 or later. For password authentication, OpenSSH asks a private askpass helper, which reads the password from a FIFO that `narwhal deploy` holds open.
 
 For key or agent authentication:
 

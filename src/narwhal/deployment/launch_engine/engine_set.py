@@ -1,17 +1,4 @@
-"""Turn the Kubernetes launch plans of a fleet's engines into the values of their StatefulSet.
-
-`kubernetes_objects.engines` runs every engine in one StatefulSet named `engine`. Its ordinals
-start at 1, so each pod's name is its engine role. Each plan renders its own pod in
-`kubernetes.json`. The plans differ only in the commands and environment of the engine's steps,
-the hook files and the sidecar's launch files. If anything else differs, the fleet cannot share
-one pod template, and `statefulset_values` refuses the plans.
-
-The pod template takes each pod's role from its name, in `NARWHAL_ROLE`, and mounts the role's
-ConfigMaps under `<role>/` with `subPathExpr`. Each step container runs `LAUNCHER`, which checks
-the role's spec file against the SHA-256 that the template pins, then replaces itself with the
-command that the plan rendered. The template lists no container ports, because engines on one
-node listen on different host ports.
-"""
+"""Turn the Kubernetes launch plans of a fleet's engines into the values of their StatefulSet."""
 
 from __future__ import annotations
 
@@ -29,17 +16,14 @@ from .kubernetes import LAUNCH_VOLUME, MANIFESTS, SIDECAR
 
 STATEFULSET = "engine"
 ROLE_ENV = "NARWHAL_ROLE"
-# Each step container reads its role's spec file here.
 SPEC_MOUNT = "/narwhal-spec"
 SPEC_VOLUME = "narwhal-spec"
-# The ConfigMap volumes whose content differs by role.
 ROLE_VOLUMES = ("narwhal-hooks", "narwhal-pod", LAUNCH_VOLUME)
 MODEL_VOLUME = "model"
 SCHEMA = "narwhal.engine-set"
 SCHEMA_VERSION = 1
 ROLE = re.compile(r"engine-([1-9][0-9]*)")
-# The kubelet's expansion of a container's command and environment: `$$` is `$`, and `$(NAME)`
-# is the value of a variable the container defines, or stays as written.
+# Kubelet expansion: `$$` becomes `$`; `$(NAME)` becomes the variable's value, or stays as written.
 LAUNCHER_DEFINITIONS = r"""import hashlib, json, os, re, sys
 EXPANSION = re.compile(r"\$\$|\$\(([A-Za-z_][A-Za-z0-9_]*)\)")
 def expand(value, defined):
@@ -97,11 +81,7 @@ def _service(role: str, plan: dict) -> tuple[str, str]:
 
 
 def _neutral(role: str, spec: dict, configs: dict[str, dict]) -> tuple[dict, dict, dict]:
-    """Split one role's pod spec into the role-neutral template, its spec files and its values.
-
-    The values are the ones `kubernetes_objects.engine_pod` sets, such as the image and
-    resource limits.
-    """
+    """Split one role's pod spec into the role-neutral template, its spec files and its values."""
     spec = copy.deepcopy(spec)
     files: dict[str, dict] = {}
     extracted: dict[str, Any] = {}
@@ -183,10 +163,7 @@ def _projected(sources: list[tuple[str, str, list[str]]]) -> dict:
 
 
 def spec_map(role: str, data: dict[str, str]) -> str:
-    """Return the name of a role's spec ConfigMap, which follows its content.
-
-    The map is immutable.
-    """
+    """Return the name of a role's spec ConfigMap, which follows its content."""
     return f"narwhal-spec-{role}-{json_digest(data)[:12]}"
 
 
@@ -199,9 +176,7 @@ def check(
 ) -> None:
     """Refuse engine values that cannot run in the fleet they are for.
 
-    The plans fix the engines' namespace, sidecar image and API key Secret, so each must be
-    the one that the fleet names. `api_key_secret` is the fleet's `{"name", "key"}` reference.
-    It is None for a fleet without an engine API key.
+    `api_key_secret` is the fleet's `{"name", "key"}` reference, or None without an engine API key.
     """
     if values["namespace"] != namespace:
         raise ValueError(
@@ -248,7 +223,6 @@ def statefulset_values(runs: Sequence[Path]) -> dict:
     sidecars = []
     for role, plan, manifests in loaded:
         services.add(_service(role, plan))
-        # Prometheus scrapes each sidecar at its pod's name, for its restart counts.
         sidecars.append(urlsplit(plan["attestation_url"]).netloc)
         maps = {item["metadata"]["name"]: item for item in manifests["configMaps"]}
         configs: dict[str, dict] = {}

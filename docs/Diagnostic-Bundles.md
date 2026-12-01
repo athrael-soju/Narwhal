@@ -6,10 +6,11 @@ description: Collect a private bundle of Narwhal router state and local artifact
 
 `narwhal diagnostics collect` writes a router's `/health`, `/ready`, `/narwhal/state`, `/narwhal/lifecycle`, and `/metrics` GET responses and selected local artifacts to a fresh private directory.
 
-The collector sends the header `X-Narwhal-Diagnostic: true`, which only `/narwhal/state` and `/narwhal/lifecycle` honour. A standby or fenced router then returns its own documents from those two routes. They hold the failover block and lease state. The router does not return the HTTP 503 [fleet-state refusal](http-api/04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease).
+The collector sends the header `X-Narwhal-Diagnostic: true`, which only `/narwhal/state` and `/narwhal/lifecycle` honour. A standby or fenced router then returns its own documents, with the failover block and lease state, instead of the HTTP 503 [fleet-state refusal](http-api/04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease).
 
-1. Create the parent directory.
-2. Run the collector with a fresh `--out` path per router.
+Give `--router` a router's own address, not the load balancer's. The load balancer answers `/narwhal/state`, `/narwhal/lifecycle` and `/metrics` with HTTP 404. Collect from each router of a pair. On SSH hosts, reach a router at its own address with `narwhal deploy tunnel --remote-address <router address> --forward <local port>:<router port>`, as [Tunnelling router, Prometheus, and Grafana](deploy/07-Serve-and-Measure.md#tunnelling-router-prometheus-and-grafana-to-the-workstation) shows. On Kubernetes, `kubectl port-forward` to a router pod fails, because routers listen on the pod address. Run the command in the pod with `kubectl exec <pod> -c router`, at `http://$NARWHAL_POD_IP:8000`.
+
+Create the parent directory and run the collector with a fresh `--out` path per router:
 
 ```bash
 mkdir -p runs/diagnostics
@@ -39,8 +40,6 @@ The collector creates the bundle directory with mode `0700` and the bundle files
 | `--include-request-content` | `false` | Include journal and completion artifacts and request fields. |
 | `--format text\|json` | `text` | Output format: `text` summary or `json` per the [command result contract](Command-Results.md). |
 
-Each source adds these files to the bundle:
-
 | Source | Selected by | Included files |
 | --- | --- | --- |
 | Local fleet | `--instance` | The run directory's `instance.json`, `lifecycle.json`, and `fleet.json`, plus the run named in its lifecycle state, inside that directory |
@@ -50,15 +49,11 @@ Each source adds these files to the bundle:
 
 When a source exceeds `--max-source-bytes`, the collector marks it `truncated` and keeps its first `--max-source-bytes` bytes.
 
-When an endpoint stalls after its headers or first bytes, its row records the HTTP status and the body received before the deadline. For a local file, the source deadline applies between reads.
-
 ## Manifest and exit status
 
 `manifest.json` uses `narwhal.diagnostic-bundle` version 1. It records the collection start and finish timestamps, elapsed time, package version, package source digest, inclusion policy, and one row per source.
 
-Each source row records the source path or URL, collection timestamp, outcome, and error. HTTP rows add the status and content type. Exported files add the byte count and SHA-256 hash, and complete local reads add the original file hash and modification timestamp.
-
-Generated filenames are a four-digit source index plus a fixed label, such as `0003-artifact.json` or `0007-metrics.txt`.
+Each source row records the source path or URL, collection timestamp, outcome, and error. HTTP rows add the status and content type. Exported files add the byte count and SHA-256 hash, and complete local reads add the original file hash and modification timestamp. Generated filenames are a four-digit source index plus a fixed label, such as `0003-artifact.json`.
 
 The manifest `status` is `success` when the collector collects every selected source. It is `partial` when a source fails, times out, exceeds its byte limit, or policy excludes it.
 
@@ -70,8 +65,6 @@ When an artifact file write fails, its source row records `write_error`, and col
 | `2` | Correct the arguments or the output path. |
 | `3` | Inspect individual source outcomes in the partial bundle. |
 | `4` | Inspect the reported I/O failure and the retained output directory. |
-
-With `--format json`, the [command result](Command-Results.md#result-fields) `data` holds `bundle`, `manifest`, `collection_status`, and the `sources` count.
 
 ## Content policy
 
@@ -85,9 +78,7 @@ In either mode, credential redaction covers the values in:
 
 Selected credential files get an `excluded` outcome: `*-secrets.*`, which covers the secrets file that `narwhal deploy init` writes beside a fleet, `.env`, `.env.*`, `*.env`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`, `authorized_keys`, `credentials`, and `credentials.json`.
 
-JSON and JSONL exports get field-level redaction that keeps the document structure and `*_env` reference names. In incomplete JSON and free-text logs, retained text ends at the first labelled credential or request field, including multiline and truncated values.
-
-Filter free-text logs with site tooling when they hold credentials or request content in a custom encoding.
+JSON and JSONL exports get field-level redaction that keeps the document structure and `*_env` reference names. In incomplete JSON and free-text logs, retained text ends at the first labelled credential or request field. Filter free-text logs with site tooling when they hold credentials or request content in a custom encoding.
 
 ## Manual collection
 

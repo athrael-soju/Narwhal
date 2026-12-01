@@ -1,5 +1,3 @@
-"""The stub Kubernetes API behaves as the API server does where the controller relies on it."""
-
 import copy
 import importlib.util
 import json
@@ -10,7 +8,7 @@ from typing import ClassVar
 
 import httpx2
 
-from narwhal.deployment import kubernetes_objects, kubernetes_target
+from narwhal.deployment import fleet_resource, kubernetes_objects, kubernetes_target
 from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,
     CONFIG_MAP_BYTES,
@@ -36,11 +34,11 @@ from tests.deployment.kubernetes_cluster import (
 )
 
 NS = "team"
-FLEET = custom_kind("narwhal.example.com", "v1alpha1", "NarwhalFleet", "narwhalfleets")
+FLEET = custom_kind(
+    fleet_resource.GROUP, fleet_resource.VERSION, fleet_resource.KIND, fleet_resource.PLURAL
+)
 GATE = "example.com/placement"
 _ITEM = {"type": "object", "properties": {"name": {"type": "string"}, "image": {"type": "string"}}}
-# A structural schema in the shape of a NarwhalFleet. It stands in for the CRD in the narwhal
-# chart's crds/ directory, so the store's own tests do not follow the fleet's schema.
 FLEET_SCHEMA = {
     "type": "object",
     "properties": {
@@ -75,9 +73,9 @@ FLEET_SCHEMA = {
 FLEET_CRD = {
     "apiVersion": "apiextensions.k8s.io/v1",
     "kind": "CustomResourceDefinition",
-    "metadata": {"name": "narwhalfleets.narwhal.example.com"},
+    "metadata": {"name": fleet_resource.CRD_NAME},
     "spec": {
-        "group": "narwhal.example.com",
+        "group": fleet_resource.GROUP,
         "scope": "Namespaced",
         "names": {"kind": "NarwhalFleet", "plural": "narwhalfleets", "singular": "narwhalfleet"},
         "versions": [
@@ -255,7 +253,6 @@ class ResourceVersionTests(StoreTest):
         with self.refused(503, "ServiceUnavailable"):
             self.store.create(config_map("a"))
         self.assertEqual(self.store.list(CONFIG_MAP, NS)["items"], [])
-        # The write lands, then the connection drops: a retry finds it already there.
         self.store.fail("create", CONFIG_MAP, name="a", code=504, commit=True)
         with self.refused(504):
             self.store.create(config_map("a"))
@@ -288,7 +285,6 @@ class GenerationTests(StoreTest):
         observed = self.store.patch(FLEET, NS, "fleet", status, subresource="status")
         self.assertEqual(observed["metadata"]["generation"], 2)
         self.assertEqual(observed["status"], status["status"])
-        # A status write leaves the spec alone.
         spec = {"spec": {"slo": {"ttftS": 9}}, "status": {"serving": False}}
         self.store.patch(FLEET, NS, "fleet", spec, subresource="status")
         current = self.store.get(FLEET, NS, "fleet")
@@ -440,7 +436,7 @@ class GarbageCollectionTests(StoreTest):
         self.store.delete(FLEET, NS, "fleet", propagation_policy="Background")
         with self.refused(404):
             self.store.get(FLEET, NS, "fleet")
-        # Until the collector runs, the Job and its pod remain.
+        # Until the garbage collector runs, the Job and its pod remain.
         self.store.get(JOB, NS, "gate")
         self.store.settle()
         with self.refused(404):
@@ -492,7 +488,6 @@ class GarbageCollectionTests(StoreTest):
         self.store.settle()
         with self.refused(404):
             self.store.get(FLEET, NS, "fleet")
-        # The dependent was deleted too, and its own finalizer holds it.
         self.assertIn("deletionTimestamp", self.store.get(CONFIG_MAP, NS, "free")["metadata"])
 
     def test_an_owner_reference_must_name_its_owner_in_full(self):
@@ -501,7 +496,7 @@ class GarbageCollectionTests(StoreTest):
         for name, wrong in (
             ("right", {}),
             ("wrong-kind", {"kind": "Deployment", "apiVersion": "apps/v1"}),
-            ("wrong-version", {"apiVersion": "narwhal.example.com/v1"}),
+            ("wrong-version", {"apiVersion": f"{fleet_resource.GROUP}/v1"}),
             ("wrong-name", {"name": "other"}),
         ):
             self.store.create(config_map(name, ownerReferences=[{**right, **wrong}]))
@@ -573,7 +568,6 @@ class FinalizerTests(StoreTest):
         self.assertEqual(
             self.store.get(CONFIG_MAP, NS, "a")["metadata"]["finalizers"], ["example.com/cleanup"]
         )
-        # A second delete changes nothing.
         self.assertEqual(
             self.store.delete(CONFIG_MAP, NS, "a")["metadata"]["resourceVersion"],
             terminating["metadata"]["resourceVersion"],
@@ -630,7 +624,6 @@ class ServerSideApplyTests(StoreTest):
             self.store.apply(config_map("a", {"x": "2"}), field_manager="narwhal-cli")
         self.assertIn('conflict with "helm": .data.x', refusal.exception.message)
         self.assertEqual(refusal.exception.causes[0]["field"], ".data.x")
-        # The same value shares the field.
         shared = self.store.apply(config_map("a", {"x": "1"}), field_manager="narwhal-cli")
         self.assertEqual(managers_of(shared, "data.x"), {"helm", "narwhal-cli"})
         forced = self.store.apply(
@@ -822,7 +815,6 @@ class JobTests(StoreTest):
         [done] = self.store.list(POD, NS)["items"]
         self.assertNotIn("finalizers", done["metadata"])
         self.assertEqual(self.store.get(JOB, NS, "gate")["status"]["succeeded"], 1)
-        # A finished pod is deleted at once.
         self.store.delete(POD, NS, done["metadata"]["name"])
         self.assertEqual(self.store.list(POD, NS)["items"], [])
 
@@ -937,7 +929,6 @@ class SchedulingTests(StoreTest):
         self.assertEqual(
             (placed["spec"]["nodeName"], placed["status"]["phase"]), ("gpu-b", "Running")
         )
-        # Once scheduled, the pod's affinity is fixed.
         with self.refused(422):
             self.store.patch(
                 POD,
@@ -1012,7 +1003,6 @@ class SchedulingTests(StoreTest):
             "by-field": {
                 "affinity": required(matchFields=[expression("metadata.name", "In", "gpu-b")])
             },
-            # metadata.name is a field, not a label.
             "name-as-label": {
                 "affinity": required(matchExpressions=[expression("metadata.name", "In", "gpu-a")])
             },
@@ -1193,7 +1183,7 @@ class PruningTests(StoreTest):
         self.assertEqual(self.store.last_warnings, ['unknown field "spec.unknown"'])
 
     def test_the_crd_is_served_and_stored(self):
-        stored = self.store.get(CRD, None, "narwhalfleets.narwhal.example.com")
+        stored = self.store.get(CRD, None, fleet_resource.CRD_NAME)
         self.assertEqual(stored["spec"]["versions"][0]["schema"]["openAPIV3Schema"], FLEET_SCHEMA)
         self.assertEqual(self.store.kind_of(fleet()), FLEET)
 
@@ -1232,7 +1222,6 @@ class LeaseTests(StoreTest):
         seen = self.store.get(LEASE, NS, "narwhal-router")
         held["spec"]["renewTime"] = "2026-11-27T10:00:02.000000Z"
         self.store.replace(held)
-        # The standby read before the renewal: its takeover loses.
         seen["spec"].update(holderIdentity="router-1", leaseTransitions=1)
         with self.refused(409, "Conflict"):
             self.store.replace(seen)
@@ -1407,7 +1396,7 @@ class TransportTests(StoreTest):
         )
         self.assertEqual(forced.json()["spec"]["slo"]["ttftS"], 5)
         yaml_body = (
-            "apiVersion: narwhal.example.com/v1alpha1\nkind: NarwhalFleet\n"
+            f"apiVersion: {fleet_resource.API_VERSION}\nkind: NarwhalFleet\n"
             "metadata:\n  name: fleet\nspec:\n  slo:\n    ttftS: 5\n"
         )
         self.assertEqual(
@@ -1457,8 +1446,6 @@ class TransportTests(StoreTest):
 
 @unittest.skipUnless(importlib.util.find_spec("lightkube"), "lightkube is not installed")
 class LightkubeTests(StoreTest):
-    """The client `runtime/kubernetes_api.py` uses runs against the store unchanged."""
-
     def test_lightkube_reads_writes_applies_watches_and_deletes(self):
         from lightkube import ApiError as LightkubeError
         from lightkube import Client, KubeConfig
@@ -1513,8 +1500,6 @@ class LightkubeTests(StoreTest):
 
 @unittest.skipUnless(importlib.util.find_spec("lightkube"), "lightkube is not installed")
 class ApiClientTests(StoreTest):
-    """`runtime/kubernetes_api.py` runs on the store through its transport."""
-
     def test_the_controller_client_lists_watches_applies_and_deletes_on_the_store(self):
         from narwhal.runtime import kubernetes_api
 
@@ -1564,7 +1549,6 @@ class RigTests(unittest.TestCase):
         self.assertEqual(probe["metadata"]["ownerReferences"][0]["uid"], stored["metadata"]["uid"])
         self.assertIn(b"narwhal-interfaces", cluster.log(probe["metadata"]["name"], "gate"))
         self.assertEqual(rig.jobs["probe"]["entry"]["kind"], "fabric-probe")
-        # Gate pods are the Jobs', not the workloads the tests count.
         self.assertEqual(list(rig.pods), [])
 
 

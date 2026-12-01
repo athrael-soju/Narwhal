@@ -1,6 +1,6 @@
-"""The router sends the engine credential only to engines whose attestation verified."""
-
+import asyncio
 import os
+import socket
 import tempfile
 import unittest
 from dataclasses import replace
@@ -12,7 +12,7 @@ import httpx
 from narwhal.config import EngineSpec
 from narwhal.engines.attestation import AttestationDocument, EngineIdentity, make_attestation
 from narwhal.engines.stream import parse_event
-from narwhal.engines.trust import EngineTrust
+from narwhal.engines.trust import EngineTrust, endpoint
 from narwhal.observability.journal import RunJournal
 from narwhal.profiling.generation import AttestationMismatch, read_generation
 from narwhal.runtime.lifecycle.identity import check_process_identities
@@ -22,6 +22,7 @@ from narwhal.runtime.monitoring import monitor_once, readmit, sweep_liveness
 from narwhal.serving.router.routing import NarwhalRouter
 from narwhal.types import Role
 from tests.fixtures import fleet, profile
+from tests.wire import EngineWire
 
 KEY_VARIABLE = "NARWHAL_TEST_ENGINE_KEY"
 KEY = "stub-engine-credential"
@@ -34,20 +35,15 @@ CANDIDATE = EngineSpec(
 
 
 class StubEngine:
-    """One engine and its sidecar; records every request with its generation and credential."""
-
     def __init__(self, spec, contract, start, *, honest=True, guarded=False):
         self.spec = spec
         self.contract = contract
         self.start = start
-        # An honest engine attests the fleet's contract; another attests a different engine.
         self.honest = honest
         # A guarded engine answers its version route only with the credential, as SGLang does.
         self.guarded = guarded
         self.down = False
-        # (path, keyed, generation) for every request, in order.
         self.log = []
-        # Whether the attestation each generation served verifies.
         self.honesty = {}
 
     def owns(self, url):
@@ -95,8 +91,6 @@ class StubEngine:
 
 
 class Fleet:
-    """Stub engines behind one transport."""
-
     def __init__(self, engines):
         self.engines = {engine.spec.iid: engine for engine in engines}
         self.transport = httpx.MockTransport(self.route)
@@ -129,7 +123,6 @@ class CredentialOrderHarness(unittest.IsolatedAsyncioTestCase):
         )
         self.addAsyncCleanup(self.router.engines.aclose)
         self.router.lifecycle.process_starts = {"e0": 100.0, "e3": 100.0}
-        # The fabric legs run on the data connections. Record whether each carried the key.
         self.legs = []
         self.router.engines.prefill = AsyncMock(side_effect=self.prefill)
         self.router.engines.decode = self.decode
@@ -158,10 +151,7 @@ class CredentialOrderHarness(unittest.IsolatedAsyncioTestCase):
         yield [parse_event('data: {"choices":[{"token_ids":[1,2],"text":"ok"}]}')]
 
     def assert_key_follows_verification(self, iid):
-        """Assert every request with the key came after the attestation of its generation.
-
-        That attestation verifies.
-        """
+        """Assert every request with the key came after the attestation of its generation."""
         engine = self.stub(iid)
         for index, (path, keyed, start) in enumerate(engine.log):
             if not keyed:
@@ -228,7 +218,6 @@ class JoinCredentialTests(CredentialOrderHarness):
         await self.verify_members()
         outcome = await self.join()
         self.assertTrue(outcome.joined, outcome.error)
-        # The candidate's model list, generation check and fabric leg carry the key.
         self.assertTrue(self.stub("e6").keyed(), self.stub("e6").log)
         for iid in ("e0", "e3", "e6"):
             self.assert_key_follows_verification(iid)
@@ -238,13 +227,10 @@ class JoinCredentialTests(CredentialOrderHarness):
         await self.verify_members()
         self.assertTrue((await self.join()).joined)
         engine = self.stub("e6")
-        # The engine stops: the liveness sweep finds nothing listening, drops its trust and
-        # holds it out of placement.
         engine.down = True
         self.assertEqual(await sweep_liveness(self.router), [])
         self.assertFalse(self.router.trust.allows(CANDIDATE.url))
         self.assertNotIn("e6", [inst.iid for inst in self.router.scheduler.live_instances()])
-        # A new process starts on the same address, attesting another engine.
         engine.down, engine.start, engine.honest = False, 300.0, False
         self.assertNotIn("authorization", self.router.engines._auth({}, CANDIDATE.url))
         self.assertIn("e6", await sweep_liveness(self.router))
@@ -307,14 +293,11 @@ class RefusedHealthTests(CredentialOrderHarness):
     async def test_a_refused_health_probe_takes_the_engine_out_of_placement_until_it_attests(self):
         await self.verify_members()
         url = self.stub("e0").spec.url
-        # One refused connection drops the engine's trust, and with it its place, but is one
-        # liveness miss, not an ejection.
         await self.refuse_once("e0")
         self.assertFalse(self.router.trust.allows(url))
         self.assertNotIn("e0", self.live())
         self.assertEqual(self.router.scheduler.ejected, {})
         self.assertEqual(self.router.scheduler.liveness_misses, {"e0": 1})
-        # The next health 200 attests it again before it takes work with the key.
         self.assertEqual(await sweep_liveness(self.router), [])
         self.assertTrue(self.router.trust.allows(url))
         self.assertIn("e0", self.live())
@@ -344,7 +327,6 @@ class RefusedHealthTests(CredentialOrderHarness):
         ejections = self.router.scheduler.availability.ejections
         self.assertEqual(ejections[("e0", "liveness")], 1)
         self.assertNotIn("e0", self.router.scheduler.availability.unattested)
-        # Readmission attests it before it returns.
         engine.down = False
         self.assertEqual(await readmit(self.router, 0.0), ["e0"])
         self.assertTrue(self.router.trust.allows(engine.spec.url))
@@ -354,8 +336,6 @@ class RefusedHealthTests(CredentialOrderHarness):
     async def test_a_suspect_whose_health_connection_is_refused_leaves_placement(self):
         await self.verify_members()
         engine = self.stub("e0")
-        # With both engines pinned, e0 alone serves its role, and still leaves: it gets no key
-        # until it attests.
         self.router.scheduler.availability.pinned = frozenset({"e0", "e3"})
         self.assertFalse(self.router.scheduler.role_covered_without("e0"))
         engine.down = True
@@ -365,8 +345,6 @@ class RefusedHealthTests(CredentialOrderHarness):
 
 
 class LivenessOffTests(CredentialOrderHarness):
-    """A contracted fleet with `recovery.liveness_every: 0` still checks process identities."""
-
     def setUp(self):
         super().setUp()
         self.cfg.liveness_every = 0
@@ -390,7 +368,6 @@ class LivenessOffTests(CredentialOrderHarness):
         await self.verify_members()
         engine = self.stub("e0")
         engine.down = True
-        # A refused request leg holds the engine out, and a silent health route ejects nothing.
         probe = await self.router.engines.probe_inference(engine.spec.url, deadline_s=1)
         self.assertEqual(probe.prefill.failed, "connection")
         await monitor_once(self.router)
@@ -425,7 +402,6 @@ class ProbeAndHealthCredentialTests(CredentialOrderHarness):
         self.assert_key_follows_verification("e0")
 
     async def test_the_identity_sweep_of_a_router_taking_over_keys_only_verified_engines(self):
-        # A router that takes over trusts no engine until its own sweep verifies it.
         self.assertFalse(self.router.trust.allows(self.cfg.engines[0].url))
         self.stub("e3").honest = False
         self.assertEqual(await check_process_identities(self.router), ["e3"])
@@ -434,10 +410,103 @@ class ProbeAndHealthCredentialTests(CredentialOrderHarness):
         self.assert_never_keyed("e3")
         self.assert_key_follows_verification("e0")
 
+    async def test_the_router_reads_an_attested_engines_process_start_without_the_key(self):
+        url = self.cfg.engines[0].url
+        with self.assertRaisesRegex(ValueError, "no engine the router attested"):
+            await self.router.engines.process_start(url)
+        await self.verify_members()
+        self.stub("e0").start = 300.0
+        before = len(self.stub("e0").log)
+        self.assertEqual(await self.router.engines.process_start(url), 300.0)
+        self.assertEqual([entry for entry in self.stub("e0").log[before:] if entry[1]], [])
+
+
+class ConnectionCheckCostTests(unittest.IsolatedAsyncioTestCase):
+    """The router's per-connection identity check over real sockets."""
+
+    CHECKS = 3
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        environment = patch.dict(os.environ, {KEY_VARIABLE: KEY})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.requests = []
+        self.connections = 0
+
+    def answer(self, request):
+        keyed = "authorization" in request.headers
+        self.requests.append((request.url.path, keyed))
+        if request.url.path == "/v1/process":
+            return httpx.Response(200, json={"process_start_time_seconds": 100.0})
+        if request.url.path == "/metrics":
+            return httpx.Response(200, text="process_start_time_seconds 100.0\n")
+        return httpx.Response(200, json={"version": "0.0.0"})
+
+    async def listen(self):
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.setblocking(False)
+        self.addCleanup(listener.close)
+        host, port = listener.getsockname()
+        loop = asyncio.get_running_loop()
+        wire = EngineWire(self.answer)
+        served = set()
+
+        async def accept():
+            while True:
+                sock, _ = await loop.sock_accept(listener)
+                sock.setblocking(False)
+                self.connections += 1
+                task = loop.create_task(wire._serve(sock, host, port))
+                served.add(task)
+                task.add_done_callback(served.discard)
+
+        task = loop.create_task(accept())
+        self.addCleanup(task.cancel)
+        return f"http://{host}:{port}"
+
+    async def checks(self, backend, connector):
+        url = await self.listen()
+        cfg = fleet(self.root)
+        cfg.backend, cfg.connector = backend, connector
+        cfg.engine_api_key_env = KEY_VARIABLE
+        router = NarwhalRouter(cfg, RunJournal(path=self.root / "journal.jsonl"))
+        self.addAsyncCleanup(router.engines.aclose)
+        spec = EngineSpec("e0", url, role=Role.PREFILL, attestation_url=f"{url}/v1/attestation")
+        router.attested_specs[endpoint(url)] = spec
+        router.trust.grant(url, 100.0)
+        built = []
+
+        class Counted(httpx.AsyncClient):
+            def __init__(self, *args, **kwargs):
+                built.append(self)
+                super().__init__(*args, **kwargs)
+
+        loop = asyncio.get_running_loop()
+        with patch("httpx.AsyncClient", Counted):
+            for _ in range(self.CHECKS):
+                await router.engines._vouch(url, loop.time())
+        self.addAsyncCleanup(built[0].aclose)
+        return built
+
+    async def test_each_check_sends_one_keyless_metrics_read_over_one_client(self):
+        built = await self.checks("vllm", "nixl")
+        self.assertEqual(len(built), 1)
+        self.assertEqual(self.requests, [("/metrics", False)] * self.CHECKS)
+        self.assertEqual(self.connections, self.CHECKS)
+
+    async def test_each_check_of_a_sidecar_backend_sends_one_process_read_over_one_client(self):
+        built = await self.checks("sglang", "mooncake")
+        self.assertEqual(len(built), 1)
+        self.assertEqual(self.requests, [("/v1/process", False)] * self.CHECKS)
+        self.assertEqual(self.connections, self.CHECKS)
+
 
 class GuardedIdentityTests(unittest.IsolatedAsyncioTestCase):
-    """An engine whose version route needs the key gets it only after its attestation."""
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

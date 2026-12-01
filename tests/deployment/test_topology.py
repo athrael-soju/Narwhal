@@ -1,9 +1,3 @@
-"""Tests for the topology `discover` derives.
-
-They cover the layout rule for any number of hosts or nodes, the override precedence of the
-fleet's own values, the node probe's parsing, and the derivation over the discovery fixtures.
-"""
-
 from __future__ import annotations
 
 import json
@@ -68,7 +62,6 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(len(engines), 8)
         self.assertEqual(why, "8 engines, each with 1 GPU: 8 on node a")
         engines, why = topology.layout_by_gpus([machine("a", 8), machine("b", 4)], 2)
-        # The first engine of every host before any second one.
         self.assertEqual([e.machine for e in engines], [0, 1, 0, 1, 0, 0])
         self.assertTrue(all(len(e.gpu_ids) == 2 for e in engines))
         self.assertEqual(why, "6 engines, each with 2 GPUs: 4 on node a, 2 on node b")
@@ -98,7 +91,6 @@ class LayoutTests(unittest.TestCase):
                 engines, why = layout(machines, node_loss=False)
                 self.assertEqual(self.shape(engines), expected)
                 self.assertNotIn("loss", why)
-                # The placement before inspection is the layout's.
                 self.assertEqual(placement(count), [e.machine for e in engines])
 
     def test_nodes_one_two_and_three(self):
@@ -146,6 +138,28 @@ class LayoutTests(unittest.TestCase):
             self.shape(engines), [(1, 0, ("0", "1")), (1, 1, ("2", "3")), (0, 0, ("0", "1"))]
         )
 
+    def test_gpus_per_engine_sets_each_engines_gpus_in_place_of_the_share(self):
+        engines = topology.assign([machine("a", 8), machine("b", 4)], [0, 1, 0], per_engine=2)
+        self.assertEqual(
+            self.shape(engines), [(0, 0, ("0", "1")), (1, 0, ("0", "1")), (0, 1, ("2", "3"))]
+        )
+
+    def test_a_machine_short_of_gpus_per_engine_names_both_fields(self):
+        with self.assertRaises(ValueError) as caught:
+            topology.assign([machine("a", 4), machine("b", 4)], [0, 0, 1], per_engine=3)
+        self.assertEqual(
+            str(caught.exception),
+            "node a has 4 GPUs, and spec.engines.nodes places 2 engines there with "
+            "spec.engines.gpusPerEngine 3 each, 6 GPUs",
+        )
+
+    def test_gpus_per_engine_comes_from_its_variable(self):
+        self.assertIsNone(topology.gpus_per_engine({}))
+        self.assertEqual(topology.gpus_per_engine({topology.GPUS_PER_ENGINE: "2"}), 2)
+        for value in ("0", "two", "-1"):
+            with self.subTest(value), self.assertRaisesRegex(ValueError, "gpusPerEngine"):
+                topology.gpus_per_engine({topology.GPUS_PER_ENGINE: value})
+
 
 class DerivationTests(unittest.TestCase):
     def machines(self) -> list[Machine]:
@@ -189,7 +203,6 @@ class DerivationTests(unittest.TestCase):
         machines = self.machines()
         engines = topology.assign(machines, [0, 1])
         env = {
-            # A fleet-wide field and one engine's own override the derived values.
             "NARWHAL_FABRIC_INTERFACE": "eth9",
             "NARWHAL_NODE_2_GPU_IDS": "0",
             "NARWHAL_NODE_1_ENGINE_PORT": "8100",
@@ -229,15 +242,54 @@ class DerivationTests(unittest.TestCase):
         self.assertEqual(found["NARWHAL_NODE_1_TRANSFER_DEVICES"], '["/dev/infiniband/uverbs1"]')
         self.assertEqual(found["NARWHAL_NODE_1_FABRIC_INTERFACE"], "fabric1")
         self.assertEqual(found["NARWHAL_NODE_1_RDMA_GID_INDEX"], "5")
-        # Engine 2 keeps the HCA discovery chose.
         self.assertEqual(found["NARWHAL_NODE_2_TRANSFER_NET_DEVICES"], "mlx5_0:1")
         self.assertEqual(found["NARWHAL_NODE_2_FABRIC_INTERFACE"], "fabric0")
         self.assertEqual(found["NARWHAL_NODE_2_RDMA_GID_INDEX"], "3")
-        # A port the inspection does not list gives no HCA value at all.
         env = {"NARWHAL_TRANSFER_NET_DEVICES": "mlx5_7:1"}
         found = topology.derive(env, machines, topology.assign(machines, [0, 1])).values
         for name in ("TRANSFER_DEVICES", "FABRIC_INTERFACE", "RDMA_GID_INDEX", "RDMA_ROCE_MODE"):
             self.assertNotIn(f"NARWHAL_NODE_1_{name}", found)
+
+    def two_hca_machines(self) -> list[Machine]:
+        machines = []
+        for index, address in enumerate(("10.0.0.1", "10.0.0.2")):
+            hcas = [hca_port(), hca_port("fabric1", device="mlx5_1", gid=5)]
+            observed = {**network(address, hcas), "gpus": [{"id": "0", "name": "G"}]}
+            machines.append(topology.host_machine(f"node-{index + 1}", observed, True))
+        return machines
+
+    def test_the_fabric_interface_the_fleet_names_chooses_its_hca_port(self):
+        machines = self.two_hca_machines()
+        env = {"NARWHAL_NODE_1_FABRIC_INTERFACE": "fabric1"}
+        found = topology.derive(env, machines, topology.assign(machines, [0, 1]))
+        values = found.values
+        self.assertEqual(values["NARWHAL_NODE_1_TRANSFER_NET_DEVICES"], "mlx5_1:1")
+        self.assertEqual(values["NARWHAL_NODE_1_TRANSFER_DEVICES"], '["/dev/infiniband/uverbs1"]')
+        self.assertEqual(values["NARWHAL_NODE_1_RDMA_GID_INDEX"], "5")
+        self.assertIn(
+            "fabric1, the interface the fleet names",
+            found.sources["NARWHAL_NODE_1_TRANSFER_NET_DEVICES"],
+        )
+        self.assertEqual(values["NARWHAL_NODE_2_TRANSFER_NET_DEVICES"], "mlx5_0:1")
+        self.assertEqual(values["NARWHAL_NODE_2_RDMA_GID_INDEX"], "3")
+
+    def test_a_gid_index_and_roce_mode_the_fleet_sets_keep_the_derived_ones_beside(self):
+        machines = self.machines()
+        env = {"NARWHAL_NODE_1_RDMA_GID_INDEX": "7", "NARWHAL_RDMA_ROCE_MODE": "v1"}
+        found = topology.derive(env, machines, topology.assign(machines, [0, 1]))
+        self.assertNotIn("NARWHAL_NODE_1_RDMA_GID_INDEX", found.values)
+        written = found.written()
+        self.assertEqual(written["NARWHAL_NODE_1_RDMA_GID_INDEX"], "3")
+        self.assertEqual(written["NARWHAL_NODE_1_RDMA_ROCE_MODE"], "v2")
+        self.assertEqual(found.product(), topology.product(found.record()))
+        self.assertNotIn("NARWHAL_NODE_1_RDMA_GID_INDEX", found.product()["derived"])
+        kept = topology.overlay(env, written)
+        self.assertEqual(kept["NARWHAL_NODE_1_RDMA_GID_INDEX"], "7")
+        self.assertEqual(kept["NARWHAL_RDMA_ROCE_MODE"], "v1")
+        self.assertNotIn("NARWHAL_NODE_1_RDMA_ROCE_MODE", kept)
+        removed = topology.overlay({}, written)
+        rdma = fabric.rdma_input(removed, "engine-1", "mlx5_0:1")
+        self.assertEqual((rdma.gid_index, rdma.mode), (3, "v2"))
 
     def test_the_product_digest_ignores_the_sources(self):
         def product(state: str) -> tuple[dict, dict]:
@@ -272,6 +324,17 @@ class DerivationTests(unittest.TestCase):
 
 
 class NodeProbeTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ip") and Path("/sys/class/net").is_dir(), "needs Linux ip")
+    def test_the_ssh_probe_lists_the_hosts_bridge_interfaces(self):
+        result = subprocess.run(
+            ["python3", "-c", topology.PROBE, '{"model_dir": ""}'],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        bridges = sorted(path.parent.name for path in Path("/sys/class/net").glob("*/bridge"))
+        self.assertEqual(json.loads(result.stdout)["bridges"], bridges)
+
     def test_the_probe_output_reads_as_the_ssh_inspection(self):
         output = "\n".join(
             [
@@ -377,8 +440,6 @@ def gpu_node(name: str, *taints: dict, resource: str = "nvidia.com/gpu") -> dict
 
 
 class NodeSelectionTests(unittest.TestCase):
-    """The nodes a fleet that names none takes are those the engine pods can be scheduled on."""
-
     def test_a_node_whose_taint_keeps_the_engine_pods_off_is_skipped(self):
         # A discovery Job names its node. It can run on a tainted node that the scheduler
         # refuses for the engine pod, and the fleet then fails at engine-start.
@@ -417,10 +478,41 @@ class NodeSelectionTests(unittest.TestCase):
         machines, skipped = topology.node_machines(nodes, (), "nvidia.com/gpu")
         self.assertEqual([m.name for m in machines], ["gpu-a", "gpu-b"])
         self.assertEqual(skipped, [])
-        # Another resource's taint is not one the engine pods' request answers.
         other = gpu_node("gpu-c", {"key": "amd.com/gpu", "effect": "NoSchedule"})
         _, skipped = topology.node_machines([*nodes, other], (), "nvidia.com/gpu")
         self.assertEqual(len(skipped), 1)
+
+    def test_a_taint_the_fleet_tolerates_keeps_the_node(self):
+        dedicated = {"key": "dedicated", "value": "inference", "effect": "NoSchedule"}
+        nodes = [
+            gpu_node("gpu-a", dedicated),
+            gpu_node("gpu-b", {"key": "maintenance", "effect": "NoExecute"}),
+        ]
+        tolerations = [{"key": "dedicated", "operator": "Equal", "value": "inference"}]
+        machines, skipped = topology.node_machines(nodes, (), "nvidia.com/gpu", tolerations)
+        self.assertEqual([m.name for m in machines], ["gpu-a"])
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("node gpu-b carries the taint maintenance:NoExecute", skipped[0])
+
+    def test_a_toleration_matches_a_taint_as_the_scheduler_does(self):
+        taint = {"key": "dedicated", "value": "inference", "effect": "NoSchedule"}
+        for toleration, matches in (
+            ({"key": "dedicated", "operator": "Equal", "value": "inference"}, True),
+            # Equal is the default operator.
+            ({"key": "dedicated", "value": "inference", "effect": "NoSchedule"}, True),
+            ({"key": "dedicated", "operator": "Exists"}, True),
+            ({"operator": "Exists"}, True),
+            ({"operator": "Exists", "effect": "NoSchedule"}, True),
+            ({"key": "dedicated", "value": "training"}, False),
+            ({"key": "dedicated", "operator": "Exists", "effect": "NoExecute"}, False),
+            ({"key": "other", "operator": "Exists"}, False),
+            ({"operator": "Exists", "effect": "NoExecute"}, False),
+        ):
+            with self.subTest(toleration):
+                self.assertEqual(topology.tolerates(toleration, taint), matches)
+                node = gpu_node("gpu-a", taint)
+                found = topology.untolerated(node, (), [toleration])
+                self.assertEqual(found, [] if matches else ["dedicated=inference:NoSchedule"])
 
     def test_every_gpu_node_tainted_names_no_node(self):
         nodes = [gpu_node("gpu-a", {"key": "dedicated", "effect": "NoSchedule"})]
@@ -441,8 +533,6 @@ class NodeSelectionTests(unittest.TestCase):
 
 
 class DiscoveryFixtureTests(unittest.TestCase):
-    """The derivation over the discovery fixtures of `test_discovery`."""
-
     def discover(self, env: dict, hcas: tuple = ()) -> tuple[dict, dict]:
         class Inspection(test_discovery.FakeInspectionSSH):
             def run(self, host, stage, operation, script, payload=None, reason=None):
@@ -464,7 +554,6 @@ class DiscoveryFixtureTests(unittest.TestCase):
         derived, record = self.discover({})
         self.assertEqual(derived["NARWHAL_TRANSFER_TRANSPORT"], "ucx_tcp")
         self.assertEqual(derived["NARWHAL_NODE_1_GPU_IDS"], ",".join(map(str, range(8))))
-        # The fleet's fabric interface wins over the derived one.
         self.assertNotIn("NARWHAL_NODE_1_FABRIC_INTERFACE", derived)
         self.assertEqual([e["machine"] for e in record["engines"]], ["node-1", "node-2"])
 
@@ -481,8 +570,22 @@ class DiscoveryFixtureTests(unittest.TestCase):
         self.assertEqual(derived["NARWHAL_NODE_1_GPU_IDS"], "0,1,2,3")
         self.assertEqual(derived["NARWHAL_NODE_2_GPU_IDS"], "4,5,6,7")
 
+    def test_gpus_per_engine_gives_each_engine_that_many_gpus(self):
+        env = {"NARWHAL_NODE_2_SSH": "test@host1.invalid", topology.GPUS_PER_ENGINE: "2"}
+        derived, _ = self.discover(env)
+        self.assertEqual(derived["NARWHAL_NODE_1_GPU_IDS"], "0,1")
+        self.assertEqual(derived["NARWHAL_NODE_2_GPU_IDS"], "2,3")
 
-# What a passed `discover` wrote to deployment.env for engine 1.
+    def test_gpus_per_engine_beyond_a_hosts_gpus_is_refused(self):
+        env = {"NARWHAL_NODE_2_SSH": "test@host1.invalid", topology.GPUS_PER_ENGINE: "5"}
+        with self.assertRaisesRegex(
+            ValueError,
+            "has 8 GPUs, and spec.engines.nodes places 2 engines there with "
+            "spec.engines.gpusPerEngine 5 each, 10 GPUs",
+        ):
+            self.discover(env)
+
+
 DERIVED = {
     "NARWHAL_NODE_1_RDMA_GID_INDEX": "1",
     "NARWHAL_NODE_1_RDMA_ROCE_MODE": "v2",
@@ -491,16 +594,10 @@ DERIVED = {
 
 
 class OverrideTests(unittest.TestCase):
-    """A GID index or RoCE mode the fleet sets after a `discover` outranks the one it derived.
-
-    The change reruns `fabric-edge` alone, which measures the fleet's value.
-    """
-
     def test_the_fleets_value_outranks_the_derived_one(self):
         for fleet, index, mode in (
             ({}, 1, "v2"),
             ({"NARWHAL_NODE_1_RDMA_GID_INDEX": "3"}, 3, "v2"),
-            # The fleet-wide value, which the derived per-engine name would shadow.
             ({"NARWHAL_RDMA_GID_INDEX": "3", "NARWHAL_RDMA_ROCE_MODE": "v1"}, 3, "v1"),
         ):
             with self.subTest(fleet=fleet):
@@ -508,7 +605,6 @@ class OverrideTests(unittest.TestCase):
                 rdma = fabric.rdma_input(env, "engine-1", "mlx5_0:1")
                 self.assertEqual((rdma.gid_index, rdma.mode), (index, mode))
                 self.assertEqual(env["NARWHAL_NODE_1_FABRIC_INTERFACE"], "fabric0")
-        # Every other derived value stays over the fleet's, as discover wrote it.
         env = topology.overlay({"NARWHAL_NODE_1_FABRIC_INTERFACE": "eth9"}, DERIVED)
         self.assertEqual(env["NARWHAL_NODE_1_FABRIC_INTERFACE"], "fabric0")
 

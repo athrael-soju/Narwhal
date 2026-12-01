@@ -16,11 +16,13 @@ The last gate starts the routers, the load balancer and the monitoring stack. Wi
 
 The pair's inputs are in [Deployment inputs](../configuration/04-Deployment-Inputs.md#router-pair). Only the monitoring stack has a command of its own. To run any other stage, use `narwhal deploy run --until <stage>` once the stages before it hold.
 
-A router pair elects its primary through a [witness](../operate/01-Start-Routers.md#electing-the-primary-through-a-witness). `narwhal deploy init --router-pair` puts the standby on the second host, and HAProxy and the witness on the third. The pair then survives the loss of any one host. `narwhal deploy plan` names the layout and the host losses that it survives.
+A router pair elects its primary through a [witness](../operate/01-Start-Routers.md#electing-the-primary-through-a-witness). `narwhal deploy init --router-pair` puts the standby on the second host, and HAProxy and the witness on the third. The routers then survive the loss of either router host, and the fleet keeps serving while two engines remain. The loss of the third host stops HAProxy and the witness. `init` writes the host losses the fleet survives into the fleet file, and `narwhal deploy plan` names the layout and the host losses that the routers survive.
 
-A fleet without `spec.ssh.standby` runs one router with no router failover, which is the default that `init` writes. `witness-start` and `load-balancer` do not run. `router-start` starts the router at `spec.ssh.router.url` without `--standby-of`, `--lease-url` or `--first-start-primary`. It waits for the router to control the fleet and measures its overhead as described below. Monitoring scrapes that router and reads its targets from it.
+A fleet without `spec.ssh.standby` runs one router with no router failover, which is the default that `init` writes. `witness-start` and `load-balancer` do not run. `router-start` starts the router at `spec.ssh.router.url` without `--standby-of`, `--lease-url` or `--first-start-primary`. It waits for the router to control the fleet and measures its overhead as described below.
 
-When the fleet file moves the witness, the load balancer or a router to another host, the next `run` stops it on the earlier host before it starts it on the new one, and `status` leaves out what the earlier host recorded once that is gone. `run` reaches only the hosts in `spec.ssh.hosts`, so move a role and run before you remove its earlier host from the list.
+To add a pair to a fleet that serves with one router, add `spec.ssh.standby` and `spec.ssh.loadBalancer` to the fleet file, with any new host in `spec.ssh.hosts`, and run `narwhal deploy run`. The engines keep running: the run repeats `discover`, the role files, `fleet-limits` and the stages that check or start the routers, the load balancer, the witness and monitoring.
+
+When the fleet file moves the witness, the load balancer or a router to another host, the next `run` stops it on the earlier host before it starts it on the new one. A router whose host leaves the pair, and the load balancer and witness of a pair that the fleet file drops, stop when the primary's `router-start` runs, and the run record drops their stages. `status`, `down` and later runs leave them out. `run` reaches only the hosts in `spec.ssh.hosts`, so move a role and run before you remove its earlier host from the list. For each process the run started there, `plan` and `run` print a `Note:` with the command that stops it on that host, such as `docker stop narwhal-<run-id>-witness && docker rm narwhal-<run-id>-witness`.
 
 ## Starting the lease witness
 
@@ -37,7 +39,7 @@ The witness must answer `/health` on its host within 60 seconds. Each router hos
 
 A witness that starts without its state file, as on its first start, grants no lease for its `--max-ttl`, 30 seconds. `router-start` waits for that time before it starts the primary, and `plan` prints the wait.
 
-A witness that Docker restarted, or that you restarted with `docker restart`, keeps running. Once it answers `/health`, the next `run` or `status` records its new identity, and `witness-start` does not run again. When the stage does run again, as after a new package, it prepares the new container first. It then stops the old witness and starts the new one in one command on the host. The witness is down only while it stops and starts, which is well inside the primary's lease deadline. It keeps the lease in its state file, so the primary renews the lease and keeps serving.
+A witness that Docker restarted, or that you restarted with `docker restart`, keeps running. Once it answers `/health`, the next `run` or `status` records its new identity, and `witness-start` does not run again. When the stage does run again, as after a new package, it prepares the new container first. It then stops the old witness and starts the new one in one command on the host. It keeps the lease in its state file, so the primary renews the lease and keeps serving.
 
 ## Starting the router pair
 
@@ -83,7 +85,7 @@ A router's container can run with router pair settings that differ from the flee
 
 The `load-balancer` stage renders [`deploy/ha/haproxy.cfg`](https://github.com/athrael-soju/Narwhal/blob/main/deploy/ha/haproxy.cfg), which the wheel carries. It sets `bind` to the `spec.ssh.loadBalancer.url` address and sets the two `server` lines to the routers' origins. On the load balancer's host, the stage checks the file with `haproxy -c`. It then starts the release's HAProxy as the container `narwhal-<run-id>-load-balancer`, using the image ID that the `images` stage checked and `--pull never`. The container uses host networking and Docker's `on-failure` restart policy. HAProxy reads the file from the attempt directory as the deployment user.
 
-The stage passes when `/ready` answers HTTP 200 through HAProxy within 180 seconds. It keeps `haproxy.cfg` and the health, readiness and completion responses through HAProxy under `router/`. These are the routes that HAProxy forwards. A container that fails to start keeps its last 200 log lines in `haproxy.log` in the attempt directory on its host. A running container's logs are in `docker logs narwhal-<run-id>-load-balancer`. The stage removes a container that starts but does not answer `/ready` within 180 seconds, and keeps no logs for it. Clients and the capacity trial use `spec.ssh.loadBalancer.url`.
+The stage passes when `/ready` answers HTTP 200 through HAProxy within 180 seconds. It keeps `haproxy.cfg` and the health, readiness and completion responses through HAProxy under `router/`. A container that fails to start keeps its last 200 log lines in `haproxy.log` in the attempt directory on its host. A running container's logs are in `docker logs narwhal-<run-id>-load-balancer`. The stage removes a container that starts but does not answer `/ready` within 180 seconds, and keeps no logs for it. Clients and the capacity trial use `spec.ssh.loadBalancer.url`.
 
 ## Starting the monitoring stack
 
@@ -124,7 +126,7 @@ curl -fsSG http://127.0.0.1:19090/api/v1/query \
 
 Open Grafana at `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator`. To run a load client by hand, as the [measurement pages](../Measure.md) do, point it at `http://127.0.0.1:18000`. That is the primary router's own address, and its drain reads of `/narwhal/state` work only while it holds the lease. To offer the load through the load balancer at `http://127.0.0.1:18080`, give the client `--state-base` with the address of the router that holds the lease.
 
-The tunnel listens on workstation loopback ports and forwards them to `--remote-address` on the router's host, `127.0.0.1` by default. It verifies the router against its key in the `spec.ssh.knownHosts` file and authenticates with the router role's configured password, key or agent. It logs to `runs/access-<id>/`. Latency through the tunnel includes the SSH network and encryption overhead.
+The tunnel listens on workstation loopback ports and forwards them to `--remote-address` on the router's host, `127.0.0.1` by default. It verifies the router against its key in the `spec.ssh.knownHosts` file and authenticates with the router role's configured password, key or agent. It logs to `runs/access-<id>/`.
 
 ### Troubleshooting the tunnel
 
@@ -166,7 +168,7 @@ narwhal deploy run --trial config/capacity-trial.json
 | `attainment` | The fraction of offered requests that must meet both limits, above 0 and at most 1 |
 | `max_inflight`, `max_lag_s`, `timeout_s` | Optional client limits: concurrent requests, default `64`, scheduling lag, default `0.05`, and the per-request and drain timeout, default `120` |
 
-`plan` and `run` read the file once and name every problem in it before they reach a host. The run's `trial` input is the SHA-256 of the bytes they read, which the run record keeps keyed under `run.salt`. The stage runs the trial that those bytes hold, so an edit to the file after `run` starts changes neither the input nor the trial. `plan` and `run` also refuse `--trial` while an engine's inputs leave prefix caching on. Set `NARWHAL_PREFIX_CACHING=false` before discovery, as in [Preparing, checking, and starting each engine](03-Validate-Engines.md#preparing-checking-and-starting-each-engine). Unset any `NARWHAL_NODE_<n>_PREFIX_CACHING` that turns it on again.
+`plan` and `run` read the file once and name every problem in it before they reach a host. The run's `trial` input is the SHA-256 of the bytes they read, which the run record keeps keyed under `run.salt`. The stage runs the trial that those bytes hold, so an edit to the file after `run` starts changes neither the input nor the trial. `plan` and `run` also refuse `--trial` while an engine's inputs leave prefix caching on. [Preparing, checking, and starting each engine](03-Validate-Engines.md#preparing-checking-and-starting-each-engine) says how to turn it off.
 
 The load client runs on the workstation, from its own Narwhal. While the stage runs, SSH forwards reach three targets. They are the load balancer (or the router, on a fleet with one router), each router, and Prometheus on the primary router's host. Each forward listens on a Unix socket in a directory that only your user can open. The stage removes the directory when it ends. The stage fails when a forward's `ssh` exits. The stage runs these steps:
 
@@ -220,5 +222,3 @@ The stage keeps its evidence in `stages/trial/attempt-<n>/` of the run directory
 | `workload.log`, `rate-<rate>.log`, `logs/` | The load client's output and the SSH logs |
 
 A failed check fails the stage's gate. Fix the cause and run `run --trial` again. The stage skips a trial that passed while its file and the inputs that the [rerun table](../Deploy.md#rerunning-after-a-change) names for `trial` stay the same. To repeat the trial, change the file, for example with another `seed`.
-
-After the trial, archive the run directory with the private deployment record. Keep the engines, attestation sidecars, routers and monitoring stack running until a planned drain or shutdown, as [Operating Narwhal](../Operate.md) describes.

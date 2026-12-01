@@ -1,12 +1,6 @@
 """Refuse a container whose checks would not hold, then run the command.
 
-`python -m narwhal.deployment.host_image <command> [args...]` runs `command` in place of itself
-after two checks. The container's user namespace must be the host's: `/proc/self/uid_map` and
-`gid_map` each hold the identity map of every ID, so run the container with `--userns host`
-where the daemon remaps. Rootless Docker is not supported. `/dev` must be the host's, mounted
-read-only, as `-v /dev:/dev:ro` mounts it: a read-only bind of the root of a devtmpfs, or of
-the filesystem whose device number the host step passes in `NARWHAL_HOST_DEV` as
-`<major>:<minor>` of the host's own `/dev`.
+Run the container with `--userns host` where the daemon remaps, and mount `/dev` read-only.
 """
 
 from __future__ import annotations
@@ -16,7 +10,6 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-# The device number of the host's /dev, `<major>:<minor>`, which the host step passes in.
 HOST_DEV_ENV = "NARWHAL_HOST_DEV"
 # The identity map of all 2^32 IDs, as the initial user namespace shows it.
 IDENTITY = ("0", "0", "4294967295")
@@ -28,11 +21,21 @@ def identity_map(text: str) -> bool:
     return rows == [list(IDENTITY)]
 
 
+def device_number(value: str) -> str:
+    """Return `value`, a device number in decimal or as `<major>:<minor>`, as `<major>:<minor>`."""
+    if value.isdigit():
+        number = int(value)
+        try:
+            return f"{os.major(number)}:{os.minor(number)}"
+        except OverflowError:
+            return value
+    return value
+
+
 def host_dev(mountinfo: str, host_device: str = "") -> bool:
     """Return whether `mountinfo` mounts the host's /dev read-only.
 
-    The last mount at /dev hides any earlier one. It must have the `ro` mount option and bind the
-    root of a devtmpfs, or the root of the filesystem with device number `host_device`.
+    The last mount at /dev hides any earlier one.
     """
     found = False
     for line in mountinfo.splitlines():
@@ -68,7 +71,7 @@ def problems(proc: Path = Path("/proc/self")) -> list[str]:
     except OSError as error:
         found.append(f"cannot read {proc / 'mountinfo'}: {error}")
     else:
-        if not host_dev(mountinfo, os.environ.get(HOST_DEV_ENV, "")):
+        if not host_dev(mountinfo, device_number(os.environ.get(HOST_DEV_ENV, ""))):
             found.append(
                 "/dev is not the host's /dev mounted read-only, so inspect-host would read "
                 "device nodes the container was given, which carry no ACL, or could change the "

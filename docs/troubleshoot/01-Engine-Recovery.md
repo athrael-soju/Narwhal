@@ -4,6 +4,8 @@ description: Recover failed engines and whole engine waves in a Narwhal fleet.
 
 # Engine and whole-wave recovery
 
+The steps are for a fleet you supervise yourself. On a `narwhal deploy` fleet, follow the `narwhal deploy run --run <run>` paragraph under [One engine failed unexpectedly](#one-engine-failed-unexpectedly). On Kubernetes, see [Engine restarts](../deploy/Kubernetes.md#engine-restarts).
+
 Prerequisites:
 
 - the management host from [Engine restart and process replacement](../operate/03-Restart-Engines.md) for lifecycle requests
@@ -18,7 +20,7 @@ Prerequisites:
 3. Save the engine boot log.
 4. Save the supervisor exit reason.
 
-For a planned restart, follow [Restarting one engine](../operate/03-Restart-Engines.md#restart-one-engine). When `recovery.engine_restart_policy` is `whole_wave`, follow [Whole-wave recovery](#whole-wave-recovery). On a `narwhal deploy` fleet, nothing restarts a failed engine. Run `narwhal deploy run --run <run>`. It starts the engine from a fresh launch directory and attests it. It then restarts the sidecar of the engine and asks the router that controls the fleet to readmit the engine. [On a fleet that `narwhal deploy` runs](../operate/03-Restart-Engines.md#on-a-fleet-that-narwhal-deploy-runs) describes these steps. Then follow steps 7 and 8 below.
+For a planned restart, follow [Restarting one engine](../operate/03-Restart-Engines.md#restart-one-engine). When `recovery.engine_restart_policy` is `whole_wave`, follow [Whole-wave recovery](#whole-wave-recovery). On a `narwhal deploy` fleet, nothing restarts a failed engine. Run `narwhal deploy run --run <run>`. It starts and attests the engine, restarts its sidecar and asks the controlling router to readmit it, as [On a fleet that `narwhal deploy` runs](../operate/03-Restart-Engines.md#on-a-fleet-that-narwhal-deploy-runs) describes. Then follow steps 7 and 8 below.
 
 When it is `individual` on a fleet you supervise yourself, recover the engine with these steps:
 
@@ -40,14 +42,12 @@ If the lifecycle state becomes `blocked`:
 
 ## Whole-wave recovery
 
-Triggers for whole-wave recovery:
+Triggers:
 
 - `recovery.engine_restart_policy` is `whole_wave`
 - a stale-peer assertion
 - a transfer stall that kills a peer
 - a process replacement that invalidates shared peer state
-
-Steps for whole-wave recovery:
 
 1. [Start a whole-wave drain](../operate/03-Restart-Engines.md#drain-the-wave).
 2. If drain identity capture fails, follow [Recovering an unplanned whole-wave hold](../operate/03-Restart-Engines.md#recover-an-unplanned-whole-wave-hold).

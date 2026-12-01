@@ -10,7 +10,7 @@ Most fields hold on both targets. `spec.ssh` holds what only SSH hosts need: the
 
 `spec.controller`, `spec.serving` and `spec.recovery` hold the router fleet file's sections of the same names, with its keys in camelCase, on both targets. A key left out keeps the router's default, which the table states, and `fleet-limits` writes the keys set into the router's fleet file. A change to them reruns `fleet-limits`, `preflight`, `router-start` and `trial`. [Choosing admission, queue and retry settings](../operate/07-Admission-Queue-and-Retry-Settings.md) explains the serving and recovery settings.
 
-The API group `narwhal.example.com` is a placeholder. `example.com` is reserved by RFC 2606, so nobody else can own the name, but the group and the version `v1alpha1` will change before the resource reaches `v1beta1`, once the project owns a domain. Every label, annotation, condition type, scheduling gate and Lease name derives from the group, so all of them change with it, and each fleet will need moving to the new group.
+The API group `narwhal-inference.com` is a domain the project holds. Every label, annotation, condition type, scheduling gate and Lease name derives from it. The version `v1alpha1` will change before the resource reaches `v1`. A cluster that holds fleets of the earlier group `narwhal.example.com` moves each one as in [Moving a cluster to the new group](API-Group.md#moving-a-cluster-to-the-new-group).
 
 The narwhal chart installs the schema below from its `crds/` directory, `deploy/helm/narwhal/crds`. `kubectl explain narwhalfleet.spec` prints the same descriptions from a cluster.
 
@@ -19,7 +19,7 @@ The narwhal chart installs the schema below from its `crds/` directory, `deploy/
 This fleet runs two engines on two hosts, with a router pair behind HAProxy and the witness on a third host, as `narwhal deploy init --router-pair` writes it. Every field it leaves out takes the default the [Fields](#fields) table states, such as each engine's ports, the profiling and calibration lengths, the fabric workload and the HAProxy image:
 
 ```yaml
-apiVersion: narwhal.example.com/v1alpha1
+apiVersion: narwhal-inference.com/v1alpha1
 kind: NarwhalFleet
 metadata:
   name: fleet
@@ -81,7 +81,7 @@ sshPasswords:
 This fleet runs two engines on two named nodes. The engine image is pinned by digest, HAProxy and the fabric Jobs run the narwhal chart's images, and the fleet names its own Secrets and checkpoint digest:
 
 ```yaml
-apiVersion: narwhal.example.com/v1alpha1
+apiVersion: narwhal-inference.com/v1alpha1
 kind: NarwhalFleet
 metadata:
   name: fleet
@@ -150,7 +150,7 @@ spec:
     key: token
 ```
 
-A cluster fleet also needs `metadata.namespace` and `engines.modelVolume`. Everything else above may be left out on a cluster. Without `engines.nodes`, `discover` lays the engines out on every Ready, schedulable node that offers `engines.resources.gpu`, or those `engines.nodeSelector` and `engines.nodeCount` keep. Without `engines.apiKeySecret` and `controlTokenSecret`, the controller generates the Secrets `narwhal-engine-key` and `narwhal-router-token`, which the fleet owns. Without `engines.model.treeSha256`, the first `discover` pins the tree the nodes hold, and `status.model.treeSha256` reports it. Without `engines.image`, the engines run the image the narwhal chart names for the engine backend; a chart that names none refuses the fleet with reason `InputRefused`. [Applying the fleet](Kubernetes.md#applying-the-fleet) describes each. Decimal fields such as `slo.ttftS` are strings, as the Kubernetes API conventions keep floating point out of a spec. The values above show the shape only. [Deployment inputs](../configuration/04-Deployment-Inputs.md) explains how to choose them, and [Moving from an .env to a fleet file](../operate/04-Upgrade-and-Validate.md#moving-from-an-env-to-a-fleet-file) names the field of each variable an `.env` held.
+A cluster fleet also needs `metadata.namespace` and `engines.modelVolume`. Everything else above may be left out on a cluster. Without `engines.nodes`, `discover` lays the engines out on every Ready, schedulable node that offers `engines.resources.gpu`, or those `engines.nodeSelector` and `engines.nodeCount` keep. `engines.tolerations` lets the engines run on nodes with the taints it matches. Without `engines.apiKeySecret` and `controlTokenSecret`, the controller generates the Secrets `narwhal-engine-key` and `narwhal-router-token`, which the fleet owns. Without `engines.model.treeSha256`, the first `discover` pins the tree the nodes hold, and `status.model.treeSha256` reports it. Without `engines.image`, the engines run the image the narwhal chart names for the engine backend; a chart that names none refuses the fleet with reason `InputRefused`. [Applying the fleet](Kubernetes.md#applying-the-fleet) describes each. Decimal fields such as `slo.ttftS` are strings, as the Kubernetes API conventions keep floating point out of a spec. The values above show the shape only. [Deployment inputs](../configuration/04-Deployment-Inputs.md) explains how to choose them, and [Moving from an .env to a fleet file](../operate/04-Upgrade-and-Validate.md#moving-from-an-env-to-a-fleet-file) names the field of each variable an `.env` held.
 
 Engines on several nodes transfer KV over `ucx_rdma` unless `engines.launch` sets `NARWHAL_TRANSFER_TRANSPORT` to `ucx_tcp`; engines on one node take `ucx_tcp` unless it sets `ucx_rdma`. Every engine of a fleet takes the same transport. A `ucx_rdma` engine takes the HCA port in `NARWHAL_TRANSFER_NET_DEVICES` and the verbs device in `NARWHAL_TRANSFER_DEVICES`, which discovery requires, and `engines.resources.rdma` must hold only that HCA on each engine node, shared by the engine pods and the fabric Jobs, as [Cluster requirements](Kubernetes.md#cluster-requirements) describes; each pod refuses another HCA. Each engine's `rdma` gives the GID index and RoCE mode `fabric-budget` needs. Two engines may share a node, and then share its HCA. Engine pods run on the node's host network, so give each engine after the first its own ports in its entry of `engines.nodes`, and give each its GPUs with `NARWHAL_NODE_<n>_GPU_IDS` in `engines.launch`:
 
@@ -180,7 +180,7 @@ Each GPU node runs the engines of one fleet only. The engine pods use the host n
 
 <!-- Generated from SCHEMA in src/narwhal/deployment/fleet_resource.py by tools/maintenance/fleet_reference_doc.py. Edit the schema, then run the tool. -->
 
-`apiVersion: narwhal.example.com/v1alpha1`, `kind: NarwhalFleet`, scope `Namespaced`, plural `narwhalfleets`, category `narwhal`. The API server refuses a fleet that breaks these rules:
+`apiVersion: narwhal-inference.com/v1alpha1`, `kind: NarwhalFleet`, scope `Namespaced`, plural `narwhalfleets`, category `narwhal`. The API server refuses a fleet that breaks these rules:
 
 - a namespace holds one NarwhalFleet, and it is named fleet.
 - spec.engines.modelVolume is required on Kubernetes.
@@ -204,7 +204,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.engines.image` | string | Both | SSH | The engine image: on SSH hosts its image ID, sha256:<hex>, or a registry digest, and required there; on Kubernetes a registry digest, <repository>@sha256:<hex>, by default the image the manifest of spec.release names for the engines' backend, else the narwhal chart's. At most 512 characters. |
 | `spec.engines.model` | object | Both | Yes | The checkpoint the engines serve. API server rule: set file and fileSha256 together. API server rule: set treeSha256 with fetch: the model stage checks the fetched tree against it. |
 | `spec.engines.model.name` | string | Both | Yes | The served model name. 1 to 256 characters. |
-| `spec.engines.model.treeSha256` | string | Both | SSH | The checkpoint's model_tree_sha256, required on SSH hosts and with fetch. Without it on Kubernetes, the first discover pins the tree every engine node holds, reports it in status.model.treeSha256, and every later discover of the fleet refuses another tree. At most 64 characters. |
+| `spec.engines.model.treeSha256` | string | Both | SSH | The checkpoint's model_tree_sha256, required on SSH hosts and with fetch. Without it on Kubernetes, the first discover that passes pins the tree every engine node holds, reports it in status.model.treeSha256, and every later discover of the fleet refuses another tree. At most 64 characters. |
 | `spec.engines.model.file` | string | Both |  | For an engine that serves one model file, its path below spec.ssh.modelDir on SSH hosts, or in the model volume on Kubernetes. At most 1024 characters. API server rule: must not hold a . or .. segment. |
 | `spec.engines.model.fileSha256` | string | Both |  | The model file's SHA-256. At most 64 characters. |
 | `spec.engines.model.fetch` | object | Both |  | Where the model stage fetches the checkpoint from, before discovery. The stage writes the tree into the model volume, and runs again when a field here or treeSha256 changes. Leave it out to stage the checkpoint by hand. API server rule: set revision for an hf:// source, and only for one. API server rule: set region only for an s3:// source. |
@@ -243,7 +243,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.engines.ports.attestation` | integer | Both |  | The attestation sidecar's HTTP port. From 1 to 65535. |
 | `spec.engines.ports.sideChannel` | integer | Both |  | The port the engine's KV connector listens on for its peers' handshakes. From 1 to 65535. |
 | `spec.engines.ports.ucxTcpPortRange` | string | Both |  | LOW-HIGH, the ports UCX TCP listeners take. At most 11 characters. |
-| `spec.engines.nodes` | list of objects | Both |  | The engines, one entry each, in place of the engines discover derives from the hosts or nodes. Without it, every host in ssh.hosts, or on Kubernetes the nodes nodeCount and nodeSelector choose, runs the fewest engines each that give the fleet two, and on Kubernetes keep two through the loss of any one node where their GPUs allow, each engine with an equal share of the GPUs. 2 to 64 items. |
+| `spec.engines.nodes` | list of objects | Both |  | The engines, one entry each, in place of the engines discover derives from the hosts or nodes. Without it, every host in ssh.hosts, or on Kubernetes the nodes nodeCount and nodeSelector choose, runs the fewest engines each that give the fleet two, and on Kubernetes keep two through the loss of any one node where their GPUs allow, each engine with an equal share of the GPUs. With gpusPerEngine on Kubernetes, each node runs as many engines as its GPUs hold. 2 to 64 items. |
 | `spec.engines.nodes[].node` | string | Both | Yes | On SSH hosts, the name of the engine's host in spec.ssh.hosts; on Kubernetes, the node its pod runs on. At most 253 characters. |
 | `spec.engines.nodes[].fabricInterface` | string | Both |  | The network interface that carries this engine's KV transfers, in place of engines.fabricInterface and the one discover derives. At most 15 characters. |
 | `spec.engines.nodes[].rdma` | object | Both |  | This engine's RDMA port settings, in place of engines.rdma and those discover derives. |
@@ -254,9 +254,16 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.engines.nodes[].ports.attestation` | integer | Both |  | The attestation sidecar's HTTP port. From 1 to 65535. |
 | `spec.engines.nodes[].ports.sideChannel` | integer | Both |  | The port the engine's KV connector listens on for its peers' handshakes. From 1 to 65535. |
 | `spec.engines.nodes[].ports.ucxTcpPortRange` | string | Both |  | LOW-HIGH, the ports UCX TCP listeners take. At most 11 characters. |
+| `spec.engines.gpusPerEngine` | integer | Both |  | How many GPUs each engine takes, which sets each engine pod's GPU request on Kubernetes. Without it, each engine takes an equal share of its host's or node's GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node runs as many engines as its GPUs hold. On SSH hosts it needs nodes, and each host needs that many GPUs for each engine nodes places there. From 1 to 64. |
 | `spec.engines.nodeCount` | integer | Kubernetes |  | How many nodes the engines run on: the first, by name, of the Ready, schedulable nodes that offer the GPU resource and match nodeSelector. Every such node by default. From 1 to 64. |
 | `spec.engines.nodeSelector` | map of strings | Kubernetes |  | The labels a node must carry for the engines to run on it. At most 16 entries. API server rule: a label key holds at most 317 characters. |
-| `spec.engines.apiKeySecret` | object | Kubernetes |  | The Secret that holds the engines' API key. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns. |
+| `spec.engines.tolerations` | list of objects | Kubernetes |  | The tolerations of the engine pods and of the gate Jobs that run on an engine node, so the engines run on nodes with these taints. At most 16 items. |
+| `spec.engines.tolerations[].key` | string | Kubernetes |  | The taint key it matches. Without it, operator Exists matches every taint. At most 317 characters. |
+| `spec.engines.tolerations[].operator` | string | Kubernetes |  | Equal matches the taint's key and value, Exists its key alone. Default Equal. One of `Equal`, `Exists`. |
+| `spec.engines.tolerations[].value` | string | Kubernetes |  | The taint value Equal matches. At most 63 characters. |
+| `spec.engines.tolerations[].effect` | string | Kubernetes |  | The taint effect it matches. Without it, every effect. One of `NoSchedule`, `PreferNoSchedule`, `NoExecute`. |
+| `spec.engines.tolerations[].tolerationSeconds` | integer | Kubernetes |  | With effect NoExecute, how long a pod stays on its node once the taint appears. Without it, the pod stays. From 0 to 604800. |
+| `spec.engines.apiKeySecret` | object | Kubernetes |  | The Secret that holds the engines' API key. The key check refuses a key under 32 random bytes before any engine starts. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns. |
 | `spec.engines.apiKeySecret.name` | string | Kubernetes | Yes | The Secret's name. At most 253 characters. |
 | `spec.engines.apiKeySecret.key` | string | Kubernetes | Yes | The key in the Secret. At most 253 characters. |
 | `spec.engines.launch` | list of objects | Both |  | More launch inputs of the engine backend, as the variables discovery reads, such as NARWHAL_ENGINE_BACKEND or NARWHAL_TRANSFER_NET_DEVICES. A name another field of the fleet sets, or that names a credential, is refused. At most 64 items. Each item's `name` is unique. |
@@ -360,7 +367,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.haproxy` | object | Kubernetes |  | The HAProxy load balancer in front of the routers on Kubernetes. |
 | `spec.haproxy.replicas` | integer | Kubernetes |  | HAProxy pods. By default, one for each node the engines run on, at most 2. From 1 to 16. |
 | `spec.haproxy.clusterDomain` | string | Kubernetes |  | The cluster's DNS domain. At most 253 characters. Default `cluster.local`. |
-| `spec.timeouts` | object | Both |  | Seconds a stage may run. |
+| `spec.timeouts` | object | Both |  | Seconds a stage may run. On Kubernetes the limit covers a whole stage attempt, with its Jobs and waits. On SSH hosts it covers each command a stage runs, on a host or on the workstation. |
 | `spec.timeouts.defaultSeconds` | integer | Both |  | Every stage's limit. From 1 to 604800. |
 | `spec.timeouts.stages` | object | Both |  | One stage's limit, by stage name. |
 | `spec.timeouts.stages.<stage>` | integer | Both |  | The stage's limit, for each stage by name. From 1 to 604800. |
@@ -507,9 +514,9 @@ The controller writes the status; nothing else may.
 | `status.stages.router-start.total` | integer | Instances the stage runs. From 0 to 1000000. |
 | `status.stages.router-start.lastPassedTime` | string | When an instance last passed. At most 64 characters. |
 | `status.model` | object | The checkpoint discover pinned. |
-| `status.model.treeSha256` | string | The tree the first discover found on every engine node, for a fleet that sets no spec.engines.model.treeSha256. Every later discover of this fleet refuses another tree. At most 64 characters. |
+| `status.model.treeSha256` | string | The tree the first discover that passed found on every engine node, for a fleet that sets no spec.engines.model.treeSha256. Every later discover of this fleet refuses another tree. At most 64 characters. |
 | `status.previousRuns` | list of strings | The fleet UIDs of the run directories an earlier fleet of this name left. At most 16 items. |
-| `status.exports` | list of objects | The export Jobs the controller made for the latest narwhal.example.com/export-request values. At most 4 items. Each item's `nonce` is unique. |
+| `status.exports` | list of objects | The export Jobs the controller made for the latest narwhal-inference.com/export-request values. At most 4 items. Each item's `nonce` is unique. |
 | `status.exports[].nonce` | string | The request's nonce. At most 32 characters. |
 | `status.exports[].job` | string | The export Job's name. At most 63 characters. |
 | `status.exports[].uid` | string | The export Job's UID. At most 36 characters. |
@@ -517,7 +524,7 @@ The controller writes the status; nothing else may.
 | `status.exports[].sha256` | string | The SHA-256 of the pod's log. At most 64 characters. |
 | `status.exports[].size` | integer | The size of the pod's log in bytes. From 0 to 2147483647. |
 | `status.exports[].error` | string | Why the export failed. At most 1024 characters. |
-| `status.fleetRequests` | list of objects | The controller's answers to the latest narwhal.example.com/fleet-request values. At most 4 items. Each item's `nonce` is unique. |
+| `status.fleetRequests` | list of objects | The controller's answers to the latest narwhal-inference.com/fleet-request values. At most 4 items. Each item's `nonce` is unique. |
 | `status.fleetRequests[].nonce` | string | The request's nonce. At most 32 characters. |
 | `status.fleetRequests[].verb` | string | The request's verb. One of `status`, `drain`, `readmit`, `reset`. |
 | `status.fleetRequests[].job` | string | The router-check Job's name. At most 63 characters. |

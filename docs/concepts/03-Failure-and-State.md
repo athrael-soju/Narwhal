@@ -4,11 +4,11 @@ description: Engine monitoring, failure handling, readmission and durable contro
 
 # Failure, readmission, and state
 
-The router learns that an engine is failing from the requests it sends and from a monitoring pass that runs every `controller.monitor_interval_s`. Failures build evidence against the engine. The evidence leads to a hold or an ejection. A probe or a validated readmission returns the engine to placement. The router also saves the state that a restarted or standby router needs to take over.
+The router learns that an engine is failing from the requests it sends and from a monitoring pass that runs every `controller.monitor_interval_s`. Failures lead to a hold or an ejection, and a probe or a validated readmission returns the engine to placement. The router also saves the state that a restarted or standby router needs to take over.
 
 ## Monitoring and readiness
 
-A monitoring pass runs the stages below in order, except `residency`, which runs in its own loop. A stage that raises an exception counts as a failure. The router records it and continues with the rest of the pass.
+A monitoring pass runs the stages below in order, except `residency`, which runs in its own loop. A stage that raises an exception counts as a failure, and the pass continues.
 
 | Stage              | Work                                                                                                                                                           |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -66,8 +66,6 @@ Coverage decides whether a failure can take an engine out of placement. An engin
 - On vLLM, an unpinned engine places both roles. It is covered when prefill and decode each have another live engine that holds the role or is unpinned.
 - On SGLang, only an engine that holds a role places it. A pinned engine is covered when another live engine holds its role. An unpinned engine is covered when other live engines hold both roles.
 
-An uncovered engine has [last-engine protection](#last-engine-protection).
-
 A recovery probe clears evidence and lifts holds once the loaded profiles match the engine's live process generation. Under this profile-match rule, the router ejects an engine whose generation differs from its profiles or cannot be read.
 
 ### Inference probes
@@ -82,13 +80,13 @@ Every `recovery.liveness_every` monitor intervals, the router probes `/health` o
 
 On a fleet with `engine_contract`, the same sweep checks the process identity, attestation and profile generation of each engine that answers. It ejects an engine whose process start changed or whose identity it cannot verify. `recovery.liveness_every: 0` stops the health probes that eject an engine. A fleet with an `engine_contract` still checks process identities every 10 monitor intervals, and ejects no engine for a silent `/health`.
 
-A refused connection takes the engine out of placement at once. This holds for the sweep, for any other health probe, and for every request leg, inference probe and tokenizer call. Nothing listens, so the attested process may be gone. The router sends the engine key to that address only after the attestation verifies again. A refused `/health` counts as one liveness miss, not an ejection. It does not skip `recovery.liveness_misses`, and it does not require a whole-wave restart. The next sweep's `/health` 200 runs the identity check. The check returns the engine to placement when the same process attests. It ejects the engine with cause `process_identity` when the process changed.
+A refused connection takes the engine out of placement at once. This holds for the sweep, for any other health probe, and for every request leg, inference probe and tokenizer call. Nothing listens, so the attested process may be gone. The router sends the engine key to that address only after the attestation verifies again. A new connection whose identity check finds another process start, or cannot read one, counts as a refused connection, and carries neither the key nor the request. A refused `/health` counts as one liveness miss, not an ejection. It does not skip `recovery.liveness_misses`, and it does not require a whole-wave restart. The next sweep's `/health` 200 runs the identity check. The check returns the engine to placement when the same process attests. It ejects the engine with cause `process_identity` when the process changed.
 
 The router reads a vLLM engine's version from `/version` and its process start from `/metrics`. It reads an SGLang engine's version from `/server_info` and its process start from the attestation sidecar.
 
 ### Last-engine protection
 
-Coverage keeps the last engine for a role serving. An uncovered engine stays in placement in three cases. It drifts past its profile. A failure would start a timed quarantine or an inference hold. A health or inference probe fails. When another engine's ejection or drain leaves a held engine uncovered, the hold ends and the engine returns to placement.
+An uncovered engine stays in placement in three cases. It drifts past its profile. A failure would start a timed quarantine or an inference hold. A health or inference probe fails. When another engine's ejection or drain leaves a held engine uncovered, the hold ends and the engine returns to placement.
 
 Five causes eject an engine whether or not it is covered. They are a connection-class streak, missed liveness probes, a changed or unverifiable process identity, a profile generation mismatch, and a failed SGLang role switch.
 
@@ -143,12 +141,12 @@ With `engine_contract` set and the `individual` restart policy, `narwhal-check` 
 
 On SGLang, a decode engine keeps the transfer endpoint it learned from each prefill engine until the decode engine switches roles. A prefill engine opens a new endpoint every time it enters prefill. After a producer re-enters prefill, a decode engine that took handoffs from its earlier prefill period holds a stale endpoint. Handoffs between the two time out after 30 seconds.
 
-A decode engine becomes stale for a producer when it takes a handoff from an earlier prefill period of that producer. It starts out stale for every producer until the router first switches it. The router refreshes a stale decode engine by switching it to prefill and back:
+A decode engine is stale for a producer when it took a handoff from an earlier prefill period of that producer, and for every producer until the router first switches it. The router refreshes a stale decode engine by switching it to prefill and back:
 
 - At startup, after checking engine identities, the router refreshes each idle stale decode engine.
 - Each monitoring pass refreshes one idle stale decode engine. When a producer has no fresh decode engine, the pass holds the stale decode engine with the fewest decode requests out of new placements. It refreshes that engine when its requests finish.
 
-Placement steers around stale pairs in the meantime. A decode leg goes to a decode engine that is stale for its producer only when every other decode engine is stale for it too. Prefill prefers producers that a fresh decode engine can take.
+Meanwhile a decode leg goes to a decode engine that is stale for its producer only when every other decode engine is stale for it too, and prefill prefers producers that a fresh decode engine can take.
 
 ## Readmission and drains
 
@@ -172,10 +170,10 @@ An admitted request that fails transiently before it shows any output retries wi
 
 ## Durable control-plane state
 
-Each monitoring pass writes a state handoff. The handoff records the membership snapshot, engine roles, ejections, lifecycle holds, inference-verification holds with their recorded producers, consolidation risk, counters, and the lease holder. The router replaces the handoff file atomically, so a failed write leaves the previous handoff in place. It writes each handoff in a worker thread, so a slow disk does not delay requests. An earlier handoff never replaces a later one.
+Each monitoring pass writes a state handoff. The handoff records the membership snapshot, engine roles, ejections, lifecycle holds, inference-verification holds with their recorded producers, consolidation risk, counters, and the lease holder. The router replaces the handoff file atomically, so a failed write leaves the previous handoff in place, and an earlier handoff never replaces a later one.
 
 `narwhal-serve --resume` applies a saved handoff when its schema and engine restart policy match the fleet. A saved [membership](../http-api/07-Handoff-and-Lifecycle.md#membership-in-the-handoff) at generation 1 or higher replaces the fleet file's engines. Without one, the router applies the handoff only if the handoff's engine list matches the fleet file's `engines`. With `engine_contract` configured, the handoff must also hold an accepted process identity for every engine it counts as available. Pinned engines take their configured roles, and saved ejections are probed for readmission at once. A saved inference suspect that another engine covers returns as an ejected engine due for a readmission probe. An engine that was validating for readmission when the router wrote the handoff resumes as `blocked`.
 
 [Activating replacement profiles](../operate/03-Restart-Engines.md#activating-replacement-profiles) loads fresh measurements and keeps lifecycle holds and drain identities.
 
-A warm standby router, started with `--standby-of`, shadows the primary's handoff and reports not ready until it claims the expired shared lease. A load balancer that checks `/ready` therefore routes to the serving router. The shipped HAProxy configuration keeps only the router that controls the fleet in rotation. It holds new requests while no router controls the fleet. [Configuring the client path](../operate/01-Start-Routers.md#configuring-the-client-path) describes this. [Standby takeover and lease fencing](../cli/Serve.md#standby-takeover-and-lease-fencing) gives the takeover conditions.
+A warm standby router, started with `--standby-of`, shadows the primary's handoff and reports not ready until it claims the expired shared lease, so a load balancer that checks `/ready` routes to the serving router. [Configuring the client path](../operate/01-Start-Routers.md#configuring-the-client-path) describes the shipped HAProxy configuration, and [Standby takeover and lease fencing](../cli/Serve.md#standby-takeover-and-lease-fencing) gives the takeover conditions.

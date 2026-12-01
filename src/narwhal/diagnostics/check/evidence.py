@@ -13,20 +13,25 @@ from ...backends import load as load_backend
 from ...config import FleetConfig
 from ...config.model import CONTRACT_LAYOUT_FLAGS
 from ...engines.attestation import fetch_spec_identity, verify_attestation
+from ...engines.engine_key import EngineKey
 from ...engines.validation import validation_pairs
 from ...profiling.generation import binding_digest, bound_profiles, generation_problem
 from ...profiling.store import ProfileStore
 from .report import Report
 
 
-async def pair_snapshot(cfg: FleetConfig, iid: str) -> dict[str, object]:
+async def pair_snapshot(
+    cfg: FleetConfig, iid: str, *, key: EngineKey | None = None
+) -> dict[str, object]:
+    """Return the identity, attestation and KV transfer totals of engine `iid`."""
     if cfg.engine_contract is None:
         raise ValueError("directed KV evidence requires a declared engine contract")
     spec = next(spec for spec in cfg.engines if spec.iid == iid)
     if not spec.attestation_url:
         raise ValueError(f"{iid} has no attestation URL")
-    identity = await fetch_spec_identity(cfg, spec)
-    async with httpx.AsyncClient(timeout=cfg.health_timeout_s) as client:
+    key = key or EngineKey(cfg)
+    identity = await fetch_spec_identity(cfg, spec, event_hooks=key.hooks())
+    async with httpx.AsyncClient(timeout=cfg.health_timeout_s, event_hooks=key.hooks()) as client:
         attestation = await client.get(spec.attestation_url)
         attestation.raise_for_status()
         payload = attestation.json()
@@ -34,7 +39,7 @@ async def pair_snapshot(cfg: FleetConfig, iid: str) -> dict[str, object]:
         if failures:
             raise ValueError(f"{iid} attestation: {'; '.join(failures)}")
         reader = load_backend(cfg.backend).metrics
-        metrics = await client.get(spec.url.rstrip("/") + reader.path, headers=cfg.engine_headers())
+        metrics = await client.get(spec.url.rstrip("/") + reader.path, headers=key.headers)
         metrics.raise_for_status()
     totals = reader.transfer_totals(metrics.text)
     count: float | None
@@ -44,7 +49,6 @@ async def pair_snapshot(cfg: FleetConfig, iid: str) -> dict[str, object]:
         if not math.isfinite(count) or not math.isfinite(seconds):
             raise ValueError(f"{iid} returned non-finite KV transfer metrics")
     elif load_backend(cfg.backend).dialect.transfer_report_headers:
-        # Each decode leg's reply reports its own transfer.
         count = seconds = None
     else:
         raise ValueError(f"{iid} exposes no KV transfer metrics")
@@ -147,9 +151,11 @@ async def verify_directed_kv_evidence(
                 if previous is not None and not same_generation(previous, snapshot):
                     problems.append(f"{iid} process generation differs across pair records")
                 saved[iid] = snapshot
+    key: EngineKey | None = None
     for iid, before in saved.items():
         try:
-            current = await pair_snapshot(cfg, iid)
+            key = key or EngineKey(cfg)
+            current = await pair_snapshot(cfg, iid, key=key)
             if not same_generation(before, current):
                 problems.append(f"{iid} process or attestation changed since KV qualification")
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
@@ -165,6 +171,8 @@ async def check_directed_evidence(
     fleet_path: Path | None,
     fleet_hash: str | None,
     profile_hash: str | None,
+    *,
+    key: EngineKey | None = None,
 ) -> None:
     expected = validation_pairs(cfg.engines, mesh=True)
     for src, dst in expected:
@@ -191,7 +199,7 @@ async def check_directed_evidence(
                         )
     for iid, before in first_generation.items():
         try:
-            current = await pair_snapshot(cfg, iid)
+            current = await pair_snapshot(cfg, iid, key=key)
             if not same_generation(before, current):
                 generation_failures.add(f"{iid} process changed after directed KV probes")
             for profile in bound_profiles(store, iid):
@@ -240,6 +248,7 @@ def write_directed_evidence(
         "pairs": rep.pairs,
         "failed": rep.failed,
         "skipped": rep.skipped,
+        "hca_unchecked": rep.hca_unchecked,
         "status": "passed" if not rep.failed and not rep.skipped else "failed",
     }
     evidence_out.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

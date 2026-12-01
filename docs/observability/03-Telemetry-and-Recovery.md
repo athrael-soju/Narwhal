@@ -20,7 +20,7 @@ Rules select the router by `job="narwhal-router"`, each engine by `job="engines"
 
 ## GPU metrics
 
-The monitoring stack scrapes the router, the engines, the attestation sidecars and the Narwhal tools. To chart GPU sensor metrics:
+To chart GPU sensor metrics:
 
 1. Run a GPU exporter that Prometheus can reach.
 2. Add a scrape job for it to the stack's `prometheus.yml`.
@@ -46,7 +46,7 @@ On a router host that `narwhal deploy` runs, the stack starts from the release's
 | `make observe` fails the [dashboard readiness check](01-Start-and-Verify.md#readiness-contract) | Read the Grafana provisioning log |
 | An alert evaluates against the wrong scope | Inspect target relabelling for `job`, `instance`, and `iid` |
 
-After a fix, rerun `make observe`. It returns once the [readiness contract](01-Start-and-Verify.md#readiness-contract) passes.
+After a fix, rerun `make observe`.
 
 ### Inspecting Compose services
 
@@ -72,5 +72,3 @@ docker compose -p "$project" --project-directory runs/observability -f "$compose
 
 - Save deployment addresses and captured responses under `runs/`.
 - Attach the verified Prometheus targets and dashboard queries to the load record from the [deployment acceptance sequence](../deploy/07-Serve-and-Measure.md).
-
-[Monitor placement and control](../operate/02-Monitor.md#monitoring-placement-and-control)

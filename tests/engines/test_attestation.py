@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import httpx
 
+from narwhal.backends import load as load_backend
 from narwhal.backends.vllm.identity import parse_process_start
 from narwhal.config import FleetConfig
 from narwhal.contracts import ATTESTATION, versioned
@@ -196,6 +197,59 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
             failed = True
             self.assertEqual((await client.get("/health")).status_code, 503)
 
+    async def test_sidecar_serves_a_guarded_engines_metrics_read_with_its_key(self):
+        start = 100.0
+        seen = []
+
+        def handle(request):
+            keyed = request.headers.get("authorization") == "Bearer engine-key"
+            seen.append((request.url.path, keyed))
+            if not keyed:
+                return httpx.Response(401)
+            return httpx.Response(200, text="sglang:num_running_reqs 1\n")
+
+        app = build_app(
+            self.document,
+            "http://engine",
+            self.identity,
+            transport=httpx.MockTransport(handle),
+            reader=load_backend("sglang").identity,
+            process=lambda: start,
+            headers={"Authorization": "Bearer engine-key"},
+            metrics_path="/metrics",
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://sidecar"
+        ) as client:
+            response = await client.get(attestation.ENGINE_METRICS_PATH)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.text, "sglang:num_running_reqs 1\n")
+            self.assertEqual(seen, [("/metrics", True)])
+            start = 101.0
+            self.assertEqual((await client.get(attestation.ENGINE_METRICS_PATH)).status_code, 503)
+            self.assertEqual(seen, [("/metrics", True)])
+
+    async def test_sidecar_reads_an_open_engines_metrics_without_the_key(self):
+        seen = []
+
+        def handle(request):
+            seen.append(request.headers.get("authorization"))
+            return httpx.Response(200, text="vllm:num_requests_running 1\n")
+
+        app = build_app(
+            self.document,
+            "http://engine",
+            self.identity,
+            transport=httpx.MockTransport(handle),
+            headers={"Authorization": "Bearer engine-key"},
+            metrics_path="/metrics",
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://sidecar"
+        ) as client:
+            self.assertEqual((await client.get(attestation.ENGINE_METRICS_PATH)).status_code, 200)
+        self.assertEqual(seen, [None])
+
     async def test_sidecar_metrics_report_its_unit_and_pod_restarts(self):
         transport = httpx.MockTransport(lambda request: httpx.Response(503))
         app = build_app(
@@ -210,7 +264,6 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
             transport=httpx.ASGITransport(app=app), base_url="http://sidecar"
         ) as client:
             response = await client.get("/metrics")
-        # The counts answer even while the engine does not.
         self.assertEqual(response.status_code, 200)
         self.assertIn('narwhal_supervisor_restarts{process="sidecar"} 2', response.text)
         self.assertIn('narwhal_kubelet_restarts{container="engine"} 1', response.text)
@@ -304,6 +357,19 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
                             "http://sidecar/v1/attestation", transport=transport
                         )
 
+    async def test_hca_reading_refuses_a_counter_missing_that_is_not_true(self):
+        payload = {
+            "device": "mlx5_0",
+            "port": 1,
+            "boot_id": "boot-a",
+            "port_xmit_data": None,
+            "counter_error": "gone",
+            "counter_missing": "yes",
+        }
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
+        with self.assertRaisesRegex(ValueError, "returned no HCA counters"):
+            await read_hca_counters("http://sidecar/v1/attestation", transport=transport)
+
     async def test_hca_reading_without_a_counter_field_is_refused(self):
         payload = {"device": "mlx5_0", "port": 1, "boot_id": "boot-a", "counter_error": "gone"}
         transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
@@ -373,8 +439,6 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
                             transport=httpx.ASGITransport(app=apps["none"]),
                         )
                     )
-                    # Without the counter, as for a device another network namespace sees,
-                    # the port and host still publish, with the reason.
                     (counters / "port_xmit_data").unlink()
                     unreadable = await client.get("/v1/hca")
                     self.assertEqual(unreadable.status_code, 200)
@@ -394,6 +458,16 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
                     )
                     self.assertIn("counters/port_xmit_data", reading["counter_error"])
                     self.assertNotIn("initial one", reading["counter_error"])
+                    self.assertIs(reading["counter_missing"], True)
+                    # A counter that holds no number is unreadable, not missing.
+                    (counters / "port_xmit_data").write_text("none\n")
+                    garbled = await read_hca_counters(
+                        "http://sidecar/v1/attestation",
+                        transport=httpx.ASGITransport(app=apps["hca"]),
+                    )
+                    assert garbled is not None
+                    self.assertNotIn("counter_missing", garbled)
+                    (counters / "port_xmit_data").unlink()
                     # A kernel shows a port without its counters to a network namespace other than
                     # the initial one, such as a node that runs as a container. No mount can show
                     # the counter, so the reason names the namespace.
@@ -404,6 +478,7 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
                     )
                     assert hidden is not None
                     self.assertIsNone(hidden["port_xmit_data"])
+                    self.assertIs(hidden["counter_missing"], True)
                     self.assertIn(
                         "shows port 1 of mlx5_0 here without its counters, as it does to every "
                         "network namespace but its initial one",
@@ -460,13 +535,10 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
-# The route and field each backend whose identity needs the key publishes its version in.
 KEYED_IDENTITY = {"sglang": ("/server_info", "version"), "llamacpp": ("/props", "build_info")}
 
 
 class KeyedEngineSidecarTests(unittest.TestCase):
-    """An engine that serves its identity only with its key still gets attested."""
-
     def setUp(self):
         contract = FleetConfig.load(ROOT / "tests/data/fleet.json").engine_contract
         self.document = AttestationDocument(contract, dict.fromkeys(contract.fields(), "launch"))
@@ -485,18 +557,14 @@ class KeyedEngineSidecarTests(unittest.TestCase):
 
         return httpx.MockTransport(handle)
 
-    def run_sidecar(self, backend, argv, **kwargs):
-        """Run `main` against the fake engine.
-
-        Return its status, stderr, the headers the engine saw, and the served app's /health status.
-        """
+    def run_sidecar(self, backend, argv, clock=lambda: 100.0, **kwargs):
         seen: list[str | None] = []
         transport = self.engine(backend, seen)
         client = httpx.AsyncClient
         served = {}
         with (
             patch.object(attestation.AttestationDocument, "load", return_value=self.document),
-            patch.object(attestation, "process_clock", return_value=lambda: 100.0),
+            patch.object(attestation, "process_clock", return_value=clock),
             patch.object(
                 attestation.httpx,
                 "AsyncClient",
@@ -539,7 +607,6 @@ class KeyedEngineSidecarTests(unittest.TestCase):
                     backend, [], engine_headers={"Authorization": "Bearer engine-key"}
                 )
                 self.assertEqual((status, health), (0, 200))
-                # Startup and /health each read the identity with the key.
                 self.assertEqual(seen, ["Bearer engine-key"] * 2)
 
     def test_sidecar_reads_the_engine_key_from_the_variable_it_names(self):
@@ -558,6 +625,19 @@ class KeyedEngineSidecarTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit) as exit:
             self.run_sidecar("sglang", ["--engine-key-env", "ENGINE_KEY"])
         self.assertEqual(exit.exception.code, 2)
+
+    def test_sidecar_sends_no_key_to_an_engine_process_that_replaced_the_bound_one(self):
+        for backend in KEYED_IDENTITY:
+            starts = iter([100.0, 200.0])
+            with self.subTest(backend=backend):
+                status, _, seen, health = self.run_sidecar(
+                    backend,
+                    [],
+                    clock=lambda starts=starts: next(starts),
+                    engine_headers={"Authorization": "Bearer engine-key"},
+                )
+                self.assertEqual((status, health), (0, 503))
+                self.assertEqual(seen, ["Bearer engine-key"])
 
     def test_a_refused_key_fails_startup_without_logging_the_key(self):
         status, stderr, seen, health = self.run_sidecar(

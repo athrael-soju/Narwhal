@@ -1,10 +1,3 @@
-"""Check the Kubernetes router lease against the stub API server, each router on its own clocks.
-
-Every router here reads its own monotonic and wall clocks, offset from each other and from the API
-server's. A test that passes therefore cannot depend on two clocks agreeing. `fenced` checks the
-property that matters at every step: no two routers are valid at once.
-"""
-
 import asyncio
 import contextlib
 import dataclasses
@@ -37,8 +30,6 @@ SERVER = "https://10.96.0.1:443"
 
 
 class Time:
-    """Real time as the test advances it. Each router reads it through its own offsets."""
-
     def __init__(self) -> None:
         self.now = 0.0
 
@@ -47,8 +38,6 @@ class Time:
 
 
 class Router:
-    """One router's lease, client and clocks, and the faults its requests meet."""
-
     def __init__(self, store: ObjectStore, time: Time, holder: str, offset: float) -> None:
         self.store = store
         self.down = False
@@ -94,7 +83,6 @@ class Router:
 
 
 def quiet(case: unittest.TestCase) -> None:
-    """Hide the retry and renewal warnings the injected faults are meant to cause."""
     for name in ("narwhal.kubernetes_api", "narwhal.kubernetes_lease"):
         case.enterContext(patch.object(logging.getLogger(name), "disabled", True))
 
@@ -117,7 +105,6 @@ class LeaseCase(unittest.TestCase):
         self.assertLessEqual(len(valid), 1, f"{valid} are valid at once at {self.time.now}")
 
     def step(self, seconds: float, *actions: Callable[[], object]) -> None:
-        """Advance in 50 ms ticks, checking the fence at each, then run `actions`."""
         ticks = round(seconds / 0.05)
         for _ in range(ticks):
             self.time.advance(0.05)
@@ -128,7 +115,6 @@ class LeaseCase(unittest.TestCase):
             self.fenced()
 
     def live(self, holder: Router, renew_every: float = 1.0, *, for_s: float) -> float:
-        """Renew `holder` every `renew_every` seconds for `for_s`, returning the last send."""
         sent = self.time.now
         elapsed = 0.0
         while elapsed < for_s:
@@ -139,7 +125,6 @@ class LeaseCase(unittest.TestCase):
         return sent
 
     def holding(self, router: Router) -> None:
-        """Make `router` the valid holder, past its first claim's wait."""
         self.assertTrue(router.lease.claim())
         self.live(router, for_s=TTL + 1)
         self.assertTrue(router.lease.valid())
@@ -156,7 +141,6 @@ class ClaimTests(LeaseCase):
         spec = self.stored()["spec"]
         self.assertEqual(spec["holderIdentity"], "a")
         self.assertEqual((spec["leaseTransitions"], spec["leaseDurationSeconds"]), (1, TTL))
-        # A deleted Lease's holder could still be inside its renew deadline.
         self.assertFalse(a.lease.valid())
         self.assertAlmostEqual(a.lease.serving_delay(), TTL)
         self.live(a, for_s=TTL - 1)
@@ -173,7 +157,6 @@ class ClaimTests(LeaseCase):
         self.assertIsNotNone(record)
         assert record is not None
         self.assertEqual((record.holder, record.epoch), ("a", 1))
-        # B's wall clock, which A's never matches: the record is B's estimate.
         self.assertAlmostEqual(record.expires_at - record.updated_at, TTL)
         self.assertGreater(record.updated_at, 1.9e9 + 7e6)
 
@@ -182,7 +165,6 @@ class ClaimTests(LeaseCase):
 
     def test_two_first_claims_elect_one_holder(self):
         a, b = self.router("a", 0.0), self.router("b", 50.0)
-        # B reads the Lease as absent, then A creates it before B's create lands.
         b.before_write = lambda: self.assertTrue(a.lease.claim())
         self.assertFalse(b.lease.claim())
         self.assertFalse(b.lease.owned)
@@ -193,14 +175,12 @@ class ExpiryTests(LeaseCase):
     def test_a_standby_takes_over_only_after_its_own_clock_sees_the_lease_unchanged(self):
         a, b = self.router("a", 0.0), self.router("b", 1234.5)
         self.holding(a)
-        # B shadows A, reading the Lease every 0.25 s while A renews every second.
         last = self.time.now
         for _ in range(8):
             self.step(0.25, b.lease.read)
             if self.time.now - last >= 1.0:
                 self.assertTrue(a.lease.renew())
                 last = self.time.now
-        # A stops renewing. B tries to claim every 0.25 s.
         fenced_at = taken_at = None
         while taken_at is None:
             self.step(0.25)
@@ -211,13 +191,11 @@ class ExpiryTests(LeaseCase):
         assert fenced_at is not None
         self.assertAlmostEqual(fenced_at, last + TTL - MARGIN, delta=0.25)
         self.assertGreaterEqual(taken_at - fenced_at, MARGIN - 0.25)
-        # The standby takes over within the duration plus one probe and one read interval.
         self.assertGreaterEqual(taken_at, last + TTL)
         self.assertLessEqual(taken_at, last + TTL + 0.5)
         self.assertEqual(b.lease.epoch, 2)
         self.assertTrue(b.lease.valid())
         self.assertEqual(b.lease.serving_delay(), 0.0)
-        # A's next renewal finds the deadline gone and does not write.
         self.assertFalse(a.lease.renew())
         self.assertEqual(self.stored()["spec"]["holderIdentity"], "b")
 
@@ -234,7 +212,6 @@ class ExpiryTests(LeaseCase):
     def test_a_standby_that_first_reads_a_dead_holders_lease_waits_a_whole_duration(self):
         a = self.router("a", 0.0)
         self.holding(a)
-        # A dies. Long after, a new router reads the Lease for the first time.
         self.step(60.0)
         b = self.router("b", 7.0)
         self.assertFalse(b.lease.claim())
@@ -251,15 +228,12 @@ class ExpiryTests(LeaseCase):
         lease["spec"]["leaseDurationSeconds"] = 3 * TTL
         self.store.replace(lease)
         b.lease.read()
-        # Were B to create the Lease after a deletion, it would wait only its own 5 s.
         self.step(2 * TTL)
         with self.assertRaisesRegex(LeaseError, "same --lease-ttl"):
             b.lease.claim()
         self.assertFalse(b.lease.owned)
 
     def test_a_dead_holders_longer_ttl_lease_is_taken_once_it_stood_for_its_own_duration(self):
-        # The pair ran on a longer --lease-ttl, then came back with a shorter one, and the
-        # routers' account cannot delete the Lease.
         a, b = self.router("a", 0.0), self.router("b", 3.0)
         self.holding(a)
         lease = self.stored()
@@ -305,7 +279,6 @@ class ReleaseTests(LeaseCase):
         a, b = self.router("a", 0.0), self.router("b", 17.0)
         self.holding(a)
         b.lease.read()
-        # Someone frees the Lease with a new epoch while A holds it and cannot reach it.
         lease = self.stored()
         lease["spec"].update(holderIdentity="", leaseTransitions=7)
         self.store.replace(lease)
@@ -319,7 +292,6 @@ class ReleaseTests(LeaseCase):
 
 class HeldEnginesTests(LeaseCase):
     def test_the_holder_names_the_engines_it_holds_out_for_its_own_epoch_only(self):
-        # The fleet controller reads them, so its Ready and engine count leave them out.
         a, b = self.router("a", 0.0), self.router("b", 77.0)
         self.holding(a)
         self.assertEqual(kubernetes_lease.held_engines(self.stored()), {})
@@ -329,7 +301,6 @@ class HeldEnginesTests(LeaseCase):
             kubernetes_lease.held_engines(self.stored()),
             {"n2": "blocked: fabric n2->n1: decode leg failed (504)"},
         )
-        # A new holder's claim carries its own value, never the old holder's.
         self.step(TTL + 1, b.lease.read)
         self.step(TTL + 1, b.lease.read)
         self.assertTrue(b.lease.claim())
@@ -361,8 +332,6 @@ class HeldEnginesTests(LeaseCase):
 
 
 class EditTests(LeaseCase):
-    """Writes by something other than the routers never let two of them serve."""
-
     def test_a_lease_patched_free_at_the_same_epoch_is_no_release(self):
         a, b = self.router("a", 0.0), self.router("b", 23.0)
         self.holding(a)
@@ -403,7 +372,6 @@ class EditTests(LeaseCase):
         self.step(TTL + 0.1)
         self.assertTrue(a.lease.claim())
         self.live(a, for_s=1)
-        # Someone writes B's old identity back while A still holds the Lease.
         a.down = True
         lease = self.stored()
         lease["spec"].update(holderIdentity="b", renewTime="2030-01-01T00:00:00.000000Z")
@@ -416,8 +384,6 @@ class EditTests(LeaseCase):
 
 
 class LostReplyWaitTests(LeaseCase):
-    """A claim that must wait one duration keeps that wait when its reply and re-read are lost."""
-
     def lose_reply_then_reads(self, router: Router) -> None:
         def landed_then_down(request: httpx2.Request) -> str:
             if request.method in ("PUT", "POST"):
@@ -432,7 +398,6 @@ class LostReplyWaitTests(LeaseCase):
             b.lease.claim()
         b.fault = lambda request: ""
         self.step(0.25)
-        # B finds its own write, and still waits out a holder it may not have seen.
         self.assertTrue(b.lease.claim())
         self.assertFalse(b.lease.valid())
         for _ in range(int(2 * TTL / 0.25)):
@@ -480,22 +445,18 @@ class ConflictTests(LeaseCase):
         self.holding(a)
         b.lease.read()
         self.step(TTL + 0.1)
-        # B read a version it has seen for a whole duration, but A's slow renewal lands first.
         renewed = self.stored()
         renewed["spec"]["renewTime"] = "2030-01-01T00:00:00.000000Z"
         b.before_write = lambda: self.store.replace(renewed)
         self.assertFalse(b.lease.claim())
         self.assertFalse(b.lease.owned)
         self.assertEqual(self.stored()["spec"]["holderIdentity"], "a")
-        # The conflict's re-read restarts B's clock on the new version.
         self.step(TTL - 0.5)
         self.assertFalse(b.lease.claim())
 
     def test_a_renewal_that_meets_another_holder_fences_the_router(self):
         a, b = self.router("a", 0.0), self.router("b", 2.0)
         self.holding(a)
-        # A sends a renewal before its deadline. It reaches the API server only after B took the
-        # Lease over, so A's update conflicts.
         b.lease.read()
 
         def late() -> None:
@@ -537,7 +498,6 @@ class SlowReplyTests(LeaseCase):
         a = self.router("a", 0.0)
         self.holding(a)
         sent = self.time.now
-        # The renewal lands at once, but its reply takes three seconds to arrive.
         a.after_write = lambda: self.time.advance(3.0)
         self.assertTrue(a.lease.renew())
         self.step(TTL - MARGIN - 3.0 - 0.1)
@@ -582,7 +542,6 @@ class OutcomeUnknownTests(LeaseCase):
         self.store.fail("replace", LEASE, name=NAME, code=500, commit=False)
         self.assertTrue(a.lease.renew())
         self.assertEqual(self.stored()["metadata"]["resourceVersion"], before)
-        # The last landed write was sent one second earlier.
         self.step(TTL - MARGIN - 1.0 - 0.05)
         self.assertTrue(a.lease.valid())
         self.step(0.1)
@@ -620,7 +579,6 @@ class OutcomeUnknownTests(LeaseCase):
         self.assertFalse(b.lease.owned)
         self.assertEqual(self.stored()["spec"]["holderIdentity"], "b")
         b.fault = lambda request: ""
-        # B finds its own write and keeps that epoch.
         self.assertTrue(b.lease.claim())
         self.assertEqual(b.lease.epoch, 2)
 
@@ -673,14 +631,11 @@ class UnavailableTests(LeaseCase):
         self.assertAlmostEqual(fenced_at, sent + TTL - MARGIN, delta=0.25)
         self.assertFalse(a.lease.renew())
         a.down = b.down = False
-        # B saw A's last version more than a duration ago, and A has fenced.
         self.assertTrue(b.lease.claim())
         self.assertTrue(b.lease.valid())
         self.assertFalse(a.lease.renew())
 
     def test_a_holder_fenced_by_a_stall_keeps_its_epoch_when_no_one_took_the_lease(self):
-        # A new primary fences 4 s after its takeover while the API server stalls on disk. It keeps
-        # its epoch and serves again, because its peer never claimed the Lease.
         a, b = self.router("a", 0.0), self.router("b", 21.0)
         self.holding(a)
         epoch = a.lease.epoch
@@ -691,21 +646,16 @@ class UnavailableTests(LeaseCase):
         self.assertFalse(a.lease.valid())
         self.step(0.5)
         a.down = False
-        # The Lease still holds A's last write, so A's claim keeps its epoch and serves.
         self.assertTrue(a.lease.claim())
         self.assertEqual(a.lease.epoch, epoch)
         self.assertTrue(a.lease.valid())
         self.assertEqual(self.stored()["spec"]["leaseTransitions"], epoch)
         self.assertFalse(b.lease.claim())
-        # It renews, and the standby keeps waiting.
         self.live(a, for_s=TTL + 1)
         self.assertFalse(b.lease.claim())
         self.assertTrue(a.lease.valid())
 
     def test_a_holder_fenced_past_the_lease_duration_keeps_its_epoch_when_it_reads_first(self):
-        # The API server stops answering both routers for longer than the lease. Once it answers,
-        # the fenced holder finds its own last write and keeps its epoch, and the standby, which
-        # saw that version stand for a duration, is refused.
         a, b = self.router("a", 0.0), self.router("b", 21.0)
         self.holding(a)
         epoch = a.lease.epoch
@@ -755,8 +705,6 @@ class UnavailableTests(LeaseCase):
 
 
 class ChaosTests(LeaseCase):
-    """Two routers and their restarts under random faults never serve together."""
-
     def test_random_faults_restarts_and_outages_never_split_the_lease(self):
         for seed in range(6):
             with self.subTest(seed=seed):
@@ -783,7 +731,6 @@ class ChaosTests(LeaseCase):
             for name, router in list(routers.items()):
                 if name in stopped:
                     if self.time.now >= stopped[name]:
-                        # The pod restarts with a new process, so a new holder token.
                         del stopped[name]
                         generation[name] += 1
                         self.routers.remove(router)
@@ -814,8 +761,6 @@ class ChaosTests(LeaseCase):
 
 
 class _Dead:
-    """A stopped router's lease: it holds nothing and never writes again."""
-
     def __init__(self, lease: KubernetesLease) -> None:
         self.holder = lease.holder
         self.owned = False
@@ -846,8 +791,6 @@ class SettingsTests(unittest.TestCase):
 
 
 class StandbyTakeoverTests(FleetCase):
-    """A standby router takes over a Kubernetes Lease after its primary stops renewing."""
-
     async def test_the_standby_takes_over_within_the_lease_duration_and_never_overlaps(self):
         quiet(self)
         store = ObjectStore()
@@ -928,22 +871,14 @@ class StandbyTakeoverTests(FleetCase):
 
 
 class ColdStartTests(FleetCase):
-    """A pair that stopped together comes back as two standbys whose handoffs are stale.
-
-    This follows `spec.stopped`, a recreated fleet or both pods restarting. One of them claims the
-    Lease as a cold start, and the other shadows it.
-    """
+    """A pair that stopped together comes back as two standbys whose handoffs are stale."""
 
     # Long beside the renewal interval, so a slow renewal under load never fences the holder.
     TTL = 10
     MAX_AGE = 30.0
 
     async def restart_both(self, previous: str) -> None:
-        """Run the pair, stop both routers as `previous` says, and keep them down 40 s.
-
-        Then start both as standbys of each other, as router-start.py does once each holds a
-        handoff.
-        """
+        """Run the pair, stop both routers as `previous` says, and keep them down 40 s."""
         quiet(self)
         clock = Time()
         store = ObjectStore()
@@ -979,7 +914,6 @@ class ColdStartTests(FleetCase):
             dataclasses.replace(self.cfg, state_path=self.root / f"router-{n}" / "handoff.json")
             for n in (0, 1)
         ]
-        # The pair that ran: router-0 held the Lease and both kept its handoff.
         old = create_app(configs[0]).state.router
         self.addAsyncCleanup(old.engines.aclose)
         epoch = 0
@@ -1012,7 +946,6 @@ class ColdStartTests(FleetCase):
                     raise httpx.ConnectError("connection refused", request=request)
                 if request.url.path == "/ready":
                     return httpx.Response(200, json={"ready": True, "control_ready": True})
-                # The primary stamps its handoff with the pair's wall clock.
                 return handoff_response({**state.snapshot(other), "at": wall()})
 
             return httpx.MockTransport(transport)
@@ -1036,12 +969,10 @@ class ColdStartTests(FleetCase):
             )
             for n, router in enumerate(routers)
         ]
-        # As in the app, each router renews the Lease whenever it holds it.
         renewing = [asyncio.create_task(lease_renew_loop(router, 0.02)) for router in routers]
         try:
             # 100 ms of the pair's time for each 5 ms of the test's, the fence checked at each.
             async with asyncio.timeout(30):
-                # A standby's loop ends once it serves, or once a takeover check fails.
                 while not any(loop.done() for loop in loops):
                     clock.advance(0.1)
                     fenced()
@@ -1052,7 +983,6 @@ class ColdStartTests(FleetCase):
             [loser] = [router for router in routers if router.standby]
             self.assertEqual(winner.failover_blocked, "")
             self.assertEqual(winner.lease_epoch, epoch + 1)
-            # The other keeps shadowing the new primary however long the pair runs.
             for _ in range(400):
                 clock.advance(0.1)
                 fenced()
@@ -1078,10 +1008,7 @@ class ColdStartTests(FleetCase):
 
 
 class AbsentLeaseFile(FileLease):
-    """A lease file both routers miss, as a cached negative lookup on NFS shows it.
-
-    Every read finds no file, and every claim writes epoch 1.
-    """
+    """A lease file both routers miss, as a cached negative lookup on NFS shows it."""
 
     def read(self):
         return None
@@ -1149,8 +1076,6 @@ class FileLeaseColdStartTests(FleetCase):
 
 
 class RouterAppTests(FleetCase):
-    """The router app on a Kubernetes Lease: its first start, its option and its shutdown."""
-
     async def asyncSetUp(self):
         await super().asyncSetUp()
         quiet(self)
@@ -1186,10 +1111,8 @@ class RouterAppTests(FleetCase):
             self.assertFalse(router.standby)
             self.assertTrue(lease.valid())
             self.assertEqual((router.lease_epoch, router.lease_holder), (1, "router-0"))
-            # The renewals went on while it waited.
             version = int(self.store.get(LEASE, NS, NAME)["metadata"]["resourceVersion"])
             self.assertGreater(version, 4)
-        # Shutdown frees the Lease.
         self.assertEqual(self.store.get(LEASE, NS, NAME)["spec"]["holderIdentity"], "")
 
     async def test_the_kubernetes_lease_option_builds_the_lease_from_the_pod(self):
@@ -1232,7 +1155,6 @@ class RouterAppTests(FleetCase):
             self.assertTrue(primary.valid())
             await app.state.yield_control()
             self.assertFalse(primary.valid())
-            # The standby saw the Lease held, then freed: it serves at once.
             self.assertTrue(standby.claim())
             self.assertTrue(standby.valid())
             self.assertEqual(standby.epoch, 2)

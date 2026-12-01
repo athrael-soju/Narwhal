@@ -8,8 +8,6 @@ description: Narwhal fleet settings for engine recovery, warm standby, engine au
 
 ### Breaker and drift settings
 
-These fields set breaker thresholds, liveness probing, failure quarantine and drift scoring.
-
 | Field                                 | Default | Meaning                                                                                             | Valid values                                                                |
 | ------------------------------------- | :-----: | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | `recovery.eject_after`                |   `3`   | Consecutive failures of one class on one engine before breaker action                               | At least 1                                                                  |
@@ -70,8 +68,6 @@ Under `whole_wave`, an ejection or identity failure places a whole-wave hold on 
 
 ## Resume, shutdown, and warm-standby state
 
-These fields set the state handoff file, resume at startup and the shutdown drain.
-
 | Field                        | Default             | Meaning                                                                        |
 | ---------------------------- | ------------------- | ------------------------------------------------------------------------------ |
 | `recovery.state_path`        | `"runs/state.json"` | Atomic state handoff file for roles, ejections, lifecycle state, and counters. |
@@ -89,7 +85,7 @@ Contracted resume and automatic takeover require:
 
 A saved state handoff with an unknown schema or version aborts startup. A schema-valid handoff that fails the contracted fleet's resume checks places a whole-wave hold that requires a managed restart of every engine.
 
-A successful resume restores roles, ejections, lifecycle holds and complete-backend-outage state. It clears per-engine dwell timestamps. The prefill-to-decode cooldown begins when Narwhal creates the replacement scheduler.
+A successful resume restores roles, ejections, lifecycle holds and complete-backend-outage state. It clears per-engine dwell timestamps, and the prefill-to-decode cooldown begins when Narwhal creates the replacement scheduler.
 
 A standby router checks its fleet file's engines at startup. Its profile store may also hold profiles for other engines, such as one that joined on the primary. The standby logs a warning that names them. At takeover, when the engines it serves differ from its fleet file's, the standby checks the profile store and the first-token calibration against those engines. A takeover from a handoff without a membership at generation 1 or higher serves the fleet file's engines. It refuses a store that holds profiles for other engines. A failed check blocks the takeover with its reason.
 
@@ -100,7 +96,7 @@ Configure warm-standby takeover with the `narwhal-serve` options in [Starting a 
 
 Ingress authenticates clients and removes their credentials before a request reaches the router. The router then authenticates to engines with one Bearer credential.
 
-`engine.engine_api_key_env`, empty by default, names the environment variable that must hold the engine Bearer credential. Set it under `engine`:
+`engine.engine_api_key_env`, empty by default, names the environment variable that holds the engine Bearer credential:
 
 ```json
 {
@@ -115,6 +111,8 @@ Serving, profiling, preflight, cache-reset and lifecycle requests go to the engi
 On a fleet with an `engine_contract`, the router sends the credential only to an engine whose attestation verified for the process it runs. It reads the attestation and the process start without the credential first. vLLM and TensorRT-LLM serve their version without it too. SGLang and llama.cpp serve it only with the credential. For those engines the router sends the credential for that read once the rest of the attestation verifies.
 
 The router drops an engine's credential in three cases. A health check finds nothing listening. The router reads another process start or a failing attestation. Or the engine leaves. It sends the credential again only after the attestation verifies for the new process. A joining engine gets it only after its attestation verifies. Attestations are not signed. The network between the router and its engines must therefore be trusted. [What the router trusts](../deploy/05-Attest.md#what-the-router-trusts) explains the gap.
+
+`narwhal-check` and `narwhal-profile` check each new connection to an engine before it carries the credential, with or without an `engine_contract`. The tool reads the engine's process start without the credential, from the engine's `/metrics` on vLLM and from its attestation sidecar on the other backends. The connection carries the credential only while that start is the one the tool's first check of the engine read in the same run. Otherwise the request fails with a message that names the engine's URL and the start it read, or why it could read none. Give SGLang, TensorRT-LLM and llama.cpp engines an `attestation_url`, or the tools send them no credential.
 
 `/narwhal/state` reports the authentication mode in `admission.engine_auth`. The value is `engine-credential` when `engine.engine_api_key_env` is set, and `boundary` when it is empty. Use the same mode for workload measurement and production serving.
 
@@ -142,8 +140,6 @@ A TensorRT-LLM engine also accepts the connector `"nixl"`.
 
 ## Profile validation
 
-These fields locate the profile store and set the decode-fit error limits for `narwhal-check`.
-
 | Field                          | Default                | Meaning                                                                   | Values                                                  |
 | ------------------------------ | ---------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------- |
 | `profiles.path`                | `"runs/profiles.json"` | Profile store read by the router and written by `narwhal-profile`         |                                                         |
@@ -151,5 +147,3 @@ These fields locate the profile store and set the decode-fit error limits for `n
 | `profiles.max_decode_cv_mape`  | `0.13`                 | Maximum leave-one-out cross-validation error that `narwhal-check` accepts | Positive                                                |
 
 Profiles must cover the context and concurrency range used by the deployment.
-
-A decode-fit failure in `narwhal-check` names the engine, the measured error, and the limit.

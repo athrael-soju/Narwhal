@@ -1,9 +1,3 @@
-"""Tests of the fleet controller against the stub object store.
-
-They cover its Lease, its status, edits during a pass, stop and delete, adoption after a restart,
-and every write replayed after a lost reply.
-"""
-
 import base64
 import contextlib
 import copy
@@ -15,9 +9,11 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 from unittest.mock import patch
 
 from narwhal.deployment import (
@@ -68,13 +64,11 @@ POLICY = f"{NAMESPACE}-narwhal"
 TTL = 3600
 DERIVED = (JOB, CONFIG_MAP, SERVICE, STATEFUL_SET, DEPLOYMENT)
 WRITES = ("POST", "PUT", "PATCH", "DELETE")
-# The gate Jobs one pass starts for the rig's fleet, in order.
 JOBS = [
     "key-check",
     *("discovery", "fabric-probe") * 2,
     *("prepare",) * 2,
     *("engine-check",) * 2,
-    # cache-capture and attest-capture, which read what the engine pods' sidecars serve.
     *("pod-evidence",) * 4,
     *("sidecar-verify",) * 2,
     "finalize-fleet",
@@ -94,7 +88,6 @@ class Exited(Exception):
     """`os._exit`, as a test's controller calls it."""
 
 
-# The fabric edges of the rig's two engine nodes.
 EDGES = ("gpu-a-to-gpu-b", "gpu-b-to-gpu-a")
 
 
@@ -138,8 +131,6 @@ class ControllerTest(unittest.TestCase):
                 },
                 field_manager="helm",
             )
-
-    # Controllers.
 
     def client(self) -> ApiClient:
         return ApiClient(
@@ -187,11 +178,8 @@ class ControllerTest(unittest.TestCase):
         )
 
     def leader(self, holder: str = "controller-a", *, ttl: int = TTL) -> Controller:
-        """Return a controller that created the Lease and waited out a lease duration."""
         controller = self.controller(holder, ttl=ttl)
         self.assertFalse(controller.elect())
-        # A created Lease may hide a holder this controller never saw, so it serves a lease
-        # duration later, renewed meanwhile.
         for _ in range(2):
             self.store.clock.advance(ttl / 2)
             controller.elect()
@@ -199,19 +187,14 @@ class ControllerTest(unittest.TestCase):
         return controller
 
     def work(self, controller: Controller) -> int:
-        """Renew, follow the watch and reconcile until the queue is empty.
-
-        Return how many reconciles ran.
-        """
         for count in range(20):
             controller.elect()
             controller.pump()
             controller.export_once()
+            controller.grafana_admin_once()
             if not controller.work_once():
                 return count
         raise AssertionError("the queue never emptied")
-
-    # The cluster.
 
     def fleet(self) -> dict:
         return self.store.get(self.fleet_kind, NAMESPACE, fleet_resource.NAME)
@@ -224,7 +207,6 @@ class ControllerTest(unittest.TestCase):
         return found.get(kind) or {}
 
     def edit(self, spec: dict) -> None:
-        """Change the fleet's spec as Helm would."""
         self.store.patch(
             self.fleet_kind,
             NAMESPACE,
@@ -268,10 +250,6 @@ class ControllerTest(unittest.TestCase):
         return controller
 
     def age_links(self) -> None:
-        """Make the routes' last observations older than MAX_AGE, so the next pass checks them.
-
-        The runner times observations by the wall clock, not the store's.
-        """
         path = self.directory() / "run.json"
         record = json.loads(path.read_text())
         for entry in record["stages"].values():
@@ -287,7 +265,6 @@ class ControllerTest(unittest.TestCase):
         )
 
     def left_behind(self, data: bytes) -> None:
-        """Write back the record a killed controller left, locked by an ended process."""
         record = json.loads(data)
         ended = subprocess.Popen([sys.executable, "-c", "pass"])
         ended.wait()
@@ -308,14 +285,11 @@ class ReconcileTests(ControllerTest):
             self.assertEqual(self.condition(kind)["status"], "False", kind)
         profile = self.condition(fleet_resource.stage_condition("profile"))
         self.assertEqual((profile["status"], profile["reason"]), ("True", "Passed"))
-        # The message says why the stage ran.
         self.assertEqual(profile["message"], "ran because: no attempt yet")
         self.assertEqual(status["stages"]["engine-start"]["passed"], 2)
         self.assertEqual(status["stages"]["engine-start"]["total"], 2)
         self.assertIn("lastPassedTime", status["stages"]["router-start"])
-        # The run directory is the fleet's, by uid, and private.
         self.assertEqual(oct(self.directory().stat().st_mode & 0o777), "0o700")
-        # A resync runs a pass that starts no Job and writes nothing.
         created = len(self.rig.created)
         since = len(self.rig.requests)
         self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
@@ -331,8 +305,6 @@ class ReconcileTests(ControllerTest):
             for obj in self.derived()
             if obj["kind"] == "ConfigMap" and obj["metadata"]["name"] == objects.SIDECAR_TARGETS
         ]
-        # Each engine's sidecar at the address its attestation URL names; its pod carries
-        # the same port, which the PodMonitor scrapes it at.
         [listed] = json.loads(found["data"][objects.SIDECAR_TARGETS_KEY])
         self.assertEqual(len(listed["targets"]), 2)
         self.assertEqual(found["metadata"]["labels"][objects.COMPONENT_LABEL], objects.ENGINE)
@@ -341,7 +313,6 @@ class ReconcileTests(ControllerTest):
             self.assertEqual(host, f"engine-{n}.{fleet_resource.ENGINE_SERVICE}.{NAMESPACE}.svc")
             pod = self.store.get(POD, NAMESPACE, f"engine-{n}")
             self.assertEqual(pod["metadata"]["annotations"][fleet_resource.ATTESTATION_PORT], port)
-        # A pass that changes nothing writes the list again no more than the status.
         since = len(self.rig.requests)
         self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
         self.assertTrue(controller.informer.resync())
@@ -357,7 +328,6 @@ class ReconcileTests(ControllerTest):
         ]
         text = found["data"][objects.DEPLOYMENT_STATUS_KEY]
         document = json.loads(text)
-        # The routers mount the ConfigMap and read the document on every scrape.
         [router] = [
             obj
             for obj in self.derived()
@@ -384,13 +354,11 @@ class ReconcileTests(ControllerTest):
                 series,
             )
         self.assertIn("narwhal_deployment_last_passed_timestamp_seconds", series)
-        # A pass that changes nothing writes no new status.
         since = len(self.rig.requests)
         self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
         self.assertTrue(controller.informer.resync())
         self.work(controller)
         self.assertEqual([w for w in self.writes(since) if w[2] == "configmaps"], [])
-        # A failed pass still gives the routers its stages, as an SSH run uploads its status.
         self.rig.fail_kind = "preflight"
         self.edit({"slo": {"ttftS": "5"}})
         self.work(controller)
@@ -409,7 +377,6 @@ class ReconcileTests(ControllerTest):
         controller = self.ready()
         held = self.condition(fleet_resource.ENGINE_NODES_READY)
         self.assertEqual((held["status"], held["reason"]), ("True", "NodesReady"), held)
-        # Two engines on two nodes: either node's loss leaves one engine, which cannot serve.
         self.assertIn("a node loss can stop serving", held["message"])
         node = self.store.get(NODE, None, "gpu-b")
         since = "2026-11-27T11:00:00Z"
@@ -438,7 +405,6 @@ class ReconcileTests(ControllerTest):
         series = render_deployment(read_status(mounted))
         self.assertIn('narwhal_deployment_engine_node_ready{iid="n2",node="gpu-b"} 0', series)
         self.assertIn('narwhal_deployment_engine_node_ready{iid="n1",node="gpu-a"} 1', series)
-        # The node comes back.
         node = self.store.get(NODE, None, "gpu-b")
         node["status"]["conditions"] = [{"type": "Ready", "status": "True"}]
         self.store.put(node)
@@ -451,9 +417,6 @@ class ReconcileTests(ControllerTest):
         self.assertTrue(all(row["ready"] for row in rows), rows)
 
     def test_a_node_loss_keeps_the_controller_reconciling_and_ready_honest(self):
-        # A node is lost after the link observation ages out. The next pass must start no fabric
-        # probe Job pinned to the lost node. Such a Job stays Pending while the pass waits, logs
-        # nothing, and leaves the fleet reporting Ready with every engine.
         controller = self.ready()
         observed = {edge: self.rig.calls[f"observe[{edge}]"] for edge in EDGES}
         node = self.store.get(NODE, None, "gpu-b")
@@ -467,7 +430,6 @@ class ReconcileTests(ControllerTest):
         started = self.store.clock()
         self.assertTrue(controller.informer.resync())
         self.assertEqual(self.work(controller), 1)
-        # The pass did not wait on the lost node, and started no Job there.
         self.assertLess(self.store.clock() - started, kubernetes_target.JOB_SECONDS["fabric-probe"])
         self.assertEqual([e for e in self.rig.created[created:] if e.get("node") == "gpu-b"], [])
         self.assertEqual({edge: self.rig.calls[f"observe[{edge}]"] for edge in EDGES}, observed)
@@ -480,16 +442,12 @@ class ReconcileTests(ControllerTest):
             (reconciling["status"], reconciling["reason"]), ("True", "EngineNodeNotReady")
         )
         self.assertEqual(self.condition(fleet_resource.STALLED)["status"], "False")
-        # The routers still serve on the engine left; the count leaves out the lost one.
         self.assertTrue(status["serving"])
         self.assertEqual(status["engines"], "1/2")
-        # Every resync runs a pass, which says the same until the node returns.
         self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
         self.assertTrue(controller.informer.resync())
         self.assertEqual(self.work(controller), 1)
         self.assertEqual(self.condition(fleet_resource.READY)["reason"], "EngineNodeNotReady")
-        # A held route is not counted as observed, so the pass after the node returns
-        # observes it, however young the last observation was.
         for edge in EDGES:
             self.assertNotIn("link", self.record()["stages"][f"fabric-edge[{edge}]"]["observed_at"])
         node = self.store.get(NODE, None, "gpu-b")
@@ -500,12 +458,10 @@ class ReconcileTests(ControllerTest):
         self.work(controller)
         self.assertEqual(self.condition(fleet_resource.READY)["status"], "True", self.status())
         self.assertEqual(self.status()["engines"], "2/2")
-        # The routes to the node that returned are observed again at once.
         for edge in EDGES:
             self.assertEqual(self.rig.calls[f"observe[{edge}]"], observed[edge] + 1)
 
     def engine_pods(self) -> list[str]:
-        """Each engine pod that is not being deleted."""
         return sorted(
             pod["metadata"]["name"]
             for pod in self.store.live(POD, NAMESPACE)
@@ -514,9 +470,6 @@ class ReconcileTests(ControllerTest):
         )
 
     def test_a_new_release_while_a_node_is_lost_keeps_the_engines_serving(self):
-        # discover deletes the engine StatefulSet, then cannot finish while the node is lost. The
-        # engines on the Ready node are gone and the fleet stalls. The status must not say it
-        # serves.
         controller = self.ready()
         self.set_ready("gpu-b", "Unknown")
         self.resync(controller)
@@ -536,7 +489,6 @@ class ReconcileTests(ControllerTest):
                 status = self.status()
                 self.assertTrue(status["serving"])
                 self.assertEqual(status["engines"], "1/2")
-            # The node returns: the next pass runs the new release through.
             self.set_ready("gpu-b", "True")
             self.resync(controller)
         self.assertEqual(self.condition(fleet_resource.READY)["status"], "True", self.status())
@@ -563,14 +515,10 @@ class ReconcileTests(ControllerTest):
             stalled["message"],
         )
         self.assertEqual(self.record()["stages"]["access"]["attempt"], 2)
-        # No engine was stopped for a discover that could not run.
         self.assertIn("engine-1", self.engine_pods())
         self.assertTrue(self.status()["serving"])
 
     def test_the_status_says_nothing_serves_from_discover_s_stop_until_the_routers_start(self):
-        # A rerun must not keep the earlier pass's router-start and engine-check entries passed
-        # while discover has deleted the engines. Otherwise the status says the fleet serves with
-        # every engine.
         controller = self.ready()
         seen: list[tuple[str, bool, str, tuple[str, ...]]] = []
         publish = kubernetes_controller.Controller._publish_now
@@ -590,18 +538,15 @@ class ReconcileTests(ControllerTest):
         stages = [row[0] for row in seen]
         stopped = next(at for at, row in enumerate(seen) if not row[3])
         self.assertEqual(seen[stopped][0], "discover")
-        # Before the stop the fleet serves; from it until router-start passes it does not.
         self.assertTrue(all(row[1] for row in seen[:stopped]), seen)
         self.assertEqual([row for row in seen[stopped:-1] if row[1]], [], seen)
         self.assertEqual(seen[stopped][2], "0/2")
-        # The count follows the engines of this pass: none until engine-check passes them.
         before_check = [row for row in seen[stopped:] if row[0] in ("discover", "engine-start")]
         self.assertEqual({row[2] for row in before_check}, {"0/2"}, seen)
         self.assertIn("router-start", stages)
         self.assertEqual(seen[-1], ("router-start", True, "2/2", ("engine-1", "engine-2")))
 
     def hold(self, engines: dict[str, str], epoch_offset: int = 0) -> None:
-        """Write the engines the routers' Lease holder keeps out, as its renewal writes them."""
         lease = copy.deepcopy(self.store.get(LEASE, NAMESPACE, objects.ROUTER_LEASE))
         annotations = lease["metadata"].setdefault("annotations", {})
         epoch = lease["spec"]["leaseTransitions"] + epoch_offset
@@ -628,8 +573,6 @@ class ReconcileTests(ControllerTest):
         return [record.getMessage() for record in logged.records]
 
     def test_a_node_loss_and_its_return_are_logged_and_quiet_passes_are_counted(self):
-        # The controller must log while it loses a node, holds its routes and sees the node return.
-        # It updates the fleet's conditions twice in that time.
         controller = self.ready()
         self.set_ready("gpu-b", "Unknown")
         self.age_links()
@@ -649,7 +592,6 @@ class ReconcileTests(ControllerTest):
                 "2026-11-28T20:28:33Z; the first pass after the node returns observes it",
                 lines,
             )
-        # A pass that finds the same says nothing, and a heartbeat counts such passes.
         with self.assertNoLogs("narwhal.kubernetes_controller", "INFO"):
             self.resync(controller)
             self.resync(controller)
@@ -683,8 +625,6 @@ class ReconcileTests(ControllerTest):
             self.resync(controller)
 
     def test_engines_the_routers_hold_out_leave_the_fleet_not_ready_and_uncounted(self):
-        # After a node returns, the routers may hold out two engines whose recovery failed. The
-        # fleet must not report Ready with every engine.
         controller = self.ready()
         why = "blocked: fabric n2->n1: EngineError: decode leg failed (504)"
         self.hold({"n2": why})
@@ -696,14 +636,12 @@ class ReconcileTests(ControllerTest):
         self.assertTrue(self.status()["serving"])
         self.assertEqual(self.condition(fleet_resource.RECONCILING)["status"], "False")
         self.assertEqual(self.condition(fleet_resource.STALLED)["status"], "False")
-        # A value the holder of another epoch wrote says nothing about this one.
         self.hold({"n2": why}, epoch_offset=-1)
         self.resync(controller)
         self.assertEqual(self.condition(fleet_resource.READY)["status"], "True")
         self.hold({"n2": why})
         self.resync(controller)
         self.assertEqual(self.condition(fleet_resource.READY)["reason"], "EnginesHeld")
-        # Once the routers readmit it, the fleet is Ready with every engine again.
         self.hold({})
         self.resync(controller)
         self.assertEqual(self.condition(fleet_resource.READY)["status"], "True", self.status())
@@ -714,7 +652,6 @@ class ReconcileTests(ControllerTest):
         controller = self.leader()
         with self.assertLogs(kubernetes_controller.log, "WARNING") as logged:
             self.work(controller)
-        # The controller's log names the failure, as the fleet's status does.
         self.assertTrue(
             any("stalled: preflight failed" in line for line in logged.output), logged.output
         )
@@ -727,18 +664,15 @@ class ReconcileTests(ControllerTest):
         self.assertEqual((preflight["status"], preflight["reason"]), ("False", "Failed"))
         self.assertIn("the check rejected the engine", preflight["message"])
         self.assertEqual(self.status()["stage"], "preflight")
-        # A resync, or a restarted controller, runs nothing for the same generation.
         self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
         self.assertTrue(controller.informer.resync())
         jobs = len(self.rig.kinds)
         self.assertEqual(self.work(controller), 1)
         self.assertEqual(self.rig.kinds[jobs:], [])
-        # A new requested-at value runs the failed stage again.
         self.annotate({fleet_resource.REQUESTED_AT: "2026-11-28T10:00:00Z"})
         self.work(controller)
         self.assertEqual(self.rig.kinds.count("preflight"), 2)
         self.assertEqual(self.condition(fleet_resource.STALLED)["status"], "True")
-        # So does an edit, which here also fixes the cause.
         self.rig.fail_kind = None
         self.edit({"slo": {"ttftS": "5"}})
         self.work(controller)
@@ -771,7 +705,6 @@ class ReconcileTests(ControllerTest):
     def test_a_failed_discover_after_a_new_release_says_the_fleet_is_down(self):
         controller = self.ready()
         self.rig.fail_kind = "discovery"
-        # A new release reruns discover, which stops the engines before its Jobs run.
         with patch.object(kubernetes_target.provenance, "source_digest", return_value="9" * 64):
             self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
             self.assertTrue(controller.informer.resync())
@@ -790,11 +723,9 @@ class ReconcileTests(ControllerTest):
                     ("False", kubernetes_controller.ENGINES_STOPPED),
                 )
                 self.assertFalse(self.status()["serving"])
-                # A resync reads the stall back and reports the engines stopped.
                 self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
                 self.assertTrue(controller.informer.resync())
                 self.work(controller)
-            # Another stage's failure keeps the stall's own reason.
             self.rig.fail_kind = "preflight"
             self.edit({"slo": {"ttftS": "5"}})
             self.work(controller)
@@ -803,8 +734,6 @@ class ReconcileTests(ControllerTest):
 
     def test_a_status_write_queues_no_reconcile_and_status_is_written_only_on_change(self):
         controller = self.leader()
-        # The pass writes status as it goes; those writes come back as watch events, and none
-        # queues another pass.
         self.assertEqual(self.work(controller), 1)
         self.assertEqual(self.rig.kinds, JOBS)
         since = len(self.rig.requests)
@@ -817,7 +746,6 @@ class ReconcileTests(ControllerTest):
         crd = self.store.get(CRD, None, fleet_resource.CRD_NAME)
         crd["spec"]["versions"][0]["additionalPrinterColumns"] = []
         self.store.put(crd)
-        # The write never lands, and its reply is lost.
         self.store.fail("patch", self.fleet_kind, name=fleet_resource.NAME, code=504)
         self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
         controller.informer.resync()
@@ -831,7 +759,6 @@ class ReconcileTests(ControllerTest):
     def test_a_status_write_never_lands_on_a_fleet_made_again_under_the_name(self):
         controller = self.ready()
         old = controller.informer.get(f"{NAMESPACE}/{fleet_resource.NAME}")
-        # The fleet is deleted and made again before the informer hears of either.
         self.store.delete(self.fleet_kind, NAMESPACE, fleet_resource.NAME)
         fresh = copy.deepcopy(self.rig.fleet)
         for field in ("uid", "resourceVersion", "creationTimestamp", "generation", "managedFields"):
@@ -872,7 +799,7 @@ class ReconcileTests(ControllerTest):
         used = set()
         for verb, group, resource in self.rig.requests:
             if (verb, group, resource) == ("patch", "coordination.k8s.io", "leases"):
-                verbs: tuple[str, ...] = ("update",)  # the rig names a PUT patch
+                verbs: tuple[str, ...] = ("update",)
             else:
                 verbs = kubernetes_target.VERBS[verb]
             used |= {(needed, group, resource) for needed in verbs}
@@ -899,7 +826,6 @@ class EditTests(ControllerTest):
                 if name not in profiles:
                     profiles.append(name)
                     if len(profiles) == 1:
-                        # The held Job never ends by itself: only a cancel ends its attempt.
                         self.edit({"profiling": {"warmupRequests": 9}})
                         controller.pump()
                     else:
@@ -934,7 +860,6 @@ class EditTests(ControllerTest):
         controller.pump()
         self.assertTrue(controller.work_once())
         self.rig.on_tick = None
-        # The first pass let profile finish and stopped before calibrate.
         record = self.record()
         self.assertEqual(record["stages"]["profile"]["status"], "passed")
         self.assertNotIn("calibrate", record["stages"])
@@ -951,7 +876,6 @@ class EditTests(ControllerTest):
         edited = []
 
         def blocked(fleet):
-            # The edit lands, and the informer hears it, after the reconcile read the fleet.
             if not edited:
                 edited.append(True)
                 self.edit({"profiling": {"warmupRequests": 9}})
@@ -992,7 +916,6 @@ class EditTests(ControllerTest):
                         self.assertRaises(RuntimeError),
                     ):
                         controller.pump()
-                    # The informer hears the same event again on its next watch.
                     controller.pump()
                 else:
                     self.rig.released.add(name)
@@ -1022,7 +945,6 @@ class EditTests(ControllerTest):
                 fresh["metadata"].pop("managedFields", None)
                 fresh.pop("status", None)
                 made.append(self.store.create(fresh, field_manager="helm"))
-                # The watch expired, so the informer hears only what a list finds.
                 self.store.compact()
                 controller.pump()
                 self.rig.hold = set()
@@ -1043,10 +965,6 @@ class EditTests(ControllerTest):
         self.assertEqual(self.condition(fleet_resource.READY)["status"], "True", self.status())
 
     def made_again(self) -> tuple[Controller, str, dict, int]:
-        """Make a ready fleet again with `spec.reuseFrom` naming it, and reconcile.
-
-        Return the controller, the earlier fleet's uid and run record, and the Jobs made before.
-        """
         controller = self.ready()
         old_uid = self.fleet()["metadata"]["uid"]
         old = json.loads((self.directory() / "run.json").read_text())
@@ -1065,7 +983,6 @@ class EditTests(ControllerTest):
         return controller, old_uid, old, jobs
 
     def reused_files(self) -> dict[str, bytes]:
-        """Return the bytes of every file the reused profile and calibrate attempts hold."""
         found = {}
         for stage in ("profile", "calibrate"):
             attempt = self.directory() / self.record()["stages"][stage]["directory"]
@@ -1080,7 +997,6 @@ class EditTests(ControllerTest):
         ran = self.rig.kinds[jobs:]
         self.assertNotIn("profile", ran)
         self.assertNotIn("calibrate", ran)
-        # Fabric qualification and the attestation prove the new fleet's engines again.
         self.assertIn("preflight", ran)
         record = self.record()
         for stage in ("profile", "calibrate"):
@@ -1110,7 +1026,6 @@ class EditTests(ControllerTest):
             for name in names:
                 copied = self.directory() / attempt / "host" / name
                 self.assertEqual((work / attempt / name).read_bytes(), copied.read_bytes())
-        # The fleet file preflight checks and the routers load names this run's files only.
         limits = record["stages"]["fleet-limits"]["directory"]
         fleet = (self.directory() / limits / "fleet.json").read_text()
         self.assertNotIn(old["run_id"], fleet)
@@ -1135,15 +1050,11 @@ class EditTests(ControllerTest):
         controller, _, old, _ = self.made_again()
         copied = self.reused_files()
         self.assertTrue(copied)
-        # A pass that runs preflight again, whose Job clears its own outputs first, leaves the
-        # copies alone.
         self.edit({"slo": {"ttftS": "5"}})
         jobs = len(self.rig.kinds)
         self.work(controller)
         self.assertIn("preflight", self.rig.kinds[jobs:])
         self.assertEqual(self.reused_files(), copied)
-        # A controller that ends while it copies leaves the attempt running, with no Job. The next
-        # pass copies again into a new attempt and does not resume into that directory.
         record = run_record.read(self.directory())
         first = record["stages"]["profile"]["directory"]
         record["stages"]["profile"].update(
@@ -1154,7 +1065,6 @@ class EditTests(ControllerTest):
         jobs = len(self.rig.kinds)
         self.work(controller)
         self.assertNotIn("profile", self.rig.kinds[jobs:])
-        # fleet-limits ran again on the copy in the new attempt's own work directory.
         self.assertIn("state", self.rig.kinds[jobs:])
         entry = self.record()["stages"]["profile"]
         self.assertEqual((entry["status"], entry["attempt"]), (run_record.PASSED, 2))
@@ -1194,12 +1104,10 @@ class EditTests(ControllerTest):
             os.utime(parent / uid, (1000 + age, 1000 + age))
             (trees / run / "stages" / "profile").mkdir(parents=True)
             (trees / run / "stages" / "profile" / "profiles.json").write_text("{}")
-        # A run directory without a record names no work tree, so none goes with it.
         (parent / "00000009-0000-4000-8000-000000000000").mkdir(mode=0o700)
         os.utime(parent / "00000009-0000-4000-8000-000000000000", (900, 900))
         kept = kubernetes_controller.prune_runs(self.state, NAMESPACE, current, 2, old[0])
         self.assertEqual(kept, [old[2]])
-        # The work trees of the fleet, of the run it reuses and of the run kept stay.
         self.assertEqual(
             sorted(path.name for path in trees.iterdir()), sorted([run_id, runs[0], runs[2]])
         )
@@ -1221,12 +1129,6 @@ class EditTests(ControllerTest):
 
 
 class GrafanaAdminTests(ControllerTest):
-    """The Grafana admin Secret the chart's settings name.
-
-    The Lease holder creates it once. Grafana's Deployment owns it, and the controller never
-    replaces or reads it.
-    """
-
     ADMIN: ClassVar[dict[str, str]] = {
         "secretName": "grafana-admin",
         "userKey": "user",
@@ -1307,7 +1209,6 @@ class GrafanaAdminTests(ControllerTest):
         self.assertEqual(set(login), {"user", "password"})
         self.assertEqual(login["user"], "admin")
         self.assertGreaterEqual(len(login["password"]), 32)
-        # Asked again, as a later holder would be, the controller leaves the login as it is.
         self.assertTrue(controller.make_grafana_admin())
         self.assertEqual(self.login(), login)
 
@@ -1319,6 +1220,63 @@ class GrafanaAdminTests(ControllerTest):
         self.store.delete(SECRET_KIND, NAMESPACE, "grafana-admin")
         self.assertTrue(first.make_grafana_admin())
         self.assertNotEqual(self.login()["password"], password)
+
+    def test_a_login_deleted_while_the_fleet_runs_is_made_again_within_a_minute(self):
+        self.grafana()
+        controller = self.leader()
+        self.work(controller)
+        password = self.login()["password"]
+        self.store.delete(SECRET_KIND, NAMESPACE, "grafana-admin")
+        controller.grafana_admin_once()
+        self.assertIsNone(self.secret())
+        self.store.clock.advance(kubernetes_controller.GRAFANA_ADMIN_SECONDS)
+        controller.grafana_admin_once()
+        self.assertNotEqual(self.login()["password"], password)
+        self.store.delete(DEPLOYMENT, NAMESPACE, "grafana")
+        self.store.settle()
+        self.assertIsNone(self.secret())
+        grafana = self.grafana()
+        self.store.clock.advance(kubernetes_controller.GRAFANA_ADMIN_SECONDS)
+        controller.grafana_admin_once()
+        secret = self.secret()
+        assert secret is not None
+        self.assertEqual(
+            [r["uid"] for r in secret["metadata"]["ownerReferences"]], [grafana["metadata"]["uid"]]
+        )
+
+    def test_a_login_deleted_while_a_pass_runs_is_made_again_within_a_minute(self):
+        self.grafana()
+        controller = self.leader()
+        self.work(controller)
+        password = self.login()["password"]
+        running, ended = threading.Event(), threading.Event()
+        release, stop = threading.Event(), threading.Event()
+
+        def reconcile(object_key: str) -> None:
+            running.set()
+            release.wait(30)
+            ended.set()
+
+        threads = [t for t in controller.threads(stop) if t.name in ("worker", "grafana-admin")]
+        self.assertEqual(len(threads), 2)
+        with patch.object(controller, "reconcile", side_effect=reconcile):
+            controller.queue.add(f"{NAMESPACE}/{fleet_resource.NAME}")
+            for thread in threads:
+                thread.start()
+            try:
+                self.assertTrue(running.wait(10))
+                self.store.delete(SECRET_KIND, NAMESPACE, "grafana-admin")
+                self.store.clock.advance(kubernetes_controller.GRAFANA_ADMIN_SECONDS)
+                deadline = time.monotonic() + 10
+                while self.secret() is None and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertFalse(ended.is_set())
+                self.assertNotEqual(self.login()["password"], password)
+            finally:
+                stop.set()
+                release.set()
+                for thread in threads:
+                    thread.join(10)
 
     def test_a_secret_someone_made_stays_as_it_is(self):
         self.grafana()
@@ -1338,7 +1296,7 @@ class GrafanaAdminTests(ControllerTest):
         self.work(controller)
         self.assertIsNone(self.secret())
         self.grafana()
-        controller.work_once()
+        controller.grafana_admin_once()
         self.assertEqual(self.login()["user"], "admin")
 
     def test_without_the_setting_the_controller_writes_no_secret(self):
@@ -1449,12 +1407,10 @@ class StallTests(ControllerTest):
         self.assertIn("router-state-router-0", stalled["message"])
         self.assertEqual(self.rig.kinds[jobs:], [])
         self.assertNotIn(("apply", "apps", "statefulsets"), self.writes(since))
-        # A resync checks again and still applies nothing.
         self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
         controller.informer.resync()
         self.work(controller)
         self.assertEqual(self.rig.kinds[jobs:], [])
-        # Putting the block back is no change.
         self.edit({"routers": {"size": "1Gi"}})
         self.work(controller)
         self.assertEqual(self.condition(fleet_resource.READY)["status"], "True", self.status())
@@ -1517,7 +1473,6 @@ class StallTests(ControllerTest):
             }
         }
         change = kubernetes_controller.router_storage_change
-        # Dropping the storage class would apply a StatefulSet with no claim template.
         message = change(claimed, {"size": "1Gi"})
         self.assertIn("spec.routers.storageClassName is unset", message)
         self.assertIn("router-state-router-0, router-state-router-1", message)
@@ -1543,11 +1498,6 @@ SECRET_POLICY = POLICY + kubernetes_controller.SECRET_POLICY_SUFFIX
 
 
 class GeneratedSecretTests(ControllerTest):
-    """A fleet that names no Secret runs with the Secrets the controller generates.
-
-    The fleet owns them. The controller adopts no Secret of those names that it does not own.
-    """
-
     def setUp(self):
         super().setUp()
         self.install_policy(SECRET_POLICY)
@@ -1589,15 +1539,12 @@ class GeneratedSecretTests(ControllerTest):
             self.assertRegex(value, r"^[0-9a-f]{64}$")
             values[generated["name"]] = value
         self.assertNotEqual(*values.values())
-        # The routers and the engines read them by reference.
         [router] = [obj for obj in self.derived() if obj["metadata"]["name"] == "router"]
         env = router["spec"]["template"]["spec"]["containers"][0]["env"]
         [token] = [item for item in env if item["name"] == ROUTER_TOKEN_ENV]
         self.assertEqual(
             token["valueFrom"]["secretKeyRef"], dict(fleet_resource.ROUTER_TOKEN_SECRET)
         )
-        # It creates each once and reads the two names alone: no list, watch, update or
-        # delete of any Secret.
         verbs = {(verb, resource) for verb, _, resource in self.rig.requests[since:]}
         self.assertEqual(
             {verb for verb, resource in verbs if resource == "secrets"}, {"get", "create"}
@@ -1626,7 +1573,6 @@ class GeneratedSecretTests(ControllerTest):
         self.assertIn("spec.controlTokenSecret", stalled["message"])
         self.assertEqual(self.rig.workloads, [])
         self.assertEqual(self.rig.jobs, {})
-        # Deleting it lets the controller generate its own.
         self.store.remove(SECRET_KIND, NAMESPACE, name)
         self.annotate({fleet_resource.REQUESTED_AT: "again"})
         self.ready(controller)
@@ -1649,7 +1595,6 @@ class GeneratedSecretTests(ControllerTest):
         self.assertEqual((reconciling["status"], reconciling["reason"]), ("True", "Retrying"))
         self.assertIn("belongs to an earlier NarwhalFleet", reconciling["message"])
         self.assertEqual(self.rig.jobs, {})
-        # Once the garbage collector takes it, the fleet generates its own.
         self.store.clock.advance(60)
         self.ready(controller)
         self.assertTrue(objects.controlled(objects.Owner.of(self.fleet()), self.secret(name)))
@@ -1700,20 +1645,13 @@ class PinnedTreeTests(ControllerTest):
         )
         self.ready()
         self.assertEqual(self.status()["model"], {"treeSha256": kubernetes_cluster.TREE})
-        # Two nodes of two GPUs keep two engines through the loss of either: four engines.
         self.assertEqual(self.status()["engines"], "0/4")
-        # A fleet that sets its tree reports none.
         self.edit({"engines": {"model": {"treeSha256": kubernetes_cluster.TREE}}})
         self.work(self.leader("controller-b"))
         self.assertNotIn("model", self.status())
 
 
 class ReleaseImageTests(ControllerTest):
-    """A fleet with spec.release runs the images of the release's manifest wherever it names none.
-
-    The chart carries the manifest in releaseManifest.
-    """
-
     HAPROXY = "registry.example/release-haproxy@sha256:" + "1" * 64
     HOST = "registry.example/release-host@sha256:" + "2" * 64
     ENGINE = "registry.example/release-engine@sha256:" + "3" * 64
@@ -1721,7 +1659,6 @@ class ReleaseImageTests(ControllerTest):
     def manifest(self, **images: str) -> bytes:
         backend = kubernetes_target.engine_backend_name(self.rig.env)
         references = {
-            # The controller's own image, copied to another registry at the same digest.
             "narwhal": "ghcr.io/athrael-soju/narwhal@"
             + kubernetes_target.image_digest(NARWHAL_IMAGE),
             "narwhal-host": self.HOST,
@@ -1737,7 +1674,6 @@ class ReleaseImageTests(ControllerTest):
         return test_release_manifest.encode(document)
 
     def pinned(self, data: bytes, settings: dict | None = None) -> dict:
-        """Return the fleet's variables with spec.release pinning `data`, and no image."""
         fleet = copy.deepcopy(self.rig.fleet)
         fleet["spec"]["release"] = test_release_manifest.fleet(data)["spec"]["release"]
         fleet["spec"]["images"] = {}
@@ -1764,7 +1700,6 @@ class ReleaseImageTests(ControllerTest):
             for key in ("initContainers", "containers")
             for container in spec.get(key) or []
         }
-        # Every image comes from the manifest, the controller's own image included by digest.
         self.assertEqual(used, {NARWHAL_IMAGE, self.HAPROXY, self.HOST, self.ENGINE})
 
     def test_an_image_the_fleet_names_overrides_the_release(self):
@@ -1828,24 +1763,19 @@ class ReleaseImageTests(ControllerTest):
                 )
 
     def test_a_malformed_release_manifest_refuses_only_the_fleets_that_pin_a_release(self):
-        # A truncated file, or a manifest kept from a release with another schema, must not stop the
-        # controller from starting. Otherwise no fleet reconciles.
         values = {**self.rig.settings, "admissionPolicy": POLICY, "releaseManifest": "{"}
         with self.assertLogs("narwhal.kubernetes_controller", "WARNING") as logged:
             self.settings = Settings.of(values)
         [line] = [record.getMessage() for record in logged.records]
         self.assertIn("releaseManifest: the release manifest is not", line)
         self.assertIn("a fleet that sets spec.release is refused", line)
-        # A fleet that pins no release reconciles.
         controller = self.ready()
-        # One that pins a release is refused, and says what the chart's manifest holds.
         release = test_release_manifest.fleet(self.manifest())["spec"]["release"]
         self.edit({"release": release})
         self.work(controller)
         stalled = self.condition(fleet_resource.STALLED)
         self.assertEqual((stalled["status"], stalled["reason"]), ("True", "InputRefused"), stalled)
         self.assertIn("spec.release: the release manifest's SHA-256 is", stalled["message"])
-        # A setting of the wrong type is the chart's error and stops the controller.
         with self.assertRaisesRegex(ValueError, "releaseManifest must hold a release manifest"):
             Settings.of({**values, "releaseManifest": 3})
 
@@ -1861,7 +1791,6 @@ class ReleaseImageTests(ControllerTest):
 
 class StopTests(ControllerTest):
     def router_claims(self) -> None:
-        """Create the router-state claims the StatefulSet controller makes, which nothing owns."""
         for pod in objects.ROUTER_PODS:
             self.store.create(
                 {
@@ -1903,7 +1832,6 @@ class StopTests(ControllerTest):
         )
         self.assertEqual(self.claims(), ["router-state-router-0", "router-state-router-1"])
         self.assertTrue((self.directory() / "run.json").is_file())
-        # Clearing it starts the engines and routers again from the record.
         jobs = len(self.rig.kinds)
         self.edit({"stopped": False})
         self.work(controller)
@@ -1921,7 +1849,6 @@ class StopTests(ControllerTest):
         self.assertEqual(self.status()["stage"], "preflight")
         self.edit({"stopped": True})
         self.work(controller)
-        # Stopping invalidates install and the starts; the Stage column says what happened.
         self.assertEqual(self.status()["stage"], kubernetes_controller.STOPPED_STAGE)
         stopped = self.condition(fleet_resource.STOPPED)
         self.assertEqual((stopped["status"], stopped["reason"]), ("True", "Stopped"))
@@ -1995,7 +1922,6 @@ class StopTests(ControllerTest):
         self.work(controller)
         self.rig.on_tick = None
         self.rig.settle()
-        # No finalizer holds the fleet, and the garbage collector took every derived object.
         with self.assertRaises(ApiError) as missing:
             self.fleet()
         self.assertEqual(missing.exception.code, 404)
@@ -2003,7 +1929,6 @@ class StopTests(ControllerTest):
         found = [obj for kind in (*DERIVED, POD) for obj in self.store.live(kind, NAMESPACE)]
         self.assertEqual([o for o in found if objects.controlled(owner, o)], [])
         self.assertEqual([o["metadata"]["name"] for o in self.store.live(POD, NAMESPACE)], [])
-        # The controller wrote nothing to the fleet after it went, and kept its state.
         after = self.writes(deleted[0])
         self.assertNotIn(("patch", fleet_resource.GROUP, f"{fleet_resource.PLURAL}/status"), after)
         self.assertTrue((directory / "run.json").is_file())
@@ -2042,8 +1967,6 @@ class LeaseTests(ControllerTest):
             first.elect()
         self.assertTrue(first.lease.valid())
         self.assertFalse(second.elect())
-        # The first stops renewing: past its renew deadline it fences, while the second still
-        # waits out the lease duration.
         self.store.clock.advance(kubernetes_controller.RENEW_DEADLINE_SECONDS)
         with self.assertRaises(Exited):
             first.fence()
@@ -2077,7 +2000,6 @@ class LeaseTests(ControllerTest):
         self.assertIn(("controller-a", "write"), self.exits)
 
     def crash_at(self, controller: Controller, kind: str) -> bytes:
-        """Run until a Job of `kind` runs, then end the controller as a killed pod ends."""
         saved: dict[str, bytes] = {}
 
         def crash() -> None:
@@ -2099,7 +2021,6 @@ class LeaseTests(ControllerTest):
         self.left_behind(saved)
         [name] = self.record()["stages"]["profile"]["jobs"]
         self.assertIsNotNone(self.store.get(JOB, NAMESPACE, name))
-        # The replacement pod waits for the dead holder's Lease to expire.
         second = self.controller("controller-b", ttl=ttl)
         self.assertFalse(second.elect())
         self.store.clock.advance(ttl)
@@ -2118,9 +2039,72 @@ class LeaseTests(ControllerTest):
             "controller-b",
         )
 
+    def test_a_pass_that_waits_on_a_job_past_the_progress_bound_keeps_the_lease(self):
+        ttl = kubernetes_controller.LEASE_SECONDS
+        controller = self.leader("controller-a", ttl=ttl)
+        self.rig.hold = {"profile"}
+        started: list[float] = []
+
+        def wait() -> None:
+            controller.renew()
+            controller.fence()
+            if self.held("profile"):
+                started.append(started[0] if started else self.store.clock())
+                if self.store.clock() - started[0] > 2 * kubernetes_controller.PROGRESS_SECONDS:
+                    self.rig.hold = set()
+
+        self.rig.on_tick = wait
+        self.ready(controller)
+        self.rig.on_tick = None
+        self.assertEqual(self.exits, [])
+        self.assertEqual(self.record()["stages"]["profile"]["status"], "passed")
+
+    def test_a_pass_that_shows_no_progress_loses_the_lease_to_the_next_holder(self):
+        ttl = kubernetes_controller.LEASE_SECONDS
+        first = self.leader("controller-a", ttl=ttl)
+        self.rig.hold = {"profile"}
+        saved: dict[str, Any] = {}
+
+        def wedge() -> None:
+            if not self.held("profile") or saved:
+                return
+            saved["record"] = (self.directory() / "run.json").read_bytes()
+            saved["since"] = self.store.clock()
+            for _ in range(int(4 * kubernetes_controller.PROGRESS_SECONDS)):
+                self.store.clock.advance(kubernetes_controller.RETRY_SECONDS)
+                first.renew()
+                try:
+                    first.fence()
+                except Exited:
+                    saved["exited"] = self.store.clock()
+                    raise Crash from None
+
+        self.rig.on_tick = wedge
+        with self.assertRaises((Crash, kubernetes_controller.LeaseLost)):
+            self.work(first)
+        self.rig.on_tick = None
+        silent = saved["exited"] - saved["since"]
+        self.assertGreater(silent, kubernetes_controller.PROGRESS_SECONDS)
+        self.assertLessEqual(
+            silent,
+            kubernetes_controller.PROGRESS_SECONDS
+            + kubernetes_controller.RENEW_DEADLINE_SECONDS
+            + 2 * kubernetes_controller.RETRY_SECONDS,
+        )
+        self.assertEqual(self.exits[0], ("controller-a", 1))
+        self.left_behind(saved["record"])
+        [name] = self.record()["stages"]["profile"]["jobs"]
+        second = self.controller("controller-b", ttl=ttl)
+        self.assertFalse(second.elect())
+        self.store.clock.advance(ttl)
+        self.assertTrue(second.elect())
+        self.rig.hold = set()
+        self.ready(second)
+        entry = self.record()["stages"]["profile"]
+        self.assertEqual((entry["status"], entry["attempt"], entry["jobs"]), ("passed", 1, [name]))
+        self.assertEqual(self.rig.kinds.count("profile"), 1)
+
     def test_a_restarted_controller_adopts_the_job_of_the_uid_its_record_names(self):
-        # The uid survives the restart in the run record, so the new controller adopts the
-        # Job the killed one created, and that Job alone.
         ttl = kubernetes_controller.LEASE_SECONDS
         first = self.leader("controller-a", ttl=ttl)
         self.rig.hold = {"profile"}
@@ -2139,7 +2123,6 @@ class LeaseTests(ControllerTest):
         self.assertEqual((entry["status"], entry["attempt"]), ("passed", 1))
         self.assertEqual(entry["job_uids"], {name: uid})
         self.assertEqual(self.rig.kinds.count("profile"), 1)
-        # The passed attempt deleted the Job it adopted, by that uid.
         self.assertIn((name, uid), self.rig.preconditions)
 
     def test_a_restarted_controller_adopts_every_job_of_a_multi_job_stage(self):
@@ -2180,7 +2163,6 @@ class LeaseTests(ControllerTest):
         reconciling = self.condition(fleet_resource.RECONCILING)
         self.assertEqual((reconciling["status"], reconciling["reason"]), ("True", "Retrying"))
         self.assertEqual(self.condition(fleet_resource.STALLED)["status"], "False")
-        # The fleet comes back after the queue's backoff, and the pass adopts the Job.
         self.assertFalse(controller.work_once())
         self.store.clock.advance(1)
         self.work(controller)
@@ -2248,7 +2230,6 @@ class KeyCheckTests(ControllerTest):
 
         self.store.validators[JOB].append(keep)
         controller = self.ready()
-        # A later check writes its log beside the run record.
         self.store.clock.advance(self.settings.key_check_period)
         controller.informer.resync()
         self.work(controller)
@@ -2261,7 +2242,6 @@ class KeyCheckTests(ControllerTest):
     def test_a_key_check_a_stopped_controller_left_is_deleted_not_adopted(self):
         ttl = kubernetes_controller.LEASE_SECONDS
         first = self.ready(self.leader("controller-a", ttl=ttl))
-        # The next check, with the recorded salt, is under way when the process is killed.
         self.store.clock.advance(self.settings.key_check_period)
         first.informer.resync()
         self.rig.hold = {"key-check"}
@@ -2271,7 +2251,6 @@ class KeyCheckTests(ControllerTest):
                 raise Crash
 
         self.rig.on_tick = crash
-        # A killed process runs no cleanup.
         with (
             patch.object(kubernetes_target.KubernetesDeployment, "remove"),
             self.assertRaises(Crash),
@@ -2285,12 +2264,34 @@ class KeyCheckTests(ControllerTest):
         self.store.clock.advance(ttl)
         self.rig.hold = set()
         self.ready(second)
-        # Its HMAC may be of an earlier key, so the Job is made again rather than adopted.
         self.assertEqual(len(self.key_checks()), 3)
         deletes = [d for d in self.store.deletes if d.name == name and d.kind == "Job"]
         self.assertTrue(deletes and all(d.propagation == "Background" for d in deletes))
         self.rig.settle()
         self.assertEqual(self.rig.live_jobs(), [])
+
+
+class WeakKeyTests(ControllerTest):
+    def test_a_weak_key_stalls_the_fleet_until_a_request_after_the_fix(self):
+        self.rig.set_key("short-key")
+        controller = self.leader()
+        self.work(controller)
+        stalled = self.condition(fleet_resource.STALLED)
+        self.assertEqual((stalled["status"], stalled["reason"]), ("True", "InputRefused"))
+        self.assertIn(
+            f"the key {kubernetes_cluster.SECRET_KEY} of the Secret "
+            f"{kubernetes_cluster.SECRET_NAME} holds fewer than 32 random bytes",
+            stalled["message"],
+        )
+        self.assertNotIn("short-key", json.dumps(self.status()))
+        self.assertEqual(self.rig.kinds, ["key-check"])
+        self.store.clock.advance(self.settings.key_check_period)
+        controller.informer.resync()
+        self.work(controller)
+        self.assertEqual(self.rig.kinds, ["key-check"])
+        self.rig.set_key("ab" * 32)
+        self.annotate({fleet_resource.REQUESTED_AT: "2026-11-28T11:00:00Z"})
+        self.ready(controller)
 
 
 class ReplayTests(ControllerTest):
@@ -2323,7 +2324,6 @@ class ReplayTests(ControllerTest):
                 self.assertEqual(
                     self.condition(fleet_resource.READY).get("status"), "True", self.status()
                 )
-                # The controller's own Lease, once, beside the one the rig's routers elect on.
                 leases = sorted(
                     lease["metadata"]["name"] for lease in self.store.live(LEASE, NAMESPACE)
                 )
@@ -2353,7 +2353,6 @@ class ProgressTests(unittest.TestCase):
         }
         found = kubernetes_controller.progress(record, until=None, engines=2)
         self.assertEqual(found.stages["engine-start"], {"passed": 0, "total": 2})
-        # A run stage runs once, whatever the engine count.
         self.assertEqual(found.stages["access"]["total"], 1)
 
     def test_a_serving_fleet_keeps_serving_while_router_start_runs_again(self):
@@ -2365,9 +2364,7 @@ class ProgressTests(unittest.TestCase):
 
         progress = kubernetes_controller.progress
         self.assertTrue(progress(at(run_record.PASSED), until=None, engines=2).serving)
-        # The first router-start serves nothing until it passes.
         self.assertFalse(progress(at(run_record.RUNNING), until=None, engines=2).serving)
-        # A rerun rolls the routers one at a time, so the fleet still serves.
         rerun = progress(at(run_record.RUNNING), until=None, engines=2, was_serving=True)
         self.assertTrue(rerun.serving)
         for status in (run_record.FAILED, run_record.TIMEOUT):
@@ -2394,13 +2391,10 @@ class ProgressTests(unittest.TestCase):
         progress = kubernetes_controller.progress
         before = progress(record(run_record.PASSED, 1.0), until=None, engines=2)
         self.assertEqual((before.serving, before.engines), (True, "2/2"))
-        # discover stopped the engines at 20: the router entry and engine-2's check are older.
         down = progress(
             record(run_record.PASSED, 1.0), until=None, engines=2, engines_stopped_at=20.0
         )
         self.assertEqual((down.serving, down.engines), (False, "1/2"))
-        # router-start runs again after the stop. The fleet served nothing in between, so it was not
-        # serving. It serves again only once the stage passes.
         running = progress(
             record(run_record.RUNNING, 40.0), until=None, engines=2, engines_stopped_at=20.0
         )
@@ -2409,7 +2403,6 @@ class ProgressTests(unittest.TestCase):
             record(run_record.PASSED, 40.0), until=None, engines=2, engines_stopped_at=20.0
         )
         self.assertTrue(passed.serving)
-        # The engines a lost node or the routers hold out count once, by the same entries.
         self.assertEqual(
             kubernetes_controller._without(
                 "1/2", record(run_record.PASSED, 1.0), {"engine-2"}, 20.0
@@ -2445,7 +2438,6 @@ class SettingsTests(unittest.TestCase):
             ("runtimeClassNames", "nvidia"),
             ("modelHostPathPrefixes", [1]),
             ("image", "registry.example/narwhal:latest"),
-            # Every Job that runs Narwhal code runs this image, so the controller needs it.
             ("image", None),
             ("runAsUser", "10001"),
         ):
@@ -2477,7 +2469,6 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(kubernetes_controller.read_state_exports(Path("/x"), missing), ())
         settings = Settings.of(good).backed_by(exports)
         self.assertEqual(settings.policy.state_exports, exports)
-        # The fleet's own variables, as the controller derives them, go through the same check.
         source = {"nfs": {"server": "nfs.example.com", "path": "/exports/state/runs"}}
         fleet = {"spec": {"engines": {"modelVolume": source}}}
         with self.assertRaisesRegex(ValueError, "the export behind the state volume"):

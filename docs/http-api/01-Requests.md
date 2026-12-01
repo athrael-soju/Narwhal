@@ -54,19 +54,6 @@ Invalid requests return HTTP `400` in an OpenAI error envelope:
 
 Each invalid request writes one [terminal request record](../telemetry/01-Journal.md#terminal-request-records) with `terminal: "invalid"`.
 
-A rejected `max_tokens` returns:
-
-```json
-{
-  "error": {
-    "message": "max_tokens must be an integer",
-    "type": "invalid_request_error",
-    "param": "max_tokens",
-    "code": null
-  }
-}
-```
-
 ### Model handling
 
 The router forwards a request that names the configured model, or omits `model`, as the configured model. Any other model returns HTTP `404` with `model_not_found`.
@@ -104,4 +91,4 @@ Narwhal tracks three kinds of request ID:
 3. Strip the internal IDs the client sent.
 4. Set the trusted identity values.
 
-With [`engine.engine_api_key_env`](../configuration/03-Recovery-and-Validation.md#engine-authentication-and-protocol-adapters) set, Narwhal sends that credential on serving and control requests to the engine. On a fleet with an `engine_contract`, Narwhal sends it only to an engine whose attestation verified for the process it runs. Health checks carry no credential. [Engine authentication and protocol adapters](../configuration/03-Recovery-and-Validation.md#engine-authentication-and-protocol-adapters) describes both.
+With `engine.engine_api_key_env` set, Narwhal sends that credential on serving and control requests to the engine. On a fleet with an `engine_contract`, Narwhal sends it only to an engine whose attestation verified for the process it runs. Health checks carry no credential. [Engine authentication and protocol adapters](../configuration/03-Recovery-and-Validation.md#engine-authentication-and-protocol-adapters) describes this.

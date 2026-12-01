@@ -1,5 +1,3 @@
-"""Check that journal events, metrics and scrape targets follow a join and a leave."""
-
 import ast
 import json
 import re
@@ -35,7 +33,6 @@ PER_ENGINE = (
 
 
 def emitted_actions() -> set[str]:
-    """Return every action the lifecycle package writes as an `engine_lifecycle` event."""
     actions = set()
     for path in (ROOT / "src/narwhal/runtime/lifecycle").glob("*.py"):
         for node in ast.walk(ast.parse(path.read_text())):
@@ -50,8 +47,6 @@ def emitted_actions() -> set[str]:
 
 
 class MembershipCase(JoinHarness):
-    """A router that journals to a file, with identity capture for leaves patched."""
-
     def setUp(self):
         super().setUp()
         self.journal_path = Path(self.cfg.state_path).parent / "journal.jsonl"
@@ -215,7 +210,6 @@ class MembershipMetricTests(MembershipCase):
         )
 
     async def test_refused_joins_count_without_a_generation_change(self):
-        # A precondition refusal, then a failed check.
         response = await self.client.post(
             "/narwhal/engines", json={**NEW_ROW, "attestation_url": ""}
         )
@@ -224,7 +218,6 @@ class MembershipMetricTests(MembershipCase):
         response = await self.client.post("/narwhal/engines", json=NEW_ROW)
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(await self.membership_metrics(), self.expected(join_refused=2))
-        # An invalid entry and a router without fleet control count nothing.
         response = await self.client.post("/narwhal/engines", json={"iid": "bad iid"})
         self.assertEqual(response.status_code, 422, response.text)
         self.router.standby = True
@@ -279,7 +272,6 @@ class MembershipMetricTests(MembershipCase):
         gauges = await self.leaving()
         self.assertEqual(gauges.pop(NEW.iid), "1")
         self.assertEqual(set(gauges.values()), {"0"})
-        # Readmission cancels the removal and the gauge returns to 0.
         self.router.monitor.finished(NEW.iid, "r")
         self.manager.refresh()
         self.manager.mark_validating([NEW.iid])
@@ -313,7 +305,6 @@ class MembershipTelemetryContractTests(unittest.TestCase):
         self.assertEqual((query["step"], query["useValueForTime"]), ("15s", False))
         self.assertEqual(layer["legacyOptions"], query)
         self.assertEqual(layer["iconColor"], "#00BCD4")
-        # The marker shows on every panel.
         self.assertNotIn("filter", layer)
 
     def test_the_joins_and_leaves_panel_sits_under_fleet_events(self):

@@ -32,7 +32,6 @@ ROCM_GPUS = [
     {"id": "1", "name": "synthetic-gpu", "device": "/dev/dri/renderD129"},
 ]
 CUDA_GPUS = [{"id": "0", "name": "synthetic-gpu", "uuid": "GPU-zero", "device": "/dev/nvidia0"}]
-# /proc/self/uid_map and gid_map of this test process, so a synthetic engine shares its namespace.
 IDENTITY = Path("/proc/self/uid_map").read_text()
 GROUPS = Path("/proc/self/gid_map").read_text()
 
@@ -59,7 +58,6 @@ class Host:
             }
         ]
         self.devices: dict[str, object] = {}
-        # Device nodes that carry an access control list.
         self.acls: set[str] = set()
         self.busy: set[int] = set()
         self.docker_calls: list[list[str]] = []
@@ -130,7 +128,6 @@ class HostInspectionTests(unittest.TestCase):
 
     def inspect(self, backend="container") -> dict:
         with self.host.patched():
-            # As `narwhal-engine inspect-host` runs it.
             out = evidence_directory(self.out, (EVIDENCE, LOG, OWNER))
             return inspect(out, load_inputs(self.env, backend, out))
 
@@ -256,6 +253,36 @@ class HostInspectionTests(unittest.TestCase):
             failures,
         )
 
+    def test_a_ucx_tcp_engine_on_a_bridge_is_refused_with_the_devices_ucx_offers(self):
+        sysfs = self.root / "net"
+        (sysfs / "fabric0" / "bridge").mkdir(parents=True)
+        (sysfs / "docker0" / "bridge").mkdir(parents=True)
+        self.host.interface += [
+            {
+                "ifname": name,
+                "flags": [*flags, "UP", "LOWER_UP"],
+                "addr_info": [{"local": local}],
+            }
+            for name, flags, local in (
+                ("lo", ["LOOPBACK"], "127.0.0.1"),
+                ("eth0", ["BROADCAST"], "198.51.100.11"),
+                ("docker0", ["BROADCAST"], "203.0.113.1"),
+            )
+        ]
+        with patch.object(inspection, "NETWORK_DEVICES", sysfs):
+            failures = self.failures()
+            self.assertIn(
+                "fabric_interface: UCX_NET_DEVICES names fabric0, a bridge, which UCX does not "
+                "list as a TCP device unless UCX_TCP_BRIDGE_ENABLE is y; UCX offers lo, eth0; set "
+                "spec.engines.fabricInterface, or this engine's in spec.engines.nodes, to one of "
+                "them",
+                failures,
+            )
+            self.record["runtime"]["environment"]["UCX_TCP_BRIDGE_ENABLE"] = "y"
+            self.save_record()
+            self.out = self.out.with_name("second-inspection")
+            self.assertTrue(self.inspect()["passed"])
+
     def test_a_model_file_must_match_its_pinned_sha256(self):
         model = Path(self.env["NARWHAL_MODEL_DIR"]) / "weights.gguf"
         model.write_bytes(b"weights")
@@ -271,8 +298,7 @@ class HostInspectionTests(unittest.TestCase):
         self.assertIn("the engine port 8000 at 0.0.0.0 is unavailable", port)
 
     def test_the_ucx_range_needs_one_free_port_per_listener(self):
-        # Ports that closed connections hold in TIME-WAIT are busy. The listeners need only one free
-        # port each: one per TP rank on each transfer device.
+        # Ports that closed connections hold in TIME-WAIT are busy.
         tp = self.record["tensor_parallel_size"]
         self.host.busy = set(range(39000, 39004 - tp))
         report = self.inspect()
@@ -358,8 +384,7 @@ class HostInspectionTests(unittest.TestCase):
         )
 
     def test_a_symbolically_linked_model_file_inside_the_directory_passes(self):
-        # Hugging Face downloads may link files to blobs inside the model directory. prepare follows
-        # such links, so the inspection does too.
+        # Hugging Face downloads may link files to blobs inside the model directory.
         model = Path(self.env["NARWHAL_MODEL_DIR"])
         (model / "blobs").mkdir()
         (model / "config.json").rename(model / "blobs" / "cfg")
@@ -502,8 +527,7 @@ class GpuInventoryTests(unittest.TestCase):
         self.assertEqual(common, ["/dev/nvidiactl", "/dev/nvidia-uvm"])
 
     def test_the_device_node_carries_the_driver_minor_not_the_index(self):
-        # A host that exposes the second half of a machine's GPUs numbers them from 0, while
-        # their device nodes keep the driver's minor numbers.
+        # A host that exposes the second half of a machine's GPUs numbers them from 0.
         rows = "".join(
             f"{i}, synthetic-gpu, GPU-{i}, 00000000:0{'abcd'[i]}:00.0\n" for i in range(4)
         )
@@ -551,8 +575,6 @@ class DriverIdentityTests(unittest.TestCase):
             (Path(folder) / "hca0" / "fw_ver").write_text("1.0.0\n")
             with patch.object(Path, "exists", lambda p: str(p) != "/dev/kfd"):
                 found = driver_identity(command, folder)
-                # A host without RDMA HCAs, or a driver that reports no CUDA version, gives
-                # none.
                 bare = driver_identity(lambda args: "100.1\n", str(Path(folder) / "none"))
         self.assertEqual(
             found,

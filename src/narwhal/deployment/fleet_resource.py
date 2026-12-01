@@ -1,16 +1,4 @@
-"""Define the `NarwhalFleet` custom resource: its API group, its schema and its deployment inputs.
-
-`GROUP` is `contracts.API_GROUP`, the one place the API group is written. Every label,
-annotation, condition type, scheduling gate and Lease name derives from it.
-
-`SCHEMA` is the only copy of the schema. `tools/maintenance/crd_schema.py` renders the CRD
-from it, and the unit suite fails when the rendered chart is stale. Every array has `maxItems`,
-every string `maxLength` and every map `maxProperties`, to keep each CEL rule within the API
-server's cost budget.
-
-`spec_env` turns a fleet into the variables `kubernetes_target.inputs()` reads, so input
-validation, digests and rerun rules stay in that function.
-"""
+"""Define the `NarwhalFleet` custom resource: its API group, schema and deployment inputs."""
 
 from __future__ import annotations
 
@@ -38,7 +26,6 @@ from .launch_engine.kubernetes import (
     RUNTIME_CLASS_ENV,
 )
 
-# The state PersistentVolumeClaim, which the controller and its gate Jobs mount.
 STATE_CLAIM_ENV = "NARWHAL_KUBERNETES_STATE_CLAIM"
 
 VERSION = "v1alpha1"
@@ -48,7 +35,6 @@ LIST_KIND = f"{KIND}List"
 PLURAL = "narwhalfleets"
 SINGULAR = "narwhalfleet"
 CRD_NAME = f"{PLURAL}.{GROUP}"
-# A namespace holds one fleet, and it has this name. A CEL rule refuses any other.
 NAME = "fleet"
 
 
@@ -58,18 +44,12 @@ def qualified(name: str) -> str:
 
 
 PLACEMENT_GATE = qualified("placement")
-# The port of an engine pod's attestation sidecar, which the controller sets as it pins the pod,
-# so a PodMonitor can scrape each sidecar at its own port.
 ATTESTATION_PORT = qualified("attestation-port")
 GATE_LABEL = qualified("gate")
 CONFIG_SHA256 = qualified("config-sha256")
-# On the CRD: the SHA-256 of its spec, which the controller compares with `schema_digest()`.
 SCHEMA_SHA256 = qualified("schema-sha256")
-# On the fleet: a new value asks a stalled fleet to run again.
 REQUESTED_AT = qualified("requested-at")
-# A workstation's request for an export Job; see `kubernetes_export`.
 EXPORT_REQUEST = qualified("export-request")
-# A workstation's `narwhal fleet` request; see `kubernetes_fleet`.
 FLEET_REQUEST = qualified("fleet-request")
 # Lease names are DNS subdomains, so the group can follow a label.
 CONTROLLER_LEASE = f"controller.{GROUP}"
@@ -80,18 +60,14 @@ CLI_MANAGER = "narwhal-cli"
 # templates, upgrades or deletes, so they name no release.
 CRD_LABELS = {"app.kubernetes.io/name": "narwhal", "app.kubernetes.io/part-of": "narwhal"}
 
-# kstatus conditions, and one condition per stage.
 READY = "Ready"
 RECONCILING = "Reconciling"
 STALLED = "Stalled"
 STOPPED = "Stopped"
-# Whether every node the engines run on is Ready, and which engines a lost node holds.
 ENGINE_NODES_READY = "EngineNodesReady"
 CONDITIONS = (READY, RECONCILING, STALLED, STOPPED, ENGINE_NODES_READY)
 STAGE_CONDITION = f"stage.{GROUP}/"
 STAGES = KUBERNETES_GRAPH.order()
-# The stages spec.timeouts.stages may limit: those of both targets, and the SSH target's
-# status and down commands.
 TIMEOUT_STAGES = (
     *STAGES,
     *sorted((set(DEPLOY_GRAPH.order()) | set(STAGE_LIMITS)) - set(STAGES)),
@@ -113,9 +89,7 @@ NAMESPACE_ENV = "NARWHAL_KUBERNETES_NAMESPACE"
 FLEET_UID_ENV = "NARWHAL_KUBERNETES_FLEET_UID"
 HAPROXY_IMAGE_ENV = "NARWHAL_KUBERNETES_HAPROXY_IMAGE"
 FABRIC_IMAGE_ENV = "NARWHAL_KUBERNETES_FABRIC_IMAGE"
-# The `routers` and `haproxy` blocks, as canonical JSON.
 ROUTERS_ENV = "NARWHAL_KUBERNETES_ROUTERS"
-# The Secret and key of the routers' control token, as <secret name>/<key>.
 CONTROL_TOKEN_SECRET_ENV = "NARWHAL_KUBERNETES_CONTROL_TOKEN_SECRET"
 # The Secrets the controller generates, each owned by the fleet, for a fleet that names no
 # controlTokenSecret or engines.apiKeySecret. The narwhal chart's Role lets the controller get
@@ -123,12 +97,14 @@ CONTROL_TOKEN_SECRET_ENV = "NARWHAL_KUBERNETES_CONTROL_TOKEN_SECRET"
 ROUTER_TOKEN_SECRET = {"name": "narwhal-router-token", "key": "token"}
 ENGINE_KEY_SECRET = {"name": "narwhal-engine-key", "key": "key"}
 GENERATED_SECRETS = (ROUTER_TOKEN_SECRET, ENGINE_KEY_SECRET)
-# How many of the matching nodes the engines run on, and the labels those nodes carry, as a
-# JSON object.
 NODE_COUNT_ENV = "NARWHAL_KUBERNETES_NODE_COUNT"
 NODE_SELECTOR_ENV = "NARWHAL_KUBERNETES_NODE_SELECTOR"
 MAX_NODE_LABELS = 16
-# The Secret and key that hold the model fetch's token, as `<name>/<key>`.
+TOLERATIONS_ENV = "NARWHAL_KUBERNETES_TOLERATIONS"
+MAX_TOLERATIONS = 16
+GPUS_PER_ENGINE_ENV = topology.GPUS_PER_ENGINE
+MAX_GPUS_PER_ENGINE = 64
+GPU_IDS_ENTRY = r"NARWHAL_(NODE_[0-9]+_)?GPU_IDS"
 MODEL_TOKEN_SECRET_ENV = "NARWHAL_KUBERNETES_MODEL_TOKEN_SECRET"
 # The variable each field of spec.engines.model.fetch sets. On SSH hosts the same variables
 # come from the inputs file, with NARWHAL_MODEL_SOURCE_TOKEN_ENV naming the token's variable
@@ -147,16 +123,11 @@ SHARED_SECRET = (
     "token in its own Secret"
 )
 HAPROXY_ENV = "NARWHAL_KUBERNETES_HAPROXY"
-# A router without a storage class keeps its journal and handoff state in an emptyDir of
-# this size limit, unless spec.routers.size sets another.
 ROUTER_VOLUME_LIMIT = "1Gi"
 ROUTER_CLAIM_SIZE = "spec.routers.size is required with spec.routers.storageClassName"
-# HAProxy pods when spec.haproxy.replicas is unset: one per engine node, at most this many.
 HAPROXY_REPLICAS = 2
 TIMEOUT_ENV = "NARWHAL_STAGE_TIMEOUT_SECONDS"
 
-# The `engines.launch` names a fleet refuses. They are the variables that the fleet's own
-# fields set, the variables that the runner or the pod sets, the names that are not inputs,
 # and any name that looks like a credential. The same expression runs in the API server's CEL
 # rule and in `spec_env`, so it uses only syntax that Python and RE2 share.
 LAUNCH_REFUSED = (
@@ -166,27 +137,19 @@ LAUNCH_REFUSED = (
     r"|MODEL_(TREE_SHA256|PATH|SHA256|DIR|SOURCE(_.*)?)|URL|ATTESTATION_URL|IP|FABRIC_.*|RDMA_.*"
     r"|RUN_DIR|ROUTER_.*|TTFT_S|TPOT_S|FIRST_TOKEN_MARGIN_S|PROFILE_.*|CALIBRATION_.*"
     r"|STAGE_.*|TRIAL_.*|SSH.*|HOSTS|FLEET(_.*)?|LAUNCH_CONFIG|WHEEL.*|REQUIREMENTS.*|TOOLS_COMMIT"
-    r"|DEPLOYMENT_.*|ROLE|POD_.*|NODE_NAME"
-    # A credential is a name that holds a word only credentials use, or that has a word naming
-    # one as a whole segment. The name can have any prefix and any suffix, such as _FILE.
+    r"|DEPLOYMENT_.*|ROLE|POD_.*|NODE_NAME|GPUS_PER_ENGINE"
     r"|.*(SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY).*|(.*_)?(TOKENS?|KEYS?|CREDS)(_.*)?"
     r")$"
 )
-# Characters that must not reach a variable or an argument: C0 and C1 controls and DEL.
 CONTROL = r"[\x00-\x1f\x7f-\x9f]"
 _PRINTABLE = r"^[^\x00-\x1f\x7f-\x9f]*$"
-# A normalised absolute path: one or more segments, no empty segment and no trailing slash.
 _NORMALISED = r"^(/[^/\x00-\x1f\x7f-\x9f]+)+$"
-# The host directories no model volume may be, or lie in: kernel and device interfaces, node
-# configuration, the kubelet's and container runtimes' state, and the directories that hold
-# them. Matched by whole segments.
 HOST_PATH_REFUSED = (
     r"^/(proc|sys|dev|run|var/run|etc|boot|root|home|host|var/log|var/snap|opt/cni"
     r"|var/lib/(kubelet|etcd|containerd|docker|containers|cri-o|crio|rancher|k0s|cni))(/|$)"
     r"|^/(var|var/lib|opt)$"
 )
 
-# Bounds. Each keeps a fleet small and each CEL rule's cost estimate low.
 MAX_ENGINES = 64
 MAX_LAUNCH = 64
 MAX_ROUTER_ARGS = 32
@@ -204,7 +167,6 @@ _QUANTITY = r"^[0-9]+(\.[0-9]+)?([KMGTPE]i?)?$"
 _SHA256 = r"^[0-9a-f]{64}$"
 _UID = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 _TIME = 64
-# A path segment that is `.` or `..`.
 _DOT_SEGMENT = r"(^|/)\.\.?(/|$)"
 
 
@@ -283,7 +245,6 @@ def _object(
     if required:
         node["required"] = list(required)
     if default is not None:
-        # An empty object, so the API server and the SSH target fill in its fields' defaults.
         node["default"] = dict(default)
     if rules:
         node["x-kubernetes-validations"] = list(rules)
@@ -335,7 +296,6 @@ def _lengths(description: str, *, default: Sequence[int] | None = None) -> dict:
     return node
 
 
-# Kubernetes reserves the kubernetes.io and k8s.io domains.
 _UNRESERVED = _rule(
     "!" + _matches(r"^([^/]*\.)?(kubernetes|k8s)\.io/"),
     "the kubernetes.io and k8s.io domains are reserved",
@@ -470,8 +430,6 @@ _LAUNCH = _array(
     map_keys=["name"],
 )
 
-# Each port field of an engine, and the variable it becomes: `NARWHAL_<name>` for the fleet,
-# `NARWHAL_NODE_<n>_<name>` for one engine, as an SSH host's per-node overrides.
 PORT_FIELDS = (
     ("engine", "ENGINE_PORT"),
     ("attestation", "ATTEST_PORT"),
@@ -482,7 +440,6 @@ _PORT_RANGE = r"^[0-9]{1,5}-[0-9]{1,5}$"
 
 
 _SINGLE_PORTS = ("engine", "attestation", "sideChannel")
-# Each port in a list lies outside `self.ucxTcpPortRange`, LOW-HIGH.
 _OUTSIDE = (
     "all(p, p < int(self.ucxTcpPortRange.split('-')[0]) "
     "|| p > int(self.ucxTcpPortRange.split('-')[1]))"
@@ -493,10 +450,7 @@ PORTS_IN_RANGE = (
 
 
 def default_ports(engine: int) -> dict[str, Any]:
-    """Return the ports engine `engine` (from 1) takes when no setting names them.
-
-    Engines that share a host or node never take each other's ports.
-    """
+    """Return the ports engine `engine` (from 1) takes when no setting names them."""
     found = topology.default_ports(engine)
     return {
         key: found[name] if key == "ucxTcpPortRange" else int(found[name])
@@ -650,7 +604,51 @@ _NODE = _object(
     required=["node"],
 )
 
-# The digest forms an SSH host's engine image may take: an image ID or a registry digest.
+_TAINT_KEY = r"^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$"
+_TAINT_VALUE = r"^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$"
+_TOLERATION = _object(
+    "One toleration, as a Kubernetes pod spec writes it",
+    {
+        "key": _string(
+            "The taint key it matches. Without it, operator Exists matches every taint",
+            317,
+            pattern=_TAINT_KEY,
+        ),
+        "operator": _string(
+            "Equal matches the taint's key and value, Exists its key alone. Default Equal",
+            8,
+            enum=["Equal", "Exists"],
+        ),
+        "value": _string("The taint value Equal matches", 63, pattern=_TAINT_VALUE),
+        "effect": _string(
+            "The taint effect it matches. Without it, every effect",
+            16,
+            enum=["NoSchedule", "PreferNoSchedule", "NoExecute"],
+        ),
+        "tolerationSeconds": _integer(
+            "With effect NoExecute, how long a pod stays on its node once the taint appears. "
+            "Without it, the pod stays",
+            0,
+            WEEK_SECONDS,
+        ),
+    },
+    rules=[
+        _rule(
+            "has(self.key) || (has(self.operator) && self.operator == 'Exists')",
+            "a toleration without a key needs operator Exists",
+        ),
+        _rule(
+            "!has(self.operator) || self.operator != 'Exists' || !has(self.value) "
+            "|| self.value == ''",
+            "operator Exists matches no value, so leave value out",
+        ),
+        _rule(
+            "!has(self.tolerationSeconds) || (has(self.effect) && self.effect == 'NoExecute')",
+            "tolerationSeconds needs effect NoExecute",
+        ),
+    ],
+)
+
 # A cluster pulls the image, so it needs a registry digest.
 _ENGINE_IMAGE = r"^(sha256:[0-9a-f]{64}|[^\s@\x00-\x1f\x7f-\x9f]+@sha256:[0-9a-f]{64})$"
 
@@ -671,9 +669,9 @@ _ENGINES = _object(
                 "name": _string("The served model name", 256, min_length=1, pattern=_PRINTABLE),
                 "treeSha256": _string(
                     "The checkpoint's model_tree_sha256, required on SSH hosts and with fetch. "
-                    "Without it on Kubernetes, the first discover pins the tree every engine "
-                    "node holds, reports it in status.model.treeSha256, and every later "
-                    "discover of the fleet refuses another tree",
+                    "Without it on Kubernetes, the first discover that passes pins the tree "
+                    "every engine node holds, reports it in status.model.treeSha256, and every "
+                    "later discover of the fleet refuses another tree",
                     64,
                     pattern=_SHA256,
                 ),
@@ -681,7 +679,6 @@ _ENGINES = _object(
                     "For an engine that serves one model file, its path below spec.ssh.modelDir "
                     "on SSH hosts, or in the model volume on Kubernetes",
                     1024,
-                    # Relative and normalised: no leading, doubled or trailing slash.
                     pattern=r"^[^/\x00-\x1f\x7f-\x9f]+(/[^/\x00-\x1f\x7f-\x9f]+)*$",
                     rules=[_rule("!" + _matches(_DOT_SEGMENT), "must not hold a . or .. segment")],
                 ),
@@ -751,10 +748,20 @@ _ENGINES = _object(
             "hosts or nodes. Without it, every host in ssh.hosts, or on Kubernetes the nodes "
             "nodeCount and nodeSelector choose, runs the fewest engines each that give the "
             "fleet two, and on Kubernetes keep two through the loss of any one node where "
-            "their GPUs allow, each engine with an equal share of the GPUs",
+            "their GPUs allow, each engine with an equal share of the GPUs. With gpusPerEngine "
+            "on Kubernetes, each node runs as many engines as its GPUs hold",
             _NODE,
             MAX_ENGINES,
             min_items=2,
+        ),
+        "gpusPerEngine": _integer(
+            "How many GPUs each engine takes, which sets each engine pod's GPU request on "
+            "Kubernetes. Without it, each engine takes an equal share of its host's or node's "
+            "GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node "
+            "runs as many engines as its GPUs hold. On SSH hosts it needs nodes, and each "
+            "host needs that many GPUs for each engine nodes places there",
+            1,
+            MAX_GPUS_PER_ENGINE,
         ),
         "nodeCount": _integer(
             "How many nodes the engines run on: the first, by name, of the Ready, schedulable "
@@ -779,8 +786,15 @@ _ENGINES = _object(
                 )
             ],
         },
+        "tolerations": _array(
+            "The tolerations of the engine pods and of the gate Jobs that run on an engine "
+            "node, so the engines run on nodes with these taints",
+            _TOLERATION,
+            MAX_TOLERATIONS,
+        ),
         "apiKeySecret": _object(
-            "The Secret that holds the engines' API key. Name a new Secret to rotate the key. "
+            "The Secret that holds the engines' API key. The key check refuses a key under 32 "
+            "random bytes before any engine starts. Name a new Secret to rotate the key. "
             f"Without it, the controller generates the Secret {ENGINE_KEY_SECRET['name']}, "
             f"key {ENGINE_KEY_SECRET['key']}, which the fleet owns",
             {
@@ -978,7 +992,9 @@ _HAPROXY = _object(
 )
 
 _TIMEOUTS = _object(
-    "Seconds a stage may run",
+    "Seconds a stage may run. On Kubernetes the limit covers a whole stage attempt, with its "
+    "Jobs and waits. On SSH hosts it covers each command a stage runs, on a host or on the "
+    "workstation",
     {
         "defaultSeconds": _integer("Every stage's limit", 1, WEEK_SECONDS),
         "stages": _object(
@@ -991,7 +1007,6 @@ _TIMEOUTS = _object(
     },
 )
 
-# SSH hosts.
 
 _DESTINATION = r"^[^-\s\x00-\x1f\x7f-\x9f][^\s\x00-\x1f\x7f-\x9f]*$"
 _HOST_NAME = rf"^{_DNS_LABEL}$"
@@ -1249,8 +1264,6 @@ LOCAL = _object(
     },
     required=["template"],
 )
-# The spec fields the local target reads: spec.local, and the fields it lets override the
-# template's own.
 LOCAL_SPEC = _object(
     "The inputs of a fleet on one workstation",
     {
@@ -1264,8 +1277,6 @@ LOCAL_SPEC = _object(
     required=["local"],
 )
 
-# The fields a fleet needs on Kubernetes besides those the schema requires everywhere. The API
-# server checks them as CEL rules of spec. The SSH target does not read them.
 KUBERNETES_REQUIRED = (
     ("has(self.engines.modelVolume)", "spec.engines.modelVolume is required on Kubernetes"),
     (
@@ -1277,19 +1288,15 @@ KUBERNETES_REQUIRED = (
         "a cluster pulls spec.images.haproxy, so name it by registry digest, not image ID",
     ),
 )
-# The fields the rules above require on Kubernetes, and every engine's interface unless
-# engines.fabricInterface gives it.
 KUBERNETES_REQUIRED_FIELDS = ("spec.engines.modelVolume",)
-# The fields SSH hosts require, which Kubernetes defaults or derives.
 SSH_REQUIRED_FIELDS = ("spec.engines.image", "spec.engines.model.treeSha256")
-# The fields only one target reads, by path. The reference page names the target of each.
-# Every other field holds on both targets.
 TARGET_ONLY = {
     "spec.ssh": "SSH",
     "spec.engines.modelVolume": "Kubernetes",
     "spec.engines.resources": "Kubernetes",
     "spec.engines.nodeCount": "Kubernetes",
     "spec.engines.nodeSelector": "Kubernetes",
+    "spec.engines.tolerations": "Kubernetes",
     "spec.engines.apiKeySecret": "Kubernetes",
     "spec.engines.model.fetch.tokenSecret": "Kubernetes",
     "spec.images.host": "Kubernetes",
@@ -1307,7 +1314,6 @@ _SPEC = _object(
         "release": _RELEASE,
         "images": _IMAGES,
         "engines": _ENGINES,
-        # An empty object, so the router overhead takes its default without targets.
         "slo": {**_SLO, "default": {}},
         "firstTokenMarginS": _decimal(
             "Seconds the first-token deadline adds to the calibrated candidate", default="0.1"
@@ -1442,9 +1448,9 @@ _STATUS = _object(
             "The checkpoint discover pinned",
             {
                 "treeSha256": _string(
-                    "The tree the first discover found on every engine node, for a fleet that "
-                    "sets no spec.engines.model.treeSha256. Every later discover of this fleet "
-                    "refuses another tree",
+                    "The tree the first discover that passed found on every engine node, for a "
+                    "fleet that sets no spec.engines.model.treeSha256. Every later discover of "
+                    "this fleet refuses another tree",
                     64,
                     pattern=_SHA256,
                 )
@@ -1569,21 +1575,13 @@ def schema_digest() -> str:
 
 
 def stored_digest(stored: Mapping[str, Any]) -> str:
-    """Return the SHA-256 of a CRD the API server returned, over the fields `crd_spec()` sets.
-
-    The API server adds defaults, such as `conversion`, so only the fields this module sets count.
-    The function computes the digest from the stored spec itself and never trusts the CRD's
-    `SCHEMA_SHA256` annotation.
-    """
+    """Return the SHA-256 of a CRD the API server returned, over the fields `crd_spec()` sets."""
     spec = _block(stored, "spec")
     return hashlib.sha256(canonical({key: spec.get(key) for key in crd_spec()})).hexdigest()
 
 
 def crd_current(stored: Mapping[str, Any]) -> bool:
-    """Return whether a stored CRD holds this module's schema.
-
-    The controller sets `Stalled` when it does not.
-    """
+    """Return whether a stored CRD holds this module's schema."""
     return (
         _block(stored, "metadata").get("name") == CRD_NAME
         and stored_digest(stored) == schema_digest()
@@ -1604,15 +1602,8 @@ def crd() -> dict:
     }
 
 
-# The schema outside an API server: the SSH target reads a fleet file no API server checked.
-
-
 def with_defaults(value: Any, schema: Mapping[str, Any] = SCHEMA) -> Any:
-    """Return `value` with the schema's defaults filled in, as the API server fills them in.
-
-    An absent field takes its default, and an object that a default creates takes its fields'
-    defaults.
-    """
+    """Return `value` with the schema's defaults filled in, as the API server fills them in."""
     if isinstance(value, Mapping) and schema.get("type", "object") == "object":
         filled = dict(value)
         for name, child in (schema.get("properties") or {}).items():
@@ -1638,12 +1629,7 @@ _TYPES: dict[str, tuple[type, ...]] = {
 def structural_problems(
     value: Any, schema: Mapping[str, Any] = SCHEMA, path: str = ""
 ) -> list[str]:
-    """Return what the schema's structure refuses in `value`, by field.
-
-    It covers unknown fields, missing required fields, types, bounds, patterns and choices. The
-    CEL rules belong to the API server. The SSH target checks the same things from the variables
-    that `ssh_env` gives.
-    """
+    """Return what the schema's structure refuses in `value`, by field."""
     where = path or "the fleet"
     kind = schema.get("type")
     if kind is not None:
@@ -1704,9 +1690,6 @@ def structural_problems(
     return problems
 
 
-# Spec to variables.
-
-
 def _text(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -1737,19 +1720,12 @@ def _normalised(path: str) -> bool:
     return bool(re.fullmatch(_NORMALISED, path)) and not re.search(_DOT_SEGMENT, path)
 
 
-# The key of the controller's settings that holds the NFS exports behind the state volume, which
-# the controller reads from its own mount of the state claim at start.
 STATE_EXPORTS = "stateExports"
 
 
 @dataclass(frozen=True)
 class VolumePolicy:
-    """The cluster admin's allow-lists for a fleet's model volume, as the chart's values hold them.
-
-    The defaults are the chart's: only a PersistentVolumeClaim. `state_exports` are the (server,
-    path) pairs of the NFS export behind the state volume. The controller sets them when it finds
-    an export under its own mount of the state claim. No model volume may reach them.
-    """
+    """The admin's allow-lists for a fleet's model volume, as the chart's values give them."""
 
     sources: tuple[str, ...] = ("persistentVolumeClaim",)
     host_path_prefixes: tuple[str, ...] = ()
@@ -1772,10 +1748,7 @@ class VolumePolicy:
 
     @classmethod
     def from_values(cls, values: Mapping[str, Any]) -> VolumePolicy:
-        """Return the policy the narwhal chart's values set, with the chart's defaults.
-
-        The controller adds the state volume's exports from its settings.
-        """
+        """Return the policy the narwhal chart's values set, with the chart's defaults."""
         default = cls()
         return cls(
             tuple(values.get("modelVolumeSources", default.sources)),
@@ -1799,10 +1772,7 @@ def _host(server: str) -> str:
 def state_exports(mountinfo: str, mount_point: str) -> tuple[tuple[str, str], ...]:
     """Return the NFS export behind the mount at `mount_point`, as (server, path) pairs.
 
-    `mountinfo` is the text of /proc/self/mountinfo. The server appears under the name the mount
-    used and under the address the kernel resolved it to. The path is the path of the export, or
-    for a bind mount of a directory inside the export, that directory. The result is empty when
-    the mount is not NFS.
+    The result is empty when the mount is not NFS.
     """
     found: list[str] | None = None
     for line in mountinfo.splitlines():
@@ -1849,10 +1819,7 @@ def _overlaps(path: str, other: str) -> bool:
 
 
 def _check_state_exports(field: str, server: str, path: str, policy: VolumePolicy) -> None:
-    """Refuse an NFS location that is, holds or lies in the state volume's export.
-
-    The model volume would otherwise mount the run directories' salts and the key check's HMACs.
-    """
+    """Refuse an NFS location that is, holds or lies in the state volume's export."""
     for state_server, state_path in policy.state_exports:
         if _host(server) == state_server and _overlaps(path, state_path):
             raise ValueError(
@@ -1862,14 +1829,7 @@ def _check_state_exports(field: str, server: str, path: str, policy: VolumePolic
 
 
 def check_model_volume(fleet: Mapping[str, Any], policy: VolumePolicy) -> None:
-    """Refuse a fleet whose model volume the admin's `policy` does not allow.
-
-    The source must be one of `policy.sources` and meet the rule for its kind: `_check_host_path`
-    for a hostPath, `policy.nfs_servers` and `policy.nfs_path_prefixes` for NFS, and
-    `policy.csi_drivers` for CSI. An empty list turns that source off. Only the controller also
-    refuses an export in `policy.state_exports`, because the admission policy cannot see the state
-    volume's storage.
-    """
+    """Refuse a fleet whose model volume the admin's `policy` does not allow."""
     source = _block(_block(_block(fleet, "spec"), "engines"), "modelVolume")
     if len(source) != 1 or next(iter(source)) not in MODEL_VOLUME_SOURCES:
         raise ValueError(
@@ -1914,10 +1874,7 @@ def check_model_volume(fleet: Mapping[str, Any], policy: VolumePolicy) -> None:
 
 
 def _check_nfs_path(path: str, prefixes: Sequence[str]) -> None:
-    """Refuse a model NFS path unless it is normalised and at or below one of `prefixes`.
-
-    The match is by whole segments. Without a prefix, nfs is off.
-    """
+    """Refuse a model NFS path unless it is normalised and at or below one of `prefixes`."""
     if not _normalised(path):
         raise ValueError(
             f"engines.modelVolume.nfs.path: {path!r} is not a normalised absolute path"
@@ -1932,11 +1889,7 @@ def _check_nfs_path(path: str, prefixes: Sequence[str]) -> None:
 
 
 def _check_host_path(path: str, prefixes: Sequence[str]) -> None:
-    """Refuse a model hostPath unless it is normalised, allowed and below a prefix.
-
-    The path must lie at or below one of `prefixes`, matched by whole segments. Without a prefix,
-    hostPath is off.
-    """
+    """Refuse a model hostPath unless it is normalised, allowed and below a prefix."""
     if not _normalised(path):
         raise ValueError(
             f"engines.modelVolume.hostPath.path: {path!r} is not a normalised absolute path"
@@ -1958,10 +1911,7 @@ def _check_host_path(path: str, prefixes: Sequence[str]) -> None:
 
 
 def model_volume(spec: Mapping[str, Any]) -> dict:
-    """Return the model volume source of an engines block that `check_model_volume` allowed.
-
-    It sets `readOnly` and sets a hostPath's type to Directory.
-    """
+    """Return the model volume source of an engines block that `check_model_volume` allowed."""
     [(kind, settings)] = _block(spec, "modelVolume").items()
     settings = dict(settings) if isinstance(settings, Mapping) else {}
     if kind == "hostPath":
@@ -1979,14 +1929,7 @@ def node_ports(engines: Mapping[str, Any], engine: int) -> dict[str, Any]:
 
 
 def check_router_margin(fleet: Mapping[str, Any], picker_margin: float) -> None:
-    """Refuse routers that fence earlier than the endpoint picker stops picking them.
-
-    The picker stops picking a holder `picker_margin` seconds before the Lease it last saw
-    renewed would expire. A router fences itself `--lease-safety-margin` seconds before then.
-    If the router margin is above the picker's, the picker sends requests to a holder that
-    already refuses them, for the difference. If the router margin is smaller, the picker
-    only holds requests a little longer while the Lease changes hands.
-    """
+    """Refuse routers that fence earlier than the endpoint picker stops picking them."""
     routers = _block(_block(fleet, "spec"), "routers")
     margin = router_settings.lease_safety_margin([str(a) for a in routers.get("args") or ()])
     if margin > picker_margin:
@@ -1998,6 +1941,24 @@ def check_router_margin(fleet: Mapping[str, Any], picker_margin: float) -> None:
         )
 
 
+def gpu_ids_problems(engines: Mapping[str, Any]) -> list[str]:
+    """Return a problem for each GPU IDs launch entry whose count is not `gpusPerEngine`."""
+    per = engines.get("gpusPerEngine")
+    if per is None:
+        return []
+    problems = []
+    for item in engines.get("launch") or []:
+        name = str(item.get("name", ""))
+        ids = [part for part in str(item.get("value", "")).split(",") if part.strip()]
+        if re.fullmatch(GPU_IDS_ENTRY, name) and len(ids) != per:
+            problems.append(
+                f"the spec.engines.launch entry {name} names {len(ids)} "
+                f"{'GPU' if len(ids) == 1 else 'GPUs'} and spec.engines.gpusPerEngine is {per}: "
+                f"give the entry {per} GPU IDs, or leave it out"
+            )
+    return problems
+
+
 def spec_env(
     fleet: Mapping[str, Any],
     *,
@@ -2007,16 +1968,12 @@ def spec_env(
 ) -> dict[str, str]:
     """Return the variables `kubernetes_target.inputs()` reads, from a `NarwhalFleet` object.
 
-    `state_claim` names the state PersistentVolumeClaim that the chart made. `policy` holds the
-    admin's model volume allow-lists. `picker_margin` is the endpoint picker's lease safety margin
-    when the chart runs a picker, and `check_router_margin` holds the routers to it. A field that
-    the fleet leaves out gives no variable. Raise `ValueError` for a fleet with another name, or
-    for a value that the launch, model volume, router margin or key checks refuse.
+    Raise `ValueError` for a fleet with another name, or for a value that the launch, model volume,
+    router margin or key checks refuse.
     """
     metadata = _block(fleet, "metadata")
     if metadata.get("name") != NAME:
         raise ValueError(f"a namespace holds one {KIND}, and it is named {NAME}")
-    # The API server filled the defaults in already; a fleet read from a file has them too.
     fleet = with_defaults(fleet)
     spec = _block(fleet, "spec")
     engines = _block(spec, "engines")
@@ -2073,6 +2030,11 @@ def spec_env(
     _set(env, NODE_COUNT_ENV, engines, "nodeCount")
     if "nodeSelector" in engines:
         env[NODE_SELECTOR_ENV] = canonical(engines["nodeSelector"]).decode()
+    if "tolerations" in engines:
+        env[TOLERATIONS_ENV] = canonical(engines["tolerations"]).decode()
+    if problems := gpu_ids_problems(engines):
+        raise ValueError("; ".join(problems))
+    _set(env, GPUS_PER_ENGINE_ENV, engines, "gpusPerEngine")
     for n, node in enumerate(engines.get("nodes") or [], start=1):
         role = f"engine-{n}"
         prefix = f"NARWHAL_NODE_{n}_"
@@ -2147,9 +2109,9 @@ def spec_env(
 # it does not claim under `discovery`.
 VARIABLE_FACTS: tuple[tuple[str, str | None], ...] = (
     (NAMESPACE_ENV, "cluster"),
-    # The nodes access lists for discover to place the engines on.
     (NODE_COUNT_ENV, "cluster"),
     (NODE_SELECTOR_ENV, "cluster"),
+    (TOLERATIONS_ENV, "cluster"),
     *((name, "model") for name in FETCH_VARIABLES),
     # Rotating the token changes no file, so its Secret is no input.
     (MODEL_TOKEN_SECRET_ENV, None),
@@ -2175,18 +2137,13 @@ VARIABLE_FACTS: tuple[tuple[str, str | None], ...] = (
 
 
 def variable_fact(name: str) -> str | None:
-    """Return the fact a `spec_env` variable belongs to, from the first matching row.
-
-    The rows are `VARIABLE_FACTS`.
-    """
+    """Return the fact a `spec_env` variable belongs to, from the first matching row."""
     for pattern, fact in VARIABLE_FACTS:
         if re.fullmatch(pattern, name):
             return fact
     raise ValueError(f"{name} is no variable of a fleet")
 
 
-# The fleet field each engine's variable comes from, under spec.engines.nodes[<n - 1>], and
-# the field each fleet-wide variable comes from.
 NODE_FIELDS = {
     "KUBERNETES_NODE": "node",
     "FABRIC_INTERFACE": "fabricInterface",
@@ -2213,7 +2170,6 @@ VARIABLE = re.compile(
     r"(?<!spec\.engines\.launch entry )"
     r"\bNARWHAL_(?:NODE_([1-9][0-9]*)_)?([A-Z][A-Z0-9_]*[A-Z0-9])\b"
 )
-# `NARWHAL_X or NARWHAL_NODE_<n>_X`, as a message on SSH hosts names an input of one engine.
 _EITHER = re.compile(r"\bNARWHAL_([A-Z][A-Z0-9_]*[A-Z0-9]) or NARWHAL_NODE_([1-9][0-9]*)_\1\b")
 
 
@@ -2234,11 +2190,7 @@ def _field(node: str | None, name: str) -> str | None:
 
 
 def fleet_terms(message: str) -> str:
-    """Return `message` with each deployment variable it names replaced by the field that sets it.
-
-    The message is one that SSH hosts word with variable names. A variable that no field sets
-    stays in the message.
-    """
+    """Return `message` with each deployment variable it names replaced by its field."""
 
     def either(match: re.Match[str]) -> str:
         name, node = match[1], match[2]
@@ -2252,7 +2204,6 @@ def fleet_terms(message: str) -> str:
     def one(match: re.Match[str]) -> str:
         return _field(match[1], match[2]) or match[0]
 
-    # The text between the pairs is translated variable by variable.
     found = list(_EITHER.finditer(message))
     out = []
     for index, match in enumerate(found):

@@ -1,5 +1,3 @@
-"""Regression tests for Prometheus target generation."""
-
 from __future__ import annotations
 
 import json
@@ -132,6 +130,26 @@ class EngineTargetTests(unittest.TestCase):
             cfg = fleet(EngineSpec("e0", "http://127.0.0.2:8002/n1"))
             [group] = scrape_targets(cfg, cfg.engines)
         self.assertEqual(group["labels"]["__metrics_path__"], "/n1/prometheus/metrics")
+
+    def test_an_engine_that_guards_its_routes_with_the_key_is_scraped_through_its_sidecar(self):
+        sidecar = "http://192.0.2.20:8010/v1/attestation"
+        for backend, keyed, attestation_url, target, path in (
+            ("sglang", True, sidecar, "192.0.2.20:8010", "/v1/engine-metrics"),
+            ("llamacpp", True, sidecar, "192.0.2.20:8010", "/v1/engine-metrics"),
+            ("sglang", False, sidecar, "192.0.2.10:8002", "/metrics"),
+            ("sglang", True, "", "192.0.2.10:8002", "/metrics"),
+            ("vllm", True, sidecar, "192.0.2.10:8002", "/metrics"),
+        ):
+            with self.subTest(backend=backend, keyed=keyed, attestation_url=attestation_url):
+                spec = EngineSpec("e0", "http://192.0.2.10:8002", attestation_url=attestation_url)
+                cfg = replace(
+                    fleet(spec, backend=backend),
+                    engine_api_key_env="NARWHAL_ENGINE_KEY" if keyed else "",
+                )
+                [group] = scrape_targets(cfg, cfg.engines)
+                self.assertEqual(group["targets"], [target])
+                self.assertEqual(group["labels"]["__metrics_path__"], path)
+                self.assertEqual(group["labels"]["iid"], "e0")
 
     def test_targets_keep_the_engine_scheme_and_path_without_credentials(self) -> None:
         cfg = fleet(EngineSpec("e0", "https://user:secret@engine.internal:8443/n1"))

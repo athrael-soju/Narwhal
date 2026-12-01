@@ -27,7 +27,6 @@ from tests import CONTROL_HEADERS
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# Colour key in docs/observability/05-Dashboard.md.
 DASHBOARD_PALETTE = {
     "prefill p50": "#1A847E",
     "prefill": "#299E97",
@@ -74,7 +73,6 @@ def panel_queries(element):
 
 
 def layout_items(spec):
-    """Every grid item in the dashboard's rows, with y counted from the top of the dashboard."""
     items, top = [], 0
     for row in spec["layout"]["spec"]["rows"]:
         grid = row["spec"]["layout"]["spec"]["items"]
@@ -195,7 +193,6 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('narwhal_contract_info{contract="metrics",version="4"} 1', response.text)
         self.assertIn("narwhal_served_total 7", response.text)
         self.assertIn('narwhal_instance_role{iid="p",role="prefill"} 1', response.text)
-        # The fleet set these targets, so they are configured, not derived.
         self.assertIn(
             'narwhal_slo_seconds{metric="ttft",slo="1",origin="configured"} 1.0', response.text
         )
@@ -203,7 +200,6 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             'narwhal_slo_seconds{metric="tpot",slo="0.02",origin="configured"} 0.02',
             response.text,
         )
-        # Latency histograms carry the target that scaled their bucket edges.
         self.assertIn('narwhal_ttft_seconds_bucket{slo="1",le="0.025"}', response.text)
         self.assertIn('narwhal_tpot_seconds_count{slo="0.02"}', response.text)
         self.assertIn("narwhal_event_loop_lag_seconds 0.0", response.text)
@@ -221,7 +217,6 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             (True, "lease renewal failed", "fenced"),
         )
         with tempfile.TemporaryDirectory() as folder:
-            # A lease this process never claimed is as lapsed as one whose renewal is due.
             lapsed = FileLease(Path(folder) / "lease.json", "router", 30)
             for standby, blocked, lease, role in (
                 *((standby, blocked, None, role) for standby, blocked, role in cases),
@@ -240,7 +235,6 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
                         )
                     ).json()
                     self.assertEqual(state["ha"]["role"], role)
-                    # /health names the same role for a router that is not ready.
                     health = (await self.client.get("/health")).json()["status"]
                     if role != "active":
                         self.assertEqual(health, role)
@@ -416,9 +410,7 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
     async def test_dashboard_and_alert_queries_name_exported_metrics(self):
         response = await self.client.get("/metrics")
         exported = set()
-        # A router with a deployment status exports its series, and a sidecar its restarts.
         deployment = "\n".join([*render_deployment({}), *render_restarts({}, {})])
-        # The lease witness of a router pair on SSH hosts exports its own.
         with tempfile.TemporaryDirectory() as folder:
             witness = Witness(StateFile(Path(folder) / "witness.json")).metrics()
         exposition = "\n".join(
@@ -434,7 +426,6 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         ]
         queried = {name for expr in expressions for name in re.findall(r"\bnarwhal_\w+", expr)}
         self.assertLessEqual(queried, exported)
-        # The backend's dashboard mapping is the single source for the engine series.
         series = {
             name
             for template in load_backend("vllm").metrics.dashboard_series.values()
@@ -493,7 +484,6 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             {"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [10, 10]}}, limit
         )
         self.assertEqual(override_colors(inflight)["limit"], DASHBOARD_PALETTE["warning"])
-        # Queue wait is a quantile per stage, beside seat time.
         waiting, waiting_grid = titled("Request waiting time")
         waits = legend_queries(waiting)
         for stage, legend in (
@@ -504,7 +494,6 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("narwhal_queue_wait_seconds_bucket", waits[legend])
             self.assertIn(f'stage="{stage}"', waits[legend])
         self.assertIn("narwhal_seat_seconds_bucket", waits["seat time p95"])
-        # Admission and queue panels sit beside Pool pressure, retries beside waiting time.
         _, pressure_grid = titled("Pool pressure")
         _, retries_grid = titled("Retries and early exits")
         _, credits_grid = titled("Retry credits")
@@ -516,13 +505,63 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([grid["x"] for grid in row], [0, 8, 16])
         self.assertEqual(waiting_grid["y"], pressure_grid["y"] + pressure_grid["height"])
 
-    def test_router_event_loop_stays_the_last_row(self):
+    def test_rows_run_from_the_headline_to_a_collapsed_router_pair_row(self):
         spec = dashboard()["spec"]
-        _, loop = titled("Router event loop")
-        self.assertEqual(loop["y"], max(item["spec"]["y"] for item in layout_items(spec)))
+        rows = [row["spec"] for row in spec["layout"]["spec"]["rows"]]
+        self.assertEqual(
+            [row["title"] for row in rows],
+            [
+                "Headline",
+                "Engines",
+                "Latency and token throughput",
+                "Request outcomes and fleet events",
+                "Pool assignments",
+                "Pool pressure, admission and queue depth",
+                "Request waiting time and retries",
+                "Deployment",
+                "Router event loop",
+                "Router pair",
+            ],
+        )
+        self.assertEqual([row["collapse"] for row in rows], [False] * 9 + [True])
+        self.assertTrue(rows[0]["hideHeader"])
+
+        def titles(row):
+            return [
+                spec["elements"][item["spec"]["element"]["name"]]["spec"]["title"]
+                for item in sorted(
+                    row["layout"]["spec"]["items"],
+                    key=lambda item: (item["spec"]["y"], item["spec"]["x"]),
+                )
+            ]
+
+        self.assertEqual(titles(rows[1]), ["", "Engine role history"])
+        self.assertEqual(
+            titles(rows[2]), ["Time to first token", "Time per output token", "Token throughput"]
+        )
+        self.assertEqual(titles(rows[-1]), ["Router roles", "Lease witness"])
+        for row in rows:
+            for item in row["layout"]["spec"]["items"]:
+                with self.subTest(row=row["title"], panel=item["spec"]["element"]["name"]):
+                    self.assertLessEqual(item["spec"]["x"] + item["spec"]["width"], 24)
+
+    def test_the_logo_block_opens_the_headline_row_at_the_tiles_height(self):
+        spec = dashboard()["spec"]
+        items = [
+            item["spec"]
+            for item in spec["layout"]["spec"]["rows"][0]["spec"]["layout"]["spec"]["items"]
+        ]
+        [logo] = [item for item in items if item["x"] == 0]
+        panel = spec["elements"][logo["element"]["name"]]["spec"]
+        self.assertEqual((logo["width"], panel["vizConfig"]["kind"]), (3, "text"))
+        self.assertEqual({(item["y"], item["height"]) for item in items}, {(0, 4)})
+        self.assertNotIn("transparent", panel)
+        content = panel["vizConfig"]["spec"]["options"]["content"]
+        self.assertEqual(content.count("<img "), 1)
+        self.assertIn('alt="Narwhal"', content)
+        self.assertIn("border-left:4px solid #43C9C5", content)
 
     def test_target_down_alerts_leave_the_tool_job_out(self):
-        # The tool target is up only while an operation runs.
         selectors = [
             selector
             for rule in alert_rules().values()
@@ -535,7 +574,6 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
 
     def test_warning_alerts_cover_rejected_expired_and_denied_retry_shares(self):
         rules = alert_rules()
-        # Each router of a pair counts its own requests, so the shares sum over routers.
         offered = "sum without (instance) (rate(narwhal_offered_total[5m]))"
         for name, numerator in (
             (
@@ -560,12 +598,10 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
                         "severity": "warn",
                     },
                 )
-        # Reason-labelled counters are summed so a threshold applies to the whole outcome.
         for name, rule in rules.items():
             for metric in re.findall(r"narwhal_(?:failed|rejected|expired)_total", rule["expr"]):
                 with self.subTest(alert=name):
                     self.assertIn(f"sum without (instance, reason) (rate({metric}[", rule["expr"])
-        # The monitoring guide lists every shipped alert.
         guide = (ROOT / "docs/operate/02-Monitor.md").read_text()
         for name in rules:
             self.assertIn(f"| `{name}` |", guide)
@@ -587,7 +623,6 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(all("$iid" not in expr for expr in expressions))
                 for expression in expressions:
                     if "histogram_quantile" in expression:
-                        # A request is observed by one router, so a pair's buckets add.
                         self.assertIn("sum by (slo, le)", expression)
                         self.assertIn("[$__rate_interval]", expression)
 
@@ -600,8 +635,6 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('metric="tpot"', panel_queries(panels["Time per output token"])[-1])
         for title in ("Time to first token", "Time per output token"):
             with self.subTest(title=title):
-                # Each SLO line names whether the fleet set the target or fleet-limits
-                # derived it, and keeps the SLO line's dashed style under either name.
                 panel = panels[title]
                 self.assertIn("max by (metric, slo, origin)", panel_queries(panel)[-1])
                 matchers = [
@@ -653,11 +686,7 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             'narwhal_resident_requests{job="narwhal-router",instance=~"$router",iid=~"$iid",phase="prefill"}',
         ):
             self.assertIn(source, state)
-        # An aggregated engine holds both roles and serves both phases.
         self.assertIn("unless on(iid) (count by(iid) (count by(iid, role) (", state)
-        # Probing needs two things. Engine-side work must fall in a window that ends 8 seconds ago
-        # and at the latest scrape. No router may have sent or held work on the engine, and no tool
-        # may have reported it, over a wider window.
         self.assertIn("label_replace(3 * clamp_max(((max_over_time(((sum by(iid) (", state)
         for source in (
             "[15s:1s] offset 8s) > 0) or (changes(((sum by(iid) ({__name__=~",
@@ -674,7 +703,6 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             '(min_over_time(up{job="narwhal-router"}[37s]) == 0)), 1), "s", "probing", "", "")',
         ):
             self.assertIn(source, state)
-        # A tool names its operation for the engines Prometheus scrapes.
         for code, operation, name in (
             (4, "calibration", "calibrating"),
             (5, "profiling", "profiling"),
@@ -691,7 +719,7 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             override["matcher"]["options"]: override["properties"]
             for override in table["vizConfig"]["spec"]["fieldConfig"]["overrides"]
         }
-        for column in ("Resident", "Engine running"):
+        for column in ("Resident", "Running"):
             self.assertIn({"id": "fieldMinMax", "value": True}, overrides[column])
         mappings = next(
             override["properties"][0]["value"][0]["options"]
@@ -764,10 +792,23 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         row = sorted(
             (item["spec"]["x"], item["spec"]["element"]["name"])
             for item in layout_items(spec)
-            if item["spec"]["y"] == 4
+            if item["spec"]["y"] == 0 and elements[item["spec"]["element"]["name"]]["spec"]["title"]
         )
         titles = [elements[name]["spec"]["title"] for _, name in row]
         self.assertEqual(titles, ["Requests", "Latency", "Router"])
+        widths = {
+            item["spec"]["element"]["name"]: item["spec"]["width"]
+            for item in spec["layout"]["spec"]["rows"][0]["spec"]["layout"]["spec"]["items"]
+        }
+        self.assertEqual([widths[name] for _, name in row], [13, 5, 3])
+        self.assertEqual(sum(widths.values()), 24)
+        router = elements[row[2][1]]["spec"]["vizConfig"]["spec"]["options"]
+        # Each value gets its own box, with its name in small text on the line above it.
+        self.assertEqual(
+            (router["orientation"], router["textMode"], router["wideLayout"]),
+            ("horizontal", "value_and_name", False),
+        )
+        self.assertLess(router["text"]["titleSize"], router["text"]["valueSize"])
 
         def columns(name):
             panel = elements[name]["spec"]
@@ -796,7 +837,7 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             [
                 "Within SLO",
                 "Offered",
-                "Completed",
+                "Served",
                 "Cancelled",
                 "Dropped",
                 "Refused",
@@ -805,7 +846,7 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
                 "Expired",
             ],
         )
-        self.assertEqual(latency_columns, ["TTFT / SLO", "TPOT / SLO", "TTFT p95", "TPOT p95"])
+        self.assertEqual(latency_columns, ["TTFT %SLO", "TPOT %SLO", "TTFT p95", "TPOT p95"])
         met, ended = requests["Within SLO"].split(" / ", 1)
         self.assertIn("narwhal_slo_met_total", met)
         missed, dropped_ended = requests["Dropped"].split(" / ", 1)
@@ -817,7 +858,7 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("narwhal_offered_total", total)
         counts = {
             "Offered": "offered",
-            "Completed": "served",
+            "Served": "served",
             "Cancelled": "cancelled",
             "Refused": "refused",
             "Rejected": "rejected",
@@ -829,30 +870,39 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
                 requests[name].startswith(f"round(sum(increase(narwhal_{metric}_total{{"),
                 requests[name],
             )
-        # Every column summarises the displayed interval.
         for expr in [*requests.values(), *latency.values()]:
             self.assertIn("[$__range]", expr)
             self.assertNotIn("$__rate_interval", expr)
         for metric in ("ttft", "tpot"):
-            share = latency[f"{metric.upper()} / SLO"]
+            share = latency[f"{metric.upper()} %SLO"]
             self.assertIn(f"narwhal_{metric}_seconds_bucket", share)
             self.assertIn(f'metric="{metric}"', share)
         self.assertTrue(latency["TPOT p95"].endswith(" * 1000"))
-        # Each SLO configuration's p95, over the routers of a pair, is divided by that SLO.
         for metric in ("ttft", "tpot"):
-            share = latency[f"{metric.upper()} / SLO"]
+            share = latency[f"{metric.upper()} %SLO"]
             self.assertIn("sum by (slo, le)", share)
             self.assertIn("/ on(slo)", share)
             self.assertIn("max_over_time(narwhal_slo_seconds{", share)
-        # Status values colour their cells, as the engine table colours Role and State.
+        # A fixed width fits the Cancelled header at 1600 px. The other columns share the rest.
+        self.assertEqual(request_styles["Cancelled"]["custom.width"], 78)
         for styles, name in (
             (request_styles, "Within SLO"),
             (request_styles, "Dropped"),
-            (latency_styles, "TTFT / SLO"),
-            (latency_styles, "TPOT / SLO"),
+            (latency_styles, "TTFT %SLO"),
+            (latency_styles, "TPOT %SLO"),
         ):
             self.assertEqual(styles[name]["unit"], "percentunit")
             self.assertEqual(styles[name]["custom.cellOptions"]["type"], "color-background")
+        for name in ("TTFT %SLO", "TPOT %SLO"):
+            steps = latency_styles[name]["thresholds"]["steps"]
+            self.assertEqual(
+                [(step["color"], step["value"]) for step in steps],
+                [
+                    (DASHBOARD_PALETTE["good"], None),
+                    (DASHBOARD_PALETTE["warning"], 0.8),
+                    (DASHBOARD_PALETTE["critical"], 1.0),
+                ],
+            )
         self.assertEqual(
             (latency_styles["TTFT p95"]["unit"], latency_styles["TTFT p95"]["decimals"]),
             ("suffix: s", 1),
@@ -892,14 +942,12 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('severity="page"', query["expr"])
         self.assertIn('severity="warn"', query["expr"])
         outcomes = spec["elements"]["panel-11"]["spec"]["id"]
-        # Fleet events sits beside Request outcomes at a quarter of the row, and the
-        # role history sits beside the engine table.
         grid = {item["spec"]["element"]["name"]: item["spec"] for item in layout_items(spec)}
         self.assertEqual(grid["panel-37"]["y"], grid["panel-11"]["y"])
         self.assertEqual(
-            (grid["panel-11"]["x"], grid["panel-11"]["width"], grid["panel-37"]["x"]), (0, 18, 18)
+            (grid["panel-11"]["x"], grid["panel-11"]["width"], grid["panel-37"]["x"]), (0, 16, 16)
         )
-        self.assertEqual(grid["panel-37"]["width"], 6)
+        self.assertEqual(grid["panel-37"]["width"], 8)
         self.assertEqual(grid["panel-8"]["y"], grid["panel-7"]["y"])
         self.assertEqual(
             (grid["panel-7"]["x"], grid["panel-7"]["width"], grid["panel-8"]["x"]), (0, 16, 16)
@@ -918,6 +966,22 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(markers[name]["filter"], {"exclude": False, "ids": [outcomes]})
             self.assertIn(f'severity="{severity}"', expr)
             self.assertIn("unless", expr)
+
+    def test_pool_assignments_name_each_line_and_show_its_last_value(self):
+        pool, _ = titled("Pool assignments")
+        self.assertEqual(set(legend_queries(pool)), {"{{role}} engines", "ejected engines"})
+        legend = pool["vizConfig"]["spec"]["options"]["legend"]
+        self.assertTrue(legend["showLegend"])
+        self.assertEqual(legend["calcs"], ["lastNotNull"])
+        self.assertEqual(pool["vizConfig"]["spec"]["fieldConfig"]["defaults"]["decimals"], 0)
+
+    def test_fleet_events_label_the_empty_state_in_a_short_lane_name(self):
+        events, _ = titled("Fleet events")
+        labels = {
+            query["spec"]["refId"]: query["spec"]["query"]["spec"]["legendFormat"]
+            for query in events["data"]["spec"]["queries"]
+        }
+        self.assertEqual(labels["B"], "No alerts fired")
 
     def test_request_outcomes_plot_every_terminal_counter_from_zero(self):
         panel = dashboard()["spec"]["elements"]["panel-11"]["spec"]
@@ -998,8 +1062,10 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             literal = {legend for legend in legends if "{{" not in legend}
             with self.subTest(panel=panel["title"]):
                 self.assertLessEqual(literal, colored)
-                if "{{role}}" in legends:
-                    self.assertLessEqual({"prefill", "decode"}, colored)
+                for legend in legends:
+                    if "{{role}}" in legend:
+                        roles = {legend.replace("{{role}}", role) for role in ("prefill", "decode")}
+                        self.assertLessEqual(roles, colored)
 
     async def test_flip_metrics_outlive_history_and_reset_with_scheduler(self):
         scheduler = self.router.scheduler
@@ -1063,10 +1129,8 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         self.router.monitor.add(Instance("p2", "http://prefill2", Role.PREFILL))
         self.router.monitor.add(Instance("d2", "http://decode2", Role.DECODE))
         scheduler = self.router.scheduler
-        # Opening cooldown.
         self.assertIsNone(scheduler.roles.flip(Role.DECODE))
         self.assertEqual(scheduler.roles.control_snapshot()["flips_refused"], 1)
-        # flip() counts the nested decode-floor refusal once.
         scheduler.min_decode = 2
         self.assertIsNone(scheduler.roles.flip(Role.PREFILL))
         self.assertEqual(scheduler.roles.control_snapshot()["flips_refused"], 2)

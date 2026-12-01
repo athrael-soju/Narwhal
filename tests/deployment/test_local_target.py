@@ -1,15 +1,10 @@
-"""`narwhal deploy --target local`: a fleet on this workstation from a NarwhalFleet file.
-
-The fleet runs simulated llama.cpp engines and a real router, as the direct dev tests run them,
-so `run` takes it through every stage of the graph to the `verify` stage.
-"""
-
 import contextlib
 import copy
 import hashlib
 import io
 import json
 import os
+import socket
 import sys
 import tempfile
 import unittest
@@ -21,7 +16,7 @@ from unittest.mock import patch
 import yaml
 
 from narwhal.backends import load
-from narwhal.deployment import run_record
+from narwhal.deployment import fleet_resource, run_record
 from narwhal.deployment.deploy import InputError
 from narwhal.dev import direct, downloads, launch, lifecycle, target
 from narwhal.dev.cli import RETIRED, main
@@ -35,7 +30,6 @@ INSTALLED = "direct-ernie45-03b-v1.json"
 
 
 def run_cli(*argv):
-    """Run `narwhal` with JSON results. Return the exit code and the result document."""
     with (
         contextlib.redirect_stdout(io.StringIO()) as output,
         contextlib.redirect_stderr(io.StringIO()) as errors,
@@ -49,7 +43,7 @@ def run_cli(*argv):
 
 def fleet_document(local, **spec):
     return {
-        "apiVersion": "narwhal.example.com/v1alpha1",
+        "apiVersion": fleet_resource.API_VERSION,
         "kind": "NarwhalFleet",
         "metadata": {"name": "fleet"},
         "spec": {"local": local, **spec},
@@ -226,7 +220,6 @@ class InitTests(LocalFleet):
         )
         assets = self.run_dir / "assets"
         self.assertEqual(calls, [("engine", "none", assets), ("model", assets)])
-        # The same init keeps the file. Another value is refused, naming the field.
         code, result = run_cli(
             "deploy",
             "init",
@@ -273,6 +266,25 @@ class InitTests(LocalFleet):
         written = yaml.safe_load((self.run_dir / target.FLEET_FILE).read_text())
         self.assertEqual(written["spec"]["local"]["template"], str(self.template))
 
+    def test_a_refused_init_writes_nothing_and_the_corrected_init_succeeds(self):
+        calls = self.fake_downloads()
+        fresh = self.run_dir / "fresh"
+        for option, value, message in (
+            ("--engine-count", "1", "spec.local.engineCount must lie from 2 to 8"),
+            ("--port-base", "99999", "spec.local.portBase must lie from 1 to 65535"),
+            ("--accelerator", "bogus", "spec.local.accelerator: the template .* pins no bogus"),
+        ):
+            with self.subTest(option=option):
+                code, result = run_cli(
+                    "deploy", "init", "--target", "local", "--run", str(fresh), option, value
+                )
+                self.assertEqual(code, 2, result)
+                self.assertRegex(result["errors"][0]["message"], message)
+                self.assertFalse(fresh.exists())
+        self.assertEqual(calls, [])
+        code, result = run_cli("deploy", "init", "--target", "local", "--run", str(fresh))
+        self.assertEqual((code, result["data"]["status"]), (0, "written"), result)
+
     def test_init_refuses_the_options_of_the_other_targets(self):
         code, result = run_cli(
             "deploy", "init", "--target", "local", "--run", str(self.run_dir), "--jump", "j"
@@ -282,6 +294,14 @@ class InitTests(LocalFleet):
         code, result = run_cli("deploy", "init", "--target", "ssh", "--template", INSTALLED)
         self.assertEqual(code, 2)
         self.assertIn("--template applies to --target local only", result["errors"][0]["message"])
+
+    def test_an_input_refusal_names_the_subcommand_on_stderr(self):
+        _, result = run_cli(
+            "deploy", "init", "--target", "local", "--run", str(self.run_dir), "--jump", "j"
+        )
+        self.assertIn("narwhal: deploy init: --jump does not apply", result["stderr"])
+        _, result = run_cli("deploy", "init", "--target", "ssh", "--template", INSTALLED)
+        self.assertIn("narwhal: deploy init: --template applies to", result["stderr"])
 
 
 class LocalRunTests(LocalFleet):
@@ -306,7 +326,6 @@ class LocalRunTests(LocalFleet):
         self.assertTrue(all(s["status"] == "passed" for s in record["stages"].values()))
         verified = Path(record["stages"]["verify"]["products"]["verification"]["evidence"])
         self.assertTrue((verified / "routed.json").is_file())
-        # The fleet file's SLO and router settings replace the template's.
         router = json.loads((run / "fleet.json").read_text())
         self.assertEqual(router["slo"], {"ttft_s": 4.5, "tpot_s": 0.25})
         self.assertEqual(router["serving"]["admission"], "predictive")
@@ -317,7 +336,6 @@ class LocalRunTests(LocalFleet):
         self.assertEqual([row["stage"] for row in result["data"]["stages"]], list(order))
         self.assertTrue(all(row["state"] == "holds" for row in result["data"]["live"]))
 
-        # Every recorded result holds, verify's live check included, so nothing reruns.
         code, result = self.deploy("plan")
         self.assertEqual(code, 0, result)
         self.assertEqual(result["data"]["instance"], "reused")
@@ -331,7 +349,6 @@ class LocalRunTests(LocalFleet):
             dict.fromkeys(order, 1),
         )
 
-        # verify runs again once its live check no longer holds.
         with patch.object(launch._Launch, "verification_holds", return_value=None):
             code, result = self.deploy("plan")
         self.assertEqual(code, 0, result)
@@ -385,6 +402,19 @@ class LocalRunTests(LocalFleet):
         router = json.loads((Path(result["data"]["run"]) / "fleet.json").read_text())
         self.assertEqual(router["slo"]["ttft_s"], 9.0)
 
+    def test_run_names_the_fleet_that_is_up_before_it_checks_the_ports_that_fleet_holds(self):
+        path = self.write()
+        port = yaml.safe_load(path.read_text())["spec"]["local"]["portBase"]
+        other = self.folder / "other"
+        with (
+            socket.create_server(("127.0.0.1", port)),
+            patch.object(lifecycle, "_started_elsewhere", return_value=[other]),
+        ):
+            code, result = self.deploy("run")
+        self.assertEqual(code, 2, result)
+        self.assertIn(f"a fleet is already up in {other}", result["errors"][0]["message"])
+        self.assertFalse((self.run_dir / "instance.json").exists())
+
     def test_down_delete_removes_the_run_directory(self):
         self.write()
         self.addCleanup(self.stop)
@@ -402,7 +432,6 @@ class LocalRunTests(LocalFleet):
         self.assertFalse(self.run_dir.exists())
 
     def foreign_config(self, document):
-        """Return a `config` directory as the SSH and Kubernetes pages have init write it."""
         config = self.folder / "config"
         config.mkdir()
         (config / target.FLEET_FILE).write_text(yaml.safe_dump(document))
@@ -422,7 +451,7 @@ class LocalRunTests(LocalFleet):
                 code, result = run_cli(
                     "deploy", "down", "--target", "local", "--run", str(config), "--delete"
                 )
-                self.assertEqual(code, 4, result)
+                self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
                 message = result["errors"][0]["message"]
                 self.assertIn(f"it sets {field}, which the local target does not use", message)
                 self.assertIn("was not deleted", message)
@@ -436,7 +465,7 @@ class LocalRunTests(LocalFleet):
         (self.run_dir / "fleet-secrets.yaml").write_text("routerToken: secret\n")
         (self.run_dir / "notes").mkdir()
         code, result = self.deploy("down", "--delete")
-        self.assertEqual(code, 4, result)
+        self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
         self.assertIn(
             "holds fleet-secrets.yaml, notes, "
             "which narwhal deploy init --target local did not write",
@@ -449,7 +478,6 @@ class LocalRunTests(LocalFleet):
 
     def test_down_delete_removes_a_run_directory_whose_first_run_failed_before_preparing(self):
         self.write()
-        # The failed run took the lifecycle lock and prepared no instance.
         with lifecycle.locked(self.run_dir):
             pass
         code, result = self.deploy("down", "--delete")
@@ -460,7 +488,7 @@ class LocalRunTests(LocalFleet):
         self.write()
         (self.run_dir / "lifecycle.lock").mkdir()
         code, result = self.deploy("down", "--delete")
-        self.assertEqual(code, 4, result)
+        self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
         self.assertIn("holds lifecycle.lock, which", result["errors"][0]["message"])
         self.assertTrue((self.run_dir / "lifecycle.lock").is_dir())
 

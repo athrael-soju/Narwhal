@@ -22,8 +22,7 @@ from .stack import Runner, Stack
 def listener_available(listener: Listener) -> bool:
     """Return whether every resolved endpoint can accept the configured listener.
 
-    The probe binds as Prometheus and Grafana do, with `SO_REUSEADDR`, so only a socket that
-    listens on the address, not a closed connection in TIME-WAIT, occupies it.
+    The probe binds with `SO_REUSEADDR`, as Prometheus and Grafana do, so TIME-WAIT is free.
     """
     try:
         addresses = socket.getaddrinfo(
@@ -125,7 +124,6 @@ def _line_mentions_listener(line: str, listener: Listener) -> bool:
 
 
 def _listener_hosts(listener: Listener) -> set[str]:
-    """Return configured and resolved addresses used for owner diagnostics."""
     host = listener.host.strip("[]")
     hosts = {host}
     try:
@@ -142,7 +140,6 @@ def _listener_hosts(listener: Listener) -> set[str]:
 
 
 def _ss_line_matches_listener(line: str, listener: Listener) -> bool:
-    """Match an ss row in LISTEN state to the configured address as well as its port."""
     fields = line.split()
     return (
         len(fields) >= 4

@@ -13,6 +13,7 @@ from ...config import FleetConfig
 from ...engines.attestation import attested_launches, read_hca_counters
 from ...engines.client import EngineClient, EngineError, first_output_timeout
 from ...engines.connector import PrefillResult
+from ...engines.engine_key import EngineKey
 from ...engines.stream import sse_token_bearing, sse_token_count
 from ...engines.validation import can_consume, can_produce, validation_pairs
 from .engines import PROBE_PROMPT
@@ -31,13 +32,13 @@ async def gate_hca(
 ) -> dict[str, Mapping[str, Any]]:
     """Read the HCA port of each live engine that sends KV through it, even on its own host.
 
-    The sidecar publishes the port only for a launch with no shared-memory device and no CUDA IPC.
-    An engine whose counter is unreadable fails when a live peer on its host can send it KV or
-    take KV from it. Two readings share a host when both name it and the names match, or else
-    when their boot IDs match. The function returns the readings that have a counter.
+    A port without the counter file skips the same-host check, and `rep` records the engine in
+    `hca_unchecked`.
     """
     readings: dict[str, Mapping[str, Any]] = {}
-    lines: list[tuple[bool, str]] = []
+    # A line is passed, failed or None for a skipped check.
+    lines: list[tuple[bool | None, str]] = []
+    unchecked: list[str] = []
     for spec in cfg.engines:
         if spec.iid not in live or not spec.attestation_url:
             continue
@@ -63,6 +64,17 @@ async def gate_hca(
         )
         if published["port_xmit_data"] is not None:
             lines.append((True, f"{iid} sends KV through HCA {_port(published)}"))
+        elif peers and published.get("counter_missing") is True:
+            unchecked.append(iid)
+            node = published.get("host") or httpx.URL(by_id[iid].url).host
+            lines.append(
+                (
+                    None,
+                    f"{iid} on {node}: same-host HCA check skipped, because HCA "
+                    f"{_port(published)} has no counter files. Its KV with {', '.join(peers)} "
+                    "goes unchecked",
+                )
+            )
         elif peers:
             lines.append(
                 (
@@ -82,19 +94,18 @@ async def gate_hca(
     if lines:
         print("hca")
     for passed, line in lines:
-        if passed:
+        if passed is None:
+            print(f"  SKIP  {line}")
+        elif passed:
             rep.ok(line)
         else:
             rep.fail(line)
+    rep.hca_unchecked.extend(unchecked)
     return {iid: r for iid, r in readings.items() if r["port_xmit_data"] is not None}
 
 
 def _one_host(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
-    """Return whether two HCA readings come from one host.
-
-    The test uses the host name when both readings name theirs, because nodes that share a kernel
-    share its boot ID. Otherwise it uses the boot ID.
-    """
+    """Return whether two HCA readings come from one host."""
     if a.get("host") and b.get("host"):
         return bool(a["host"] == b["host"])
     return bool(a["boot_id"] == b["boot_id"])
@@ -118,7 +129,6 @@ async def gate_produce(
     print("produce")
     handoffs: dict[str, PrefillResult | None] = {}
     if client.kv.concurrent:
-        # A concurrent prefill leg completes only with its decode leg.
         for spec in cfg.engines:
             if spec.iid in live:
                 handoffs[spec.iid] = None
@@ -126,7 +136,6 @@ async def gate_produce(
             else:
                 rep.skip(f"{spec.iid} produce: unreachable")
         return handoffs
-    # A model may end the probe prompt at once, and a leg that ends there hands off nothing.
     body = {
         "model": cfg.model,
         "prompt": PROBE_PROMPT,
@@ -158,13 +167,12 @@ async def gate_consume(
     repeats: int = 1,
     evidence: list[dict[str, object]] | None = None,
     hca: Mapping[str, Mapping[str, Any]] | None = None,
+    *,
+    key: EngineKey | None = None,
 ) -> None:
-    """Probe each selected pair's KV handoff.
-
-    `hca` holds the readings of `gate_hca`. A pair of those engines on one host must raise the
-    producer's HCA transmit counter, which shows the KV crossed the HCA.
-    """
+    """Probe each selected pair's KV handoff."""
     hca = hca or {}
+    key = key or EngineKey(cfg)
     print(f"consume ({'mesh' if mesh else 'ring'}, {repeats}x)")
     ids = [s.iid for s in cfg.engines if s.iid in live and s.iid in handoffs]
     if len(ids) < 2:
@@ -180,7 +188,6 @@ async def gate_consume(
     pairs = validation_pairs([by_id[i] for i in ids], mesh)
 
     dialect = load_backend(cfg.backend).dialect
-    # A model may end the probe prompt at once.
     body = {
         "model": cfg.model,
         "prompt": PROBE_PROMPT,
@@ -209,14 +216,12 @@ async def gate_consume(
                 hca_checked.add((src, dst))
                 hca_before = await _hca_reading(cfg, by_id[src].attestation_url, hca[src])
             if evidence is not None:
-                before_src = await pair_snapshot(cfg, src)
-                before_dst = await pair_snapshot(cfg, dst)
+                before_src = await pair_snapshot(cfg, src, key=key)
+                before_dst = await pair_snapshot(cfg, dst, key=key)
                 record["producer_before"] = before_src
                 record["consumer_before"] = before_dst
             if switcher.engine_held:
-                async with httpx.AsyncClient(
-                    timeout=cfg.health_timeout_s, headers=cfg.engine_headers()
-                ) as control:
+                async with key.client(timeout=cfg.health_timeout_s) as control:
                     await switcher.place(
                         control,
                         (by_id[src].url, launches.get(src)),
@@ -230,7 +235,6 @@ async def gate_consume(
                 )
                 started = decode_started = time.monotonic()
                 tokens = 0
-                # An engine without a transfer counter reports the leg's transfer in its reply.
                 reported = evidence is not None and bool(dialect.transfer_report_headers)
                 payloads: list[dict[str, Any]] = []
                 async for batch in client.decode_handoff(
@@ -260,8 +264,8 @@ async def gate_consume(
                 )
                 record["hca_transmitted_bytes"] = hca_bytes
             if evidence is not None:
-                after_src = await pair_snapshot(cfg, src)
-                after_dst = await pair_snapshot(cfg, dst)
+                after_src = await pair_snapshot(cfg, src, key=key)
+                after_dst = await pair_snapshot(cfg, dst, key=key)
                 record["producer_after"] = after_src
                 record["consumer_after"] = after_dst
                 if not same_generation(before_src, after_src):

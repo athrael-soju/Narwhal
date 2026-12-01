@@ -29,7 +29,6 @@ class FakePublisher:
         self.buffer = deque(maxlen=buffer)
         self.sequence = 0
         self.requests = []
-        # Frames sent for each replay request, in the order the requests arrived.
         self.replies = []
         self.replied = threading.Condition()
         self.lock = threading.Lock()
@@ -77,7 +76,6 @@ class FakePublisher:
                 self.replied.notify_all()
 
     def reply_frames(self, request, timeout=30.0):
-        """Wait until replay request number `request` is served, then return the frames it sent."""
         with self.replied:
             self.replied.wait_for(lambda: len(self.replies) > request, timeout)
             return self.replies[request] if len(self.replies) > request else 0
@@ -94,9 +92,7 @@ class FakePublisher:
 class PacedDealer:
     """A replay socket whose poll times out exactly when the fake has nothing more to send.
 
-    The feed detects a reply that lost its tail by its replay timeout. On a loaded host, a real
-    timeout can also expire before the first frame of a reply arrives. A paced feed instead waits
-    for every frame the fake sent, then reports the timeout at once.
+    On a loaded host a real timeout can expire before a reply's first frame arrives.
     """
 
     def __init__(self, socket, publisher, request):
@@ -121,8 +117,6 @@ class PacedDealer:
 
 
 class PacedContext:
-    """Hand a feed paced replay sockets. Each replay round opens one socket for one request."""
-
     def __init__(self, context, publisher):
         self._context = context
         self._publisher = publisher

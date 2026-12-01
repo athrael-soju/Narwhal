@@ -4,7 +4,7 @@ description: Drain, readmit and reset engines of a deployed fleet with narwhal f
 
 # Controlling the fleet
 
-`narwhal fleet` changes a running fleet at the router that holds the lease. It drains and readmits engines, reports how the fleet differs from the fleet file its routers loaded, and returns the fleet to that file. Each action is one command with a command result and a line in the run's action log:
+`narwhal fleet` changes a fleet that `narwhal deploy` runs at the router that holds the lease. For routers you start yourself, give `--router`. It drains and readmits engines, reports how the fleet differs from the fleet file its routers loaded, and returns the fleet to that file.:
 
 ```bash
 narwhal fleet status
@@ -12,7 +12,7 @@ narwhal fleet drain n2 --deadline 120 --wait
 narwhal fleet readmit n2
 ```
 
-On SSH hosts the command reaches each router through an SSH forward to its host, as `narwhal deploy` does. The workstation needs no route to the routers and no tunnel. On a Kubernetes cluster, add `--target kubernetes` and name the namespace. The controller then runs the request. [`narwhal fleet`](../cli/Fleet.md) lists the options, the exit codes and the action log.
+On SSH hosts the command reaches each router through an SSH forward to its host, as `narwhal deploy` does. On a Kubernetes cluster, add `--target kubernetes` and name the namespace. The controller then runs the request. [`narwhal fleet`](../cli/Fleet.md) lists the options, the exit codes and the action log.
 
 ## Draining an engine for maintenance
 

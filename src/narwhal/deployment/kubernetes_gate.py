@@ -1,13 +1,6 @@
 """The command a gate Job of `narwhal deploy --target kubernetes` runs.
 
-`run` unpacks the inputs from the Job's ConfigMap and runs one command. It prints each file the
-command names as a `narwhal-file-gz` line, then one `narwhal-manifest` line with each uncompressed
-file's SHA-256 and size. The command's own output goes to standard error, so only this module writes
-those lines. With `NARWHAL_GATE_KEEP` set, `run` also writes the returned files under `files/` in
-that directory of the state volume.
-
-The module uses the standard library only, because a discovery Job runs it in the engine image,
-where Narwhal is not installed.
+Standard library only: a discovery Job runs it in the engine image, where Narwhal is not installed.
 """
 
 from __future__ import annotations
@@ -29,7 +22,6 @@ FILE_GZ = "narwhal-file-gz "
 MANIFEST = "narwhal-manifest "
 CAUSE = "narwhal-gate: "
 INPUTS = "inputs.tar.gz"
-# The state volume directory where the runner has a Job keep its output.
 KEEP_ENV = "NARWHAL_GATE_KEEP"
 
 
@@ -59,8 +51,7 @@ def unpack(archive: Path, into: Path) -> None:
 def pack(files: dict[str, bytes], modes: dict[str, int] | None = None) -> bytes:
     """Return a gzip tar of `files`, by their relative paths, for a gate's inputs ConfigMap.
 
-    The same files give the same bytes, the gzip header's time included, so a Job built again
-    after a restart has the digest of the one it adopts.
+    Equal files give equal bytes, so a Job built again has the digest of the one it adopts.
     """
     buffer = io.BytesIO()
     with (
@@ -77,10 +68,7 @@ def pack(files: dict[str, bytes], modes: dict[str, int] | None = None) -> bytes:
 
 
 def returned(names: list[str]) -> dict[str, Path]:
-    """Return the files each `NAME=PATH` names.
-
-    A NAME ending in `/` returns the files beneath PATH.
-    """
+    """Return the files each `NAME=PATH` names; a NAME ending in `/` takes those beneath PATH."""
     found: dict[str, Path] = {}
     for item in names:
         name, _, path = item.partition("=")
@@ -108,7 +96,6 @@ def run(inputs: Path | None, into: Path | None, names: list[str], command: list[
     if inputs is not None and into is not None:
         unpack(inputs, into)
     status = subprocess.run(command, stdout=sys.stderr, check=False).returncode
-    # The evidence of a failed command returns too, and stays on the state volume.
     files = {name: path.read_bytes() for name, path in returned(names).items()}
     if keep := os.environ.get(KEEP_ENV):
         for name, data in files.items():

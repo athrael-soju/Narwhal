@@ -34,7 +34,6 @@ from tests.deployment.fixtures import (
 from .golden import assert_golden
 
 CONTAINER_ID = "c" * 64
-# Variables the native start sets beside the prepared engine environment.
 LAUNCH_ENV = {"VLLM_API_KEY", "NARWHAL_CAPTURE_CACHE", "NARWHAL_CACHE_PLAN", "NARWHAL_CACHE_OUTPUT"}
 SHARED_DEVICE = {
     "group": "example-host:GPU-fixture",
@@ -410,7 +409,6 @@ class DevTemplateTests(unittest.TestCase):
         if "product" in gpu:
             gpu["product"] = "fixture-gpu"
         allowance = spec["allocation"].get("device_allowance")
-        # The default template is recorded on a GPU of 8,192 MiB.
         total = (
             8192 - 1
             if allowance is None

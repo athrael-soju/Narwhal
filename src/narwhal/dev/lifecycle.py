@@ -34,9 +34,7 @@ from .template import (
     starts_directly,
 )
 
-# A run that failed, or that ended without recording its end, resumes in its run directory.
 RESUMABLE = ("failed", "starting")
-# A fleet that is up. A run checks it in its run directory and skips what still holds.
 UP = ("launched", "ready")
 
 
@@ -150,7 +148,6 @@ def _busy(root: Path) -> bool:
 
 
 def _run(root: Path, module: str, args: list[str], log: str, default_timeout: float = 300) -> None:
-    # Unbuffered output keeps progress ahead of the final diagnostic.
     command = [sys.executable, "-u", "-m", module, *args]
     write(root / f"{log}.command.json", {"argv": command})
     result = stages.run(
@@ -207,13 +204,7 @@ def _helper_records(run: Path) -> list[tuple[Path, dict]]:
 
 
 def _engine_records(run: Path, *, every_attempt: bool) -> list[dict]:
-    """Return the engines of a launched instance, as their launch directories record them.
-
-    The native launcher records each engine before its health checks, failures included. The
-    newest launch directory of an engine names its current process. `every_attempt` adds the
-    processes of its earlier launch directories in the run. A run from release 0.13.0 has no
-    launch directories and records each engine in `engine-<n>/native-process.json`.
-    """
+    """Return the engines of a launched instance, as their launch directories record them."""
     from . import launch
 
     records = []
@@ -250,7 +241,8 @@ def _stop(root: Path, state: dict) -> None:
             errors.append(f"{helper['stage']}: {error}")
     for record in reversed(records):
         try:
-            if launch.SUPERVISOR.stop(launch.process_group(record["identity"])):
+            group = launch.process_group(record["identity"])
+            if launch.supervisor(run, record["name"]).stop(group):
                 stopped.append(record["name"])
         except (OSError, ValueError) as exc:
             errors.append(f"{record['name']}: {exc}")
@@ -266,11 +258,7 @@ def _mark(root: Path) -> str:
 
 
 def _started_elsewhere(root: Path, record: bool) -> list[Path]:
-    """Return the user's other instances with a fleet up, read from the user's record directory.
-
-    Each `up` leaves a mark there that names its instance. A mark whose instance is stopped or
-    gone is removed. With `record`, this instance's mark is written.
-    """
+    """Return the user's other instances with a fleet up, read from the user's record directory."""
     try:
         directory = host_process._records()
     except (OSError, ValueError):
@@ -316,20 +304,23 @@ def _fleet_up(root: Path) -> bool:
     return any(native_engine.owns_process(record["identity"]) for record in state["processes"])
 
 
-def up(root: Path, alongside: bool = False) -> dict:
-    config = instance(root)
+def check_alone(root: Path, alongside: bool = False) -> None:
+    """Refuse while another of the user's fleets is up, unless `alongside`."""
     others = _started_elsewhere(root, record=False)
     if others and not alongside:
-        # A second fleet takes its own share of memory beside the first.
         raise ValueError(
             f"a fleet is already up in {others[0]}; stop it with narwhal deploy down --target "
             f"local --run {others[0]}, or pass --alongside to start this fleet beside it"
         )
+
+
+def up(root: Path, alongside: bool = False) -> dict:
+    config = instance(root)
+    check_alone(root, alongside)
     _started_elsewhere(root, record=True)
     from . import launch
 
     with locked(root):
-        # setup may have changed the instance since it was read.
         config = instance(root)
         previous = _read_state(root) if (root / "lifecycle.json").exists() else None
         phase = previous["phase"] if previous is not None else "stopped"
@@ -340,7 +331,6 @@ def up(root: Path, alongside: bool = False) -> dict:
                 f"{root}"
             )
         spec = read(root / "template.json")
-        # An exported token the router would refuse stops up before any stage starts.
         launch.router_token(root)
         ports = _launch_checks(root, config, spec)
         if previous is not None and (resuming or phase in UP):
@@ -355,7 +345,6 @@ def up(root: Path, alongside: bool = False) -> dict:
             run.mkdir(mode=0o700)
             state = {"schema_version": 1, "run": str(run), "processes": []}
         state["phase"] = "starting"
-        # The verify stage records the evidence again once the run ends ready.
         state.pop("verification", None)
         write(root / "lifecycle.json", state)
         samples = (
@@ -367,7 +356,6 @@ def up(root: Path, alongside: bool = False) -> dict:
             with samples:
                 launch.run(root, run, config, spec, state, resuming)
         except BaseException as error:
-            # The stages that passed keep their processes, so the next up resumes here.
             state["phase"] = "failed"
             state["failure"] = {
                 "message": str(error) or type(error).__name__,
@@ -437,7 +425,6 @@ def status(root: Path) -> dict:
         for path, record in _helper_records(run)
         if (members := stages.active(record))
     }
-    # A failed up whose stages left nothing running holds no fleet until it resumes.
     if state["phase"] in ("stopped", "failed") and not live and not survivors and not helpers:
         return {"status": "stopped", "run": str(run)}
     problems = [r["name"] + " process identity expired" for r in records if r["name"] not in live]

@@ -4,7 +4,7 @@ description: Run a synthetic load trial at 0.5 and 1 request/s against a frozen 
 
 # Synthetic load trial
 
-`narwhal deploy run --trial` runs this trial as its [`trial` stage](../deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial), with the rates and thresholds of a trial file. This page describes the load client and how to run it by hand.
+`narwhal deploy run --trial` runs this trial as its [`trial` stage](../deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial), with the rates and thresholds of a trial file.
 
 ## Running the synthetic deployment trial
 
@@ -82,15 +82,11 @@ The client limits concurrent requests with `--max-inflight` (default 64) and sch
 
 `run` reads `/narwhal/state` before and after each rate. Only the router that holds the lease answers. A standby answers 503, and the load balancer of a router pair answers 404. The run then stops with `Router drain state error`.
 
-When `--base` is the load balancer, or a router that may lose the lease during the trial, pass `--state-base` with the lease holder's own address. The lease holder is the router whose `/narwhal/lifecycle` reports `router.controls_fleet: true`. Through the [router tunnel](../deploy/07-Serve-and-Measure.md#tunnelling-router-prometheus-and-grafana-to-the-workstation), an example is `--base http://127.0.0.1:18080 --state-base http://127.0.0.1:18000`. Pass `--state-base` or `--state-socket`, not both.
+When `--base` is the load balancer, or a router that may lose the lease during the trial, pass `--state-base` with the lease holder's own address. The lease holder is the router whose `/narwhal/lifecycle` reports `router.controls_fleet: true`. Through the [router tunnel](../deploy/07-Serve-and-Measure.md#tunnelling-router-prometheus-and-grafana-to-the-workstation), an example is `--base http://127.0.0.1:18080 --state-base http://127.0.0.1:18000`. Pass `--state-base` or `--state-socket`, not both. On SSH hosts, reach a router at its own address with `narwhal deploy tunnel --remote-address <router address> --forward <local port>:<router port>`, as [Tunnelling router, Prometheus, and Grafana](../deploy/07-Serve-and-Measure.md#tunnelling-router-prometheus-and-grafana-to-the-workstation) shows. On Kubernetes, the Lease `narwhal-router` names the holder in its `holderIdentity`, which starts with the pod name, `router-0` or `router-1`. A `kubectl port-forward` to a router pod fails, because routers listen on the pod address. Give `--state-base` the pod's address, `http://<pod IP>:8000`, from a process that reaches it, such as one run with `kubectl exec <pod> -c router`.
 
 An offer over either limit becomes a terminal `client_schedule_miss` record with `client_schedule_valid: false` in the summary.
 
-Check client CPU and scheduling lag before raising either limit.
-
 ## Measuring 0.5 request/s
-
-Run the first rate:
 
 ```bash
 .venv/bin/python -m narwhal.deployment.load_trial run \
@@ -130,8 +126,6 @@ The drain is complete when `/narwhal/state` reports zero for:
 - resident prefill and decode work on every engine
 
 A drain wait longer than `--timeout` (default 120 s) exits `1` with a drain-deadline error.
-
-Run the second rate:
 
 ```bash
 .venv/bin/python -m narwhal.deployment.load_trial run \

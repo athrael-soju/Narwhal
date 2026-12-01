@@ -47,9 +47,18 @@ class VllmIdentity(EngineIdentityReader):
         process_start: float | None = None,
     ) -> EngineIdentity:
         version = await self.version(client, base, headers)
-        metrics_response = await client.get(f"{base.rstrip('/')}/metrics", headers=headers)
-        metrics_response.raise_for_status()
-        return EngineIdentity(version, parse_process_start(metrics_response.text))
+        return EngineIdentity(version, await self._metrics_start(client, base, headers))
+
+    async def process_start(self, client: httpx.AsyncClient, base: str) -> float:
+        """Return the process start from the engine's `/metrics`, with no credential."""
+        return await self._metrics_start(client, base, None)
+
+    async def _metrics_start(
+        self, client: httpx.AsyncClient, base: str, headers: Mapping[str, str] | None
+    ) -> float:
+        response = await client.get(f"{base.rstrip('/')}/metrics", headers=headers)
+        response.raise_for_status()
+        return parse_process_start(response.text)
 
     def kv_lease(self, attestation: Any) -> int | None:
         value = attested_option(attestation, "--kv-transfer-config")

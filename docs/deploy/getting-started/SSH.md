@@ -4,9 +4,9 @@ description: Deploy a Narwhal fleet on the SSH GPU hosts you list, from narwhal 
 
 # SSH hosts
 
-This page deploys a fleet on every SSH host you list. The commands are the same for one host or several. `discover` places the engines on the hosts: two on a single host with two GPUs or more, and one on each host when there are several. One router runs on engine 1's host. One router has no failover. On three hosts or more, `init --router-pair` adds a standby, as [Adding a router pair](#adding-a-router-pair) shows. [Deploying a fleet](../../Deploy.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
+This page deploys a fleet on every SSH host you list. `discover` places the engines on the hosts: two on a single host with two GPUs or more, and one on each host when there are several. One router runs on engine 1's host. One router has no failover. On three hosts or more, `init --router-pair` adds a standby, as [Adding a router pair](#adding-a-router-pair) shows. [Deploying a fleet](../../Deploy.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
 
-Prepare each host as [Preparing SSH hosts](../Getting-Started.md#preparing-ssh-hosts) lists. Each host needs Docker, the GPU driver and the container runtime. Every engine host needs the checkpoint at one path, unless the `model` stage fetches it. Each host must accept a key or the SSH agent, because `init` does not ask for a password.
+Prepare each host as [Preparing SSH hosts](../Getting-Started.md#preparing-ssh-hosts) lists. Every engine host needs the checkpoint at one path, unless the `model` stage fetches it. Each host must accept a key or the SSH agent, because `init` does not ask for a password.
 
 ## Installing and trusting the hosts
 
@@ -23,18 +23,18 @@ Compare each fingerprint with one from a source you trust, such as the provider 
 
 ## Verifying the release manifest
 
-`init` downloads the release manifest over HTTPS and pins its SHA-256. It does not check the manifest's signature. To check it, download the manifest and its cosign bundle from the GitHub release and verify the bundle with cosign v3:
+`init` downloads the release manifest over HTTPS and pins its SHA-256 in `spec.release`. `init` checks the manifest's signature on the workstation before it reaches a host, and `plan` and `run` check it again before the first stage. Each check runs `cosign verify-blob` on the manifest's bytes with its keyless bundle, `narwhal-release-manifest.json.sigstore.json`, and accepts only a certificate that names Narwhal's release workflow running on `main`, issued by GitHub Actions. Install [cosign v3](https://docs.sigstore.dev/cosign/system_config/installation/) on the workstation first.
+
+Without `--release-manifest`, `init`, `plan` and `run` download the bundle from the same GitHub release as the manifest. With `--release-manifest FILE`, they read it from `FILE.sigstore.json` beside the file. For an air-gapped deploy, download both into one directory:
 
 ```bash
 gh release download v<version> --repo athrael-soju/Narwhal \
   --pattern 'narwhal-release-manifest.json*'
-cosign verify-blob narwhal-release-manifest.json \
-  --bundle narwhal-release-manifest.json.sigstore.json \
-  --certificate-identity-regexp '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-cosign fails unless the bundle's certificate names Narwhal's release workflow running on `main`. Then pass `--release-manifest narwhal-release-manifest.json` to `init`, or to the first `run` below, so that the fleet pins the file you verified. `plan` and `run` refuse any later manifest whose SHA-256 differs from that pin. [The release manifest](../Kubernetes.md#the-release-manifest) describes the file.
+`init`, `plan` and `run` refuse with exit code `2`, before `init` reaches a host and before the first stage, when cosign is not on PATH, when the bundle is missing or when cosign refuses the signature. `plan` and `run` also refuse a manifest whose SHA-256 differs from the pin. The error names what is missing or what cosign said, and the command or page that fixes it. [The release manifest](../Kubernetes.md#the-release-manifest) describes the file.
+
+A deploy on SSH hosts installs no chart and does not check the images' build provenance. To check it, run `gh attestation verify` on each image digest in the manifest, as [Verifying a release](../Kubernetes.md#verifying-a-release) shows.
 
 ## Deploying in one command
 
@@ -42,11 +42,9 @@ cosign fails unless the bundle's certificate names Narwhal's release workflow ru
 narwhal deploy run --hosts deploy@<host-a>,deploy@<host-b> --known-hosts ssh.known_hosts --model /srv/models/<model> --engine-key
 ```
 
-With no fleet file in the directory, `run` writes `narwhal-fleet.yaml` and its secrets file as `init` does below. It checks each host as `plan` does. Then it runs every stage to a serving router with monitoring. A terminal shows the run as it goes, as [In a terminal](../../cli/Deploy.md#in-a-terminal) describes. Run `narwhal deploy run` again, with no options, to resume a run that stopped or to redeploy.
+With no fleet file in the directory, `run` writes `narwhal-fleet.yaml` and its secrets file as `init` does below. It checks each host as `plan` does. Then it runs every stage to a serving router with monitoring. Run `narwhal deploy run` again, with no options, to resume a run that stopped or to redeploy.
 
 Add `--gpus-per-engine 1` on a host with several GPUs to run one engine on each. Without it, `discover` places two engines on one host and one on each of several, each with an equal share of its host's GPUs.
-
-The sections below take the same steps one at a time. Use them to read the fleet file or check the hosts before anything runs.
 
 ## Writing the fleet with init
 
@@ -55,10 +53,9 @@ narwhal deploy init --hosts deploy@<host-a>,deploy@<host-b> --known-hosts ssh.kn
   --model /srv/models/<model> --engine-key
 ```
 
-`init` reads the manifest of the installed release from its GitHub release, or from the file you [verified](#verifying-the-release-manifest) with `--release-manifest`. On each host, `init` does these steps:
+`init` reads the manifest of the installed release from its GitHub release, or from the file that `--release-manifest` names. On each host, `init` does these steps:
 
 - It pulls the release's `narwhal-host` image and checks its ID against the manifest.
-- It creates `~/narwhal/runs` for the engines' runs.
 - It inspects the host from the image: the GPUs, interfaces, default route and HCA ports, `config.json` in the `--model` directory, and the checkpoint's tree digest.
 
 It refuses a host that has no checkpoint at that path. It also refuses a host whose checkpoint differs from the first host's, and names the first file that differs.
@@ -69,12 +66,14 @@ It writes `narwhal-fleet.yaml` with every value `plan` needs, each under a comme
 - `spec.engines.model`, named after the `--model` directory, with the tree digest the hosts share.
 - `spec.ssh.router.url`, port 8000 at the address of engine 1's host's default route.
 - `spec.ssh.modelDir` and `spec.ssh.runDir` on the hosts. When the SSH users' homes differ, `spec.ssh.engines` gives each engine the directories below its own host's home.
-- The context, `NARWHAL_CONTEXT_LENGTH`: the model's length or 16,384 tokens, whichever is shorter. It is 8,192 at most when the engines send KV over `ucx_tcp`. The calibration lengths fit it.
+- The context, `NARWHAL_CONTEXT_LENGTH`: the model's length or 16,384 tokens, whichever is shorter. It is 8,192 at most when the engines send KV over `ucx_tcp`.
 - With `--backend sglang`, `NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB`, set to 2 as a starting value. It is the CUDA graph memory that each engine reserves when it switches to decode. Raise it for a model whose decode graphs need more.
 
-It writes no engine topology and no SLO targets. `discover` derives the engines from the hosts on every run, as [Engine topology](../../configuration/04-Deployment-Inputs.md#engine-topology) describes, and `init` prints the result. `fleet-limits` derives the SLO targets from the measured fleet, as [Deriving the targets](../06-Profile-and-Preflight.md#deriving-the-targets) describes. For a whole file that `init` writes, see the reference layout [`deploy/layouts/ssh/fleet.yaml`](https://github.com/athrael-soju/Narwhal/blob/main/deploy/layouts/ssh/fleet.yaml), written for two hosts with two GPUs and an HCA each.
+On a host with a public and a private interface, add `--interface <name>` to serve on the private one. `init` then takes the router's address from that interface instead of the default route's, and with `--router-pair` the standby's and HAProxy's too. It writes `spec.engines.fabricInterface`, so `discover` gives each engine and its sidecar that interface's address on its host. When the interface is a bridge on an engine host and the engines send KV over `ucx_tcp`, `init` leaves `fabricInterface` out and says so: UCX lists no bridge as a TCP device, so the engines take the default route's interface. `init` refuses the option, and writes nothing, when a host lacks the interface or holds no single global address on it. Over `ucx_rdma` the interface must also be that of an ACTIVE HCA port on each engine host.
 
-`init` also writes `narwhal-fleet-secrets.yaml` at mode 0600, which `spec.ssh.secretsFile` names: `routerToken`, a new control token, and with `--engine-key`, `engineKey`, a new engine API key. It prints neither. For a host that logs in with a password, add `sshPasswords: {node-1: <password>}` to it.
+It writes no other engine topology, and no SLO targets. `discover` derives the engines from the hosts on every run, as [Engine topology](../../configuration/04-Deployment-Inputs.md#engine-topology) describes, and `init` prints the result. `fleet-limits` derives the SLO targets from the measured fleet, as [Deriving the targets](../06-Profile-and-Preflight.md#deriving-the-targets) describes. The reference layout [`deploy/layouts/ssh/fleet.yaml`](https://github.com/athrael-soju/Narwhal/blob/main/deploy/layouts/ssh/fleet.yaml) shows a whole file.
+
+`init` also writes `narwhal-fleet-secrets.yaml` at mode 0600, which `spec.ssh.secretsFile` names: `routerToken`, a new control token, and with `--engine-key`, `engineKey`, a new engine API key. For a host that logs in with a password, add `sshPasswords: {node-1: <password>}` to it.
 
 To have the `model` stage fetch the checkpoint, give `--model hf://<owner>/<name>` or `s3://<bucket>/<prefix>`. `init` fetches the checkpoint once into the workstation cache, `runs/models`, which the `model` stage reads. It pins a Hub source to the commit that `main` names and writes the tree digest it found. The stage copies the tree to `~/narwhal/models/<name>` on each engine host.
 
@@ -95,7 +94,7 @@ The standby router runs on the second host. HAProxy and [`narwhal-witness`](../.
 
 The third host needs no GPU and no checkpoint. List a small host with Docker. `init` marks it `engines: false`, places no engine on it, and gives it HAProxy and the witness wherever it comes in `--hosts`. Open port 8470 on it to both router hosts.
 
-Clients send requests to HAProxy at `spec.ssh.loadBalancer.url`, port 8080 on that host. The fleet keeps serving through the loss of any one host. [Starting the router pair](../07-Serve-and-Measure.md#starting-the-router-pair) covers the stages it adds.
+Clients send requests to HAProxy at `spec.ssh.loadBalancer.url`, port 8080 on that host. The loss of the third host stops HAProxy and the witness. [Starting the router pair](../07-Serve-and-Measure.md#starting-the-router-pair) covers the stages it adds.
 
 ## Checking, running and following the fleet
 
@@ -109,7 +108,7 @@ Each command reads `narwhal-fleet.yaml` and keeps its run in `.narwhal/runs/firs
 
 `plan` checks every field and [each host](../../cli/Deploy.md#what-plan-checks-on-each-host): its Docker daemon, the fleet's ports and listen addresses, the checkpoint directory and the engine image. To [estimate the first-token budget](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run), it reads `config.json` on engine 1's host and the GPUs and HCA ports of each engine host. It prints each stage and why `run` would run it.
 
-`run` runs the stages from `access` to `monitoring`. This takes as long as hashing the checkpoint, starting the engines, profiling and calibrating. When a stage fails, fix the cause that `run` prints and run `run` again. It resumes at the failed stage.
+`run` runs the stages from `access` to `monitoring`. When a stage fails, fix the cause that `run` prints and run `run` again. It resumes at the failed stage.
 
 `narwhal fleet status` reports the router, its lease and every engine. It reaches the router over SSH, as `status` reaches the hosts, so it needs no tunnel.
 
@@ -136,4 +135,4 @@ curl -fsS http://127.0.0.1:18000/v1/completions \
 narwhal deploy down
 ```
 
-`down` stops what the run started and keeps the run directory, so a later `run` starts the fleet again.
+`down` stops what the run started and keeps the run directory; a later `run` starts the fleet again.

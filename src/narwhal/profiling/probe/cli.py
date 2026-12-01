@@ -38,12 +38,10 @@ def _int_list(text: str) -> tuple[int, ...]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the profiling CLI."""
     return results.invoke("narwhal-profile", argv, _main, operation="profile")
 
 
 def _main(argv: list[str]) -> int:
-    """Parse one profiling operation."""
     ap = argparse.ArgumentParser(
         description="Measure live prefill/decode curves into fleet profiles.path, refit saved "
         "TTFT samples, or merge measured role mixes. Refits and merges use --out and write "
@@ -226,7 +224,6 @@ def _main(argv: list[str]) -> int:
         ap.error("--router-url and --no-router apply only to live profiling")
     if args.router_url is not None and not args.router_url.startswith(("http://", "https://")):
         ap.error("--router-url takes an http:// or https:// URL")
-    # Only live profiling sends requests to engines, so only it serves metrics.
     if args.metrics_url is not None and not live:
         ap.error("--metrics-url applies only to live profiling")
     metrics_url = tool_metrics_url(ap, args.metrics_url) if live else None

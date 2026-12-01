@@ -1,5 +1,3 @@
-"""Evaluate the dashboard's Deployment row and the host-down alert with promtool."""
-
 from __future__ import annotations
 
 import json
@@ -34,7 +32,6 @@ REBOOT = "1x40 0x20 1x20"
 
 
 def deployment_panel(title: str, ref: str = "A") -> str:
-    """Return the `ref` query of the Deployment row panel `title`, as the dashboard runs it."""
     served = artifacts.narwhal_dashboard(SHIPPED)
     [panel] = [
         element["spec"]
@@ -103,7 +100,6 @@ class DeploymentRowTests(unittest.TestCase):
             inputs += series("narwhal_fabric_edge_measured_gbps", f'{base},edge="n1-n2"', "80x40")
             inputs += series("narwhal_deployment_last_passed_timestamp_seconds", base, "0x40")
             inputs += series("narwhal_deployment_updated_timestamp_seconds", base, "50x40")
-        # Another fleet's failed stage stays out of this fleet's row.
         inputs += series(
             "narwhal_deployment_stage_state",
             'job="narwhal-router",instance="c:8000",fleet="fleet-b",stage="install",'
@@ -234,8 +230,6 @@ class DeploymentRowTests(unittest.TestCase):
         return lines
 
     def test_router_alerts_hold_within_each_of_two_fleets(self):
-        # In each fleet one router is active and ready. Fleet A's other router is down, and
-        # fleet A's active router ejects an engine at a lower epoch than fleet B's.
         a = 'job="narwhal-router",instance="a:8000",fleet="fleet-a"'
         b = 'job="narwhal-router",instance="b:8000",fleet="fleet-b"'
         c = 'job="narwhal-router",instance="c:8000",fleet="fleet-b"'
@@ -258,16 +252,12 @@ class DeploymentRowTests(unittest.TestCase):
         ejected = {"job": "narwhal-router", "instance": "d:8000", "fleet": "fleet-a"}
         tests = [
             "    alert_rule_test:",
-            # Fleet A's own active router leaves its down router a standby to restart.
             *self.alert_at(300, "NarwhalRouterDown", []),
             *self.alert_at(300, "NarwhalStandbyRouterDown", [down]),
-            # One ready router in each fleet is not two at once.
             *self.alert_at(300, "NarwhalMultipleRoutersReady", []),
-            # Fleet B's higher epoch does not hide fleet A's lease holder.
             *self.alert_at(300, "NarwhalEngineEjected", [ejected], value="1"),
         ]
         self.run_promtool(inputs, tests)
-        # Without router d, fleet A has no active router, and fleet B's does not stand in.
         tests = [
             "    alert_rule_test:",
             *self.alert_at(300, "NarwhalRouterDown", [down]),
@@ -301,7 +291,6 @@ class DeploymentRowTests(unittest.TestCase):
             base = f'job="narwhal-router",instance="{router}",fleet="fleet-a"'
             inputs += series(name, f'{base},iid="n1",node="gpu-a"', "1x70")
             inputs += series(name, f'{base},iid="n2",node="gpu-b"', values)
-        # Another fleet's lost node pages for that fleet alone.
         other = 'job="narwhal-router",instance="c:8000",fleet="fleet-b",iid="n1",node="gpu-c"'
         inputs += series(name, other, "1x70")
         lost = {"fleet": "fleet-a", "iid": "n2", "node": "gpu-b"}
@@ -332,7 +321,6 @@ class DeploymentRowTests(unittest.TestCase):
         self.run_promtool(inputs, tests)
 
     def test_a_fleet_with_one_router_raises_no_pair_alert(self):
-        # No standby: the only router is active and ready at lease epoch 0, and ejects an engine.
         router = 'job="narwhal-router",instance="a:8000",fleet="fleet-a"'
         labels = {"job": "narwhal-router", "instance": "a:8000", "fleet": "fleet-a"}
         inputs = [
@@ -354,7 +342,6 @@ class DeploymentRowTests(unittest.TestCase):
         self.run_promtool(inputs, tests)
 
     def test_a_fleets_only_router_that_admits_nothing_pages(self):
-        # Fleet B's ready router does not stand in for fleet A's only router.
         router = 'job="narwhal-router",instance="a:8000",fleet="fleet-a"'
         other = 'job="narwhal-router",instance="c:8000",fleet="fleet-b"'
         inputs = [

@@ -6,7 +6,7 @@ description: Fabric qualification, CLI precedence, request journal and configura
 
 ## Fabric workload qualification
 
-[`narwhal deploy fabric`](../cli/Deploy.md#fabric-qualification) sizes the budgets and measures the edges from the workstation. It reads the [fabric inputs](04-Deployment-Inputs.md#fabric-qualification-inputs), the installed package and the hosts, and writes every record on this page into its output directory at mode 0600.
+[`narwhal deploy fabric`](../cli/Deploy.md#fabric-qualification) sizes the budgets and measures the edges from the workstation. It writes every record on this page into its output directory at mode 0600.
 
 ### Budget
 
@@ -20,7 +20,7 @@ Each cache group has one `budget.json`, `fabric-budget/<representative>/budget.j
 
 On vLLM and TensorRT-LLM, the payload is the padded-page bound of the captured `cache-layout.json`, copied beside the budget. The budget records its SHA-256, the image identity and the launch-plan hash. The layout must name this model configuration and launch record. On vLLM, every TP rank must resolve one KV cache layout, which the budget records as `kv_cache_layout`.
 
-On SGLang, the payload is the mean measured handoff of the representative's `transfer.json`, schema `narwhal.kv-transfer-measurement` version 1, from [`narwhal deploy transfer-measure`](../deploy/04-Qualify-Fabric.md#measuring-kv-handoffs). The packaged measurement tool, `transfer_measure.py`, runs on each engine's host. It puts the engine's decode peer in the decode role. When the peer already serves decode, the tool switches it out and back first. It sends eight handoffs of `spec.fabric.workload.promptTokens` tokens, then returns the peer to the role it found.
+On SGLang, the payload is the mean measured handoff of the representative's `transfer.json`, schema `narwhal.kv-transfer-measurement` version 1, from [`narwhal deploy transfer-measure`](../deploy/04-Qualify-Fabric.md#measuring-kv-handoffs).
 
 `transfer.json` holds:
 
@@ -72,4 +72,4 @@ Before publishing a result, replace the engine URLs in its fleet file and remove
 
 ## Operational sequence
 
-Follow the [deployment sequence](../Deploy.md#deployment-sequence). Measure capacity again after you change the engine build, or the queueing, concurrency, retry, KV handoff timeout or byte-limit settings.
+Measure capacity again after you change the engine build, or the queueing, concurrency, retry, KV handoff timeout or byte-limit settings.

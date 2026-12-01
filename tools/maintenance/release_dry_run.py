@@ -2,7 +2,8 @@
 
 `make release-dry-run` runs this. It builds the narwhal and narwhal-host images, writes the
 manifest and packages the chart as the release workflow does, and pushes them to a
-`registry:3` container on a loopback port. It signs them with a throwaway cosign key and
+`registry:3` container on a loopback port. It checks each tag against the build as the sign
+job does, then signs them with a throwaway cosign key and
 checks that each signature verifies only with that key. It then pulls the chart back and
 checks that it renders with no values file and that every image default names the manifest's
 image. `--registry localhost:<port>` uses a registry that already listens on a loopback port,
@@ -42,12 +43,9 @@ REGISTRY_IMAGE = (
 SOURCE = "https://github.com/athrael-soju/Narwhal"
 # A closed loopback port: a proxied request fails at once. Go programs never proxy loopback.
 DEAD_PROXY = "http://127.0.0.1:9"
-# Sign with the key alone: no signing config, no Fulcio, no transparency log upload. The
-# signature is a Sigstore bundle stored as an OCI referrer, as the release workflow's are.
 OFFLINE_SIGN = (
     "--yes", "--tlog-upload=false", "--use-signing-config=false", "--new-bundle-format=true"
 )  # fmt: skip
-# Verify with the key alone, without a transparency log entry.
 OFFLINE_VERIFY = ("--insecure-ignore-tlog=true", "--new-bundle-format=true")
 
 
@@ -229,6 +227,16 @@ def dry_run(
             sha256=release_manifest.sha256(manifest.encode()),
             images={image: entry.reference for image, entry in manifest.images.items()},
         )
+        charted = {chart: f"{address}/charts/{chart}@{digest}" for chart, digest in pushed.items()}
+        release_artifacts.check_pushed(version, manifest.encode(), built, charted)
+        swapped = dict(built, narwhal=f"{address}/narwhal@{built['narwhal-host'].split('@')[1]}")
+        try:
+            release_artifacts.check_pushed(version, manifest.encode(), swapped, charted)
+        except ValueError:
+            pass
+        else:
+            raise SystemExit("check-pushed accepted an image digest this run did not build")
+        report("pushed", images=sorted(built), charts=sorted(charted))
 
         keys = scratch / "keys"
         other = scratch / "other"

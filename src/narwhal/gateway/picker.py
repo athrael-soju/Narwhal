@@ -1,13 +1,4 @@
-"""Pick the router that holds the router Lease, and only that router.
-
-A router pair on Kubernetes elects its primary through a `coordination.k8s.io` Lease whose
-`holderIdentity` is `<router id>:<process id>`. The picker answers with the address of the
-holder pod while the Lease names a holder that the picker saw renew within the lease duration,
-less the safety margin and `EVENT_DELAY_S`. The pod of the holder must be Ready, not being
-deleted and have an address, and its router container must be the one that ran when the picker
-first saw this holder at this epoch. Otherwise the picker picks nothing and names why, and the
-gateway answers 503. It never picks the other router.
-"""
+"""Pick the router that holds the router Lease, and only that router."""
 
 from __future__ import annotations
 
@@ -20,13 +11,10 @@ from typing import Any
 
 from ..runtime.lease import DEFAULT_SAFETY_MARGIN_S
 
-# The container of a router pod that runs the router.
 ROUTER_CONTAINER = "router"
-# The time that a renewal may take from the holder sending it to the picker hearing it, through
-# the write of the API server and the watch. The picker allows for it before the holder fences.
+# A renewal's travel time from holder to picker. The picker allows for it before the holder fences.
 EVENT_DELAY_S = 0.5
 
-# Why no router was picked: the `reason` label of the no-router counter.
 NO_LEASE = "no_lease"
 RELEASED = "released"
 UNCONFIRMED = "lease_unconfirmed"
@@ -60,12 +48,10 @@ class LeaseView:
 
     @property
     def pod(self) -> str:
-        """The holder's pod: its router id, before the process id."""
         return self.holder.rpartition(":")[0] or self.holder
 
     @property
     def term(self) -> tuple[str, str, int]:
-        """The holder's term: the Lease object, the holder and the epoch it holds."""
         return (self.uid, self.holder, self.epoch)
 
 
@@ -93,10 +79,7 @@ def endpoint(address: str, port: int) -> str:
 
 
 def pod_view(pod: Mapping[str, Any], port: int) -> PodView:
-    """Return a router pod as the picker sees it.
-
-    A pod that is being deleted is not ready.
-    """
+    """Return a router pod as the picker sees it."""
     metadata = pod.get("metadata") or {}
     status = pod.get("status") or {}
     address = str(status.get("podIP") or "")
@@ -143,11 +126,7 @@ def lease_view(lease: Mapping[str, Any], written_at: float | None) -> LeaseView:
 
 
 class Picker:
-    """The router pair's Lease and pods as last observed, and the picks made from them.
-
-    The watches call `observe_lease` and `observe_pod` from their threads. The streams of the
-    gateway call `pick`. One lock orders the calls, and none blocks.
-    """
+    """The router pair's Lease and pods as last observed, and the picks made from them."""
 
     def __init__(
         self,
@@ -171,7 +150,6 @@ class Picker:
         self._lease: LeaseView | None = None
         self._lease_read = False
         self._pods: dict[str, PodView | None] = {}
-        # The holder's term, and its router container when the picker first saw it ready then.
         self._bound: tuple[tuple[str, str, int], str] | None = None
         self.picks: Counter[str] = Counter()
         self.refusals: Counter[str] = Counter()
@@ -179,10 +157,7 @@ class Picker:
         self.held = 0
 
     def stale_after(self, duration_s: float) -> float:
-        """Return the seconds after a renewal of a `duration_s` Lease that the picker stops picking.
-
-        The holder may then fence.
-        """
+        """Return the seconds after a renewal of a `duration_s` Lease that picking stops."""
         return duration_s - self.safety_margin_s - EVENT_DELAY_S
 
     @property
@@ -204,7 +179,6 @@ class Picker:
             else:
                 new = lease_view(lease, now if written else None)
                 if old is not None and (old.uid, old.version) == (new.uid, new.version):
-                    # A version the picker already holds was written when it first saw it.
                     self._lease_read = True
                     return
             if self._lease_read and (old and old.term) != (new and new.term):
@@ -235,9 +209,7 @@ class Picker:
     def pick(self, subset: Collection[str] | None = None, *, count: bool = True) -> Pick:
         """Return the holder's endpoint, or why there is none.
 
-        `subset` is the list of `ip:port` endpoints that the gateway sends, when it sends one. The
-        pick must come from that list. A pick with `count` False is a look that the metrics do not
-        count, as a held request takes while it waits.
+        `subset` limits the pick to those `ip:port` endpoints. `count` False looks without counting.
         """
         with self._lock:
             found = self._choose(subset)

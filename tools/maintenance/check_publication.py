@@ -33,8 +33,7 @@ def private_path(name: str) -> bool:
             and name.endswith(".json")
             and name != "config/hosts.example.json"
         )
-        # The fleet control service's private configurations name hosts and hooks. They stay
-        # unpublishable on any checkout that holds one.
+        # Private fleet-control configurations name hosts and hooks.
         or (name.startswith("config/fleet-control.") and name.endswith(".json"))
         or (
             name.startswith("config/fleet.")
@@ -78,7 +77,6 @@ def main() -> int:
             if PRIVATE_KEY.search(content):
                 reasons.append("private key material")
         if reasons:
-            # repr escapes control characters in filenames.
             print(f"{name!r}: {', '.join(reasons)}", file=sys.stderr)
             failed = True
     if failed:

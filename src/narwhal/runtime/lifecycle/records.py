@@ -1,5 +1,3 @@
-"""Lifecycle errors, drain records, readmission outcomes and membership change counts."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -23,11 +21,9 @@ class DrainRecord:
     new_process_start: float | None = None
     error: str = ""
     checks: list[str] = field(default_factory=list)
-    # The drain removes the engine from the fleet once it completes.
     leaving: bool = False
 
 
-# Outcomes of the joins and leaves a router process counts.
 JOIN_OUTCOMES = ("joined", "refused")
 LEAVE_OUTCOMES = ("left", "refused", "cancelled")
 
@@ -69,9 +65,6 @@ class ValidationOutcome:
         self.fabric[iid] = self.fabric.get(iid, 0) + 1
 
     def fabric_only(self, iid: str) -> bool:
-        """Return whether the engine failed only KV transfers.
-
-        Every gate before them passed, as the fabric pairs run only then.
-        """
+        """Return whether the engine failed only KV transfers."""
         failures = self.failures.get(iid, [])
         return bool(failures) and len(failures) == self.fabric.get(iid, 0)

@@ -21,15 +21,13 @@ from .backend import (
 )
 from .check import check
 from .plan import BACKENDS, load, prepare
-from .start import READY_SECONDS, start, start_shared
+from .start import FAILURE_LOG_LINES, READY_SECONDS, print_output, start, start_shared
 
 
 def main(argv: list[str] | None = None) -> int:
     return results.invoke("narwhal-engine", argv, _main, operation="engine")
 
 
-# Optional actions. Each entry holds the action's description, the launch backends it runs
-# on, and the launcher capability it requires.
 CAPTURE_ACTIONS: dict[str, tuple[str, str, type]] = {
     "measure-cache": (
         "Run a temporary sizing container from a checked, unused plan; write "
@@ -52,6 +50,7 @@ ACTIONS = (
     "measure-cache",
     "model-dimensions",
     "start",
+    "logs",
     "probe",
     "capture-cache",
     "start-shared",
@@ -88,6 +87,9 @@ def _main(argv: list[str]) -> int:
         "write model-dimensions.json (container only).",
         "start": "Start one serving container from a checked plan and record container.id; "
         "with --ready-seconds, wait for its health endpoint (container only).",
+        "logs": f"Print the last {FAILURE_LOG_LINES} lines of the output of the container that "
+        "start recorded, with the engine key and the routers' control token redacted "
+        "(container only).",
         "start-shared": "Start two to eight checked plans on one declared GPU, verify each "
         "engine's readiness and memory allowance, and record shared-start.json "
         "(container and native).",
@@ -125,7 +127,7 @@ def _main(argv: list[str]) -> int:
         help="directory with the engine pod's checkpoint.json and runtime-check.json; "
         "required for a Kubernetes plan. Refused for other plans",
     )
-    for command in ("check", "model-dimensions", "start", *capture_actions):
+    for command in ("check", "model-dimensions", "start", "logs", *capture_actions):
         public[command].add_argument(
             "--run", type=Path, required=True, help="prepared launch directory"
         )
@@ -279,6 +281,7 @@ def _main(argv: list[str]) -> int:
             {
                 "check": check,
                 "model-dimensions": model_dimensions,
+                "logs": print_output,
             }[args.command](run, plan)
     except (
         ValueError,

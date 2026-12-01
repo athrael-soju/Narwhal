@@ -17,6 +17,7 @@ from ...engines.attestation import (
     verify_attestation,
 )
 from ...engines.client import EngineClient, EngineError
+from ...engines.engine_key import EngineKey
 from ...engines.validation import can_consume, can_produce
 from ...profiling.calibration import CalibrationCheck, verify_calibration
 from ...profiling.probe.engine import engine_context_limit, make_prompt
@@ -96,10 +97,16 @@ async def gate_reach(cfg: FleetConfig, client: EngineClient, rep: Report) -> set
 
 
 async def gate_calibration(
-    cfg: FleetConfig, rep: Report, transport: httpx.AsyncBaseTransport | None = None
+    cfg: FleetConfig,
+    rep: Report,
+    transport: httpx.AsyncBaseTransport | None = None,
+    *,
+    key: EngineKey | None = None,
 ) -> CalibrationCheck:
     print("calibration")
-    check = await verify_calibration(cfg, transport=transport)
+    check = await verify_calibration(
+        cfg, transport=transport, key=key or EngineKey(cfg, transport=transport)
+    )
     if check.status == "uncalibrated":
         rep.warn(
             "first-token deadline has no calibration evidence; run "
@@ -120,8 +127,11 @@ async def gate_contract(
     live: set[str],
     rep: Report,
     transport: httpx.AsyncBaseTransport | None = None,
+    *,
+    key: EngineKey | None = None,
 ) -> set[str]:
     print("contract")
+    key = key or EngineKey(cfg, transport=transport)
     backend = load_backend(cfg.backend)
     label = backend.label
     declared = cfg.engine_contract
@@ -136,17 +146,22 @@ async def gate_contract(
     observed: dict[str, str] = {}
     unsafe: set[str] = set()
     models: dict[str, dict] = {}
-    async with httpx.AsyncClient(timeout=cfg.health_timeout_s, transport=transport) as client:
+    # The client sends the key only with version reads, never to a sidecar.
+    async with httpx.AsyncClient(
+        timeout=cfg.health_timeout_s, transport=transport, event_hooks=key.hooks()
+    ) as client:
         for spec in cfg.engines:
             if spec.iid not in live:
                 rep.skip(f"{spec.iid} contract: unreachable")
                 continue
             try:
                 if declared is None:
-                    version = await backend.identity.version(client, spec.url, cfg.engine_headers())
+                    version = await backend.identity.version(client, spec.url, key.headers)
                     identity = None
                 else:
-                    identity = await fetch_spec_identity(cfg, spec, transport=transport)
+                    identity = await fetch_spec_identity(
+                        cfg, spec, transport=transport, event_hooks=key.hooks()
+                    )
                     version = identity.version
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
                 subject = "identity" if declared is not None else "version"
@@ -207,12 +222,13 @@ async def gate_model(
     live: set[str],
     rep: Report,
     transport: httpx.AsyncBaseTransport | None = None,
+    *,
+    key: EngineKey | None = None,
 ) -> set[str]:
     print("model")
     incompatible: set[str] = set()
-    async with httpx.AsyncClient(
-        timeout=15.0, transport=transport, headers=cfg.engine_headers()
-    ) as c:
+    key = key or EngineKey(cfg, transport=transport)
+    async with key.client(timeout=15.0, transport=transport) as c:
         for spec in cfg.engines:
             if spec.iid not in live:
                 rep.skip(f"{spec.iid} model: unreachable")
@@ -259,15 +275,17 @@ async def gate_pace(
     tolerance: float = 1.5,
     repeats: int = 2,
     transport: httpx.AsyncBaseTransport | None = None,
+    *,
+    key: EngineKey | None = None,
 ) -> set[str]:
     print("pace")
+    key = key or EngineKey(cfg, transport=transport)
     backend = load_backend(cfg.backend)
     dialect = backend.dialect
     kv = backend.connector(cfg.connector)
     switcher = backend.role_switcher(cfg.connector)
-    # A rendezvous engine prefills only beside a decode peer.
     pairing, launches = await paired_transport(
-        lambda: transport or httpx.AsyncHTTPTransport(),
+        lambda: key.transport(transport or httpx.AsyncHTTPTransport()),
         kv,
         dialect,
         [spec for spec in cfg.engines if spec.iid in live],
@@ -286,7 +304,8 @@ async def gate_pace(
     async with httpx.AsyncClient(
         timeout=cfg.prefill_timeout_s,
         transport=pairing or transport,
-        headers=cfg.engine_headers(),
+        headers=key.headers,
+        event_hooks=None if pairing is not None else key.hooks(),
     ) as c:
         for spec in cfg.engines:
             if spec.iid not in live:

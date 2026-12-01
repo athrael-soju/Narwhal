@@ -6,6 +6,7 @@ import httpx
 
 from ...backends import load as load_backend
 from ...config import FleetConfig
+from ...engines.engine_key import EngineKey
 from ...profiling.calibration import CalibrationCheck
 from ...profiling.generation import (
     bound_profiles,
@@ -69,10 +70,7 @@ def _recorded(entries: list[dict[str, object]], row: Profile) -> _Recorded | Non
 def _below_limit(
     iid: str, row: Profile, limit: int, source: str, recorded: _Recorded | None
 ) -> str | None:
-    """Describe a profile whose decode coverage stops below `limit`, with the fix that applies.
-
-    `recorded` is None when no evidence says how the sweep ran.
-    """
+    """Describe a profile whose decode coverage stops below `limit`, with the fix that applies."""
     measured = row.decode_max_requests
     if measured is None or measured >= limit:
         return None
@@ -147,7 +145,6 @@ def gate_profile(cfg: FleetConfig, rep: Report) -> ProfileStore:
         if problems:
             continue
         recorded = _recorded(evidence.get(spec.iid, []), p)
-        # Decode seats stop at the profiled maximum, whatever stopped the sweep.
         if (
             recorded is not None
             and recorded.limit is not None
@@ -180,8 +177,11 @@ async def gate_profile_generation(
     live: set[str],
     rep: Report,
     transport: httpx.AsyncBaseTransport | None = None,
+    *,
+    key: EngineKey | None = None,
 ) -> set[str]:
     unsafe: set[str] = set()
+    key = key or EngineKey(cfg, transport=transport)
     identity = load_backend(cfg.backend).identity
     evidence, _ = measured_evidence(cfg.profiles_path.with_suffix(".samples.json"))
     for spec in cfg.engines:
@@ -191,7 +191,7 @@ async def gate_profile_generation(
         if not profiles:
             continue
         try:
-            generation = await read_generation(cfg, spec, transport=transport)
+            generation = await read_generation(cfg, spec, transport=transport, key=key)
         except (httpx.HTTPError, ValueError, KeyError) as exc:
             rep.fail(
                 f"{spec.iid} profile generation unreadable: {exc}; "
@@ -214,14 +214,12 @@ async def gate_profile_generation(
         if not problems:
             rep.ok(f"{spec.iid} profile generation {generation.digest}")
         row = store.get(spec.iid)
-        # The router seats a contract fleet's engines up to the attested limit.
         if cfg.engine_contract is None or row is None or spec.iid in unsafe:
             continue
         attested = identity.sequence_limit(generation.document)
         if attested is None:
             continue
         recorded = _recorded(evidence.get(spec.iid, []), row)
-        # The profile gate already compared the profile with a recorded limit this high.
         if recorded is not None and recorded.limit is not None and recorded.limit >= attested:
             continue
         if warning := _below_limit(spec.iid, row, attested, "attested launch", recorded):
@@ -235,12 +233,7 @@ def gate_slo(
     rep: Report,
     calibration: CalibrationCheck | None = None,
 ) -> None:
-    """Check each engine's profile against the SLO targets, then the first-token budget.
-
-    With a measured or reused `calibration`, three values must fit within `slo.ttft_s`: the
-    first-token deadline, the prefill time of the longest calibrated input on the slowest
-    profiled engine, and the router overhead.
-    """
+    """Check each engine's profile against the SLO targets, then the first-token budget."""
     print("slo")
     for spec in cfg.engines:
         p = store.get(spec.iid)

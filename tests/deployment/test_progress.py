@@ -1,5 +1,3 @@
-"""What `narwhal deploy` shows in a terminal, and the plain lines it keeps everywhere else."""
-
 from __future__ import annotations
 
 import contextlib
@@ -31,7 +29,6 @@ from tests.deployment.deploy_hosts import Fleet
 from tests.deployment.test_deploy import one_host
 
 ENGINES = tuple(f"engine-{number}" for number in range(1, 9))
-# Stages a fleet on one host with one router and a staged checkpoint has no instance of.
 ABSENT = (MODEL_FETCH, ROUTER_PAIR, TRANSFER_MEASUREMENT)
 STAGES = list(DEPLOY_GRAPH.stages.values())[:-1]  # up to `monitoring`, as `run` goes
 
@@ -45,7 +42,6 @@ class Clock:
 
 
 def recording(width: int = 80, encoding: str = "utf-8") -> Console:
-    """Return a console that draws as a terminal `width` columns wide and keeps what it drew."""
     file = io.TextIOWrapper(io.BytesIO(), encoding=encoding)
     return Console(
         file=file,
@@ -60,7 +56,6 @@ def recording(width: int = 80, encoding: str = "utf-8") -> Console:
 
 
 def instances(stage) -> tuple[str, ...]:
-    """Return the instances of a deploy stage on one host that runs eight engines and one router."""
     if stage.capability in ABSENT or stage.scope == EDGE:
         return ()
     if stage.scope == WORKSTATION:
@@ -70,13 +65,15 @@ def instances(stage) -> tuple[str, ...]:
     )
 
 
+def known() -> dict[str, tuple[str, ...]]:
+    return {stage.name: instances(stage) for stage in STAGES if stage.scope not in ("G", EDGE)}
+
+
 def key(stage: str, instance: str) -> str:
     return f"{stage}[{instance}]" if instance else stage
 
 
 class Replay:
-    """Feeds a view the events of a run on the eight-engine fleet, a second for each attempt."""
-
     def __init__(self, width: int = 80, encoding: str = "utf-8", record: dict | None = None):
         self.clock = Clock()
         self.console = recording(width, encoding)
@@ -88,10 +85,9 @@ class Replay:
             now=self.clock,
             refresh_per_second=0,
         )
-        self.view.begin(STAGES, record or {"run_id": "7539debc852644ac", "stages": {}})
+        self.view.begin(STAGES, record or {"run_id": "7539debc852644ac", "stages": {}}, known())
 
     def run(self, stage, reasons=("no attempt yet",), *, only=None, fail=(), status="failed"):
-        """Run a stage's instances together: `only` those named, `fail` ending with `status`."""
         found = instances(stage)
         self.view.stage(stage.name, found)
         ran = [instance for instance in found if only is None or instance in only]
@@ -134,7 +130,6 @@ class ViewTests(unittest.TestCase):
             if found.name == "engine-start":
                 break
             replay.run(found)
-        # Five engines have started. Three are starting.
         start = stage("engine-start")
         replay.view.stage(start.name, ENGINES)
         for engine in ENGINES:
@@ -152,13 +147,12 @@ class ViewTests(unittest.TestCase):
         self.assertRegex(lines[3], r"^● 3 Validate engines +3 of 7 stages +0:29$")
         self.assertRegex(lines[4], r"^  ✓ engine-inspect +8/8 +0:08$")
         self.assertRegex(lines[7], r"^  ● engine-start +5/8 engine-6, engine-7, engine-8 +0:05$")
-        self.assertRegex(lines[8], r"^  · engine-probe$")
+        self.assertRegex(lines[8], r"^  · engine-probe +0/8$")
         self.assertRegex(lines[11], r"^· 4 Qualify fabric$")
         self.assertEqual(len(lines), 15)
         self.assertNotIn("attempt", frame)
 
     def test_a_gate_between_its_stages_waits_while_another_gate_runs(self):
-        # The stages of Discover and Install alternate: access, images, model, discover, roles.
         replay = Replay()
         replay.run(stage("access"))
         images = stage("images")
@@ -166,7 +160,7 @@ class ViewTests(unittest.TestCase):
         replay.view.decided(Decision(key(images.name, "node-1"), True, ("no attempt yet",)))
         replay.view.started(images.name, "node-1", 1)
         lines = [line.rstrip() for line in replay.frame().splitlines()]
-        self.assertRegex(lines[1], r"^· 1 Discover +1 of 3 stages, waits for images +0:01$")
+        self.assertRegex(lines[1], r"^· 1 Discover +1 of 2 stages, waits for images +0:01$")
         self.assertRegex(lines[2], r"^● 2 Install +0 of 2 stages +0:00$")
         self.assertRegex(lines[3], r"^  ● images +node-1 +0:00$")
         self.assertEqual(sum(line.startswith("● ") for line in lines), 1, lines)
@@ -183,7 +177,6 @@ class ViewTests(unittest.TestCase):
         self.assertRegex(lines[3], r"^  ● discover +0:00$")
         self.assertRegex(lines[4], r"^· 2 Install +1 of 2 stages, waits for discover +0:01$")
         self.assertEqual(sum(line.startswith("● ") for line in lines), 1, lines)
-        # Between two stages of one gate, the gate stays in progress.
         replay.clock.at += 1
         replay.view.passed(discover.name, "")
         replay.run(stage("roles"))
@@ -191,6 +184,21 @@ class ViewTests(unittest.TestCase):
         lines = [line.rstrip() for line in replay.frame().splitlines()]
         self.assertRegex(lines[2], r"^✓ 2 Install +ran 2 stages +0:02$")
         self.assertRegex(lines[3], r"^● 3 Validate engines +1 of 7 stages +0:08$")
+
+    def test_a_gate_counts_the_stages_that_run_and_those_it_cannot_know_yet_as_up_to(self):
+        replay = Replay()
+        for found in STAGES:
+            if found.name == "transfer-measure":
+                break
+            replay.run(found)
+        frame = replay.frame()
+        self.assertRegex(frame, r"(?m)^● 3 Validate engines +6 of 7 stages +0:\d\d$")
+        self.assertNotIn("transfer-measure", frame)
+        for name in ("transfer-measure", "cache-groups", "fabric-budget"):
+            replay.run(stage(name))
+        self.assertRegex(replay.frame(), r"(?m)^● 4 Qualify fabric +1 of up to 2 stages +0:01$")
+        replay.run(stage("fabric-edge"))
+        self.assertRegex(replay.frame(), r"(?m)^✓ 4 Qualify fabric +ran 1 stage +0:01$")
 
     def test_a_finished_run_leaves_seven_gate_lines_its_findings_and_where_the_fleet_answers(self):
         replay = Replay()
@@ -265,7 +273,6 @@ class ViewTests(unittest.TestCase):
                 break
             replay.hold(found)
         replay.run(stage("engine-start"), fail=("engine-4", "engine-6"))
-        # Longer than the terminal is wide.
         log = (
             "/srv/fleet/.narwhal/runs/eight/stages/engine-start/engine-4/attempt-2/logs/node-1.log"
         )
@@ -288,7 +295,6 @@ class ViewTests(unittest.TestCase):
         self.assertIn("─ engine-start[engine-4] failed ─", drawn)
         self.assertIn("│ node-1: blocked at remove the earlier engine container │", lines)
         self.assertIn("│ Also failed: engine-start[engine-6]", drawn)
-        # Each path and command is on one line, whatever the width, so it copies whole.
         self.assertIn(f"Log      {log}", lines)
         self.assertIn(f"Evidence {log.removesuffix('/logs/node-1.log')}", lines)
         self.assertIn("Recovery https://example.org/deploy/03-Validate-Engines/#preparing", lines)
@@ -366,7 +372,7 @@ class ViewTests(unittest.TestCase):
             console, now=lambda: 30.0, refresh_per_second=0, animated=True, heading=heading
         )
         view.began = 0.0
-        view.begin(STAGES, {"run_id": "0123456789abcdef"})
+        view.begin(STAGES, {"run_id": "0123456789abcdef"}, known())
         return console, view
 
     def test_an_animated_view_is_headed_by_the_logo_the_fleet_and_one_bar(self):
@@ -388,8 +394,7 @@ class ViewTests(unittest.TestCase):
         self.assertRegex(out, r"release 1\.2\.3  ·  node-1")
         self.assertIn(" 2 engines   ucx_tcp ", out)
         self.assertRegex(out, r"router  not started")
-        self.assertRegex(out, r"━+.* 4 of \d+ stages  0:30")
-        # One block for each engine: the first settled, the second running, the rest waiting.
+        self.assertRegex(out, r"━+.* 4 of up to 24 stages  0:30")
         waiting = "▁" * (len(ENGINES) - 2)
         self.assertRegex(out, rf"engine-inspect +▇[▄▅]{waiting} 1/{len(ENGINES)} +{ENGINES[1]}")
         self.assertIn("▸ node-1: inspect GPU devices (engine-inspect)", out)
@@ -450,13 +455,13 @@ class ViewTests(unittest.TestCase):
 
 
 class Heard(Observer):
-    """Keeps each event a pass reports, as a line."""
-
     def __init__(self) -> None:
         self.events: list[str] = []
 
-    def begin(self, stages, record) -> None:
+    def begin(self, stages, record, instances) -> None:
         self.events.append("begin " + " ".join(stage.name for stage in stages))
+        for name, found in instances.items():
+            self.events.append(f"known {name} {','.join(found)}".rstrip())
 
     def stage(self, name, instances) -> None:
         self.events.append(f"stage {name} {','.join(instances)}".rstrip())
@@ -475,8 +480,6 @@ class Heard(Observer):
 
 
 class ObserverTests(unittest.TestCase):
-    """What the stage runner tells its observer, on the harness's three stages."""
-
     def setUp(self):
         self.directory = Path(tempfile.mkdtemp()) / "run"
 
@@ -504,6 +507,9 @@ class ObserverTests(unittest.TestCase):
             self.run_with(third=fails),
             [
                 "begin first second third",
+                "known first",
+                "known second engine-1,engine-2",
+                "known third",
                 "stage first",
                 "runs first",
                 "started first 1",
@@ -525,6 +531,9 @@ class ObserverTests(unittest.TestCase):
             self.run_with(),
             [
                 "begin first second third",
+                "known first",
+                "known second engine-1,engine-2",
+                "known third",
                 "stage first",
                 "holds first",
                 "stage second engine-1,engine-2",
@@ -542,7 +551,7 @@ class ReporterTests(unittest.TestCase):
     def test_the_plain_reporter_prints_one_line_as_an_attempt_starts_and_one_as_it_passes(self):
         lines: list[str] = []
         reporter = progress.Reporter(lines.append)
-        reporter.begin(STAGES, {"run_id": "0" * 32, "stages": {}})
+        reporter.begin(STAGES, {"run_id": "0" * 32, "stages": {}}, known())
         reporter.stage("engine-start", ENGINES[:1])
         reporter.decided(Decision("engine-start[engine-1]", True, ("no attempt yet",)))
         reporter.started("engine-start", "engine-1", 2)
@@ -618,8 +627,6 @@ class ReporterTests(unittest.TestCase):
         )
 
 
-# The lines `run` prints outside a terminal after `down`, on the fake fleet's one host with two
-# engines. They are the usual lines, except for a stage whose containers are gone.
 PLAIN_RUN = """\
 Note: spec.ssh.standby is unset, so the fleet runs one router with no standby, lease or load \
 balancer: it has no router failover
@@ -673,8 +680,6 @@ Run <run> reached monitoring; 20 stage instances ran.
 
 
 class CommandTests(unittest.TestCase):
-    """The commands on the fake fleet's one host, outside a terminal and in one."""
-
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.fleet = Fleet(self.root)
@@ -689,11 +694,6 @@ class CommandTests(unittest.TestCase):
         self.addCleanup(os.chdir, cwd)
 
     def deploy(self, action: str, console: Console | None = None) -> tuple[int, str, str]:
-        """Run one command and return its exit code, its standard output and its standard error.
-
-        With `console`, it runs as in the terminal that console draws, and the standard output
-        includes what the console drew.
-        """
         out, err = io.StringIO(), io.StringIO()
         with (
             contextlib.redirect_stdout(out),
@@ -732,6 +732,23 @@ class CommandTests(unittest.TestCase):
         self.assertRegex(out, r"Prometheus +http://127\.0\.0\.1:9090")
         self.assertRegex(out, r"Ran +32 stage instances in \d+:\d\d; 0 held")
         self.assertRegex(out, r"(?m)^Next  narwhal deploy status .*--run ")
+
+    def test_a_run_tells_its_view_the_instances_the_fleet_file_decides(self):
+        told: dict = {}
+        begin = progress.View.begin
+
+        def heard(view, stages, record, instances):
+            told.update(instances)
+            begin(view, stages, record, instances)
+
+        with patch.object(progress.View, "begin", heard):
+            self.assertEqual(self.deploy("run", recording(100))[0], 0)
+        self.assertEqual(told["engine-start"], ("engine-1", "engine-2"))
+        self.assertEqual(told["router-start"], ("node-1",))
+        for name in ("model", "witness-start", "load-balancer", "transfer-measure"):
+            self.assertEqual(told[name], (), name)
+        self.assertNotIn("fabric-budget", told)
+        self.assertNotIn("fabric-edge", told)
 
     def test_in_a_terminal_down_prints_one_line_for_the_host(self):
         self.deploy("run")
@@ -774,12 +791,10 @@ class CommandTests(unittest.TestCase):
         self.assertIn(f"\nEvidence {evidence}\n", out)
         self.assertRegex(out, r"(?m)^Recovery https://\S+/deploy/05-Attest/#verifying-the-sidecar$")
         self.assertRegex(out, r"(?m)^Resume   narwhal deploy run$")
-        # Standard error that is no terminal keeps the lines a failure prints.
         self.assertIn("narwhal: deploy run: sidecar-verify[engine-1] failed: ", err)
         self.assertIn(f"Evidence: {evidence}", err)
         code, out, _ = self.deploy("status", recording(100))
         self.assertEqual(code, 1)
-        # A gate whose stages all passed takes one line. The one that stopped lists its own.
         self.assertRegex(out, r"(?m)^✓ 3 Validate engines +passed: 7 stages, 13 instances")
         self.assertNotRegex(out, r"(?m)^  ✓ engine-start")
         self.assertRegex(out, r"(?m)^✗ 5 Attest *$")

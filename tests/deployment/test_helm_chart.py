@@ -1,13 +1,3 @@
-"""Tests of the Helm chart.
-
-The chart gives the fleet controller only the access it uses, adds the admission policy that bounds
-what a fleet can run, and leaves the rest to the chart. The engine StatefulSet the controller builds
-runs the pod each plan rendered.
-
-The tests that render the chart need helm: HELM naming it, `helm` on PATH, or the one `make
-chart-tools` installs. They skip without it.
-"""
-
 import copy
 import json
 import os
@@ -40,26 +30,21 @@ from tools.maintenance import release_artifacts
 
 ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / "deploy" / "helm" / "narwhal"
-# `make chart-tools` installs the pinned helm in local/bin.
 LOCAL_HELM = ROOT / "local" / "bin" / "helm"
 HELM = (
     os.environ.get("HELM")
     or shutil.which("helm")
     or (str(LOCAL_HELM) if LOCAL_HELM.is_file() else None)
 )
-# What the engine image's own environment holds before the pod's variables.
 IMAGE_ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/root"}
 OBSERVABILITY = ROOT / "src" / "narwhal" / "observability" / "stack"
 SERVICES = f"{chart_fixtures.NAMESPACE}.svc.cluster.local"
 ROUTERS = [f"router-{n}.routers.{SERVICES}:8000" for n in (0, 1)]
 LOAD_BALANCER = f"haproxy.{SERVICES}:8000"
 SIDECAR = "attestation"
-# The engines' sidecars, as the controller lists them for the chart's Prometheus.
 SIDECARS = [f"engine-{n}.engines.{chart_fixtures.NAMESPACE}.svc:{9000 + n}" for n in (1, 2)]
-# The release the tests install, and the accounts the chart names after it.
 CONTROLLER = "fleet-controller"
 ENGINE_ACCOUNT = "fleet-engine"
-# The namespace's admission policy for pods and workloads. The Secret policy is separate.
 POD_POLICY = f"{chart_fixtures.NAMESPACE}-narwhal"
 
 
@@ -90,11 +75,7 @@ def defined(container: dict, role: str) -> dict[str, str]:
 
 
 def started(container: dict, role: str, specs: Path | None) -> tuple[list[str], dict]:
-    """Return the argv and environment of the process a container ends up running.
-
-    A step container of the chart runs the launcher, which replaces itself with its role's command.
-    `specs` holds the role's spec files there.
-    """
+    """Return the argv and environment of the process a container ends up running."""
     variables = defined(container, role)
     argv = [expand(part, variables) for part in container["command"]]
     environment = {**IMAGE_ENV, **variables}
@@ -338,11 +319,6 @@ def pod_templates(documents: list[dict]) -> list[tuple[str, dict]]:
 
 @unittest.skipUnless(HELM, "helm is not installed")
 class ChartTests(Rendering, unittest.TestCase):
-    """A release that installs a fleet with monitoring.
-
-    It covers the controller, its RBAC and the admission policy, and what stays in the chart.
-    """
-
     @classmethod
     def setUpClass(cls):
         cls.folder = tempfile.TemporaryDirectory()
@@ -406,12 +382,9 @@ class ChartTests(Rendering, unittest.TestCase):
         values = copy.deepcopy(self.values)
         values["controller"] = {"runAsUser": 0, "runAsGroup": 0}
         self.assertIn("/controller/runAsUser", self.helm(values).stderr)
-        # The engines' attestation sidecars run as a non-root user of their own.
         values = copy.deepcopy(self.values)
         values["sidecarUser"] = 0
         self.assertIn("/sidecarUser", self.helm(values).stderr)
-        # Not the controller's user, which its gate Jobs run as: they would read the
-        # sidecar's private files. Its group is the one the sidecar shares its evidence with.
         for controller in (10001, 20000):
             values = copy.deepcopy(self.values)
             values["sidecarUser"] = 10001
@@ -468,10 +441,8 @@ class ChartTests(Rendering, unittest.TestCase):
         values = {**chart_fixtures.values(), "releaseManifest": data.decode()}
         config = self.find_in(self.render(values), "ConfigMap", CONTROLLER)
         settings = json.loads(config["data"]["controller.json"])
-        # Byte for byte, so its SHA-256 is the one spec.release pins.
         self.assertEqual(settings["releaseManifest"].encode(), data)
         Settings.of(settings)
-        # With the cluster's Prometheus and Grafana, the chart runs neither image.
         config = self.find_in(
             self.render(chart_fixtures.cluster_monitoring()), "ConfigMap", CONTROLLER
         )
@@ -506,20 +477,14 @@ class ChartTests(Rendering, unittest.TestCase):
                 "runtimeClassNames": ["nvidia"],
                 "admissionPolicy": f"{chart_fixtures.NAMESPACE}-narwhal",
                 "keyCheckPeriodSeconds": 900,
-                # Export Jobs run the controller's own image, user and group.
                 "image": values["images"]["narwhal"],
-                # The release's images for a fleet that names none.
                 "hostImage": values["images"].get("host", ""),
                 "haproxyImage": values["images"].get("haproxy", release_manifest.HAPROXY_IMAGE),
-                # Each backend's tested engine image, which the chart's values pin, for a fleet
-                # that names no engine image.
                 "engineImages": values["images"].get("engines")
                 or release_manifest.tested_engines(),
                 "runAsUser": 10001,
                 "runAsGroup": 10001,
                 "fleet": "fleet",
-                # The manifest a fleet's spec.release pins, and the chart's own monitoring
-                # images, which that manifest must name.
                 "releaseManifest": "",
                 "prometheusImage": values["monitoring"]["prometheus"]["image"],
                 "grafanaImage": values["monitoring"]["grafana"]["image"],
@@ -553,7 +518,6 @@ class ChartTests(Rendering, unittest.TestCase):
             if "persistentVolumeClaim" in v
         }
         self.assertEqual(claims, {"fleet-state"})
-        # A changed setting restarts the controller.
         annotation = f"{fleet_resource.GROUP}/config-sha256"
 
         def digest(document: dict) -> str:
@@ -587,8 +551,6 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertEqual(settings["haproxyImage"], release_manifest.HAPROXY_IMAGE)
 
     def test_the_deployment_status_names_the_fleet_label_of_its_series(self):
-        # The controller names the fleet in the status the routers export by the label the
-        # chart's Prometheus gives every router series, the release name by default.
         for fleet in ("", "fleet-b"):
             with self.subTest(fleet=fleet):
                 values = copy.deepcopy(self.values)
@@ -621,7 +583,6 @@ class ChartTests(Rendering, unittest.TestCase):
             self.assertNotIn("*", (group, resource))
             self.assertNotIn(resource, ("secrets", "pods/exec", "pods/attach", "serviceaccounts"))
             self.assertNotEqual(group, "rbac.authorization.k8s.io")
-        # Only status is written on the fleet.
         fleet = {(r, v) for g, r, v, _ in rules(role) if g == fleet_resource.GROUP}
         self.assertEqual(
             {verb for resource, verb in fleet if resource == fleet_resource.PLURAL},
@@ -648,8 +609,6 @@ class ChartTests(Rendering, unittest.TestCase):
             binding["subjects"],
             [{"kind": "ServiceAccount", "name": CONTROLLER, "namespace": chart_fixtures.NAMESPACE}],
         )
-        # The policy the controller checks before it generates a Secret, bound to the
-        # namespace and denying, as the controller's Settings name it.
         name = f"{chart_fixtures.NAMESPACE}-narwhal-secrets"
         [config] = [
             d
@@ -703,7 +662,6 @@ class ChartTests(Rendering, unittest.TestCase):
             binding["subjects"],
             [{"kind": "ServiceAccount", "name": CONTROLLER, "namespace": chart_fixtures.NAMESPACE}],
         )
-        # Two releases of one name in two namespaces get two cluster roles.
         other = {(d["kind"], d["metadata"]["name"]) for d in self.render_in("other")}
         self.assertIn(("ClusterRole", "other-fleet-narwhal-nodes"), other)
         self.assertIn(("ValidatingAdmissionPolicy", "other-narwhal"), other)
@@ -741,9 +699,7 @@ class ChartTests(Rendering, unittest.TestCase):
                 },
             ],
         )
-        # The chart makes the Lease, so the routers need no create right. RBAC cannot limit create
-        # by name. A router that could create any Lease could take the controller's name while that
-        # Lease is missing.
+        # RBAC cannot limit create by name, so a router could take the controller's Lease name.
         lease = self.find("Lease", "narwhal-router")
         self.assertNotIn("spec", lease)
         # `helm uninstall` leaves it, as it leaves the state claim, so its epoch never goes back.
@@ -757,7 +713,6 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertFalse(
             self.find("ServiceAccount", "narwhal-router")["automountServiceAccountToken"]
         )
-        # No other Role in the release mentions Leases but the controller's own.
         for document in self.documents:
             if document["kind"] == "Role" and document["metadata"]["name"] not in (
                 "narwhal-router",
@@ -837,11 +792,9 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertEqual(json.loads(variables["hostPathPrefixes"]), values["modelHostPathPrefixes"])
         self.assertEqual(json.loads(variables["nfsServers"]), values["modelNfsServers"])
         self.assertEqual(json.loads(variables["nfsPathPrefixes"]), values["modelNfsPathPrefixes"])
-        # An NFS export lies in a listed directory, by the controller's own path rules.
         self.assertIn("variables.nfsPathPrefixes.exists(p,", validations)
         self.assertIn(f"v.nfs.path.matches(r'{fleet_resource._NORMALISED}')", validations)
         self.assertEqual(json.loads(variables["csiDrivers"]), values["modelCsiDrivers"])
-        # The rules the controller applies, written into the CEL as raw strings.
         for pattern in (
             fleet_resource.HOST_PATH_REFUSED,
             fleet_resource._NORMALISED,
@@ -851,7 +804,6 @@ class ChartTests(Rendering, unittest.TestCase):
             self.assertIn(f"matches(r'{pattern}')", validations)
         self.assertIn(json.dumps(list(objects.HOST_NETWORK_KINDS)), variables["hostNetworkGate"])
         self.assertIn(f"'{fleet_resource.GATE_LABEL}'", variables["hostNetworkGate"])
-        # Only the controller's model-fetch gate writes the model volume.
         self.assertIn(json.dumps(list(objects.MODEL_WRITE_KINDS)), variables["modelWriter"])
         self.assertIn("variables.controlled", variables["modelWriter"])
         self.assertIn("variables.modelWriter || variables.containers.all(", validations)
@@ -860,15 +812,11 @@ class ChartTests(Rendering, unittest.TestCase):
         values["runtimeClassNames"] = ["nvidia"]
         variables, _ = policy(values)
         self.assertEqual(json.loads(variables["runtimeClasses"]), ["nvidia"])
-        # Only the controller's own Deployment runs as its ServiceAccount, and only the
-        # controller's workloads mount the state claim.
         self.assertIn("variables.serviceAccount != '", validations)
         self.assertIn("v.persistentVolumeClaim.claimName == 'narwhal-state'", validations)
         self.assertIn("object.metadata.name == 'fleet-controller'", variables["controllerPath"])
-        # Only the controller's router StatefulSet and its pods run as the routers' account.
         self.assertIn(f"variables.serviceAccount != '{objects.ROUTER_ACCOUNT}'", validations)
         self.assertIn(f"variables.ownerName == '{objects.ROUTER_SET}'", variables["routerPath"])
-        # Every case the live check sends is one a fleet's objects or a refusal covers.
         self.assertTrue(chart_live.refused("fleet"))
         self.assertTrue(chart_live.workstation_refused("fleet"))
         for policy_values in chart_live.POLICIES:
@@ -878,19 +826,16 @@ class ChartTests(Rendering, unittest.TestCase):
     def test_the_policy_trusts_a_label_only_from_the_controller_or_the_pods_maker(self):
         document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
         variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
-        # A workload is the controller's when its ServiceAccount sends it.
         self.assertIn(
             f"variables.requester == 'system:serviceaccount:{chart_fixtures.NAMESPACE}:"
             f"{CONTROLLER}'",
             variables["trusted"],
         )
-        # A pod is a workload's when that workload's Kubernetes controller sends it.
         self.assertIn("'system:serviceaccount:kube-system:'", variables["madeByOwner"])
         for kind, maker in chart_live.MAKERS.items():
             self.assertIn(f"'{kind}': '{maker}'", variables["makers"])
         self.assertIn("variables.madeByOwner ? variables.owner", variables["trusted"])
         self.assertEqual(variables["requester"], "request.userInfo.username")
-        # The exemptions and the NetworkPolicy's peer labels need a trusted sender.
         self.assertIn("variables.controlled", variables["engine"])
         self.assertIn("variables.controlled", variables["hostNetworkGate"])
         self.assertIn(
@@ -902,16 +847,12 @@ class ChartTests(Rendering, unittest.TestCase):
             peer["podSelector"]["matchLabels"]["app.kubernetes.io/component"]
             for peer in self.find("NetworkPolicy", "fleet-routers")["spec"]["ingress"][0]["from"]
         }
-        # Every peer label but Prometheus's, which the chart's own Deployment carries.
         self.assertEqual(peers - {"prometheus"}, {"gate", "haproxy", "router"})
         kinds = variables["kinds"]
         for component in peers - {"prometheus"}:
             self.assertIn(f"'{component}':", kinds)
 
     def test_only_the_controller_sets_the_annotations_its_pods_are_read_by(self):
-        # The cluster's Prometheus scrapes each engine pod's sidecar at the port its
-        # attestation-port annotation names, on a node's host network. The sidecar waits for the
-        # checked-launch annotation. The policy reserves both annotations.
         document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
         variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
         validations = document["spec"]["validations"]
@@ -939,8 +880,6 @@ class ChartTests(Rendering, unittest.TestCase):
                 self.assertEqual(rule["reason"], "Forbidden")
 
     def test_the_readme_states_the_secret_grant_the_chart_makes(self):
-        # The Role always grants the controller create, and get on the two fleet Secrets. The grant
-        # does not depend on Grafana taking the generated login.
         role = self.find("Role", f"{CONTROLLER}-secrets")
         names = sorted(name for _, _, verb, name in rules(role) if verb == "get")
         named = " and ".join(f"`{n}`" for n in reversed(names))
@@ -951,13 +890,9 @@ class ChartTests(Rendering, unittest.TestCase):
     def test_a_pod_the_controller_made_stays_closed_to_ephemeral_containers(self):
         document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
         validations = [v["expression"] for v in document["spec"]["validations"]]
-        # Taking a pod's component label off, or changing it, would otherwise leave the
-        # ephemeral rule nothing to recognise the pod by.
         [relabel] = [v for v in validations if "variables.component == variables.oldComponent" in v]
         self.assertIn("!variables.podUpdate", relabel)
         self.assertIn("!(variables.oldComponent in variables.kinds)", relabel)
-        # The ephemeral rule also reads fields no update changes: the routers' token renews
-        # the router Lease, and an engine pod is on the host network.
         [ephemeral] = [v for v in validations if "variables.ephemeralChanged" in v]
         self.assertIn("!variables.guarded", ephemeral)
         variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
@@ -972,8 +907,7 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertIn("variables.oldComponent in variables.kinds", guarded)
 
     def test_an_update_that_keeps_a_workloads_template_passes_the_state_claim_rules(self):
-        # The garbage collector removes a finalizer or an owner reference from the controller's
-        # Deployment and its ReplicaSets as itself. Their templates mount the state claim's root.
+        # The garbage collector removes a finalizer or an owner reference as itself.
         document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
         variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
         self.assertEqual(
@@ -990,8 +924,6 @@ class ChartTests(Rendering, unittest.TestCase):
             self.assertEqual(rule.split()[:2], ["variables.workloadKept", "||"], rule)
 
     def test_only_the_controller_and_the_installer_change_an_image_of_a_guarded_pod(self):
-        # An update may change the image of a pod's containers and init containers. On a pod the
-        # ephemeral rule closes, only the controller and the chart's installer may change one.
         document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
         variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
         for name, source in (("images", "object"), ("oldImages", "oldObject")):
@@ -1019,7 +951,6 @@ class ChartTests(Rendering, unittest.TestCase):
 
     def test_helm_applies_no_workload_whose_label_the_policy_reserves(self):
         # Helm applies the chart's workloads as the installing user, whom the policy does not trust.
-        # A chart workload with a reserved label would fail every install and upgrade.
         document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
         variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
         reserved = set(re.findall(r"'([a-z-]+)': \[", variables["kinds"]))
@@ -1034,7 +965,6 @@ class ChartTests(Rendering, unittest.TestCase):
                 with self.subTest(workload):
                     labels = template["metadata"]["labels"]
                     self.assertNotIn(labels["app.kubernetes.io/component"], reserved)
-            # The controller runs the routers, and their lease is a Kubernetes Lease.
             kinds = {(d["kind"], d["metadata"]["name"]) for d in rendered}
             self.assertNotIn(("StatefulSet", "router"), kinds)
             self.assertNotIn(("PersistentVolumeClaim", "narwhal-lease"), kinds)
@@ -1103,7 +1033,6 @@ class ChartTests(Rendering, unittest.TestCase):
         values["networkPolicy"] = {"enabled": True, "monitoring": [cluster]}
         [rendered] = [d for d in self.render(values) if d["kind"] == "NetworkPolicy"]
         self.assertEqual(rendered["spec"]["ingress"][0]["from"][-1], cluster)
-        # Without the chart's Prometheus, no pod label it cannot reserve reaches the routers.
         values["monitoring"] = {"enabled": False}
         [rendered] = [d for d in self.render(values) if d["kind"] == "NetworkPolicy"]
         components = [
@@ -1157,7 +1086,6 @@ class ChartTests(Rendering, unittest.TestCase):
                 result = self.helm(values)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
-        # The checkout's chart names no Narwhal image, which only the release stamps.
         defaults = yaml.safe_load((CHART / "values.yaml").read_text())
         self.assertIn("/images/narwhal", self.helm(defaults).stderr)
 
@@ -1170,10 +1098,7 @@ class ChartTests(Rendering, unittest.TestCase):
         return [found["configMap"]]
 
     def mounted(self, deployment: str, volume: str) -> dict[str, str]:
-        """Return the files the chart's ConfigMaps give a Deployment's volume, by their path there.
-
-        A ConfigMap the chart does not render must be optional.
-        """
+        """Return the files the chart's ConfigMaps give a Deployment's volume, by path."""
         files = {}
         names = {d["metadata"]["name"] for d in self.documents if d["kind"] == "ConfigMap"}
         for source in self.sources(deployment, volume):
@@ -1192,7 +1117,6 @@ class ChartTests(Rendering, unittest.TestCase):
             [f"http://{router}" for router in ROUTERS],
             f"http://{LOAD_BALANCER}",
             sidecars=[f"http://{sidecar}" for sidecar in SIDECARS],
-            # The chart labels the series with the release name unless monitoring.fleet is set.
             fleet="fleet",
         )
         stage_artifacts(contract, root=staged)
@@ -1202,7 +1126,6 @@ class ChartTests(Rendering, unittest.TestCase):
             for path in prometheus.rglob("*")
             if path.is_file()
         }
-        # The sidecars' file comes from the ConfigMap the controller writes.
         from tests.deployment.test_kubernetes_objects import fleet
 
         sidecars = objects.sidecar_targets(fleet(), SIDECARS)
@@ -1230,7 +1153,6 @@ class ChartTests(Rendering, unittest.TestCase):
             if path.is_file()
         }
         self.assertEqual(self.mounted("grafana", "provisioning"), expected)
-        # The chart's dashboard is the one make observe stages.
         dashboard = json.loads((staged / "grafana-dashboards" / "narwhal.json").read_text())
         self.assertEqual(json.loads(chart_dashboard()), dashboard)
         [served] = self.mounted("grafana", "dashboards").values()
@@ -1245,8 +1167,6 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertEqual(
             json.loads(files[path.removeprefix("/etc/prometheus/")]), [{"targets": ROUTERS}]
         )
-        # The active router serves the engine targets through the load balancer, so a pair
-        # lists each engine once.
         [engines] = jobs["engines"]["http_sd_configs"]
         self.assertEqual(engines["url"], f"http://{LOAD_BALANCER}/narwhal/targets")
         [rules] = config["rule_files"]
@@ -1260,13 +1180,11 @@ class ChartTests(Rendering, unittest.TestCase):
             self.assertEqual(
                 job["relabel_configs"], [{"target_label": "fleet", "replacement": "fleet"}]
             )
-        # The sidecars' file is the controller's, which lists none before discover passes.
         jobs = {job["job_name"]: job for job in config["scrape_configs"]}
         [sidecars] = jobs["sidecars"]["file_sd_configs"]
         [path] = sidecars["files"]
         self.assertEqual(path, "/etc/prometheus/targets/sidecars.json")
         self.assertNotIn(path.removeprefix("/etc/prometheus/"), files)
-        # No Alertmanager by default: alerts show on the Prometheus alerts page only.
         [manager] = config["alerting"]["alertmanagers"]
         self.assertEqual(manager["static_configs"], [{"targets": []}])
         values = copy.deepcopy(self.values)
@@ -1288,8 +1206,6 @@ class ChartTests(Rendering, unittest.TestCase):
         )
 
     def test_prometheus_keeps_off_the_routers_nodes_unless_placed(self):
-        # A node lost with the active router takes the chart's Prometheus too, so the alerts about
-        # the loss come only after Prometheus moves.
         spec = self.find("Deployment", "prometheus")["spec"]["template"]["spec"]
         [term] = spec["affinity"]["podAntiAffinity"][
             "preferredDuringSchedulingIgnoredDuringExecution"
@@ -1321,7 +1237,6 @@ class ChartTests(Rendering, unittest.TestCase):
     def test_a_drain_takes_one_haproxy_pod_at_a_time(self):
         budget = self.find("PodDisruptionBudget", "fleet-haproxy")
         self.assertEqual(budget["spec"]["maxUnavailable"], 1)
-        # It selects the pods of the controller's HAProxy Deployment, which carry these labels.
         self.assertEqual(budget["spec"]["selector"]["matchLabels"], objects.labels(objects.HAPROXY))
         values = copy.deepcopy(self.values)
         values.setdefault("haproxy", {})["disruptionBudget"] = {"enabled": False}
@@ -1339,7 +1254,6 @@ class ChartTests(Rendering, unittest.TestCase):
         )
         [grafana] = self.find("Deployment", "grafana")["spec"]["template"]["spec"]["containers"]
         env = {item["name"]: item.get("value") for item in grafana["env"]}
-        # Nothing embeds the dashboards in frames, so neither Grafana allows it.
         self.assertNotIn("GF_SECURITY_ALLOW_EMBEDDING", env)
         self.assertNotIn("GF_SECURITY_ALLOW_EMBEDDING", compose["grafana"]["environment"])
         self.assertEqual(env["NARWHAL_PROMETHEUS_URL"], f"http://prometheus.{SERVICES}:9090")
@@ -1374,9 +1288,61 @@ class ChartTests(Rendering, unittest.TestCase):
         compose = yaml.safe_load((OBSERVABILITY / "compose.yml").read_text())["services"]
         enabled = env(values)
         self.assertEqual(enabled["GF_AUTH_ANONYMOUS_ENABLED"], "true")
-        # The Compose stack takes the same role when its start enables anonymous access.
         role = "GF_AUTH_ANONYMOUS_ORG_ROLE"
         self.assertEqual(enabled[role], compose["grafana"]["environment"][role])
+
+    def test_grafana_on_a_claim_takes_the_secrets_password_before_it_serves(self):
+        spec = self.find("Deployment", "grafana")["spec"]["template"]["spec"]
+        self.assertNotIn("initContainers", spec)
+        values = copy.deepcopy(self.values)
+        values["monitoring"]["grafana"]["storage"] = {"storageClassName": "local", "size": "1Gi"}
+        documents = self.render(values)
+        spec = self.find_in(documents, "Deployment", "grafana")["spec"]["template"]["spec"]
+        [reset] = spec["initContainers"]
+        [grafana] = spec["containers"]
+        self.assertEqual(reset["image"], grafana["image"])
+        mounts = grafana["volumeMounts"]
+        [data] = [m["name"] for m in mounts if m["mountPath"] == "/var/lib/grafana"]
+        self.assertEqual(
+            {v["name"]: v.get("persistentVolumeClaim") for v in spec["volumes"]}[data],
+            {"claimName": "grafana"},
+        )
+        self.assertEqual(reset["volumeMounts"], [{"name": data, "mountPath": "/var/lib/grafana"}])
+        self.assertEqual(
+            reset["env"], [e for e in grafana["env"] if e["name"].startswith("GF_SECURITY_ADMIN_")]
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            # A stand-in for the image's grafana binary records its arguments and standard input.
+            stand_in = Path(folder) / "grafana"
+            stand_in.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\ncat > "$0.stdin"\n')
+            stand_in.chmod(0o755)
+            result = subprocess.run(
+                reset["command"],
+                env={
+                    "PATH": f"{folder}:/usr/bin:/bin",
+                    "GF_SECURITY_ADMIN_PASSWORD": "password-from-the-secret",
+                    "GF_PATHS_HOME": "/usr/share/grafana",
+                    "GF_PATHS_CONFIG": "/etc/grafana/grafana.ini",
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                Path(f"{stand_in}.args").read_text().splitlines(),
+                [
+                    "cli",
+                    "--homepath",
+                    "/usr/share/grafana",
+                    "--config",
+                    "/etc/grafana/grafana.ini",
+                    "admin",
+                    "reset-admin-password",
+                    "--password-from-stdin",
+                ],
+            )
+            self.assertEqual(Path(f"{stand_in}.stdin").read_text(), "password-from-the-secret\n")
 
     def test_monitoring_values(self):
         disabled = copy.deepcopy(self.values)
@@ -1409,12 +1375,6 @@ class ChartTests(Rendering, unittest.TestCase):
 
 @unittest.skipUnless(HELM, "helm is not installed")
 class DefaultsTests(Rendering, unittest.TestCase):
-    """The released chart with no values file.
-
-    Only the release's stamps of the Narwhal and narwhal-host images are set on the chart's
-    defaults.
-    """
-
     @classmethod
     def setUpClass(cls):
         cls.values = chart_fixtures.defaults()
@@ -1542,9 +1502,6 @@ class DefaultsTests(Rendering, unittest.TestCase):
         }
         self.assertEqual(self.settings()["grafanaAdmin"], admin)
         self.assertEqual(Settings.of(self.settings()).grafana_admin, admin)
-        # The controller's own Role holds no Secret verb. The Secret admission policy lets its
-        # create make Grafana's login when the Secret is Opaque, immutable and owned by the
-        # Deployment grafana.
         self.assertEqual(self.secret_rules(), set())
         names, owner = self.secret_policy()
         self.assertIn('"grafana-admin"', names)
@@ -1598,19 +1555,13 @@ class DefaultsTests(Rendering, unittest.TestCase):
         self.assertFalse(kinds & {fleet_resource.KIND, "CustomResourceDefinition"})
 
 
-# The kinds the chart renders for the cluster's Prometheus Operator.
 OPERATOR_KINDS = ("ServiceMonitor", "PodMonitor", "ScrapeConfig", "PrometheusRule")
-# The target labels Prometheus Operator sets before a monitor's own relabelings, as `pod`,
-# `service`, `container` and `endpoint` of a ServiceMonitor's target.
+# The target labels Prometheus Operator sets before a monitor's relabelings.
 OPERATOR_LABELS = ("namespace", "service", "pod", "container", "endpoint")
 
 
 def relabel(labels: dict[str, str], relabelings: list[dict]) -> dict[str, str] | None:
-    """Return a target's labels after Prometheus applies `relabelings`, or None if dropped.
-
-    `relabelings` is in the Prometheus Operator form. It covers the actions the chart's monitors
-    use.
-    """
+    """Return a target's labels after Prometheus applies `relabelings`, or None if dropped."""
     labels = dict(labels)
     for step in relabelings:
         action = step.get("action", "replace").lower()
@@ -1637,12 +1588,6 @@ def relabel(labels: dict[str, str], relabelings: list[dict]) -> dict[str, str] |
 
 @unittest.skipUnless(HELM, "helm is not installed")
 class ClusterMonitoringTests(Rendering, unittest.TestCase):
-    """A release that leaves Prometheus and Grafana to the cluster.
-
-    It renders monitors, alert rules and a dashboard ConfigMap from the files the bundled stack
-    reads, selecting what the controller builds by its labels and ports.
-    """
-
     @classmethod
     def setUpClass(cls):
         cls.folder = tempfile.TemporaryDirectory()
@@ -1697,8 +1642,6 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         }
         self.assertEqual(len(chart_stack), 8)
         self.assertFalse(chart_stack & kinds)
-        # The chart runs no Prometheus, so the routers admit no pod by the Prometheus label.
-        # networkPolicy.monitoring admits the cluster's.
         policy = self.of("NetworkPolicy")
         components = [
             peer["podSelector"]["matchLabels"]["app.kubernetes.io/component"]
@@ -1773,7 +1716,6 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         ]
         self.assertIn(container["regex"], [c["name"] for c in template["spec"]["containers"]])
         self.assertEqual(container["regex"], SIDECAR)
-        # No other monitored Service or pod carries the labels a monitor selects.
         for selector, kinds, expected in (
             (monitor["selector"]["matchLabels"], ("Service",), [objects.ROUTER_SERVICE]),
             (
@@ -1806,10 +1748,6 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         self.assertIn(("GET", "/narwhal/targets"), objects.SERVING_ROUTES)
 
     def test_each_target_gets_the_bundled_job_address_and_fleet(self):
-        """Relabelled as Prometheus does, each target gets the bundled job, address and fleet label.
-
-        It also carries the namespace Prometheus Operator adds.
-        """
         router_endpoint = self.of("ServiceMonitor")["spec"]["endpoints"][0]
         for n, address in enumerate(ROUTERS):
             discovered = {
@@ -1828,9 +1766,6 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
                     "namespace": chart_fixtures.NAMESPACE,
                 },
             )
-        # Each sidecar is a target at the port the controller annotated its pod with, at the address
-        # its engine's attestation URL names. The other containers, and a pod not yet pinned, give
-        # no target.
         sidecar_endpoint = self.of("PodMonitor")["spec"]["podMetricsEndpoints"][0]
         annotation = "__meta_kubernetes_pod_annotation_" + re.sub(
             "[^a-zA-Z0-9_]", "_", fleet_resource.ATTESTATION_PORT
@@ -1866,14 +1801,12 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
             relabel({"__address__": "engine-1.engines:8100", "iid": "e1"}, scrape["relabelings"]),
             {"job": "engines", "instance": "engine-1.engines:8100", "iid": "e1", "fleet": "fleet"},
         )
-        # The jobs are those of prometheus.yml, which the alert rules match.
         alerts = (OBSERVABILITY / "prometheus-alerts.yml").read_text()
         self.assertLessEqual(set(re.findall(r'job="([^"]+)"', alerts)), set(self.jobs))
         self.assertLessEqual({"narwhal-router", "sidecars", "engines"}, set(self.jobs))
 
     def test_the_monitors_scrape_as_the_bundled_prometheus_does(self):
-        # The router rules count only samples of the last 30 seconds, so the cluster's
-        # Prometheus scrapes at the bundled interval rather than its own default.
+        # The router rules count samples of the last 30 seconds: scrape at the bundled interval.
         interval = self.config["global"]["scrape_interval"]
         self.assertEqual(self.of("ServiceMonitor")["spec"]["endpoints"][0]["interval"], interval)
         self.assertEqual(
@@ -1899,7 +1832,6 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
                 (other, "other", "fleet-b"),
             ):
                 spec = self.of(kind, documents)["spec"]
-                # Without a namespace selector, a monitor selects only its own namespace.
                 self.assertNotIn("namespaceSelector", spec)
                 [endpoint] = spec[endpoints]
                 [step] = [s for s in endpoint["relabelings"] if s.get("targetLabel") == "fleet"]
@@ -1920,33 +1852,27 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
             labels = self.of(kind)["metadata"]["labels"]
             self.assertEqual(labels["release"], "kube-prometheus-stack", kind)
             self.assertEqual(labels["app.kubernetes.io/managed-by"], "Helm", kind)
-        # A label of the value never replaces one of the chart's own.
         values = copy.deepcopy(self.values)
         values["monitoring"]["serviceMonitors"]["labels"]["app.kubernetes.io/name"] = "other"
         rule = self.of("PrometheusRule", self.render(values))
         self.assertEqual(rule["metadata"]["labels"]["app.kubernetes.io/name"], "narwhal")
 
     def test_the_alertmanager_url_is_refused_where_the_cluster_sends_the_alerts(self):
-        # The cluster's Prometheus reads the PrometheusRule and sends its alerts to the
-        # Alertmanager its own configuration names, so the value would do nothing.
         values = copy.deepcopy(self.values)
         values["monitoring"]["alertmanagerUrl"] = "http://alertmanager.monitoring:9093"
         result = self.helm(values)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unset monitoring.alertmanagerUrl", result.stderr)
-        # The chart's own Prometheus takes it.
         values = chart_fixtures.values()
         values["monitoring"]["alertmanagerUrl"] = "http://alertmanager.monitoring:9093"
         self.assertEqual(self.helm(values).returncode, 0)
 
     def test_cluster_monitoring_values(self):
-        # The chart's Grafana reads only the chart's Prometheus.
         values = chart_fixtures.values()
         values["monitoring"]["serviceMonitors"] = {"enabled": True}
         result = self.helm(values)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("set monitoring.dashboardConfigMap.enabled as well", result.stderr)
-        # The cluster's Grafana with the chart's Prometheus, which needs its image.
         values = chart_fixtures.values()
         values["monitoring"]["dashboardConfigMap"] = {"enabled": True}
         del values["monitoring"]["grafana"]["image"], values["monitoring"]["grafana"]["admin"]
@@ -1957,7 +1883,6 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         self.assertFalse({kind for kind, _ in kinds} & set(OPERATOR_KINDS))
         values["monitoring"]["prometheus"]["image"] = ""
         self.assertNotEqual(self.helm(values).returncode, 0)
-        # Labels are Kubernetes labels.
         cases = {
             "'bad key!'": lambda v: v["monitoring"]["serviceMonitors"]["labels"].update(
                 {"bad key!": "x"}
@@ -1981,9 +1906,6 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
                 self.assertIn(message, result.stderr)
 
 
-# The long-running pods that keep a ReadWriteMany claim, with the reason. The controller holds every
-# run directory on the state claim. Direct engines hand KV over through slot files on their shared
-# claim. docs/deploy/Kubernetes.md#storage-on-a-lost-node says to mount both soft.
 KEPT_RWX = {
     ("Deployment", f"{CONTROLLER}"): "narwhal-state",
     ("StatefulSet", "engine"): "narwhal-engine-shared",
@@ -1994,12 +1916,6 @@ PICKER = "fleet-endpoint-picker"
 
 @unittest.skipUnless(HELM, "helm is not installed")
 class LongRunningPodTests(Rendering, unittest.TestCase):
-    """A long-running pod mounts no ReadWriteMany claim unless it must.
-
-    A node cut off from an NFS server mounted `hard` cannot shut down while any pod's last unmount
-    of the share waits for the server.
-    """
-
     def held(self, documents: list[dict]) -> dict[tuple[str, str], set[str]]:
         """Each long-running workload, and the ReadWriteMany or state claims it mounts."""
         shared = {
@@ -2050,9 +1966,7 @@ class LongRunningPodTests(Rendering, unittest.TestCase):
                 )
                 self.assertIn(("Deployment", CONTROLLER), held)
                 if values.get("gateway", {}).get("mode") == "inferencePool":
-                    # The endpoint picker runs for as long as the pool does.
                     self.assertEqual(found[("Deployment", PICKER)], set())
-                # Prometheus and Grafana keep their data on ReadWriteOnce claims.
                 for document in documents:
                     if document["kind"] == "PersistentVolumeClaim" and document["metadata"][
                         "name"
@@ -2060,8 +1974,6 @@ class LongRunningPodTests(Rendering, unittest.TestCase):
                         self.assertEqual(document["spec"]["accessModes"], ["ReadWriteOnce"])
 
     def test_the_engines_the_controller_builds_mount_no_claim_but_the_models(self):
-        # The engine pods keep their records and the sidecar's evidence in an emptyDir, which
-        # the sidecar serves to the gate Jobs, and take its launch files from a ConfigMap.
         from tests.deployment.test_kubernetes_objects import INPUTS, fleet
 
         documents = objects.engines(fleet(), INPUTS["engines"])
@@ -2092,7 +2004,6 @@ class LongRunningPodTests(Rendering, unittest.TestCase):
                         )
 
     def test_the_held_claims_are_found(self):
-        # The checks above fail when a long-running pod mounts the state claim.
         from tests.deployment.test_kubernetes_objects import router_fleet
 
         documents = self.render(chart_fixtures.values())
@@ -2132,7 +2043,6 @@ class DirectEngineSetTests(unittest.TestCase):
             )
         )
         self.assertEqual(engines["command"], expected)
-        # The library path is the image's own, never the caller's.
         with patch.dict(os.environ, {"LD_LIBRARY_PATH": "/workstation/lib"}):
             again = chart_fixtures.direct_engines()
         self.assertEqual(again["env"], [{"name": "LD_LIBRARY_PATH", "value": "/app"}])
@@ -2167,8 +2077,6 @@ class DirectEngineSetTests(unittest.TestCase):
 
 @unittest.skipUnless(HELM, "helm is not installed")
 class DirectChartTests(Rendering, unittest.TestCase):
-    """The chart with engines that start directly from their image."""
-
     @classmethod
     def setUpClass(cls):
         cls.folder = tempfile.TemporaryDirectory()
@@ -2232,7 +2140,6 @@ class DirectChartTests(Rendering, unittest.TestCase):
         self.assertNotIn(self.values["directEngines"]["stateClaim"], claims)
 
     def test_direct_engines_need_no_exemption_from_the_admission_policy(self):
-        # Helm applies them as the installing user, so the policy trusts nothing about them.
         engine = self.find("StatefulSet", "engine")
         labels = engine["spec"]["template"]["metadata"]["labels"]
         self.assertEqual(labels["app.kubernetes.io/component"], "direct-engine")

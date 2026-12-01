@@ -1,13 +1,3 @@
-{{- /*
-The fleet controller: one pod that runs the stage graph for the namespace's NarwhalFleet. Its Role
-holds only the verbs the controller uses, and its ClusterRole only reads nodes and its own CRD. This
-Role has no verb on Secrets. secret-access.yaml grants the controller create on Secrets, which its
-admission policy bounds to the Secrets the controller generates. The controller has no verb on RBAC
-or pods/exec. The pod mounts no ServiceAccount token itself. The controller container alone mounts a
-projected one.
-*/ -}}
-{{- /* The users every other Narwhal pod runs as: the controller's, which its routers and gate
-Jobs also run as, and the Narwhal image's own. */ -}}
 {{- if has (int .Values.sidecarUser) (list (int .Values.controller.runAsUser) 10001) }}
 {{- fail "sidecarUser must differ from controller.runAsUser and from 10001, the Narwhal image's own user: the controller, its routers and its gate Jobs run as a Narwhal user, and would read the attestation sidecars' private files" }}
 {{- end }}
@@ -36,11 +26,9 @@ Jobs also run as, and the Narwhal image's own. */ -}}
 }}
 {{- $grafanaAdmin := include "narwhal.grafanaAdmin" . | fromJson }}
 {{- if $grafanaAdmin.generated }}
-{{- /* The controller creates Grafana's admin login once, owned by the Deployment grafana. */}}
 {{- $_ := set $settings "grafanaAdmin" (dict "secretName" $grafanaAdmin.secretName "userKey" $grafanaAdmin.userKey "passwordKey" $grafanaAdmin.passwordKey "owner" "grafana") }}
 {{- end }}
 {{- if and .Values.monitoring.enabled (not (.Values.monitoring.serviceMonitors).enabled) }}
-{{- /* The chart's own Prometheus and Grafana, which a fleet's spec.release must name. */}}
 {{- $_ := set $settings "prometheusImage" .Values.monitoring.prometheus.image }}
 {{- $_ := set $settings "grafanaImage" .Values.monitoring.grafana.image }}
 {{- end }}
@@ -64,13 +52,6 @@ metadata:
   labels:
     {{- include "narwhal.labels" (dict "root" . "component" "controller") | nindent 4 }}
 data:
-  # The chart's settings for the controller: its state claim, the engines' ServiceAccount, the
-  # cluster admin's model volume and RuntimeClass allow-lists, and the admission policy that bounds
-  # the fleet. They also hold how often the controller checks the engine API key, and the
-  # controller's image, user and group, which its export Jobs run as. They hold the narwhal-host and
-  # HAProxy images that a fleet naming none runs, the fleet label of its monitoring, and its
-  # Prometheus and Grafana images. Last, they hold the release manifest that a fleet's spec.release
-  # pins, and the Grafana admin Secret that the controller generates.
   controller.json: {{ $config | quote }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -80,32 +61,28 @@ metadata:
   labels:
     {{- include "narwhal.labels" (dict "root" . "component" "controller") | nindent 4 }}
 rules:
-  # The controller writes only a fleet's status.
   - apiGroups: [{{ include "narwhal.group" . | quote }}]
     resources: [{{ include "narwhal.fleet.plural" . | quote }}]
     verbs: [get, list, watch]
   - apiGroups: [{{ include "narwhal.group" . | quote }}]
     resources: [{{ printf "%s/status" (include "narwhal.fleet.plural" .) | quote }}]
     verbs: [patch]
-  # Gate and export Jobs. Every delete propagates in the background, so a Job takes its pods.
   - apiGroups: [batch]
     resources: [jobs]
     verbs: [get, list, watch, create, delete]
-  # Engine pods: pinning one to its node, and replacing one.
   - apiGroups: [""]
     resources: [pods]
     verbs: [get, list, watch, patch, delete]
   - apiGroups: [""]
     resources: [pods/log]
     verbs: [get]
-  # The engines, routers and HAProxy, and the gate inputs.
   - apiGroups: [""]
     resources: [configmaps, services]
     verbs: [get, list, watch, create, patch, delete]
   - apiGroups: [apps]
     resources: [statefulsets, deployments]
     verbs: [get, list, watch, create, patch, delete]
-  # Leader election. Create cannot name its object. Every other verb names the one Lease.
+  # Create cannot name its object.
   - apiGroups: [coordination.k8s.io]
     resources: [leases]
     verbs: [create]
@@ -113,7 +90,6 @@ rules:
     resources: [leases]
     resourceNames: [{{ $lease | quote }}]
     verbs: [get, update]
-  # router-start reads which router holds the routers' Lease, and never writes it.
   - apiGroups: [coordination.k8s.io]
     resources: [leases]
     resourceNames: [{{ include "narwhal.routerName" . | quote }}]
@@ -141,7 +117,6 @@ metadata:
   labels:
     {{- include "narwhal.labels" (dict "root" . "component" "controller") | nindent 4 }}
 rules:
-  # Discovery reads the nodes the fleet names.
   - apiGroups: [""]
     resources: [nodes]
     verbs: [get, list]
@@ -199,7 +174,6 @@ spec:
         runAsNonRoot: true
         runAsUser: {{ .Values.controller.runAsUser }}
         runAsGroup: {{ .Values.controller.runAsGroup }}
-        # The run directories on the state volume belong to the controller's group.
         fsGroup: {{ .Values.controller.runAsGroup }}
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
@@ -223,7 +197,6 @@ spec:
             - --settings
             - /etc/narwhal/controller.json
           env:
-            # The Lease holder's identity.
             - name: NARWHAL_POD_NAME
               valueFrom:
                 fieldRef:
@@ -249,8 +222,6 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
-        # The controller's token, which the kubelet renews before it expires, with the
-        # cluster's CA and the namespace.
         - name: api
           projected:
             defaultMode: 0444

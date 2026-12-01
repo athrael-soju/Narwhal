@@ -4,7 +4,7 @@ description: Deploy a Narwhal fleet on the GPU nodes of a Kubernetes cluster fro
 
 # Kubernetes
 
-This page deploys engine pods on every Ready, schedulable GPU node of a cluster, with a router pair behind HAProxy. The steps are the same for one node or several. [Deploying on Kubernetes](../Kubernetes.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
+This page deploys engine pods on every Ready, schedulable GPU node of a cluster, with a router pair behind HAProxy. [Deploying on Kubernetes](../Kubernetes.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
 
 The cluster admin provides these:
 
@@ -45,10 +45,10 @@ On nodes whose default container runtime exposes no GPUs, also set `engines.reso
 The controller works out the rest:
 
 - `access` takes the GPU resource the nodes' device plugin offers, such as `nvidia.com/gpu`. On nodes that offer more than one, set `engines.resources.gpu` to the one the engines request.
-- `discover` derives the engines from every Ready, schedulable node that offers the GPU resource, as [Engine topology](../../configuration/04-Deployment-Inputs.md#engine-topology) describes. Each node runs the fewest engines that keep two engines after the loss of any one node, with one GPU for each engine. Two nodes with two GPUs each run four engines, two on each node. One node with two GPUs runs two engines, one GPU each. Engine pods use the node's host network, so each engine on a node takes its own default ports. To use fewer nodes, set `engines.nodeCount`, which takes the first nodes by name, or `engines.nodeSelector`, which takes only the nodes that carry its labels. A cordoned node counts as not schedulable. So does a node with a taint that the engine pods do not tolerate. [Choosing the engine nodes](../Kubernetes.md#choosing-the-engine-nodes) describes this.
+- `discover` derives the engines from every Ready, schedulable node that offers the GPU resource, as [Engine topology](../../configuration/04-Deployment-Inputs.md#engine-topology) describes. Each node runs the fewest engines that keep two engines after the loss of any one node, with one GPU for each engine. To use fewer nodes, set `engines.nodeCount`, which takes the first nodes by name, or `engines.nodeSelector`, which takes only the nodes that carry its labels. [Choosing the engine nodes](../Kubernetes.md#choosing-the-engine-nodes) describes which nodes count.
 - The engines send KV over `ucx_tcp`, unless the fleet names an RDMA resource (see below).
-- The first `discover` reads the checkpoint's tree digest on every node. It refuses nodes that hold different trees and pins the tree they share. `status.model.treeSha256` reports it. Every later `discover` of the fleet refuses another tree. To choose the tree before the first `discover`, set `engines.model.treeSha256`, computed as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host.
-- The controller generates the routers' control token and the engine API key, each 32 random bytes in hex. It stores them in the Secrets `narwhal-router-token` and `narwhal-engine-key`. The fleet owns both Secrets. Deleting the fleet deletes them. To rotate either, create a Secret of your own and name it in `controlTokenSecret` or `engines.apiKeySecret`.
+- The first `discover` pins the checkpoint's tree digest, as [Discovering the engine nodes](../Kubernetes.md#discovering-the-engine-nodes) describes. To choose the tree before the first `discover`, set `engines.model.treeSha256`, computed as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host.
+- The controller generates the routers' control token and the engine API key. To rotate either, name a Secret of your own in `controlTokenSecret` or `engines.apiKeySecret`, as [Credentials](../Kubernetes.md#credentials) describes.
 - The engines run the release's tested engine image for the backend. HAProxy and the fabric Jobs run the images that the released chart names. `engines.image`, `images.haproxy` and `images.host` override these images.
 - `fleet-limits` derives the SLO targets from the measured fleet, as [Deriving the targets](../06-Profile-and-Preflight.md#deriving-the-targets) describes. Set `slo.ttftS` and `slo.tpotS` before a load test or production traffic, as [Setting production SLOs](../../measure/02-Targets-and-Freeze.md#setting-production-slos) describes.
 
@@ -58,13 +58,11 @@ Set `engines.resources.rdma` to the RDMA resource that every engine node offers.
 
 `discover` derives `ucx_rdma` when every node has an ACTIVE HCA port whose verbs device the resource gives. It reads the interface probes, which hold the resource as the engine pods do. For each engine it derives the HCA port, verbs device, GID index, RoCE mode and fabric interface. To override a wrong value, set `engines.nodes[].fabricInterface` and `rdma`, or the `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` and `NARWHAL_NODE_<n>_TRANSFER_DEVICES` entries of `engines.launch`. [Fabric qualification inputs](../../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to read the values from sysfs on the node.
 
-Two engines on one node reach each other only through the HCA. Preflight reads the HCA port counter to check that their KV crossed it. On the node, `cat /sys/class/infiniband/<hca>/ports/<port>/counters/port_xmit_data` must print a number.
-
-A node that runs as a container on a shared kernel lists its HCAs without counters. `discover` refuses such a fleet and names the port. On those nodes, delete `engines.resources.rdma` to send KV over `ucx_tcp`, or place one engine on each node (see below).
+Engines that share a node need HCA port counters, as [Cluster requirements](../Kubernetes.md#cluster-requirements) says. `discover` refuses a fleet whose node lists its HCAs without them, and names the port. On those nodes, delete `engines.resources.rdma` to send KV over `ucx_tcp`, or place one engine on each node (see below).
 
 ### Placing the engines yourself
 
-`spec.engines.nodes`, with one entry that names each node, overrides the derived layout. Each engine takes an equal share of its node's GPUs. A `NARWHAL_NODE_<n>_GPU_IDS` entry in `spec.engines.launch` sets fewer. `plan` notes each node whose loss would leave fewer than two engines.
+`spec.engines.nodes`, with one entry that names each node, overrides the derived layout. Each engine takes `spec.engines.gpusPerEngine` GPUs, or without that field an equal share of its node's GPUs. A `NARWHAL_NODE_<n>_GPU_IDS` entry in `spec.engines.launch` sets fewer. `plan` notes each node whose loss would leave fewer than two engines.
 
 ### Long prompts over TCP
 
@@ -74,11 +72,11 @@ Over `ucx_tcp` the first token of a long prompt waits for its KV to cross TCP. F
 narwhal: deploy plan: warning: the first-token budget may not fit slo.ttft_s 2.000s: the estimate first-token deadline 1.564s + prefill of 16382 tokens 0.392s + router overhead 0.050s = 2.006s is within its 25% margin of it. The longest calibration length the estimate fits is 16310; end spec.calibration.inputTokens there, or raise spec.slo.ttftS
 ```
 
-With two GPUs for each engine the same model fits: `plan` estimated 1.810 s and preflight measured 1.554 s. To serve a longer context over TCP, set the `spec.engines.launch` entry `NARWHAL_CONTEXT_LENGTH` and the longest of `spec.calibration.inputTokens` together, and run `plan --model` before you apply the fleet.
+To serve a longer context over TCP, set the `spec.engines.launch` entry `NARWHAL_CONTEXT_LENGTH` and the longest of `spec.calibration.inputTokens` together, and run `plan --model` before you apply the fleet.
 
 ## Installing the chart
 
-The released chart installs with no values file. It names every image by digest, from its [release manifest](../Kubernetes.md#the-release-manifest). These are the Narwhal image, the narwhal-host image, HAProxy, Prometheus and Grafana. The controller, the routers, the gate Jobs and the sidecars run the Narwhal image. It takes the state volume from the cluster's default StorageClass and runs Prometheus and Grafana. The controller generates Grafana's admin login.
+The released chart installs with no values file. It takes the state volume from the cluster's default StorageClass and runs Prometheus and Grafana. The controller generates Grafana's admin login.
 
 Check the signatures of the images and the chart first, as [Verifying a release](../Kubernetes.md#verifying-a-release) shows. A cluster that cannot reach `ghcr.io` runs [images you build yourself](../Kubernetes.md#building-the-image-yourself). Create the namespace, then install the chart:
 
@@ -116,19 +114,11 @@ kubectl apply --server-side --namespace narwhal -f narwhal-fleet.yaml
 kubectl wait --namespace narwhal --for=condition=Ready narwhalfleet/fleet --timeout=4h
 ```
 
-`kubectl wait` returns when the fleet is `Ready` for the spec you applied, which is when `router-start` passes. The first pass takes as long as hashing the checkpoint, starting the engines, profiling and calibrating. With RDMA, `fabric-edge` also measures each direction between the nodes. On a cluster with more than one node, a topology spread constraint keeps the two router pods on different nodes.
+`kubectl wait` returns when the fleet is `Ready` for the spec you applied, which is when `router-start` passes.
 
 While the fleet starts, `kubectl get narwhalfleet --namespace narwhal` shows the running stage in `STAGE`. `kubectl describe narwhalfleet fleet --namespace narwhal` shows whether the fleet is `Stalled`, with the stage and its failure. [Recovery](../Kubernetes.md#recovery) says what clears a stall. If the `slo` gate fails, [When the first-token budget fails](../06-Profile-and-Preflight.md#when-the-first-token-budget-fails) says what to change. To clear a stall, edit the file and apply it again. A changed context reruns the fleet from `discover`.
 
-To reach Grafana, Prometheus and the fleet from the workstation, use a kubeconfig that may read services and create `pods/portforward` in the namespace. Run each command in its own terminal:
-
-```bash
-kubectl port-forward --address 127.0.0.1 --namespace narwhal svc/grafana 13000:3000
-kubectl port-forward --address 127.0.0.1 --namespace narwhal svc/prometheus 19090:9090
-kubectl port-forward --address 127.0.0.1 --namespace narwhal svc/haproxy 18000:8000
-```
-
-Without `--address 127.0.0.1`, a forward may bind only `[::1]` when another process holds its local port. Then `http://127.0.0.1:<port>` reaches another service. Open `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator`, sign in as `admin` with the password that the controller generated. This command prints the password: `kubectl get secret grafana-admin --namespace narwhal -o jsonpath='{.data.password}' | base64 -d`. Send completions to `http://127.0.0.1:18000/v1/completions`.
+To reach Grafana, Prometheus and the fleet from the workstation, forward the services `grafana`, `prometheus` and `haproxy` as [Monitoring](../Kubernetes.md#monitoring) shows, with a kubeconfig that may create `pods/portforward` in the namespace. Open `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator`, sign in as `admin` with the password that the controller generated. This command prints the password: `kubectl get secret grafana-admin --namespace narwhal -o jsonpath='{.data.password}' | base64 -d`. Send completions to `http://127.0.0.1:18000/v1/completions`.
 
 ## Stopping and deleting the fleet
 
@@ -136,11 +126,4 @@ To stop the fleet and keep its volumes, set `spec.stopped: true` in the file and
 
 `kubectl delete narwhalfleet fleet --namespace narwhal` deletes the fleet. The garbage collector then deletes the engines, the routers, HAProxy and the Jobs. A fleet that you apply again under the same name starts a new run directory. To copy the old fleet's profiles and calibration into it, set `spec.reuseFrom` to the old fleet's UID from `status.previousRuns`, as [Reusing an earlier fleet's evidence](../Kubernetes.md#reusing-an-earlier-fleets-evidence) describes.
 
-When the namespace runs no fleet, delete the namespace, then the admission policy and its binding:
-
-```bash
-helm uninstall narwhal --namespace narwhal
-kubectl delete namespace narwhal
-kubectl delete validatingadmissionpolicybinding narwhal-narwhal
-kubectl delete validatingadmissionpolicy narwhal-narwhal
-```
+`helm uninstall narwhal --namespace narwhal` removes the chart. [Recovery](../Kubernetes.md#recovery) shows how to delete the namespace and the admission policy.

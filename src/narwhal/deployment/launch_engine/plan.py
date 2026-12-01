@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
+from ...serving.control_token import ROUTER_TOKEN_ENV
 from .backend import (
     EngineLauncher,
     ModelFormats,
@@ -33,14 +34,10 @@ from .runtime import (
 )
 from .settings import KV_SIDE_CHANNEL_PORT_ENV, switch
 
-# Launch backends: Docker on the host, a Kubernetes engine pod, or the host's Python runtime.
 BACKENDS = ("container", "kubernetes", "native")
-# The variable a Kubernetes container that calls an engine holds the engine API key in, from
-# its Secret.
 API_KEY_ENV = "NARWHAL_ENGINE_KEY"
-# Short root for per-plan event sockets. Launch directories can exceed the socket path limit.
+# Short root for event sockets: launch directories can exceed the socket path limit.
 KV_EVENTS_ROOT = Path("/tmp")
-# An engine in an image reads NARWHAL_MODEL_DIR at this path, and its hook files at HOOK_MOUNT.
 MODEL_MOUNT = "/model"
 HOOK_MOUNT = "/narwhal-hooks"
 KV_EVENTS_MOUNT = "/narwhal-kv-events"
@@ -52,11 +49,9 @@ KV_EVENTS_SOCKETS = {"endpoint": "events.sock", "replay_endpoint": "replay.sock"
 MAX_SOCKET_PATH_BYTES = 107
 SECRET_WORDS = ("PASSWORD", "TOKEN", "SECRET", "API_KEY", "SSH")
 MAX_DISCOVERED_CONTEXT = 16384
-# The model dtypes an engine loads, and the one a launch takes for a checkpoint that names none.
 MODEL_DTYPES = ("bfloat16", "float16")
 DEFAULT_MODEL_DTYPE = "bfloat16"
 MODEL_DTYPE_ADVICE = "set the spec.engines.launch entry NARWHAL_MODEL_DTYPE to bfloat16 or float16"
-# Files the launch itself writes into the hook directory.
 HOOK_FILES = frozenset({"launch_engine.py", "launch.json", "sitecustomize.py"})
 
 
@@ -115,7 +110,6 @@ def option(args: list[str], name: str) -> str | None:
 
 
 def checkpoint_dtype(model: dict) -> object:
-    # The dtype a model's configuration names, or None.
     # Discovery runs this function's source in the remote probe, so it stays self-contained.
     text_model = model.get("text_config", model)
     return text_model.get("dtype", text_model.get("torch_dtype", model.get("torch_dtype")))
@@ -124,8 +118,7 @@ def checkpoint_dtype(model: dict) -> object:
 def launch_dtype(found: object, setting: Callable[[str, str], str]) -> str:
     """Return the dtype an engine launches with, from its launch policy or its checkpoint.
 
-    `found` is the dtype the checkpoint's configuration names. Raise ValueError when the engine
-    cannot load the result.
+    Raise ValueError when the engine cannot load the result.
     """
     dtype = setting("MODEL_DTYPE", str(found or DEFAULT_MODEL_DTYPE))
     if dtype not in MODEL_DTYPES:
@@ -178,13 +171,7 @@ def discovered_launch_settings(setting: Callable[[str, str], str]) -> dict:
 
 
 def gpu_transport(role: str, transfer: Mapping, visibility: str, *, pod: bool = False) -> str:
-    """Return the UCX GPU transport of a launch record, or its default when it names none.
-
-    `ucx_rdma` takes the GPU runtime's copy transport, `cuda_copy` or `rocm_copy`. Without GPU
-    IPC, and with the shared-memory devices off, engines on one host move KV over their HCAs.
-    A Kubernetes engine pod takes the copy transport on `ucx_tcp` too. GPU IPC between pods
-    needs the host's IPC namespace, which the chart's admission policy refuses.
-    """
+    """Return the UCX GPU transport of a launch record, or its default when it names none."""
     rocm = visibility == "ROCR_VISIBLE_DEVICES"
     allowed: tuple[str, ...]
     if transfer.get("transport") == "ucx_rdma" or pod:
@@ -276,7 +263,6 @@ def requires_remote_code(model_dir: Path, *, include_tokenizer: bool = True) -> 
 
 
 def conv_state_layers(model: dict) -> bool:
-    # State-space and short-convolution layers keep a convolutional state beside the KV cache.
     # Discovery runs this function's source in the remote probe, so it stays self-contained.
     text_model = model.get("text_config", model)
     linear = text_model.get("linear_attn_config", {})
@@ -299,7 +285,6 @@ def conv_state_layers(model: dict) -> bool:
 
 
 def model_context_length(model: dict) -> int:
-    # The context a model's configuration declares, before MAX_DISCOVERED_CONTEXT caps it.
     # Discovery runs this function's source in the remote probe, so it stays self-contained.
     text_model = model.get("text_config", model)
     return int(text_model.get("max_position_embeddings", 16384))
@@ -332,11 +317,7 @@ def container_model_file(model_dir: str, path: str) -> str:
 
 
 def model_file_changed(plan: dict) -> bool:
-    """Whether the model file that `prepare` hashed is missing or no longer a file.
-
-    A container plan's file must also remain a regular file in the mounted model directory at
-    the path the engine loads. `check_model_files` covers the file's content.
-    """
+    """Whether the model file that `prepare` hashed is missing or no longer a file."""
     if not plan.get("model_sha256"):
         return False
     path = Path(plan["model_path"])
@@ -365,15 +346,13 @@ def read_env(path: Path) -> dict[str, str]:
     return dict(line.split("=", 1) for line in path.read_text().splitlines())
 
 
-# The launch directory's salt, which keys the plan's digest of its engine environment.
 ENV_SALT = "env.salt"
 
 
 def env_digest(run: Path, plan: dict, *, create: bool = False) -> str:
     """Return the digest a plan keeps of its engine environment file, which holds the credential.
 
-    A container or native plan keys it under the launch directory's `env.salt`, so a copy of
-    `launch.json` cannot check a guessed credential. A Kubernetes plan keeps its SHA-256.
+    A container or native plan keys it under `env.salt`; a Kubernetes plan keeps its SHA-256.
     """
     plain = digest(run / env_file_name(plan))
     if plan.get("backend") == "kubernetes":
@@ -400,8 +379,7 @@ def env_matches(run: Path, plan: dict) -> bool:
 def launch_headers(run: Path, plan: dict) -> dict[str, str] | None:
     """Return the engine's authorization header.
 
-    A Kubernetes plan keeps no key in its launch files. The pod or Job that calls the engine holds
-    the key from its Secret in `API_KEY_ENV`.
+    A Kubernetes plan keeps no key in its launch files.
     """
     if plan.get("backend") == "kubernetes":
         named = plan.get("kubernetes", {}).get("api_key_secret")
@@ -413,15 +391,22 @@ def launch_headers(run: Path, plan: dict) -> dict[str, str] | None:
     return {"Authorization": f"Bearer {key}"} if key else None
 
 
+def credentials(run: Path, plan: dict) -> set[str]:
+    """Return the engine's key and the routers' control token that this process holds."""
+    found = {os.environ.get(API_KEY_ENV, ""), os.environ.get(ROUTER_TOKEN_ENV, "")}
+    try:
+        headers = launch_headers(run, plan) or {}
+    except (OSError, ValueError):
+        # A launch with no environment file holds no key of its own to redact.
+        headers = {}
+    found.add(headers.get("Authorization", "").removeprefix("Bearer "))
+    return {value for value in found if value}
+
+
 def build(
     record: dict, env: dict[str, str], output: Path, *, backend: str = "container"
 ) -> tuple[dict, dict[str, str]]:
-    """Return a launch plan and its engine environment for one launch backend.
-
-    The `container` and `kubernetes` backends serve the engine from its image, with the model
-    at MODEL_MOUNT and the hook files at HOOK_MOUNT. A Kubernetes engine takes its GPUs and its
-    HCA from device plugins, so the plan names neither. The engine advertises its pod address.
-    """
+    """Return a launch plan and its engine environment for one launch backend."""
     if backend not in BACKENDS:
         raise ValueError(f"unsupported engine launch backend: {backend}")
     in_image = backend != "native"
@@ -473,8 +458,7 @@ def build(
     values.update(
         {
             "UCX_TLS": f"{'rc' if rdma else 'tcp'},sm,self,{gpu_tls}",
-            # Engines on one host then reach each other only through their HCAs. Engine pods
-            # share no memory, so they reach each other only through the network.
+            # Engine pods share no memory, so they reach each other only through the network.
             **({"UCX_SHM_DEVICES": "none"} if rdma or pod else {}),
             "UCX_TCP_PORT_RANGE": env["NARWHAL_UCX_TCP_PORT_RANGE"],
             **engine.engine_env(
@@ -504,7 +488,6 @@ def build(
     if backend == "container" and ("," in model_dir or "," in str(output)):
         raise ValueError("container bind-mount paths must use comma-free names")
     name = f"narwhal-{role}-{uuid.uuid4().hex[:12]}"
-    # A pod engine binds its sockets in a volume of its own pod.
     socket_dir = Path(KV_EVENTS_MOUNT) if pod else KV_EVENTS_ROOT / f"narwhal-{os.geteuid()}" / name
     kv_events = kv_events_policy(
         engine,
@@ -541,8 +524,7 @@ def build(
             common.extend(["--device", device])
         if visibility == "CUDA_VISIBLE_DEVICES":
             common.extend(["--gpus", "all"])
-            # UCX CUDA IPC reaches a colocated engine only from the same PID namespace. It tells
-            # peers apart by host PID. In separate namespaces, UCX 1.23 sends KV over TCP.
+            # UCX CUDA IPC needs the peer's PID namespace; UCX 1.23 otherwise sends KV over TCP.
             if ipc_peers:
                 common.extend(["--pid", "host"])
         else:
@@ -638,8 +620,7 @@ def build(
 def check_model_file(plan: dict, env: Mapping[str, str], backend: str) -> bool:
     """Check the planned model file before `prepare` hashes it, and return whether one is named.
 
-    A launch from an image requires NARWHAL_MODEL_SHA256. A native launch checks it when it
-    is set.
+    A launch from an image requires NARWHAL_MODEL_SHA256; a native launch checks it when set.
     """
     if "model_path" not in plan:
         return False
@@ -665,11 +646,7 @@ def check_model_file(plan: dict, env: Mapping[str, str], backend: str) -> bool:
 
 
 def verify_model(plan: dict, env: Mapping[str, str], backend: str) -> ModelFiles:
-    """Hash the plan's model files and check them against the supplied pins.
-
-    Prepare and host inspection both call this, so both follow the same links and refuse the
-    same entries outside the model directory.
-    """
+    """Hash the plan's model files and check them against the supplied pins."""
     config = Path(env["NARWHAL_MODEL_DIR"]) / "config.json"
     if digest(config) != env["NARWHAL_MODEL_CONFIG_SHA256"]:
         raise ValueError(f"{config} differs from NARWHAL_MODEL_CONFIG_SHA256")
@@ -698,7 +675,6 @@ def prepare(output: Path, env: dict[str, str], *, backend: str = "container") ->
         plan["kubernetes"] = kubernetes.pod_settings(env, record, plan)
         probe = kubernetes.runtime_probe(output.resolve(), plan, values)
     else:
-        # Later stages compare file status instead of reading the model files again.
         plan["model_status_sha256"] = files.status
     engine = plan_launcher(plan)
     capture = cache_capture(engine) is not None
@@ -773,11 +749,7 @@ def _hashed_file(path: Path) -> tuple[str, str]:
 
 
 def _contained(plan: dict) -> bool:
-    """Whether every model directory entry must resolve inside it.
-
-    A container serves only the mounted directory. A native engine follows Hugging Face
-    snapshot links into the cache.
-    """
+    """Whether every model directory entry must resolve inside it."""
     return plan.get("backend") != "native"
 
 
@@ -788,7 +760,6 @@ def _combined(model_dir: str, outside: str | None) -> str:
 class ModelFiles(NamedTuple):
     """The digests `prepare` records for a launch's model files."""
 
-    # The digest of every model file the launch reads.
     tree: str
     # The status fingerprint that later stages compare instead of reading the files.
     status: str
@@ -813,8 +784,7 @@ def _manifest_file(manifest: dict, root: str, path: Path) -> str | None:
 def model_files(plan: dict) -> ModelFiles:
     """Hash the launch's model files once.
 
-    The files are those under `model_dir`, plus a native launch's model file or directory
-    outside it. A model file in `model_dir` takes its SHA-256 from the directory's manifest.
+    A model file in `model_dir` takes its SHA-256 from the directory's manifest.
     """
     manifest = inspect_checkpoint(Path(plan["model_dir"]), contained=_contained(plan))
     directory = manifest["model_tree_sha256"]

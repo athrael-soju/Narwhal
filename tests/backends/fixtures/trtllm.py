@@ -37,7 +37,6 @@ def engine_answers(reference: Path) -> EngineAnswers:
 
 
 _LABELS = 'engine_type="pytorch",model_name="m",pid="1"'
-# The Prometheus route as one worker serves it, with two ranks' cache sizes.
 METRICS = (
     "# TYPE trtllm_kv_cache_max_blocks gauge\n"
     f'trtllm_kv_cache_max_blocks{{dp_rank="0",{_LABELS}}} 48574.0\n'

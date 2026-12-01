@@ -143,6 +143,10 @@ class _RedactedStream:
             self.pending = ""
         self.stream.flush()
 
+    def isatty(self) -> bool:
+        """Return False: the JSON result owns standard output, so nothing draws a terminal view."""
+        return False
+
 
 @contextmanager
 def _child_stdout(diagnostics: _RedactedStream) -> Iterator[None]:
@@ -179,7 +183,7 @@ def _child_stdout(diagnostics: _RedactedStream) -> Iterator[None]:
 def redact_secrets(text: str, extra: Iterable[str] = ()) -> str:
     """Return `text` with every credential this process holds, and each value of `extra`, redacted.
 
-    Each is replaced by `[REDACTED]`, as command results redact them.
+    Each is replaced by `[REDACTED]`.
     """
     return _redactor(extra)(text)
 
@@ -344,7 +348,6 @@ def invoke(
             },
         )
 
-        # Schema identities and digest values pass through credential redaction.
         schemas = {contract.schema for contract in CONTRACTS.values()}
 
         def clean(value: Any, key: str = "") -> Any:

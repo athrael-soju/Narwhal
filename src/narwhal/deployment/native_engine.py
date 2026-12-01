@@ -14,6 +14,7 @@ from urllib.request import urlopen
 
 import httpx
 
+from narwhal.command_results import redact_secrets
 from narwhal.engines.attestation import EngineIdentity, fetch_engine_identity
 from narwhal.engines.host_process import process_clock
 from narwhal.runtime.listeners import check_http_bind
@@ -24,6 +25,7 @@ from .launch_engine.check import read_checked
 from .launch_engine.plan import (
     check_model_files,
     config_files_changed,
+    credentials,
     kv_events_directory,
     launch_headers,
     load,
@@ -77,11 +79,7 @@ def _process_stat(pid: int) -> tuple[str, int, int, int]:
 
 
 def group_members(identity: dict) -> dict[int, int]:
-    """Return the live members of the recorded leader's session, by pid and start ticks.
-
-    The members stay visible after the leader exits. A leader pid that names another process
-    yields none.
-    """
+    """Return the live members of the recorded leader's session, by pid and start ticks."""
     if Path("/proc/sys/kernel/random/boot_id").read_text().strip() != identity["boot_id"]:
         return {}
     leader = identity["pid"]
@@ -136,7 +134,6 @@ def _checked_plan(run: Path, plan: dict) -> dict:
         raise ValueError("model config changed after launch preparation")
     if not Path(plan["model_path"]).exists() or model_file_changed(plan):
         raise ValueError("model file changed after launch preparation")
-    # The file status check covers a model file that model_sha256 names.
     check_model_files(plan)
     if cache_capture(plan_launcher(plan)) is not None and (
         digest(run / "hook/sitecustomize.py") != plan["cache_capture_sha256"]
@@ -206,7 +203,8 @@ def _wait_ready(run: Path, plan: dict, identity: dict, seconds: int) -> None:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if not owns_process(identity):
-            log = (run / "startup.log").read_text(errors="replace")[-2000:]
+            log = (run / "startup.log").read_text(errors="replace")
+            log = redact_secrets(log, credentials(run, plan))[-2000:]
             raise ValueError(f"{plan['role']}: native engine exited before readiness: {log}")
         try:
             with urlopen(url, timeout=2) as response:
@@ -262,7 +260,6 @@ def stop(run: Path) -> None:
     )
 
 
-# Files that show a launch directory already started an engine.
 STARTUP_RECORDS = ("shared-start.json", "native-start.json", "container.id", "native-process.json")
 
 
@@ -331,8 +328,6 @@ def start_each(runs: list[Path], ready_seconds: int = READY_SECONDS) -> None:
 
 
 def _start(selected: list[tuple[Path, dict]], ready_seconds: int, *, shared: bool) -> None:
-    # A shared start bounds its GPU's growth from the first reading. An engine on its own GPU
-    # needs free memory for its fraction only.
     record_name = "shared-start.json" if shared else "native-start.json"
     started: list[Path] = []
     baseline_used: int | None = None

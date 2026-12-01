@@ -34,7 +34,6 @@ class CheckContext:
     plan: dict
     log: str
     environment: dict[str, str]
-    # The tokenizer path in the serving namespace, and whether the launch trusts remote code.
     tokenizer: str
     trust_remote_code: bool
 
@@ -53,10 +52,7 @@ class CheckContext:
 def check_context(
     run: Path, plan: dict, log: str, environment: dict[str, str], *, model_metadata: bool = True
 ) -> CheckContext:
-    """Return the runtime check's inputs. With `model_metadata`, check the model's custom code.
-
-    The check reads a separate tokenizer's metadata in the serving namespace.
-    """
+    """Return the runtime check's inputs. With `model_metadata`, check the model's custom code."""
     mapping = plan_launcher(plan).launch_settings
     default_tokenizer = plan["model_dir"] if plan.get("backend") == "native" else MODEL_MOUNT
     flag = mapping.settings["tokenizer"].flag
@@ -129,10 +125,7 @@ def judge(context: CheckContext, output: str) -> dict:
 
 
 def finish_check(context: CheckContext, judged: dict, identity: dict) -> None:
-    """Write checked.json from a passing verdict and the identity of what ran the probe.
-
-    The identity fields follow the probe's evidence.
-    """
+    """Write checked.json from a passing verdict and the identity of what ran the probe."""
     run, plan = context.run, context.plan
     engine = plan_launcher(plan)
     write_checked(run, judged["evidence"], identity)

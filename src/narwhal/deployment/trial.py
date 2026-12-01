@@ -1,11 +1,4 @@
-"""The capacity trial of `narwhal deploy run --trial`: its definition and series checks.
-
-The trial definition is a `narwhal.capacity-trial` document: the synthetic workload, the
-offered rates and the thresholds each rate must meet. The series checks are data, so
-`docs/deploy/07-Serve-and-Measure.md` lists them and promtool tests evaluate them. Every query
-goes through a `Query`, a callable that returns Prometheus's instant vector for an expression,
-so tests replace Prometheus with fixtures.
-"""
+"""The capacity trial of `narwhal deploy run --trial`: its definition and series checks."""
 
 from __future__ import annotations
 
@@ -31,7 +24,6 @@ from ..diagnostics.bundle import DIAGNOSTIC_HEADERS
 from ..engines.host_process import started_at_seconds
 from .launch_engine.runtime import regular_file_digest
 
-# The optional fields of a definition and their defaults, the load client's own.
 DEFAULTS = {"max_inflight": 64, "max_lag_s": 0.05, "timeout_s": 120.0}
 _REQUIRED = (
     "input_tokens",
@@ -114,11 +106,7 @@ def problems(document: Any) -> list[str]:
 
 @dataclass(frozen=True)
 class Snapshot:
-    """The bytes of a `--trial` file, read once.
-
-    The run's trial input is their digest and the trial stage runs from them, so both describe
-    the same file even when it changes on disk.
-    """
+    """The bytes of a `--trial` file, read once."""
 
     path: Path
     data: bytes
@@ -159,9 +147,6 @@ def rate_name(rate: float) -> str:
     return f"rate-{rate:g}"
 
 
-# Prerequisites the stage checks before it offers any load.
-
-
 def caching_problems(checked: Mapping[str, Mapping[str, Any]]) -> list[str]:
     """Return the engines whose `checked.json` does not show prefix caching off."""
     found = []
@@ -177,12 +162,7 @@ def caching_problems(checked: Mapping[str, Mapping[str, Any]]) -> list[str]:
 
 
 def domain_problems(definition: Definition, rows: Sequence[Mapping[str, Any]]) -> list[str]:
-    """Where the workload leaves the measured domain of an engine's profile.
-
-    A prompt must lie in the measured prompt-length range and an output in the measured
-    output-length range, where the profile records them, and one request's KV tokens must fit
-    the measured decode range.
-    """
+    """Where the workload leaves the measured domain of an engine's profile."""
     if not rows:
         return ["the profile store holds no profiles"]
     found = []
@@ -209,9 +189,7 @@ def domain_problems(definition: Definition, rows: Sequence[Mapping[str, Any]]) -
     return found
 
 
-# The trial reaches the load balancer, the routers and Prometheus through SSH forwards that
-# listen on Unix sockets in a private directory, so no other workstation user can take their
-# place. The origin names no host; the socket does.
+# Unix sockets in a private directory, so no other workstation user can take their place.
 LOCAL_ORIGIN = "http://localhost"
 
 
@@ -222,15 +200,8 @@ def unix_client(socket: Path, timeout: float) -> httpx.Client:
     )
 
 
-# Router samples, as the benchmark evidence collector takes them, for the reconciliation.
-
-
 def router_sample(client: httpx.Client, origin: str) -> dict[str, Any]:
-    """Return one router's state, metrics and state again.
-
-    The second state read vouches that the metrics belong to the same journal run. The state
-    reads are diagnostic, so a standby answers them with its own state instead of refusing.
-    """
+    """Return one router's state, metrics and state again."""
     item: dict[str, Any] = {
         "at": datetime.now(UTC).isoformat(),
         "monotonic": time.monotonic(),
@@ -263,15 +234,10 @@ def sample_router(socket: Path, router: str) -> dict[str, Any]:
         return {**router_sample(client, LOCAL_ORIGIN), "router": router}
 
 
-# The router that controls the fleet, read from the samples taken before and after a rate.
-
-
 def control(samples: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any] | None, str]:
     """Return the router that held the lease across one round of samples.
 
-    The result holds its epoch and holder token, or None and the reason no single router did.
-    A router reports `ha.role` `active` in both of its state reads. A router without `ha`, such
-    as a single router without fencing, is active at epoch 0.
+    A router without `ha`, such as a single router without fencing, is active at epoch 0.
     """
     held = []
     for sample in samples:
@@ -310,16 +276,11 @@ def control_problem(before: Mapping[str, Any], after: Mapping[str, Any]) -> str:
     return ""
 
 
-# Prometheus series checks.
-
 Query = Callable[[str], list[dict[str, Any]]]
 
 
 def prometheus(origin: str, client: httpx.Client) -> Query:
-    """Return a `Query` against the Prometheus HTTP API at `origin` through `client`.
-
-    It evaluates at the current time.
-    """
+    """Return a `Query` against the Prometheus HTTP API at `origin` through `client`."""
 
     def query(expression: str) -> list[dict[str, Any]]:
         response = client.get(origin + "/api/v1/query", params={"query": expression})
@@ -334,19 +295,13 @@ def prometheus(origin: str, client: httpx.Client) -> Query:
 
 @contextmanager
 def prometheus_at(socket: Path) -> Iterator[Query]:
-    """Yield a `Query` against the Prometheus forwarded to `socket`.
-
-    The client closes with the block.
-    """
+    """Yield a `Query` against the Prometheus forwarded to `socket`."""
     with unix_client(socket, 30) as client:
         yield prometheus(LOCAL_ORIGIN, client)
 
 
 def prometheus_started(socket: Path) -> float:
-    """Return the seconds since the epoch at which the Prometheus forwarded to `socket` started.
-
-    The time comes from its runtime information.
-    """
+    """Return the seconds since the epoch at which the Prometheus forwarded to `socket` started."""
     with unix_client(socket, 30) as client:
         response = client.get(LOCAL_ORIGIN + "/api/v1/status/runtimeinfo")
         response.raise_for_status()
@@ -361,12 +316,7 @@ def prometheus_started(socket: Path) -> float:
 class Series:
     """One series check: a query whose every sample is 1 when the series holds.
 
-    `expression` scopes its selectors with `@scope`, the fleet, and its ranges with `@window`,
-    the trial's duration. `@scrapes` is the fewest samples a series scraped through the whole
-    window holds, and `@controlling` matches the router that reported the active lease role at
-    every scrape of the window. `<<name>>` takes each engine backend's dashboard query for
-    `name`. `per` names the label whose values must each appear: `iid` for every engine, `role`
-    for each pool. Without it the query returns one fleet-wide sample.
+    `per` names the label whose values must each appear; without it, one fleet-wide sample.
     """
 
     name: str
@@ -376,8 +326,6 @@ class Series:
 
 
 _ROUTER = 'job="narwhal-router",@scope'
-# The router that held the active role at every scrape of the window. A standby's series and a
-# router that took over partway through do not match it.
 _ACTIVE = f'narwhal_router_role{{{_ROUTER},role="active"}}'
 _CONTROLLING = (
     f"(min_over_time({_ACTIVE}[@window]) == 1 and count_over_time({_ACTIVE}[@window]) >= @scrapes)"
@@ -411,9 +359,7 @@ SERIES = (
         "and on (instance) @controlling)",
         "iid",
     ),
-    # A pool's load reads 0 while its engines run at their idle pace, as at a low rate. The
-    # check therefore asks that the controlling router reported each pool's load throughout. It
-    # does not ask that the load rose.
+    # A pool's load reads 0 at a low rate, so the check asks only that it was reported.
     Series(
         "pool-load",
         "the controlling router reported the prefill and decode pool loads at every scrape of "
@@ -425,18 +371,12 @@ SERIES = (
 )
 # The stack's Prometheus scrape interval, from its prometheus.yml.
 SCRAPE_INTERVAL_S = 5
-# Seconds after Prometheus starts by which it has scraped every target once: it opens its
-# storage, then spreads the targets' first scrapes over one interval.
 FIRST_SCRAPES_S = 2 * SCRAPE_INTERVAL_S
 POOLS = ("prefill", "decode")
 
 
 def _engine_series(name: str, selector: str, window: str, routers: str) -> str:
-    """Return every engine backend's dashboard query for `name`, joined with `or`.
-
-    The dashboard's variables are replaced: the engine selector, the window, and the fleet's
-    routers.
-    """
+    """Return every engine backend's dashboard query for `name`, joined with `or`."""
     queries = []
     for backend in backend_names():
         metrics = load_backend(backend).metrics
@@ -459,16 +399,13 @@ def _engine_series(name: str, selector: str, window: str, routers: str) -> str:
 def scrapes(window_s: int, scrape_s: int = SCRAPE_INTERVAL_S) -> int:
     """Return the fewest samples a series scraped every `scrape_s` seconds holds in `window_s`.
 
-    That is one less than the scrapes the window spans, for the alignment of the first scrape.
+    That is one less than the scrapes the window spans.
     """
     return max(1, window_s // scrape_s - 1)
 
 
 def expression(series: Series, fleet: str, window_s: int, scrape_s: int = SCRAPE_INTERVAL_S) -> str:
-    """Return the query of one check for `fleet` over the last `window_s` seconds.
-
-    The series are scraped every `scrape_s` seconds.
-    """
+    """Return the query of one check for `fleet` over the last `window_s` seconds."""
     scope = f'fleet="{fleet}"'
     window = f"{window_s}s"
     text = series.expression.replace("@controlling", _CONTROLLING)
@@ -491,10 +428,7 @@ def check_series(
     iids: Sequence[str],
     scrape_s: int = SCRAPE_INTERVAL_S,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Run every series check.
-
-    Return each check's query, samples and verdict, and the problems of the checks that failed.
-    """
+    """Run every series check."""
     rows = []
     found = []
     for series in SERIES:

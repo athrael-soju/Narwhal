@@ -1,5 +1,3 @@
-"""The fleet and Secrets files that init writes stay out of git and out of the Docker context."""
-
 from __future__ import annotations
 
 import shutil
@@ -13,8 +11,6 @@ from narwhal.deployment.deploy_init import FLEET_FILE, secrets_path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# The --out paths the getting-started pages pass to narwhal deploy init, and the second
-# layout's paths when the first layout's files are kept.
 OUTPUTS = (
     "config/fleet.yaml",
     "config/fleet.two-hosts.yaml",
@@ -24,8 +20,6 @@ OUTPUTS = (
 
 TRACKED = ("config/fleet.example.yaml", "config/fleet-secrets.example.yaml")
 
-# What narwhal deploy writes in the working directory by default, and the known-hosts file the
-# getting-started pages write beside it.
 DEFAULTS = (
     FLEET_FILE,
     secrets_path(Path(FLEET_FILE)).as_posix(),
@@ -40,11 +34,7 @@ def ignored(path: str) -> bool:
 
 
 def docker_ignored(path: str) -> bool:
-    """Return whether `.dockerignore` keeps `path` out of the build context.
-
-    A pattern excludes a path, or a directory with everything below it. A later `!` pattern
-    includes it again.
-    """
+    """Return whether `.dockerignore` keeps `path` out of the build context."""
     candidates = [path, *(parent.as_posix() for parent in PurePosixPath(path).parents)]
     excluded = False
     for line in (ROOT / ".dockerignore").read_text().splitlines():

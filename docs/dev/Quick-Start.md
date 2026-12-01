@@ -20,17 +20,15 @@ The fleet hands each request's KV cache from a prefill engine to a decode engine
 | First `run` after `init` | 2 s | 24 s | 3 s | 62 s |
 | Later `run`, after `down` | 2 s | 4 s | 3 s | 5 s |
 
-ERNIE-4.5-0.3B is the default model. Every figure comes from Linux hosts. The GPU columns used an NVIDIA GPU with the CUDA 12 build of the engine. The steps on this page also ran end to end under WSL2, on the CPU and on an NVIDIA GPU.
+ERNIE-4.5-0.3B is the default model. The GPU columns used an NVIDIA GPU with the CUDA 12 build of the engine.
 
-Both model files are 4-bit GGUF quantizations. While the fleet serves, each run keeps handed-over KV state in files under the run directory. They hold a few megabytes for ERNIE-4.5-0.3B and up to 0.5 GB for Qwen3.5-0.8B.
+While the fleet serves, each run keeps handed-over KV state in files under the run directory. They hold a few megabytes for ERNIE-4.5-0.3B and up to 0.5 GB for Qwen3.5-0.8B.
 
 The host needs:
 
 - Ubuntu or a comparable Linux distribution on x86-64, or Windows with [WSL2](https://learn.microsoft.com/windows/wsl/install) and an Ubuntu distribution
 - Python 3.11.4 or newer with `venv`
 - For a GPU, an NVIDIA driver that supports CUDA 12. `init` then downloads the CUDA 12 build of the engine together with its runtime libraries.
-
-A request's prefill computes the KV cache of its prompt, and its decode generates the reply's tokens from that cache. Narwhal runs the two on different engines.
 
 ## Installing
 
@@ -46,7 +44,7 @@ Run every later command from this directory with the virtual environment active.
 
 To skip installing, [open a codespace](https://codespaces.new/athrael-soju/Narwhal?quickstart=1) on the repository. It installs Narwhal from the checkout into `.venv` and puts it on the terminal's `PATH`. The commands on this page then run as written from the repository root.
 
-A codespace has no GPU, so the engines run on the CPU. In the dev container on two CPU cores, four engines served 100 requests at a concurrency of 8. None failed, and the 95th-percentile time to first token was 3.4 s.
+A codespace has no GPU, so the engines run on the CPU.
 
 ## Starting and removing
 
@@ -171,9 +169,7 @@ narwhal dev ask "What is the capital of France?"
 }
 ```
 
-`engines` names the engine that computed the prompt and the engine that generated the reply from the handed-over KV cache. This reply came from four engines on the CPU. `ask` decodes a single prompt greedily, with temperature 0, so the same prompt gets the same reply.
-
-Both models have fewer than one billion parameters. Their replies read well, but their answers to simple factual questions are sometimes wrong.
+`engines` names the engine that computed the prompt and the engine that generated the reply from the handed-over KV cache. `ask` decodes a single prompt greedily, with temperature 0, so the same prompt gets the same reply.
 
 The router serves the OpenAI completion and chat routes, so most OpenAI clients that use those routes work against it:
 
@@ -199,12 +195,6 @@ In the first shell, send 2,000 built-in prompts with eight in flight:
 narwhal dev ask --repeat 2000 --concurrency 8 --max-tokens 200
 ```
 
-The live view shows:
-
-- each engine's role and requests
-- the latency
-- the throughput
-
 Long replies load the decode engines, and the router decides role changes from the last 30 seconds of load. [Reading the live view](Live-View.md) explains each figure.
 
 When the prompts finish, `ask` prints their latency spread and throughput:
@@ -224,15 +214,13 @@ When the prompts finish, `ask` prints their latency spread and throughput:
 }
 ```
 
-This output is from the measured CPU host, where the run took 91 seconds. On the measured GPU host it took 78 seconds.
-
 ## Stopping
 
 ```bash
 narwhal deploy down --target local
 ```
 
-`down` stops the engines and the router. The run directory keeps the downloaded files and the last run's `run-…` directory. That directory holds the request journal, the slot files, and each stage's logs under `launch/stages`, such as `engine-N.log` and `router.log`. The next `run` removes the runs before it. `narwhal deploy run --target local` starts the fleet again. `narwhal deploy down --target local --delete` also deletes `runs/dev`.
+`down` stops the engines and the router. The run directory keeps the downloaded files and the last run's `run-…` directory. That directory holds the request journal, the slot files, and each stage's logs under `launch/stages`, such as `engine-N.log` and `router.log`. The next `run` removes the runs before it.
 
 ## Troubleshooting
 

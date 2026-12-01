@@ -1,7 +1,6 @@
 """Read the vLLM runtime probe's output.
 
-A Kubernetes engine pod runs this module with the engine image's Python, so it imports only the
-standard library.
+The engine image's Python runs this module, so it imports only the standard library.
 """
 
 from __future__ import annotations
@@ -49,8 +48,7 @@ def probe_result(plan: dict, environment: dict[str, str], output: str) -> dict:
     if len(settings) != 1:
         raise ValueError("runtime check requires one resolved cache setting")
     ipc_cache = environment.get("UCX_CUDA_IPC_CACHE")
-    # The plan gives the connector an engine TTL when peers evict a stopped engine. Peers do
-    # this for CUDA IPC with UCX_CUDA_IPC_CACHE off.
+    # Peers evict a stopped engine for CUDA IPC with UCX_CUDA_IPC_CACHE off, so the plan sets a TTL.
     evicts = "engine_ttl" in plan["connector"]["kv_connector_extra_config"]
     ipc_peers = plan.get("cuda_ipc_peers", evicts)
     peer_release = not ipc_peers or releases_peers(ucx, evicts)

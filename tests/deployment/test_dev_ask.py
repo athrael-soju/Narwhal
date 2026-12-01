@@ -62,7 +62,6 @@ class AskTests(DirectInstance):
             {"event": "controller_decision"},
             {"rid": "rid-1", "prefill_iid": "n1", "decode_iid": "n3"},
         ]
-        # A line the router is still writing ends the file.
         (self.run_directory / "journal.jsonl").write_text(
             "[]\n" + "".join(json.dumps(row) + "\n" for row in rows) + '{"rid": "rid-'
         )
@@ -98,11 +97,9 @@ class AskTests(DirectInstance):
 
             return asyncio.run(one())
 
-        # The clock reads 0 at the start, then 0.5, 1.0 and 1.5 at the three chunks of text.
         answer = timed(chat_stream(["a", "b", "c"], 5))
         self.assertEqual((answer.ttft_s, answer.tpot_s, answer.output_tokens), (0.5, 0.25, 5))
         self.assertEqual(answer.text, "abc")
-        # A first chunk at clock zero still marks the first token.
         self.assertEqual(timed(chat_stream(["a", "b", "c"], 5), start=-0.5).tpot_s, 0.25)
         one_chunk = timed(chat_stream(["abc"], 5))
         self.assertEqual((one_chunk.ttft_s, one_chunk.tpot_s), (0.5, None))
@@ -198,7 +195,6 @@ class AskTests(DirectInstance):
             with self.subTest(arguments=arguments), self.assertRaises(SystemExit) as stopped:
                 cli._main(["dev", "ask", "--run", str(self.folder / "absent"), *arguments])
             self.assertEqual(stopped.exception.code, 2)
-        # The retired --instance names its replacement.
         with contextlib.redirect_stderr(io.StringIO()) as errors:
             code = cli._main(["dev", "ask", "--instance", str(self.root), "x"])
         self.assertEqual(code, 2)

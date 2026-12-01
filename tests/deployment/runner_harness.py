@@ -1,5 +1,3 @@
-"""A three-stage graph and runner shared by the runner tests and the processes they start."""
-
 from __future__ import annotations
 
 import json
@@ -46,7 +44,6 @@ def runner(directory: Path, **actions) -> Runner:
 
 
 def hold(directory: Path) -> None:
-    """Hold the run in `second` until SIGTERM, announcing the hold in `held`."""
 
     def second(context: StageContext) -> Outcome:
         (directory.parent / "held").touch()
@@ -57,13 +54,10 @@ def hold(directory: Path) -> None:
 
 
 def crash(directory: Path) -> None:
-    """Die by SIGKILL while `second` runs a helper under `stages.run`."""
 
     def second(context: StageContext) -> Outcome:
         def kill() -> None:
-            # The first evidence names only the stage worker, which exits unstarted when its
-            # controller dies before it releases the worker. Die once the evidence also names
-            # the helper the worker started.
+            # Die once the first evidence also names the helper, not only the stage worker.
             while True:
                 for evidence in context.directory.glob("*.stage.json"):
                     if len(json.loads(evidence.read_text()).get("processes", {})) >= 2:

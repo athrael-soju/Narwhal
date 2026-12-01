@@ -115,7 +115,9 @@ Returns one Prometheus [HTTP service discovery](https://prometheus.io/docs/prome
 ]
 ```
 
-A router that does not control the fleet returns the [fleet-state refusal](#fleet-state-reads-on-a-router-without-the-lease). A standby holds the fleet file's membership until it takes over. Its list would drop engines that joined and keep engines that left. When a refresh fails, Prometheus keeps the targets of its last successful read and counts the failure in `prometheus_sd_refresh_failures_total`. A standby in the discovery path therefore leaves in place the engine targets Prometheus already holds. The targets follow the fleet again on the next read that reaches the active router. A Prometheus whose first read reaches a standby holds no engine targets until a read succeeds.
+On an SGLang or llama.cpp fleet with an engine key in `engine.engine_api_key_env`, the target is the host and port of the engine's `attestation_url` instead, with the scheme of that URL and the path [`/v1/engine-metrics`](../cli/Attest.md#routes). The sidecar reads the engine's metrics with the key it already holds, so Prometheus needs none. An engine without an `attestation_url` keeps its own address.
+
+A router that does not control the fleet returns the [fleet-state refusal](#fleet-state-reads-on-a-router-without-the-lease). A standby holds the fleet file's membership until it takes over. When a refresh fails, Prometheus keeps the targets of its last successful read and counts the failure in `prometheus_sd_refresh_failures_total`. A Prometheus whose first read reaches a standby holds no engine targets until a read succeeds.
 
 ## Fleet-state reads on a router without the lease
 

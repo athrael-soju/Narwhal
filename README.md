@@ -23,7 +23,7 @@
 Narwhal is a disaggregated inference framework. It hot-swaps prefill and decode roles as demand changes, and it does not reload model weights. It runs on a [single GPU](https://athrael-soju.github.io/Narwhal/Dev-Runtime/) or across [multi-node deployments](https://athrael-soju.github.io/Narwhal/Deploy/).
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/athrael-soju/Narwhal/main/docs/assets/demo/narwhal-dev.gif" alt="A terminal running narwhal dev demo. It downloads the engine and a model and starts four engines. The live view shows a prefill engine moving to decode under long replies. It shows two engines moving to prefill under long prompts. Each engine has a role history. Then narwhal dev ask answers that the capital of France is Paris. narwhal deploy down --target local --delete stops the fleet" width="100%">
+  <img src="https://raw.githubusercontent.com/athrael-soju/Narwhal/main/docs/assets/demo/narwhal-dev.gif" alt="A terminal session. narwhal deploy init --target local downloads the engine and a model, and narwhal deploy run --target local starts four engines and a router. narwhal dev ask answers that the capital of France is Paris and names the engines that served prefill and decode. narwhal dev demo sends long replies, then long prompts. Its live view shows one engine moving from prefill to decode under long replies, then two engines moving to prefill under long prompts, which leaves three prefill engines and one decode engine. narwhal deploy down --target local --delete stops the fleet and deletes its run directory" width="100%">
 </p>
 
 ## Try it out
@@ -32,7 +32,7 @@ Narwhal is a disaggregated inference framework. It hot-swaps prefill and decode 
   <a href="https://codespaces.new/athrael-soju/Narwhal?quickstart=1"><img src="https://github.com/codespaces/badge.svg" alt="Open in GitHub Codespaces"></a>
 </p>
 
-The button opens a codespace with Narwhal installed from this repository. Run the commands below in its terminal. The fleet runs on the CPU. On your own machine, [install Narwhal](#installing) first.
+The button opens a codespace with Narwhal installed. Run the commands below in its terminal; the fleet runs on the CPU. On your own machine, [install Narwhal](#installing) first.
 
 A development fleet runs two to eight llama.cpp engines and a router on one Linux or WSL2 machine. It uses an NVIDIA GPU or the CPU alone. One command sets it up, starts it and puts it under load:
 
@@ -40,9 +40,9 @@ A development fleet runs two to eight llama.cpp engines and a router on one Linu
 narwhal dev demo
 ```
 
-`demo` writes the fleet file `runs/dev/fleet.yaml`. It downloads the engine and a model under one billion parameters. The download is 0.3 GB with the CPU build of the engine and 1.0 GB with the CUDA 12 build. It starts four engines, or the number that `--engine-count` sets. Then it sends long replies for 30 seconds and long prompts for 30 seconds. The live view shows the engines change roles.
+`demo` writes the fleet file `runs/dev/fleet.yaml` and downloads the engine and a model under one billion parameters (0.3 GB with the CPU build of the engine, 1.0 GB with the CUDA 12 build). It starts four engines, or the number that `--engine-count` sets, then sends long replies for 30 seconds and long prompts for 30 seconds. The live view shows the engines change roles.
 
-The fleet runs through the same commands as a deployed fleet, with `--target local`:
+Manage the fleet with the deployed-fleet commands and `--target local`:
 
 ```bash
 narwhal dev ask "What is the capital of France?"
@@ -52,7 +52,7 @@ narwhal deploy down --target local --delete
 
 `ask` prints a reply and the engines that served its prefill and decode. `down --delete` stops the fleet and deletes the downloads. To drive the fleet yourself, run `narwhal dev watch` in one terminal and `narwhal dev ask --repeat 200 --concurrency 8` in another.
 
-To run vLLM, SGLang or TensorRT-LLM engines on one NVIDIA GPU instead, name their template with `narwhal deploy init --target local --template small-cuda-v1.json`. Then run `narwhal deploy run --target local`. That fleet passes the same attestation, profiling and KV transfer checks as a deployed fleet.
+To run vLLM, SGLang or TensorRT-LLM engines on one NVIDIA GPU instead, name their template with `narwhal deploy init --target local --template small-cuda-v1.json`. Then run `narwhal deploy run --target local`.
 
 <p align="center">
   <a href="https://athrael-soju.github.io/Narwhal/dev/Quick-Start/"><img src="https://img.shields.io/badge/docs-Quick%20start-0f766e" alt="Quick start documentation"></a>
@@ -129,7 +129,7 @@ The [evaluation](https://athrael.net/posts/evaluating-narwhal/) ran Narwhal v0.1
 | Chat and documents | **76.2%** | 56.8% | 51.7% |
 | Mixed | **45.6%** | 21.7% | 37.1% |
 
-Each configuration ran once. On mixed traffic, Narwhal's 95th-percentile time to first token was 11.3 s against 1.2 s for Ray Serve LLM. The post covers the setup, every metric and the limits of the comparison.
+Each configuration ran once. On mixed traffic, Narwhal's 95th-percentile time to first token was 11.3 s against 1.2 s for Ray Serve LLM.
 
 ## Installing
 
@@ -143,11 +143,15 @@ narwhal-serve --version
 narwhal --help
 ```
 
-The wheel installs `narwhal`, `narwhal-engine`, `narwhal-serve`, `narwhal-attest`, `narwhal-profile`, `narwhal-check`, and `narwhal-witness`. To check the installation, follow [Installing from PyPI](https://athrael-soju.github.io/Narwhal/Install-from-PyPI/). For each command's options, use the [CLI reference](https://athrael-soju.github.io/Narwhal/CLI-Reference/).
+The wheel installs `narwhal`, `narwhal-engine`, `narwhal-serve`, `narwhal-attest`, `narwhal-profile`, `narwhal-check`, and `narwhal-witness`. See [Installing from PyPI](https://athrael-soju.github.io/Narwhal/Install-from-PyPI/) and the [CLI reference](https://athrael-soju.github.io/Narwhal/CLI-Reference/).
 
 ## Bringing up a fleet
 
-On SSH hosts, `narwhal deploy init` writes a NarwhalFleet file from the hosts and the model. `narwhal deploy run` takes the hosts to a serving fleet from a management workstation. It runs every process in the release's pinned containers. On Kubernetes, the narwhal chart's controller runs the same stages from one NarwhalFleet resource. [Getting started](https://athrael-soju.github.io/Narwhal/deploy/Getting-Started/) walks through both, and the [documentation site](https://athrael-soju.github.io/Narwhal/) has the rest.
+On SSH hosts, `narwhal deploy init` writes a NarwhalFleet file from the hosts and the model. `narwhal deploy run` takes the hosts to a serving fleet from a management workstation. On Kubernetes, the narwhal chart's controller runs the same stages from one NarwhalFleet resource. [Getting started](https://athrael-soju.github.io/Narwhal/deploy/Getting-Started/) walks through both, and the [documentation site](https://athrael-soju.github.io/Narwhal/) has the rest.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/athrael-soju/Narwhal/main/docs/assets/demo/narwhal-deploy.gif" alt="A terminal session in fast forward. python -m pip install narwhal-inference installs Narwhal, and narwhal --version prints 0.50.0. narwhal deploy run takes a fleet of eight engines on one SSH host, node-1, through every stage from Discover to Serve and measure. Its live view is replayed with the stage timings of a real run, which took 8 minutes 31 seconds. The summary says first-fleet is serving and gives the router, Prometheus and Grafana addresses and the derived SLO targets. The last part is a live recording of narwhal fleet watch on a fleet of eight engines from the start of a load run, with four prefill and four decode engines at first, played at about three times its speed. Within the first 40 seconds the controller switches three engines from prefill to decode, which the role column, the role history and the role switches line show. It ends with one prefill and seven decode engines, requests in flight on each decode engine and about 14 requests per second" width="100%">
+</p>
 
 ## Contributing
 

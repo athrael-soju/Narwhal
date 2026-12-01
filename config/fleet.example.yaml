@@ -1,55 +1,41 @@
-# A NarwhalFleet written by hand for narwhal deploy on SSH hosts: two engines on two hosts,
-# with a router pair behind HAProxy and the witness on a third host. narwhal deploy init
-# writes a fleet from the hosts themselves; this file shows the same fields written out.
-# Set each value to your hosts', save it as narwhal-fleet.yaml, which stays out of the
-# repository, and run:
-#   narwhal deploy plan
-# docs/deploy/NarwhalFleet.md lists every field, the target that reads it and its default.
-# A field left out takes that default. Relative paths are relative to the directory
-# narwhal deploy runs in.
-apiVersion: narwhal.example.com/v1alpha1
+# Copy to narwhal-fleet.yaml and set each value to your hosts'. Relative paths are relative to the
+# directory narwhal deploy runs in.
+apiVersion: narwhal-inference.com/v1alpha1
 kind: NarwhalFleet
 metadata:
   name: fleet
 spec:
   engines:
-    # The engine image: its image ID, the same on every engine host, or a registry digest.
+    # An image ID, the same on every engine host, or a registry digest.
     image: sha256:0000000000000000000000000000000000000000000000000000000000000000
     model:
       name: served-model
-      # The checkpoint's model_tree_sha256, as docs/deploy/01-Discover.md computes it.
       treeSha256: "0000000000000000000000000000000000000000000000000000000000000000"
-    # The interface that carries KV on every engine host.
     fabricInterface: eth1
-    # One entry per engine, naming its host below. Engine n takes engine port 8000+n,
-    # attestation port 9000+n, side-channel port 5600+n and UCX TCP ports from
-    # 20000+100(n-1) unless engines.ports, or ports in its entry, sets them.
+    # Engine n takes engine port 8000+n, attestation port 9000+n, side-channel port 5600+n and UCX
+    # TCP ports from 20000+100(n-1) unless engines.ports, or ports in its entry, sets them.
     nodes:
       - node: host-a
       - node: host-b
-    # The launch policy, as the variables discovery reads, such as:
+    # Launch policy:
     # launch:
     #   - name: NARWHAL_ENGINE_BACKEND
     #     value: sglang
     #   - name: NARWHAL_GPU_IDS
     #     value: "0"
-  # The SLO targets in seconds, as strings.
+  # Seconds, as strings.
   slo:
     ttftS: "2.0"
     tpotS: "0.1"
-  # The release whose images the hosts run, and the SHA-256 of its
-  # narwhal-release-manifest.json.
   release:
     version: "0.0.0"
     manifestSha256: "0000000000000000000000000000000000000000000000000000000000000000"
-  # The router settings take the router's defaults; set a key to change one, such as:
   # serving:
   #   queueCapacity: 64
   #   queueTimeoutS: "2.0"
   ssh:
     knownHosts: ssh.known_hosts
-    # The secrets file: routerToken, and optionally engineKey, modelToken and
-    # sshPasswords by host name. A regular file you own, at mode 0600.
+    # A regular file you own, at mode 0600.
     secretsFile: narwhal-fleet-secrets.yaml
     # jump: bastion.example.invalid
     hosts:
@@ -59,21 +45,17 @@ spec:
         destination: deploy@host-b.example.invalid
       - name: host-c
         destination: deploy@host-c.example.invalid
-    # The primary router runs on engine 1's host unless router.host names another.
     router:
       url: http://host-a.example.invalid:8000
-    # Leave out standby, loadBalancer and lease for one router with no failover.
     standby:
       host: host-b
       url: http://host-b.example.invalid:8000
-    # HAProxy and the witness that grants the pair's lease run on a host with neither
-    # router, so the pair survives the loss of any one host.
+    # On a host with neither router.
     loadBalancer:
       host: host-c
       url: http://host-c.example.invalid:8080
     lease:
       witnessHost: host-c
-    # The checkpoint directory and an existing run directory on each engine host.
     modelDir: /srv/models/served-model
     runDir: /srv/narwhal/runs
     monitoring:

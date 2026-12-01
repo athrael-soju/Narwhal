@@ -1,14 +1,4 @@
-{{- /*
-What the cluster's own Prometheus Operator and Grafana read in place of the bundled stack.
-
-The monitors select the objects that the fleet controller builds, by the labels and ports that
-kubernetes_objects gives them. They select the router Service `routers` (app.kubernetes.io/name:
-narwhal, app.kubernetes.io/component: router, port `http`), the engine pods
-(app.kubernetes.io/component: engine) and their container `attestation`, and the Service `haproxy`
-on port 8000. Each target gets the job name, address and relabelings of its job in prometheus.yml,
-so the series carry the labels that the alert rules and dashboard read, as under the bundled
-Prometheus.
-*/ -}}
+{{- /* The monitors, alert rules and dashboard for a cluster that runs its own Prometheus Operator and Grafana. */ -}}
 {{- with .Values.monitoring }}
 {{- if .enabled }}
 {{- $root := $ }}
@@ -42,8 +32,6 @@ Prometheus.
 {{- if hasKey $alerts "Error" }}
 {{- fail (printf "src/narwhal/observability/stack/prometheus-alerts.yml is not YAML: %s" $alerts.Error) }}
 {{- end }}
-{{- /* Both routers, at the pod DNS names the bundled Prometheus scrapes them by. The standby
-answers /metrics too, and the headless Service lists it while it is not ready. */}}
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
@@ -71,10 +59,7 @@ spec:
         - action: labeldrop
           regex: container|endpoint|pod|service
         {{- include "narwhal.relabelings" (dict "configs" (index $jobs "narwhal-router").relabel_configs "fleet" $fleet) | fromJsonArray | toYaml | nindent 8 }}
-{{- /* Each engine pod's attestation sidecar. The pod template lists no container ports, so the
-pod gives one target per container. Engines on one node each listen on their own port, which
-the controller sets in the pod's attestation-port annotation as it pins the pod to its node.
-The address is the one the engine's attestation URL names. */}}
+{{- /* The pod template lists no container ports. The sidecar's port is in the pod's attestation-port annotation. */}}
 {{- $port := printf "__meta_kubernetes_pod_annotation_%s" (regexReplaceAll "[^a-zA-Z0-9_]" (include "narwhal.fleet.attestationPortAnnotation" $root) "_") }}
 ---
 apiVersion: monitoring.coreos.com/v1
@@ -108,8 +93,7 @@ spec:
         - action: labeldrop
           regex: container|endpoint|pod|service
         {{- include "narwhal.relabelings" (dict "configs" (index $jobs "sidecars").relabel_configs "fleet" $fleet) | fromJsonArray | toYaml | nindent 8 }}
-{{- /* The engines, from /narwhal/targets through HAProxy, which reaches the active router, so
-a router pair lists each engine once. */}}
+{{- /* Through HAProxy, which reaches the active router, so a router pair lists each engine once. */}}
 {{- $engines := index $jobs "engines" }}
 {{- $discovery := first $engines.http_sd_configs }}
 ---

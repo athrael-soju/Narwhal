@@ -1,5 +1,3 @@
-"""Interrupted attempts, Job adoption, stops, cancels, observation reuse and reasons."""
-
 import json
 import os
 import subprocess
@@ -49,8 +47,6 @@ AGE = {"link": 1800, "identity": 1800}
 
 
 class Cluster:
-    """Jobs by name in a file, so a runner that exits leaves them to the next one."""
-
     def __init__(self, path: Path) -> None:
         self.path = path
 
@@ -58,7 +54,6 @@ class Cluster:
         return json.loads(self.path.read_text()) if self.path.exists() else {}
 
     def create(self, name: str) -> bool:
-        """Create a Job. Return False, as a 409 says, when it exists."""
         jobs = self.jobs()
         if name in jobs:
             return False
@@ -72,8 +67,6 @@ class Cluster:
 
 
 class Rig:
-    """A gate stage that runs one Job per engine, and the clock and probes around it."""
-
     def __init__(self, root: Path) -> None:
         self.directory = root / "run"
         self.cluster = Cluster(root / "cluster.json")
@@ -85,12 +78,9 @@ class Rig:
         self.adopted: list[str] = []
         self.asked: list[dict] = []
         self.now = 1000.0
-        # The engine whose gate ends the process after creating its Job.
         self.exit_in: str | None = None
-        # Whether that gate ends the process before it deletes the earlier attempts' Jobs.
         self.exit_early = False
         self.job_name = lambda context: f"gate-{context.instance}-a{context.attempt}"
-        # The engine whose gate waits for a cancel or for `release`.
         self.hold: str | None = None
         self.held = threading.Event()
         self.release = threading.Event()
@@ -108,7 +98,6 @@ class Rig:
         name = self.job_name(context)
         if context.instance == self.exit_in and self.exit_early:
             os._exit(3)
-        # The Jobs of earlier attempts go before this attempt starts its own.
         for stale in context.stale_jobs:
             self.cluster.delete(stale)
             context.jobs_deleted([stale])
@@ -167,11 +156,6 @@ class Rig:
         return run_record.read(self.directory)
 
     def exit_during(self, instance: str, *, early: bool = False) -> None:
-        """Run in another process that ends during `instance`'s gate, after creating its Job.
-
-        With `early` it ends before it deletes the earlier attempts' Jobs.
-        It uses this rig's setting.
-        """
         process = subprocess.run(
             [
                 sys.executable,
@@ -229,7 +213,6 @@ class InterruptedAttemptTests(Fixture):
         self.assertEqual(self.rig.created, ["gate-engine-2-a1"])
         self.assertEqual(self.rig.asked[0]["status"], "interrupted")
         self.assertIn("ended during this stage", self.rig.asked[0]["failure"]["message"])
-        # The runner records the interruption and never records the attempt as failed.
         self.assertIn("interrupted", statuses)
         self.assertNotIn("failed", statuses)
         entry = self.rig.record()["stages"]["gate[engine-1]"]
@@ -257,14 +240,12 @@ class InterruptedAttemptTests(Fixture):
         result = self.rig.run()
         self.assertEqual(reasons(result, "gate[engine-1]"), ("attempt 1 interrupted",))
         self.assertEqual(self.rig.adopted, [])
-        # The runner deletes the Job built from the old setting and never adopts it.
         self.assertNotIn("gate-engine-1-a1", self.rig.cluster.jobs())
         self.assertIn("gate-engine-1-a2", self.rig.created)
         self.assertEqual(self.rig.record()["stages"]["gate[engine-1]"]["attempt"], 2)
 
     def test_an_attempt_interrupted_twice_is_still_adopted(self):
         self.rig.exit_during("engine-1")
-        # This pass records the interruption, then stops before it reaches the gate.
         self.rig.run(until="first")
         self.assertEqual(self.rig.record()["stages"]["gate[engine-1]"]["status"], "interrupted")
         result = self.rig.run()
@@ -300,7 +281,6 @@ class InterruptedAttemptTests(Fixture):
 
     def test_a_second_crash_before_the_cleanup_keeps_the_first_attempts_job_named(self):
         self.rig.exit_during("engine-1")
-        # An edit keeps attempt 1 from resuming. Attempt 2 ends before it deletes that Job.
         self.rig.inputs["setting"] = Input.value(2, "test")
         self.rig.exit_during("engine-1", early=True)
         entry = self.rig.record()["stages"]["gate[engine-1]"]
@@ -403,7 +383,6 @@ class JobRecordTests(Fixture):
 
 class StopTests(Fixture):
     def in_thread(self, stop: Stop) -> tuple[threading.Thread, dict]:
-        """Run the pass in a worker thread, as the controller does."""
         outcome: dict = {}
 
         def work():
@@ -508,7 +487,6 @@ class ObservationTests(Fixture):
         self.assertEqual(reasons(result, "gate[engine-1]"), ("link[engine-1] changed",))
 
     def test_a_changed_observation_is_probed_again_on_the_next_pass(self):
-        # A changed identity reruns only `third`, so the record still holds the old value.
         self.rig.run(AGE)
         self.rig.identity = {"pid": 2}
         self.rig.now = 3000.0
@@ -564,7 +542,6 @@ class ReasonTests(Fixture):
             stages["gate[engine-2]"]["reasons"], ["link[engine-2] changed", "setting changed"]
         )
         self.assertEqual(stages["third"]["reasons"], ["link[engine-2] changed"])
-        # A skipped stage keeps the reasons it last ran for.
         self.rig.run()
         self.assertEqual(
             self.rig.record()["stages"]["gate[engine-1]"]["reasons"], ["setting changed"]

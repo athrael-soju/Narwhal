@@ -59,8 +59,6 @@ The template pins:
 
 `run` profiles the engines, starts the router and ends with the `verify` stage, which checks the 12 eligible directed KV transfers and one routed arithmetic request. `run` then reports `ready`.
 
-Run later commands in the virtual environment that ran `run` first.
-
 Default ports:
 
 | Service | Port |
@@ -119,7 +117,7 @@ The replay passes when:
 
 The replay writes its records to a `cycle-*` directory in the run directory. `--out DIR` writes them to `DIR`, a fresh directory.
 
-`summary.json` holds the observed splits, per-phase latency, and the acceptance result. Its `grafana_range` holds timestamps for the dashboard's `from` and `to` URL parameters. The other record files hold the template, effective fleet, source hashes, request rows, and router state.
+`summary.json` holds the observed splits, per-phase latency, and the acceptance result. Its `grafana_range` holds timestamps for the dashboard's `from` and `to` URL parameters.
 
 Exit codes:
 
@@ -128,17 +126,6 @@ Exit codes:
 | `0` | The role cycle and every phase passed |
 | `1` | Setup or execution failed |
 | `2` | A completed replay failed the role cycle or a phase |
-
-## Inspecting the fleet
-
-Read the router's live state and metrics:
-
-```bash
-curl http://127.0.0.1:18000/narwhal/state
-curl http://127.0.0.1:18000/metrics
-```
-
-[Live router and scheduler state](../http-api/05-Live-State.md) describes the state document.
 
 ## Reference operating limits
 

@@ -26,7 +26,6 @@ ENGINE_FIELDS = (
     "UCX_TCP_PORT_RANGE",
     KV_SIDE_CHANNEL_PORT_ENV.removeprefix("NARWHAL_"),
 )
-# A deployment that serves a model file names it and pins its SHA-256.
 MODEL_FILE_FIELDS = ("MODEL_PATH", "MODEL_SHA256")
 ROUTER_OPTIONAL = (
     "ROUTER_URL",
@@ -36,7 +35,6 @@ ROUTER_OPTIONAL = (
     "GRAFANA_BIND_ADDRESS",
     "PROMETHEUS_LISTEN_ADDRESS",
 )
-# Engine hosts run helper snapshots from this directory of the deployment directory.
 HELPER_DIRECTORY = "runs/deployment-tools"
 
 
@@ -79,9 +77,7 @@ def select_values(
 ) -> dict[str, str]:
     """Select role inputs, resolving node overrides before shared engine defaults.
 
-    The engine API key is the value of the variable that the fleet's `engine_api_key_env` names.
-    With `by_reference`, as on Kubernetes, the key stays in a Secret. Each pod or Job that calls
-    an engine reads the Secret itself. The role file holds neither the key nor
+    With `by_reference`, the role file holds neither the engine API key nor the variable
     `NARWHAL_ENGINE_API_KEY`, and the function refuses an environment that holds the key.
     """
     values: dict[str, str] = {}
@@ -109,8 +105,6 @@ def select_values(
             values["NARWHAL_ENGINE_API_KEY"] = values[key_name]
 
     if role == "router":
-        # The router serves the control routes, and its host's readmission calls them. On
-        # Kubernetes the routers and the gates that call them read the token from its Secret.
         if by_reference:
             if env.get(ROUTER_TOKEN_ENV):
                 raise ValueError(

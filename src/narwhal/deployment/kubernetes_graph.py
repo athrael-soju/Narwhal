@@ -1,13 +1,6 @@
 """The stage graph of `narwhal deploy --target kubernetes`.
 
-A Kubernetes stage that runs the same gate as an SSH deployment takes its name and recovery section
-from `deploy_graph`. The cluster runs the engines, so this graph sets each stage's scope and order.
-The kubelet starts an engine pod before anything checks it, so `engine-check` follows
-`engine-start`. The pod's sidecar captures its attestation once the check writes the launch
-directory, so `attest-capture` reads that capture instead of running it.
-
-`docs/deploy/Kubernetes.md` renders its stage and rerun tables from this graph through
-`tools/maintenance/stage_graph_doc.py`.
+`engine-check` follows `engine-start` because the kubelet starts the engine pod first.
 """
 
 from __future__ import annotations
@@ -59,7 +52,6 @@ def _own(
 def _shared(
     name: str, scope: str, after: tuple[str, ...] = (), produces: tuple[str, ...] = ()
 ) -> Stage:
-    # The controller runs one stage instance at a time, whatever the SSH graph allows.
     return replace(
         _DEPLOY_STAGES[name], scope=scope, after=after, produces=produces, concurrent=False
     )
@@ -67,7 +59,6 @@ def _shared(
 
 STAGES = (
     _own("access", WORKSTATION, "Checking cluster access"),
-    # A Job writes the checkpoint into the model volume, when the fleet names a source.
     replace(
         _own("model", WORKSTATION, "Fetching the checkpoint into the model volume", ("access",)),
         capability=MODEL_FETCH,
@@ -87,8 +78,6 @@ STAGES = (
         _shared("cache-capture", ENGINE, ("engine-check",), ("cache_geometry",)),
         capability=CACHE_CAPTURE,
     ),
-    # An engine without a captured layout sizes its budget from measured handoffs, as on SSH
-    # hosts, measured by a Job on its node.
     replace(
         _shared("transfer-measure", ENGINE, ("engine-check",), ("handoff_geometry",)),
         capability=TRANSFER_MEASUREMENT,
@@ -150,8 +139,9 @@ FACTS = (
         WORKSTATION,
         "Namespace or fleet, such as a fleet deleted and made again, the nodes it may run on, "
         "or a node of the inventory that left the cluster",
-        "The fleet's namespace and uid, its `engines.nodeCount` and `engines.nodeSelector`, and "
-        "the `access` attempt whose inventory `discover` found a node gone from",
+        "The fleet's namespace and uid, its `engines.nodeCount`, `engines.nodeSelector` and "
+        "`engines.tolerations`, and the `access` attempt whose inventory `discover` found a node "
+        "gone from",
         (Rerun("access", onward=True),),
         per_run=True,
     ),
@@ -164,7 +154,6 @@ FACTS = (
         "`apiKeySecret` and each node's `rdma`",
         (Rerun("discover", onward=True),),
     ),
-    # The tree in the volume is the fleet's treeSha256; the Job keeps one that still matches.
     Fact(
         "model",
         INPUT,
@@ -191,9 +180,7 @@ FACTS = (
         "The SHA-256 of the installed package's Python files, which build every object",
         (Rerun("discover", onward=True),),
     ),
-    # The Secret holding the engine API key. To rotate the key, edit this reference to point to a
-    # new, immutable Secret. A key-check Job's HMAC of the key also catches an edit in place. Either
-    # change restarts the engines on the key and gives the routers the key.
+    # Rotate by pointing this at a new, immutable Secret; the key-check HMAC catches in-place edits.
     Fact(
         "credential",
         INPUT,
@@ -203,9 +190,7 @@ FACTS = (
         "Job, never the key itself",
         _reruns("engine-prepare", "router-start"),
     ),
-    # The Secret holding the routers' control token, which the routers and the router-check
-    # Jobs that readmit engines read. A new Secret, or a key-check Job's HMAC of an edit in
-    # place, restarts the routers on the new token.
+    # A new Secret, or an edit in place the key-check HMAC catches, restarts the routers.
     Fact(
         "control_credential",
         INPUT,
@@ -234,7 +219,6 @@ FACTS = (
         "The fleet's `routers`, `haproxy` and `images.haproxy`",
         _reruns("router-start"),
     ),
-    # A prepared launch is a product: its pod's records, not a host directory, show it ran.
     Fact(
         "launch",
         PRODUCT,

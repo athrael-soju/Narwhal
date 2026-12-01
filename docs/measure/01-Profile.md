@@ -92,12 +92,9 @@ A decode cell is one combination of decode input length and concurrency.
 - A lagged cohort's retry keeps its longer streams within the same KV capacity.
 - The largest cohort that fills at most 80% of the KV capacity may still complete too few intervals after its retries. The profiler then drops that cell and records it in `decode_skipped` with its `reason`. If at least two other cells remain at that input length, the profiler keeps them. If not, it drops the input length and records its measured cells in `decode_skipped` with their `reason`.
 - `decode_max_requests` is the cohort of the measured cell that held the most KV tokens. The profile's request and KV bounds therefore meet at a measured cell.
-- Use a broader sweep for long-context deployments.
 - When a cold sweep fails on a rise in the prefix-cache hit counter, rerun the sweep with the engine reserved for profiling.
 
 ### Warm prefill with a cached prefix
-
-The warm sweep measures prefill for a prompt whose prefix is in the engine's prefix cache.
 
 A warm case is one `--cached-prefix-lens` and `--cached-suffix-lens` pair whose prefix, suffix, and one output token fit the live `max_model_len`.
 
@@ -144,10 +141,7 @@ An engine keeps cold pricing when any of these hold:
 
 The profiler records the reason in `cached_prefill.reason`.
 
-If the warm sweep fails with `a cold control reused a cached prefix; reserve the engine`:
-
-1. Reserve the engine.
-2. Rerun the profile.
+If the warm sweep fails with `a cold control reused a cached prefix; reserve the engine`, reserve the engine and rerun the profile.
 
 Roll out the warm fit:
 
@@ -197,8 +191,6 @@ The KV capacity source is the physical KV constraint when the engine reports its
 
 ### Prefill fit
 
-Measured prefill latency covers the HTTP round trip plus one generated token.
-
 The profiler fits the TTFT curve to the per-length medians and rejects it when its mean error exceeds 20% or its worst-point error exceeds 50%.
 
 ### Refitting saved profile samples
@@ -231,12 +223,6 @@ Near scheduler saturation, compare the profiler's client-side active-request cou
 The decode sweep makes `--decode-repeats` passes over every cell, three by default. An engine's token interval can step by 5 to 10% and hold there for seconds, even with no other engine busy. Cohorts of one cell that run back to back share the step.
 
 Each pass gets a level. The level is the median, over the pass's cells, of each cell's interval in that pass divided by the cell's median. A cell's value is the median of its passes, each divided by its pass's level, times the median level. The profiler prints the levels as `decode  pass levels`.
-
-On four engines with two GPUs each, 13 profile runs with back-to-back cohorts gave 51 fits. Their median `decode_fit_mape` was 0.018, their 90th percentile 0.041 and their maximum 0.056. Three runs failed the 0.05 limit.
-
-Eleven runs in passes gave 44 fits. Their median was 0.013, their 90th percentile 0.020 and their maximum 0.032, with pass levels from 0.96 to 1.09. The prefill sweep also runs in passes over every length. Over the same runs, its median `prefill_fit_mape` fell from 0.025 to 0.008.
-
-The leave-one-cell-out error measures interpolation between cells within one run. Repeated sweeps measure run-to-run stability and tail behavior.
 
 Fill gaps between cells with intermediate cells that match the production workload.
 

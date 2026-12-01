@@ -1,5 +1,3 @@
-"""The TensorRT-LLM cache capture: the in-engine hook and narwhal-engine capture-cache."""
-
 import hashlib
 import json
 import os
@@ -19,15 +17,11 @@ from narwhal.deployment.launch_engine.runtime import digest
 from tests.backends.contract import fixtures, prepared
 
 HOOK = load("trtllm").launcher().cache_hook
-# The engine's attention bytes per token and recurrent state per sequence, as measured on a
-# hybrid model whose handoffs carried both.
 BYTES_PER_TOKEN = 65536
 STATE_BYTES = 78446592
 TOKENS_PER_BLOCK = 32
 MAX_SEQ_LEN = 32768
 
-# A stand-in for the engine package: the creator module the hook patches, and the
-# resource manager names it reads.
 ENGINE_PACKAGE = {
     "tensorrt_llm/__init__.py": "",
     "tensorrt_llm/_torch/__init__.py": "",
@@ -62,8 +56,6 @@ ENGINE_PACKAGE = {
 
 
 class Manager:
-    """A hybrid cache manager: attention pages and one recurrent state per layer."""
-
     def __init__(self, layers=48, per_layer=STATE_BYTES // 48, linear=True):
         self.tokens_per_block = TOKENS_PER_BLOCK
         self.max_attention_window_vec = [MAX_SEQ_LEN] * 16 + [-2147483647] * layers
@@ -157,7 +149,6 @@ class HookTests(unittest.TestCase):
             self.assertFalse(self.rank_record().exists())
             creator.build_managers({}, False)
         record = json.loads(self.rank_record().read_text())
-        # A Kubernetes pod's attestation sidecar, another user, reads the record.
         self.assertEqual(self.rank_record().stat().st_mode & 0o777, 0o644)
         self.assertEqual(creator.builds, 2)
         plan_sha256 = hashlib.sha256(self.plan_path.read_bytes()).hexdigest()
@@ -184,7 +175,6 @@ class HookTests(unittest.TestCase):
                 }
             ],
         )
-        # A 1,312-token handoff: 41 pages of attention KV and one sequence's state.
         self.assertEqual(runtime_payload(record, 1, 1312), 41 * 2 * 1024**2 + STATE_BYTES)
 
     def test_a_restart_keeps_the_first_record_and_a_changed_layout_fails(self):

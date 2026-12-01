@@ -1,5 +1,3 @@
-"""The SGLang transfer measurement tool sizes fabric budgets from measured KV handoffs."""
-
 import argparse
 import contextlib
 import hashlib
@@ -68,7 +66,6 @@ class TransferMeasurementTests(unittest.TestCase):
         def metrics(mib: float, count: int) -> str:
             return f'{series}_sum{{tp_rank="0"}} {mib}\n{series}_count{{tp_rank="0"}} {count}\n'
 
-        # Eight handoffs of 10 MiB, and three other transfers of 100 MiB in the window.
         before, after = metrics(0, 0), metrics(8 * 10 + 3 * 100, 11)
         with self.assertRaisesRegex(ValueError, r"recorded 11 KV transfers .* sent 8 handoffs"):
             transfer_payload(before, after, 8)

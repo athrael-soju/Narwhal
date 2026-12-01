@@ -90,6 +90,7 @@ nav:
       - Serving and measuring: deploy/07-Serve-and-Measure.md
       - Deploying on Kubernetes: deploy/Kubernetes.md
       - NarwhalFleet reference: deploy/NarwhalFleet.md
+      - Choosing the API group: deploy/API-Group.md
   - Deployment operations:
       - Measuring a fleet:
           - Overview: Measure.md

@@ -1,10 +1,3 @@
-"""Tests for the `model` stage.
-
-They cover fetching a checkpoint from a fake Hub and a fake object store, staging it on hosts, the
-digest and interruption rules, the token's secrecy, and the skip and rerun rules. No test reaches
-the network: each source is a server on the loopback interface.
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -27,7 +20,14 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from xml.sax.saxutils import escape
 
-from narwhal.deployment import deploy, kubernetes_objects, model_fetch, model_host, release_manifest
+from narwhal.deployment import (
+    deploy,
+    fleet_resource,
+    kubernetes_objects,
+    model_fetch,
+    model_host,
+    release_manifest,
+)
 from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
 from narwhal.deployment.hosts import write_private
 from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
@@ -76,19 +76,14 @@ def git_blob(data: bytes) -> str:
 
 
 class Served:
-    """What the fake servers serve, and what they saw."""
-
     def __init__(self) -> None:
         self.files = dict(FILES)
         self.revisions = {REVISION, OTHER_REVISION}
         self.token: str | None = None
         self.requests: list[tuple[str, str, dict[str, str]]] = []
-        # Files whose next response stops halfway.
         self.drop: set[str] = set()
         self.cdn = ""
-        # A listed SHA-256 that the served bytes do not match.
         self.lie: set[str] = set()
-        # Whether the object store lists each object's ETag.
         self.etags = True
         self.lock = threading.Lock()
 
@@ -245,7 +240,6 @@ class _Store(_Handler):
 
 @contextlib.contextmanager
 def servers() -> Iterator[tuple[Served, str, str]]:
-    """Serve the fake Hub, its content host and the fake object store on loopback ports."""
     state = Served()
     started = []
     origins = []
@@ -379,7 +373,6 @@ class FetchTests(unittest.TestCase):
                     if role == "hub"
                 )
             )
-            # A cache that still holds the tree is used without asking the Hub again.
             before = len(state.requests)
             model_fetch.fetch(hub_source(hub), TOKEN, self.cache, EXPECTED)
             self.assertEqual(len(state.requests), before)
@@ -391,7 +384,6 @@ class FetchTests(unittest.TestCase):
         ):
             model_fetch.fetch(hub_source(hub), None, self.cache, "0" * 64)
         self.assertIn("0" * 64, str(caught.exception))
-        # The verified-tree record names no tree, so nothing passes for fetched.
         self.assertFalse(list(self.cache.rglob(model_fetch._FETCHED)))
 
     def test_a_file_that_differs_from_the_listing_is_refused_and_removed(self):
@@ -429,7 +421,6 @@ class FetchTests(unittest.TestCase):
                 tree, manifest = model_fetch.fetch(hub_source(hub), None, self.cache, None)
             self.assertEqual(manifest["model_tree_sha256"], EXPECTED)
             self.assertEqual((tree / "model.safetensors").read_bytes(), FILES["model.safetensors"])
-            # The tree it found then passes as that digest's.
             again, _ = model_fetch.fetch(hub_source(hub), None, self.cache, EXPECTED)
             self.assertEqual(again, tree)
 
@@ -493,7 +484,6 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(manifest["model_tree_sha256"], EXPECTED)
         self.assertEqual(shard.read_bytes(), FILES["model.safetensors"])
         self.assertEqual(config.read_bytes(), FILES["config.json"])
-        # The files that kept their bytes were not downloaded again.
         self.assertEqual(fetched, {"config.json", "model.safetensors"})
 
     def test_an_object_replaced_by_one_of_the_same_size_is_fetched_again(self):
@@ -532,7 +522,6 @@ class FetchTests(unittest.TestCase):
             state.drop.add("model.safetensors")
             with self.assertRaises(FetchError):
                 model_fetch.fetch(self.store_source(store), None, self.cache, EXPECTED)
-            # The object changes between the listing and the resumed request.
             listed = etag(FILES["model.safetensors"])
             state.requests.clear()
             tree, _ = model_fetch.fetch(self.store_source(store), None, self.cache, EXPECTED)
@@ -557,7 +546,6 @@ class FetchTests(unittest.TestCase):
             )
             self.assertEqual(manifest["model_tree_sha256"], tree_digest(fixed))
             self.assertTrue(any("fetching 4 files again" in line for line in lines), lines)
-            # A source that holds another tree still fails, after one more download.
             with self.assertRaisesRegex(FetchError, "differs from"):
                 model_fetch.fetch(self.store_source(store), None, self.cache, EXPECTED)
         self.assertEqual((tree / "model.safetensors").read_bytes(), fixed["model.safetensors"])
@@ -571,8 +559,6 @@ class FetchTests(unittest.TestCase):
 
 
 class HostTests(unittest.TestCase):
-    """`model_host` as an engine host runs it."""
-
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
@@ -592,7 +578,6 @@ class HostTests(unittest.TestCase):
         return buffer.getvalue()
 
     def host(self, action: str, data: bytes = b"", **extra: str) -> subprocess.CompletedProcess:
-        """Run the host script as the stage runs it on a host, from its source alone."""
         head = model_fetch.request(action, str(self.target), EXPECTED, **extra)
         return subprocess.run(
             [sys.executable, "-I", "-c", model_fetch.HOST_SCRIPT],
@@ -610,11 +595,9 @@ class HostTests(unittest.TestCase):
         self.assertEqual(staged["action"], "staged")
         self.assertEqual(checkpoint.inspect_checkpoint(self.target)["model_tree_sha256"], EXPECTED)
         self.assertFalse((self.target / "old.bin").exists())
-        # Only the lock stays beside the directory.
         self.assertEqual(
             sorted(p.name for p in self.target.parent.iterdir()), [".tiny.narwhal-lock", "tiny"]
         )
-        # A tree that still matches is kept, and the stream is not read.
         again = self.host("receive", self.tar())
         self.assertEqual(json.loads(again.stdout)["action"], "kept")
         status = self.host("status")
@@ -636,7 +619,6 @@ class HostTests(unittest.TestCase):
         result = self.host("receive", data[: len(data) // 2])
         self.assertEqual(result.returncode, 1)
         self.assertEqual(checkpoint.inspect_checkpoint(self.target)["model_tree_sha256"], before)
-        # A stage killed part way leaves its hidden directory. The next one removes it.
         left = self.target.parent / f".tiny.narwhal-{'d' * 32}"
         write_tree(left, {"config.json": b"partial"})
         result = self.host("receive", data)
@@ -686,8 +668,6 @@ class HostTests(unittest.TestCase):
 
 
 class VolumeTests(unittest.TestCase):
-    """The Kubernetes model Job's fetch into the model volume."""
-
     def test_the_job_stages_the_volume_once_and_keeps_it_after(self):
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
@@ -700,7 +680,6 @@ class VolumeTests(unittest.TestCase):
             state.drop.add("model.safetensors")
             with self.assertRaises(FetchError):
                 model_fetch.volume(spec, root, None)
-            # The stopped Job leaves no tree that passes for the checkpoint.
             self.assertIsNone(model_host.staged(checkpoint, root, EXPECTED))
             self.assertEqual(model_fetch.volume(spec, root, None)["action"], "staged")
             before = len(state.requests)
@@ -746,8 +725,6 @@ class VolumeTests(unittest.TestCase):
 
 
 class JobTests(unittest.TestCase):
-    """The model Job as the controller builds it."""
-
     def fleet(self, **fields: Any) -> kubernetes_objects.Fleet:
         return kubernetes_objects.Fleet(
             owner=chart_live.OWNER,
@@ -781,14 +758,12 @@ class JobTests(unittest.TestCase):
         self.assertEqual(
             token["valueFrom"], {"secretKeyRef": {"name": "model-token", "key": "token"}}
         )
-        # The same rules as every gate in the controller's image.
         self.assertFalse(spec["automountServiceAccountToken"])
         self.assertEqual(spec["securityContext"]["seccompProfile"], {"type": "RuntimeDefault"})
         self.assertTrue(spec["securityContext"]["runAsNonRoot"])
         self.assertNotIn("hostNetwork", spec)
-        self.assertEqual(
-            job["spec"]["template"]["metadata"]["labels"]["narwhal.example.com/gate"], "model-fetch"
-        )
+        labels = job["spec"]["template"]["metadata"]["labels"]
+        self.assertEqual(labels[fleet_resource.GATE_LABEL], "model-fetch")
 
     def test_no_other_gate_writes_the_model_or_reads_its_token(self):
         with self.assertRaisesRegex(ValueError, "only a model-fetch Job writes"):
@@ -802,8 +777,6 @@ class JobTests(unittest.TestCase):
         self.assertTrue(model["readOnly"])
 
 
-# A fake `ssh` that runs the remote command here, as sshd would, and records the arguments and
-# environment of each connection.
 FAKE_SSH = """#!/usr/bin/env python3
 import json, os, subprocess, sys
 with open(%r, "a") as log:
@@ -814,8 +787,6 @@ sys.exit(shell.wait())
 
 
 class StageTests(unittest.TestCase):
-    """The `model` stage of `narwhal deploy run` through the real SSH client code."""
-
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
@@ -849,11 +820,7 @@ class StageTests(unittest.TestCase):
 
     @contextlib.contextmanager
     def without_docker(self, deployment: deploy.Deployment) -> Iterator[None]:
-        """Run each host script on the machine, where there is no Docker, through the fake `ssh`.
-
-        `images` records the release's host image without pulling it, and a host-image step runs its
-        script on the fake host directly.
-        """
+        """Run each host script on the machine, where there is no Docker, through the fake `ssh`."""
         deployment.release = deploy_hosts.manifest()
         host_image = deployment.release.images[release_manifest.HOST].digest
 
@@ -873,7 +840,6 @@ class StageTests(unittest.TestCase):
             yield
 
     def deploy(self, env: dict[str, str]) -> dict[str, list[str]]:
-        """Run to `model` through the real SSH client."""
         deployment = deploy.Deployment(self.run_dir, env)
         deployment.announce = lambda line: None
         with self.without_docker(deployment):
@@ -888,18 +854,14 @@ class StageTests(unittest.TestCase):
             for directory in self.dirs:
                 manifest = checkpoint.inspect_checkpoint(directory)
                 self.assertEqual(manifest["model_tree_sha256"], EXPECTED)
-            # Nothing changed: the stage holds, read by each directory's file status.
             self.assertNotIn("model", self.deploy(env))
-            # A file changed on one host: the stage runs again and stages that host anew.
             (self.dirs[1] / "config.json").write_bytes(b"{}")
             self.assertIn("staged_model is gone", self.deploy(env)["model"])
             self.assertEqual(
                 checkpoint.inspect_checkpoint(self.dirs[1])["model_tree_sha256"], EXPECTED
             )
-            # A new revision runs it again. The hosts already hold that tree and keep it.
             env[model_fetch.REVISION_ENV] = OTHER_REVISION
             self.assertEqual(self.deploy(env)["model"], ["model changed"])
-            # Rotating the token changes nothing.
             state.token = TOKEN + "x"
             self.assertNotIn("model", self.deploy({**env, "HF_TOKEN": state.token}))
 
@@ -924,7 +886,6 @@ class StageTests(unittest.TestCase):
             ran.clear()
             self.assertNotIn("model", self.deploy(env))
         self.assertTrue(staged["stage the checkpoint"])
-        # No Python of the host's own: the next pass reads each file's status in the image.
         self.assertEqual(dict(ran), {"read the staged checkpoint's file status": True})
 
     def test_the_token_reaches_no_record_log_command_line_or_process(self):
@@ -932,8 +893,6 @@ class StageTests(unittest.TestCase):
         done = threading.Event()
 
         def watch() -> None:
-            # The process listing: every process's command line and environment, sampled
-            # while the stage runs.
             while not done.is_set():
                 for entry in Path("/proc").iterdir():
                     if not entry.name.isdecimal() or int(entry.name) == os.getpid():
@@ -957,14 +916,12 @@ class StageTests(unittest.TestCase):
         self.assertGreater(len(connections), 2)
         for connection in connections:
             self.assertNotIn(TOKEN, json.dumps(connection))
-        # The run record, every stage record and log, and the cache.
         for folder in (self.run_dir, self.root / "cache", self.root / "home"):
             for path in folder.rglob("*"):
                 if path.is_file():
                     self.assertNotIn(TOKEN.encode(), path.read_bytes(), path)
         record = json.loads((self.run_dir / "run.json").read_text())
         self.assertEqual(record["stages"]["model"]["status"], "passed")
-        # The record of what each argv a stage ran: none names the token either.
         self.assertNotIn(TOKEN, json.dumps(record))
 
     def test_without_a_source_the_stage_does_not_run_and_manual_staging_is_unchanged(self):
@@ -979,7 +936,6 @@ class StageTests(unittest.TestCase):
             [d.key for d in result.decisions],
             ["access[node-1]", "access[node-2]", "images[node-1]", "images[node-2]"],
         )
-        # The discovery input holds the manually staged tree's digest and directory.
         with_source = deploy.inputs({**env, model_fetch.SOURCE_ENV: "host:/srv/share/tiny"})
         self.assertEqual(with_source["discovery"], inputs["discovery"])
         self.assertNotEqual(with_source["model"], inputs["model"])

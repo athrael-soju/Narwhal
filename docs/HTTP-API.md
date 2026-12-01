@@ -19,12 +19,14 @@ description: Reference for the OpenAI-compatible completion routes and the healt
 | List, join, or remove engines | [`GET /narwhal/engines`](http-api/08-Engine-Membership.md#get-narwhalengines), [`POST /narwhal/engines`](http-api/08-Engine-Membership.md#post-narwhalengines), [`DELETE /narwhal/engines/{iid}`](http-api/08-Engine-Membership.md#delete-narwhalenginesiid) |
 | Browse the OpenAPI schema | `GET /openapi.json`, `GET /docs` |
 
-A completion's refusals and status codes are in [Admission and responses](http-api/02-Admission-and-Responses.md), and its engine legs, timeouts and retries in [Backend execution and failures](http-api/03-Backend-and-Failures.md). [SLO attainment and demand accounting](http-api/06-SLO-and-Demand.md) covers the SLO and demand fields of `/narwhal/state`.
+[Admission and responses](http-api/02-Admission-and-Responses.md) lists a completion's refusals and status codes, and [Backend execution and failures](http-api/03-Backend-and-Failures.md) its engine legs, timeouts and retries.
 
 The `/metrics` response includes `narwhal_contract_info{contract="metrics",version="4"} 1`.
 
 !!! warning
     Keep `/narwhal/state`, `/narwhal/targets`, `/narwhal/handoff`, `/narwhal/lifecycle`, `/narwhal/engines`, and the lifecycle action routes on your trusted control network.
+
+    Of the serving endpoints in front of a router pair, the HAProxy load balancer answers `GET /narwhal/targets` and the chart's Gateway `HTTPRoute` answers it with HTTP `404`. On SSH hosts, the monitoring stack that `narwhal deploy` starts reads the engine targets through that HAProxy. On Kubernetes, the chart's Prometheus reads them through the Service `haproxy`. Any client that reaches HAProxy can read the engines' addresses.
 
 ## Control token
 
@@ -33,7 +35,7 @@ The routes that change membership, trust or lifecycle need the router's control 
 - `POST /narwhal/engines` and `DELETE /narwhal/engines/{iid}`
 - `POST /narwhal/lifecycle/drain` and `POST /narwhal/lifecycle/readmit`
 
-A request without the token, or with another one, gets HTTP `401` with `WWW-Authenticate: Bearer`. The router answers before it checks whether it controls the fleet or reads the body. Every control route answers with the same body. The body names the token's setting and holds nothing of the request or the token:
+A request without the token, or with another one, gets HTTP `401` with `WWW-Authenticate: Bearer`. The router answers before it checks whether it controls the fleet or reads the body, with the same body on every control route:
 
 ```json
 {
@@ -45,7 +47,7 @@ A request without the token, or with another one, gets HTTP `401` with `WWW-Auth
 }
 ```
 
-The router compares the token in constant time. Every request outside the completion routes, other than a `GET`, `HEAD` or `OPTIONS`, is a control request and needs the token. An unknown control path without the token also gets `401`. With the token, a control request's body may hold at most 64 KiB. A longer body gets HTTP `413` when the router reads past that limit. Reads, completions, `/health`, `/ready` and `/metrics` need no token.
+Every request outside the completion routes, other than a `GET`, `HEAD` or `OPTIONS`, is a control request and needs the token. An unknown control path without the token also gets `401`. A control request's body may hold at most 64 KiB, and a longer body gets HTTP `413`. Reads, completions, `/health`, `/ready` and `/metrics` need no token.
 
 The router reads the token from `NARWHAL_ROUTER_TOKEN`. It refuses to start without a token of at least 32 random bytes: 64 hex digits or 43 base64url characters. It also refuses a token equal to the engine API key, which every engine holds. Generate one with:
 

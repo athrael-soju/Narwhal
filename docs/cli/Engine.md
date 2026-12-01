@@ -28,7 +28,7 @@ Each action refuses to overwrite an output it wrote before. To start an engine a
 
 A vLLM container engine can load a GGUF file in `NARWHAL_MODEL_DIR`. Set `NARWHAL_MODEL_PATH` to the `.gguf` file and `NARWHAL_MODEL_SHA256` to its SHA-256. The file must be a regular file, not a symbolic link. The engine loads the file from its path under `/model`. `prepare` refuses a file whose SHA-256 differs from `NARWHAL_MODEL_SHA256`, and records the SHA-256 as `model_sha256` in `launch.json`. `check`, `start` and `start-shared` refuse the file if it changes, becomes a symbolic link, or leaves `NARWHAL_MODEL_DIR`.
 
-`prepare` also hashes every file in the model directory except `README.md` and `.cache/huggingface/`. It records the digest as `model_tree_sha256` in `launch.json` and in the attestation `launch` evidence. For a native launch from a model file or checkpoint directory outside `NARWHAL_MODEL_DIR`, `model_tree_sha256` also covers that path.
+`prepare` also hashes every file in the model directory except `README.md` and `.cache/huggingface/`, and records the digest as `model_tree_sha256` in `launch.json` and the attestation `launch` evidence. For a native launch from a model file or checkpoint directory outside `NARWHAL_MODEL_DIR`, `model_tree_sha256` also covers that path.
 
 For a container launch, every file in the model directory must resolve inside it, because the container mounts only that directory. `prepare` refuses three kinds of symbolic link:
 
@@ -38,7 +38,7 @@ For a container launch, every file in the model directory must resolve inside it
 
 A native launch follows all three kinds of link, as a Hugging Face cache snapshot needs.
 
-When `NARWHAL_MODEL_TREE_SHA256` is set, `prepare` refuses a model directory with another digest. The pin covers `NARWHAL_MODEL_DIR` alone, also for a native model path outside it. Engine export copies it from the `NARWHAL_MODEL_TREE_SHA256` [deployment input](../configuration/04-Deployment-Inputs.md#deployment-inputs-and-generated-artifacts). Discovery checks it against every engine's checkpoint. To compute it for another directory, run:
+When `NARWHAL_MODEL_TREE_SHA256` is set, `prepare` refuses a model directory with another digest. The pin covers `NARWHAL_MODEL_DIR` alone, also for a native model path outside it. To compute it for another directory, run:
 
 ```bash
 echo '{"model_dir": "/path/to/model"}' | .venv/bin/python -m narwhal.deployment.launch_engine.checkpoint
@@ -48,9 +48,9 @@ The output's `model_tree_sha256` is the pin. For a native launch whose model dir
 
 `prepare` records each model file's size, inode, modification time and change time. `check`, `start`, `start-shared`, `start-native`, and the attestation tool's `capture` and `serve` compare them. They hash no model file other than `config.json`. They refuse the launch when a file was added, removed or changed. A `chmod` or a new hard link changes the change time, so they refuse the launch even when the content is the same. To serve changed files, run `prepare` with a fresh `--out` directory.
 
-These later stages trust file status. They miss a rewrite that keeps a file's size, inode, modification time and change time. Examples: a rewrite after the system clock was set back. A write to the block device beneath the file system. A write through a network or FUSE mount that does not update those times.
+These later stages trust file status. They miss a rewrite that keeps a file's size, inode, modification time and change time. Examples are a rewrite after the system clock was set back, a write to the block device beneath the file system, and a write through a network or FUSE mount that does not update those times.
 
-For the `native` backend, set `NARWHAL_MODEL_REVISION` to a 40-character commit or a `sha256:` digest. To load a model other than `NARWHAL_MODEL_DIR`, set `NARWHAL_MODEL_PATH` to a checkpoint directory, or on vLLM to a GGUF file. For a model file, `prepare` checks the file against `NARWHAL_MODEL_SHA256` when you set it, and records its SHA-256 as `model_sha256` in `launch.json`. `prepare` refuses `NARWHAL_MODEL_SHA256` for a model directory. A GGUF launch requires `vllm-gguf-plugin` in `runtime.expected_packages`. For the vLLM dev template, `runtime.tokenizer` and `--hf-config-path` in `runtime.extra_args` name the directory that holds the tokenizer and `config.json`.
+For the `native` backend, set `NARWHAL_MODEL_REVISION` to a 40-character commit or a `sha256:` digest. To load a model other than `NARWHAL_MODEL_DIR`, set `NARWHAL_MODEL_PATH` to a checkpoint directory, or on vLLM to a GGUF file. `NARWHAL_MODEL_SHA256` applies to a model file as above, and `prepare` refuses it for a model directory. A GGUF launch requires `vllm-gguf-plugin` in `runtime.expected_packages`. For the vLLM dev template, `runtime.tokenizer` and `--hf-config-path` in `runtime.extra_args` name the directory that holds the tokenizer and `config.json`.
 
 ## Engine environment
 
@@ -85,6 +85,7 @@ A TensorRT-LLM engine gets `NARWHAL_TRTLLM_TRANSFER_HOST`, set to `NARWHAL_NODE_
 | `measure-cache` | container, vLLM | Checked plan with no started container | `cache-layout.json` from a sizing container, removed once it succeeds |
 | `model-dimensions` | container | Checked plan | `model-dimensions.json` |
 | `start` | container | Checked plan | One serving container, `container.id` and `container-start.json`. With `--ready-seconds`, an engine that answers `/health`. With `--replace-unrecorded`, the earlier start's records in `released-starts/<container ID>/` |
+| `logs` | container | Launch directory with `container.id` | The last 200 lines of the container's output on standard output, with the engine key and the routers' control token replaced by `[REDACTED]` |
 | `probe` | container, native | Launch directory of a running engine | The engine's HTTP responses and `probe.json` in `--out` |
 | `capture-cache` | container on vLLM, and container and native on TensorRT-LLM | Running container of a checked plan, or the launch directory of a started native TensorRT-LLM engine | `cache-layout.json` with the live cache pages |
 | `start-shared` | container, native | Two to eight checked plans on one GPU | Running engines and one `shared-start.json` per engine |
@@ -122,7 +123,7 @@ With text output, `prepare` exits 2 when it fails and 1 when its `--out` directo
 
 ## Kubernetes plans
 
-A Kubernetes plan runs its engine in a pod. `prepare` renders the pod, the pod's init containers run the checks, and `check` reads what they recorded:
+`prepare` renders the engine pod, its init containers run the checks, and `check` reads what they recorded:
 
 ```bash
 narwhal-engine prepare --backend kubernetes --out runs/engine-1
@@ -141,7 +142,7 @@ The device plugins hand the pod its GPUs and HCA, so the plan differs from a con
 
 ### The engine pod
 
-`kubernetes.json` holds these items:
+`kubernetes.json` holds:
 
 - `plan_sha256`.
 - Three immutable ConfigMaps under `configMaps`.
@@ -162,26 +163,24 @@ The engine steps run in the unmodified engine image, and the attestation sidecar
 Before the `engine` step starts the engine, it opens a directory for its own process in the engine volume: `/narwhal-engine/<process ID>-<start ticks>/`. It removes the directories of earlier processes. In that directory it does three things:
 
 - It runs the backend's attestation inspections and records their output in `inspections.json`.
-- It sends the engine's output to the container's output, and its first 16 MiB to `startup.log`. That is the start the attestation reads. A full `startup.log` ends with a line that says the container's output holds the rest. It replaces the value of each credential variable it holds with `[REDACTED]`. The variables are the backend's API key variable and `NARWHAL_ROUTER_TOKEN`, which the pod specification names in the step's command.
+- It sends the engine's output to the container's output, and its first 16 MiB to `startup.log`. A full `startup.log` ends with a line that says the container's output holds the rest. It replaces the value of each credential variable it holds with `[REDACTED]`. The variables are the backend's API key variable and `NARWHAL_ROUTER_TOKEN`, which the pod specification names in the step's command.
 - On vLLM, it points the cache capture hook at `cache-layout.json`.
 
-The sidecar reads that directory.
-
-Each engine-image container's command first runs a bootstrap under `python3 -I -B`. The bootstrap checks every file in `/narwhal-hooks` and `/narwhal-pod` against the SHA-256 that the pod specification pins. It fails on a missing, extra or changed file. It skips the entries whose names start with `..`, which the kubelet adds to a ConfigMap volume. Isolated mode keeps the hook directory, which the engine's `PYTHONPATH` names, off the bootstrap's import path. `-B` keeps the pod steps from writing bytecode. The `engine` container's step replaces itself with the engine, which keeps the container's first process ID.
+Each engine-image container's command first runs a bootstrap under `python3 -I -B`. The bootstrap checks every file in `/narwhal-hooks` and `/narwhal-pod` against the SHA-256 that the pod specification pins. It fails on a missing, extra or changed file. It skips the entries whose names start with `..`, which the kubelet adds to a ConfigMap volume. The `engine` container's step replaces itself with the engine, which keeps the container's first process ID.
 
 The specification sets:
 
 | Setting | Value |
 | --- | --- |
-| Network | `hostNetwork: true`, `dnsPolicy: ClusterFirstWithHostNet` and `enableServiceLinks: false`, so Kubernetes adds no variables to the engine's environment |
-| Processes | `shareProcessNamespace: true`, so the sidecar sees the engine's process |
+| Network | `hostNetwork: true`, `dnsPolicy: ClusterFirstWithHostNet` and `enableServiceLinks: false` |
+| Processes | `shareProcessNamespace: true` |
 | Service account | `NARWHAL_KUBERNETES_SERVICE_ACCOUNT`, with `automountServiceAccountToken: false`. Only the sidecar mounts a token, projected with the cluster CA and the pod's namespace |
 | Runtime class | `NARWHAL_KUBERNETES_RUNTIME_CLASS` as `runtimeClassName`, when set |
 | Devices | The GPU and HCA requests in `runtime-check` and `engine` |
 | Volumes | The model volume, read-only at `/model`. The ConfigMaps, read-only at `/narwhal-hooks` and `/narwhal-pod`. The launch ConfigMap at `/narwhal-launch`, for the sidecar. Empty directories at `/narwhal-state` for the pod's records and the sidecar's evidence, and at `/root/.cache`. An in-memory directory at `/dev/shm`. An empty directory at `/narwhal-kv-events` while the engine publishes cache events. An empty directory at `/narwhal-engine` for `engine` and the sidecar, limited to 64 MiB |
 | Ports | The engine port as `http` and the KV side-channel port as `kv-side-channel` |
 | Credential | The engine credential from the Secret that `NARWHAL_KUBERNETES_API_KEY_SECRET` names |
-| Security context | `IPC_LOCK` added to `runtime-check` and `engine`, so they can lock the memory that RDMA registers, as the container backend's unlimited `memlock` allows. On ROCm, also seccomp `Unconfined`, as the container backend runs ROCm engines. The sidecar runs as `NARWHAL_KUBERNETES_SIDECAR_USER`, 10002 by default, with every capability dropped |
+| Security context | `IPC_LOCK` added to `runtime-check` and `engine`, for RDMA memory registration. On ROCm, also seccomp `Unconfined`. The sidecar runs as `NARWHAL_KUBERNETES_SIDECAR_USER`, 10002 by default, with every capability dropped |
 
 The pod mounts no part of the state claim. Its records stay in the emptyDir at `/narwhal-state`. The init containers and the sidecar can write there, and `engine` can only read. The sidecar serves the records on [`GET /v1/pod-evidence`](Attest.md#routes).
 
@@ -239,6 +238,8 @@ A native engine records `process` with its PID, boot ID and start tick, the engi
 ### Startup failures
 
 When a container start fails, `start-shared` removes every container it created, newest first. It sets each one's `shared-start.json` to `failed` with the cause and a `cleanup_status` of `removed` or `failed`. A failed removal adds `cleanup_error` to the record and to the command error.
+
+A failure of an engine that exited quotes the end of its output: `docker logs` for a container, `startup.log` for a native engine. The quote has the engine key and the routers' control token replaced by `[REDACTED]`, as [`logs`](#actions) prints them.
 
 When a native start fails, `start-shared` stops the failing engine's process group and then stops each engine already running, which writes their `native-stop.json`. The failing engine's `shared-start.json` holds the cause, any `cleanup_error`, and `gpu_after_cleanup`. The running engines' `shared-start.json` files keep `status` `running`.
 

@@ -4,30 +4,28 @@ description: narwhal-attest serves the attestation document of one engine over H
 
 # `narwhal-attest`
 
-`narwhal-attest` is an HTTP sidecar that serves one engine's attestation document, checked against the engine process it runs beside. With cache events turned on, it also serves the engine's prefix residency to the router.
+`narwhal-attest` is an HTTP sidecar that serves one engine's attestation document, checked against the engine process it runs beside. With cache events on, it also serves the engine's prefix residency to the router.
 
 ## Running the sidecar
 
-Run the sidecar while its engine runs. For a container engine, run it as a user that can run `docker inspect` on the container. For a native engine, run it as the user that started the engine. In a deployment, the contract tool starts the sidecar from the engine's launch directory:
+For a container engine, run the sidecar as a user that can run `docker inspect` on the container. For a native engine, run it as the user that started the engine. In a deployment, the contract tool starts it from the engine's launch directory:
 
 ```bash
 python -m narwhal.deployment.attestation_contract.cli serve --run runs/engine-<n>
 ```
 
-The contract tool binds the sidecar to the host and port of `NARWHAL_NODE_<n>_ATTESTATION_URL`. That value must be an HTTP URL that ends in `/v1/attestation`.
-
-The contract tool passes these options:
+The contract tool binds the sidecar to the host and port of `NARWHAL_NODE_<n>_ATTESTATION_URL`, an HTTP URL that ends in `/v1/attestation`. It passes these options:
 
 - `--engine-container`, or `--engine-pid` for a native launch, when the engine publishes no process start (llama.cpp, SGLang and TensorRT-LLM).
 - `--engine-pod-container` always, in a Kubernetes engine pod, as [Attesting an engine pod](../deploy/05-Attest.md#attesting-an-engine-pod) describes.
 - `--kv-events` and `--model`, when the checked launch has prefix caching on and publishes cache events.
-- `--hca` with the launch's `UCX_NET_DEVICES`, when the launch sends KV through its HCA even to engines on its own host. That is the case when the launch's environment file sets `UCX_SHM_DEVICES=none` and a single `DEVICE:PORT` in `UCX_NET_DEVICES`. Its `UCX_TLS` must name `rc` and one of `cuda_copy` (CUDA) or `rocm_copy` (ROCm), and none of `cuda`, `cuda_ipc`, `rocm` and `rocm_ipc`.
+- `--hca` with the launch's `UCX_NET_DEVICES`, when the launch's environment file sets `UCX_SHM_DEVICES=none` and a single `DEVICE:PORT` in `UCX_NET_DEVICES`, so it sends KV through its HCA even to engines on its own host. Its `UCX_TLS` must name `rc` and one of `cuda_copy` or `rocm_copy`, and none of `cuda`, `cuda_ipc`, `rocm` and `rocm_ipc`.
 
-When the launch holds an engine API key, the contract tool gives the sidecar the key. The key comes from the launch's environment file, or from `NARWHAL_ENGINE_KEY` in a Kubernetes engine pod. The sidecar sends it on every request to the engine. SGLang's `/server_info` and llama.cpp's `/props` answer only with the key.
+When the launch holds an engine API key, the contract tool gives the sidecar the key from the launch's environment file, or from `NARWHAL_ENGINE_KEY` in a Kubernetes engine pod. SGLang's `/server_info` and llama.cpp's `/props` answer only with the key, so the sidecar sends it on those reads, and only while the engine's process start is the one it read at startup. It sends no key to engines that serve their identity without one.
 
 The contract tool refuses an environment file whose digest differs from the plan's `env_sha256`. It refuses to start the sidecar when the attestation document differs from the launch directory's current evidence.
 
-At startup the sidecar reads the engine's identity, which is its version and its process start time:
+At startup the sidecar reads the engine's version and process start time:
 
 | Backend | Version from | Process start from |
 | --- | --- | --- |
@@ -51,7 +49,7 @@ While the engine's version or process start time differs from startup, or cannot
 | `--host HOST`           | `127.0.0.1` | Address to bind.                                                                                                   |
 | `--port PORT`           | `8010`      | Port to listen on.                                                                                                 |
 | `--timeout-s SECONDS`   | `5.0`       | Timeout for reading the engine's identity.                                                                         |
-| `--engine-key-env NAME` | optional    | Environment variable holding the engine API key. The sidecar sends it as a bearer token on every request to the engine, and never logs it. |
+| `--engine-key-env NAME` | optional    | Environment variable holding the engine API key. The sidecar sends it as a bearer token on the identity reads that need it, once the engine's process start is the one it read at startup, and never logs it. |
 | `--kv-events DIR`       | optional    | Engine cache-event socket directory that turns on the residency routes.                                            |
 | `--model NAME`          | optional    | Served model name for block identities, required with `--kv-events`.                                               |
 | `--engine-container ID` |             | Engine container whose start time identifies the engine process. Required for llama.cpp, SGLang and TensorRT-LLM unless `--engine-pid` is set. |
@@ -68,19 +66,20 @@ While the engine's version or process start time differs from startup, or cannot
 | `GET /health`                      | `{"status": "ok"}` once the identity check passes                                                                         |
 | `GET /v1/attestation`              | The [attestation](../configuration/01-Fleet-Schema.md#attestation) for the engine's current identity                      |
 | `GET /v1/process`                  | `process_start_time_seconds`, the engine process start time read on the host, with `--engine-container`, `--engine-pid` or `--engine-pod-container` |
-| `GET /v1/hca`                      | `device`, `port`, the host's `boot_id`, `host` with `--hca-host`, and the port's `port_xmit_data` counter, with `--hca`. When the counter is unreadable, it returns a null counter and its `counter_error` |
+| `GET /v1/hca`                      | `device`, `port`, the host's `boot_id`, `host` with `--hca-host`, and the port's `port_xmit_data` counter, with `--hca`. When the counter is unreadable, it returns a null counter and its `counter_error`, and `counter_missing` when the port has no counter file |
 | `GET /metrics`                     | `narwhal_supervisor_restarts{process="sidecar"}` in the container that `narwhal deploy` supervises, and `narwhal_kubelet_restarts{container}` with `--pod`, as in [Deployment and restart metrics](../telemetry/03-Metrics-and-Control.md#deployment-and-restart-metrics) |
+| `GET /v1/engine-metrics`           | The engine's own metrics, read from the backend's metrics route. For an engine that answers its identity only with the key, the sidecar reads them with the key, on a connection to the process it read at startup, and answers HTTP 503 for any other process. Any caller that reaches the sidecar can read them. The router's [`/narwhal/targets`](../http-api/04-Inspection.md#get-narwhaltargets) points Prometheus here for such an engine |
 | `GET /v1/residency`                | A residency snapshot, with `--kv-events`                                                                                  |
 | `GET /v1/pod-evidence`             | In a Kubernetes engine pod, the pod's records. For each engine container, its published attestation attempt, or the record of why it published none. Both are a `narwhal.pod-evidence` document of base64 files. With an engine API key, it serves only a request whose `Authorization` header carries the key, and answers HTTP 401 otherwise. The contract tool serves it from the pod's start, before the attestation. Until then it answers every other route with HTTP 503 |
 | `GET /v1/residency/events?after=N` | The residency changes after sequence `N`, with `--kv-events`                                                              |
 
-`/v1/hca` reads `/sys/class/infiniband/<device>/ports/<port>/counters/port_xmit_data`, which the kernel counts in words of 4 octets, and `/proc/sys/kernel/random/boot_id` on every request. When the counter is unreadable, it returns `port_xmit_data` as `null` and the reason in `counter_error`. It returns HTTP 503 when the boot ID is unreadable and HTTP 404 while `--hca` is unset. [Preflight](Check.md#preflight) reads it to check that KV between engines of one host crosses the HCA.
+`/v1/hca` reads `/sys/class/infiniband/<device>/ports/<port>/counters/port_xmit_data`, which the kernel counts in words of 4 octets, and `/proc/sys/kernel/random/boot_id` on every request. When the counter is unreadable, it returns `port_xmit_data` as `null` and the reason in `counter_error`, and `counter_missing` as `true` when the port has no counter file. It returns HTTP 503 when the boot ID is unreadable and HTTP 404 while `--hca` is unset. [Preflight](Check.md#preflight) reads it to check that KV between engines of one host crosses the HCA.
 
-The router and `narwhal-check` read the process start of a llama.cpp, SGLang or TensorRT-LLM engine from `/v1/process`. With `--engine-pid`, the sidecar takes the process start from the engine's start ticks and a boot-time record under `/tmp/narwhal-<uid>/`. Run the sidecar as the user that started the engine, with the same `/tmp`.
+With `--engine-pid`, the sidecar takes the process start from the engine's start ticks and a boot-time record under `/tmp/narwhal-<uid>/`, so run it as the user that started the engine, with the same `/tmp`.
 
 ## Residency
 
-The residency routes tell the router which prefix blocks are on the engine's GPU. The sidecar reads this from the cache events that the engine publishes while prefix caching is on. vLLM and SGLang publish these events. llama.cpp and TensorRT-LLM publish none. To turn the events off and keep prefix caching on, set [`runtime.kv_events`](../configuration/05-Engine-Launch.md#prefix-caching-and-cache-events) to `false`.
+The residency routes tell the router which prefix blocks are on the engine's GPU, from the cache events that vLLM and SGLang publish while prefix caching is on. llama.cpp and TensorRT-LLM publish none. To turn the events off and keep prefix caching on, set [`runtime.kv_events`](../configuration/05-Engine-Launch.md#prefix-caching-and-cache-events) to `false`.
 
 An SGLang engine stores the cache in one-token pages, so the sidecar groups the pages into blocks of 64 tokens.
 
@@ -98,7 +97,7 @@ The events route returns `epoch`, the last applied `sequence`, `block_size`, `re
 | `stored`   | Identities the batch made resident in the group                                                       |
 | `removed`  | Identities the batch evicted from the group                                                           |
 
-To follow residency, read a snapshot. Then poll the events route from its `sequence`. The events route returns HTTP 410 in three cases. Residency is unknown or replaying. `N` is ahead of the last applied sequence. The bounded change log starts later than `N + 1`. After HTTP 410, read a new snapshot. Both routes return HTTP 404 while `--kv-events` is unset.
+To follow residency, read a snapshot, then poll the events route from its `sequence`. The events route returns HTTP 410 when residency is unknown or replaying, `N` is ahead of the last applied sequence, or the bounded change log starts later than `N + 1`. After HTTP 410, read a new snapshot. Both routes return HTTP 404 while `--kv-events` is unset.
 
 ### When residency is known
 
@@ -120,7 +119,7 @@ Residency becomes unknown, with an empty `groups` list and a `reason` that names
 
 The sidecar replays the engine's buffered history from sequence 0 when it starts. While a replay runs, snapshots report `"known": false` with the reason `replaying buffered history`.
 
-vLLM and SGLang each keep their last 10k event batches for replay. A sidecar that starts or restarts after its engine published more than 10k batches reports residency unknown. Run the sidecar for the whole life of its engine process. After a loss, an engine restart makes residency known again. So does a cache reset: `POST /reset_prefix_cache` on a vLLM engine in development mode (`VLLM_SERVER_DEV_MODE=1`), or `POST /flush_cache` on an idle SGLang engine.
+vLLM and SGLang each keep their last 10k event batches for replay. A sidecar that starts after its engine published more than 10k batches reports residency unknown, so run it for the whole life of its engine process. An engine restart or a cache reset makes residency known again: `POST /reset_prefix_cache` on a vLLM engine in development mode (`VLLM_SERVER_DEV_MODE=1`), or `POST /flush_cache` on an idle SGLang engine.
 
 ### Block identities
 

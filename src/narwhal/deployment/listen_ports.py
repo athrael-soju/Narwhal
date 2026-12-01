@@ -1,16 +1,4 @@
-"""The ports a fleet on SSH hosts listens on, and `plan`'s check of each host.
-
-`plan` reads each host once over SSH: its Docker daemon, which `supervision.check_docker_host`
-judges, its TCP listeners and its running containers. Each port the fleet will listen on must
-be free, or held by the run's own container of the process that listens there. That is one the
-run recorded, or one a failed or interrupted stage started, found as `down` finds it. For any
-other holder, the problem names the process, or the container when Docker publishes the port
-or the command or environment of a host-network container names it.
-
-The same round trip reads what a stage needs of the host, and the stage fails without it: the
-addresses the host holds and the names it resolves, each engine's checkpoint directory when no
-model source stages it, and each engine image the release does not pull.
-"""
+"""The ports a fleet on SSH hosts listens on, and `plan`'s check of each host."""
 
 from __future__ import annotations
 
@@ -19,13 +7,15 @@ import json
 import re
 import shlex
 import subprocess
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from ..observability.stack.artifacts import STATE
+from ..observability.stack.make_targets import DEFAULT_FLEET
 from ..observability.stack.start.services import (
     DEFAULT_GRAFANA_BIND_ADDRESS,
     DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
@@ -37,7 +27,13 @@ from ..observability.stack.start.services import (
 from ..observability.stack.start.services import (
     Listener as StackListener,
 )
-from ..observability.stack.start.stack import RENDERER_PORT, WORKING_DIR_LABEL
+from ..observability.stack.start.stack import (
+    PROJECT_LABEL,
+    RENDERER_PORT,
+    WORKING_DIR_LABEL,
+    project_name,
+)
+from ..runtime.witness import SIGNATURE_WINDOW_S
 from . import images, remote, run_record, supervision
 from .discovery import value
 from .fabric import TEST_PORT
@@ -46,7 +42,6 @@ from .model_fetch import SOURCE_ENV
 from .topology import default_ports
 
 OPERATION = "check Docker, the fleet's ports and what its stages need"
-# The engine's ports, with what listens there and the process the run records for it.
 _ENGINE_PORTS = (
     ("ENGINE_PORT", "{role}'s HTTP server", "{role}"),
     ("KV_SIDE_CHANNEL_PORT", "{role}'s KV side channel", "{role}"),
@@ -59,16 +54,10 @@ _IMAGE = re.compile(r"(?:sha256:|[^\s]+@sha256:)[0-9a-f]{64}")
 _LISTED = 6
 # The host-network containers an unnamed holder may be, at most.
 _CANDIDATES = 3
-# The label of an engine container, which holds its launch directory's ownership token, and that
-# token as the launch directory's `docker-owner.json` holds it.
+# An engine container's label holds its launch directory's ownership token (`docker-owner.json`).
 _LAUNCH_LABEL = "io.narwhal.launch"
 _OWNER = re.compile(r'"label": "([0-9a-f]{32})"')
 
-# One round trip: the Docker daemon's security options, the TCP listeners from `ss`, or from
-# /proc where the host has no `ss`, the control group of each process `ss` names, which holds
-# its container's ID, the running containers, and the addresses the host holds, from `ip` or
-# `hostname -I`. Each comes back as a file. `script` adds what a host is asked
-# besides, before the files are printed.
 _READ = r"""set -u
 d=$(mktemp -d) || exit 4
 trap 'rm -rf "$d"' EXIT
@@ -92,6 +81,9 @@ if command -v ip > /dev/null 2>&1; then
 else
   hostname -I > "$d/addresses" 2> /dev/null
 fi
+cat /proc/sys/net/ipv4/ip_local_port_range > "$d/ephemeral" 2> /dev/null
+cat /proc/sys/net/ipv4/ip_local_reserved_ports > "$d/reserved" 2> /dev/null
+date +%s.%N > "$d/clock" 2> /dev/null
 """
 _PRINT = r"""for f in "$d"/*; do
   printf 'narwhal-file %s %s\n' "${f##*/}" "$(base64 -w 0 < "$f")"
@@ -104,8 +96,7 @@ SCRIPT = _READ + _PRINT
 class Port:
     """A port the fleet listens on, and what listens there.
 
-    The fields give where the port is and the run record's name of its process. `address` is
-    None where the process listens on every address.
+    `address` is None where the process listens on every address.
     """
 
     number: int
@@ -126,7 +117,6 @@ class Listener:
     address: str
     port: int
     process: str = ""
-    # The first process `ss` names for the listener, where it names one.
     pid: int | None = None
 
 
@@ -148,8 +138,7 @@ def wanted(env: Mapping[str, str], hosts: Sequence[Host]) -> dict[str, list[Port
     """
     found: dict[str, list[Port]] = {}
     engine_hosts = [host for host in hosts if any(r.startswith("engine-") for r in host.roles)]
-    # Fabric qualification samples every directed edge between engine hosts, with a listener
-    # on the test port of each. A fleet on one engine host has no edge.
+    # Fabric qualification listens on the test port of each engine host; one host has no edge.
     test_port = env.get(TEST_PORT, "") if len(engine_hosts) > 1 else ""
     for host in hosts:
         ports = found.setdefault(host.id, [])
@@ -186,7 +175,6 @@ def wanted(env: Mapping[str, str], hosts: Sequence[Host]) -> dict[str, list[Port
             origin = _origin(env.get(url, "")) if url else None
             if origin is not None:
                 process = "router" if role.endswith("router") else role
-                # The witness listens on every address at its port.
                 address = None if role == "witness" else origin[0]
                 ports.append(
                     Port(
@@ -213,8 +201,7 @@ def _monitoring(env: Mapping[str, str]) -> list[Port]:
         )
     except StartupError:
         return []
-    # The renderer listens on loopback where Grafana listens on every address, as the stack
-    # gives it its address.
+    # The renderer listens on loopback where Grafana listens on every address.
     renderer = StackListener(grafana, RENDERER_PORT).authority.rpartition(":")[0].strip("[]")
     fixed = f"another address; Grafana's port is {GRAFANA_PORT} and the renderer's {RENDERER_PORT}"
     return [
@@ -239,15 +226,7 @@ def _monitoring(env: Mapping[str, str]) -> list[Port]:
 
 @dataclass(frozen=True)
 class Asked:
-    """What `plan` asks one host besides its Docker daemon, listeners and addresses.
-
-    `names` are the host names its processes bind, which the host must resolve.
-    `directories` are the checkpoint directories no model source stages, each with the engines
-    that serve it, and `images` the engine images the release does not pull, each with the
-    engines that run it. `run` is the run's ID, empty before its first run, and `launches` the
-    engines whose launch directories' ownership tokens the host gives. `stack` says whether the
-    run reached its `monitoring` stage.
-    """
+    """What `plan` asks one host besides its Docker daemon, listeners and addresses."""
 
     names: tuple[str, ...] = ()
     directories: tuple[tuple[str, tuple[str, ...]], ...] = field(default=())
@@ -255,6 +234,7 @@ class Asked:
     run: str = ""
     launches: tuple[str, ...] = ()
     stack: bool = False
+    project: str = ""
 
 
 def _is_address(text: str) -> bool:
@@ -275,11 +255,7 @@ def asked(
 ) -> Asked:
     """Return what `plan` asks `host`, from the ports of its roles and its engines' settings.
 
-    A checkpoint directory is asked about unless a model source stages it. `pulled` holds the
-    engine images the `images` stage pulls on the host, which may be absent until then. None means
-    that nothing tells which images those are, so `asked` asks about no image. `run` is the run's
-    ID, whose engine launch directories the host is asked about, and `stack` says whether the run
-    reached its `monitoring` stage.
+    `pulled` is None when nothing tells which images the `images` stage pulls, so no image is asked.
     """
     staged = bool(env.get(SOURCE_ENV))
     names = [
@@ -301,6 +277,7 @@ def asked(
         if pulled is not None and _IMAGE.fullmatch(image) and image not in pulled:
             images.setdefault(image, []).append(role)
     engines = tuple(role for role in host.roles if role.startswith("engine-"))
+    fleet = env.get("NARWHAL_FLEET_NAME") or DEFAULT_FLEET
     return Asked(
         tuple(dict.fromkeys(names)),
         tuple((path, tuple(roles)) for path, roles in directories.items()),
@@ -308,15 +285,14 @@ def asked(
         run,
         engines if run else (),
         stack and bool(run),
+        project_name(fleet) if "router" in host.roles else "",
     )
 
 
 def script(asks: Asked) -> str:
     """Return the round trip's script for a host that is asked `asks`.
 
-    Each name's answer is `getent ahosts` and its status, each directory's is `absent`,
-    `empty` or `present`, and each image's the status of `docker image inspect`. Each engine of
-    `launches` gives the `docker-owner.json` of each of its launch directories.
+    Each directory answers `absent`, `empty` or `present`.
     """
     lines = []
     for role in asks.launches:
@@ -349,10 +325,7 @@ def script(asks: Asked) -> str:
 
 
 def recorded(record: Mapping[str, Any]) -> dict[str, dict[str, set[str]]]:
-    """Return the containers the run recorded, by host ID and process name.
-
-    They are each passed stage's processes and the monitoring stack's containers.
-    """
+    """Return the containers the run recorded, by host ID and process name."""
     found: dict[str, dict[str, set[str]]] = {}
     for entry in record.get("stages", {}).values():
         if entry.get("status") != run_record.PASSED:
@@ -376,20 +349,15 @@ def started(
 ) -> dict[str, set[str]]:
     """Return the running containers that the run's stages started, by process name.
 
-    They are found as `down` finds them, recorded or not. A router, witness, sidecar or HAProxy
-    container is named `narwhal-<run>-<process>` and carries the run's label. An engine's carries
-    the ownership token of one of its launch directories, which `tokens` holds by engine. With
-    `stack`, a container that Compose started from the run's monitoring state directory is too.
+    A router, witness, sidecar or HAProxy container is named `narwhal-<run>-<process>`.
     """
     found: dict[str, set[str]] = {}
     if not run:
         return found
     prefix = f"narwhal-{run}-"
-    state = f"/{images.remote_dir(run)}/{STATE.as_posix()}"
+    state = _state(run)
     for container in containers:
-        labels = dict(
-            part.partition("=")[::2] for part in str(container.get("Labels") or "").split(",")
-        )
+        labels = _labels(container)
         cid = str(container.get("ID", ""))
         if labels.get(supervision.RUN_LABEL) == run:
             for listed in str(container.get("Names") or "").split(","):
@@ -403,6 +371,35 @@ def started(
         if stack and labels.get(WORKING_DIR_LABEL, "").rstrip("/").endswith(state):
             found.setdefault("monitoring", set()).add(cid)
     return found
+
+
+def _labels(container: Mapping[str, Any]) -> dict[str, str]:
+    """Return a container's labels, as `docker ps` lists them."""
+    return dict(part.partition("=")[::2] for part in str(container.get("Labels") or "").split(","))
+
+
+def _state(run: str) -> str:
+    """Return the end of the path of the run's monitoring state directory on a host."""
+    return f"/{images.remote_dir(run)}/{STATE.as_posix()}"
+
+
+def shared_project(containers: Sequence[Mapping[str, Any]], project: str, run: str) -> list[str]:
+    """Return a problem when another monitoring stack runs as the Compose project `project`.
+
+    Fleets that leave out `spec.ssh.monitoring.fleetName` share one name.
+    """
+    for container in containers:
+        labels = _labels(container)
+        where = labels.get(WORKING_DIR_LABEL, "").rstrip("/")
+        if labels.get(PROJECT_LABEL) != project or (run and where.endswith(_state(run))):
+            continue
+        return [
+            f"the Compose project {project} runs a monitoring stack from {where or 'elsewhere'}, "
+            "which is not this run's, and the monitoring stage would take over its containers "
+            "and volumes; give spec.ssh.monitoring.fleetName a name that no other fleet on this "
+            f"host uses, or remove that stack with docker compose -p {project} rm --stop --force"
+        ]
+    return []
 
 
 def parse_ss(text: str) -> list[Listener]:
@@ -427,8 +424,7 @@ _CONTAINER_ID = re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
 def parse_cgroups(text: str) -> dict[int, str]:
     """Return the container each listed process runs in, by PID.
 
-    The value is the container's ID from the process's control group. A process of the host
-    itself has none.
+    The value is the container ID from the control group; a host process has none.
     """
     found = {}
     for line in text.splitlines():
@@ -440,10 +436,7 @@ def parse_cgroups(text: str) -> dict[int, str]:
 
 
 def clashes(ports: Sequence[Port]) -> list[str]:
-    """Return the ports of one host that two of the fleet's own processes would both listen on.
-
-    Each process runs on the host's network, so the second to start could not bind.
-    """
+    """Return the ports of one host that two of the fleet's own processes would both listen on."""
     found = []
     for index, first in enumerate(ports):
         for second in ports[index + 1 :]:
@@ -467,11 +460,7 @@ def _ours(
 ) -> bool:
     """Return whether the run's own container of `port.process` holds the port.
 
-    `mine` holds the run's recorded container IDs. A running container of `mine` holds the port
-    when it publishes the port or runs the process that listens on it. It does not when every
-    listener's process is known and none runs in such a container: the fleet moved the port onto
-    one another process holds. Where `ss` names no process, as for a user who is not root, a
-    running container of `mine` gets the benefit of the doubt.
+    Where `ss` names no process, as for a non-root user, a running `mine` container is trusted.
     """
 
     def recorded(cid: str) -> bool:
@@ -519,10 +508,7 @@ def _address(text: str) -> tuple[str, int] | None:
 
 
 def _overlaps(ours: str | None, theirs: str) -> bool:
-    """Return whether a listener on `theirs` keeps the fleet from listening on `ours`.
-
-    Two different IP addresses do not overlap. A wildcard or a host name may.
-    """
+    """Return whether a listener on `theirs` keeps the fleet from listening on `ours`."""
     if ours is None or ours.strip("[]") in _WILDCARDS or theirs in _WILDCARDS:
         return True
     try:
@@ -561,8 +547,8 @@ def _holder(
 ) -> str:
     """Return what holds `port`.
 
-    That is the process `ss` names, a container that publishes it or whose command or
-    environment names it, else the host-network containers it may be.
+    That is the process `ss` names, a container that publishes it or names it, else the
+    host-network containers it may be.
     """
     named = sorted({listener.process for listener in listeners if listener.process})
     if named:
@@ -672,11 +658,133 @@ def _roles(roles: Sequence[str]) -> str:
 class Checked:
     """What `plan` found on one host: its problems, and whether its Docker daemon answered.
 
-    No step in the host image can run there without the daemon.
+    `offset` bounds how far the host's clock runs ahead of this workstation's, in seconds.
     """
 
     problems: list[str]
     docker: bool
+    local: frozenset[int] = frozenset()
+    offset: tuple[float, float] | None = None
+
+
+def clock_offset(text: str, sent: float, answered: float) -> tuple[float, float] | None:
+    """Return the bounds of a host's clock offset from its `date +%s.%N` output.
+
+    The result is None for output that holds no time.
+    """
+    whole, _, fraction = text.strip().partition(".")
+    if not whole.isdecimal():
+        return None
+    if fraction.isdecimal():
+        low = high = float(f"{whole}.{fraction}")
+    else:
+        low, high = float(whole), float(whole) + 1
+    return low - answered, high - sent
+
+
+def clock_problems(
+    hosts: Sequence[Host], offsets: Mapping[str, tuple[float, float] | None]
+) -> dict[str, str]:
+    """Return, by router host, a clock too far from the witness host's for a signed request.
+
+    Only a difference that both offsets' bounds show counts; a host without a time is not judged.
+    """
+    owner = {role: host.id for host in hosts for role in host.roles}
+    witness = owner.get("witness", "")
+    them = offsets.get(witness)
+    found: dict[str, str] = {}
+    if them is None:
+        return found
+    for role in ("router", "standby-router"):
+        host = owner.get(role)
+        ours = offsets.get(host or "")
+        if host is None or host == witness or ours is None or host in found:
+            continue
+        ahead, behind = ours[0] - them[1], them[0] - ours[1]
+        if max(ahead, behind) <= SIGNATURE_WINDOW_S:
+            continue
+        way = "ahead of" if ahead > behind else "behind"
+        found[host] = (
+            f"this host's clock runs at least {max(ahead, behind):.1f}s {way} the clock of "
+            f"{witness}, where the witness runs, which refuses a request signed more than "
+            f"{SIGNATURE_WINDOW_S:g}s from its own clock; synchronise the hosts' clocks, as "
+            "with NTP"
+        )
+    return found
+
+
+def local_ports(span: str, reserved: str) -> frozenset[int]:
+    """Return the ports of `ip_local_port_range` less those of `ip_local_reserved_ports`.
+
+    The result is empty for a range that is not two port numbers.
+    """
+    bounds = span.split()
+    if len(bounds) != 2 or not all(bound.isdecimal() for bound in bounds):
+        return frozenset()
+    kept = set(range(int(bounds[0]), int(bounds[1]) + 1))
+    for part in reserved.strip().split(","):
+        low, _, high = part.strip().partition("-")
+        if low.isdecimal() and (high or low).isdecimal():
+            kept -= set(range(int(low), int(high or low) + 1))
+    return frozenset(kept)
+
+
+def _span(ports: Sequence[int]) -> str:
+    """Return sorted ports as runs, such as `20000-20049, 20060`."""
+    runs: list[list[int]] = []
+    for port in sorted(ports):
+        if runs and port == runs[-1][-1] + 1:
+            runs[-1].append(port)
+        else:
+            runs.append([port])
+    return ", ".join(f"{run[0]}-{run[-1]}" if len(run) > 1 else str(run[0]) for run in runs)
+
+
+def ucx_problems(
+    env: Mapping[str, str],
+    host: Host,
+    ports: Sequence[Port],
+    local: frozenset[int],
+    tcp: Sequence[str],
+) -> list[str]:
+    """Return what keeps the UCX TCP listeners of the engines `tcp` names on `host` from a port."""
+    problems: list[str] = []
+    spans: list[tuple[str, str, range]] = []
+    for role in host.roles:
+        if role not in tcp:
+            continue
+        n = int(role.split("-")[1])
+        name = f"NARWHAL_NODE_{n}_UCX_TCP_PORT_RANGE"
+        text = value(env, n, "UCX_TCP_PORT_RANGE", default_ports(n)["UCX_TCP_PORT_RANGE"])
+        low, _, high = text.partition("-")
+        if not (low.isdecimal() and high.isdecimal()):
+            # `deploy.inputs` refuses a range that is not LOW-HIGH.
+            continue
+        span = range(int(low), int(high) + 1)
+        address = value(env, n, "IP") or "*"
+        problems.extend(
+            f"port {port.number}, where {port.what} will listen, lies in {role}'s UCX TCP port "
+            f"range {text}, where its UCX listeners take ports; set {name} to a range without "
+            f"it, or give {port.what} {port.move}"
+            for port in ports
+            if port.number in span and _overlaps(port.address, address)
+        )
+        for other, other_text, other_span in spans:
+            if span.start < other_span.stop and other_span.start < span.stop:
+                problems.append(
+                    f"{role}'s UCX TCP port range {text} overlaps {other}'s, {other_text}; set "
+                    f"{name} to a range of its own on this host"
+                )
+        spans.append((role, text, span))
+        shared = sorted(local.intersection(span))
+        if shared:
+            problems.append(
+                f"{role}'s UCX TCP port range {text} shares {_span(shared)} with the host's "
+                "net.ipv4.ip_local_port_range, from which outgoing connections take their "
+                f"source ports and hold them in TIME-WAIT; set {name} to a range outside it, or "
+                "reserve the range with net.ipv4.ip_local_reserved_ports"
+            )
+    return problems
 
 
 def inspect_host(
@@ -685,17 +793,16 @@ def inspect_host(
     ports: Sequence[Port],
     own: Mapping[str, set[str]],
     asks: Asked | None = None,
+    clock: Callable[[], float] = time.time,
 ) -> Checked:
     """Return what keeps `host` from running the fleet.
 
-    That is its Docker daemon's problems, each port two of the fleet's own processes would share,
-    each port the fleet listens on that another process holds, each address a process binds that
-    the host does not hold, and each checkpoint directory and engine image of `asks` that it
-    lacks. `own` holds the run's recorded containers on the host, by process name. A port that
-    one of them holds, or one that `started` finds, is free for the run.
+    A port held by one of `own`, or one that `started` finds, is free for the run.
     """
     asks = asks or Asked()
+    sent_at = clock()
     files = remote.files(ssh.run(host, "access", OPERATION, script(asks)))
+    received_at = clock()
 
     def text(name: str) -> str:
         return files.get(name, b"").decode(errors="replace")
@@ -718,6 +825,8 @@ def inspect_host(
     unrecorded = started(containers, asks.run, tokens, asks.stack)
     own = {name: own.get(name, set()) | unrecorded.get(name, set()) for name in {*own, *unrecorded}}
     problems += clashes(ports)
+    if asks.project:
+        problems += shared_project(containers, asks.project, asks.run)
     for port in ports:
         held = [
             listener
@@ -766,7 +875,12 @@ def inspect_host(
                 "and the release does not pull it; pull or load it there, or set "
                 "NARWHAL_ENGINE_IMAGE to an image the host holds"
             )
-    return Checked(problems, docker)
+    return Checked(
+        problems,
+        docker,
+        local_ports(text("ephemeral"), text("reserved")),
+        clock_offset(text("clock"), sent_at, received_at),
+    )
 
 
 def recorded_in(directory: Path) -> dict[str, dict[str, set[str]]]:

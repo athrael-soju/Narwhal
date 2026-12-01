@@ -69,7 +69,6 @@ class CacheGroupTests(unittest.TestCase):
         for role, engine in self.engines.items():
             observed = {"image_id": IMAGE, "model_sha256": MODEL}
             engine["sources"]["runtime"] = str(self.write(f"{role}-discovery.json", observed))
-            # The per-role record that package writes, on the role's own host.
             host = self.package / f"node-{role.removeprefix('engine-')}"
             host.mkdir(parents=True)
             data = json.dumps(engine, indent=2).encode() + b"\n"
@@ -81,7 +80,6 @@ class CacheGroupTests(unittest.TestCase):
         )
 
     def layouts(self, **overrides):
-        # Each call writes its own files, so a later call leaves earlier layouts as they were.
         self.calls = getattr(self, "calls", 0) + 1
         return {
             role: self.write(
@@ -91,7 +89,6 @@ class CacheGroupTests(unittest.TestCase):
         }
 
     def bound(self, role, overrides, default):
-        """Return the role's evidence, bound to its image and packaged launch unless overridden."""
         document = overrides.get(role) or default()
         binding = {"launch_config_sha256": self.launch_sha256[role]}
         if "sizing" in document:
@@ -117,8 +114,7 @@ class CacheGroupTests(unittest.TestCase):
         self.assertEqual(document["engines"]["engine-10"]["group"], group["id"])
 
     def test_a_runtime_source_relative_to_the_discover_attempt_is_read_from_it(self):
-        # Discovery names each inspection file relative to the discover attempt, whose
-        # `config/` holds the launch record, and the controller runs from another directory.
+        # Discovery names each inspection file relative to the discover attempt.
         self.launch_config()
         attempt = self.root / "discover" / "attempt-1"
         (attempt / "config").mkdir(parents=True)
@@ -274,7 +270,6 @@ class CacheGroupTests(unittest.TestCase):
         arguments += ["--run", str(run), "--config", str(config)]
         for role, path in layouts.items():
             arguments += ["--cache-layout", f"{role}={path}"]
-        # The run directory's passed images attempt holds every host's role files.
         roles = patch.object(deploy, "recorded_roles", return_value=self.package)
         roles.start()
         self.addCleanup(roles.stop)

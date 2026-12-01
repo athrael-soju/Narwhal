@@ -21,13 +21,17 @@ from . import topology
 from .engine_launch import load_launches
 from .hosts import SSH, Host, load_hosts, parallel, write_private
 from .launch_engine import checkpoint as checkpoint_manifest
-from .launch_engine.accelerators import driver_identity, gpu_inventory, hca_counter_errors
+from .launch_engine.accelerators import (
+    HCA_COUNTERS_MISSING,
+    driver_identity,
+    gpu_inventory,
+    hca_counter_errors,
+)
 from .launch_engine.backend import ModelFormats, engine_backend
 from .launch_engine.plan import checkpoint_dtype, conv_state_layers, model_context_length
 from .role_env import select_values, write_environment
 from .topology import PROBE as TOPOLOGY_PROBE
 
-# The remote probe applies the launcher's own convolutional-state rule and GPU inventory.
 PROBE = (
     inspect.getsource(conv_state_layers)
     + inspect.getsource(model_context_length)
@@ -146,14 +150,15 @@ def rdma_ports(env: Mapping[str, str], node: int) -> list[str]:
     return [entry.strip() for entry in net.split(",") if entry.strip()]
 
 
-def check_hca_counters(hosts: Sequence[Host], env: Mapping[str, str], observations: dict) -> None:
+def check_hca_counters(
+    hosts: Sequence[Host], env: Mapping[str, str], observations: dict
+) -> list[str]:
     """Refuse ucx_rdma engines that share a host whose HCA counters it cannot read.
 
-    Such engines reach each other only through their HCAs. Preflight's `hca` gate reads each port's
-    transmit counter to check that their KV crossed it. Refusing here stops the run at discovery,
-    before profiling and calibration, instead of at preflight. An observation without counter
-    readings passes.
+    A port without the counter file skips the check, and the function returns a line that names the
+    engine and its host for each such port. An observation without counter readings passes.
     """
+    skipped = []
     for host in hosts:
         roles = [r for r in host.roles if r.startswith("engine-")]
         shared = [r for r in roles if rdma_ports(env, int(r.split("-")[1]))]
@@ -166,13 +171,19 @@ def check_hca_counters(hosts: Sequence[Host], env: Mapping[str, str], observatio
                 if error is None:
                     continue
                 peers = ", ".join(other for other in shared if other != role)
+                if error == HCA_COUNTERS_MISSING:
+                    skipped.append(
+                        f"{role} on {host.id}: same-host HCA check skipped, because HCA {port} "
+                        f"has no counter files. Preflight leaves its ucx_rdma KV with {peers} "
+                        "unchecked and records it in the directed KV evidence"
+                    )
+                    continue
                 raise ValueError(
                     f"{role}: HCA {port} counters on {host.id} are unreadable ({error}), and "
                     f"its ucx_rdma KV with {peers} on the same host needs them: preflight "
-                    "reads them to check that the KV crossed the HCA. A node that runs as a "
-                    "container on a shared kernel lists its HCAs without counters; send KV "
-                    "over ucx_tcp there, or place one engine on each node"
+                    "reads them to check that the KV crossed the HCA"
                 )
+    return skipped
 
 
 def fabric_address(env: Mapping[str, str], node: int, interfaces: list[dict]) -> str:
@@ -263,8 +274,6 @@ def derive_hosts(env: Mapping[str, str]) -> list[Host]:
     )
     if not nodes:
         raise ValueError("Set NARWHAL_NODE_<n>_SSH for each engine")
-    # The fleet file's name of each host by destination. Without one, a host is named after
-    # its first engine, or its first role on a host that runs none.
     names = json.loads(env.get("NARWHAL_SSH_HOST_NAMES") or "{}")
     groups: dict[str, Host] = {}
     router_name = (
@@ -272,8 +281,6 @@ def derive_hosts(env: Mapping[str, str]) -> list[Host]:
     )
     roles = [*((f"engine-{n}", f"NARWHAL_NODE_{n}_SSH") for n in nodes), ("router", router_name)]
     if env.get("NARWHAL_STANDBY_ROUTER_SSH"):
-        # A router pair: its standby on another host, and the load balancer in front of both,
-        # on the primary router's host unless the inventory names its own.
         if env["NARWHAL_STANDBY_ROUTER_SSH"] == env.get(router_name):
             raise ValueError(
                 f"Set NARWHAL_STANDBY_ROUTER_SSH to another host than {router_name}'s, so one "
@@ -286,8 +293,6 @@ def derive_hosts(env: Mapping[str, str]) -> list[Host]:
             ("standby-router", "NARWHAL_STANDBY_ROUTER_SSH"),
             ("load-balancer", balancer),
         ]
-        # The witness, which grants the pair's lease, runs on the load balancer's host unless
-        # the inventory names its own.
         witness = "NARWHAL_WITNESS_SSH"
         roles.append(("witness", witness if env.get(witness) else balancer))
     for role, name in roles:
@@ -307,19 +312,11 @@ def derive_hosts(env: Mapping[str, str]) -> list[Host]:
     return list(groups.values())
 
 
-# The engines of each role a fleet starts on two nodes, once it has enough engines and nodes.
 SPREAD_ROLES = ("prefill", "decode")
 
 
 def start_roles(placement: Sequence[Sequence[str]]) -> dict[str, str]:
-    """Each engine's role in the fleet file, from the engine roles each node holds, in order.
-
-    A fleet of four engines or more on two nodes or more starts two prefill engines: the first
-    engine of each of the two nodes that hold the most engines, earlier nodes first on a tie.
-    So both roles start on two nodes wherever the layout allows, and one node's loss leaves an
-    engine of each role. A smaller fleet, or one on one node, starts its first engine as
-    prefill. Every other engine starts as decode. The routers may move any engine later.
-    """
+    """Each engine's role in the fleet file, from the engine roles each node holds, in order."""
     nodes = [list(engines) for engines in placement if engines]
     ordered = [engine for engines in nodes for engine in engines]
     roles = dict.fromkeys(ordered, "decode")
@@ -401,9 +398,7 @@ def build_records(
                 "inspection": str(out / f"{role}.json"),
                 "policy": "workstation .env and documented discovery defaults",
             }
-            # The record names its inspection file relative to the discovery output's parent,
-            # such as the discover attempt: a path that names the run would change the record's
-            # digest, and so the attested launch, in every new run of an unchanged fleet.
+            # Relative to the discovery output's parent: a run's path would change the digest.
             inspected = f"{out.name}/{role}.json"
             launches[role] = {
                 "accelerator": product,
@@ -445,7 +440,6 @@ def build_records(
             )
     if len(model_files) > 1:
         raise ValueError("Every engine must serve the same model file")
-    check_hca_counters(hosts, env, observations)
     if len(shapes) != 1 or len(engines) < 2:
         raise ValueError(
             "This fleet requires at least two replicas with matching GPU and TP shapes"
@@ -515,11 +509,7 @@ def expected_tree(env: Mapping[str, str], node: int) -> str:
 
 
 def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: SSH) -> topology.Derived:
-    """Return the topology of the engine hosts, from a read-only inspection of each.
-
-    The topology holds every variable the fleet leaves to discover, with its source. The engines'
-    places come from `env`.
-    """
+    """Return the topology of the engine hosts, from a read-only inspection of each."""
     engine_hosts = [host for host in hosts if any(r.startswith("engine-") for r in host.roles)]
     script = "python3 -c " + shlex.quote(TOPOLOGY_PROBE) + " " + shlex.quote('{"model_dir": ""}')
 
@@ -539,19 +529,52 @@ def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: SSH) -> 
     }
     if sorted(places) != list(range(1, len(places) + 1)):
         raise ValueError("number the engines' NARWHAL_NODE_<n>_SSH from 1, with no gap")
-    engines = topology.assign(machines, [places[n] for n in sorted(places)])
+    per_engine = topology.gpus_per_engine(env)
+    engines = topology.assign(machines, [places[n] for n in sorted(places)], per_engine)
     if topology.transport(env, machines, engines)[0] != topology.RDMA:
         for machine, host in zip(machines, engine_hosts, strict=True):
             topology.network(machine, observed[host.id], False)
-    return topology.derive(env, machines, engines)
+    found = topology.derive(env, machines, engines)
+    _one_product(found, observed)
+    return found
+
+
+def _one_product(found: topology.Derived, observed: Mapping[str, Mapping[str, Any]]) -> None:
+    """Raise ValueError when the engines' GPUs are of more than one product."""
+    products: dict[str, tuple[str, str]] = {}
+    for engine in found.engines:
+        role, host = engine["role"], engine["machine"]
+        ids = [gpu for gpu in str(engine["gpu_ids"]).split(",") if gpu]
+        names = sorted(
+            {
+                str(gpu["name"])
+                for gpu in observed[host].get("gpus") or []
+                if gpu["id"] in ids or gpu.get("uuid") in ids
+            }
+        )
+        number = role.split("-")[1]
+        fix = (
+            f"give each engine GPUs of one product with the spec.engines.launch entry "
+            f"NARWHAL_NODE_{number}_GPU_IDS, its GPU indices such as 0 or 0,1"
+        )
+        if len(names) > 1:
+            raise ValueError(
+                f"{role}: its GPUs {','.join(ids)} on {host} are of {len(names)} products, "
+                f"{' and '.join(names)}; {fix}"
+            )
+        if names:
+            products[role] = (names[0], host)
+    if len({name for name, _ in products.values()}) > 1:
+        listed = "; ".join(f"{role}: {name} on {host}" for role, (name, host) in products.items())
+        raise ValueError(
+            f"the engines need one GPU product, and they have {listed}; give each engine GPUs "
+            "of one product with its spec.engines.launch entry NARWHAL_NODE_<n>_GPU_IDS, or "
+            "leave the hosts of the other product out of the fleet"
+        )
 
 
 def discover(env: Mapping[str, str], out: Path, shell: Callable[[SSH], Any] | None = None) -> Path:
-    """Inspect every host, write the generated configuration and return deployment.env.
-
-    `shell` wraps the SSH session discovery opens, so its inspections run in the release's host
-    image on each host. Without it they run on the host itself.
-    """
+    """Inspect every host, write the generated configuration and return deployment.env."""
     hosts = derive_hosts(env)
     engine = engine_backend(env.get("NARWHAL_ENGINE_BACKEND")).engine_launcher()
     paths = {
@@ -716,6 +739,8 @@ def discover(env: Mapping[str, str], out: Path, shell: Callable[[SSH], Any] | No
                 f"{role}: checkpoint tree digest {checkpoint['model_tree_sha256']} differs from "
                 f"NARWHAL_MODEL_TREE_SHA256; inspect {out / f'{role}-checkpoint.json'}"
             )
+    for line in check_hca_counters(hosts, env, observations):
+        print(line, flush=True)
     fleet, launches, sources, derived = build_records(hosts, env, observations, out)
     derived.update(found.values)
     derived.update({name: str(path) for name, path in paths.items()})
@@ -739,7 +764,7 @@ def discover(env: Mapping[str, str], out: Path, shell: Callable[[SSH], Any] | No
     ):
         path.parent.mkdir(parents=True, exist_ok=True)
         write_private(path, (json.dumps(document, indent=2) + "\n").encode())
-    write_environment(derived_path, derived)
+    write_environment(derived_path, {**found.written(), **derived})
     manifest = {
         "files": {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in [*outputs, trust]},
         "roles": list(launches["engines"]),

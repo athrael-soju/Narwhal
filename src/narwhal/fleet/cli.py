@@ -1,16 +1,4 @@
-"""`narwhal fleet`: read and change a deployed fleet at the router that controls it.
-
-On SSH hosts the workstation calls the routers itself. It reaches the routers that the fleet
-file names through an SSH forward to the host of each router. The forward is held for the
-command, as `narwhal deploy` reaches the hosts, so the workstation needs no route to the address
-of a router. It calls each `--router` URL directly, such as a tunnel or a router of a fleet that
-was started by hand. Its actions carry the router control token from the secrets file of the
-fleet file, or from `NARWHAL_ROUTER_TOKEN` without a secrets file. The run directory gives the
-fleet file that the routers loaded. On Kubernetes the command sets the `<GROUP>/fleet-request`
-annotation of the fleet and reads the answer of the controller from the status of the fleet.
-
-Each drain, readmit and reset appends its result document to `<run>/fleet/actions.jsonl`.
-"""
+"""`narwhal fleet`: read and change a deployed fleet at the router that controls it."""
 
 from __future__ import annotations
 
@@ -30,12 +18,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+import httpx
+
 from .. import command_results as results
 from ..cli_errors import failure
 from ..deployment.kubernetes_fleet import MAX_DEADLINE_SECONDS
 from ..serving.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
 from . import actions, record
-from .routers import RouterClient
+from .routers import NoController, RouterClient
+from .watch import READ_SECONDS, Reader
 
 TIMEOUT_SECONDS = 600.0
 DESCRIPTIONS = {
@@ -48,8 +39,11 @@ DESCRIPTIONS = {
     "reset": "Return the fleet to its fleet file: readmit each drained or blocked engine and "
     "join each engine the file names that is not a member, reporting each change. Members the "
     "file does not name stay.",
+    "watch": "Redraw each engine's role and requests in flight, the time to first token and "
+    "time per output token at the median and the 95th percentile, the throughput and the role "
+    "switches of a deployed fleet on SSH hosts, from the state and metrics of the router that "
+    "controls it. It follows a takeover and sends no action.",
 }
-# Each outcome's command status, exit code and error code.
 OUTCOMES: dict[str, tuple[str, int, str | None]] = {
     actions.OK: ("success", 0, None),
     actions.DEGRADED: ("degraded", 3, "fleet_differs"),
@@ -92,7 +86,7 @@ def add_commands(commands: Any) -> None:
         "back. reset returns the fleet to its fleet file. On SSH hosts, the routers come from "
         "the fleet file, and the command reaches each router through an SSH forward to its "
         "host. It calls a router from --router directly. On Kubernetes, the fleet controller "
-        "runs each request.",
+        "runs each request. watch redraws the live view of a fleet on SSH hosts.",
         epilog="Documentation: https://athrael-soju.github.io/Narwhal/cli/Fleet/",
     )
     verbs = fleet.add_subparsers(dest="action", required=True)
@@ -135,6 +129,21 @@ def add_commands(commands: Any) -> None:
             "those that the fleet file names over SSH. Use the local end of a tunnel, or a router "
             "of a fleet started by hand. Repeat for each router of a pair",
         )
+        if name == "watch":
+            verb.add_argument(
+                "--interval",
+                type=_seconds,
+                default=1.0,
+                metavar="SECONDS",
+                help="seconds between redraws (default: %(default)s)",
+            )
+            verb.add_argument(
+                "--once",
+                action="store_true",
+                help="take two readings one interval apart, print that frame and exit",
+            )
+            verb.set_defaults(namespace=None, timeout=None)
+            continue
         verb.add_argument(
             "--namespace",
             metavar="NAME",
@@ -163,11 +172,7 @@ def add_commands(commands: Any) -> None:
 
 
 def _defaults(args: argparse.Namespace) -> None:
-    """Set the fleet file and run directory that narwhal deploy uses by default.
-
-    They apply where they exist and nothing else names the fleet: `narwhal-fleet.yaml`, and the
-    run directory under `.narwhal/runs` that deploy keeps for it.
-    """
+    """Set the fleet file and run directory that narwhal deploy uses by default."""
     from ..deployment import cli as deploy_cli
     from ..deployment import deploy_init
 
@@ -183,6 +188,11 @@ def _defaults(args: argparse.Namespace) -> None:
 def _check(args: argparse.Namespace) -> None:
     """Refuse options that do not go together."""
     _defaults(args)
+    if args.action == "watch" and args.target == "kubernetes":
+        raise ValueError(
+            "watch reads each router's /narwhal/state and /metrics, which the workstation does "
+            "not reach on Kubernetes. Watch a Kubernetes fleet in Grafana"
+        )
     if args.target == "kubernetes":
         if args.router:
             raise ValueError(
@@ -216,10 +226,7 @@ def _json(path: Path) -> Any:
 
 
 def run_engines(directory: Path) -> list[dict[str, Any]]:
-    """Return the engines of the fleet file that the SSH run's `fleet-limits` stage wrote.
-
-    The run's routers loaded that file.
-    """
+    """Return the engines of the fleet file that the SSH run's `fleet-limits` stage wrote."""
     from ..deployment import run_record
     from ..deployment.runner import check_directory
 
@@ -241,11 +248,7 @@ def run_engines(directory: Path) -> list[dict[str, Any]]:
 
 
 def run_variables(directory: Path) -> dict[str, str]:
-    """Return the variables that the SSH run's `discover` stage derived.
-
-    An example is each engine's `NARWHAL_NODE_<n>_URL`. The run resolved its fleet file's
-    references with them.
-    """
+    """Return the variables that the SSH run's `discover` stage derived."""
     from ..deployment import run_record
     from ..deployment.role_env import read_environment
 
@@ -270,9 +273,23 @@ def _loaded(args: argparse.Namespace) -> dict[str, str]:
         raise ValueError(f"{args.fleet}: " + "; ".join(problems)) from None
 
 
-# The fleet file's variable for each router's URL, with the role of the host it runs on.
 ROUTERS = (("NARWHAL_ROUTER_URL", "router"), ("NARWHAL_STANDBY_ROUTER_URL", "standby-router"))
-# What `SSH.forward` says of a forward that failed, in the error that names the host and log.
+
+
+def _urls(args: argparse.Namespace, loaded: Mapping[str, str]) -> list[str]:
+    """Return the routers from --router, or those the fleet file names."""
+    return list(args.router) or [
+        loaded[name].rstrip("/") for name, _ in ROUTERS if loaded.get(name)
+    ]
+
+
+def _logs(directory: Path | None) -> Path:
+    """Return where the SSH forwards to the routers log."""
+    if directory is None:
+        return Path("runs") / f"access-{uuid.uuid4().hex}"
+    return directory / "live" / "fleet"
+
+
 _FORWARD_CAUSE = re.compile(r": (ssh exited -?\d+|no forward listened within [0-9.]+s); inspect ")
 
 
@@ -282,10 +299,7 @@ class Unreachable(Exception):
 
 @dataclasses.dataclass(frozen=True)
 class Reach:
-    """The SSH forwards held to a fleet's routers.
-
-    For each router's URL it holds the Unix socket that reaches it on its host.
-    """
+    """The SSH forwards held to a fleet's routers."""
 
     sockets: Mapping[str, Path]
     held: Sequence[Any]
@@ -302,19 +316,13 @@ class Reach:
 
 
 def _unreachable(error: Exception) -> Unreachable:
-    """Return `error`, a failed forward, as the SSH cause and the log that holds it.
-
-    The cause is the last line `ssh` wrote, such as a refused connection or a refused key, and
-    how the forward ended.
-    """
+    """Return `error`, a failed forward, as the SSH cause and the log that holds it."""
     context = getattr(error, "context", {})
     host, log = context.get("host", "a router's host"), context.get("log", "")
     ended = _FORWARD_CAUSE.search(str(error))
     said = ""
     with contextlib.suppress(OSError):
         lines = Path(log).read_text(errors="replace").splitlines() if log else []
-        # The last forward's part of the log: its heading, the forward's sockets, what ssh
-        # wrote, and its exit status.
         last = max(
             (n for n, line in enumerate(lines) if line.startswith("[forwards of ")), default=-1
         )
@@ -333,13 +341,7 @@ def _unreachable(error: Exception) -> Unreachable:
 
 @contextlib.contextmanager
 def forwarded(env: Mapping[str, str], logs: Path) -> Iterator[Reach]:
-    """Hold an SSH forward to each router of the fleet that `env` describes, for the block.
-
-    Each forward runs from a Unix socket on this workstation to the address of the router on its
-    own host. The forwards go the way `narwhal deploy` reaches the hosts: with the known hosts of
-    the fleet file, its jump host and the login of each host. `logs` receives the SSH log of each
-    host.
-    """
+    """Hold an SSH forward to each router of the fleet that `env` describes, for the block."""
     from ..deployment import discovery
     from ..deployment.hosts import SSH, RemoteError
 
@@ -401,11 +403,7 @@ def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
         token = os.environ.get(ROUTER_TOKEN_ENV, "")
     if args.action != "status" or not token_problem(token):
         token = read_token({ROUTER_TOKEN_ENV: token})
-    urls = list(args.router) or [
-        loaded[name].rstrip("/")
-        for name in ("NARWHAL_ROUTER_URL", "NARWHAL_STANDBY_ROUTER_URL")
-        if loaded.get(name)
-    ]
+    urls = _urls(args, loaded)
     directory = None if args.run is None else args.run.resolve()
     engines = None if directory is None else run_engines(directory)
     # Resolve the fleet file's references as the deploy did: discovery's derived variables
@@ -416,23 +414,16 @@ def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
 
     def perform() -> dict[str, Any]:
         if args.router:
-            # A URL the operator gives is one this workstation reaches: a tunnel's local
-            # end, or a router started by hand.
             return asyncio.run(_perform(args, urls, engines, token, timeout, env))
         # The command always reaches the routers of the fleet file over SSH and never tries them
         # directly first. The address of a router is reachable from its hosts only. A direct call
         # would work from one workstation and time out from the next, depending on its routes.
-        logs = (
-            Path("runs") / f"access-{uuid.uuid4().hex}"
-            if directory is None
-            else directory / "live" / "fleet"
-        )
+        logs = _logs(directory)
         with forwarded({**fleet_spec.workstation(os.environ), **loaded}, logs) as reach:
             document = asyncio.run(
                 _perform(args, urls, engines, token, timeout, env, reach.sockets)
             )
             if document.get("outcome") == actions.FAILED:
-                # A forward whose ssh ended explains a router that did not answer.
                 reach.check()
             return document
 
@@ -470,7 +461,6 @@ def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
         session = kubernetes_cli.Session(directory, {**env, kubernetes_target.NAMESPACE: namespace})
         session.check_bound(session.live())
     else:
-        # Without a run directory, each kubectl call logs where narwhal deploy status logs.
         logs = Path("runs") / f"access-{uuid.uuid4().hex}" / kubernetes_cli.KUBECTL_LOGS
         session = kubernetes_cli.Session(
             Path("runs"), {**env, kubernetes_target.NAMESPACE: str(namespace)}, logs=logs.resolve()
@@ -484,11 +474,89 @@ def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
     return {**document, "nonce": request.nonce, "namespace": namespace}
 
 
-def relaunch_hint(document: Mapping[str, Any], engine: str) -> str:
-    """Return what brings back an engine whose KV transfers fail under its own process.
+def _follow(args: argparse.Namespace, once: bool) -> dict[str, Any]:
+    """Draw the live view of the fleet, or with `once` read one frame, and return the last frame."""
+    from ..deployment import fleet_spec
+    from ..dev import watch
 
-    A new process registers a new transfer agent with its peers.
-    """
+    loaded = _loaded(args)
+    urls = _urls(args, loaded)
+    directory = None if args.run is None else args.run.resolve()
+    with contextlib.ExitStack() as stack:
+        sockets: Mapping[str, Path] | None = None
+        check = None
+        if not args.router:
+            env = {**fleet_spec.workstation(os.environ), **loaded}
+            reach = stack.enter_context(forwarded(env, _logs(directory)))
+            sockets, check = reach.sockets, reach.check
+        client = RouterClient(urls, timeout_s=READ_SECONDS, sockets=sockets)
+        reader = stack.enter_context(Reader(client, check=check))
+        context = watch.Context(
+            instance=directory or args.fleet,
+            router=reader.url,
+            model=loaded.get("NARWHAL_ENGINE_MODEL_NAME"),
+            slots=None,
+            interval=args.interval,
+        )
+        shown = watch.follow(
+            reader.url,
+            context,
+            once=once,
+            fetch=reader.fetch,
+            title="narwhal fleet watch",
+            source=lambda: reader.url,
+        )
+        return {"router": reader.url, **shown}
+
+
+def _watch(args: argparse.Namespace) -> int:
+    """Run `narwhal fleet watch` and return its exit code."""
+    from ..dev import watch
+
+    context = "fleet watch"
+    once = args.once or results.json_mode()
+    try:
+        _check(args)
+        shown = _follow(args, once)
+    except KeyboardInterrupt:
+        if results.json_mode():
+            raise
+        return 130
+    except Unreachable as error:
+        return _failed("operation_failed", error)
+    except httpx.HTTPError as error:
+        return _failed(
+            "no_controller" if isinstance(error, NoController) else "operation_failed", error
+        )
+    except (ValueError, KeyError, TypeError, FileNotFoundError) as error:
+        if results.json_mode():
+            raise
+        return failure("narwhal", context, error, 2)
+    except OSError as error:
+        if results.json_mode():
+            raise
+        return failure("narwhal", context, error, 4)
+    document = {
+        "target": args.target,
+        "run": None if args.run is None else str(args.run.resolve()),
+        **shown,
+    }
+    results.set_data(document)
+    if once:
+        print(watch.render(shown, document["router"], "narwhal fleet watch"), end="")
+    return 0
+
+
+def _failed(code: str, error: Exception) -> int:
+    """Record a watch that reached no router, and return its exit code."""
+    results.record_error(code, str(error), stage="watch")
+    results.set_status("error")
+    print(f"narwhal: fleet watch: {error}", file=sys.stderr)
+    return 4
+
+
+def relaunch_hint(document: Mapping[str, Any], engine: str) -> str:
+    """Return what brings back an engine whose KV transfers fail under its own process."""
     if document.get("target") == "kubernetes":
         return (
             f"{engine} needs a relaunch: its peers' KV transfers to its process fail, as after "
@@ -503,10 +571,7 @@ def relaunch_hint(document: Mapping[str, Any], engine: str) -> str:
 
 
 def _print(document: Mapping[str, Any]) -> None:
-    """Print the result for a person.
-
-    Status prints the routers and engines. An action prints each change.
-    """
+    """Print the result for a person."""
     if document["action"] == "status":
         for router in document.get("routers") or []:
             state = "ready" if router["ready"] else f"not ready ({router['reason'] or 'no reason'})"
@@ -550,6 +615,8 @@ def _print(document: Mapping[str, Any]) -> None:
 def run(args: argparse.Namespace) -> int:
     """Run one `narwhal fleet` verb and return its exit code."""
     results.set_operation("fleet " + args.action)
+    if args.action == "watch":
+        return _watch(args)
     context = f"fleet {args.action}"
     timeout = args.timeout or TIMEOUT_SECONDS
     started = datetime.now(UTC).isoformat()

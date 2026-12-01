@@ -15,7 +15,6 @@ KEYED = "hmac-sha256:"
 
 
 def digest(path: Path) -> str:
-    # Streams the file, so a multi-gigabyte model file stays out of memory.
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
@@ -33,8 +32,7 @@ def regular_file_digest(path: Path) -> str:
 def salt_file(path: Path, *, create: bool = True) -> bytes | None:
     """Return the 32 random bytes in `path`, creating the file at mode 0600 when `create` is set.
 
-    Without `create`, a missing file returns None. A file of another size, owner or mode is
-    refused.
+    A missing file returns None without `create`; a file of another size, owner or mode is refused.
     """
     if create and not path.exists() and not path.is_symlink():
         temporary = path.with_name(f".{path.name}-{secrets.token_hex(16)}")
@@ -72,11 +70,7 @@ def salt_file(path: Path, *, create: bool = True) -> bytes | None:
 
 
 def keyed_digest(secret: bytes, digest: str) -> str:
-    """Return the HMAC-SHA256 of `digest` under `secret`.
-
-    A record keeps this in place of a digest that can cover a credential, so a guessed
-    credential cannot be checked against the record without the salt.
-    """
+    """Return the HMAC-SHA256 of `digest` under `secret`."""
     return KEYED + hmac.new(secret, digest.encode(), hashlib.sha256).hexdigest()
 
 

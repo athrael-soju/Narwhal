@@ -1,5 +1,3 @@
-"""The deployment status and restart counts that routers and sidecars export."""
-
 import json
 import tempfile
 import unittest
@@ -77,7 +75,6 @@ class StatusTests(unittest.TestCase):
             deployment_status.slo(record, self.root),
             {"ttft_s": 2.87, "tpot_s": 0.0275, "origin": "derived"},
         )
-        # A fleet that fleet-limits wrote without an origin holds the fleet's own targets.
         del slo["origin"]
         (attempt / "fleet.json").write_text(json.dumps({"slo": slo}))
         self.assertEqual(deployment_status.slo(record, self.root)["origin"], "configured")
@@ -194,7 +191,6 @@ class SLOSeriesTests(unittest.TestCase):
         self.assertIn(
             'narwhal_slo_seconds{metric="tpot",slo="0.05",origin="derived"} 0.05', derived
         )
-        # A state without an origin, as a router before it wrote one, is configured.
         configured = render_slo({"slo": {"ttft_s": 1.0, "tpot_s": 0.02}})
         self.assertIn(
             'narwhal_slo_seconds{metric="ttft",slo="1",origin="configured"} 1.0', configured

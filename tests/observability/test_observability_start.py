@@ -1,5 +1,3 @@
-"""Regression tests for checked observability startup."""
-
 from __future__ import annotations
 
 import base64
@@ -44,8 +42,6 @@ def _container(
 
 
 class FakeStack:
-    """Return scripted container states for each Compose service."""
-
     def __init__(self, states: dict[str, list[observe_services.Container | None]]) -> None:
         self.states = {name: list(values) for name, values in states.items()}
         self.up_calls = 0
@@ -83,6 +79,8 @@ def _healthy_get(url: str, timeout_s: float, *, headers: object = None) -> tuple
         return 200, json.dumps({"type": "prometheus", "url": "http://127.0.0.1:9090"})
     if url.endswith(observe_readiness.DASHBOARD_PATH):
         return 200, json.dumps(_dashboard())
+    if url == "http://127.0.0.1:8081/healthz":
+        return 200, "OK"
     raise AssertionError(url)
 
 
@@ -423,6 +421,41 @@ class ReadinessTests(unittest.TestCase):
             },
         )
 
+    def test_grafana_is_ready_once_its_image_renderer_answers(self) -> None:
+        stack = FakeStack({"prometheus": [self.prometheus], "grafana": [self.grafana]})
+        answers = [(503, "starting"), (200, "OK")]
+        asked: list[str] = []
+
+        def get(url: str, timeout_s: float, *, headers: object = None) -> tuple[int, str]:
+            if url.endswith("/healthz"):
+                asked.append(url)
+                return answers.pop(0)
+            return _healthy_get(url, timeout_s)
+
+        observe_readiness.wait_ready(self.services, stack, get=get, sleep=lambda _: None)
+        self.assertEqual(asked, ["http://127.0.0.1:8081/healthz"] * 2)
+
+    def test_a_renderer_that_never_answers_fails_readiness(self) -> None:
+        stack = FakeStack({"prometheus": [self.prometheus], "grafana": [self.grafana]})
+        ticks = iter(range(100))
+
+        def get(url: str, timeout_s: float, *, headers: object = None) -> tuple[int, str]:
+            if url.endswith("/healthz"):
+                raise urllib.error.URLError("connection refused")
+            return _healthy_get(url, timeout_s)
+
+        with self.assertRaisesRegex(
+            observe_services.StartupError, "Grafana: <urlopen error connection refused>"
+        ):
+            observe_readiness.wait_ready(
+                self.services,
+                stack,
+                get=get,
+                timeout_s=3,
+                clock=lambda: float(next(ticks)),
+                sleep=lambda _: None,
+            )
+
     def test_expected_image_is_required(self) -> None:
         stack = FakeStack(
             {
@@ -618,7 +651,6 @@ class ReadinessTests(unittest.TestCase):
         config = (observe_stack.BASE / "prometheus.yml").read_text()
         self.assertIn("/etc/prometheus/targets/router.json", config)
         self.assertIn("url: http://<<targets>>/narwhal/targets", config)
-        # The only static list is the Alertmanager's; every scrape target is discovered.
         self.assertEqual(config.count("static_configs:"), 1)
         self.assertIn("        - targets: [<<alertmanagers>>]", config)
 
@@ -643,7 +675,6 @@ class ReadinessTests(unittest.TestCase):
                 self.contract,
                 target_writer=lambda contract, tools: calls.append(f"targets {tools}"),
             )
-        # The same stack under another project gives up its listeners before they are checked.
         self.assertEqual(calls, ["retire", "listeners", "targets None", "up"])
 
     def test_start_stages_the_tool_target_from_the_environment(self) -> None:
@@ -813,7 +844,6 @@ class ReadinessTests(unittest.TestCase):
         self.assertRegex(password, r"^[0-9a-f]{64}$")
         self.assertNotEqual(password, "admin")
         self.assertEqual(stat.S_IMODE(private.stat().st_mode), 0o600)
-        # The Grafana user reads the copy. The mounts directory keeps other host users out.
         self.assertEqual(mounted.read_text(), password)
         self.assertEqual(stat.S_IMODE(mounted.stat().st_mode), 0o644)
         self.assertEqual(stat.S_IMODE((token.parent / "mounts").stat().st_mode), 0o700)
@@ -1088,7 +1118,6 @@ class ReadinessTests(unittest.TestCase):
 
     @staticmethod
     def _docker(containers: dict[str, dict[str, str]], commands: list[list[str]]) -> Callable:
-        """Return a runner that answers `docker ps` from the containers' labels as Docker does."""
 
         def runner(command: list[str], **kwargs: object) -> CompletedProcess[str]:
             commands.append(command)
@@ -1148,8 +1177,7 @@ class ReadinessTests(unittest.TestCase):
 
     def test_retire_removes_the_release_0_13_stack_started_from_its_checkout(self) -> None:
         commands: list[list[str]] = []
-        # Release 0.13.0 ran `docker compose --project-directory <checkout>/tools/observability`
-        # without a project name, so Compose named the project after that directory.
+        # Release 0.13.0 ran compose without a project name, so Compose used the directory name.
         checkout = "/home/operator/narwhal-0.13.0/tools/observability"
         containers = {
             f"old-{service}": {

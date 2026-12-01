@@ -15,6 +15,9 @@ import httpx
 
 Dial = Callable[[str, int], Awaitable[socket.socket]]
 GapTimeout = Callable[[], float | None]
+# Checks the engine process behind a connection opened at the given loop time. It raises
+# `httpx.ConnectError` when the connection may not carry the request.
+Vouch = Callable[[float], Awaitable[None]]
 
 
 async def dial_tcp(host: str, port: int) -> socket.socket:
@@ -43,6 +46,8 @@ class _Connection(asyncio.Protocol):
         self.loop = loop
         self.closed = False
         self.idle_at = 0.0
+        self.opened_at = loop.time()
+        self.vouched = False
         self._parser = httptools.HttpResponseParser(self)
         self._reset()
 
@@ -62,8 +67,6 @@ class _Connection(asyncio.Protocol):
         self._last = self._wait_started = self.loop.time()
         self._timer: asyncio.TimerHandle | None = None
         self._gap: GapTimeout = lambda: None
-
-    # asyncio.Protocol
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = cast(asyncio.Transport, transport)
@@ -93,8 +96,6 @@ class _Connection(asyncio.Protocol):
                 )
             )
 
-    # httptools callbacks
-
     def on_header(self, name: bytes, value: bytes) -> None:
         self.headers.append((name.lower(), value))
 
@@ -108,8 +109,6 @@ class _Connection(asyncio.Protocol):
 
     def on_message_complete(self) -> None:
         self.complete = True
-
-    # exchange
 
     def send(self, request: bytes, gap: GapTimeout) -> None:
         self._reset()
@@ -221,7 +220,9 @@ class _Pool:
         pool_timeout_s: float,
         connect_timeout_s: float,
         on_slot: Callable[[], None] | None,
+        vouch: Vouch | None = None,
     ) -> _Connection:
+        """Return a connection, which passed `vouch` once since it opened when `vouch` is given."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + pool_timeout_s
         while True:
@@ -230,7 +231,7 @@ class _Pool:
                 if connection.reusable(loop.time(), self.client.keepalive_expiry_s):
                     if on_slot is not None:
                         on_slot()
-                    return connection
+                    return await self._vouched(connection, vouch, connect_timeout_s)
                 connection.close()
                 self.open -= 1
             if self.open < self.client.max_connections:
@@ -238,11 +239,12 @@ class _Pool:
                 if on_slot is not None:
                     on_slot()
                 try:
-                    return await self._connect(loop, connect_timeout_s)
+                    connection = await self._connect(loop, connect_timeout_s)
                 except BaseException:
                     self.open -= 1
                     self._release_slot()
                     raise
+                return await self._vouched(connection, vouch, connect_timeout_s)
             waiter = loop.create_future()
             self.waiters.append(waiter)
             try:
@@ -255,6 +257,26 @@ class _Pool:
             finally:
                 if waiter in self.waiters:
                     self.waiters.remove(waiter)
+
+    async def _vouched(
+        self, connection: _Connection, vouch: Vouch | None, timeout_s: float
+    ) -> _Connection:
+        if vouch is None or connection.vouched:
+            return connection
+        try:
+            async with asyncio.timeout(timeout_s):
+                await vouch(connection.opened_at)
+        except BaseException as exc:
+            connection.close()
+            self.open -= 1
+            self._release_slot()
+            if isinstance(exc, TimeoutError):
+                raise httpx.ConnectTimeout(
+                    f"identity check of {self.host}:{self.port} exceeded {timeout_s:g}s"
+                ) from exc
+            raise
+        connection.vouched = True
+        return connection
 
     async def _connect(
         self, loop: asyncio.AbstractEventLoop, connect_timeout_s: float
@@ -334,7 +356,9 @@ class WireClient:
         gap: GapTimeout,
         budget_s: float | None = None,
         on_connection: Callable[[], None] | None = None,
+        vouch: Vouch | None = None,
     ) -> AsyncIterator[WireResponse]:
+        """Send one request and yield its response once its headers arrive."""
         parts = urlsplit(url)
         host = parts.hostname or ""
         port = parts.port or 80
@@ -361,7 +385,7 @@ class WireClient:
         head.extend(f"{name}: {value}" for name, value in headers.items())
         request = ("\r\n".join(head) + "\r\n\r\n").encode("latin-1") + content
         pool = self._pool(host, port)
-        connection = await pool.acquire(pool_timeout_s, connect_timeout_s, on_connection)
+        connection = await pool.acquire(pool_timeout_s, connect_timeout_s, on_connection, vouch)
         try:
             connection.send(request, gap)
             await connection.headers_ready()
@@ -377,6 +401,7 @@ class WireClient:
         *,
         timeout_s: float,
         on_connection: Callable[[], None] | None = None,
+        vouch: Vouch | None = None,
     ) -> WireResponse:
         async with self.stream(
             url,
@@ -385,6 +410,7 @@ class WireClient:
             gap=lambda: timeout_s,
             budget_s=timeout_s,
             on_connection=on_connection,
+            vouch=vouch,
         ) as response:
             await response.aread()
         return response

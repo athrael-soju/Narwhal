@@ -20,7 +20,7 @@ On Kubernetes, reach Grafana and Prometheus with `kubectl port-forward`, as [Kub
 
 The dashboard opens at `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator`, and Prometheus opens at `http://127.0.0.1:19090`. Grafana grants anonymous Viewer access only when it listens on a loopback address, such as the default `127.0.0.1`, which only the tunnel reaches. On any other address, such as a `grafanaBindAddress` of `0.0.0.0`, Grafana asks every visitor to sign in, including through the tunnel.
 
-To edit dashboards or settings, or to read them where Grafana listens beyond loopback, sign in as `admin`. The password is in `runs/observability/grafana-admin-password`. The stack writes a random password there at mode 0600 on its first start, beside its other state on the host that runs it. Each start sets Grafana's admin password to the contents of that file, so Grafana never keeps the default `admin` password. Grafana reads a copy under the stack's private `runs/observability/mounts/` directory.
+To edit dashboards or settings, or to read them where Grafana listens beyond loopback, sign in as `admin`. The password is in `runs/observability/grafana-admin-password`. The stack writes a random password there at mode 0600 on its first start, beside its other state on the host that runs it. Each start sets Grafana's admin password to the contents of that file. Grafana reads a copy under the stack's private `runs/observability/mounts/` directory.
 
 ## Isolating a second monitoring stack
 
@@ -44,5 +44,3 @@ Tunnel to the `127.0.0.2` listeners:
 ```bash
 narwhal deploy tunnel --remote-address 127.0.0.2 --forward 13000:3000 --forward 19090:19090
 ```
-
-[Read the dashboard](05-Dashboard.md)

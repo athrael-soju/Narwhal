@@ -1,5 +1,3 @@
-"""Integrate the evidence collector with a live local runner and fake telemetry."""
-
 import hashlib
 import json
 import sys
@@ -96,7 +94,6 @@ class CounterDeltaTests(unittest.TestCase):
         self.assertEqual(diagnostics, [])
 
 
-# Every outcome counter a router exports, at 0.
 ZERO = dict.fromkeys(
     (
         "narwhal_offered_total",
@@ -113,8 +110,6 @@ ZERO = dict.fromkeys(
 
 
 class StandbyRefusalReconcileTests(unittest.TestCase):
-    """A standby's refusal, retried on the primary, reconciles with its own counter."""
-
     def sample(self, run, at, counters):
         metrics = "".join(f"{name} {value}\n" for name, value in counters.items())
         return {
@@ -129,7 +124,6 @@ class StandbyRefusalReconcileTests(unittest.TestCase):
         journal = [
             {"run": "primary", "client_rid": "a", "terminal": "completed"},
             {"run": "primary", "client_rid": "b", "terminal": "completed"},
-            # The load balancer tried the restarted standby first, then retried on the primary.
             {
                 "run": "standby",
                 "client_rid": "a",

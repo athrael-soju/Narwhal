@@ -1,5 +1,3 @@
-"""Keep operator input and runtime failures within the installed CLI contract."""
-
 import contextlib
 import io
 import os
@@ -123,8 +121,7 @@ class CliFailureTests(unittest.TestCase):
             check_cli.main(["--fleet", "fixture.json"])
 
     def test_a_refused_router_read_ends_the_check_with_its_reason(self):
-        # Calibration through a load balancer reads /narwhal/engines, which the balancer answers
-        # with 404.
+        # A load balancer answers calibration's /narwhal/engines read with 404.
         refused = RuntimeError("cannot read http://lb:8080/narwhal/engines: HTTP 404")
         with (
             patch.object(check_cli.FleetConfig, "load"),

@@ -120,7 +120,6 @@ def measure(out: Path, calls: int, rounds: int) -> list[dict]:
     for engines in (8, 32):
         narwhal = router(out / f"place-{engines}", engines, engines // 4)
         scheduler = narwhal.scheduler
-        # Every engine has drift history, and the request carries cache evidence.
         for iid in narwhal.monitor.instances:
             scheduler.health.note(iid, 1.0)
         scheduler.recheck_cache_evidence = None

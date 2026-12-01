@@ -1,17 +1,7 @@
 """The fleet controller, which runs the Kubernetes stage graph for the namespace's `NarwhalFleet`.
 
-`python -m narwhal.deployment.kubernetes_controller --settings /etc/narwhal/controller.json` runs in
-the pod of the chart's controller Deployment. Each reconcile is one `Runner.run()` pass of
-`KUBERNETES_GRAPH` through `kubernetes_target`, queued by a `spec` edit, a new `requested-at`
-annotation or the 60 s resync. A status write queues none.
-
-Only the holder of the controller Lease acts. Once its renew deadline passes, the process ends with
-`os._exit` and touches no Job, and every write goes through a transport that refuses it while the
-Lease is not valid. The next holder adopts the interrupted attempt's Jobs by their recorded names.
-
-The controller writes only the fleet's `status`, by a JSON patch that names the fleet's uid. It
-generates the Secrets a fleet names none of, and the Grafana admin Secret that controller.json
-names. One thread answers export requests and another fleet requests, so neither waits for a stage.
+Only the holder of the controller Lease acts, and every write goes through a transport that refuses
+it while the Lease is not valid.
 """
 
 from __future__ import annotations
@@ -110,46 +100,36 @@ log = logging.getLogger("narwhal.kubernetes_controller")
 
 SETTINGS = Path("/etc/narwhal/controller.json")
 STATE = Path(kubernetes_target.STATE)
-# The mount table the controller finds the state volume's storage in.
 MOUNTINFO = Path("/proc/self/mountinfo")
 RUNS = "runs"
 # The gates' work trees on the state volume, `deploy/<run-id>/`, one for each run directory.
 WORK_TREES = "deploy"
 STALL_FILE = "controller-stall.json"
-# The Lease holder's identity: the pod's name, from the downward API.
 POD_NAME_ENV = "NARWHAL_POD_NAME"
-# client-go's leader election: the lease lasts 15 s, the holder gives up 10 s after its last
-# renewal landed, and it renews every 2 s.
+# Follows client-go's leader election: a 15 s lease, a 10 s renew deadline, a renewal every 2 s.
 LEASE_SECONDS = 15
 RENEW_DEADLINE_SECONDS = 10
 RETRY_SECONDS = 2.0
-# The fence checks the renew deadline this often, apart from renewals that may block.
 FENCE_SECONDS = 0.5
-# Every fleet is reconciled again this often; pod identities have no maximum age.
+# Progress is a stage wait or an API answer; the longest gap is an API request with retries.
+PROGRESS_SECONDS = 600.0
 RESYNC_SECONDS = 60.0
-# A link observation holds this long before a pass probes it again.
 MAX_AGE = {"link": 1800.0}
-# When the run directory last ran a key check, for the fleet's generation and requested-at.
 KEY_CHECK_FILE = "controller-key-check.json"
-# How often a pass checks the engine API key's HMAC when nothing else asks for it.
 KEY_CHECK_SECONDS = 900.0
-# Each write waits at most this long per phase (connect, pool, send, reply). A write sent while the
-# Lease is valid so lands within 4.8 s. That is before the 5 s between the renew deadline and the
-# lease duration run out, when another controller may take over.
+# Each write waits at most this long per phase (connect, pool, send, reply), so one sent while the
+# Lease is valid lands within 4.8 s, inside the 5 s between renew deadline and lease duration.
 WRITE_TIMEOUT_SECONDS = 1.2
-# The condition message the CRD allows.
 MESSAGE_MAX = 32768
-# How a reconcile waits for work while it holds the Lease.
 WORK_WAIT_SECONDS = 1.0
-# How often the log says how many passes found the fleet as the last line said.
 HEARTBEAT_SECONDS = 600.0
 
 SECRET = Kind("", "v1", "Secret", "secrets")
-# The user of the Grafana admin login the controller generates, and the bytes of its password.
 GRAFANA_ADMIN_USER = "admin"
 GRAFANA_PASSWORD_BYTES = 24
+GRAFANA_ADMIN_SECONDS = 60.0
 _SECRET_KEY = re.compile(r"[-._a-zA-Z0-9]{1,253}")
-# The labels the Secret takes from the Deployment that owns it.
+_EXISTS = "exists"
 _GRAFANA_LABELS = (
     "app.kubernetes.io/name",
     "app.kubernetes.io/instance",
@@ -172,10 +152,8 @@ VALIDATING_ADMISSION_POLICY_BINDING = Kind(
 )
 
 SECRET = Kind("", "v1", "Secret", "secrets")
-# The Secret admission policy is the namespace's admission policy's name with this suffix.
 SECRET_POLICY_SUFFIX = "-secrets"
 
-# Why the fleet is stalled, ready, reconciling or stopped, as condition reasons.
 SCHEMA_STALE = "SchemaStale"
 POLICY_MISSING = "AdmissionPolicyMissing"
 INPUT_REFUSED = "InputRefused"
@@ -183,21 +161,14 @@ ROUTER_STORAGE = "RouterStorageImmutable"
 SECRET_NOT_OWNED = "SecretNotOwned"
 STAGE_FAILED = "StageFailed"
 NAME_REFUSED = "NameRefused"
-# Ready's reason while a failed `discover` holds the engines it stopped.
 ENGINES_STOPPED = "EnginesStopped"
-# Ready's and Reconciling's reason while every stage passed but an engine node is not Ready.
 ENGINE_NODE_NOT_READY = "EngineNodeNotReady"
-# Ready's reason while every stage passed but the routers hold engines out of placement.
 ENGINES_HELD = "EnginesHeld"
 
-# The reason of a passed stage whose evidence a pass copied from an earlier run.
 REUSED = "Reused"
-# A stage reports the most telling status among its instances.
-# What status.stage, the Stage column, reads once spec.stopped took effect.
 STOPPED_STAGE = "stopped"
 _PRECEDENCE = (FAILED, TIMEOUT, INTERRUPTED, CANCELLED, RUNNING, INVALIDATED, PASSED)
 _UID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-# Kubernetes quantity suffixes, for comparing a volume size the API server normalised.
 _SUFFIXES = {
     "": 1,
     "k": 10**3,
@@ -217,28 +188,15 @@ _SUFFIXES = {
 _QUANTITY = re.compile(r"([0-9]+(?:\.[0-9]+)?)([kKMGTPE]i?)?")
 
 
-# Settings.
-
-
 @dataclass(frozen=True)
 class Settings:
-    """controller.json, as the narwhal chart writes it.
-
-    It holds the state claim, the engines' ServiceAccount, the sidecars' user, the cluster admin's
-    model volume and RuntimeClass allow-lists, and the admission policy that bounds the fleet's
-    pods. It holds the images a fleet naming none runs: narwhal-host, HAProxy, the engine image for
-    each backend in `engineImages`, and the chart's Prometheus and Grafana. It also holds the
-    release manifest that a fleet's `spec.release` pins, the `fleet` label of its monitoring, and
-    the Grafana admin Secret to generate, if any.
-    """
+    """controller.json, as the narwhal chart writes it."""
 
     values: Mapping[str, Any]
     policy: VolumePolicy
     runtime_classes: tuple[str, ...]
     admission_policy: str
     key_check_period: float = KEY_CHECK_SECONDS
-    # The controller's own image, which every Job and sidecar that runs Narwhal code runs, and
-    # the user and group export Jobs run as.
     image: str = ""
     user: int = 0
     group: int = 0
@@ -304,8 +262,7 @@ class Settings:
         if not isinstance(manifest, str):
             problems.append("releaseManifest must hold a release manifest's JSON")
         elif manifest:
-            # Only a fleet that pins a release reads the manifest, and it is refused for one it
-            # cannot read. Failing here would stop the controller for every other fleet too.
+            # Only a fleet that pins a release reads the manifest; failing would stop every fleet.
             try:
                 release_manifest.parse(manifest.encode())
             except release_manifest.ManifestError as error:
@@ -403,9 +360,6 @@ def read_state_exports(state: Path, mountinfo: Path = MOUNTINFO) -> tuple[tuple[
     return exports
 
 
-# The Lease.
-
-
 class Leadership(Protocol):
     """What the controller needs of its Lease: `KubernetesLease`."""
 
@@ -420,17 +374,13 @@ class Leadership(Protocol):
 
 
 class LeaseLost(BaseException):
-    """A write the fence refused.
-
-    The controller Lease is no longer valid, so the process ends before the request leaves it.
-    """
+    """A write the fence refused."""
 
 
 class FencedTransport(httpx2.BaseTransport):
     """A transport that sends a request that writes only while `allowed()` holds.
 
-    `allowed()` is checked as each attempt is sent, retries included. A refused write calls
-    `lost()`, which ends the process.
+    `allowed()` is checked as each attempt is sent, retries included.
     """
 
     def __init__(
@@ -481,10 +431,7 @@ def fenced_client(
 
 
 class FencedCluster(kubernetes_target.ApiCluster):
-    """The target's cluster, reading through `client` and writing through `writer`.
-
-    `writer`'s short timeout keeps every write inside the Lease.
-    """
+    """The target's cluster, reading through `client` and writing through `writer`."""
 
     def __init__(self, client: ApiClient, writer: ApiClient) -> None:
         super().__init__(client)
@@ -503,9 +450,6 @@ class FencedCluster(kubernetes_target.ApiCluster):
 
     def delete(self, kind: Kind, name: str, *, uid: str | None = None) -> bool:
         return self.writer.delete(kind, name, propagation=kubernetes_objects.BACKGROUND, uid=uid)
-
-
-# Status.
 
 
 def _time(seconds: float) -> str:
@@ -541,9 +485,7 @@ class Progress:
     stage: str
     engines: str
     serving: bool
-    # Every recorded instance of the stages up to `until` passed.
     settled: bool
-    # The stage the latest pass started last, the furthest it got; "" for no record.
     reached: str = ""
 
 
@@ -558,11 +500,8 @@ def progress(
 ) -> Progress:
     """Return the status a run record gives: one condition and one count per stage it holds.
 
-    A stopped fleet serves nothing, whatever its record holds. A fleet that `was_serving` keeps
-    serving while `router-start` runs again, which rolls the routers one at a time.
-    `engines_stopped_at` is when `discover` last stopped the engines. The record keeps the earlier
-    pass's `engine-check` and `router-start` entries as passed until those stages run again, so an
-    engine counts, and the fleet serves, only by an entry that started since.
+    The record keeps earlier passes' entries as passed until those stages run again, so only an
+    entry that started since counts.
     """
     entries = list((record or {}).get("stages", {}).values())
     order = stage_order(until)
@@ -578,15 +517,12 @@ def progress(
         passed = [entry for entry in found if entry["status"] == PASSED]
         total = len(found)
         if KUBERNETES_GRAPH.stages[stage].scope == ENGINE:
-            # The record holds an engine's instance once it starts, but an engine stage runs
-            # for every engine: its capability is the backend's, which every engine shares.
             total = max(total, engines)
         count: dict[str, Any] = {"passed": len(passed), "total": total}
         if passed:
             count["lastPassedTime"] = _time(max(entry["ended_at"] for entry in passed))
         counts[stage] = count
         reasons = list(dict.fromkeys(r for entry in found for r in entry["reasons"]))
-        # The reasons say why the stage ran, not how it ended.
         message = f"ran because: {'; '.join(reasons)}" if reasons else ""
         failed = [entry for entry in found if entry["status"] in (FAILED, TIMEOUT)]
         if failed:
@@ -594,14 +530,12 @@ def progress(
             text = entry["failure"]["message"]
             message = f"{text}; {message}" if message else text
         if stage not in order:
-            # An earlier pass ran it; this one stops before it.
             note = f"from an earlier pass; spec.until stops at {order[-1]}"
             message = f"{message}; {note}" if message else note
         status = True if worst == PASSED else (None if worst == RUNNING else False)
         reason = _camel(worst)
         sources = sorted({entry["reused"]["run_id"] for entry in passed if entry.get("reused")})
         if worst == PASSED and sources and all(entry.get("reused") for entry in passed):
-            # The pass copied the stage's evidence from an earlier fleet's run directory.
             reason = REUSED
             note = f"evidence reused from run {', '.join(sources)}"
             message = f"{note}; {message}" if message else note
@@ -609,8 +543,7 @@ def progress(
         if worst == RUNNING or (not current and worst != PASSED and stage in order):
             current = stage
     if not current and counts:
-        # Every stage the pass decides passed: the stage is the last of those, not one beyond
-        # `until` that an earlier pass left.
+        # The last stage the pass decides, not one beyond `until` that an earlier pass left.
         held = [stage for stage in order if stage in counts] or [s for s in STAGES if s in counts]
         current = held[-1]
     settled = all(
@@ -624,8 +557,7 @@ def progress(
         and bool(router)
         and all(e["status"] in serves and _since(e, engines_stopped_at) for e in router)
     )
-    # Stopping invalidates the stages whose objects it deleted, but starts none, so the stage
-    # started last is still the one the latest pass reached.
+    # Stopping starts no stage, so the stage started last is still the one the latest pass reached.
     reached = max(entries, key=lambda entry: entry["started_at"])["stage"] if entries else ""
     return Progress(
         tuple(conditions),
@@ -644,10 +576,7 @@ def _since(entry: Mapping[str, Any], stopped_at: float | None) -> bool:
 
 
 def _checked(record: Mapping[str, Any] | None, stopped_at: float | None) -> set[str]:
-    """Return the engine roles that passed `engine-check` since `discover` last stopped them.
-
-    These are the engines that run.
-    """
+    """Return the engine roles that passed `engine-check` since `discover` last stopped them."""
     return {
         entry["instance"]
         for entry in ((record or {}).get("stages") or {}).values()
@@ -663,10 +592,7 @@ def _on_ready_nodes(
     nodes: EngineNodes,
     stopped_at: float | None = None,
 ) -> str:
-    """Return `status.engines`, "<passed>/<total>", without engines on a node that is not Ready now.
-
-    The omitted engines passed `engine-check` but hold no capacity until the node returns.
-    """
+    """Return `status.engines`, "<passed>/<total>", without engines on a node not Ready now."""
     return _without(
         engines,
         record,
@@ -681,11 +607,7 @@ def _without(
     roles: set[str],
     stopped_at: float | None = None,
 ) -> str:
-    """Return `status.engines`, "<passed>/<total>", less the engine `roles` given.
-
-    The roles are those that passed `engine-check`, such as those the routers hold out of
-    placement.
-    """
+    """Return `status.engines`, "<passed>/<total>", less the engine `roles` given."""
     if not roles:
         return engines
     passed, _, total = engines.partition("/")
@@ -694,10 +616,7 @@ def _without(
 
 
 def _engine_count(record: Mapping[str, Any] | None, spec: Mapping[str, Any]) -> int:
-    """Return how many engines the fleet runs.
-
-    They are the engines the last passed `discover` derived, else those the fleet places.
-    """
+    """Return how many engines the fleet runs."""
     entry = ((record or {}).get("stages") or {}).get("discover") or {}
     derived = ((entry.get("products") or {}).get("topology") or {}).get("engines")
     if entry.get("status") == PASSED and isinstance(derived, list) and derived:
@@ -723,10 +642,7 @@ def _timed(
     generation: int,
     now: str,
 ) -> list[dict[str, Any]]:
-    """Return each condition with its observedGeneration.
-
-    The live condition also gets the lastTransitionTime while its status stays.
-    """
+    """Return each condition with its observedGeneration."""
     before = {c.get("type"): c for c in live}
     found = []
     for condition in conditions:
@@ -736,9 +652,6 @@ def _timed(
             {**condition, "observedGeneration": generation, "lastTransitionTime": since or now}
         )
     return found
-
-
-# Router storage, which a StatefulSet cannot change.
 
 
 def quantity(text: str) -> Decimal | None:
@@ -753,11 +666,7 @@ def quantity(text: str) -> Decimal | None:
 
 
 def router_storage_change(live: Mapping[str, Any], routers: Mapping[str, Any]) -> str | None:
-    """Return why the routers' volume claim template in `live` cannot become what `routers` asks.
-
-    The reasons are a claim of another class or size, a claim where `routers` names no storage class
-    and the routers would use an emptyDir, or the reverse.
-    """
+    """Return why the routers' volume claim template in `live` cannot become what `routers` asks."""
     templates = (live.get("spec") or {}).get("volumeClaimTemplates") or []
     template = next(
         (
@@ -808,9 +717,6 @@ def router_storage_change(live: Mapping[str, Any], routers: Mapping[str, Any]) -
     )
 
 
-# The run directories.
-
-
 def run_directory(state: Path, namespace: str, uid: str) -> Path:
     return state / RUNS / namespace / uid
 
@@ -820,9 +726,7 @@ def prune_runs(
 ) -> list[str]:
     """Delete all but the newest `retain` run directories of the namespace and return the uids kept.
 
-    `keep` is included in the count, and each deleted run loses its work tree. The uids come newest
-    first. The run directory `source` names, whose evidence the fleet reuses, is kept too and not
-    counted.
+    The uids come newest first.
     """
     parent = state / RUNS / namespace
     found = []
@@ -836,7 +740,6 @@ def prune_runs(
     kept = found[: max(retain - 1, 0)]
     for _, name, path in found[len(kept) :]:
         log.info("pruning the run directory of fleet %s", name)
-        # The run record names the run's work tree; a directory without one made none.
         record = _read_record(path)
         shutil.rmtree(path, ignore_errors=True)
         if record is not None:
@@ -864,7 +767,7 @@ def _read_record(directory: Path) -> dict[str, Any] | None:
 def _read_private(path: Path) -> dict[str, Any] | None:
     """Return a JSON object from a regular file this user owns, or None.
 
-    A symbolic link is never followed. The caller has checked the directory with `check_directory`.
+    A symbolic link is never followed.
     """
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -891,16 +794,9 @@ def _write_private(directory: Path, name: str, document: Mapping[str, Any]) -> N
     stages.write_evidence(directory / name, dict(document))
 
 
-# The controller.
-
-
 @dataclass
 class _Pass:
-    """The pass running now.
-
-    It holds the fleet and generation the pass started from, its input digests and the Stop that
-    ends it early.
-    """
+    """The pass running now."""
 
     key: str
     uid: str
@@ -914,7 +810,6 @@ class _Outcome:
     """How a reconcile left the fleet: the status reasons it reports."""
 
     stalled: tuple[str, str] | None = None
-    # Ready's reason while stalled: the engines stopped, or the stall's own.
     not_ready: str = "Stalled"
     retrying: str | None = None
     stopping: bool = False
@@ -936,10 +831,7 @@ def _outcome_line(outcome: _Outcome) -> tuple[int, str]:
 
 @dataclass
 class _Said:
-    """What the controller last logged of a fleet's passes.
-
-    It holds when, and how many passes said the same since.
-    """
+    """What the controller last logged of a fleet's passes."""
 
     lines: tuple[str, ...]
     at: float
@@ -986,13 +878,7 @@ def _spec(fleet: Mapping[str, Any]) -> Mapping[str, Any]:
 
 
 class Controller:
-    """The reconciler of the namespace's NarwhalFleet while it holds the controller Lease.
-
-    `pump()` feeds the informer one watch, and `work_once()` takes one queued fleet and reconciles
-    it. A test runs both in one thread on its own clock, and `serve()` runs them in threads beside
-    the fence. A pass runs in the thread that calls `work_once()`. The informer's handler runs in
-    another thread and only queues fleets, or tells a running pass to stop.
-    """
+    """The reconciler of the namespace's NarwhalFleet while it holds the controller Lease."""
 
     def __init__(
         self,
@@ -1028,71 +914,78 @@ class Controller:
         )
         self._lock = threading.Lock()
         self._pass: _Pass | None = None
-        # The (uid, generation, requested-at) last queued for each fleet key.
         self._seen: dict[str, tuple[str, int, str]] = {}
-        # The status last written for each fleet uid, or None when a write's outcome is unknown.
         self._written: dict[str, dict[str, Any] | None] = {}
-        # The generation whose pass last reached `until`, by fleet uid.
         self._ready: dict[str, int] = {}
-        # The uids of the other run directories kept, by fleet uid.
         self._previous: dict[str, list[str]] = {}
-        # The engine nodes each fleet's last reconcile read, by fleet uid.
         self._nodes: dict[str, EngineNodes] = {}
-        # The engines the routers' Lease holder kept out of placement at the last reconcile,
-        # by why, by fleet uid.
+        self._key_refused: dict[str, tuple[int, str, str]] = {}
         self._held: dict[str, dict[str, str]] = {}
-        # What the log last said of each fleet's passes, by fleet uid, and what the running
-        # reconcile has to say.
         self._said: dict[str, _Said] = {}
         self._notes = _PassNotes(0.0)
-        # Export requests not yet answered, by fleet key, and the value last taken of each.
         self._export_pending: dict[str, dict[str, Any]] = {}
         self._export_seen: dict[str, str] = {}
         self._export_wake = threading.Event()
-        # When each fleet's last export request was answered, by fleet uid, on `monotonic`.
         self._export_last: dict[str, float] = {}
-        # The answers `status.exports` holds, by fleet uid.
         self._exports: dict[str, list[dict[str, Any]]] = {}
-        # Fleet requests not yet answered, by fleet key, and the value last taken of each.
         self._fleet_pending: dict[str, dict[str, Any]] = {}
         self._fleet_seen: dict[str, str] = {}
         self._fleet_wake = threading.Event()
-        # When each fleet's last request was taken, by fleet uid, on `monotonic`, and the
-        # nonce of the request running now.
         self._fleet_last: dict[str, float] = {}
         self._fleet_running: str | None = None
-        # The answers `status.fleetRequests` holds, by fleet uid.
         self._fleet_answers: dict[str, list[dict[str, Any]]] = {}
-        # One status write at a time: a pass's, an export's or a fleet request's. The informer's
-        # handler takes it under the informer's lock, so no holder of it takes the informer's lock.
+        # One status write at a time. The informer's handler takes this lock under its own, so no
+        # holder of this one takes the informer's.
         self._status_lock = threading.RLock()
-        # Whether the Grafana admin Secret the settings name exists, and the last reason it
-        # could not be made.
-        self._grafana_admin = settings.grafana_admin is None
+        self._progress_at: float | None = None
+        self._stuck_said = False
+        self._grafana_admin_due = -math.inf
         self._grafana_admin_said = ""
-
-    # Leadership.
 
     def elect(self) -> bool:
         """Claim or renew the Lease once and return whether this controller may act now."""
         try:
+            if self.lease.owned and self.stuck():
+                return self.lease.valid()
             if not (self.lease.owned and self.lease.renew()):
                 self.lease.claim()
         except kubernetes_lease.LeaseError as exc:
             log.warning("controller Lease: %s", exc)
         return self.lease.valid()
 
-    def fence(self) -> None:
-        """End the process once the Lease is no longer valid.
+    def renew(self) -> None:
+        """Renew the Lease once, unless the running pass shows no progress."""
+        if self.stuck():
+            return
+        try:
+            self.lease.renew()
+        except kubernetes_lease.LeaseError as exc:
+            log.warning("controller Lease renewal: %s", exc)
 
-        Another controller may take it over a lease duration later, and by then this one must have
-        stopped acting.
-        """
+    def progress(self) -> None:
+        """Note that the running pass made progress: a wait of a stage, or an API answer."""
+        if self._progress_at is not None:
+            self._progress_at = self._monotonic()
+
+    def stuck(self) -> bool:
+        """Return whether a pass runs and has shown no progress for `PROGRESS_SECONDS`."""
+        since = self._progress_at
+        if since is None or self._monotonic() - since <= PROGRESS_SECONDS:
+            return False
+        if not self._stuck_said:
+            self._stuck_said = True
+            log.error(
+                "the pass has shown no progress for %.0fs; the controller stops renewing its "
+                "Lease and ends once the Lease lapses, and the next holder adopts its Jobs",
+                self._monotonic() - since,
+            )
+        return True
+
+    def fence(self) -> None:
+        """End the process once the Lease is no longer valid."""
         if not self.lease.valid():
             log.error("the controller Lease is lost; stopping without touching any Job")
             self._exit(1)
-
-    # Events.
 
     def pump(self) -> None:
         """Follow one watch of the namespace's fleets, listing again after a 410."""
@@ -1109,8 +1002,7 @@ class Controller:
         before = self._seen.get(object_key)
         self._take_export(object_key, fleet, deleted=event.type == "DELETED")
         self._take_fleet_request(object_key, fleet, deleted=event.type == "DELETED")
-        # A fleet gone: deleted, or, as a relist after a 410 finds it, made again under the
-        # name with a new uid. Its pass and its state end with it.
+        # A fleet gone: deleted, or made again under the name with a new uid. Its pass ends.
         gone = {before[0] if before else "", running.uid if running else ""} - {"", uid}
         if event.type == "DELETED":
             gone.add(uid)
@@ -1119,12 +1011,12 @@ class Controller:
             self._ready.pop(old, None)
             self._previous.pop(old, None)
             self._nodes.pop(old, None)
+            self._key_refused.pop(old, None)
             self._exports.pop(old, None)
             self._export_last.pop(old, None)
             self._fleet_answers.pop(old, None)
             self._fleet_last.pop(old, None)
         if running is not None and running.uid in gone:
-            # The garbage collector removes what the pass made; it starts nothing more.
             running.stop.cancel(*STAGES)
         if event.type == "DELETED":
             self._seen.pop(object_key, None)
@@ -1132,7 +1024,6 @@ class Controller:
             return
         seen = (uid, generation, requested)
         if event.type == "MODIFIED" and before == seen:
-            # A status write, or a metadata change no reconcile reads.
             return
         if running is not None and running.uid == uid and generation != running.generation:
             self._interrupt(running, fleet)
@@ -1158,10 +1049,7 @@ class Controller:
     def _take_fleet_request(
         self, object_key: str, fleet: Mapping[str, Any], *, deleted: bool
     ) -> None:
-        """Queue the fleet's `narwhal fleet` request when its value is new.
-
-        A request that arrives while another runs is answered at once.
-        """
+        """Queue the fleet's `narwhal fleet` request when its value is new."""
         with self._lock:
             if deleted:
                 self._fleet_pending.pop(object_key, None)
@@ -1187,8 +1075,7 @@ class Controller:
     def _interrupt(self, running: _Pass, fleet: Mapping[str, Any]) -> None:
         """Stop a pass an edit overtook.
 
-        The running stage is cancelled when the edit changes a fact that reruns it, or when the
-        fleet is to stop. Otherwise the pass stops at the next instance.
+        Otherwise the pass stops at the next instance.
         """
         if _spec(fleet).get("stopped"):
             running.stop.cancel(*STAGES)
@@ -1222,17 +1109,10 @@ class Controller:
         found = kubernetes_target.inputs(self._env(fleet), policy=self.settings.policy)
         return {name: value.digest for name, value in found.items()}
 
-    # Work.
-
     def work_once(self, timeout_s: float = 0.0) -> bool:
-        """Reconcile the next queued fleet and return whether one was reconciled.
-
-        A controller that does not hold a valid Lease does nothing.
-        """
+        """Reconcile the next queued fleet and return whether one was reconciled."""
         if not self.lease.valid():
             return False
-        if not self._grafana_admin:
-            self._grafana_admin = self.make_grafana_admin()
         object_key = self.queue.get(timeout_s)
         if object_key is None:
             return False
@@ -1245,10 +1125,17 @@ class Controller:
             self.queue.done(object_key)
         return True
 
+    def grafana_admin_once(self) -> None:
+        """Create the Grafana admin Secret when its check is due, each minute once it exists."""
+        if not self.lease.valid() or self._monotonic() < self._grafana_admin_due:
+            return
+        made = self.make_grafana_admin()
+        self._grafana_admin_due = self._monotonic() + (GRAFANA_ADMIN_SECONDS if made else 0.0)
+
     def make_grafana_admin(self) -> bool:
         """Create the Grafana admin Secret the settings name, owned by its Deployment.
 
-        Nothing is created when a Secret of that name exists. Return whether it exists now.
+        The controller cannot read the Secret, so the create's answer says whether it exists.
         """
         admin = self.settings.grafana_admin
         if admin is None:
@@ -1285,8 +1172,6 @@ class Controller:
                         ],
                     },
                     "type": "Opaque",
-                    # The Secret admission policy admits only immutable Secrets from the
-                    # controller.
                     "immutable": True,
                     "stringData": {
                         admin["userKey"]: GRAFANA_ADMIN_USER,
@@ -1295,11 +1180,16 @@ class Controller:
                 },
             )
         except Conflict:
-            log.info("the Grafana admin Secret %s exists; leaving it as it is", admin["secretName"])
+            if self._grafana_admin_said != _EXISTS:
+                log.info(
+                    "the Grafana admin Secret %s exists; leaving it as it is", admin["secretName"]
+                )
+                self._grafana_admin_said = _EXISTS
             return True
         except KubernetesError as exc:
             return self._grafana_admin_waits(str(exc))
         log.info("created the Grafana admin Secret %s", admin["secretName"])
+        self._grafana_admin_said = _EXISTS
         return True
 
     def _grafana_admin_waits(self, reason: str) -> bool:
@@ -1309,10 +1199,7 @@ class Controller:
         return False
 
     def export_once(self) -> int:
-        """Answer every queued export request and return how many were taken.
-
-        A controller that does not hold a valid Lease answers none.
-        """
+        """Answer every queued export request and return how many were taken."""
         if not self.lease.valid():
             return 0
         with self._lock:
@@ -1325,7 +1212,6 @@ class Controller:
                 last is not None
                 and self._monotonic() - last < kubernetes_export.EXPORT_INTERVAL_SECONDS
             ):
-                # Its turn comes later. A newer value taken meanwhile replaces it.
                 with self._lock:
                     self._export_pending.setdefault(object_key, fleet)
                 continue
@@ -1342,10 +1228,7 @@ class Controller:
         return len(pending)
 
     def fleet_once(self) -> int:
-        """Run every queued fleet request, one at a time, and return how many were taken.
-
-        A controller that does not hold a valid Lease runs none.
-        """
+        """Run every queued fleet request, one at a time, and return how many were taken."""
         if not self.lease.valid():
             return 0
         with self._lock:
@@ -1358,7 +1241,6 @@ class Controller:
                 last is not None
                 and self._monotonic() - last < kubernetes_fleet.REQUEST_INTERVAL_SECONDS
             ):
-                # Its turn comes later. A newer value taken meanwhile replaces it.
                 with self._lock:
                     self._fleet_pending.setdefault(object_key, fleet)
                 continue
@@ -1370,10 +1252,7 @@ class Controller:
         return len(pending)
 
     def _fleet_request(self, fleet: Mapping[str, Any]) -> bool:
-        """Run the fleet's request in a router-check Job and answer it.
-
-        Return whether it wrote an answer.
-        """
+        """Run the fleet's request in a router-check Job and answer it."""
         uid = _uid(fleet)
         value = ((fleet.get("metadata") or {}).get("annotations") or {}).get(FLEET_REQUEST)
         try:
@@ -1424,16 +1303,13 @@ class Controller:
                 ValueError,
                 LookupError,
             ) as exc:
-                # A failed router-check Job, as when no router controls the fleet, too.
                 message = "; ".join(exc.problems) if isinstance(exc, InputError) else str(exc)
                 self._fleet_answer(
                     fleet, kubernetes_fleet.refused(request.nonce, request.verb, _message(message))
                 )
                 return True
             except (Interrupted, Cancelled) as exc:
-                # The Job ended unread, as in an API outage past its limit or with its pod gone. The
-                # router may have acted on the request. The answer says so, instead of leaving the
-                # request in flight until the workstation's timeout.
+                # The Job ended unread (an API outage or a lost pod): the router may have acted.
                 message = f"the router-check Job was interrupted ({exc})"
                 if request.verb != "status":
                     message += (
@@ -1522,9 +1398,7 @@ class Controller:
     def _export_ended(self, name: str, uid: str) -> dict[str, Any] | None:
         """Return the pod and the digest and size of its log once the export Job's pod succeeds.
 
-        The result is an error once the pod cannot, or None while it runs. Only a pod the Job of
-        `uid` controls counts, and the Job runs one pod at most: a second is no pod of the Job's
-        own.
+        The result is an error once the pod cannot, or None while it runs.
         """
         pods = [
             pod
@@ -1567,10 +1441,7 @@ class Controller:
         return None
 
     def _export(self, fleet: Mapping[str, Any]) -> bool:
-        """Answer the fleet's export request, starting its Job unless one runs.
-
-        Return whether it wrote an answer.
-        """
+        """Answer the fleet's export request, starting its Job unless one runs."""
         uid = _uid(fleet)
         value = ((fleet.get("metadata") or {}).get("annotations") or {}).get(EXPORT_REQUEST)
         try:
@@ -1615,11 +1486,8 @@ class Controller:
         try:
             created = self.writer.create(kubernetes_target.JOB, document)
         except Conflict:
-            # The export reads only the Job of the uid that this create returns. A Job already under
-            # the name is none the controller made. The request's nonce is single-use, and an export
-            # Job that the controller made before a restart answers it as running before it gets
-            # here. Anyone who reads the fleet can derive the name and make that Job. The controller
-            # refuses it and never reads or imports it.
+            # A Job already under the name is none the controller made, since anyone who reads the
+            # fleet can derive the name. Refuse it and never read or import it.
             found = self.client.get(kubernetes_target.JOB, name)
             if found is None:
                 raise
@@ -1632,7 +1500,6 @@ class Controller:
             self._answer(fleet, {"nonce": request.nonce, "error": message[:1024]})
             return True
         except KubernetesError as exc:
-            # A Job whose create landed unanswered names no answer, so the next request deletes it.
             message = f"export Job {name} was not created: {exc}"
             log.warning("export request %s refused: %s", request.nonce, message)
             self._answer(fleet, {"nonce": request.nonce, "error": _message(message)[:1024]})
@@ -1648,10 +1515,8 @@ class Controller:
     ) -> bool:
         """Return whether one of the fleet's export Jobs still runs.
 
-        The Job is found by the export gate label and the fleet's uid among its owners, and named by
-        its uid in an answer. Each Job that will deliver nothing more is deleted: one no answer
-        names, and a running one whose answer is an error. A Job no answer names is no export the
-        controller runs, and never holds the next request off.
+        Each Job that will deliver nothing more is deleted: one no answer names, or a running one
+        whose answer is an error.
         """
         uid = _uid(fleet)
         by_uid = {str(entry["uid"]): entry for entry in answers if entry.get("uid")}
@@ -1710,7 +1575,6 @@ class Controller:
             for entry in dropped:
                 if entry.get("job") and entry.get("uid"):
                     self._delete_export_job({"name": entry["job"], "uid": entry["uid"]})
-            # The test keeps the write to this fleet; a pass's next status carries the answers.
             operations: list[dict[str, Any]] = [
                 {"op": "test", "path": "/metadata/uid", "value": uid}
             ]
@@ -1737,8 +1601,7 @@ class Controller:
     def reconcile(self, object_key: str) -> None:
         fleet = self.informer.get(object_key)
         if fleet is None:
-            # Deleted: owner references take every derived object with it, unordered, so the
-            # controller has nothing to remove and no finalizer to hold.
+            # Owner references take every derived object with it, so there is no finalizer to hold.
             return
         uid, generation = _uid(fleet), _generation(fleet)
         status = fleet.get("status")
@@ -1755,21 +1618,26 @@ class Controller:
             ):
                 self._ready.setdefault(uid, generation)
         self._notes = _PassNotes(self._clock())
-        self._read_nodes(fleet)
+        self._progress_at = self._monotonic()
+        self._stuck_said = False
         try:
-            outcome = self._reconcile(fleet)
-        except Exception as exc:
-            outcome = _Outcome(retrying=f"{type(exc).__name__}: {exc}")
-            if self._changed(uid, outcome):
-                log.exception("reconcile of %s failed; trying again", object_key)
-            self.queue.add_rate_limited(object_key)
-        else:
-            if outcome.retrying:
+            self._read_nodes(fleet)
+            try:
+                outcome = self._reconcile(fleet)
+            except Exception as exc:
+                outcome = _Outcome(retrying=f"{type(exc).__name__}: {exc}")
+                if self._changed(uid, outcome):
+                    log.exception("reconcile of %s failed; trying again", object_key)
                 self.queue.add_rate_limited(object_key)
             else:
-                self.queue.forget(object_key)
-        self._publish(fleet, outcome)
-        self._log_pass(fleet, outcome)
+                if outcome.retrying:
+                    self.queue.add_rate_limited(object_key)
+                else:
+                    self.queue.forget(object_key)
+            self._publish(fleet, outcome)
+            self._log_pass(fleet, outcome)
+        finally:
+            self._progress_at = None
 
     def _lines(self, outcome: _Outcome) -> tuple[str, ...]:
         return (_outcome_line(outcome)[1], *self._notes.notes)
@@ -1780,11 +1648,7 @@ class Controller:
         return said is None or said.lines != self._lines(outcome)
 
     def _log_pass(self, fleet: Mapping[str, Any], outcome: _Outcome) -> None:
-        """Log the reconcile's outcome and the routes it held, when it has news.
-
-        It logs when it ran a stage or found something the last logged pass did not. Otherwise it
-        counts the pass, and every `HEARTBEAT_SECONDS` say how many passes found the same.
-        """
+        """Log the reconcile's outcome and the routes it held, when it has news."""
         uid, now = _uid(fleet), self._monotonic()
         lines = self._lines(outcome)
         said = self._said.get(uid)
@@ -1807,10 +1671,7 @@ class Controller:
             said.at, said.quiet = now, 0
 
     def _read_nodes(self, fleet: Mapping[str, Any]) -> None:
-        """Read whether each engine's node is Ready, for the EngineNodesReady condition.
-
-        A fleet whose inputs are refused keeps no reading. Its Stalled condition says why.
-        """
+        """Read whether each engine's node is Ready, for the EngineNodesReady condition."""
         uid = _uid(fleet)
         try:
             env = self._env(fleet)
@@ -1820,7 +1681,6 @@ class Controller:
                 check_directory(directory)
                 deployment = self._deployment(directory, env)
                 roles = deployment.start_roles()
-                # The engines' nodes, as the fleet places them or discover derived them.
                 env = deployment.topology_env()
             nodes = EngineNodes.read(lambda name: self.client.get(NODE, name), env, roles)
         except (InputError, KubernetesError, OSError, ValueError, KeyError) as exc:
@@ -1883,7 +1743,6 @@ class Controller:
                 f"{', '.join(self.settings.runtime_classes) or 'no RuntimeClass'} in "
                 "runtimeClassNames"
             )
-        # A fleet without the block runs its routers on emptyDir volumes.
         routers = _spec(fleet).get("routers") or {}
         router_set = self.client.get(STATEFUL_SET, kubernetes_objects.ROUTER_SET)
         if (
@@ -1919,8 +1778,7 @@ class Controller:
     ) -> _Outcome | None:
         """Create each Secret the controller generates for the fleet that is missing.
 
-        Check that the fleet owns each that exists. Return the outcome that holds the pass, or None
-        once every Secret the fleet runs with is the fleet's own.
+        Return the outcome that holds the pass, or None once every Secret is the fleet's own.
         """
         wanted = kubernetes_target.generated_secrets(env)
         if not wanted:
@@ -1941,7 +1799,6 @@ class Controller:
                     return _Outcome(retrying=f"the Secret {name} was made meanwhile")
                 log.info("generated the Secret %s, which the fleet owns", name)
                 continue
-            # Only the metadata, type and key names are read; the value is not kept.
             metadata = {"metadata": dict(found.get("metadata") or {})}
             usable = found.get("type") == "Opaque" and key in (found.get("data") or {})
             del found
@@ -1985,7 +1842,6 @@ class Controller:
         spec = _spec(fleet)
         directory = run_directory(self.state, self.namespace, uid)
         if spec.get("stopped") and (fleet.get("metadata") or {}).get("name") == NAME:
-            # Stopping deletes only what the fleet controls, so it needs no valid input.
             self._stop(directory, uid)
             return _Outcome(stopped=True)
         if blocked := self._blocked(fleet):
@@ -2004,6 +1860,9 @@ class Controller:
         env = self._env(fleet)
         if (held := self._generate_secrets(fleet, env)) is not None:
             return held
+        refused = self._key_refused.get(uid)
+        if refused is not None and refused[:2] == (generation, _requested(fleet)):
+            return _Outcome(stalled=(INPUT_REFUSED, refused[2]))
         stall = None
         if directory.exists():
             check_directory(directory)
@@ -2016,11 +1875,7 @@ class Controller:
         return self._run(fleet, directory, env)
 
     def _reuse_source(self, spec: Mapping[str, Any], uid: str) -> Path | None:
-        """Return the earlier run directory `spec.reuseFrom` names, or None.
-
-        It is None when `spec.reuseFrom` names no directory that is kept. Profile and calibrate then
-        run as usual.
-        """
+        """Return the earlier run directory `spec.reuseFrom` names, or None."""
         source = spec.get("reuseFrom")
         if not source or source == uid:
             return None
@@ -2038,10 +1893,7 @@ class Controller:
         return deployment
 
     def _key_check_due(self, directory: Path, fleet: Mapping[str, Any]) -> bool:
-        """Return whether this pass reads the engine API key's HMAC through a key-check Job.
-
-        It does after an edit or a new requested-at value, and once `keyCheckPeriodSeconds` passed.
-        """
+        """Return whether this pass reads the engine API key's HMAC through a key-check Job."""
         if not directory.exists():
             return True
         check_directory(directory)
@@ -2061,9 +1913,9 @@ class Controller:
         _private_dirs(directory)
         env = {kubernetes_target.NAMESPACE: self.namespace, kubernetes_target.FLEET_UID: uid}
         deployment = self._deployment(directory, env)
+        deployment.progress = self.progress
         with run_record.locked(directory):
             deleted = deployment.stop(deployment.cluster())
-            # The next pass applies and starts them again, and no status reads them as running.
             deployment.forget_started()
         if deleted:
             log.info("stopped the fleet: deleted %d objects", len(deleted))
@@ -2075,9 +1927,11 @@ class Controller:
         digests = {name: value.digest for name, value in inputs.items()}
         current = _Pass(kubernetes_api.key(fleet), uid, generation, digests)
         deployment = self._deployment(directory, env)
+        deployment.progress = self.progress
         deployment.key_check = self._key_check_due(directory, fleet)
 
         def announce(line: str) -> None:
+            self.progress()
             if not self._notes.ran:
                 self._notes.ran = True
                 log.info("pass of generation %d started", generation)
@@ -2087,7 +1941,6 @@ class Controller:
         deployment.announce = announce
         with self._lock:
             self._pass = current
-        # An event between reading the fleet and the line above found no pass to stop.
         cached = self.informer.get(kubernetes_api.key(fleet))
         if cached is None or _uid(cached) != uid:
             current.stop.cancel(*STAGES)
@@ -2095,8 +1948,6 @@ class Controller:
             self._interrupt(current, cached)
         try:
             self._publish(fleet, _Outcome(), directory=directory, started=generation)
-            # A pass can wait a long time on a stage, so the routers hear of a lost engine node
-            # at its start too, not only once it ends.
             self._deployment_status(deployment)
             try:
                 result = deployment.runner().run(
@@ -2133,17 +1984,19 @@ class Controller:
                     },
                 )
                 return _stage_failed(message)
-            # An interrupted attempt is adopted by the next pass, and never stalls the fleet.
             return _Outcome(retrying=str(exc))
         except RunLocked as exc:
             return _Outcome(retrying=str(exc))
+        except kubernetes_target.KeyRefused as exc:
+            message = "; ".join(exc.problems)
+            self._key_refused[uid] = (generation, _requested(fleet), message)
+            return _Outcome(stalled=(INPUT_REFUSED, message))
         except InputError as exc:
             return _Outcome(stalled=(INPUT_REFUSED, "; ".join(exc.problems)))
         finally:
             with self._lock:
                 self._pass = None
         if result.stopped:
-            # An edit, a stop or a deletion ended the pass; its event queued the fleet again.
             return _Outcome(stopping=bool(spec.get("stopped")))
         with contextlib.suppress(FileNotFoundError):
             (directory / STALL_FILE).unlink()
@@ -2153,9 +2006,7 @@ class Controller:
     def _deployment_status(self, deployment: KubernetesDeployment) -> None:
         """Give the routers the deployment status and the chart's Prometheus the sidecars.
 
-        It gives the routers the pass's status, passed or not. The write is best effort, as on SSH
-        hosts. A failed write keeps what was there, and the next
-        pass writes it again.
+        A failed write keeps what was there, and the next pass writes it again.
         """
         try:
             deployment.publish_deployment_status(self.settings.fleet)
@@ -2166,8 +2017,6 @@ class Controller:
         except (KubernetesError, OSError, ValueError, LookupError, TypeError) as exc:
             log.warning("the sidecar targets were not written: %s", exc)
 
-    # Status.
-
     def _publish(
         self,
         fleet: Mapping[str, Any],
@@ -2176,13 +2025,8 @@ class Controller:
         directory: Path | None = None,
         started: int | None = None,
     ) -> None:
-        """Write the fleet's status if it changed.
-
-        A failed write is made again on the next change or reconcile, since its outcome may be
-        unknown.
-        """
-        # The informer's handler takes the status lock under the informer's lock, so the cached
-        # fleet is read before the status lock is taken.
+        """Write the fleet's status if it changed."""
+        # Read the cached fleet before the status lock; the informer's handler takes them reversed.
         cached = self.informer.get(kubernetes_api.key(fleet))
         with self._status_lock:
             self._publish_now(fleet, cached, outcome, directory=directory, started=started)
@@ -2198,7 +2042,6 @@ class Controller:
     ) -> None:
         uid, generation = _uid(fleet), _generation(fleet)
         if cached is None or _uid(cached) != uid:
-            # Deleted, or made again under the name: this fleet has no status to write.
             return
         spec = _spec(fleet)
         live = self._written.get(uid) or {}
@@ -2211,7 +2054,6 @@ class Controller:
         stopped_at = (
             kubernetes_target.engines_stopped_at(directory) if directory is not None else None
         )
-        # The status last written, by this controller or, after a restart, by the one before.
         was = live["serving"] if "serving" in live else (cached.get("status") or {}).get("serving")
         found = progress(
             record,
@@ -2223,7 +2065,6 @@ class Controller:
         )
         observed = generation
         if outcome.stalled is None and not outcome.stopped and started is None:
-            # A pass reports the generation it started from until the next one starts.
             observed = int(live.get("observedGeneration") or generation)
         ready = (
             outcome.stalled is None
@@ -2232,11 +2073,7 @@ class Controller:
             and self._ready.get(uid) == generation
             and found.settled
         )
-        # Every stage passed, but the engines of a lost node serve nothing: the fleet runs
-        # with less than it was built for until the node returns.
         degraded = ready and nodes is not None and bool(nodes.lost)
-        # The engines the routers keep out of placement on Ready nodes, such as one whose
-        # recovery failed after its node returned: the fleet serves without them.
         lost = {
             row["iid"] for row in (nodes.rows() if nodes is not None else []) if not row["ready"]
         }
@@ -2320,8 +2157,7 @@ class Controller:
         desired: dict[str, Any] = {
             "observedGeneration": observed,
             "conditions": conditions,
-            # A discover that stopped the engines and failed leaves the routers' record
-            # passed, with no engine behind them.
+            # A discover that stopped the engines and failed leaves the routers' record passed.
             "serving": found.serving
             and not stopped
             and not outcome.stopped
@@ -2331,7 +2167,6 @@ class Controller:
             "previousRuns": list(self._previous.get(uid, [])),
         }
         if outcome.stopped:
-            # Stopping invalidates install and the starts, which would name install here.
             desired["stage"] = STOPPED_STAGE
         elif found.stage:
             desired["stage"] = found.stage
@@ -2344,9 +2179,7 @@ class Controller:
             desired["fleetRequests"] = list(self._fleet_answers[uid])
         if _same_status(desired, live):
             return
-        # A JSON patch whose first operation tests the uid lands only on this fleet, never on one
-        # made again under the name. A server-side apply takes no uid precondition. The patch sets
-        # the whole status, so a replay after a lost reply writes the same value.
+        # The uid test lands the patch only on this fleet; server-side apply has no such test.
         operations: list[dict[str, Any]] = [
             {"op": "test", "path": "/metadata/uid", "value": uid},
             {"op": "add", "path": "/status", "value": desired},
@@ -2370,38 +2203,34 @@ class Controller:
         tree = (found or {}).get("tree_sha256")
         return tree if isinstance(tree, str) and kubernetes_target.HEX64.fullmatch(tree) else None
 
-    # The process.
-
     def serve(self) -> None:
-        """Run until the Lease is lost.
-
-        Claim the Lease, then reconcile in a worker thread while the informer follows the fleet, a
-        thread renews the Lease and this thread fences.
-        """
+        """Run until the Lease is lost."""
         while not self.elect():
             time.sleep(RETRY_SECONDS)
         log.info("holding the controller Lease")
-        stop = threading.Event()
-        threads = [
-            threading.Thread(target=self.informer.run, args=(stop,), name="informer"),
-            threading.Thread(target=self._renew, args=(stop,), name="lease"),
-            threading.Thread(target=self._work, args=(stop,), name="worker"),
-            threading.Thread(target=self._export_work, args=(stop,), name="exports"),
-            threading.Thread(target=self._fleet_work, args=(stop,), name="fleet-requests"),
-        ]
-        for thread in threads:
-            thread.daemon = True
+        for thread in self.threads(threading.Event()):
             thread.start()
         while True:
             time.sleep(FENCE_SECONDS)
             self.fence()
 
+    def threads(self, stop: threading.Event) -> list[threading.Thread]:
+        """Return the controller's daemon threads, unstarted, each ending once `stop` is set."""
+        return [
+            threading.Thread(target=target, args=(stop,), name=name, daemon=True)
+            for name, target in (
+                ("informer", self.informer.run),
+                ("lease", self._renew),
+                ("worker", self._work),
+                ("grafana-admin", self._grafana_admin_work),
+                ("exports", self._export_work),
+                ("fleet-requests", self._fleet_work),
+            )
+        ]
+
     def _renew(self, stop: threading.Event) -> None:
         while not stop.wait(RETRY_SECONDS):
-            try:
-                self.lease.renew()
-            except kubernetes_lease.LeaseError as exc:
-                log.warning("controller Lease renewal: %s", exc)
+            self.renew()
 
     def _export_work(self, stop: threading.Event) -> None:
         while not stop.is_set():
@@ -2420,6 +2249,15 @@ class Controller:
             except Exception:
                 log.exception("controller fleet request worker failed")
                 time.sleep(RETRY_SECONDS)
+
+    def _grafana_admin_work(self, stop: threading.Event) -> None:
+        # Its own thread, so a pass that waits on its Jobs does not hold the Secret back.
+        while not stop.is_set():
+            try:
+                self.grafana_admin_once()
+            except Exception:
+                log.exception("controller Grafana admin worker failed")
+            stop.wait(WORK_WAIT_SECONDS)
 
     def _work(self, stop: threading.Event) -> None:
         while not stop.is_set():

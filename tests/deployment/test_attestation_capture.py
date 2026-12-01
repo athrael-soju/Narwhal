@@ -1,5 +1,3 @@
-"""The attestation capture command: its attempts, its failures and recovery, and its checks."""
-
 import contextlib
 import dataclasses
 import hashlib
@@ -33,6 +31,7 @@ from narwhal.deployment.attestation_contract.capture import (
     save_startup_log,
 )
 from narwhal.deployment.attestation_contract.document import engine_document
+from narwhal.deployment.launch_engine import docker as launch_docker
 from narwhal.deployment.launch_engine.check import read_checked
 from narwhal.engines.attestation import AttestationDocument, EngineIdentity, make_attestation
 from tests.backends.contract import (
@@ -43,12 +42,10 @@ from tests.backends.contract import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-# A vLLM 0.30.0 engine's startup log with NixlConnector, trimmed to its connector lines.
 STARTUP_LOG = ROOT / "tests/data/vllm-0.30.0-nixl-startup.log"
 CONNECTOR = "vllm.distributed.kv_transfer.kv_connector.v1.nixl.connector."
 CONTAINER = "b" * 64
 PROCESS = {"pid": 1234, "boot_id": "boot", "start_ticks": 5678}
-# The first HTTP route each backend's captures read.
 FIRST_ROUTE = {"vllm": "/version", "sglang": "/server_info", "trtllm": "/version"}
 FIRST_HTTP_CAPTURE = {"vllm": "http-identity", "sglang": "server-info", "trtllm": "server-info"}
 BACKENDS = tuple(FIRST_ROUTE)
@@ -62,10 +59,7 @@ class StartedEngine(unittest.TestCase):
         self.index = 0
 
     def started(self, name: str, **answers: object) -> tuple[Path, LiveContainer]:
-        """Start a container engine that answers its captures as the backend's fixtures hold.
-
-        The answer fields in `answers` are replaced.
-        """
+        """Start a container engine that answers as the backend's fixtures hold."""
         self.index += 1
         root = self.root / f"{name}-{self.index}"
         root.mkdir()
@@ -114,7 +108,6 @@ class CaptureRecoveryTests(StartedEngine):
                         },
                     )
                     self.assertEqual(json.loads(document.read_text()), engine_document(run, second))
-                    # The failed attempt keeps what it captured.
                     self.assertTrue((first / "startup.log").is_file())
                     self.assertFalse((second / FAILURE).exists())
                     self.assertEqual(second.stat().st_mode & 0o777, 0o700)
@@ -130,7 +123,6 @@ class CaptureRecoveryTests(StartedEngine):
         first: list[Path] = []
 
         def race(run: Path, attempt: Path, *, shared: bool = False) -> Path:
-            # Another capture of this launch directory passes and publishes first.
             if not first:
                 first.append(Path(shutil.copytree(attempt, run / ATTEMPTS / ATTEMPT)))
                 publish(run, first[0])
@@ -218,7 +210,6 @@ class CaptureRecoveryTests(StartedEngine):
         ):
             capture(run)
             self.assertEqual(sidecar_module.serve(run), 0)
-            # The engine process starts again. Its container keeps running.
             live.answers.routes["/metrics"] = "process_start_time_seconds 1767229200.0\n"
             with self.assertRaisesRegex(
                 ValueError,
@@ -230,7 +221,6 @@ class CaptureRecoveryTests(StartedEngine):
 
     def test_the_startup_log_holds_only_the_recorded_container_start(self):
         run, live = self.started("vllm")
-        # Lines an earlier start of the container wrote, which `docker logs` also returns.
         live.logs.insert(0, ("2025-12-31T23:00:00Z", "Creating v1 connector with name: X\n"))
         with live.serving():
             document = capture(run)
@@ -332,7 +322,6 @@ class CommandTests(StartedEngine):
 
 
 def checked_run(root: Path, backend: str) -> Path:
-    """Return a vLLM launch directory whose plan and runtime check agree."""
     run = root / backend
     run.mkdir()
     plan = {
@@ -372,7 +361,7 @@ class StartupLogTests(unittest.TestCase):
             failed = subprocess.CompletedProcess([], 1, stdout=b"Error: No such container\n")
             with (
                 patch.object(capture_module, "live_identity", return_value=CONTAINER),
-                patch.object(capture_module.subprocess, "run", return_value=failed) as docker,
+                patch.object(launch_docker.subprocess, "run", return_value=failed) as docker,
                 self.assertRaisesRegex(
                     ValueError, "^docker logs exited 1: Error: No such container$"
                 ),
@@ -383,7 +372,7 @@ class StartupLogTests(unittest.TestCase):
                 (["docker", "logs", "--since", "2026-01-01T00:00:00Z", CONTAINER],),
             )
             self.assertEqual(docker.call_args.kwargs["stderr"], subprocess.STDOUT)
-            self.assertEqual(docker.call_args.kwargs["timeout"], capture_module.DOCKER_LOGS_SECONDS)
+            self.assertEqual(docker.call_args.kwargs["timeout"], launch_docker.DOCKER_LOGS_SECONDS)
             self.assertEqual(list(attempt.iterdir()), [])
 
     def test_a_native_engine_attests_a_copy_of_its_growing_log(self):
@@ -502,8 +491,7 @@ class StartupConnectorTests(unittest.TestCase):
             vllm_attestation.check_startup_connector(attempt)
 
     def test_another_class_is_refused(self):
-        # The fixture names NixlConnector in its layout and deprecation lines. Only the factory line
-        # names the class the engine created.
+        # Only the factory line names the class the engine created.
         self.assertIn("NixlConnector setting KV cache layout", STARTUP_LOG.read_text())
         with tempfile.TemporaryDirectory() as folder:
             attempt = self.attempt(Path(folder), "NixlPushConnector", STARTUP_LOG.read_text())

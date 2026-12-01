@@ -1,5 +1,3 @@
-"""Release packaging stamps the image digest, and the dry run stays off public services."""
-
 import io
 import json
 import os
@@ -15,7 +13,7 @@ from unittest.mock import patch
 import yaml
 
 from narwhal.deployment import release_manifest
-from narwhal.deployment.release_manifest import Image, Manifest, Platform
+from narwhal.deployment.release_manifest import Chart, Image, Manifest, Platform
 from narwhal.observability.stack.start import services
 from tools.maintenance import chart_tools, release_artifacts, release_dry_run
 
@@ -52,7 +50,6 @@ def entry(reference: str) -> Image:
 
 
 def manifest(narwhal: str = IMAGE, version: str = "1.2.3") -> Manifest:
-    """Return a manifest naming `narwhal`, a host image and the upstream pins, with no charts."""
     built = {"narwhal": narwhal, "narwhal-host": HOST}
     references = {**built, **release_manifest.UPSTREAM}
     return Manifest(version, {name: entry(references[name]) for name in release_manifest.IMAGES})
@@ -94,7 +91,6 @@ class StampTests(unittest.TestCase):
         self.assertEqual(yaml.safe_load(stamped)["images"]["engines"]["vllm"], other)
 
     def test_the_source_chart_defaults_the_upstream_images_to_the_release_pins(self) -> None:
-        # Packaging re-stamps them from the manifest, which takes them from the same pins.
         for path, name in release_artifacts.STAMPS.items():
             if name in release_manifest.UPSTREAM:
                 self.assertEqual(
@@ -215,13 +211,10 @@ class VerifyTests(unittest.TestCase):
         ).stdout  # fmt: skip
         self.assertEqual(yaml.safe_load(shown)["images"]["narwhal"], IMAGE)
         self.assertEqual(yaml.safe_load(shown)["images"]["host"], HOST)
-        # The source chart keeps its empty defaults.
         self.assertEqual(yaml.safe_load(VALUES.read_text())["images"]["narwhal"], "")
 
 
 class ManifestWriterTests(unittest.TestCase):
-    """`write_manifest` reads each image's platforms from the registry."""
-
     def registry(self, single: bool = False) -> tuple[dict, list[str]]:
         calls: list[str] = []
         documents: dict = {}
@@ -266,7 +259,6 @@ class ManifestWriterTests(unittest.TestCase):
         self.assertEqual(entry.platforms["linux/amd64"].image_id, "sha256:" + "1" * 63 + "c")
         self.assertEqual(set(found.images), set(release_manifest.IMAGES))
         self.assertEqual(found.images["haproxy"].reference, release_manifest.HAPROXY_IMAGE)
-        # The platform manifests are read from the image's own repository.
         self.assertIn("ghcr.io/athrael-soju/narwhal@sha256:" + "1" * 64, calls)
         self.assertIn("haproxy@sha256:" + "1" * 64, calls)
 
@@ -385,7 +377,6 @@ class RegistryOutputTests(unittest.TestCase):
         for image in (labels, {"linux/amd64": labels, "linux/arm64": labels}):
             config = subprocess.CompletedProcess([], 0, stdout=json.dumps(image))
             self.assertEqual(self.held(manifest, config, revision="abc"), digest)
-            # A tag an earlier attempt pushed from another commit is never moved.
             with self.assertRaisesRegex(ValueError, "built from abc, not def"):
                 self.held(manifest, config, revision="def")
 
@@ -412,6 +403,71 @@ class RegistryOutputTests(unittest.TestCase):
         self.assertIn("--plain-http", run.call_args.args[0])
         with self.assertRaisesRegex(ValueError, "not oci://"):
             release_artifacts.push_chart(Path("x.tgz"), "https://localhost:5000/charts")
+
+
+class PushedCheckTests(unittest.TestCase):
+    CHART = "ghcr.io/athrael-soju/charts/narwhal@sha256:" + "d" * 64
+
+    def setUp(self) -> None:
+        written = manifest()
+        chart = Chart("oci://ghcr.io/athrael-soju/charts/narwhal:1.2.3", "sha256:" + "d" * 64)
+        self.data = Manifest(written.version, written.images, {"narwhal": chart}).encode()
+        self.built = {"narwhal": IMAGE, "narwhal-host": HOST}
+        self.charts = {"narwhal": self.CHART}
+        self.registry = {
+            reference.split("@")[0] + ":1.2.3": reference.split("@")[1]
+            for reference in (IMAGE, HOST, self.CHART)
+        }
+
+    def check(self, **changes: object) -> None:
+        arguments: dict = {
+            "version": "1.2.3",
+            "data": self.data,
+            "built": self.built,
+            "charts": self.charts,
+            "held": None,
+            "read": lambda tag: self.registry.get(tag, ""),
+        }
+        arguments.update(changes)
+        release_artifacts.check_pushed(**arguments)
+
+    def test_this_run_s_build_passes(self) -> None:
+        self.check()
+        self.check(held=self.data)
+
+    def test_a_tag_that_names_another_digest_fails_naming_the_artifact(self) -> None:
+        for tag in self.registry:
+            with self.subTest(tag=tag):
+                registry = dict(self.registry, **{tag: "sha256:" + "0" * 64})
+                with self.assertRaisesRegex(
+                    ValueError, rf"the (image|chart) {re.escape(tag)} names sha256:0{{64}} in "
+                ):
+                    self.check(read=registry.get)
+
+    def test_a_missing_tag_fails(self) -> None:
+        with self.assertRaisesRegex(
+            ValueError, "the chart ghcr.io/athrael-soju/charts/narwhal:1.2.3 names nothing"
+        ):
+            self.check(read=lambda tag: "" if "charts" in tag else self.registry[tag])
+
+    def test_a_manifest_that_names_another_build_fails(self) -> None:
+        with self.assertRaisesRegex(ValueError, "the release manifest names the image narwhal "):
+            self.check(built=dict(self.built, narwhal=OTHER), read=lambda tag: OTHER[-71:])
+        other = self.CHART.replace("d" * 64, "c" * 64)
+        with self.assertRaisesRegex(ValueError, "the release manifest names the chart narwhal "):
+            self.check(charts={"narwhal": other}, read=lambda tag: other[-71:])
+        with self.assertRaisesRegex(ValueError, "the release manifest is for 1.2.3, not 1.2.4"):
+            self.check(version="1.2.4", read=lambda tag: "")
+
+    def test_a_release_that_holds_another_manifest_fails(self) -> None:
+        with self.assertRaisesRegex(ValueError, "the GitHub release v1.2.3 holds another"):
+            self.check(held=self.data.replace(b"1.2.3", b"1.2.3 ", 1))
+
+    def test_every_built_image_and_chart_is_named(self) -> None:
+        with self.assertRaisesRegex(ValueError, "name the built images"):
+            self.check(built={"narwhal": IMAGE})
+        with self.assertRaisesRegex(ValueError, "and the charts narwhal"):
+            self.check(charts={})
 
 
 class DryRunOfflineTests(unittest.TestCase):

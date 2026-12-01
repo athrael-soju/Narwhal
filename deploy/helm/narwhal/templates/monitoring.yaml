@@ -1,9 +1,4 @@
-{{- /*
-The bundled Prometheus and Grafana. monitoring.serviceMonitors leaves Prometheus to the cluster, and
-monitoring.dashboardConfigMap leaves Grafana to it. Then cluster-monitoring.yaml renders the
-monitors, alert rules and dashboard ConfigMap that the cluster's own Prometheus and Grafana read
-instead.
-*/ -}}
+{{- /* The bundled Prometheus and Grafana. cluster-monitoring.yaml renders what a cluster's own stack reads instead. */ -}}
 {{- with .Values.monitoring }}
 {{- if .enabled }}
 {{- $root := $ }}
@@ -11,22 +6,19 @@ instead.
 {{- $dashboard := include "narwhal.dashboard" $ }}
 {{- if not (.serviceMonitors).enabled }}
 {{- $routers := list (printf "router-0.routers.%s:8000" $suffix) (printf "router-1.routers.%s:8000" $suffix) }}
-{{- /* The pair's engine targets come through the load balancer, as `make observe` reads them
-for a router pair, so Prometheus scrapes each engine once. */}}
+{{- /* Engine targets come through HAProxy, so Prometheus scrapes each engine of a router pair once. */}}
 {{- $config := $.Files.Get "files/observability/prometheus.yml" }}
 {{- if not (contains "<<targets>>" $config) }}
 {{- fail "src/narwhal/observability/stack/prometheus.yml has no <<targets>> placeholder" }}
 {{- end }}
 {{- $config = replace "<<targets>>" (printf "haproxy.%s:8000" $suffix) $config }}
-{{- /* Quoted, as `make observe` stages them, so YAML reads a fleet named `null` or `true` as that name. */}}
+{{- /* toJson, so YAML reads a fleet named null or true as a string. */}}
 {{- $config = replace "<<fleet>>" (.fleet | default $.Release.Name | toJson) $config }}
 {{- $alertmanager := urlParse (.alertmanagerUrl | default "http://none:0/") }}
 {{- $config = replace "<<alertmanager_scheme>>" $alertmanager.scheme $config }}
 {{- $config = replace "<<alertmanager_path>>" ($alertmanager.path | trimSuffix "/" | default "/" | toJson) $config }}
 {{- $config = replace "<<alertmanagers>>" (ternary (quote $alertmanager.host) "" (ne .alertmanagerUrl "")) $config }}
-{{- /* The discovery files, byte for byte as src/narwhal/observability/stack/artifacts.py stages them.
-The sidecars' file comes from the ConfigMap the controller writes from the engines discover
-derived. It is missing, and Prometheus scrapes no sidecar, until discover has passed. */}}
+{{- /* Must match what src/narwhal/observability/stack/artifacts.py stages. */}}
 {{- $routerTargets := printf "[\n  {\n    \"targets\": [\n      \"%s\",\n      \"%s\"\n    ]\n  }\n]\n" (index $routers 0) (index $routers 1) }}
 {{- $prometheus := dict
   "prometheus.yml" $config
@@ -90,8 +82,7 @@ spec:
         {{- if .prometheus.affinity }}
         {{- toYaml .prometheus.affinity | nindent 8 }}
         {{- else }}
-        # Off the routers' nodes where another node can take it, so the node that loses the
-        # active router does not take the alerts about it too.
+        # Prefer a node that runs no router. The alerts about a lost router node must outlive it.
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100
@@ -105,7 +96,7 @@ spec:
       containers:
         - name: prometheus
           image: {{ .prometheus.image }}
-          # The flags of src/narwhal/observability/stack/compose.yml, listening on the pod address.
+          # Keep in step with src/narwhal/observability/stack/compose.yml.
           args:
             - --config.file=/etc/prometheus/prometheus.yml
             - --storage.tsdb.retention.time=30d
@@ -238,14 +229,43 @@ spec:
         fsGroup: 472
         seccompProfile:
           type: RuntimeDefault
+      {{- if .grafana.storage }}
+      initContainers:
+        # Grafana reads GF_SECURITY_ADMIN_PASSWORD only when it creates its database, and the claim
+        # keeps that database. printf is a shell builtin, so the password is on no command line.
+        - name: admin-password
+          image: {{ .grafana.image }}
+          command:
+            - sh
+            - -c
+            - >-
+              printf '%s\n' "$GF_SECURITY_ADMIN_PASSWORD" |
+              grafana cli --homepath "$GF_PATHS_HOME" --config "$GF_PATHS_CONFIG"
+              admin reset-admin-password --password-from-stdin
+          env:
+            - name: GF_SECURITY_ADMIN_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $admin.secretName | quote }}
+                  key: {{ $admin.userKey | quote }}
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $admin.secretName | quote }}
+                  key: {{ $admin.passwordKey | quote }}
+          {{- with .grafana.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/grafana
+      {{- end }}
       containers:
         - name: grafana
           image: {{ .grafana.image }}
-          # The settings of src/narwhal/observability/stack/compose.yml, without the image
-          # renderer and with anonymous access off.
+          # Keep in step with src/narwhal/observability/stack/compose.yml, without the image renderer.
           env:
-            # Only a release that sets monitoring.grafana.anonymous lets anyone view the
-            # dashboards without signing in, as make observe does on a workstation.
             - name: GF_AUTH_ANONYMOUS_ENABLED
               value: {{ .grafana.anonymous | default false | toString | quote }}
             {{- if .grafana.anonymous }}

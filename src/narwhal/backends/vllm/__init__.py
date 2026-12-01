@@ -17,9 +17,7 @@ if TYPE_CHECKING:
 
 
 class VllmFabric(FabricLifecycle):
-    # The first round follows the launcher's 60 s engine_ttl. The last round follows vLLM's
-    # 3600 s default. A NIXL consumer keeps a producer's KV mapped until a consume request
-    # finds that producer idle past its engine_ttl.
+    # The first round follows the launcher's 60 s engine_ttl, the last vLLM's 3600 s default.
     release_after_s = (65.0, 125.0, 245.0, 485.0, 965.0, 1925.0, 3845.0)
     # vLLM sends lease heartbeats at most every 5 s.
     release_retry_s = 5.0

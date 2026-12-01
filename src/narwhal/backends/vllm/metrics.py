@@ -30,9 +30,7 @@ class VllmMetrics(EngineMetrics):
             "sum by(iid) (rate(vllm:prefix_cache_hits_total{@sel}[$__rate_interval])) / "
             "sum by(iid) (rate(vllm:prefix_cache_queries_total{@sel}[$__rate_interval]))"
         ),
-        # Prompt tokens computed or read from the local cache, not received from a producer. A
-        # decode engine also counts as a cache hit each prompt that it already holds from an
-        # earlier transfer, so the query leaves out the decode role.
+        # A decode engine counts a prompt it already holds as a cache hit, so the query omits it.
         "prompt_tokens": (
             "((sum by(iid) (rate(vllm:prompt_tokens_by_source_total"
             '{@sel,source=~"local_compute|local_cache_hit"}[$__rate_interval])) or '
@@ -41,7 +39,6 @@ class VllmMetrics(EngineMetrics):
             'instance=~"$router",role="decode"}) == 1))'
         ),
         "output_tokens": "sum by(iid) (rate(vllm:generation_tokens_total{@sel}[$__rate_interval]))",
-        # A counter that moves whenever the engine computes prompt tokens or generates output.
         "processed_tokens": (
             'sum by(iid) ({__name__=~"vllm:prompt_tokens_total|vllm:prompt_tokens_by_source_total'
             '|vllm:generation_tokens_total",@sel})'

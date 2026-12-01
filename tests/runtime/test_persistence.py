@@ -1,5 +1,3 @@
-"""Check handoff restoration and journal persistence under storage failures."""
-
 import asyncio
 import copy
 import json
@@ -20,8 +18,6 @@ from tests.fixtures import fleet
 
 
 class HandoffTests(unittest.IsolatedAsyncioTestCase):
-    """Real routers restore local handoffs with synthetic engine identities."""
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -35,7 +31,6 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
         self.path = self.root / "handoff.json"
 
     def test_atomic_round_trip_and_failed_replace_cleanup(self):
-        """Failed replacement preserves the previous handoff and removes its temporary file."""
         state.write(self.path, self.doc)
         self.assertEqual(state.load(self.path), self.doc)
         before = self.path.read_bytes()
@@ -72,7 +67,6 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
         ticker.cancel()
         self.assertGreater(ticks, 20)
         self.assertEqual(state.load(self.router.cfg.state_path)["run"], self.doc["run"])
-        # A write the event loop took earlier never replaces a later one.
         handoffs = state.writer(self.router)
         early, late = handoffs.take(), handoffs.take()
         handoffs.write(late, {**self.doc, "run": "late"})
@@ -81,14 +75,12 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(written, [self.doc["run"]])
 
     def test_missing_and_torn_files_return_an_absent_handoff(self):
-        """Read recovery treats missing, truncated and invalid-UTF8 files as absent."""
         self.assertIsNone(state.load(self.path))
         for content in (b"{", b"\xff"):
             self.path.write_bytes(content)
             self.assertIsNone(state.load(self.path))
 
     def test_restore_preserves_pins_counters_and_ejection(self):
-        """Configured pins survive restoration while cumulative counters and holds transfer."""
         doc = copy.deepcopy(self.doc)
         doc["roles"] = {"e0": "decode", "e3": "prefill", "stale": "invalid"}
         doc["counters"] = {
@@ -129,7 +121,6 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.router.verifier.sources["e3"], {"e0"})
 
     def test_restore_keeps_reason_counts_summing_to_their_totals(self):
-        """Saved reasons transfer, and counts a handoff leaves unexplained stay unclassified."""
         self.router.outcome_reasons["failed"]["engine_error"] = 2
         self.router.outcome_reasons["refused"]["prompt"] = 1
         self.router.failed, self.router.refused = 2, 1
@@ -146,7 +137,6 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((metrics["unclassified"], metrics["not_ready"]), (3, 0))
 
     def test_metrics_count_this_process_across_a_takeover(self):
-        """/metrics leaves out adopted totals, so a counter neither jumps nor falls at takeover."""
         source = create_app(self.cfg).state.router
         self.addAsyncCleanup(source.engines.aclose)
         source.lifecycle.process_starts = {"e0": 100, "e3": 100}
@@ -185,10 +175,8 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sample("narwhal_failed_total"), 0)
         self.assertEqual(sample("narwhal_unserved_total"), 0)
         self.assertEqual(sample("narwhal_expired_total"), 0)
-        # This process has counted no unclassified expiry or retired failure of its own.
         self.assertNotIn('reason="unclassified"', metrics())
         self.assertNotIn('reason="retired_reason"', metrics())
-        # The adopted risk events stay out until this process records one.
         self.assertNotIn("narwhal_demand_evidence_risk_events_total", metrics())
         self.router.controller.safety.note_risk_event("first_token_timeout")
         self.assertEqual(
@@ -197,7 +185,6 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
         self.router.offered += 2
         self.router.served += 2
         self.assertEqual((sample("narwhal_offered_total"), sample("narwhal_served_total")), (5, 2))
-        # The next handoff still carries the deployment totals.
         self.assertEqual(state.snapshot(self.router)["counters"]["offered"], 201_441)
 
     def test_a_restored_suspect_stays_live_while_it_alone_serves_its_role(self):
@@ -220,7 +207,6 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual("e3" in target.scheduler.ejected, ejected)
 
     def test_restore_rejects_fleet_policy_and_identity_gaps(self):
-        """An incompatible handoff leaves the replacement router's counters untouched."""
         for kind in ("absent", "fleet", "policy", "identity"):
             doc = copy.deepcopy(self.doc)
             doc["counters"]["served"] = 99
@@ -238,7 +224,6 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.router.served, 0)
 
     def test_handoff_validation_rejects_malformed_identity_and_risk(self):
-        """Invalid handoff fields raise ValueError."""
         for section, field, value in (
             (None, "epoch", True),
             (None, "holder", 1),
@@ -255,7 +240,6 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
                 state.validate(doc)
 
     def test_drain_rejects_unknown_incomplete_wave_and_invalid_deadlines(self):
-        """Lifecycle actions validate their engine set before creating holds."""
         for engines, wave, deadline in (
             (["stale"], False, 1),
             ([], False, 1),
@@ -269,7 +253,6 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.router.lifecycle.records, {})
 
     def test_blocked_identity_capture_can_retry_the_same_drain(self):
-        """Recording a process identity lets an idle engine finish draining."""
         lifecycle = self.router.lifecycle
         self.assertTrue(lifecycle.begin(["e3"], wave=False, deadline_s=10))
         lifecycle.record_old_identity("e3", None, "identity unavailable")
@@ -280,15 +263,12 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
 
 
 class JournalTests(unittest.TestCase):
-    """RunJournal appends versioned request records."""
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
 
     def test_appended_sessions_keep_distinct_run_ids_and_contracts(self):
-        """Each writer stamps provenance and tags its own request rows."""
         path = self.root / "journal.jsonl"
         for run in ("first", "second"):
             journal = RunJournal(path, run=run)

@@ -5,6 +5,6 @@
     {"method": "GET", "path": "/v1/models"},
     {"method": "GET", "path": "/health"},
     {"method": "GET", "path": "/ready"},
-    {"method": "GET", "path": "/narwhal/targets"}
+    {"method": "GET", "path": "/narwhal/targets", "gateway": false}
   ]
 }

@@ -297,7 +297,6 @@ class RoleSwitchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(posted), 3)
 
     async def test_the_switch_request_outlasts_a_short_client_timeout(self):
-        # A first switch to decode on a GPU builds the decode attention kernels.
         timeouts = {}
 
         def handle(request):
@@ -376,7 +375,6 @@ class LaunchTests(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 plan.validate_runtime(record)
         plan.validate_runtime(runtime_record(environment={"SGLANG_FOO": "1"}))
-        # Images install CUDA builds of the transfer engine under suffixed names.
         cuda_build = {"sglang": "0.5.21", "mooncake-transfer-engine-cuda13": "0.3.13"}
         plan.validate_runtime(runtime_record(expected_packages=cuda_build))
         plan.validate_runtime(
@@ -397,7 +395,6 @@ class LaunchTests(unittest.TestCase):
         self.assertIsNone(
             plan.transfer_package("mooncake", {"mooncake-transfer-engine-extra": "1"})
         )
-        # Discovery pins the same CUDA builds that validation accepts.
         package = "mooncake-transfer-engine-cuda13"
         self.assertTrue(re.fullmatch(discovery.IMAGE_PACKAGES, package), package)
         self.assertEqual(plan.transfer_package("mooncake", {package: "1"}), package)
@@ -528,7 +525,6 @@ class SglangProbeTests(unittest.TestCase):
 IMAGE_ID = "sha256:" + "b" * 64
 CONTAINER_ID = "c" * 64
 PROCESS = {"pid": 1234, "boot_id": "boot", "start_ticks": 5678}
-# The evidence file behind each attested contract field.
 SOURCES = {
     "engine_version": "server-info.json",
     "image_digest": "checked.json",
@@ -617,7 +613,6 @@ class EngineDocumentTests(unittest.TestCase):
         return run
 
     def test_a_native_engine_with_fixed_roles_attests_without_an_image(self):
-        # The contract suite's attestation golden holds a container engine that switches roles.
         fixed = {"transfer_backend": "mooncake", "launch_role": "decode", "role_switch": False}
         run = self.evidence("native", fixed)
         with patch.object(attestation_evidence, "live_native", return_value=PROCESS):
@@ -816,7 +811,6 @@ class RouterRoleTests(unittest.IsolatedAsyncioTestCase):
         donor, reason = router.scheduler.roles.planned_donor(Role.PREFILL, bypass_dwell=True)
         self.assertIsNone(donor)
         self.assertIn("idle", reason)
-        # A move holds an engine. Pricing a split holds none.
         self.assertEqual(router.scheduler.held_for_switch(), set())
         router.scheduler.roles.planned_donor(Role.PREFILL, bypass_dwell=True, hold=True)
         self.assertEqual(len(router.scheduler.held_for_switch()), 1)

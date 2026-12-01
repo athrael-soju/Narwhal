@@ -4,6 +4,8 @@ description: Fail over to the standby Narwhal router and roll back a router rele
 
 # Router failover and rollback
 
+The steps are for routers you start yourself. The note under them covers `narwhal deploy`. On Kubernetes, see [Node loss](../deploy/Kubernetes.md#node-loss).
+
 ## Router failover
 
 ### Primary router failed
@@ -30,13 +32,13 @@ When both routers return HTTP 503 from `/ready`, read the refusal reasons. If a 
 
 ### State handoff is stale or incompatible
 
-The standby's `/ready` returns HTTP 503 with the reason `no fresh handoff` in two cases. The state handoff of the previous lease epoch expired, or the previous router exited before it saved one. A wrong epoch in the state handoff also makes the standby's `/ready` return HTTP 503.
+The standby's `/ready` returns HTTP 503 with the reason `no fresh handoff` when the previous epoch's handoff expired, the previous router exited before saving one, or the handoff has a wrong epoch.
 
 On a Kubernetes Lease, the standby claims the Lease as a [cold start](../cli/Serve.md#standby-takeover-and-lease-fencing) when the Lease is absent, or expired for longer than `--standby-max-handoff-age`. The reason then clears.
 
 On a lease file, a standby never serves without a handoff, so the reason stays until you restart the pair. Follow the steps under "If handoff restoration fails" below.
 
-When the primary runs a release with another handoff version, the reason reads `no fresh handoff: incompatible handoff version: the primary writes version 1 and this router reads version 2, ...`. The standby logs the same refusal once at `ERROR`. The standby keeps refusing the handoff of that primary, so it cannot take over. Run both routers on one release, as [Upgrading across a handoff-version change](../operate/04-Upgrade-and-Validate.md#upgrading-across-a-handoff-version-change) describes.
+When the primary runs a release with another handoff version, the reason reads `no fresh handoff: incompatible handoff version: ...` and the standby cannot take over. Run both routers on one release, as [Upgrading across a handoff-version change](../operate/04-Upgrade-and-Validate.md#upgrading-across-a-handoff-version-change) describes.
 
 1. Keep client traffic stopped.
 2. Restore a compatible router release.

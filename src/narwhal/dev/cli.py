@@ -224,7 +224,6 @@ def _main(argv: list[str]) -> int:
             return failure("narwhal", f"{context}: load instance", exc, 2)
     try:
         if args.action == "watch":
-            # A result document describes one frame, so a JSON result takes a single reading.
             once = args.once or results.json_mode()
             result = watch.run(root, interval=args.interval, once=once)
             results.set_data(result)
@@ -277,7 +276,6 @@ def _main(argv: list[str]) -> int:
         return failure("narwhal", context, exc, 1)
 
 
-# Each retired subcommand, and the command that replaces it.
 RETIRED = {
     "setup": "narwhal deploy init --target local",
     "init": "narwhal deploy init --target local --template NAME",
@@ -321,10 +319,7 @@ def _retired(action: str, rest: list[str]) -> int:
 
 
 def _demo(root: Path, args: argparse.Namespace) -> dict:
-    """Write the fleet file if there is none, start the fleet if it is down, and run the demo load.
-
-    The load runs under the live view.
-    """
+    """Write the fleet file if there is none, start the fleet if it is down, run the demo load."""
     path = root / local_target.FLEET_FILE
     fields = {
         field: value

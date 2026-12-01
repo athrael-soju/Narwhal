@@ -1,12 +1,4 @@
-"""The evidence of an earlier run directory, which a new run copies for a reusable stage.
-
-A stage the graph marks `reusable` may take an earlier run's evidence instead of running. This
-needs two matches: every digest that reruns the stage matches the earlier run's record, and
-the hosts' fingerprints match. The runner only reads the earlier run, the source. It checks
-the source's directory as `status` does. It reads each file it copies once, checks it against
-the digest, size and mode that the source record keeps under the source's own salt, and writes
-the file from those bytes.
-"""
+"""The evidence of an earlier run directory, which a new run copies for a reusable stage."""
 
 from __future__ import annotations
 
@@ -21,23 +13,16 @@ from typing import Any
 from . import run_record
 from .run_record import PASSED
 
-# Reads one file a passed stage recorded: `read(stage_key, path)`, with `path` relative to the
-# stage's attempt directory. It raises `Unverified` for a file that differs from its record, and
+# `read(stage_key, path)` raises `Unverified` for a file that differs from its record, and
 # `Undecided` in a plan for a stage that would run first.
 Read = Callable[[str, str], bytes]
-# A target's host fingerprints: a value per name, such as `host_fingerprint[engine-1]`, read
-# from the recorded evidence of one run.
 Fingerprint = Callable[[Read], Mapping[str, Any]]
 
 
 def host_fingerprint(observed: Mapping[str, Any]) -> dict[str, Any]:
     """Return the fingerprint of an engine host from its discovery record.
 
-    It is what the record holds of the host: its hostname, GPU runtime, GPUs and device nodes,
-    the GPU and compute driver versions and HCA firmware that `driver_identity` reads, and its
-    fabric interface's name, link type, hardware address, MTU and addresses. It leaves out an
-    address's lifetimes, because they count down. A record written before discovery read the
-    drivers holds none, which differs from any version a newer record holds.
+    A record written before discovery read the drivers holds none, which differs from any version.
     """
     drivers = observed.get("drivers") or {}
     return {
@@ -74,10 +59,7 @@ class Undecided(LookupError):
 
 @dataclass(frozen=True)
 class Evidence:
-    """One verified file of a source attempt.
-
-    It holds its path in the attempt directory, its bytes and its mode.
-    """
+    """One verified file of a source attempt."""
 
     path: str
     data: bytes
@@ -86,13 +68,7 @@ class Evidence:
 
 @dataclass(frozen=True)
 class Check:
-    """How one stage instance compares with the source run's record of it.
-
-    `mismatches` names each difference that blocks reuse. `pending` names, in a plan, the facts
-    and fingerprints this run decides only once earlier stages run. `digests` holds each
-    compared digest that matched, as this run records it: an input or a fingerprint keyed under
-    this run's salt, and a product's `sha256:` digest.
-    """
+    """How one stage instance compares with the source run's record of it."""
 
     run_id: str
     run: str
@@ -106,11 +82,7 @@ class Check:
 
 
 def verified(directory: Path, salt: bytes, output: Mapping[str, Any]) -> Evidence:
-    """Read one output a run record lists, from that run's directory, and check it.
-
-    The path stays inside `directory`, through no symbolic link, and the file must hold the
-    keyed digest, size and mode the record gives. `Evidence.path` is the record's path.
-    """
+    """Read one output a run record lists, from that run's directory, and check it."""
     relative = PurePosixPath(output["path"])
     path = directory / relative
     root = directory.resolve()
@@ -137,9 +109,7 @@ def verified(directory: Path, salt: bytes, output: Mapping[str, Any]) -> Evidenc
 def write(directory: Path, files: Sequence[Evidence]) -> None:
     """Write each of `files` into the new `directory`, from its verified bytes, at its mode.
 
-    `directory` must not exist yet. A copy that ends part way leaves a directory no later
-    copy writes into, so it is never resumed. No file is written over, and none through a
-    symbolic link.
+    `directory` must not exist yet, and a copy that ends part way is never resumed.
     """
     for item in files:
         relative = PurePosixPath(item.path)
@@ -166,11 +136,7 @@ def read_output(directory: Path, salt: bytes, entry: Mapping[str, Any], path: st
 
 
 class Source:
-    """An earlier run directory whose record and evidence a reusable stage may copy.
-
-    The caller checks the directory with `runner.check_directory` first. The record must be of
-    the same target, and the directory must hold its salt, so each digest can be checked.
-    """
+    """An earlier run directory whose record and evidence a reusable stage may copy."""
 
     def __init__(self, directory: Path, target: str) -> None:
         self.directory = directory.resolve()

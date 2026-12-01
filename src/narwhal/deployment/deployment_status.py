@@ -1,9 +1,4 @@
-"""The deployment status document that `narwhal deploy run` gives each router to export.
-
-After each run, passed or not, the workstation builds the document from the run record and
-uploads it to every router host as `runs/deployment/deployment-status.json` in the
-deployment directory. Each router reads it on every scrape of `/metrics`.
-"""
+"""The deployment status document that `narwhal deploy run` gives each router to export."""
 
 from __future__ import annotations
 
@@ -15,11 +10,8 @@ from typing import Any
 from ..contracts import DEPLOYMENT_STATUS, versioned
 from .run_record import PASSED
 
-# Where each router host keeps the document, under its deployment directory.
 HOST_PATH = "runs/deployment/deployment-status.json"
-# The workstation's copy, beside the run record, which keeps the last passed run's time.
 LOCAL_NAME = "deployment-status.json"
-# The edge results that `fabric-edge` keeps in its attempt directory.
 EDGE_RESULTS = "edge-results.json"
 
 
@@ -31,10 +23,7 @@ def _ended(entry: Mapping[str, Any] | None) -> float | None:
 
 
 def _measured(entry: Mapping[str, Any]) -> float | None:
-    """Return when a passed stage's evidence was measured.
-
-    For evidence reused from an earlier run, this is the time that run measured it.
-    """
+    """Return when a passed stage's evidence was measured."""
     reused = entry.get("reused")
     if reused is not None and entry["status"] == PASSED:
         return float(reused["measured_at"])
@@ -44,8 +33,7 @@ def _measured(entry: Mapping[str, Any]) -> float | None:
 def slo(record: Mapping[str, Any], directory: Path) -> dict[str, Any] | None:
     """Return the SLO targets that `fleet-limits` wrote for the run in `directory`.
 
-    The targets go into the routers' fleet, with their origin: `configured` (from `spec.slo`) or
-    `derived`. The value is None until `fleet-limits` passes, and when its fleet file is unreadable.
+    The value is None until `fleet-limits` passes, and when its fleet file is unreadable.
     """
     entry = next(
         (
@@ -81,11 +69,7 @@ def build(
     previous: Mapping[str, Any] | None = None,
     engine_nodes: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Return the status of the run in `directory`, whose stages run in `order` up to `last_stage`.
-
-    On Kubernetes, `engine_nodes` gives each engine's iid, its node and whether that node is
-    Ready. The status carries them as `engine_nodes`.
-    """
+    """Return the status of the run in `directory`, whose stages run in `order` to `last_stage`."""
     covered = set(order[: order.index(last_stage) + 1])
     entries = [entry for entry in record["stages"].values() if entry["stage"] in covered]
     stages = [
@@ -93,7 +77,6 @@ def build(
             "stage": entry["stage"],
             "instance": entry["instance"],
             "state": entry["status"],
-            # A stage whose evidence came from an earlier run names that run.
             **({"reused_from": entry["reused"]["run_id"]} if entry.get("reused") else {}),
         }
         for entry in sorted(

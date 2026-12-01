@@ -1,10 +1,3 @@
-"""`narwhal fleet` on SSH hosts, against fake routers of a pair.
-
-The tests cover each verb by run directory and by `--router`, the lease holder a verb reaches, a
-takeover between a read and an action, the action log and the exit codes, and the SSH forwards that
-reach the fleet file's routers.
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -35,7 +28,6 @@ from tests.fixtures import fleet as fixture_fleet
 from tests.fleet.fakes import ROUTER_A, ROUTER_B, TOKEN, Fleet, ForwardingSSH, Pair, entry
 
 ROOT = Path(__file__).resolve().parents[2]
-# The command's own way to the fleet file's routers, which FleetCommandTest replaces.
 FORWARDED = fleet_cli.forwarded
 
 
@@ -45,11 +37,6 @@ def ssh_run(
     engines: list[dict[str, Any]],
     discovered: dict[str, str] | None = None,
 ) -> None:
-    """Return a private SSH run directory whose router-start and fleet-limits stages passed.
-
-    With `discovered`, the run directory also holds its discover stage, whose `deployment.env` holds
-    those variables.
-    """
     directory.mkdir(mode=0o700)
     stages: dict[str, Any] = {}
 
@@ -112,10 +99,6 @@ def ssh_run(
 
 
 def fleet_file(directory: Path) -> Path:
-    """Return the example SSH fleet file with the fake routers' URLs.
-
-    Its secrets file has mode 0600 and holds the control token.
-    """
     document = yaml.safe_load((ROOT / "config/fleet.example.yaml").read_text())
     ssh = document["spec"]["ssh"]
     secrets = directory / "fleet-secrets.yaml"
@@ -148,8 +131,6 @@ class FleetCommandTest(unittest.TestCase):
                 functools.partial(RouterClient, transport=transport, retry_s=0.01),
             )
         )
-        # The fake routers answer through the transport above, so the forwards that would
-        # reach them hold no socket; `self.reached` lists each fleet reached over SSH.
         self.reached: list[Path] = []
 
         @contextlib.contextmanager
@@ -159,12 +140,10 @@ class FleetCommandTest(unittest.TestCase):
 
         stack.enter_context(patch.object(fleet_cli, "forwarded", forwarded))
         self.fleet_file = fleet_file(self.root)
-        # The token comes from the fleet file's secrets file. The environment holds none.
         stack.enter_context(patch.dict(os.environ, {"NARWHAL_ROUTER_TOKEN": ""}))
         stack.enter_context(patch("narwhal.fleet.actions.POLL_SECONDS", 0.01))
 
     def with_fleet(self, argv: tuple[str, ...]) -> list[str]:
-        """`argv` with `--fleet` beside `--run`, as an operator gives both."""
         if "--run" in argv and "--fleet" not in argv:
             return [*argv, "--fleet", str(self.fleet_file)]
         return list(argv)
@@ -184,7 +163,6 @@ class FleetCommandTest(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def _bare(self, *argv: str) -> tuple[int, dict[str, Any], str]:
-        """Run `argv` as given, without the `--fleet` that `fleet_command` adds."""
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cli.main(["fleet", *argv, "--format", "json"])
@@ -214,7 +192,6 @@ class StatusTests(FleetCommandTest):
         )
         self.assertEqual(data["differences"], [])
         self.assertEqual((data["target"], data["run"]), ("ssh", str(self.run_dir.resolve())))
-        # A status changes nothing, so it goes in no action log.
         self.assertEqual(self.logged(), [])
         self.assertEqual(self.pair.posts(), [])
 
@@ -243,7 +220,6 @@ class StatusTests(FleetCommandTest):
         self.assertIn("  e2: not a member", out)
 
     def test_status_is_degraded_while_an_active_engine_is_quarantined(self):
-        # Active, out of placement and quarantined, before the router's probe ejects it.
         self.fleet.quarantined.add("e1")
         code, result, _ = self.fleet_command("status", "--run", str(self.run_dir))
         self.assertEqual((code, result["status"]), (3, "degraded"))
@@ -275,13 +251,11 @@ class StatusTests(FleetCommandTest):
             f"{self.run_dir.resolve()}.",
             out,
         )
-        # A blocked engine that a new process would not help names no relaunch.
         self.fleet.relaunch.clear()
         code, out, _ = self.text("status", "--run", str(self.run_dir))
         self.assertNotIn("relaunch", out)
 
     def test_router_urls_take_the_place_of_the_fleet_files_routers(self):
-        # A tunnel's address in place of the router the fleet file names.
         del self.fleet.members["e2"]
         del self.fleet.states["e2"]
         tunnel = "http://127.0.0.1:18000"
@@ -295,7 +269,6 @@ class StatusTests(FleetCommandTest):
         self.assertEqual(
             result["data"]["differences"], [{"engine": "e2", "difference": "not_a_member"}]
         )
-        # A fleet started by hand has no run, so status compares nothing.
         code, result, _ = self.fleet_command("status", "--router", tunnel)
         self.assertEqual((code, result["data"]["differences"]), (0, None))
         self.assertEqual({base for base, _, _ in self.pair.calls}, {tunnel})
@@ -321,8 +294,6 @@ class StatusTests(FleetCommandTest):
         self.assertIn("is not ready: no available engines", result["errors"][0]["message"])
 
     def test_a_pair_whose_other_router_cannot_take_over_is_degraded_and_names_it(self):
-        # Status reports the pair degraded when a router has lost its lease, answers /ready with
-        # 503, and no router is left to take over.
         router = self.pair.routers[ROUTER_A]
         handle = router.handle
         answers = {
@@ -373,12 +344,10 @@ class DrainTests(FleetCommandTest):
         self.assertEqual((code, result["status"]), (0, "success"))
         self.assertEqual(self.pair.posts(), [(ROUTER_B, "/narwhal/lifecycle/drain")])
         [change] = result["data"]["changes"]
-        # A drain for maintenance asks for no restart, so readmit alone brings the engine back.
         self.assertEqual(change["body"], {"engines": ["e1"], "restart": False, "deadline_s": 60.0})
         self.assertEqual((change["router"], change["status"]), (ROUTER_B, 200))
         self.assertEqual(change["before"]["state"], "active")
         self.assertEqual(self.fleet.states["e1"], "drained")
-        # The result document is the action log's line, private in a private directory.
         [logged] = self.logged()
         self.assertEqual(logged, result["data"])
         path = record.path(self.run_dir)
@@ -392,7 +361,6 @@ class DrainTests(FleetCommandTest):
         reads: list[int] = []
 
         def takeover(request: httpx.Request, count: int) -> bool:
-            # Router A answers the state read just before the drain, then router B takes over.
             if request.url.path == "/narwhal/state" and request.url.host == "router-a.invalid":
                 reads.append(count)
                 return len(reads) == 2
@@ -402,16 +370,25 @@ class DrainTests(FleetCommandTest):
         code, result, err = self.fleet_command("drain", "e1", "--run", str(self.run_dir))
         self.assertEqual((code, result["status"]), (1, "failed_gate"))
         self.assertEqual(result["errors"][0]["code"], "router_refused")
-        # The drain went to router A, which lost the lease, and to no other router.
         self.assertEqual(self.pair.posts(), [(ROUTER_A, "/narwhal/lifecycle/drain")])
         [change] = result["data"]["changes"]
         self.assertEqual((change["outcome"], change["status"]), ("refused", 503))
         self.assertIn("no longer controls the fleet", change["error"])
         self.assertIn("sent to no other router", err)
         self.assertEqual(self.fleet.states["e1"], "active")
-        # The engine's state after the refusal comes from the new lease holder.
         self.assertEqual(change["after"]["state"], "active")
         self.assertEqual(len(self.logged()), 1)
+
+    def test_a_failure_from_the_router_that_controls_the_fleet_is_reported_as_its_refusal(self):
+        reason = "e1: process identity unreadable: ConnectError"
+        self.fleet.refusals[("/narwhal/lifecycle/drain", "e1")] = (503, reason)
+        code, result, err = self.fleet_command("drain", "e1", "--run", str(self.run_dir))
+        self.assertEqual((code, result["status"]), (1, "failed_gate"))
+        [change] = result["data"]["changes"]
+        self.assertEqual(
+            (change["outcome"], change["status"], change["error"]), ("refused", 503, reason)
+        )
+        self.assertNotIn("no longer controls", err)
 
     def test_a_drain_of_several_engines_stops_at_the_first_refusal(self):
         self.fleet.refusals[("/narwhal/lifecycle/drain", "e1")] = (409, "one engine must stay")
@@ -425,7 +402,6 @@ class DrainTests(FleetCommandTest):
         self.assertEqual(len(self.pair.posts()), 2)
 
     def test_a_name_the_fleet_does_not_hold_is_refused_with_the_engine_ids_it_does(self):
-        # An engine pod's role name is no engine ID.
         for verb in ("drain", "readmit"):
             with self.subTest(verb):
                 code, result, err = self.fleet_command(verb, "engine-2", "--run", str(self.run_dir))
@@ -458,7 +434,6 @@ class DrainTests(FleetCommandTest):
         self.assertIn("passed its drain deadline", result["data"]["changes"][0]["error"])
 
     def test_an_action_needs_the_control_token(self):
-        # A fleet started by hand has no fleet file, so the token comes from the environment.
         code, result, _ = self.fleet_command("drain", "e1", "--router", ROUTER_B)
         self.assertEqual((code, result["status"]), (2, "invalid_input"))
         self.assertIn("NARWHAL_ROUTER_TOKEN", result["errors"][0]["message"])
@@ -631,7 +606,6 @@ class DefaultTests(FleetCommandTest):
         run = deploy_cli._default_run(
             argparse.Namespace(fleet=Path("narwhal-fleet.yaml"), target="ssh")
         )
-        # Without the run directory, status still reads the default fleet file.
         code, result, _ = self._bare("status")
         self.assertEqual(code, 0, result)
         self.assertEqual(self.logged(), [])
@@ -682,27 +656,26 @@ class OptionTests(FleetCommandTest):
             record.append(self.run_dir, {"action": "drain"})
 
 
-class ForwardTests(FleetCommandTest):
-    """How routers are reached: SSH forwards for the fleet file, a direct URL for `--router`."""
+class ForwardedFleetTest(FleetCommandTest):
+    """Reach the routers through `narwhal fleet`'s own SSH forwards, never by their address."""
 
     def setUp(self) -> None:
         super().setUp()
         self.ssh = ForwardingSSH(self.pair.handle, self.root)
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
-        # The test uses the real forwards and the real client. Only httpx stands between the command
-        # and the sockets.
         stack.enter_context(patch.object(fleet_cli, "forwarded", FORWARDED))
         stack.enter_context(
             patch.object(fleet_cli, "RouterClient", functools.partial(RouterClient, retry_s=0.01))
         )
         stack.enter_context(patch("narwhal.deployment.hosts.SSH", self.ssh))
-        # Any connection to a router's own address fails the test.
         self.tcp = stack.enter_context(
             patch("httpcore._backends.auto.AutoBackend.connect_tcp", new_callable=AsyncMock)
         )
         self.tcp.side_effect = AssertionError("a router's address was connected to")
 
+
+class ForwardTests(ForwardedFleetTest):
     def test_status_reaches_both_routers_through_forwards_to_their_hosts(self):
         code, result, _ = self.fleet_command("status", "--run", str(self.run_dir))
         self.assertEqual((code, result["status"]), (0, "success"), result)
@@ -713,7 +686,6 @@ class ForwardTests(FleetCommandTest):
                 ("host-b", "fleet", {"standby-router": ("router-b.invalid", 8000)}),
             ],
         )
-        # Each router is still named by its URL, in the requests and in the result.
         self.assertEqual({base for base, _, _ in self.pair.calls}, {ROUTER_A, ROUTER_B})
         self.assertEqual(result["data"]["router"], ROUTER_B)
         self.assertEqual(
@@ -721,7 +693,6 @@ class ForwardTests(FleetCommandTest):
             [(ROUTER_A, False), (ROUTER_B, True)],
         )
         self.tcp.assert_not_awaited()
-        # The SSH log goes beside the run's other live checks.
         self.assertEqual(self.ssh.logs, [self.run_dir.resolve() / "live" / "fleet"])
 
     def test_a_drain_goes_through_the_forward_to_the_lease_holders_host(self):
@@ -784,7 +755,6 @@ class ForwardTests(FleetCommandTest):
         ssh = document["spec"]["ssh"]
         for section in ("standby", "loadBalancer", "lease"):
             del ssh[section]
-        # The third host ran only HAProxy and the witness.
         ssh["hosts"] = ssh["hosts"][:2]
         self.fleet_file.write_text(yaml.safe_dump(document))
         self.pair.routers[ROUTER_A].controls = True
@@ -803,8 +773,6 @@ class ClientSocketTests(unittest.TestCase):
 
 
 class RealRouterTests(unittest.IsolatedAsyncioTestCase):
-    """The requests `narwhal fleet` sends, against the router's own lifecycle API."""
-
     async def test_a_drain_and_a_readmit_reach_the_real_router_that_controls_the_fleet(self):
         from narwhal.fleet import actions
 
@@ -847,7 +815,6 @@ class RealRouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(posts, ["router-b.invalid"])
         held = apps["b"].state.router.lifecycle.records["e0"]
         self.assertEqual(held.state, "drained")
-        # Readmission takes the same process back once its checks pass, with no restart.
         self.assertFalse(held.restart_required)
         self.assertEqual(drained["changes"][0]["after"]["state"], "drained")
         rows = {row["engine"]: row for row in found["membership"]["engines"]}

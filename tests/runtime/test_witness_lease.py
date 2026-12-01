@@ -1,13 +1,3 @@
-"""Check the witness lease against the case table of its design, on fake clocks and a fake network.
-
-Each host reads its own clocks, offset and running at its own rate from the real time the test
-advances. A passing test therefore cannot depend on two monotonic clocks agreeing. Wall clocks
-matter only to the requests' signatures, which the witness refuses outside `SIGNATURE_WINDOW_S`. The
-network cuts, drops or delays each router's requests to the witness. At every step `Pair.check`
-asserts the property that matters: no two routers are valid at once. The standby here claims at
-every probe interval, whatever its probes would find, so it presses harder than a real standby does.
-"""
-
 import argparse
 import asyncio
 import json
@@ -54,8 +44,6 @@ class SplitBrain(AssertionError):
 
 
 class Real:
-    """Real time, as the test advances it."""
-
     def __init__(self) -> None:
         self.now = 0.0
 
@@ -71,8 +59,6 @@ class HostClock:
 
 
 class Link:
-    """One router's path to the witness, and the faults its requests meet."""
-
     def __init__(self) -> None:
         self.cut = False
         # The next request reaches the witness, but its reply is lost.
@@ -84,8 +70,6 @@ class Link:
 
 
 class Network(httpx.BaseTransport):
-    """Carries one router's requests to the pair's witness."""
-
     def __init__(self, pair: "Pair", link: Link) -> None:
         self.pair, self.link = pair, link
 
@@ -114,15 +98,12 @@ class Network(httpx.BaseTransport):
 
 
 class Router:
-    """A router as the pair runs it: renewing while it holds the lease, else claiming."""
-
     def __init__(
         self, pair: "Pair", name: str, offset: float, rate: float, wall: float = 0.0
     ) -> None:
         self.name = name
         self.link = Link()
         self.alive = True
-        # A renewal that failed fences the router for good, as `lease_renew_loop` does.
         self.fenced = False
         self.last_renewal: float | None = None
         self.first_valid: float | None = None
@@ -143,8 +124,6 @@ class Router:
 
 
 class Pair:
-    """Router A, the primary, router B, its standby, and the witness W."""
-
     def __init__(
         self,
         directory: Path,
@@ -170,7 +149,6 @@ class Pair:
         self.events: list[tuple[float, str]] = []
 
     def start(self) -> None:
-        """Let A claim the lease first, so that B shadows it."""
         self.assertion(self.a.lease.claim(), "A claims the free lease")
         self.a.last_renewal = self.real.now
         self.a.first_valid = self.real.now
@@ -229,14 +207,11 @@ class Pair:
         self.witness = None
 
     def start_witness(self) -> None:
-        # A new process: the gate forgets the nonces it saw.
         self.gate = Gate(CONTROL_TOKEN, self.gate_clock)
         self.witness = Witness(self.state, clock=self.witness_clock)
 
 
 class CaseTableTests(unittest.TestCase):
-    """One test per row of the design's case table."""
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -255,7 +230,6 @@ class CaseTableTests(unittest.TestCase):
         assert pair.a.last_renewal is not None and pair.b.first_valid is not None
         gap = pair.b.first_valid - pair.a.last_renewal
         self.assertLessEqual(gap, bound_s, pair.events)
-        # Never before the witness expired A's lease.
         self.assertGreaterEqual(gap, TTL - MARGIN, pair.events)
 
     def test_a_killed_primary_is_replaced_once_its_lease_expires(self):
@@ -289,7 +263,6 @@ class CaseTableTests(unittest.TestCase):
         self.assertIsNone(pair.b.first_valid)
 
     def test_routers_cut_from_each_other_leave_the_primary_serving(self):
-        # The standby misses every probe and claims at every interval; the witness refuses.
         pair = self.pair()
         pair.run(30.0)
         self.assertTrue(pair.a.serving())
@@ -371,7 +344,6 @@ class CaseTableTests(unittest.TestCase):
         with self.assertRaisesRegex(LeaseError, "signed before the witness started"):
             lease.claim()
         self.assertEqual(lease._stamp_floor, 0.0)
-        # An unsigned refusal is not believed at all.
         lease._client._transport = httpx.MockTransport(
             lambda request: httpx.Response(401, json=refusal)
         )
@@ -405,11 +377,9 @@ class CaseTableTests(unittest.TestCase):
         assert pair.b.first_valid is not None
         self.assertTrue(pair.a.fenced)
         self.assertGreaterEqual(pair.b.first_valid - restarted, DEFAULT_MAX_TTL_S)
-        # B saw A's epoch, so the witness's epoch carries on from it.
         self.assertEqual(pair.b.lease.epoch, epoch + 1)
 
     def test_clock_offsets_change_nothing(self):
-        # Monotonic clocks hours apart, wall clocks seconds apart.
         clocks = {"A": (-7200.0, 1.0, -20.0), "B": (3600.0, 1.0, 25.0), "W": (98765.0, 1.0, 3.0)}
         for cut in (False, True):
             with self.subTest(cut=cut):
@@ -422,7 +392,6 @@ class CaseTableTests(unittest.TestCase):
 
     def test_a_router_whose_wall_clock_is_past_the_window_fences_and_never_serves(self):
         pair = self.pair()
-        # B's clock reads a minute ahead: the witness refuses every request it signs.
         skewed = Router(pair, "b", 0.0, 1.0, wall=SIGNATURE_WINDOW_S + 30)
         pair.b = skewed
         pair.routers = (pair.a, skewed)
@@ -444,7 +413,6 @@ class CaseTableTests(unittest.TestCase):
         again = respond(pair.witness, pair.gate, "POST", "/lease/renew", headers, request.content)
         self.assertEqual((first[0], again[0]), (200, 401))
         self.assertIn(b"replay", again[1])
-        # A changed body breaks the signature.
         forged = request.content.replace(b'"ttl_s": 5.0', b'"ttl_s": 30.0')
         self.assertEqual(
             respond(pair.witness, pair.gate, "POST", "/lease/renew", headers, forged)[0], 401
@@ -460,7 +428,6 @@ class CaseTableTests(unittest.TestCase):
         assert pair.witness is not None
         first = respond(pair.witness, pair.gate, "POST", "/lease/renew", headers, request.content)
         self.assertEqual(first[0], 200)
-        # The restart forgets the nonce, and the renewal is still inside the time window.
         pair.stop_witness()
         pair.start_witness()
         assert pair.witness is not None
@@ -468,8 +435,6 @@ class CaseTableTests(unittest.TestCase):
         self.assertEqual(again[0], 401)
         self.assertIn(b"signed before the witness started", again[1])
         self.assertEqual(pair.witness.requests[("renew", "unauthenticated")], 1)
-        # A read changes nothing and stays open, and the primary renews once its clock passes
-        # the start.
         reading = signed_headers(CONTROL_TOKEN, "GET", "/lease", b"", at=pair.gate_clock())
         self.assertEqual(respond(pair.witness, pair.gate, "GET", "/lease", reading, b"")[0], 200)
         pair.run(5.0)
@@ -514,9 +479,6 @@ class CaseTableTests(unittest.TestCase):
         self.assertEqual(pair.a.lease.epoch, 1)
 
     def test_a_primary_fenced_past_the_witness_ttl_serves_again_at_the_next_epoch(self):
-        # The witness stops answering both routers for longer than the TTL. A, the holder, reads
-        # the lease first once it returns: its own expired epoch. Its claim takes the next one,
-        # so a later takeover by B finds A's handoff one epoch before its claim.
         pair = self.pair()
         epoch = pair.a.lease.epoch
         pair.a.link.cut = pair.b.link.cut = True
@@ -529,7 +491,6 @@ class CaseTableTests(unittest.TestCase):
         self.assertTrue(pair.a.lease.valid())
         pair.b.link.cut = False
         self.assertFalse(pair.b.lease.claim())
-        # A router that finds B's epoch leaves the lease alone.
         pair.a.lease.release()
         self.assertTrue(pair.b.lease.claim())
         record = pair.a.lease.read()
@@ -539,8 +500,6 @@ class CaseTableTests(unittest.TestCase):
         self.assertEqual(pair.witness.epoch, epoch + 2)
 
     def test_a_primary_fenced_inside_the_witness_ttl_keeps_its_epoch_and_a_later_one_not(self):
-        # After a fence, a claim keeps the epoch while the witness still holds it, and takes the
-        # next one once it expired.
         for since, kept in ((TTL - MARGIN / 2, True), (TTL + 1.0, False)):
             with self.subTest(since_last_renewal=since):
                 pair = self.pair()
@@ -579,8 +538,6 @@ class CaseTableTests(unittest.TestCase):
 
 
 class WitnessLeaseTests(unittest.TestCase):
-    """The client's checks and its reading of the witness's answers."""
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -686,8 +643,6 @@ class WitnessLeaseTests(unittest.TestCase):
 
 
 class ServeOptionsTests(unittest.TestCase):
-    """`narwhal-serve --lease-url` and the first start on a witness lease."""
-
     def test_the_witness_excludes_the_other_leases_and_needs_a_positive_margin(self):
         for argv, message in (
             (["--lease-url", URL, "--lease-path", "/x/y"], "give one of"),
@@ -741,7 +696,6 @@ class ServeOptionsTests(unittest.TestCase):
         self.assertFalse(first_start())
         pair.a.lease.release()
         pair.real.now += 10.0
-        # Released 10 s ago: a standby may still take over with a fresh handoff.
         self.assertFalse(first_start())
         pair.real.now += 30.0
         self.assertTrue(first_start())

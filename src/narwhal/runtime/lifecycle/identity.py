@@ -12,6 +12,7 @@ from ...engines.attestation import (
     IdentityRead,
     attest_identity,
     fetch_spec_identity,
+    process_start_over,
     read_attestation,
     read_process_start_of,
 )
@@ -39,13 +40,9 @@ async def attest_member(
     payload: Any = None,
     identify: IdentityRead | None = None,
 ) -> AttestedIdentity:
-    """Read an engine's attestation, unless `payload` holds it, then its identity in that order.
-
-    A trusted endpoint that now runs another process, or whose attestation fails, loses the
-    router's trust before any request of this check could carry the credential. The caller
-    grants trust again once the attestation verifies.
-    """
+    """Read an engine's attestation, unless `payload` holds it, then its identity in that order."""
     transport = router.lifecycle_transport if transport is None else transport
+    router.attested_specs[endpoint(spec.url)] = spec
     if payload is None:
         payload = await read_attestation(
             spec, timeout_s=router.cfg.health_timeout_s, transport=transport
@@ -64,13 +61,31 @@ async def attest_member(
     return attested
 
 
+async def live_process_start(router: NarwhalRouter, url: str) -> float:
+    """Read the process start of the engine at `url` with no credential, in one request.
+
+    Every read goes over the router's one `process_client`, built on the first read, and
+    opens its own TCP connection.
+    """
+    spec = router.attested_specs.get(endpoint(url))
+    if spec is None:
+        raise ValueError(f"{url} is no engine the router attested")
+    if router.process_client is None:
+        # Behind a forwarding address, a kept connection can stay with a replaced process
+        # while new connections reach its successor. So each read opens a new connection,
+        # as the data connection it vouches for did.
+        router.process_client = httpx.AsyncClient(
+            timeout=router.cfg.health_timeout_s,
+            transport=router.lifecycle_transport,
+            limits=httpx.Limits(max_keepalive_connections=0),
+        )
+    return await process_start_over(router.process_client, router.cfg, spec)
+
+
 def exclude_refused(router: NarwhalRouter, url: str) -> None:
     """Hold the member at `url` out of placement once a refused health connection revoked its trust.
 
-    The router sends it no engine credential until its attestation verifies again, so every
-    leg placed on it would fail. The hold is no ejection: one refusal neither skips
-    `recovery.liveness_misses` nor requires a whole-wave restart. The next health 200 runs the
-    identity check, which grants trust again and ends the hold, or ejects a changed process.
+    The hold is no ejection: one refusal neither skips `recovery.liveness_misses` nor restarts.
     """
     for spec in router.membership:
         if (
@@ -100,7 +115,6 @@ async def check_process_identities(
     manager: LifecycleManager = router.lifecycle
     contract = cfg.engine_contract
     if contract is None:
-        # For contract-free fleets, only startup and takeover release the profile gate.
         return []
     async with manager.lock:
         if not controls_fleet(router):
@@ -134,8 +148,7 @@ async def check_process_identities(
                 router.trust.grant(spec.url, start)
                 router.attested(spec.iid, payload)
                 if manager.process_starts.get(spec.iid) != start:
-                    # A new engine process starts in its launch role. A known process keeps
-                    # its role, and a switch would hold it out of placement.
+                    # A new engine process starts in its launch role. A known one keeps its role.
                     switched = await router.resume_role(spec.iid)
                     if switched is not None:
                         return None, f"role switch failed: {switched}"
@@ -164,7 +177,6 @@ async def check_process_identities(
                 )
             elif start is not None and spec.iid in router.membership:
                 manager.process_starts[spec.iid] = start
-                # The same process attested again, so a refused health connection's hold ends.
                 router.scheduler.availability.attested_again(spec.iid)
         if excluded and cfg.engine_restart_policy == "whole_wave":
             manager.require_restart_wave("engine identity changed or could not be verified")

@@ -23,8 +23,6 @@ if TYPE_CHECKING:
 
 LIFECYCLE = "narwhal.lifecycle"
 COMPLETION_PATHS = frozenset(("/v1/completions", "/v1/chat/completions"))
-# Methods that change nothing. Every other request outside the completion paths is a control
-# request: membership, lifecycle and trust changes, which need the control token.
 READ_METHODS = frozenset(("GET", "HEAD", "OPTIONS"))
 # Bytes a control request's body may hold. The largest body, a join, takes well under 4 KiB.
 CONTROL_BODY_LIMIT = 64 * 1024
@@ -45,7 +43,6 @@ async def _overloaded(
     """Reject one request before its body is read."""
     response = overloaded_response(state, message, reason=reason)
     response.headers["x-request-id"] = state.rid
-    # No admission seat is available to retain a blocked error writer.
     async with asyncio.timeout(0):
         await response(scope, receive, send)
 
@@ -57,10 +54,7 @@ class ServingIngress:
         self.app, self.router, self.control_token = app, router, control_token
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Create one original owner before a completion endpoint reads its body.
-
-        Check a control request's token before anything reads its body.
-        """
+        """Create one original owner before a completion endpoint reads its body."""
         if scope["type"] == "http" and scope["path"] not in COMPLETION_PATHS:
             if scope["method"] in READ_METHODS:
                 await self.app(scope, receive, send)
@@ -95,7 +89,6 @@ class ServingIngress:
                 MutableHeaders(scope=message)["x-request-id"] = state.rid
                 status = message["status"]
                 if status >= 400 and state.terminal is None:
-                    # Routes settle their own refusals. This records any other early status.
                     terminal = "invalid" if status in (400, 404, 413, 422) else "rejected"
                     state.finish(terminal, error=f"HTTP {status} before dispatch", status=status)
             await send(message)
@@ -108,7 +101,6 @@ class ServingIngress:
             response = deadline_response(state, headers={"x-request-id": state.rid})
             if started:
                 raise
-            # A zero timeout cancels the write as soon as it blocks.
             async with asyncio.timeout(0):
                 await response(scope, receive, send)
         except ClientDisconnect:
@@ -126,13 +118,9 @@ class ServingIngress:
             router.ingress_inflight -= 1
 
     async def _control(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Refuse a control request without the token before reading any of its body.
-
-        Then read at most `CONTROL_BODY_LIMIT` bytes and hand the app the body it read.
-        """
+        """Refuse a control request without the token before reading any of its body."""
         header = Headers(scope=scope).get("authorization")
         if not self.control_token or not authorized(header, self.control_token):
-            # The answer says nothing of the route or the token, as the routes' own refusal.
             await JSONResponse(
                 UNAUTHENTICATED_ERROR, status_code=401, headers={"WWW-Authenticate": "Bearer"}
             )(scope, receive, send)
@@ -193,7 +181,6 @@ async def serve_connected(
             if not task.done():
                 task.cancel()
         await asyncio.gather(watching, serving, return_exceptions=True)
-        # A disconnect can arrive between stream preparation and iteration.
         if not handed_off and not serving.cancelled() and serving.exception() is None:
             response = serving.result()
             if isinstance(response, RequestStreamResponse):

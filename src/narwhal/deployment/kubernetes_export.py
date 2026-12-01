@@ -1,18 +1,4 @@
-"""Export Jobs, which copy a fleet's evidence out of the state volume for the workstation.
-
-The workstation sets the fleet's `EXPORT_REQUEST` annotation to a `Request`. The fleet controller
-creates the export Job of its nonce, names it in `status.exports` and builds it from its own
-settings, never from the fleet. The Job has no ServiceAccount token. It mounts, read-only, only the
-run record and the finished attempt directories the workstation lacks, each by its own subPath, so
-the run directory's root, its salt and its lock and stall files stay out of every export pod.
-
-The Job prints each file as `kubernetes_gate` returns a gate's files, in path order, until its log
-would pass `EXPORT_LOG_BYTES`. It then prints a summary line and the manifest that
-`kubernetes_target.gate_files` checks. The next request carries on after the last file received.
-
-The controller takes one request per fleet every `EXPORT_INTERVAL_SECONDS` and runs one export Job
-per fleet at a time. It answers `RUNNING` to a request that arrives while one runs.
-"""
+"""Export Jobs, which copy a fleet's evidence out of the state volume for the workstation."""
 
 from __future__ import annotations
 
@@ -28,24 +14,18 @@ from . import fleet_resource, kubernetes_gate, kubernetes_objects, run_record
 from .kubernetes_objects import Owner
 
 EXPORT_REQUEST = fleet_resource.EXPORT_REQUEST
-# The gate label value of an export Job.
 EXPORT = "export"
 MOUNT = "/narwhal-state"
 EXPORT_LOG_BYTES = 8 * 1024 * 1024
-# What the manifest and summary lines take beside the files.
 EXPORT_RESERVE = 64 * 1024
 EXPORT_SECONDS = 300
 EXPORT_TTL_SECONDS = 600
-# Attempt directories one export Job mounts at most; the next request carries on.
 MAX_ATTEMPTS = 64
-# A request stays well inside the 256 KiB the API server allows a fleet's annotations.
+# Stays inside the 256 KiB the API server allows a fleet's annotations.
 REQUEST_MAX_BYTES = 64 * 1024
-# The answers `status.exports` keeps, newest last.
 KEPT_ANSWERS = 4
-# The controller takes one export request per fleet this often, so a loop of requests can
-# neither start Jobs faster nor push the workstation's answer out of `status.exports` sooner.
+# One request per fleet this often, so a loop of requests cannot start Jobs faster.
 EXPORT_INTERVAL_SECONDS = 5.0
-# The answer to a request that arrives while the fleet's export Job runs.
 RUNNING = "an export is running; retry"
 SUMMARY = "narwhal-export "
 _ATTEMPTS_ENV = "NARWHAL_EXPORT_ATTEMPTS"
@@ -57,12 +37,9 @@ NONCE = re.compile(r"[0-9a-f]{32}")
 INSTANCE_DIRECTORY = re.compile(
     r"stages/[a-z0-9]([-a-z0-9]*[a-z0-9])?(/[A-Za-z0-9][A-Za-z0-9._-]*)?"
 )
-# A run-relative file name an export may write: plain parts only.
 SAFE_PATH = re.compile(r"(?:[A-Za-z0-9_.+-]+/)*[A-Za-z0-9_.+-]+")
-# A file being written: `stages.write_evidence`'s, the key check's and the mirror's own.
 TEMPORARY = r"\..+(-[0-9a-f]{32}|\.[0-9]+|\.[0-9]+\.export)"
-# The statuses after which an attempt's directory never changes. An interrupted attempt is
-# resumed in its own directory, which the runner empties first.
+# Statuses after which an attempt's directory never changes.
 FINISHED = (
     run_record.PASSED,
     run_record.FAILED,
@@ -71,9 +48,7 @@ FINISHED = (
     run_record.INVALIDATED,
 )
 
-# The export Job's program, standard library only. It reads the run record and the attempt
-# directories its mounts name, and prints every file after `after`, in path order, until the
-# budget.
+# The export Job's program, standard library only.
 SCRIPT = f"""import base64, gzip, hashlib, json, os, re, sys
 root = sys.argv[1]
 attempts = json.loads(os.environ[{_ATTEMPTS_ENV!r}])
@@ -149,18 +124,13 @@ print({kubernetes_gate.MANIFEST!r} + json.dumps(manifest, sort_keys=True), flush
 
 @dataclass(frozen=True)
 class Request:
-    """What the workstation asks of one export.
-
-    `held` maps each stage instance's directory to the attempt numbers it holds whole. `after` names
-    the last file it received of the attempt it holds in part, or is empty.
-    """
+    """What the workstation asks of one export."""
 
     nonce: str
     held: Mapping[str, Sequence[int]] = field(default_factory=dict)
     after: str = ""
 
     def value(self) -> str:
-        """Return the annotation's value."""
         held = {name: sorted(set(numbers)) for name, numbers in sorted(self.held.items())}
         text = json.dumps(
             {"nonce": self.nonce, "held": held, "after": self.after},
@@ -216,11 +186,7 @@ def safe_path(name: str) -> bool:
 
 
 def finished_attempts(record: Mapping[str, Any]) -> list[tuple[str, int]]:
-    """Return every attempt directory of the record that will not change again.
-
-    Each item is (the stage instance's directory, attempt number): each earlier attempt of an
-    instance, and its last one once it ended.
-    """
+    """Return every attempt directory of the record that will not change again."""
     found = []
     for entry in record.get("stages", {}).values():
         directory = str(entry["directory"])
@@ -234,18 +200,14 @@ def finished_attempts(record: Mapping[str, Any]) -> list[tuple[str, int]]:
 
 
 def wanted(record: Mapping[str, Any], request: Request, directory: Path) -> list[str]:
-    """Return the attempt directories the workstation lacks for `request`, in path order.
-
-    The result holds the finished ones the run directory holds as real directories. An export Job
-    mounts the first `MAX_ATTEMPTS`.
-    """
+    """Return the attempt directories the workstation lacks for `request`, in path order."""
     attempts = []
     for parent, number in finished_attempts(record):
         if number in request.held.get(parent, ()):
             continue
         relative = f"{parent}/attempt-{number}"
         path = directory / relative
-        # The controller made every part itself; a link would point an export elsewhere.
+        # A link would point an export elsewhere.
         parts = [
             directory / Path(*relative.split("/")[:n]) for n in range(1, relative.count("/") + 2)
         ]
@@ -269,10 +231,7 @@ def in_flight(answer: Mapping[str, Any]) -> bool:
 
 
 def kept(answers: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Return the newest `KEPT_ANSWERS` answers and the ones dropped.
-
-    An answer in flight is dropped last, so the workstation that waits on it still finds it.
-    """
+    """Return the newest `KEPT_ANSWERS` answers and the ones dropped, an answer in flight last."""
     found = [dict(answer) for answer in answers]
     dropped = []
     while len(found) > KEPT_ANSWERS:
@@ -298,10 +257,7 @@ def job(
 ) -> dict[str, Any]:
     """Return the export Job of `request`.
 
-    The Job mounts the run record and the first `MAX_ATTEMPTS` of `attempts` read-only, and reports
-    more to come when it leaves some out. `runs` is the run directory's path on the state volume.
-    The fleet owns the Job, so it goes with the fleet, but does not control it. Stopping the fleet
-    therefore leaves an export that copies the evidence of the stop free to finish.
+    The fleet owns the Job without controlling it, so stopping the fleet leaves an export to finish.
     """
     name = job_name(owner.uid, request.nonce)
     capped = len(attempts) > MAX_ATTEMPTS

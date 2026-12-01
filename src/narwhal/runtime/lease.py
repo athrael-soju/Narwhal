@@ -1,8 +1,4 @@
-"""Ownership leases for fenced router failover, and the file-backed lease of SSH hosts.
-
-`RouterLease` is what the router needs from a lease. `FileLease` implements it on shared
-storage, and `kubernetes_lease.KubernetesLease` on a `coordination.k8s.io` Lease.
-"""
+"""Ownership leases for fenced router failover, and the file-backed lease of SSH hosts."""
 
 from __future__ import annotations
 
@@ -22,14 +18,11 @@ from typing import Protocol, TextIO
 
 from ..contracts import LEASE, ContractVersionError, validate_document, versioned
 
-# Seconds between attempts on a held coordination lock. A blocking lock on a network file
-# system waits out the client's retry backoff instead, which can outlast the lease itself.
+# Seconds between attempts on a held lock. A blocking NFS lock waits out a longer backoff.
 LOCK_RETRY_S = 0.01
-# Seconds of relative clock skew between router hosts that a lease reserves before its expiry
-# by default. The deployment's lease check fails a pair whose hosts' clocks differ by more.
+# Seconds of clock skew between router hosts that a lease reserves before expiry.
 DEFAULT_SAFETY_MARGIN_S = 1.0
-# A lease temporary file older than this many lease TTLs lost its writer mid-write: a live
-# writer renames its temporary file within one write.
+# A temporary file older than this many TTLs lost its writer mid-write.
 ORPHAN_TTLS = 10
 
 
@@ -37,9 +30,7 @@ def _boot_clock() -> float:
     return time.clock_gettime(time.CLOCK_BOOTTIME)
 
 
-# The clock a lease fences on. CLOCK_MONOTONIC stops while the host is suspended, so a holder that
-# resumes would count its deadline as unexpired. CLOCK_BOOTTIME keeps counting. Where
-# CLOCK_BOOTTIME does not exist, the monotonic clock is the best this host has.
+# CLOCK_BOOTTIME keeps counting while the host is suspended and CLOCK_MONOTONIC does not. Prefer it.
 FENCE_CLOCK: Callable[[], float] = (
     _boot_clock if hasattr(time, "CLOCK_BOOTTIME") else time.monotonic
 )
@@ -62,10 +53,7 @@ class LeaseRecord:
 class RouterLease(Protocol):
     """The lease one router of a pair holds while it controls the fleet.
 
-    `claim` takes a free or expired lease and advances its epoch, `renew` keeps it, and
-    `release` frees it after the router has stopped controlling the fleet. `valid` is the fence:
-    the router admits traffic only while it is true, and it turns false on the router's own
-    monotonic clock before any other router can claim the lease.
+    `valid` is the fence: it turns false on the router's monotonic clock before another claims.
     """
 
     holder: str
@@ -92,9 +80,7 @@ class RouterLease(Protocol):
 class FileLease:
     """Coordinate one active router through a shared POSIX lock and JSON file."""
 
-    # A standby never starts the pair cold on a lease file. Over NFS two routers can both miss a
-    # file that another router just wrote, and both claim epoch 1. A first start applies the
-    # cold-start rule and the witness instead.
+    # A standby never starts the pair cold on a lease file: over NFS two routers both claim epoch 1.
     cold_start = False
 
     def __init__(
@@ -146,17 +132,9 @@ class FileLease:
         return 0.0
 
     def remove_orphans(self) -> list[Path]:
-        """Remove this lease's temporary files that a writer left when it died mid-write.
-
-        The method removes only regular files whose names match the temporary names that
-        `_write_unlocked` and `_storage_now` create for this lease file, and that were last
-        modified more than `ORPHAN_TTLS` lease TTLs before the lease storage's own clock. It
-        touches nothing else in the directory. It holds the lease lock, so no writer of this lease
-        is mid-write meanwhile.
-        """
+        """Remove this lease's temporary files that a writer left when it died mid-write."""
         name = re.compile(rf"\.{re.escape(self.path.name)}\.[0-9]+\.[0-9a-f]{{32}}\.(tmp|now)")
         with self._locked():
-            # File times on shared storage come from its server's clock, not this host's.
             cutoff = self._storage_now() - ORPHAN_TTLS * self.ttl_s
             entries = sorted(self.path.parent.iterdir())
             return [entry for entry in entries if self._orphaned(entry, name, cutoff)]
@@ -266,13 +244,11 @@ class FileLease:
     def _locked(self, deadline: float | None = None) -> Iterator[TextIO]:
         """Hold the coordination lock, waiting until the monotonic deadline at most.
 
-        The default deadline is one lease validity period from now. A renewal passes the
-        holder's own deadline, so a lock it cannot take in time fences the holder.
+        A renewal passes the holder's own deadline, so a lock it cannot take in time fences it.
         """
         if deadline is None:
             deadline = self._monotonic_clock() + self.ttl_s - self.safety_margin_s
-        # The lease directory is shared storage. A missing one is a missing mount, and creating
-        # it would give this host a lease of its own.
+        # A missing lease directory is a missing mount. Creating it would give this host a lease.
         if not self.path.parent.is_dir():
             raise LeaseError(f"lease directory {self.path.parent} does not exist")
         if self.witness is not None and not self.witness.is_file():

@@ -46,18 +46,16 @@ from .host_process import process_clock
 from .pod_identity import pod_clock, read_pod
 from .residency import ResidencyIndex
 from .residency_feed import ResidencyFeed
+from .trust import connection_hooks
 
 ATTESTATION_PATH = "/v1/attestation"
 PROCESS_PATH = "/v1/process"
 RESIDENCY_PATH = "/v1/residency"
 HCA_PATH = "/v1/hca"
-# A Kubernetes engine pod's records and published attestation. Its sidecar serves them to the
-# gate Jobs, because the pod keeps them in an emptyDir that no Job mounts.
 EVIDENCE_PATH = "/v1/pod-evidence"
-# The kernel's RDMA device tree, and the file that identifies the running host boot.
+ENGINE_METRICS_PATH = "/v1/engine-metrics"
 INFINIBAND = Path("/sys/class/infiniband")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
-# Socket names inside the launch plan's cache-event directory. The launcher uses the same.
 EVENTS_SOCKET = "events.sock"
 REPLAY_SOCKET = "replay.sock"
 
@@ -92,6 +90,10 @@ class EngineIdentityReader(ABC):
         *,
         process_start: float | None = None,
     ) -> EngineIdentity: ...
+
+    async def process_start(self, client: httpx.AsyncClient, base: str) -> float:
+        """Return the process start that the engine at `base` publishes, with no credential."""
+        return (await self.read(client, base)).process_start_time_seconds
 
     def sequence_limit(self, attestation: Any) -> int | None:
         if self.sequence_flag is None:
@@ -218,6 +220,7 @@ async def fetch_engine_identity(
     reader: EngineIdentityReader | None = None,
     attestation_url: str | None = None,
     process: Callable[[], float] | None = None,
+    event_hooks: Mapping[str, list[Callable[[httpx.Request], Awaitable[None]]]] | None = None,
 ) -> EngineIdentity:
     if reader is None:
         reader = load_backend(DEFAULT_BACKEND).identity
@@ -232,7 +235,9 @@ async def fetch_engine_identity(
             )
         else:
             raise ValueError("the engine publishes no process start; read it through its sidecar")
-    async with httpx.AsyncClient(timeout=timeout_s, transport=transport, headers=headers) as client:
+    async with httpx.AsyncClient(
+        timeout=timeout_s, transport=transport, headers=headers, event_hooks=event_hooks
+    ) as client:
         return await reader.read(client, engine_base, process_start=start)
 
 
@@ -243,6 +248,7 @@ async def fetch_spec_identity(
     timeout_s: float | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     headers: dict[str, str] | None = None,
+    event_hooks: Mapping[str, list[Callable[[httpx.Request], Awaitable[None]]]] | None = None,
 ) -> EngineIdentity:
     # None takes the health timeout and engine key headers of the fleet. {} sends no headers.
     return await fetch_engine_identity(
@@ -252,6 +258,7 @@ async def fetch_spec_identity(
         headers=cfg.engine_headers() if headers is None else headers,
         reader=load_backend(cfg.backend).identity,
         attestation_url=spec.attestation_url,
+        event_hooks=event_hooks,
     )
 
 
@@ -295,10 +302,6 @@ async def attest_identity(
 ) -> AttestedIdentity:
     """Read the live identity of `spec` and verify its attestation, `payload`, against it.
 
-    The version and process start are read with no credential where the engine serves them
-    without one. Otherwise the engine gets `headers`, the fleet's engine headers by default. The
-    check holds when `payload` verifies against the contract and the sidecar's process start and,
-    with `trusted_start`, that start is the one the caller trusted. `identify` reads the identity.
     Unreadable evidence raises `httpx.HTTPError` or `ValueError`.
     """
     contract = cfg.engine_contract
@@ -365,11 +368,7 @@ async def read_process_start_of(
     transport: httpx.AsyncBaseTransport | None = None,
     identify: IdentityRead | None = None,
 ) -> float:
-    """Read the engine's live process start with no credential, from the engine or its sidecar.
-
-    `identify` reads an engine that publishes its process start, as `fetch_spec_identity` does
-    by default.
-    """
+    """Read the engine's live process start with no credential, from the engine or its sidecar."""
     timeout = cfg.health_timeout_s if timeout_s is None else timeout_s
     if not load_backend(cfg.backend).identity.reports_process_start:
         if not spec.attestation_url:
@@ -382,16 +381,35 @@ async def read_process_start_of(
     return identity.process_start_time_seconds
 
 
+async def process_start_over(
+    client: httpx.AsyncClient, cfg: FleetConfig, spec: EngineSpec
+) -> float:
+    """Read the engine's live process start over `client`, from the engine or its sidecar.
+
+    The read is one request with no credential. `client` stays open across reads.
+    """
+    reader = load_backend(cfg.backend).identity
+    if reader.reports_process_start:
+        return await reader.process_start(client, spec.url)
+    if not spec.attestation_url:
+        raise ValueError(f"{spec.iid}: attestation_url is not configured")
+    return await read_process_start(spec.attestation_url, client=client)
+
+
 async def read_process_start(
     attestation_url: str,
     *,
     timeout_s: float = 5.0,
     transport: httpx.AsyncBaseTransport | None = None,
+    client: httpx.AsyncClient | None = None,
 ) -> float:
     url = httpx.URL(attestation_url).copy_with(path=PROCESS_PATH, query=None)
-    async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
+    if client is None:
+        async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as owned:
+            response = await owned.get(url)
+    else:
         response = await client.get(url)
-        response.raise_for_status()
+    response.raise_for_status()
     value = response.json().get("process_start_time_seconds")
     if not isinstance(value, int | float) or isinstance(value, bool) or not math.isfinite(value):
         raise ValueError(f"{url} returned no process start time")
@@ -404,10 +422,9 @@ async def read_hca_counters(
     timeout_s: float = 5.0,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any] | None:
-    """Read the engine's HCA port counters from its sidecar, or None when it sends KV through none.
+    """Read the engine's HCA port counters from its sidecar, or None without a port.
 
-    A reading whose counter the sidecar could not read has a null `port_xmit_data` and its
-    `counter_error`.
+    A port without the counter file sets `counter_missing`.
     """
     url = httpx.URL(attestation_url).copy_with(path=HCA_PATH, query=None)
     async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
@@ -430,6 +447,7 @@ async def read_hca_counters(
         or not isinstance(payload.get("boot_id"), str)
         or not payload["boot_id"]
         or ("host" in payload and (not isinstance(payload["host"], str) or not payload["host"]))
+        or ("counter_missing" in payload and payload["counter_missing"] is not True)
         or not (
             (type(payload.get("port_xmit_data")) is int and payload["port_xmit_data"] >= 0)
             or (
@@ -449,11 +467,6 @@ def attested_launch(payload: Any) -> dict[str, Any]:
     return launch if isinstance(launch, dict) else {}
 
 
-# The attested launch fields that must match across the fleet: the SHA-256 of the config.json
-# of the checkpoint, the digest of every model file that the launch reads, and the SHA-256 of
-# a model file that the launch names. A launch that names no model file attests no
-# model_sha256, and the absent field compares as None. model_revision is a label, so the
-# comparison leaves it out.
 MODEL_IDENTITY_FIELDS = ("model_config_sha256", "model_tree_sha256", "model_sha256")
 
 
@@ -474,7 +487,6 @@ def model_disagreement(models: Mapping[str, Mapping[str, Any]]) -> str:
 
 
 def attested_option(payload: Any, name: str) -> str | None:
-    # The first value of a launch flag, given as `name value` or `name=value`.
     args = attested_launch(payload).get("args")
     if not isinstance(args, list):
         return None
@@ -496,7 +508,6 @@ async def attested_launches(
     timeout_s: float,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, dict[str, Any]]:
-    # Each engine's attested launch record holds its handoff and role-switch settings.
     launches: dict[str, dict[str, Any]] = {}
     async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
         for spec in specs:
@@ -606,11 +617,7 @@ def verify_attestation(
 
 @dataclass(frozen=True)
 class HcaPort:
-    """The RDMA device port that an engine sends its KV through, and the host it is on.
-
-    `host` names the host of the engine where the deployment knows it, such as the node of a
-    Kubernetes engine pod. The boot ID of the kernel tells apart engines that have no `host`.
-    """
+    """The RDMA device port that an engine sends its KV through, and the host it is on."""
 
     device: str
     port: int
@@ -626,10 +633,7 @@ class HcaPort:
     def counters(self) -> dict[str, Any]:
         """Return the port's transmit counter, the host's boot ID and its name when it has one.
 
-        The counter is in the 4-octet words of the kernel. A counter that cannot be read leaves
-        `port_xmit_data` null and names the reason in `counter_error`. The port and the host
-        still tell which engines share the host. An RDMA device that a network namespace other
-        than the host's sees has no port counters.
+        A port without the counter file sets `counter_missing`.
         """
         boot_id = BOOT_ID.read_text().strip()
         if not boot_id:
@@ -651,6 +655,8 @@ class HcaPort:
                     "as a node that runs as a container on a shared kernel; the counter exists "
                     "only on the machine itself"
                 )
+            if port.is_dir() and isinstance(exc, FileNotFoundError):
+                reading["counter_missing"] = True
             return {**reading, "port_xmit_data": None, "counter_error": error}
         if not words.isdigit():
             return {
@@ -685,36 +691,49 @@ def build_app(
     kubelet: Callable[[], dict[str, int]] | None = None,
     headers: Mapping[str, str] | None = None,
     evidence: Callable[[], dict[str, Any]] | None = None,
+    metrics_path: str | None = None,
 ) -> FastAPI:
-    """Return the sidecar app.
-
-    `headers` is the engine's authorization header. It goes with every request that the sidecar
-    sends the engine, and never to a sidecar. With `evidence`, a pod's sidecar serves the evidence
-    of the pod on EVIDENCE_PATH to a caller that sends `headers` when the engine has a key.
-    """
+    """Return the sidecar app."""
     app = FastAPI(title="narwhal-engine-attestation")
-    # Each sidecar process serves its own epoch.
     epoch = uuid4().hex
+    identity_reader = reader or load_backend(DEFAULT_BACKEND).identity
+    guarded = identity_reader.identity_needs_key and bool(headers)
+
+    def changed() -> HTTPException:
+        return HTTPException(
+            status_code=503, detail="engine process changed; restart the attestation sidecar"
+        )
+
+    async def bound_process() -> None:
+        if process is None:
+            raise ValueError("an engine that guards its routes needs a process clock")
+        if await asyncio.to_thread(process) != bound_identity.process_start_time_seconds:
+            raise changed()
+
+    keyed_hooks = connection_hooks(bound_process)
 
     async def current_identity() -> EngineIdentity:
+        keyed, clock, hooks = None, process, None
         try:
+            if guarded:
+                await bound_process()
+                start = bound_identity.process_start_time_seconds
+                keyed, clock, hooks = headers, lambda: start, keyed_hooks
             current = await fetch_engine_identity(
                 engine_base,
                 timeout_s=timeout_s,
                 transport=transport,
-                headers=headers,
-                reader=reader,
-                process=process,
+                headers=keyed,
+                reader=identity_reader,
+                process=clock,
+                event_hooks=hooks,
             )
         except (httpx.HTTPError, OSError, ValueError, subprocess.SubprocessError) as exc:
             raise HTTPException(
                 status_code=503, detail=f"engine identity unreadable: {exc}"
             ) from exc
         if current != bound_identity:
-            raise HTTPException(
-                status_code=503,
-                detail="engine process changed; restart the attestation sidecar",
-            )
+            raise changed()
         return current
 
     @app.get("/health")
@@ -739,6 +758,31 @@ def build_app(
         pod = await asyncio.to_thread(kubelet) if kubelet is not None else None
         text = "".join(line + "\n" for line in render_restarts(counts, pod))
         return Response(content=text, media_type=CONTENT_TYPE)
+
+    if metrics_path is not None:
+
+        @app.get(ENGINE_METRICS_PATH, summary="The engine's metrics, read with its key")
+        async def engine_metrics() -> Response:
+            try:
+                if guarded:
+                    await bound_process()
+                async with httpx.AsyncClient(
+                    timeout=timeout_s,
+                    transport=transport,
+                    headers=headers if guarded else None,
+                    event_hooks=keyed_hooks if guarded else None,
+                ) as client:
+                    response = await client.get(engine_base.rstrip("/") + metrics_path)
+            except (httpx.HTTPError, OSError, ValueError, subprocess.SubprocessError) as exc:
+                raise HTTPException(
+                    status_code=503, detail=f"engine metrics unreadable: {exc}"
+                ) from exc
+            if response.status_code != 200:
+                raise HTTPException(
+                    status_code=503, detail=f"engine metrics returned HTTP {response.status_code}"
+                )
+            media = response.headers.get("content-type", CONTENT_TYPE)
+            return Response(content=response.content, media_type=media)
 
     @app.get(ATTESTATION_PATH)
     async def attestation() -> dict[str, Any]:
@@ -809,16 +853,11 @@ def _kubelet(pod: str | None) -> Callable[[], dict[str, int]] | None:
     return restarts.Cached(lambda: restarts.pod_restarts(read_pod(namespace, name)))
 
 
-# How often a pod sidecar checks that the engine process it serves still runs.
 POD_WATCH_S = 1.0
 
 
 def watch_process(process: Callable[[], float]) -> None:
-    """Stop this sidecar once the engine process that `process` clocks has ended.
-
-    In a pod, the kubelet then restarts the sidecar, which serves the replacement engine
-    container's own attestation.
-    """
+    """Stop this sidecar once the engine process that `process` clocks has ended."""
 
     def watch() -> None:
         while True:
@@ -839,13 +878,7 @@ def main(
     engine_headers: Mapping[str, str] | None = None,
     evidence: Callable[[], dict[str, Any]] | None = None,
 ) -> int:
-    """Run the sidecar.
-
-    `engine_headers` is the engine's authorization header. It goes with every request to the
-    engine, and the contract tool passes the headers of its launch. Without it, the header holds
-    the key in the variable that `--engine-key-env` names. `evidence` is the evidence of a pod
-    sidecar, which `build_app` serves.
-    """
+    """Run the sidecar."""
     parser = argparse.ArgumentParser(description=__doc__)
     add_version_argument(parser)
     parser.add_argument("--document", required=True, help="attestation document JSON")
@@ -867,8 +900,8 @@ def main(
     parser.add_argument(
         "--engine-key-env",
         metavar="NAME",
-        help="environment variable holding the engine API key, sent as a bearer token on "
-        "every request to the engine",
+        help="environment variable holding the engine API key, sent as a bearer token on the "
+        "identity reads that need it",
     )
     parser.add_argument(
         "--kv-events",
@@ -993,6 +1026,7 @@ def main(
                 kubelet=_kubelet(args.pod),
                 headers=headers,
                 evidence=evidence,
+                metrics_path=backend.metrics.path,
             ),
             host=args.host,
             port=args.port,

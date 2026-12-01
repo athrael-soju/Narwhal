@@ -15,7 +15,7 @@ from ...engines.host_process import started_at_seconds
 from .. import stages
 from .backend import cache_capture, plan_launcher
 from .check import read_checked, require_checked
-from .docker import _docker_owner, docker, run_runtime_script
+from .docker import _docker_owner, container_output, docker, run_runtime_script
 from .plan import (
     check_model_files,
     config_files_changed,
@@ -29,9 +29,8 @@ from .plan import (
 )
 from .runtime import digest, write_private
 
-# Readiness budget for each engine of a shared start.
 READY_SECONDS = 180
-# Docker options that enable the cache capture hook in a serving container.
+FAILURE_LOG_LINES = 200
 CONTAINER_CAPTURE_ENV = (
     "--env",
     "NARWHAL_CAPTURE_CACHE=1",
@@ -40,9 +39,7 @@ CONTAINER_CAPTURE_ENV = (
     "--env",
     "NARWHAL_CACHE_OUTPUT=/tmp/narwhal-cache-layout.json",
 )
-# What later stages write into a launch directory from the engine its start recorded: the live
-# cache layout, a sizing run's layout, and the attestation attempts and the published attempt.
-# Once one exists, the directory's engine has given evidence, and its start stays.
+# Once one of these exists, the directory's engine has given evidence and its start stays.
 USED_RECORDS = (
     "cache-layout.json",
     "cache-layout.pending.json",
@@ -50,7 +47,6 @@ USED_RECORDS = (
     "attestation",
     "published-attestation.json",
 )
-# Where `release_unrecorded` keeps the start records of a start it took back, by container ID.
 RELEASED = "released-starts"
 
 
@@ -104,11 +100,7 @@ def used_records(run: Path) -> list[str]:
 def release_unrecorded(run: Path, plan: dict) -> None:
     """Take back a start of `run` that no deployment run recorded, so the plan starts again.
 
-    The caller vouches that it recorded no engine from this directory. An interrupted start can
-    leave a container with or without `container.id`, so every container of this directory
-    that carries the plan's name goes, with the one `container.id` names. Once they are gone,
-    the start records move to `released-starts/<container ID>/`. A directory whose engine
-    gave a later stage evidence keeps its start: that evidence names the engine.
+    The caller vouches that it recorded no engine from this directory.
     """
     if used := used_records(run):
         raise ValueError(
@@ -155,10 +147,7 @@ def release_unrecorded(run: Path, plan: dict) -> None:
 def start(
     run: Path, plan: dict, ready_seconds: int | None = None, *, replace_unrecorded: bool = False
 ) -> None:
-    """Start the plan's container. With `ready_seconds`, wait that long for its `/health`.
-
-    With `replace_unrecorded`, first take back a start of `run` that its caller never recorded.
-    """
+    """Start the plan's container. With `ready_seconds`, wait that long for its `/health`."""
     if replace_unrecorded:
         require_checked(run, plan)
         release_unrecorded(run, plan)
@@ -172,6 +161,17 @@ def start(
         return
     wait_ready(run, plan, cid, ready_seconds)
     print(f"{plan['role']}: container started and its health endpoint answered.")
+
+
+def print_output(run: Path, plan: dict) -> None:
+    """Print the last FAILURE_LOG_LINES lines of the output of the container `start` recorded.
+
+    The launch's credentials are redacted.
+    """
+    cid = (run / "container.id").read_text().strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", cid):
+        raise ValueError("container.id does not hold a container ID")
+    print(container_output(run, plan, cid, "--tail", str(FAILURE_LOG_LINES)), end="")
 
 
 def gpu_memory(gpu_uuid: str) -> dict[str, int]:
@@ -299,12 +299,7 @@ def distinct_roles_and_ports(selected: list[tuple[Path, dict]]) -> None:
 
 
 def _answering_process(run: Path, plan: dict, state: dict) -> str:
-    """Return why the process that answered the engine's endpoint is not the container's, or "".
-
-    An endpoint answers for whichever process holds its port, such as an engine left running
-    from an earlier start. Where the backend publishes its process start in /metrics, as the
-    probe and the attestation read it, that start must be the container's.
-    """
+    """Return why the process that answered the engine's endpoint is not the container's, or ""."""
     # The evidence module imports the native engine start, which imports this module.
     from ..attestation_contract.evidence import CONTAINER_START_TOLERANCE_S
 
@@ -334,8 +329,7 @@ _EXCEPTION = re.compile(r"\b[A-Z]\w*(?:Error|Exception): .+")
 def exit_cause(logs: str) -> str:
     """Return the engine's last exception line, as the cause a stage reports for a failure.
 
-    A warning printed at shutdown can follow the exception, and a wrapper that only points back
-    at it ("See root cause above") can too, so neither is the cause.
+    A shutdown warning or a wrapper like "See root cause above" can follow it; neither is the cause.
     """
     for line in reversed(logs.splitlines()):
         found = _EXCEPTION.search(line)
@@ -359,7 +353,7 @@ def wait_ready(run: Path, plan: dict, cid: str, seconds: int) -> None:
             docker(["inspect", "--format", "{{json .State}}", cid], run, "launch.log")
         )
         if not state.get("Running"):
-            logs = docker(["logs", "--tail", "200", cid], run, "launch.log", include_stderr=True)
+            logs = container_output(run, plan, cid, "--tail", str(FAILURE_LOG_LINES))
             message = f"{plan['role']}: container exited {state.get('ExitCode')}: {logs[-2000:]}"
             cause = exit_cause(logs)
             raise ValueError(f"{message}\n{plan['role']}: {cause}" if cause else message)

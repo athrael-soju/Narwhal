@@ -1,8 +1,4 @@
-"""Stage graphs: the stages of a run, the facts they read and produce, and their rerun rules.
-
-A graph is data. The runner reads it to order stages, to decide which recorded stages still
-hold, and to rerun the stages a changed fact names. Documentation renders from the same data.
-"""
+"""Stage graphs: the stages of a run, the facts they read and produce, and their rerun rules."""
 
 from __future__ import annotations
 
@@ -46,16 +42,7 @@ class Relation:
 class Stage:
     """One stage: its scope, the stages it runs after, and the facts it produces.
 
-    With `capability`, the stage runs only for the instances that the topology names as having it,
-    such as the engines whose backend captures a cache layout.
-
-    With `reusable`, a new run directory may copy the stage's evidence from an earlier run instead
-    of running the stage. Every digest that reruns the stage must match the earlier run's. A stage
-    that proves the live fleet, such as a fabric measurement or an attestation, is never reusable.
-
-    With `concurrent`, a runner may run the stage's instances at once. The instances must share
-    no input, measure nothing that another instance could disturb, and be several. A concurrent
-    stage is never reusable.
+    A `reusable` stage never proves the live fleet, and a `concurrent` stage is never reusable.
     """
 
     name: str
@@ -73,12 +60,7 @@ class Stage:
 class Rerun:
     """A stage a changed fact reruns, and which of its instances.
 
-    With `via`, the relation names the instances. With `every`, every instance reruns. A
-    product that reruns the stage producing it uses `every` and reruns the other instances.
-    Without `via` and `every`, a stage in the fact's scope reruns for the same instance, and a
-    stage in another scope reruns for every instance. With `onward`, every stage after `stage`
-    reruns too. Only a single-scope fact uses `onward`. `note` is documentation only, such as
-    how the stage reruns.
+    Without `via` and `every`, a same-scope stage reruns for the same instance, any other for all.
     """
 
     stage: str
@@ -92,12 +74,7 @@ class Rerun:
 class Fact:
     """A value whose digest the run record keeps for each stage the fact reruns.
 
-    An input comes from the run's inputs. A product is a value its producing stage returns.
-    A live product is also observed again on every run, because it can change when no stage
-    runs, such as a process identity or a network route.
-
-    A `per_run` input names the run itself, such as a Kubernetes fleet's uid, and not anything
-    that a stage measures. Reuse of an earlier run's evidence therefore leaves it out.
+    A `per_run` input is left out when a run reuses an earlier run's evidence.
     """
 
     name: str
@@ -193,13 +170,7 @@ class StageGraph:
         return canonical_digest(self.document())
 
     def markdown(self, capabilities: Mapping[str, str], docs: str = "") -> str:
-        """Return the stage table and the rerun table, as Markdown for a documentation page.
-
-        `capabilities` names, for each stage capability, where the stage runs, such as the backends
-        that have it. `docs` is the page's relative path to `docs/`, where the gate section
-        links start. A graph with a reusable stage adds a `Reusable` column, and one with a
-        concurrent stage adds a `Concurrent` column.
-        """
+        """Return the stage table and the rerun table, as Markdown for a documentation page."""
         used = {stage.capability for stage in self.stages.values() if stage.capability}
         if missing := sorted(name for name in used if name not in capabilities):
             raise ValueError(f"no description for capabilities: {', '.join(missing)}")
@@ -231,7 +202,6 @@ class StageGraph:
         return "\n".join(lines) + "\n"
 
     def _reruns_text(self, fact: Fact, capabilities: Mapping[str, str]) -> str:
-        # Each qualifier groups the stages it applies to, in the order the rule lists them.
         groups: dict[str, list[str]] = {}
         for rerun in fact.reruns:
             name = f"`{rerun.stage}`" + self._where(rerun.stage, " ", capabilities)

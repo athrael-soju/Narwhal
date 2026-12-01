@@ -1,15 +1,4 @@
-"""Start, check and stop the long-lived processes that a deployment leaves running.
-
-Each target has one supervisor, and neither falls back to the other. On SSH hosts,
-`Containers` runs each process as a detached container that Docker's `on-failure` restart
-policy restarts. `narwhal dev` runs detached process groups through `ProcessGroups`, which
-nothing restarts.
-
-A supervisor returns an identity when it starts a process. `check` compares a recorded
-identity with the live process. `confirm` turns a restart, by Docker or by hand, into a
-new identity once the caller's functional check passes. `stop` signals only a process whose recorded
-identity still matches.
-"""
+"""Start, check and stop the long-lived processes that a deployment leaves running."""
 
 from __future__ import annotations
 
@@ -26,19 +15,14 @@ from typing import ClassVar, Generic, Literal, Protocol, TypeVar
 from ..observability.restarts import CONTAINER_ENV
 from . import native_engine, stages
 
-# Names become part of a container name, so they stay within its safe characters.
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 RUN_ID = re.compile(r"[0-9a-f]{32}")
 ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 BOOT_ID = "/proc/sys/kernel/random/boot_id"
-# Both targets send SIGKILL this long after SIGTERM. A process that drains for longer gets its drain
-# on top, as `stop_timeout` gives it.
+# Both targets send SIGKILL this long after SIGTERM; a longer drain adds `stop_timeout`.
 STOP_GRACE_SECONDS = 10
 COMMAND_TIMEOUT_SECONDS = 60.0
-# Writes standard input to a new file at $1, private to the user. It refuses any existing path,
-# symbolic links and directories included. mktemp creates the draft exclusively at mode 0600, and
-# `ln -T` fails when $1 exists instead of linking inside a directory. The draft is removed on every
-# exit, signals included.
+# Writes stdin to a new private file at $1 and refuses any existing path, symlinks included.
 _CREATE_PRIVATE = (
     'draft=$(mktemp "$1.XXXXXXXX") || exit 1; '
     "trap 'rm -f \"$draft\"' EXIT; trap 'exit 1' HUP INT TERM; "
@@ -48,12 +32,7 @@ State = Literal["running", "restarted", "pending", "stopped", "mismatch"]
 
 
 def stop_timeout(drain_seconds: float) -> int:
-    """Return the whole seconds to allow a process that drains after SIGTERM.
-
-    `drain_seconds` is the longest the process drains, as a router does while it finishes its
-    requests in flight. The total is the drain rounded up, plus STOP_GRACE_SECONDS for what the
-    process does after it.
-    """
+    """Return the whole seconds to allow a process that drains after SIGTERM."""
     if not (math.isfinite(drain_seconds) and drain_seconds >= 0):
         raise ValueError(f"a drain of {drain_seconds!r} seconds is not finite and nonnegative")
     return math.ceil(drain_seconds) + STOP_GRACE_SECONDS
@@ -68,11 +47,7 @@ class IdentityMismatch(SupervisionError):
 
 
 class NotRestarted(SupervisionError):
-    """The recorded process neither runs nor restarted.
-
-    It stopped, or another start holds its container or process group. The message says which.
-    `gone` says whether nothing is left of it, as after a stop that removed it.
-    """
+    """The recorded process neither runs nor restarted. `gone`: nothing is left of it."""
 
     def __init__(self, detail: str, gone: bool = False) -> None:
         super().__init__(detail)
@@ -83,14 +58,7 @@ class NotRestarted(SupervisionError):
 class ProcessSpec:
     """One long-lived process, run from `cwd` with its output in `log`.
 
-    A process group starts a fresh log. A container keeps its output in Docker, which
-    `docker logs` reads, so it does not use `log`.
-
-    `environment` adds variables to the target's base environment: the supervising
-    process's own for process groups, and none for containers, which get only these.
-
-    `stop_timeout_s` is how long a container's process has after SIGTERM before Docker sends
-    SIGKILL, its `--stop-timeout`. Process groups stop with their supervisor's grace.
+    `environment` adds to the target's base environment; containers get only these.
     """
 
     name: str
@@ -134,13 +102,7 @@ class ProcessGroup:
 
 @dataclass(frozen=True)
 class DockerContainer:
-    """One detached container that Docker's `on-failure` restart policy supervises.
-
-    `container` is its name, and `container_id` names that container and no later one of the same
-    name. `started_at` is Docker's `State.StartedAt`, which moves on every restart, by the policy or
-    by hand. `restarts` is its `RestartCount`, which counts the policy's restarts only. `image_id`
-    is the image the container runs.
-    """
+    """One detached container that Docker's `on-failure` restart policy supervises."""
 
     container: str
     container_id: str
@@ -194,17 +156,7 @@ def identity_from_record(record: Mapping[str, object]) -> ProcessGroup | DockerC
 
 @dataclass(frozen=True)
 class Observation(Generic[Identity]):
-    """What `check` found for a recorded identity.
-
-    - `running`: the recorded process is live, and `identity` is the record.
-    - `restarted`: the process restarted since the record, automatically or by hand, and
-      `identity` is the new invocation. The caller repeats its functional check before
-      recording it.
-    - `pending`: the container is waiting to restart.
-    - `stopped`: nothing runs under the recorded identity. `gone` says that nothing is left
-      of it either, such as a container that was removed.
-    - `mismatch`: something else holds the container or process group.
-    """
+    """What `check` found for a recorded identity."""
 
     state: State
     detail: str
@@ -233,9 +185,7 @@ class Supervisor(ABC, Generic[Identity]):
     def confirm(self, recorded: Identity, verify: Callable[[Identity], None]) -> Identity:
         """Return the identity to record after `verify` passes for a restarted process.
 
-        `verify` is the caller's functional check, such as the sidecar verification or the router's
-        `/health`. It raises when the restarted process fails it. A process that is not running, or
-        that changes again during `verify`, raises `SupervisionError`.
+        A process that stops or changes again during `verify` raises `SupervisionError`.
         """
         observation = self.check(recorded)
         if observation.state == "running":
@@ -251,8 +201,7 @@ class Supervisor(ABC, Generic[Identity]):
     def stop(self, recorded: Identity) -> bool:
         """Stop the recorded process; return False when nothing ran under its identity.
 
-        Raises `IdentityMismatch` without signalling anything when something else holds
-        the container or process group.
+        Raises `IdentityMismatch`, signalling nothing, when something else holds it.
         """
         observation = self.check(recorded)
         if observation.state == "mismatch":
@@ -271,15 +220,9 @@ class ProcessGroups(Supervisor[ProcessGroup]):
         self.grace_seconds = grace_seconds
 
     def start(self, spec: ProcessSpec) -> ProcessGroup:
-        """Start the group with a fresh log, as `narwhal dev` starts its processes.
-
-        A failed start raises the error that stopped it. When the group started but its identity
-        could not be read, the supervisor stops its members. `<name>-spawn.stage.json` beside the
-        log records that cleanup, where `narwhal dev` looks for interrupted helpers.
-        """
+        """Start the group with a fresh log, as `narwhal dev` starts its processes."""
         flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
         with os.fdopen(os.open(spec.log, flags, 0o600), "w") as output:
-            # Opening an existing log keeps its mode, so this makes it private.
             os.fchmod(output.fileno(), 0o600)
             child = subprocess.Popen(
                 spec.argv,
@@ -303,8 +246,6 @@ class ProcessGroups(Supervisor[ProcessGroup]):
 
     @staticmethod
     def _discard(child: subprocess.Popen, spec: ProcessSpec, error: BaseException) -> None:
-        # The group has no recorded identity yet, so its members are found as the stage
-        # runner finds a helper's.
         owned: dict[int, int] = {}
         try:
             with stages._reaper():
@@ -350,8 +291,7 @@ class ProcessGroups(Supervisor[ProcessGroup]):
 class Runner(Protocol):
     """Run a command on one host and return its exit status and text output.
 
-    A missing executable exits 127, as it does under a shell, so the same caller works
-    on this host and over SSH.
+    A missing executable exits 127, as it does under a shell.
     """
 
     def __call__(
@@ -378,9 +318,7 @@ def _output(result: subprocess.CompletedProcess[str]) -> str:
     return (result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}")[-2000:]
 
 
-# The label every supervised container carries, whose value is the run ID.
 RUN_LABEL = "io.narwhal.run"
-# `docker inspect` fields, one per line, so no value can run into another.
 _INSPECT = (
     "{{.Id}}\n{{.Image}}\n{{.State.Status}}\n{{.State.Running}}\n{{.State.Restarting}}\n"
     "{{.State.StartedAt}}\n{{.RestartCount}}\n"
@@ -401,15 +339,7 @@ class _ContainerState:
 
 
 class Containers(Supervisor[DockerContainer]):
-    """Detached containers on one host that Docker's `on-failure` restart policy restarts.
-
-    The containers are reached through `runner`. Each is `narwhal-<run_id>-<name>`, labelled with
-    the run ID. A start's `spec.argv` is the host command that replaces the container of the name
-    and prints the new container's ID, as `remote.supervised_argv` writes it. The container reads
-    its environment from a private file that the start creates for `docker run` and removes once the
-    container exists, so no variable value appears in an argument list. Docker keeps its output,
-    which `docker logs` reads. The container does not use `spec.log`.
-    """
+    """Detached containers on one host that Docker's `on-failure` restart policy restarts."""
 
     def __init__(self, run_id: str, runner: Runner = run_local):
         if not RUN_ID.fullmatch(run_id):
@@ -423,12 +353,7 @@ class Containers(Supervisor[DockerContainer]):
         return f"narwhal-{self.run_id}-{name}"
 
     def start(self, spec: ProcessSpec, *, environment_file: str = "") -> DockerContainer:
-        """Run `spec.argv` to replace this run's container of the name, and return the new identity.
-
-        The identity is that of the new container, once it runs. `environment_file` is where the
-        command's `docker run --env-file` reads the environment. The start writes it private to the
-        user and removes it whatever happens.
-        """
+        """Run `spec.argv` to replace this run's container of the name; return the new identity."""
         name = self.name(spec.name)
         if environment_file:
             self._run(
@@ -460,11 +385,7 @@ class Containers(Supervisor[DockerContainer]):
         )
 
     def discard(self, name: str) -> bool:
-        """Stop and remove this run's unrecorded container `name`, and return whether one existed.
-
-        A start interrupted after `docker run` and before its caller recorded the identity leaves
-        such a container. Its name carries the run ID, so no other run's can match.
-        """
+        """Stop and remove this run's unrecorded container `name`; return whether one existed."""
         return self._discard(self.name(name))
 
     def _discard(self, name: str) -> bool:
@@ -488,7 +409,8 @@ class Containers(Supervisor[DockerContainer]):
                 f"{name} is container {state.container_id[:12]}, not the recorded "
                 f"{recorded.container_id[:12]}: it was started again after the record",
             )
-        if state.restarts < recorded.restarts:
+        # `docker restart` resets the count to 0 and moves the start time.
+        if state.restarts < recorded.restarts and state.started_at == recorded.started_at:
             return Observation(
                 "mismatch",
                 f"{name} reports {state.restarts} automatic restarts, fewer than the recorded "
@@ -522,7 +444,6 @@ class Containers(Supervisor[DockerContainer]):
         self._rm(recorded.container_id, recorded.container)
 
     def _stop(self, container_id: str, name: str) -> None:
-        # `docker stop` waits for the stop timeout the container was created with.
         stopped = self.runner(["docker", "stop", container_id])
         if stopped.returncode and self._inspect_id(container_id) not in (None, False):
             raise SupervisionError(f"could not stop {name}: {_output(stopped)}")
@@ -579,11 +500,7 @@ class Containers(Supervisor[DockerContainer]):
 
 
 def check_docker_host(runner: Runner = run_local) -> list[str]:
-    """Return what keeps a host from running supervised containers, read-only and without root.
-
-    The causes are a Docker daemon the user cannot reach, and one in rootless mode or with a
-    remapped user namespace, which the host image refuses.
-    """
+    """Return what keeps a host from running supervised containers, read-only and without root."""
     info = runner(["docker", "info", "--format", "{{json .SecurityOptions}}"])
     if info.returncode == 127:
         return ["docker is not installed; install Docker Engine"]

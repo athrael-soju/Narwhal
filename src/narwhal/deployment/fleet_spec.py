@@ -1,16 +1,4 @@
-"""The fleet file: the one input format of `narwhal deploy`, on SSH hosts and on Kubernetes.
-
-A fleet file is a `NarwhalFleet` manifest, YAML or JSON, checked against
-`fleet_resource.SCHEMA`. On Kubernetes, narwhal applies it as written. On SSH hosts, `ssh_env`
-turns it into the deployment variables that `deploy.inputs()` checks and digests. It uses the
-file and the secrets file that `spec.ssh.secretsFile` names, as `fleet_resource.spec_env`
-does for the fleet controller. Digests, rerun rules and stages therefore depend on those
-variables and never on the file's layout.
-
-`MAPPING` names the field that replaces each variable the `.env` held. It drives the refusal
-of an `.env`, the messages that name fields instead of variables, and the table in the
-upgrade guide.
-"""
+"""The fleet file: the one input format of `narwhal deploy`, on SSH hosts and on Kubernetes."""
 
 from __future__ import annotations
 
@@ -51,7 +39,6 @@ from .fleet_resource import (
 )
 from .launch_engine.plan import API_KEY_ENV
 
-# The secrets file's keys, and the variable each one gives.
 SECRET_KEYS = {
     "routerToken": ROUTER_TOKEN_ENV,
     "engineKey": API_KEY_ENV,
@@ -61,8 +48,6 @@ PASSWORDS = "sshPasswords"
 # that `ssh_env` puts it in, which NARWHAL_MODEL_SOURCE_TOKEN_ENV names.
 MODEL_TOKEN = "modelToken"
 MODEL_TOKEN_VARIABLE = "FLEET_MODEL_TOKEN"
-# The engine launch policy, which a fleet sets as `spec.engines.launch` entries, for every
-# engine or as `NARWHAL_NODE_<n>_<name>` for one.
 LAUNCH_INPUTS = (
     "ENGINE_BACKEND",
     "ENGINE_CONNECTOR",
@@ -86,9 +71,6 @@ LAUNCH_INPUTS = (
     "GGUF_PLUGIN_EXTENSION_SHA256",
     "MODEL_CONFIG_SHA256",
 )
-# Variables `narwhal deploy` reads from the workstation's environment. They set how it
-# reaches a cluster, as KUBECONFIG does, and the cleanup budgets of the workstation's stage
-# runner, which `narwhal dev` shares. None is a deployment input.
 WORKSTATION = (
     "NARWHAL_KUBERNETES_CONTEXT",
     "NARWHAL_KUBECTL",
@@ -99,18 +81,13 @@ WORKSTATION = (
 WORKSTATION_NAME = re.compile(
     "|".join(re.escape(name) for name in WORKSTATION) + r"|NARWHAL_TRIAL_.*"
 )
-# The generated files the stages of `run` name for each other, and the standalone subcommands
-# find under `--config`.
 GENERATED = ("NARWHAL_HOSTS", "NARWHAL_FLEET", "NARWHAL_LAUNCH_CONFIG")
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 @dataclass(frozen=True)
 class Row:
-    """One row of the mapping: the variables a pattern matches, and the field that replaces them.
-
-    `node` marks a field of one engine, where `<n>` stands for the engine's number.
-    """
+    """One row of the mapping: the variables a pattern matches, and the field that replaces them."""
 
     pattern: str
     shown: str
@@ -512,10 +489,7 @@ def retired(env: Mapping[str, str]) -> list[str]:
 
 
 def terms(message: str) -> str:
-    """Return `message` with each deployment variable it names replaced by the fleet field.
-
-    A problem that `deploy.inputs()` finds in the variables then names what to change in the file.
-    """
+    """Return `message` with each deployment variable it names replaced by the fleet field."""
 
     def one(match: re.Match[str]) -> str:
         found = replacement(match[0])
@@ -526,18 +500,12 @@ def terms(message: str) -> str:
     return fleet_resource.VARIABLE.sub(one, message)
 
 
-# Reading files.
-
-
 class EnvFileRefused(InputError):
     """`--fleet` named an `.env`: each problem names a variable and the field replacing it."""
 
 
 def parse_env(text: str, source: str = ".env") -> dict[str, str]:
-    """Return the variables of an `.env` as the shell's `set -a; . ./.env` would set them.
-
-    It reads files of `NAME=value` lines with shell quoting and expands nothing.
-    """
+    """Return the variables of an `.env` as the shell's `set -a; . ./.env` would set them."""
     values: dict[str, str] = {}
     for number, line in enumerate(text.splitlines(), start=1):
         try:
@@ -556,18 +524,20 @@ def parse_env(text: str, source: str = ".env") -> dict[str, str]:
 
 
 def read_document(path: Path) -> dict[str, Any]:
-    """Return the fleet document in `path`.
-
-    An `.env` is refused, naming the field that replaces each variable it sets.
-    """
+    """Return the fleet document in `path`."""
     try:
         text = path.read_text()
     except UnicodeDecodeError:
         raise InputError([f"{path} is not a text file"]) from None
+    malformed = ""
     try:
         document = yaml.safe_load(text)
-    except yaml.YAMLError:
+    except yaml.YAMLError as error:
         document = None
+        mark = getattr(error, "problem_mark", None)
+        where = f" at line {mark.line + 1}" if mark is not None else ""
+        problem = getattr(error, "problem", None)
+        malformed = f"{path} is not valid YAML{where}" + (f": {problem}" if problem else "")
     if isinstance(document, dict) and ("apiVersion" in document or "kind" in document):
         return document
     try:
@@ -583,6 +553,8 @@ def read_document(path: Path) -> dict[str, Any]:
                 *problems,
             ]
         )
+    if malformed:
+        raise InputError([malformed])
     raise InputError([f"{path} holds no {KIND}: give apiVersion {API_VERSION} and kind {KIND}"])
 
 
@@ -615,7 +587,6 @@ def check_document(document: Mapping[str, Any], *, target: str) -> list[str]:
         )
     engines = spec.get("engines") if isinstance(spec, dict) else None
     if target == "ssh" and isinstance(engines, dict):
-        # Kubernetes defaults the image to the chart's and pins the tree at discover.
         model = engines.get("model")
         if "image" not in engines:
             problems.append("set spec.engines.image")
@@ -624,11 +595,16 @@ def check_document(document: Mapping[str, Any], *, target: str) -> list[str]:
         problems.extend(
             f"spec.engines.{name} chooses Kubernetes nodes; on SSH hosts spec.ssh.hosts lists "
             "the engine hosts"
-            for name in ("nodeCount", "nodeSelector")
+            for name in ("nodeCount", "nodeSelector", "tolerations")
             if name in engines
         )
+        # discover places engines on hosts before it inspects them, so the fleet names each one.
+        if "gpusPerEngine" in engines and "nodes" not in engines:
+            problems.append(
+                "spec.engines.gpusPerEngine needs spec.engines.nodes on SSH hosts: name each "
+                "engine's host there, as narwhal deploy init --gpus-per-engine writes it"
+            )
     if target == "ssh" and isinstance(spec, dict) and "reuseFrom" in spec:
-        # A fleet UID names a controller's run directory; SSH hosts have none to name.
         problems.append(
             "spec.reuseFrom names an earlier Kubernetes fleet; on SSH hosts, pass --reuse-from "
             "with the earlier run directory"
@@ -637,10 +613,7 @@ def check_document(document: Mapping[str, Any], *, target: str) -> list[str]:
 
 
 def read_secrets(path: Path) -> dict[str, Any]:
-    """Return the secrets file, after a check that it is a regular file that the user owns.
-
-    Nobody else may read or write it.
-    """
+    """Return the secrets file, after a check that it is a regular file that the user owns."""
     try:
         found = os.lstat(path)
     except FileNotFoundError:
@@ -694,9 +667,6 @@ def read_secrets(path: Path) -> dict[str, Any]:
     return document
 
 
-# The fleet as the SSH target's variables.
-
-
 def _text(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -717,13 +687,7 @@ def _block(document: Mapping[str, Any], key: str) -> Mapping[str, Any]:
 
 @dataclass
 class Hosts:
-    """The hosts of a fleet.
-
-    It holds each host's destination, which is the destination variable of its first role (its
-    `_PASSWORD` variable carries the host's password as discovery reads it). It also holds the
-    fields that name each host that `spec.ssh.hosts` does not hold, as an engine's index into
-    `spec.engines.nodes` or as the field's name.
-    """
+    """The hosts of a fleet."""
 
     destinations: dict[str, str] = field(default_factory=dict)
     variables: dict[str, str] = field(default_factory=dict)
@@ -737,10 +701,7 @@ class Hosts:
         self.variables.setdefault(host, name)
 
     def problems(self) -> list[str]:
-        """Return one problem for each host name that `spec.ssh.hosts` does not hold.
-
-        It names the fields that name that host and the hosts that `spec.ssh.hosts` does hold.
-        """
+        """Return one problem for each host name that `spec.ssh.hosts` does not hold."""
         held = ", ".join(self.destinations)
         holds = f"which holds {held}" if held else "which holds no host"
         return [
@@ -750,10 +711,7 @@ class Hosts:
 
 
 def _naming(fields: Sequence[int | str]) -> str:
-    """Return the fields that name one host, with the engines' indices folded into runs.
-
-    The result looks like `spec.engines.nodes[0..7].node, spec.ssh.router.host`.
-    """
+    """Return the fields that name one host, with the engines' indices folded into runs."""
     indices = sorted(where for where in fields if isinstance(where, int))
     runs: list[list[int]] = []
     for index in indices:
@@ -770,7 +728,6 @@ def _where(name: str) -> str:
     return replacement(name) or name
 
 
-# The port `narwhal-witness` listens on, at its host's address.
 WITNESS_PORT = 8470
 
 
@@ -779,11 +736,7 @@ def witness_address(
 ) -> str:
     """Return the address the witness binds and both routers reach, or "" when the spec has none.
 
-    The witness runs on `lease.witnessHost`, else on the load balancer's host, which is the
-    primary router's host unless the spec names another. The primary router's host is engine 1's
-    host unless the spec names another. The address is that of a router or of the load balancer on
-    the same host, as their URLs give it. If neither is on that host, it is the host part of the
-    host's SSH destination.
+    Raise ValueError for a destination whose IPv6 address lacks brackets, which gives no host part.
     """
     router = str(_block(ssh, "router").get("host") or (nodes[0].get("node") if nodes else ""))
     balancer = str(_block(ssh, "loadBalancer").get("host") or router)
@@ -797,6 +750,14 @@ def witness_address(
         if owner == host and hostname:
             return f"[{hostname}]" if ":" in hostname else hostname
     destination = destinations.get(host, "")
+    authority = destination.split("://", 1)[-1].split("/", 1)[0].rpartition("@")[2]
+    if authority.count(":") > 1 and not authority.startswith("["):
+        raise ValueError(
+            f"spec.ssh.hosts[{host}].destination: the witness takes its address from "
+            f"{destination}, whose IPv6 address has no brackets; write it as "
+            "ssh://USER@[ADDRESS], such as ssh://deploy@[2001:db8::3], or set the url of a "
+            "router or load balancer on that host"
+        )
     hostname = urlsplit(destination if "://" in destination else f"ssh://{destination}").hostname
     if not hostname:
         return ""
@@ -804,12 +765,7 @@ def witness_address(
 
 
 def _launch_owner(name: str, env: Mapping[str, str]) -> str | None:
-    """Return what sets the variable that a `spec.engines.launch` entry names.
-
-    The setter is the field that sets the variable in this fleet, the stage input that reads the
-    variable from another field, or the rule that refuses credentials and the runner's own
-    variables. The result is None for a name of the launch policy.
-    """
+    """Return what sets the variable that a `spec.engines.launch` entry names."""
     field = replacement(name)
     if re.fullmatch(LAUNCH_REFUSED, name):
         return f"{field or 'another field'}, or names a credential"
@@ -828,9 +784,7 @@ def ssh_env(
 ) -> dict[str, str]:
     """Return the deployment variables the SSH target reads, from a checked fleet document.
 
-    It also reads the secrets and the release manifest that `spec.release` pins. The manifest's
-    images replace the images that the fleet leaves out. Raise `InputError` naming each field that
-    does not fit.
+    Raise `InputError` naming each field that does not fit.
     """
     problems: list[str] = []
     raw_spec = _block(fleet, "spec")
@@ -856,12 +810,9 @@ def ssh_env(
         in {str(entry.get("name", "")) for entry in ssh.get("hosts") or []}
     )
     if not nodes and serving:
-        # The engines discover derives: every host that may run engines, as the layout
-        # places them.
         nodes = [{"node": serving[index]} for index in topology.placement(len(serving))]
     env: dict[str, str] = {}
 
-    # Hosts and roles, in the order discovery assigns them to hosts.
     hosts = Hosts()
     for entry in ssh.get("hosts") or []:
         destination = str(entry.get("destination", ""))
@@ -888,11 +839,15 @@ def ssh_env(
     if "standby" in ssh:
         if named:
             hosts.role(env, "NARWHAL_WITNESS_SSH", named, "spec.ssh.lease.witnessHost")
-        if address := witness_address(ssh, nodes, hosts.destinations):
+        try:
+            address = witness_address(ssh, nodes, hosts.destinations)
+        except ValueError as error:
+            problems.append(str(error))
+            address = ""
+        if address:
             env["NARWHAL_WITNESS_URL"] = f"http://{address}:{WITNESS_PORT}"
     elif named:
         problems.append("spec.ssh.lease.witnessHost needs a router pair, spec.ssh.standby")
-    # Stages, logs and notes name each host as the fleet file does.
     env["NARWHAL_SSH_HOST_NAMES"] = json.dumps(
         {destination: name for name, destination in hosts.destinations.items()}, sort_keys=True
     )
@@ -923,7 +878,6 @@ def ssh_env(
     if "haproxy" in _block(raw_spec, "images") or "standby" in ssh:
         images = {**release_manifest.image_defaults(release), **_block(spec, "images")}
         _put(env, "NARWHAL_HAPROXY_IMAGE", images, "haproxy")
-        # The images stage pulls every image a host runs from the release manifest.
         if release is not None and images["haproxy"] != release.reference("haproxy"):
             problems.append(
                 f"spec.images.haproxy is {images['haproxy']}, but release {release.version} "
@@ -931,7 +885,6 @@ def ssh_env(
                 "HAProxy, so remove spec.images.haproxy or pin the release that names it"
             )
 
-    # The engines' host paths and addresses.
     _put(env, "NARWHAL_MODEL_DIR", ssh, "modelDir")
     _put(env, "NARWHAL_RUN_DIR", ssh, "runDir")
     own: dict[int, Mapping[str, Any]] = {}
@@ -957,7 +910,6 @@ def ssh_env(
             if key not in ssh and key not in own.get(n, {}):
                 problems.append(f"set {name}, or {key} of engine {n} in spec.ssh.engines")
 
-    # The model and image every engine serves.
     _put(env, "NARWHAL_ENGINE_IMAGE", engines, "image")
     model = _block(engines, "model")
     _put(env, "NARWHAL_ENGINE_MODEL_NAME", model, "name")
@@ -980,7 +932,6 @@ def ssh_env(
         env[model_fetch.TOKEN_ENV] = MODEL_TOKEN_VARIABLE
         env[MODEL_TOKEN_VARIABLE] = str(secrets[MODEL_TOKEN])
 
-    # Each engine's interface, RDMA port and ports: its own, else the fleet's, else a default.
     shared_ports = _block(engines, "ports")
     for key, name in PORT_FIELDS:
         _put(env, f"NARWHAL_{name}", shared_ports, key)
@@ -988,6 +939,8 @@ def ssh_env(
     rdma = _block(engines, "rdma")
     _put(env, "NARWHAL_RDMA_GID_INDEX", rdma, "gidIndex")
     _put(env, "NARWHAL_RDMA_ROCE_MODE", rdma, "roceMode")
+    _put(env, fleet_resource.GPUS_PER_ENGINE_ENV, engines, "gpusPerEngine")
+    problems.extend(fleet_resource.gpu_ids_problems(engines))
     for n, node in enumerate(nodes, start=1):
         prefix = f"NARWHAL_NODE_{n}_"
         _put(env, prefix + "FABRIC_INTERFACE", node, "fabricInterface")
@@ -1002,7 +955,6 @@ def ssh_env(
             elif key not in shared_ports:
                 env[prefix + name] = _text(defaults[key])
 
-    # The stage inputs both targets share.
     slo = _block(spec, "slo")
     for name, key in zip(SLO, ("ttftS", "tpotS", "routerOverheadS"), strict=True):
         _put(env, name, slo, key)
@@ -1034,16 +986,14 @@ def ssh_env(
     for stage, seconds in _block(timeouts, "stages").items():
         env[stage_timeout_env(stage)] = _text(seconds)
 
-    # The launch policy, as discovery reads it, once every other field has set its variables.
     for item in engines.get("launch") or []:
         name = str(item.get("name", ""))
         owner = _launch_owner(name, env)
         if owner is not None:
-            problems.append(f"spec.engines.launch: {name} is set by {owner}")
+            problems.append(f"spec.engines.launch entry {name} is set by {owner}")
             continue
         env[name] = _text(item.get("value", ""))
 
-    # The secrets.
     for key, name in SECRET_KEYS.items():
         if secrets.get(key):
             env[name] = str(secrets[key])
@@ -1065,10 +1015,7 @@ def ssh_env(
 
 @dataclass(frozen=True)
 class Loaded:
-    """A fleet file read for one target.
-
-    The manifest is the one its `spec.release` pins.
-    """
+    """A fleet file read for one target."""
 
     path: Path
     document: dict[str, Any]
@@ -1085,14 +1032,11 @@ def load(
     release: str | None = None,
     release_file: Path | None = None,
     fetcher: Callable[[str], bytes] = release_manifest.fetch,
+    signed: bool = False,
 ) -> Loaded:
     """Read and check the fleet file at `path` for `target`, `ssh` or `kubernetes`.
 
-    Return the variables that the target reads: `ssh_env`'s on SSH hosts, and the fleet
-    controller's on Kubernetes, with the workstation's settings from `environ`. With `manifest`
-    (as `plan` and `run` read the fleet), a fleet with `spec.release` reads the release manifest
-    from `release_file` or `fetcher`, and it must match the pin. Other subcommands read no
-    manifest. Raise `InputError` naming every problem by field.
+    Raise `InputError` naming every problem by field.
     """
     document = read_document(path)
     problems = check_document(document, target=target)
@@ -1107,7 +1051,7 @@ def load(
     if manifest:
         try:
             found_manifest = release_manifest.resolve(
-                document, version=release, path=release_file, fetcher=fetcher
+                document, version=release, path=release_file, fetcher=fetcher, signed=signed
             )
         except (release_manifest.ManifestError, OSError) as error:
             raise InputError([f"spec.release: {error}"]) from None
@@ -1121,10 +1065,7 @@ def load(
 
 
 def workstation(environ: Mapping[str, str]) -> dict[str, str]:
-    """Return the part of the workstation's environment `narwhal deploy` keeps.
-
-    It is everything but the `NARWHAL_` variables, apart from those `WORKSTATION` names.
-    """
+    """Return the part of the workstation's environment `narwhal deploy` keeps."""
     return {
         name: value
         for name, value in environ.items()
@@ -1133,10 +1074,7 @@ def workstation(environ: Mapping[str, str]) -> dict[str, str]:
 
 
 def generated(config: Path) -> dict[str, str]:
-    """Return the variables that name the files `discover` generates under `config`.
-
-    They serve the subcommands that run alone.
-    """
+    """Return the variables that name the files `discover` generates under `config`."""
     return {
         "NARWHAL_HOSTS": str(config / "hosts.local.json"),
         "NARWHAL_FLEET": str(config / "fleet.json"),
