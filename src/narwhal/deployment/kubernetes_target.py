@@ -46,6 +46,7 @@ from narwhal.runtime.kubernetes_api import (
     OutcomeUnknown,
     Unavailable,
 )
+from narwhal.runtime.lease import holder_router
 
 from ..command_results import redact_secrets
 from ..serving.control_token import BASE64URL_CHARACTERS, GENERATE, HEX_DIGITS, ROUTER_TOKEN_ENV
@@ -1911,7 +1912,7 @@ def lease_holder(lease: Mapping[str, Any] | None, routers: Mapping[str, Mapping[
     holder = str(spec.get("holderIdentity") or "")
     if not holder:
         return f"the Lease {kubernetes_objects.ROUTER_LEASE} names no holder"
-    pod = holder.partition(":")[0]
+    pod = holder_router(holder)
     if pod not in routers:
         return f"the Lease holder {holder} is no router pod"
     acquired = _instant(str(spec.get("acquireTime") or ""))

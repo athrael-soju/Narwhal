@@ -1098,6 +1098,16 @@ class RolloutRuleTests(unittest.TestCase):
             with self.subTest(why):
                 self.assertIn(why, holder(found, routers))
 
+    def test_a_router_id_with_a_colon_names_its_router(self):
+        routers = {"router-0:8000": {"started_at": "2026-11-29T10:00:05Z"}}
+        lease = {
+            "spec": {
+                "holderIdentity": "router-0:8000:4f2a",
+                "acquireTime": "2026-11-29T10:00:06Z",
+            }
+        }
+        self.assertEqual(kubernetes_target.lease_holder(lease, routers), "")
+
 
 class NodeLossTests(KubernetesTest):
     def set_ready(self, name: str, status: str) -> None:

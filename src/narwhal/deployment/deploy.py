@@ -37,7 +37,7 @@ from ..observability.stack.start.services import (
     parse_prometheus_listener,
 )
 from ..profiling.calibration import MIN_SAMPLES_PER_GROUP
-from ..runtime.lease import DEFAULT_SAFETY_MARGIN_S
+from ..runtime.lease import DEFAULT_SAFETY_MARGIN_S, holder_router
 from ..runtime.standby import MAX_HANDOFF_AGE_S
 from ..runtime.witness import DEFAULT_MAX_TTL_S
 from ..serving.control_token import (
@@ -1921,7 +1921,7 @@ class Deployment:
     @staticmethod
     def _holds(lease: Mapping[str, Any], host: Host) -> bool:
         """Whether the lease names this host's router, whose router ID is the host ID."""
-        return str(lease.get("holder") or "").split(":", 1)[0] == host.id
+        return holder_router(str(lease.get("holder") or "")) == host.id
 
     @staticmethod
     def _wait(

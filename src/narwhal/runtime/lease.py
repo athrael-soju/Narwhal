@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import json
+import logging
 import math
 import os
 import re
@@ -17,6 +18,8 @@ from pathlib import Path
 from typing import Protocol, TextIO
 
 from ..contracts import LEASE, ContractVersionError, validate_document, versioned
+
+log = logging.getLogger("narwhal.app")
 
 # Seconds between attempts on a held lock. A blocking NFS lock waits out a longer backoff.
 LOCK_RETRY_S = 0.01
@@ -326,3 +329,123 @@ class FileLease:
         finally:
             with contextlib.suppress(FileNotFoundError):
                 temporary.unlink()
+
+
+def new_holder(router_id: str) -> str:
+    """Return the lease holder name for one start of the router `router_id`."""
+    return f"{router_id}:{uuid.uuid4().hex}"
+
+
+def holder_router(holder: str) -> str:
+    """Return the router ID that the lease holder name `holder` starts with."""
+    return holder.rpartition(":")[0] or holder
+
+
+# How `LeaseOptions.check` names each option in its errors: as `narwhal-serve` flags or as
+# `create_app` arguments.
+FLAG_NAMES = {
+    "path": "--lease-path",
+    "witness": "--lease-witness",
+    "kubernetes": "--kubernetes-lease",
+    "url": "--lease-url",
+    "ttl_s": "--lease-ttl",
+    "renew_interval_s": "--lease-renew-interval",
+    "safety_margin_s": "--lease-safety-margin",
+}
+ARGUMENT_NAMES = {
+    "path": "lease_path",
+    "witness": "lease_witness",
+    "kubernetes": "kubernetes_lease",
+    "url": "lease_url",
+    "ttl_s": "lease_ttl_s",
+    "renew_interval_s": "lease_renew_interval_s",
+    "safety_margin_s": "lease_safety_margin_s",
+}
+
+
+@dataclass(frozen=True)
+class LeaseOptions:
+    """Where a router's lease lives and how long it lasts."""
+
+    path: str | None = None
+    witness: str | None = None
+    kubernetes: str | None = None
+    url: str | None = None
+    ttl_s: float = 5.0
+    renew_interval_s: float = 1.0
+    safety_margin_s: float = DEFAULT_SAFETY_MARGIN_S
+
+    @property
+    def shared(self) -> bool:
+        """Return whether the options name a lease that a router pair can share."""
+        return any(option is not None for option in (self.path, self.kubernetes, self.url))
+
+    def check(self, names: dict[str, str] = ARGUMENT_NAMES) -> None:
+        """Raise `ValueError` for options no lease can hold, naming them by `names`."""
+        for field in ("ttl_s", "renew_interval_s", "safety_margin_s"):
+            if not math.isfinite(getattr(self, field)):
+                raise ValueError(f"{names[field]} must be finite")
+        if sum(option is not None for option in (self.path, self.kubernetes, self.url)) > 1:
+            raise ValueError(
+                f"give one of {names['path']}, {names['kubernetes']} and {names['url']}"
+            )
+        if self.witness is not None and self.path is None:
+            raise ValueError(f"{names['witness']} requires {names['path']}")
+        if self.safety_margin_s < 0:
+            raise ValueError(f"{names['safety_margin_s']} must be nonnegative")
+        if self.renew_interval_s <= 0 or self.ttl_s <= self.renew_interval_s + self.safety_margin_s:
+            raise ValueError(
+                f"{names['ttl_s']} must exceed {names['renew_interval_s']} plus "
+                f"{names['safety_margin_s']}"
+            )
+        if self.kubernetes is not None:
+            from .kubernetes_lease import check_settings
+
+            try:
+                check_settings(self.kubernetes, self.ttl_s, self.safety_margin_s)
+            except ValueError as exc:
+                raise ValueError(f"{names['kubernetes']}: {exc}") from None
+        if self.url is not None:
+            from .witness_lease import check_settings as check_witness
+            from .witness_lease import check_url
+
+            try:
+                check_url(self.url)
+                check_witness(self.ttl_s, self.safety_margin_s)
+            except ValueError as exc:
+                raise ValueError(f"{names['url']}: {exc}") from None
+
+    def build(self, holder: str, token: str) -> RouterLease | None:
+        """Return the lease the options name for `holder`, or None when they name none.
+
+        A file lease first removes the temporary files that a writer left when it died.
+        """
+        if self.kubernetes is not None:
+            from .kubernetes_lease import KubernetesLease
+
+            return KubernetesLease.in_cluster(
+                self.kubernetes, holder, self.ttl_s, safety_margin_s=self.safety_margin_s
+            )
+        if self.url is not None:
+            from .witness_lease import WitnessLease
+
+            return WitnessLease(
+                self.url, holder, self.ttl_s, token, safety_margin_s=self.safety_margin_s
+            )
+        if self.path is None:
+            return None
+        lease = FileLease(
+            Path(self.path),
+            holder,
+            self.ttl_s,
+            safety_margin_s=self.safety_margin_s,
+            witness=Path(self.witness) if self.witness else None,
+        )
+        try:
+            orphans = lease.remove_orphans()
+        except (OSError, LeaseError) as exc:
+            log.warning("could not remove orphaned lease temporary files: %s", exc)
+            orphans = []
+        for orphan in orphans:
+            log.info("removed the orphaned lease temporary file %s", orphan)
+        return lease

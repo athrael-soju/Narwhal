@@ -1043,6 +1043,12 @@ class DeployTests(unittest.TestCase):
         lease = json.loads(start.read_text())["lease"]
         self.assertEqual((lease["holder"], lease["live"]), ("node-1:old", False))
 
+    def test_the_lease_names_the_router_of_a_host_id_with_a_colon(self):
+        host = hosts.Host("node-1:8000", "NODE_1_SSH", None, ("router",))
+        holds = deploy.Deployment._holds
+        self.assertTrue(holds({"holder": "node-1:8000:4f2a"}, host))
+        self.assertFalse(holds({"holder": "node-1:4f2a"}, host))
+
     def test_a_cold_start_after_a_long_stop_starts_the_primary_at_once(self):
         self.fleet.lease_expired_ago = 3600.0
         with patch.object(deploy, "_pause", lambda seconds: self.fail("waited")):

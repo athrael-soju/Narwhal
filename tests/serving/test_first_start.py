@@ -1,17 +1,20 @@
+import contextlib
 import io
+import socket
 import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from narwhal.cli import serve
 from narwhal.runtime import kubernetes_api as k
 from narwhal.runtime.kubernetes_lease import KubernetesLease
-from narwhal.runtime.lease import FileLease, LeaseRecord
+from narwhal.runtime.lease import FileLease, LeaseError, LeaseOptions, LeaseRecord, holder_router
 from tests.deployment.kubernetes_cluster import LEASE, ApiError, ObjectStore
+from tests.fixtures import ROOT
 
 
 class FirstStartTests(unittest.TestCase):
@@ -104,7 +107,6 @@ class KubernetesFirstStartTests(unittest.TestCase):
     def start(self, *extra: str, unreadable: bool = False):
         argv = ["--fleet", "unused", "--port", "0", "--kubernetes-lease", "narwhal-router"]
         argv += ["--standby-of", "http://peer:8000", "--first-start-primary", *extra]
-        factory = Mock(side_effect=k.InClusterConfigError("no token")) if unreadable else None
         with (
             patch(
                 "narwhal.cli.FleetConfig.load",
@@ -112,15 +114,22 @@ class KubernetesFirstStartTests(unittest.TestCase):
             ),
             patch(
                 "narwhal.runtime.kubernetes_lease.KubernetesLease.in_cluster",
-                factory or self.lease,
+                self.lease,
             ),
+            patch.object(
+                KubernetesLease,
+                "read",
+                side_effect=LeaseError("cannot read Lease narwhal-router"),
+            )
+            if unreadable
+            else contextlib.nullcontext(),
             patch("narwhal.cli.create_app") as app,
             patch("narwhal.cli.YieldingServer"),
         ):
             self.assertEqual(serve(argv), 0)
         kwargs = app.call_args.kwargs
-        self.assertEqual(kwargs["kubernetes_lease"], "narwhal-router")
-        self.assertIsNone(kwargs["lease_path"])
+        self.assertIsInstance(kwargs["lease"], KubernetesLease)
+        self.assertEqual(kwargs["lease"].name, "narwhal-router")
         return "claim" if kwargs["claim_first"] else "shadow"
 
     def holder(self, name: str) -> KubernetesLease:
@@ -130,7 +139,9 @@ class KubernetesFirstStartTests(unittest.TestCase):
 
     def test_an_absent_lease_makes_it_the_primary(self):
         self.assertEqual(self.start(), "claim")
-        self.assertEqual(self.built, [("narwhal-router", "first-start", 5.0, 1.0)])
+        [(name, holder, ttl_s, safety_margin_s)] = self.built
+        self.assertEqual((name, ttl_s, safety_margin_s), ("narwhal-router", 5.0, 1.0))
+        self.assertEqual(holder_router(holder), f"{socket.gethostname()}:0")
 
     def test_a_lease_no_router_held_makes_it_the_primary(self):
         # The narwhal chart makes the Lease, so the routers need no create on Leases.
@@ -154,6 +165,40 @@ class KubernetesFirstStartTests(unittest.TestCase):
 
     def test_a_lease_it_cannot_read_makes_it_shadow_the_peer(self):
         self.assertEqual(self.start(unreadable=True), "shadow")
+
+    def test_a_start_without_the_pod_credentials_fails(self):
+        refused = k.InClusterConfigError("no token")
+        with (
+            patch(
+                "narwhal.cli.FleetConfig.load",
+                return_value=SimpleNamespace(graceful_timeout_s=1, max_connections=8, resume=False),
+            ),
+            patch("narwhal.runtime.kubernetes_api.in_cluster", side_effect=refused),
+            patch("narwhal.cli.create_app") as app,
+            redirect_stderr(io.StringIO()) as errors,
+        ):
+            argv = ["--fleet", "unused", "--port", "0", "--kubernetes-lease", "narwhal-router"]
+            self.assertEqual(serve(argv), 2)
+        app.assert_not_called()
+        self.assertIn("configure router from unused", errors.getvalue())
+        self.assertIn("no token", errors.getvalue())
+
+    def test_the_router_reads_and_holds_one_lease(self):
+        with (
+            patch(
+                "narwhal.runtime.kubernetes_lease.KubernetesLease.in_cluster",
+                self.lease,
+            ),
+            patch.object(LeaseOptions, "check", autospec=True, wraps=LeaseOptions.check) as check,
+            patch("narwhal.cli.YieldingServer") as server,
+        ):
+            argv = ["--fleet", str(ROOT / "tests/data/fleet.json"), "--port", "0"]
+            argv += ["--kubernetes-lease", "narwhal-router"]
+            argv += ["--standby-of", "http://peer:8000", "--first-start-primary"]
+            self.assertEqual(serve(argv), 0)
+        check.assert_called_once()
+        self.assertEqual(len(self.built), 1)
+        self.assertEqual(server.call_args.args[0].app.state.router.lease.holder, self.built[0][1])
 
     def test_the_first_start_check_writes_nothing(self):
         self.start()
