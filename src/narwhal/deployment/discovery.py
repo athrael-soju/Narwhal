@@ -21,7 +21,12 @@ from . import topology
 from .engine_launch import load_launches
 from .hosts import SSH, Host, load_hosts, parallel, write_private
 from .launch_engine import checkpoint as checkpoint_manifest
-from .launch_engine.accelerators import driver_identity, gpu_inventory, hca_counter_errors
+from .launch_engine.accelerators import (
+    HCA_COUNTERS_MISSING,
+    driver_identity,
+    gpu_inventory,
+    hca_counter_errors,
+)
 from .launch_engine.backend import ModelFormats, engine_backend
 from .launch_engine.plan import checkpoint_dtype, conv_state_layers, model_context_length
 from .role_env import select_values, write_environment
@@ -146,14 +151,17 @@ def rdma_ports(env: Mapping[str, str], node: int) -> list[str]:
     return [entry.strip() for entry in net.split(",") if entry.strip()]
 
 
-def check_hca_counters(hosts: Sequence[Host], env: Mapping[str, str], observations: dict) -> None:
+def check_hca_counters(
+    hosts: Sequence[Host], env: Mapping[str, str], observations: dict
+) -> list[str]:
     """Refuse ucx_rdma engines that share a host whose HCA counters it cannot read.
 
-    Such engines reach each other only through their HCAs. Preflight's `hca` gate reads each port's
-    transmit counter to check that their KV crossed it. Refusing here stops the run at discovery,
-    before profiling and calibration, instead of at preflight. An observation without counter
-    readings passes.
+    Preflight's `hca` gate reads each port's transmit counter to check that their KV crossed the
+    HCA. Refusing here stops the run before profiling and calibration. A port without the counter
+    file skips that check, and the function returns a line that names the engine and its host for
+    each such port. An observation without counter readings passes.
     """
+    skipped = []
     for host in hosts:
         roles = [r for r in host.roles if r.startswith("engine-")]
         shared = [r for r in roles if rdma_ports(env, int(r.split("-")[1]))]
@@ -166,13 +174,19 @@ def check_hca_counters(hosts: Sequence[Host], env: Mapping[str, str], observatio
                 if error is None:
                     continue
                 peers = ", ".join(other for other in shared if other != role)
+                if error == HCA_COUNTERS_MISSING:
+                    skipped.append(
+                        f"{role} on {host.id}: same-host HCA check skipped, because HCA {port} "
+                        f"has no counter files. Preflight leaves its ucx_rdma KV with {peers} "
+                        "unchecked and records it in the directed KV evidence"
+                    )
+                    continue
                 raise ValueError(
                     f"{role}: HCA {port} counters on {host.id} are unreadable ({error}), and "
                     f"its ucx_rdma KV with {peers} on the same host needs them: preflight "
-                    "reads them to check that the KV crossed the HCA. A node that runs as a "
-                    "container on a shared kernel lists its HCAs without counters; send KV "
-                    "over ucx_tcp there, or place one engine on each node"
+                    "reads them to check that the KV crossed the HCA"
                 )
+    return skipped
 
 
 def fabric_address(env: Mapping[str, str], node: int, interfaces: list[dict]) -> str:
@@ -445,7 +459,6 @@ def build_records(
             )
     if len(model_files) > 1:
         raise ValueError("Every engine must serve the same model file")
-    check_hca_counters(hosts, env, observations)
     if len(shapes) != 1 or len(engines) < 2:
         raise ValueError(
             "This fleet requires at least two replicas with matching GPU and TP shapes"
@@ -757,6 +770,8 @@ def discover(env: Mapping[str, str], out: Path, shell: Callable[[SSH], Any] | No
                 f"{role}: checkpoint tree digest {checkpoint['model_tree_sha256']} differs from "
                 f"NARWHAL_MODEL_TREE_SHA256; inspect {out / f'{role}-checkpoint.json'}"
             )
+    for line in check_hca_counters(hosts, env, observations):
+        print(line, flush=True)
     fleet, launches, sources, derived = build_records(hosts, env, observations, out)
     derived.update(found.values)
     derived.update({name: str(path) for name, path in paths.items()})

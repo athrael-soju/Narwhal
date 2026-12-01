@@ -1,5 +1,9 @@
 from collections.abc import Callable
 
+# What `hca_counter_errors` and the Kubernetes interface probe report for an HCA port that exists
+# without its transmit counter file.
+HCA_COUNTERS_MISSING = "missing"
+
 
 # The annotations stay quoted: the remote probe defines no Callable.
 def gpu_inventory(
@@ -135,11 +139,10 @@ def hca_inventory() -> "list[dict]":
 def hca_counter_errors(ports: "list[str]", infiniband: str = "/sys/class/infiniband") -> "dict":
     """Return each `<hca>:<port>` of `ports` with the reason its transmit counter is unreadable.
 
-    Return None when the counter reads as a number. Preflight reads this counter to check that KV
-    between `ucx_rdma` engines of one host crossed the HCA. A node in a network namespace other
-    than its kernel's initial one lists its HCAs without counters. Discovery runs this function's
-    source on engine hosts with the host's Python, so it imports only the standard library, inside
-    itself.
+    Return None when the counter reads as a number, and `HCA_COUNTERS_MISSING` when the port
+    exists without the counter file, as in a network namespace other than the kernel's initial
+    one. Discovery runs this function's source on engine hosts with the host's Python, so it
+    imports only the standard library, inside itself.
     """
     from pathlib import Path
 
@@ -147,6 +150,9 @@ def hca_counter_errors(ports: "list[str]", infiniband: str = "/sys/class/infinib
     for entry in ports:
         device, _, port = entry.partition(":")
         path = Path(infiniband) / device / "ports" / (port or "1") / "counters" / "port_xmit_data"
+        if path.parent.parent.is_dir() and not path.exists():
+            found[entry] = "missing"
+            continue
         try:
             int(path.read_text().strip())
         except (OSError, ValueError) as error:

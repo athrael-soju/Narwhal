@@ -315,7 +315,13 @@ Override the policy with `spec.engines.launch` entries, each a `name` from the t
 | `NARWHAL_ENGINE_ENV`                                                                     | JSON object of launcher-supported environment fields that overrides the image environment                                     |
 | `NARWHAL_TRANSFER_TRANSPORT`, `NARWHAL_TRANSFER_NET_DEVICES`, `NARWHAL_TRANSFER_DEVICES` | Transport (`ucx_tcp` or `ucx_rdma`), UCX network devices (`HCA:port` entries for RDMA), and a JSON array of RDMA device paths |
 
-Two `ucx_rdma` engines can share a host. Discovery reads the transmit counter of each `HCA:port` that such an engine sends KV through. It refuses the fleet when a counter is unreadable, because preflight needs the counter to check that their KV crossed the HCA.
+Two `ucx_rdma` engines can share a host. Discovery reads the transmit counter of each `HCA:port` that such an engine sends KV through. It refuses the fleet when a counter is unreadable, because preflight needs the counter to check that their KV crossed the HCA. A port with no counter files, as on a node that runs in a network namespace other than its kernel's initial one, passes. Discovery then skips the same-host HCA check of that engine and prints a line that names the engine and its host:
+
+```text
+engine-1 on node-1: same-host HCA check skipped, because HCA mlx5_0:1 has no counter files. Preflight leaves its ucx_rdma KV with engine-2 unchecked and records it in the directed KV evidence
+```
+
+[Preflight's `hca` gate](../cli/Check.md#same-host-hca-path) skips the same check and lists the engine in `hca_unchecked`.
 
 Per-engine overrides use `NARWHAL_NODE_<n>_<name>`, such as `NARWHAL_NODE_2_GPU_IDS`. The initial TTFT and TPOT limits come from `spec.slo.ttftS` and `spec.slo.tpotS`, or are 10 s and 0.125 s while the fleet leaves the targets to `fleet-limits`. The engine API key comes from `engineKey` in the secrets file. Discovery names it in `engine.engine_api_key_env`. The fleet refuses a launch entry that another field sets or that names a credential. The refusal names the entry and the field that sets it, such as `spec.engines.launch entry NARWHAL_ROUTER_URL is set by spec.ssh.router.url`.
 
