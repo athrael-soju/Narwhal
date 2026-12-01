@@ -1716,15 +1716,16 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
     wrote = getattr(args, "fleet_written", None)
     first = {"fleet_written": wrote} if wrote else {}
     directory = args.run.resolve()
+    passed: list[str] = []
+    notes: list[str] = []
     if args.target == "ssh":
         shown = _console(args)
         with progress.working(shown, "Checking each host's Docker daemon and ports"):
             checked = _host_checks(args, env, None, "run")
         stops = bool(checked.estimated.code is not None or checked.problems or checked.refused)
         if shown is not None and not stops:
-            names = [host.id for host in discovery.derive_hosts(env)]
+            passed = [progress.checked([host.id for host in discovery.derive_hosts(env)])]
             notes = [*checked.estimated.notes, *filter(None, [checked.unchecked])]
-            progress.print_checked(shown, names, notes)
         if stops:
             results.set_data({"run": str(directory), "hosts": checked.problems, **first})
             if checked.estimated.code is not None:
@@ -1737,18 +1738,24 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
     view = None
     if (console := _console(args)) is not None:
         name = env.get("NARWHAL_FLEET_NAME", "")
+        heading = _heading(args, env)
         view = progress.View(
             console,
             title=f"narwhal deploy run{'  ' + name if name else ''}",
             concurrency=deployment.concurrency,
             hidden=(stage_run.GONE,),
-            heading=_heading(args, env),
+            heading=dataclasses.replace(heading, lines=[*heading.lines, *passed]),
         )
         deployment.reporter = view
         deployment.announce = view.note
     runner = deployment.runner()
     for note in _topology_notes(args, env):
-        print(f"Note: {note}")
+        if view is None:
+            print(f"Note: {note}")
+        else:
+            notes.append(note)
+    if view is not None:
+        view.notes = notes
 
     def stale(found: Mapping[str, Any] | None) -> dict[str, Any]:
         """Print a stale lock the run found, and return the result data that carries it."""

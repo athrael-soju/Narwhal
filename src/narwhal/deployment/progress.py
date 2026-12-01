@@ -306,6 +306,8 @@ class View(Reporter):
             "line" if console.options.ascii_only else "dots", style=_STYLES[ACTIVE]
         )
         self.latest = ""
+        self.notes: list[str] = []
+        self._room = 0
         self._live = Live(
             console=console,
             get_renderable=self.frame,
@@ -596,7 +598,11 @@ class View(Reporter):
         return lines
 
     def frame(self) -> RenderableType:
-        """Return the live view: a heading, the gates and the latest findings."""
+        """Return the live view: a heading, the gates and the latest findings.
+
+        The gates and findings keep the height of the table with its largest gate open, so the
+        view keeps one height while it runs. Findings take the lines the table leaves free.
+        """
         with self._lock:
             latest = (
                 [
@@ -610,13 +616,28 @@ class View(Reporter):
                 if self.latest
                 else []
             )
+            headed = self.animated and self.heading is not None
             parts: list[RenderableType] = [self._head()]
-            if self.animated and self.heading is not None:
+            if headed:
                 parts.append(Text(""))
-            parts += [self.table(), *self._findings(LIVE_FINDINGS)]
-            if latest and self.animated and self.heading is not None:
+            table = self.table()
+            self._room = max(self._room, self._tallest(), len(table.rows))
+            free = self._room - len(table.rows)
+            found = self._findings(min(LIVE_FINDINGS, free)) if free else []
+            parts += [table, *found, *(Text("") for _ in range(free - len(found)))]
+            if headed:
                 parts.append(Text(""))
+                latest = latest or [Text("")]
             return Group(*parts, *latest)
+
+    def _tallest(self) -> int:
+        """Return the lines of the live table with its largest gate open."""
+        gates: dict[tuple[int, str], int] = {}
+        for row in self.rows.values():
+            gates[row.gate] = gates.get(row.gate, 0) + row.shown
+        numbered = [count for (number, _), count in gates.items() if number]
+        ungated = sum(count for (number, _), count in gates.items() if not number)
+        return len(numbered) + ungated + max(numbered, default=0)
 
     def _overall(self) -> Table:
         """Return one bar over every stage of the run."""
@@ -721,6 +742,11 @@ class View(Reporter):
         for line in lines:
             self.console.print(line)
 
+    def _noted(self) -> None:
+        """Print the notes the run took before its first stage, under its summary."""
+        for note in self.notes:
+            self.console.print(Text(f"Note: {note}", style="dim"))
+
     def succeeded(
         self, title: str, facts: Sequence[tuple[str, str]], commands: Sequence[str] = ()
     ) -> None:
@@ -750,6 +776,7 @@ class View(Reporter):
                 ),
                 soft_wrap=True,
             )
+        self._noted()
 
     def failed(self, failure: Failure) -> None:
         """Print the summary of a run that stopped at a stage."""
@@ -775,6 +802,7 @@ class View(Reporter):
         for label, value in facts:
             if value:
                 self.console.print(Text(f"{label:<9}{value}"), soft_wrap=True)
+        self._noted()
 
     def interrupted(self, message: str, resume: str) -> None:
         """Print the summary of a run its operator interrupted."""
@@ -782,6 +810,7 @@ class View(Reporter):
         self.console.print(Text(message, style="yellow"), soft_wrap=True)
         if resume:
             self.console.print(Text(f"{'Resume':<9}{resume}"), soft_wrap=True)
+        self._noted()
 
 
 def _stages(rows: Sequence[_Row]) -> str:
@@ -825,19 +854,9 @@ def print_written(
         console.print(Text.assemble(("Warning  ", "bold yellow"), warning))
 
 
-def print_checked(console: Console, hosts: Sequence[str], notes: Sequence[str]) -> None:
-    """Print that the hosts passed the pre-stage checks, and the first-token estimate."""
-    names = ", ".join(hosts)
-    console.print(
-        Text.assemble(
-            _mark(console, DONE),
-            " ",
-            (f"Checked {names}", "bold"),
-            ": Docker answers, and the fleet's ports are free",
-        )
-    )
-    for note in notes:
-        console.print(Text(f"  {note}", style="dim"))
+def checked(hosts: Sequence[str]) -> str:
+    """Return the heading line that says the hosts passed the checks before the first stage."""
+    return f"checked {', '.join(hosts)}: Docker answers, and the fleet's ports are free"
 
 
 def _by_gate(
