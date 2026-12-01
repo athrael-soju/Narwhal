@@ -184,7 +184,7 @@ Give the controller the fleet in one of these ways.
 - **With `kubectl apply`.** Apply a `NarwhalFleet` named `fleet`, such as a [reference layout](getting-started/Kubernetes.md#writing-the-fleet) with its values set to the cluster's. The API server checks it against the CRD's schema and CEL rules:
 
   ```yaml
-  apiVersion: narwhal.example.com/v1alpha1
+  apiVersion: narwhal-inference.com/v1alpha1
   kind: NarwhalFleet
   metadata:
     name: fleet
@@ -212,7 +212,7 @@ Give the controller the fleet in one of these ways.
   ```
 
 - **Through GitOps.** Keep the fleet file in the repository that a tool such as Argo CD or Flux syncs, beside the chart's release. Helm installs the CRD before the chart's templates. Give the fleet its own sync step after the chart, or an Argo CD `argocd.argoproj.io/sync-wave` later than the chart's. The controller changes nothing the chart rendered and writes only the fleet's status. A workstation adds only the `requested-at`, `export-request` and `fleet-request` annotations.
-- **From a workstation.** `narwhal deploy run --target kubernetes --fleet FLEET --run DIR` applies the fleet file `FLEET` server-side as the field manager `narwhal-cli`. It follows the fleet's status and copies the evidence into `DIR`. For a fleet whose spec another field manager owns, such as Helm, Argo CD or Flux, it follows the fleet and never writes that spec. It writes only the `narwhal.example.com/export-request` annotation that asks for the evidence. [`narwhal deploy`](../cli/Deploy.md) describes the subcommands.
+- **From a workstation.** `narwhal deploy run --target kubernetes --fleet FLEET --run DIR` applies the fleet file `FLEET` server-side as the field manager `narwhal-cli`. It follows the fleet's status and copies the evidence into `DIR`. For a fleet whose spec another field manager owns, such as Helm, Argo CD or Flux, it follows the fleet and never writes that spec. It writes only the `narwhal-inference.com/export-request` annotation that asks for the evidence. [`narwhal deploy`](../cli/Deploy.md) describes the subcommands.
 
 A namespace holds one fleet, and the API server refuses a fleet with another name. The controller refuses it too, with reason `NameRefused`.
 
@@ -265,7 +265,7 @@ fleet   true      True    router-start   2/2       5h12m
 | `RouterStorageImmutable` | `spec.routers` asks for a storage class or size that the router StatefulSet's volume claim template does not hold. Or it moves the routers between claims and emptyDir volumes. The message names the StatefulSet and claims | Putting `spec.routers` back. Or deleting the StatefulSet `router` and the claims `router-state-router-0` and `router-state-router-1`, which loses the routers' journals and handoff state |
 | `NameRefused` | The fleet is not named `fleet` | Applying it as `fleet` |
 
-Each stage the run record holds also has a condition, typed `stage.narwhal.example.com/<stage>`. Its reason is the run-record status of the stage's worst instance, in CamelCase. From worst to best, the order is `Failed`, `Timeout`, `Interrupted`, `Cancelled`, `Running`, `Invalidated`, `Passed`. The status is `True` for `Passed`, `Unknown` for `Running` and `False` for the rest. A stage whose evidence the pass copied from an earlier fleet has the reason `Reused` and status `True`. Its message starts `evidence reused from run <id>`. The message gives the reasons the stage last ran after `ran because:`, such as an input that changed. For a failed instance, the failure comes first. A stage after `spec.until` keeps the condition an earlier pass left, and its message ends `from an earlier pass; spec.until stops at <stage>`. The message of a failed gate is the gate's own failure line, such as the `FAIL` lines of the preflight report. A failure that names an input names the fleet field that sets it, such as `spec.engines.nodes[0].rdma.gidIndex` or the `spec.engines.launch` entry `NARWHAL_TRANSFER_DEVICES`. `status.stages.<stage>` counts the instances that passed, out of all the stage runs, with the time one last passed. The run record keeps per-instance detail.
+Each stage the run record holds also has a condition, typed `stage.narwhal-inference.com/<stage>`. Its reason is the run-record status of the stage's worst instance, in CamelCase. From worst to best, the order is `Failed`, `Timeout`, `Interrupted`, `Cancelled`, `Running`, `Invalidated`, `Passed`. The status is `True` for `Passed`, `Unknown` for `Running` and `False` for the rest. A stage whose evidence the pass copied from an earlier fleet has the reason `Reused` and status `True`. Its message starts `evidence reused from run <id>`. The message gives the reasons the stage last ran after `ran because:`, such as an input that changed. For a failed instance, the failure comes first. A stage after `spec.until` keeps the condition an earlier pass left, and its message ends `from an earlier pass; spec.until stops at <stage>`. The message of a failed gate is the gate's own failure line, such as the `FAIL` lines of the preflight report. A failure that names an input names the fleet field that sets it, such as `spec.engines.nodes[0].rdma.gidIndex` or the `spec.engines.launch` entry `NARWHAL_TRANSFER_DEVICES`. `status.stages.<stage>` counts the instances that passed, out of all the stage runs, with the time one last passed. The run record keeps per-instance detail.
 
 ## Evidence and logs
 
@@ -273,7 +273,7 @@ The controller keeps each fleet's run directory on the state volume, at `/narwha
 
 `narwhal deploy status --target kubernetes --run DIR` copies the run record and the evidence of every finished attempt into the workstation's run directory. `DIR` must be a run directory that `narwhal deploy run --target kubernetes` made. For a fleet that Helm, kubectl or a GitOps tool applied, `run` with the same fleet file makes the directory. It follows the fleet and does not write its spec. `status` and `down` need no fleet file, because the cluster holds the fleet. They follow the namespace that the run directory follows, or the one `--namespace` names. With a `DIR` that does not exist, `status --namespace <namespace>` only reads the fleet, prints its conditions and stages, and copies nothing.
 
-The workstation sets the fleet's `narwhal.example.com/export-request` annotation to a nonce and the attempts it already holds. The controller creates the Job from its own image, user and group, and names it under that nonce in `status.exports`. The Job mounts read-only only `run.json` and the attempt directories asked for. It never mounts the run directory's root, which holds the salt that keys the record's digests and the key check's salt and HMACs. Each nonce is used once. Once the Job's pod succeeds, the controller reads its log and adds the pod's name and the log's SHA-256 and size to the answer. The workstation reads that pod's log, imports nothing unless the digest matches, and checks every file against the log's manifest. An admin can also read the volume through the controller pod:
+The workstation sets the fleet's `narwhal-inference.com/export-request` annotation to a nonce and the attempts it already holds. The controller creates the Job from its own image, user and group, and names it under that nonce in `status.exports`. The Job mounts read-only only `run.json` and the attempt directories asked for. It never mounts the run directory's root, which holds the salt that keys the record's digests and the key check's salt and HMACs. Each nonce is used once. Once the Job's pod succeeds, the controller reads its log and adds the pod's name and the log's SHA-256 and size to the answer. The workstation reads that pod's log, imports nothing unless the digest matches, and checks every file against the log's manifest. An admin can also read the volume through the controller pod:
 
 ```bash
 uid=$(kubectl get narwhalfleet fleet --namespace <namespace> -o jsonpath='{.metadata.uid}')
@@ -286,7 +286,7 @@ The logs stay where Kubernetes keeps them:
 | Process | Log |
 | --- | --- |
 | Controller | `kubectl logs deploy/<release>-controller`. The log holds each pass that runs a stage, from its start to its outcome. It also holds each pass whose outcome differs from the last one logged. A pass that finds the fleet as the last line said logs nothing. Every 10 minutes, one line counts those passes |
-| Gate Job | `kubectl logs job/<job>`, while the Job exists. The run record names each attempt's Jobs under `jobs`, and `kubectl get jobs -l narwhal.example.com/gate=<kind>` lists them by kind |
+| Gate Job | `kubectl logs job/<job>`, while the Job exists. The run record names each attempt's Jobs under `jobs`, and `kubectl get jobs -l narwhal-inference.com/gate=<kind>` lists them by kind |
 | Engine pod | `kubectl logs engine-<n> -c engine`. The init containers `checkpoint` and `runtime-check` check the checkpoint and the runtime first |
 | Attestation sidecar | `kubectl logs engine-<n> -c attestation` |
 | Router | `kubectl logs router-0 -c router`. The request journal is `/narwhal-router/journal.jsonl` on the router's own volume. The volume lasts only as long as the pod unless `spec.routers.storageClassName` is set |
@@ -296,11 +296,11 @@ The controller deletes an attempt's Jobs once the attempt passes. A failed attem
 
 ## Recovery
 
-A failed or timed-out stage leaves the fleet `Stalled` with reason `StageFailed`. The stall lasts until the next edit of the fleet's spec or a new value of its `narwhal.example.com/requested-at` annotation. A live change, such as a replaced engine pod, does not clear the stall. Fix the cause, then ask for the stage again:
+A failed or timed-out stage leaves the fleet `Stalled` with reason `StageFailed`. The stall lasts until the next edit of the fleet's spec or a new value of its `narwhal-inference.com/requested-at` annotation. A live change, such as a replaced engine pod, does not clear the stall. Fix the cause, then ask for the stage again:
 
 ```bash
 kubectl annotate narwhalfleet fleet --namespace <namespace> --overwrite \
-  narwhal.example.com/requested-at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  narwhal-inference.com/requested-at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 ```
 
 The next pass resumes at the failed stage, in a new attempt. A fleet that Helm or a GitOps tool owns can carry the annotation in its manifest. Any new value counts.
@@ -317,7 +317,7 @@ The fleet has no finalizer. Deleting it leaves the removal of everything it owns
 
 - the state claim, which the chart keeps, with every run directory
 - with `spec.routers.storageClassName`, the router claims `router-state-router-0` and `router-state-router-1`, with the routers' journals and handoff state
-- the routers' Lease `narwhal-router`, which the chart keeps, and the controller's Lease `controller.narwhal.example.com`
+- the routers' Lease `narwhal-router`, which the chart keeps, and the controller's Lease `controller.narwhal-inference.com`
 - the admission policy `<namespace>-narwhal` and its binding, which `helm uninstall` keeps
 - the CRD, which Helm never deletes
 
@@ -341,11 +341,11 @@ The kubelet restarts a failed engine container in its pod. The pod's attestation
 
 On every pass, the controller reads each engine pod's UID and its engine and sidecar containers' IDs, image IDs and starts. It reconciles every 60 seconds. A restarted engine container reruns `engine-check`, `cache-capture` or `transfer-measure`, `attest-capture`, `sidecar-start` and `sidecar-verify` for that engine. It then reruns `finalize-fleet`, `preflight` and `router-start`. `router-start` readmits the engine to a router pair that still runs, instead of restarting the pair. A restarted sidecar reruns `sidecar-start`, `sidecar-verify` and `finalize-fleet`.
 
-The engine StatefulSet uses `updateStrategy: OnDelete`, so a changed pod template replaces no running pod. A deleted engine pod comes back held at the `narwhal.example.com/placement` scheduling gate. The next pass's `engine-start` pins it to the node discovery measured. A stalled fleet runs no pass, so a pod replaced while the fleet is stalled waits at the gate until the stall clears.
+The engine StatefulSet uses `updateStrategy: OnDelete`, so a changed pod template replaces no running pod. A deleted engine pod comes back held at the `narwhal-inference.com/placement` scheduling gate. The next pass's `engine-start` pins it to the node discovery measured. A stalled fleet runs no pass, so a pod replaced while the fleet is stalled waits at the gate until the stall clears.
 
 ## Draining and readmitting engines
 
-`narwhal fleet --target kubernetes` drains, readmits and resets engines at the router that holds the lease. It also reports the fleet against the fleet file that the `fleet-limits` stage wrote. The workstation sets the fleet's `narwhal.example.com/fleet-request` annotation. The controller runs the request in a router-check Job and answers in `status.fleetRequests`. The workstation therefore needs no route to the routers and no Role beyond the fleet editor's:
+`narwhal fleet --target kubernetes` drains, readmits and resets engines at the router that holds the lease. It also reports the fleet against the fleet file that the `fleet-limits` stage wrote. The workstation sets the fleet's `narwhal-inference.com/fleet-request` annotation. The controller runs the request in a router-check Job and answers in `status.fleetRequests`. The workstation therefore needs no route to the routers and no Role beyond the fleet editor's:
 
 ```bash
 narwhal fleet drain n2 --target kubernetes --namespace <namespace> --deadline 120
@@ -394,7 +394,7 @@ The controller never force-deletes a pod on a lost node. A node that stops answe
 
 The routers eject a lost node's engines, and readmit each once it answers again and its recovery checks pass. A check can fail while the node's network comes back, such as a fabric check whose decode leg gets no first token. The router then holds the engine `blocked`. It runs the engine's recovery again 5, 10, 20 and 40 seconds later, then every 60 seconds, as [Readmission and drains](../concepts/03-Failure-and-State.md#readmission-and-drains) describes.
 
-The controller reads the engines the Lease holder keeps out of placement from the Lease's `narwhal.example.com/held-engines` annotation at each pass. While the routers hold an engine out on a `Ready` node, `ENGINES` leaves it out. `Ready` is `False` with reason `EnginesHeld`, whose message names each held engine and why:
+The controller reads the engines the Lease holder keeps out of placement from the Lease's `narwhal-inference.com/held-engines` annotation at each pass. While the routers hold an engine out on a `Ready` node, `ENGINES` leaves it out. `Ready` is `False` with reason `EnginesHeld`, whose message names each held engine and why:
 
 ```text
 the routers hold n2, n4 out of placement: n2 blocked: fabric n2->n1: EngineError: decode leg against http://engine-1.engines.<namespace>.svc:8001 failed (504): no first token within 1.48911s: no frames at all; n4 blocked: ...
@@ -429,7 +429,7 @@ The gate Jobs mount the state volume too, and `model-fetch` writes the model vol
 The chart's monitoring runs in one of two modes. [Monitoring](https://github.com/athrael-soju/Narwhal/blob/main/deploy/helm/narwhal/README.md#monitoring) in the chart's README lists every value.
 
 - **The chart's own Prometheus and Grafana**, the default. The chart runs both from the files `make observe` uses. Prometheus scrapes both routers, the engines that `/narwhal/targets` lists through HAProxy and each engine pod's attestation sidecar, with the alert rules of `make observe`. The controller lists the sidecars once `discover` has derived the engines, in the ConfigMap `sidecar-targets` that Prometheus mounts.
-- **The cluster's Prometheus Operator and Grafana**, such as kube-prometheus-stack. With `monitoring.serviceMonitors.enabled` and `monitoring.dashboardConfigMap.enabled`, the chart runs neither. It renders `ServiceMonitor`, `PodMonitor` and `ScrapeConfig` objects that scrape the same targets with the same labels and interval. It renders the alert rules as a `PrometheusRule`, and the dashboard as a ConfigMap for the Grafana dashboard sidecar. Put the labels the cluster's Prometheus selects by in `monitoring.serviceMonitors.labels`, and admit its namespace to the routers in `networkPolicy.monitoring`. The `PodMonitor` scrapes each sidecar at the port the controller sets in its engine pod's `narwhal.example.com/attestation-port` annotation as it pins the pod to its node.
+- **The cluster's Prometheus Operator and Grafana**, such as kube-prometheus-stack. With `monitoring.serviceMonitors.enabled` and `monitoring.dashboardConfigMap.enabled`, the chart runs neither. It renders `ServiceMonitor`, `PodMonitor` and `ScrapeConfig` objects that scrape the same targets with the same labels and interval. It renders the alert rules as a `PrometheusRule`, and the dashboard as a ConfigMap for the Grafana dashboard sidecar. Put the labels the cluster's Prometheus selects by in `monitoring.serviceMonitors.labels`, and admit its namespace to the routers in `networkPolicy.monitoring`. The `PodMonitor` scrapes each sidecar at the port the controller sets in its engine pod's `narwhal-inference.com/attestation-port` annotation as it pins the pod to its node.
 
 Tested with kube-prometheus-stack 94.2.2 (Prometheus Operator v0.95.2, Prometheus v3.16.0, Grafana 13.3.2), installed with:
 
@@ -617,11 +617,11 @@ A request for the Narwhal model reaches the fleet's pool. A request for the othe
 | `jobs` | get, list, watch, create, delete |
 | `pods` and `pods/log` | get, list, watch, patch and delete on `pods`, get on `pods/log` |
 | `configmaps`, `services`, `statefulsets`, `deployments` | get, list, watch, create, patch, delete |
-| `leases` | create on any Lease. Get and update on `controller.narwhal.example.com` only. Get on the routers' `narwhal-router` only |
+| `leases` | create on any Lease. Get and update on `controller.narwhal-inference.com` only. Get on the routers' `narwhal-router` only |
 
 A second Role, `<release>-controller-secrets`, grants create on `secrets`, which RBAC cannot limit to a name. It grants get on `narwhal-router-token` and `narwhal-engine-key` only, the Secrets the controller generates. The Secret admission policy `<namespace>-narwhal-secrets` lets the controller's ServiceAccount create only these Secrets, each Opaque and immutable. They are the two fleet Secrets, owned by a `NarwhalFleet`. With the chart's Grafana and no `monitoring.grafana.admin`, the policy also allows Grafana's admin login, owned by the Deployment `grafana`. The ClusterRole `<namespace>-<release>-narwhal-secret-policy` lets it get that policy and its binding by name. The controller lists, watches, updates and deletes no Secret, and never reads Grafana's.
 
-Its ClusterRole `<namespace>-<release>-narwhal-nodes` grants get and list on nodes, for discovery. It also grants get by name on the CRD `narwhalfleets.narwhal.example.com` and on the namespace's admission policy and its binding. It has no verb on RBAC objects or `pods/exec`. The pod mounts no ServiceAccount token. The controller container alone mounts a projected token that lasts an hour. It runs as a non-root user, 10001 by default, on a read-only root filesystem, with no capabilities and the `RuntimeDefault` seccomp profile.
+Its ClusterRole `<namespace>-<release>-narwhal-nodes` grants get and list on nodes, for discovery. It also grants get by name on the CRD `narwhalfleets.narwhal-inference.com` and on the namespace's admission policy and its binding. It has no verb on RBAC objects or `pods/exec`. The pod mounts no ServiceAccount token. The controller container alone mounts a projected token that lasts an hour. It runs as a non-root user, 10001 by default, on a read-only root filesystem, with no capabilities and the `RuntimeDefault` seccomp profile.
 
 **Whoever writes the fleet** needs the Role `<release>-fleet-editor`. The chart creates it without binding it. It grants get, list, watch, create, update, patch and delete on `narwhalfleets`, and get on `narwhalfleets/status`. Kubernetes' `edit` and `admin` roles do not include it. Bind it to each person or tool that writes the fleet:
 
@@ -630,7 +630,7 @@ kubectl create rolebinding fleet-editors --namespace <namespace> \
   --role <release>-fleet-editor --group <group>
 ```
 
-**The workstation** that runs `narwhal deploy --target kubernetes` needs two Roles. One is the fleet-editor Role, of which it uses get, create, patch and delete. The other is `narwhal-workstation-pods`, with get on `pods` and `pods/log`. It reads the engine, sidecar and router pods for the live checks of `plan` and `status`. It also reads the log of each export Job's pod that the controller names. The controller creates those Jobs when the workstation sets the fleet's `narwhal.example.com/export-request` annotation. To give the workstation a ServiceAccount identity, bind both Roles to the account. Then write a kubeconfig with the token from `kubectl create token <account> --namespace <namespace> --duration 8h`. [`narwhal deploy`](../cli/Deploy.md#on-a-kubernetes-cluster) gives both Roles and the commands. The identity cannot `kubectl port-forward`. That page gives a separate Role for the forwards.
+**The workstation** that runs `narwhal deploy --target kubernetes` needs two Roles. One is the fleet-editor Role, of which it uses get, create, patch and delete. The other is `narwhal-workstation-pods`, with get on `pods` and `pods/log`. It reads the engine, sidecar and router pods for the live checks of `plan` and `status`. It also reads the log of each export Job's pod that the controller names. The controller creates those Jobs when the workstation sets the fleet's `narwhal-inference.com/export-request` annotation. To give the workstation a ServiceAccount identity, bind both Roles to the account. Then write a kubeconfig with the token from `kubectl create token <account> --namespace <namespace> --duration 8h`. [`narwhal deploy`](../cli/Deploy.md#on-a-kubernetes-cluster) gives both Roles and the commands. The identity cannot `kubectl port-forward`. That page gives a separate Role for the forwards.
 
 **The routers** run as the ServiceAccount `narwhal-router`. Its Role grants get and update on the Lease `narwhal-router` and nothing else. The chart makes that Lease, so the routers need no create verb. Only the router container mounts the token, a projected token that lasts an hour. The routers run as UID 10001 on a read-only root filesystem with no capabilities and the `RuntimeDefault` seccomp profile.
 
@@ -789,11 +789,11 @@ Engine pods run on the host network and take every GPU the fleet gives them. Eac
 
 ### Starting the engine pods
 
-Each new engine pod waits at the `narwhal.example.com/placement` scheduling gate. `engine-start` adds node affinity for the node discovery measured the engine on, removes the gate, and waits for the engine container to be ready. The patch that removes the gate also sets the pod's `narwhal.example.com/attestation-port` annotation to its sidecar's port, which the `PodMonitor` scrapes. The admission policy lets only the controller set the annotation. If an earlier attempt half applied the pin, with the affinity already naming this node, `engine-start` only removes the gate. Affinity for another node fails the stage, and deleting the pod lets the StatefulSet make a new one. `engine-start` replaces a pod that runs on another node, and a pod of an older template that runs another plan. It fails when the engine container cannot start. `pod.json` holds the pod's status.
+Each new engine pod waits at the `narwhal-inference.com/placement` scheduling gate. `engine-start` adds node affinity for the node discovery measured the engine on, removes the gate, and waits for the engine container to be ready. The patch that removes the gate also sets the pod's `narwhal-inference.com/attestation-port` annotation to its sidecar's port, which the `PodMonitor` scrapes. The admission policy lets only the controller set the annotation. If an earlier attempt half applied the pin, with the affinity already naming this node, `engine-start` only removes the gate. Affinity for another node fails the stage, and deleting the pod lets the StatefulSet make a new one. `engine-start` replaces a pod that runs on another node, and a pod of an older template that runs another plan. It fails when the engine container cannot start. `pod.json` holds the pod's status.
 
 ### Checking the engine pods
 
-The engine pod keeps its init steps' records in an emptyDir. Its attestation sidecar serves them, and later its published attestation, on `GET /v1/pod-evidence` of the attestation port, to callers that send the engine API key. `engine-check` fetches the records and runs `narwhal-engine check` on them in a copy of the launch directory. It returns `checked.json` and the copies of the records the check kept. Once the check names the pod that `engine-start` started, the controller writes `checked.json` to the pod's `narwhal.example.com/checked-launch` annotation. The sidecar waits for that annotation, reading its pod through the API, and attests only a checked plan. The admission policy lets only the controller set the annotation. A rejected check is a failed gate: the Job's log names the record to inspect.
+The engine pod keeps its init steps' records in an emptyDir. Its attestation sidecar serves them, and later its published attestation, on `GET /v1/pod-evidence` of the attestation port, to callers that send the engine API key. `engine-check` fetches the records and runs `narwhal-engine check` on them in a copy of the launch directory. It returns `checked.json` and the copies of the records the check kept. Once the check names the pod that `engine-start` started, the controller writes `checked.json` to the pod's `narwhal-inference.com/checked-launch` annotation. The sidecar waits for that annotation, reading its pod through the API, and attests only a checked plan. The admission policy lets only the controller set the annotation. A rejected check is a failed gate: the Job's log names the record to inspect.
 
 ### Reading the sidecar's attestation
 

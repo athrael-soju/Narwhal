@@ -1,6 +1,6 @@
 # Copy to narwhal-fleet.yaml and set each value to your hosts'. Relative paths are relative to the
 # directory narwhal deploy runs in.
-apiVersion: narwhal.example.com/v1alpha1
+apiVersion: narwhal-inference.com/v1alpha1
 kind: NarwhalFleet
 metadata:
   name: fleet

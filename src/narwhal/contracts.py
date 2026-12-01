@@ -29,8 +29,10 @@ DEPLOYMENT_STATUS = "deployment_status"
 TRIAL = "trial"
 RELEASE_MANIFEST = "release_manifest"
 
-# Placeholder API group under `example.com` (RFC 2606); a registered domain replaces it by v1beta1.
-API_GROUP = "narwhal.example.com"
+# The group of `NarwhalFleet` and of every Kubernetes label, annotation, condition type,
+# scheduling gate and Lease name that Narwhal writes. docs/deploy/API-Group.md gives the steps to
+# change it.
+API_GROUP = "narwhal-inference.com"
 
 
 @dataclass(frozen=True)

@@ -57,7 +57,7 @@ The router needs a [control token](../HTTP-API.md#control-token) for its join, r
 A local fleet file is a [NarwhalFleet](../deploy/NarwhalFleet.md) that needs only `spec.local.template`:
 
 ```yaml
-apiVersion: narwhal.example.com/v1alpha1
+apiVersion: narwhal-inference.com/v1alpha1
 kind: NarwhalFleet
 metadata:
   name: fleet

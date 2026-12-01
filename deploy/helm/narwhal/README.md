@@ -36,7 +36,7 @@ helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <versio
   --namespace narwhal --reset-then-reuse-values
 ```
 
-[Upgrading the chart and its CRD](https://athrael-soju.github.io/Narwhal/deploy/Kubernetes/#upgrading-the-chart-and-its-crd) explains the flags. Until the CRD matches the controller's schema, the fleet is `Stalled` with reason `SchemaStale`. `kubectl delete crd narwhalfleets.narwhal.example.com` deletes the CRD and every fleet of every namespace.
+[Upgrading the chart and its CRD](https://athrael-soju.github.io/Narwhal/deploy/Kubernetes/#upgrading-the-chart-and-its-crd) explains the flags. Until the CRD matches the controller's schema, the fleet is `Stalled` with reason `SchemaStale`. `kubectl delete crd narwhalfleets.narwhal-inference.com` deletes the CRD and every fleet of every namespace.
 
 ## Controller
 
@@ -53,7 +53,7 @@ Its Role in the namespace grants:
 | `pods/log` | get |
 | `configmaps`, `services`, `statefulsets`, `deployments` | get, list, watch, create, patch, delete |
 | `leases` | create |
-| `leases` named `controller.narwhal.example.com` only | get, update |
+| `leases` named `controller.narwhal-inference.com` only | get, update |
 | `leases` named `narwhal-router` only, the routers' | get |
 | `secrets` | create |
 | `secrets` named `narwhal-router-token` and `narwhal-engine-key` only | get |
@@ -215,7 +215,7 @@ With `monitoring.serviceMonitors.enabled`, the chart runs no Prometheus. It rend
 | Object | What it scrapes or holds |
 | --- | --- |
 | `ServiceMonitor` `<release>-routers` | Both routers, through the Service `routers` on its port `http` |
-| `PodMonitor` `<release>-sidecars` | The container `attestation` of each engine pod, at `engine-<n>.engines.<namespace>.svc:<attestation port>`. The controller sets the port in the pod's `narwhal.example.com/attestation-port` annotation as it pins the pod to its node, and a pod without it gives no target. The admission policy lets only the controller set the annotation |
+| `PodMonitor` `<release>-sidecars` | The container `attestation` of each engine pod, at `engine-<n>.engines.<namespace>.svc:<attestation port>`. The controller sets the port in the pod's `narwhal-inference.com/attestation-port` annotation as it pins the pod to its node, and a pod without it gives no target. The admission policy lets only the controller set the annotation |
 | `ScrapeConfig` `<release>-engines` | The engines that `/narwhal/targets` lists, read through the Service `haproxy` on port 8000 |
 | `PrometheusRule` `<release>-alerts` | The rules of `prometheus-alerts.yml`, unchanged |
 

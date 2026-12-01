@@ -250,7 +250,7 @@ On a host with several NVIDIA GPUs, several UUIDs in `spec.local.gpus` run each 
 4. In `runs/dev-gpus/fleet.yaml`, list the UUIDs of the first three GPUs under `spec.local.gpus`, and set `spec.local.interface` when it is not `eth0`. Keep the `templateSha256` line that `init` wrote, left out here:
 
     ```yaml
-    apiVersion: narwhal.example.com/v1alpha1
+    apiVersion: narwhal-inference.com/v1alpha1
     kind: NarwhalFleet
     metadata:
       name: fleet

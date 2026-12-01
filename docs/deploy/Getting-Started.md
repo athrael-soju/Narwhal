@@ -68,7 +68,7 @@ A router pair also needs Docker on the load balancer's host, which is the primar
 `narwhal deploy` reads every input from one [NarwhalFleet](NarwhalFleet.md) file, `narwhal-fleet.yaml` by default. It reads the secrets from a second file that the first file names. `narwhal deploy init` writes both, as [SSH hosts](getting-started/SSH.md#writing-the-fleet-with-init) shows. Every field that the reference does not mark required has a default. You do not write the engine topology. `discover` derives the engines, their GPUs, ports, fabric interface, HCA port and transport from the hosts, as [Engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) describes. Write `config/fleet.yaml`:
 
 ```yaml
-apiVersion: narwhal.example.com/v1alpha1
+apiVersion: narwhal-inference.com/v1alpha1
 kind: NarwhalFleet
 metadata:
   name: fleet

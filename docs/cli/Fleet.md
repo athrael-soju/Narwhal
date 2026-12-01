@@ -34,7 +34,7 @@ NARWHAL_ROUTER_TOKEN=... narwhal fleet drain n2 --router http://127.0.0.1:18000
 
 ## On a Kubernetes cluster
 
-With `--target kubernetes`, the workstation never reaches a router. It sets the fleet's `narwhal.example.com/fleet-request` annotation to a nonce, the verb, the engines and the drain deadline. It then waits for the controller's answer under that nonce in `status.fleetRequests`. The controller runs the request in a router-check Job with the control token from `spec.controlTokenSecret`, and compares `status` and `reset` with the fleet file that its own `fleet-limits` stage wrote.
+With `--target kubernetes`, the workstation never reaches a router. It sets the fleet's `narwhal-inference.com/fleet-request` annotation to a nonce, the verb, the engines and the drain deadline. It then waits for the controller's answer under that nonce in `status.fleetRequests`. The controller runs the request in a router-check Job with the control token from `spec.controlTokenSecret`, and compares `status` and `reset` with the fleet file that its own `fleet-limits` stage wrote.
 
 The workstation writes only the annotation, so a fleet that Helm, Argo CD or Flux owns takes requests too, with the same fleet-editor Role that `narwhal deploy` uses.
 

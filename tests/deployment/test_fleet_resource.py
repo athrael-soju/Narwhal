@@ -175,7 +175,6 @@ class Names(unittest.TestCase):
 
     def test_the_group_is_written_once_and_the_old_one_is_gone(self):
         self.assertEqual(CONTRACTS.read_text().count(GROUP), 1)
-        self.assertTrue(GROUP.endswith(".example.com"))
         self.assertEqual(kubernetes_lease.RELEASED, f"{GROUP}/released-by")
         stale = []
         for top in ("src", "deploy", "tools", "docs"):
