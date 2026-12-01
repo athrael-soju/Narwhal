@@ -1,5 +1,3 @@
-"""A connection to an attested engine carries the engine key only after an identity check."""
-
 import asyncio
 import socket
 import unittest
@@ -15,13 +13,9 @@ BODY = {"model": "stub", "prompt": "x"}
 
 
 class ConnectionIdentityTests(unittest.IsolatedAsyncioTestCase):
-    """The engine at one address answers on real connections and records each request."""
-
     def setUp(self):
-        # The process start the engine's identity read reports, and the reads made.
         self.live = 100.0
         self.reads = 0
-        # (path, keyed, connection header) for every request that reached the engine.
         self.seen = []
         self.refused = []
         self.wire = EngineWire(self.answer)
@@ -57,7 +51,6 @@ class ConnectionIdentityTests(unittest.IsolatedAsyncioTestCase):
         return client
 
     async def listen(self):
-        """Serve the engine on a loopback port for the HTTP client and return its base URL."""
         listener = socket.socket()
         listener.bind(("127.0.0.1", 0))
         listener.listen()
@@ -90,7 +83,6 @@ class ConnectionIdentityTests(unittest.IsolatedAsyncioTestCase):
                 await client.token_count("http://engine:8000", BODY, 1.0, strict=True), 1
             )
         self.assertEqual([keyed for _, keyed, _ in self.seen], [True, True])
-        # The second request reused the checked connection.
         self.assertEqual((len(self.wire.dials), self.reads), (1, 1))
 
     async def test_a_restarted_engine_gets_no_key_on_a_new_data_connection(self):
@@ -132,7 +124,6 @@ class ConnectionIdentityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [(path, keyed) for path, keyed, _ in self.seen], [("/health", False), ("/staged", True)]
         )
-        # The keyed request reused the connection the health check opened and checked.
         self.assertEqual((self.connections, self.reads), (1, 1))
 
     async def test_a_restarted_engine_gets_no_key_on_a_new_control_connection(self):

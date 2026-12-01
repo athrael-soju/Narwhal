@@ -1,8 +1,3 @@
-"""The parallel unit-suite runner splits modules into shards and reads each shard's summary.
-
-It fails a run whose shard fails or runs fewer tests than discovery found.
-"""
-
 import contextlib
 import io
 import tempfile
@@ -35,7 +30,6 @@ class Failing(unittest.TestCase):
         self.assertEqual(1, 2, "the planted failure")
 """
 
-# Its process ends in the middle of the run, as a crash would end it, without a summary.
 ENDING = """
 import os
 import unittest
@@ -63,7 +57,6 @@ class PlanTests(unittest.TestCase):
 
     def test_an_unlisted_module_weighs_the_default_and_still_runs(self):
         shards = run_unit.plan(list(self.MODULES), 2, {"a": 3.0}, default=1.0)
-        # Once the shards weigh the same, the next module goes to the first.
         self.assertEqual([shard.modules for shard in shards], [["a", "e"], ["b", "c", "d"]])
         self.assertEqual(sum(shard.expected for shard in shards), 15)
 

@@ -1,5 +1,3 @@
-"""Release packaging stamps the image digest, and the dry run stays off public services."""
-
 import io
 import json
 import os
@@ -52,7 +50,6 @@ def entry(reference: str) -> Image:
 
 
 def manifest(narwhal: str = IMAGE, version: str = "1.2.3") -> Manifest:
-    """Return a manifest naming `narwhal`, a host image and the upstream pins, with no charts."""
     built = {"narwhal": narwhal, "narwhal-host": HOST}
     references = {**built, **release_manifest.UPSTREAM}
     return Manifest(version, {name: entry(references[name]) for name in release_manifest.IMAGES})
@@ -94,7 +91,6 @@ class StampTests(unittest.TestCase):
         self.assertEqual(yaml.safe_load(stamped)["images"]["engines"]["vllm"], other)
 
     def test_the_source_chart_defaults_the_upstream_images_to_the_release_pins(self) -> None:
-        # Packaging re-stamps them from the manifest, which takes them from the same pins.
         for path, name in release_artifacts.STAMPS.items():
             if name in release_manifest.UPSTREAM:
                 self.assertEqual(
@@ -215,13 +211,10 @@ class VerifyTests(unittest.TestCase):
         ).stdout  # fmt: skip
         self.assertEqual(yaml.safe_load(shown)["images"]["narwhal"], IMAGE)
         self.assertEqual(yaml.safe_load(shown)["images"]["host"], HOST)
-        # The source chart keeps its empty defaults.
         self.assertEqual(yaml.safe_load(VALUES.read_text())["images"]["narwhal"], "")
 
 
 class ManifestWriterTests(unittest.TestCase):
-    """`write_manifest` reads each image's platforms from the registry."""
-
     def registry(self, single: bool = False) -> tuple[dict, list[str]]:
         calls: list[str] = []
         documents: dict = {}
@@ -266,7 +259,6 @@ class ManifestWriterTests(unittest.TestCase):
         self.assertEqual(entry.platforms["linux/amd64"].image_id, "sha256:" + "1" * 63 + "c")
         self.assertEqual(set(found.images), set(release_manifest.IMAGES))
         self.assertEqual(found.images["haproxy"].reference, release_manifest.HAPROXY_IMAGE)
-        # The platform manifests are read from the image's own repository.
         self.assertIn("ghcr.io/athrael-soju/narwhal@sha256:" + "1" * 64, calls)
         self.assertIn("haproxy@sha256:" + "1" * 64, calls)
 
@@ -385,7 +377,6 @@ class RegistryOutputTests(unittest.TestCase):
         for image in (labels, {"linux/amd64": labels, "linux/arm64": labels}):
             config = subprocess.CompletedProcess([], 0, stdout=json.dumps(image))
             self.assertEqual(self.held(manifest, config, revision="abc"), digest)
-            # A tag an earlier attempt pushed from another commit is never moved.
             with self.assertRaisesRegex(ValueError, "built from abc, not def"):
                 self.held(manifest, config, revision="def")
 
@@ -415,8 +406,6 @@ class RegistryOutputTests(unittest.TestCase):
 
 
 class PushedCheckTests(unittest.TestCase):
-    """`check_pushed` lets the sign job sign only the images, chart and manifest of its run."""
-
     CHART = "ghcr.io/athrael-soju/charts/narwhal@sha256:" + "d" * 64
 
     def setUp(self) -> None:

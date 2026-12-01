@@ -1,5 +1,3 @@
-"""The release manifest: its format, the image ID rule, and the pin a fleet holds."""
-
 import contextlib
 import io
 import json
@@ -56,8 +54,6 @@ def encode(value: dict) -> bytes:
     return (json.dumps(value, indent=2) + "\n").encode()
 
 
-# A cosign that logs each call and its blob and bundle, then exits with the status that the
-# file `status` beside it holds, writing `stderr` from beside it.
 FAKE_COSIGN = """#!{python} -I
 import json, sys
 from pathlib import Path
@@ -76,7 +72,6 @@ sys.exit(int((here / "status").read_text()))
 
 
 def fake_cosign(directory: Path, status: int = 0, stderr: str = "") -> Path:
-    """Write a fake `cosign` into `directory` and return the directory, to put on PATH."""
     directory.mkdir(parents=True, exist_ok=True)
     cosign = directory / "cosign"
     cosign.write_text(FAKE_COSIGN.format(python=sys.executable))
@@ -158,7 +153,6 @@ class FormatTests(unittest.TestCase):
         del broken["charts"]["narwhal"]
         with self.assertRaisesRegex(ManifestError, "charts has no narwhal"):
             release_manifest.parse(encode(broken))
-        # Chart packaging reads the manifest before the charts exist.
         broken["charts"] = {}
         self.assertEqual(release_manifest.parse(encode(broken), charts=False).charts, {})
 
@@ -190,7 +184,6 @@ class ImageIdTests(unittest.TestCase):
     def test_any_other_id_is_refused(self) -> None:
         self.assertFalse(self.image.matches(PLATFORM_MANIFEST, "linux/amd64"))
         self.assertFalse(self.image.matches("sha256:" + "0" * 64, "linux/amd64"))
-        # Another platform's config digest is not this host's image.
         self.assertFalse(self.image.matches(CONFIG, "linux/arm64"))
 
 
@@ -294,7 +287,6 @@ class SignatureTests(unittest.TestCase):
         )  # fmt: skip
         self.assertEqual(call["blob"].encode(), self.data)
         self.assertEqual(call["bundle"], self.bundle.read_text())
-        # cosign reads a private copy of the pinned bytes, which is gone once it returns.
         self.assertNotEqual(Path(blob), self.path)
         self.assertFalse(Path(blob).exists())
 

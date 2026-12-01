@@ -1,8 +1,3 @@
-"""The endpoint picker's ext_proc stream, health service and metrics listener.
-
-The tests use real sockets and a real gRPC client, as a gateway's Envoy drives them.
-"""
-
 import asyncio
 import json
 import unittest
@@ -45,8 +40,6 @@ def body(field, data, end):
 
 
 class Rig:
-    """A picker serving on a free loopback port, and a channel to it."""
-
     def __init__(self, hold_s=0.0):
         self.clock = Clock()
         self.picker = p.Picker(PODS, 8000, clock=self.clock)
@@ -72,7 +65,6 @@ class Rig:
         self.picker.observe_lease(lease(holder, version="11"), written=True)
 
     async def exchange(self, requests):
-        """Send `requests` one at a time, as Envoy does, and collect every response."""
         call = self.stub.Process()
         responses = []
         for request in requests:
@@ -189,7 +181,6 @@ class ExtProcTests(unittest.TestCase):
         async def test():
             async with Rig(hold_s=5.0) as rig:
                 rig.hold()
-                # The active router's pod is going and router-1 has not taken the Lease yet.
                 rig.picker.observe_pod("router-0", pod("router-0", deleting=True))
                 call = asyncio.ensure_future(rig.exchange([headers(end=True)]))
                 await asyncio.sleep(0.3)
@@ -197,7 +188,6 @@ class ExtProcTests(unittest.TestCase):
                 rig.picker.observe_lease(lease("router-1", epoch=2, version="12"), written=True)
                 [response] = await call
                 self.assertEqual(destination(response)[1], endpoint("router-1"))
-                # One request, counted once: picked after it was held.
                 self.assertEqual(rig.picker.picks, {"router-1": 1})
                 self.assertEqual(rig.picker.refusals, {})
                 self.assertEqual(rig.picker.held, 1)
@@ -216,7 +206,6 @@ class ExtProcTests(unittest.TestCase):
                 self.assertGreaterEqual(waited, 0.3)
                 self.assertEqual(rig.picker.refusals, {p.NOT_READY: 1})
                 self.assertEqual(rig.picker.held, 1)
-                # A request that finds the holder ready is not held.
                 rig.picker.observe_pod("router-0", pod("router-0"))
                 await rig.exchange([headers(end=True)])
                 self.assertEqual(rig.picker.held, 1)
@@ -256,8 +245,6 @@ class ExtProcTests(unittest.TestCase):
                 rig.hold()
                 rig.picker.observe_lease(None, written=True)
                 await rig.health.update(rig.picker.synced)
-                # Ready once the watches read everything, whether or not a router holds the Lease.
-                # Without a holder, the picker answers each request with 503.
                 for service in ext_proc.READY_SERVICES:
                     self.assertEqual(await rig.check(service), serving)
 

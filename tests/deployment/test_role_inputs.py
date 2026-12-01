@@ -1,11 +1,3 @@
-"""Every value the `roles` stage writes to a role file comes from an input that reruns it.
-
-A role file on a host holds the values of the last `roles` attempt. A shell opened on the host
-and a monitoring stack started there by hand read them. A value whose change reruns no `roles`
-goes stale there. The test reads the keys from what `write_roles` writes, with an environment
-that answers every variable it is asked for. A key added later is checked without a list here.
-"""
-
 import hashlib
 import json
 import tempfile
@@ -26,9 +18,7 @@ HOSTS = [
     Host("node-2", "NARWHAL_NODE_2_SSH", None, ("standby-router", "engine-2")),
     Host("node-3", "NARWHAL_LOAD_BALANCER_SSH", None, ("load-balancer", "witness")),
 ]
-# A value a role file takes from the release manifest's SHA-256, the `release` input.
 RELEASE = "release"
-# A valid second value of each setting the router role files hold, to change the input by.
 CHANGED = {
     "NARWHAL_ROUTER_URL": "http://192.0.2.1:9000",
     "NARWHAL_TARGETS_URL": "http://192.0.2.9:8080",
@@ -40,12 +30,6 @@ CHANGED = {
 
 
 class Asked(dict):
-    """An environment that answers every variable it is asked for with a value naming it.
-
-    With `overridden` it also holds every variable asked about, so each engine field resolves
-    to its per-node override.
-    """
-
     def __init__(self, given: dict[str, str], mark: str, *, overridden: bool) -> None:
         super().__init__(given)
         self.mark = mark
@@ -89,11 +73,9 @@ class RoleInputTests(unittest.TestCase):
         (self.root / "launch.json").write_text(json.dumps(records))
 
     def written(self, mark: str, revision: str, *, overridden: bool) -> dict[str, dict[str, str]]:
-        """Each role's file as `write_roles` writes it, with every optional value set."""
         given = {
             "NARWHAL_FLEET": str(self.root / "fleet.json"),
             "NARWHAL_LAUNCH_CONFIG": str(self.root / "launch.json"),
-            # A fabric peer address is taken from the names the environment holds.
             "NARWHAL_NODE_1_IP": f"{mark}NARWHAL_NODE_1_IP",
             "NARWHAL_NODE_2_IP": f"{mark}NARWHAL_NODE_2_IP",
         }
@@ -105,12 +87,6 @@ class RoleInputTests(unittest.TestCase):
         }
 
     def sources(self) -> dict[str, set[str]]:
-        """Each key a role file holds, with the variables or the release its values come from.
-
-        The result leaves out a key whose value follows neither the environment nor the release.
-        That value is the same in every run, or pins a helper file the same attempt writes
-        beside it.
-        """
         found: dict[str, set[str]] = {}
         for overridden in (False, True):
             first = self.written("a.", "1" * 64, overridden=overridden)
@@ -170,7 +146,6 @@ class RoleInputTests(unittest.TestCase):
         )
 
     def test_a_changed_role_setting_changes_the_inputs_that_digest_it(self):
-        # `digested_by` reads a table. This holds the table to what `inputs` digests.
         self.assertEqual(set(CHANGED), set(deploy.ROLE_SETTINGS), "give each setting a value")
         (self.root / "fleet").mkdir()
         env = Fleet(self.root / "fleet").env

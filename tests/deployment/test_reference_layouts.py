@@ -1,10 +1,3 @@
-"""Tests for the reference layouts under `deploy/layouts`.
-
-The SSH layout is the fleet `narwhal deploy init` writes for two faked hosts. Each Kubernetes
-layout holds only what the controller cannot default, and passes `plan` with its machines' values.
-A Kubernetes layout's chart values are the ones its page shows.
-"""
-
 from __future__ import annotations
 
 import re
@@ -23,7 +16,6 @@ REPOSITORY = "https://github.com/athrael-soju/Narwhal/{}/main/deploy/layouts/"
 
 
 def leaves(item: Any, path: str = "") -> dict[str, Any]:
-    """Each scalar of `item` by its dotted path."""
     if isinstance(item, dict):
         found: dict[str, Any] = {}
         for key, value in item.items():
@@ -38,8 +30,6 @@ def leaves(item: Any, path: str = "") -> dict[str, Any]:
 
 
 class LayoutFileTests(unittest.TestCase):
-    """The shipped files against what init writes."""
-
     def test_each_layout_is_what_init_writes_now(self):
         for layout in layouts.LAYOUTS:
             for name, text in layouts.texts(layout).items():
@@ -97,21 +87,15 @@ class LayoutFileTests(unittest.TestCase):
             with self.subTest(layout=layout.name):
                 self.assertEqual(layouts.engine_machines(layout), layout.engines)
                 engines = layouts.document(layout)["spec"]["engines"]
-                # init writes no topology.
                 self.assertNotIn("nodes", engines)
                 self.assertNotIn("ports", engines)
         # Engines alternate between the nodes, so each node keeps two through the other's loss.
         self.assertEqual(layouts.BY_NAME["kubernetes"].engines, (0, 1, 0, 1))
-        # The layout names no device plugin resource, so it fits any cluster: access takes
-        # the GPU resource the nodes offer, and the engines send KV over ucx_tcp until the
-        # fleet names an RDMA resource.
         engines = layouts.document(layouts.BY_NAME["kubernetes"])["spec"]["engines"]
         self.assertNotIn("resources", engines)
 
 
 class GettingStartedTests(unittest.TestCase):
-    """The pages keep init as the way in and link their layout."""
-
     def page(self, layout: layouts.Layout) -> str:
         return (ROOT / "docs/deploy/getting-started" / f"{layout.page}.md").read_text()
 
@@ -123,7 +107,6 @@ class GettingStartedTests(unittest.TestCase):
                 kind = "tree" if layout.kubernetes else "blob"
                 link = text.find(REPOSITORY.format(kind) + layout.name)
                 if layout.kubernetes:
-                    # A Kubernetes fleet needs no init.
                     self.assertGreater(link, text.index("## Writing the fleet"))
                     self.assertNotIn("deploy init", text)
                     continue
@@ -152,8 +135,6 @@ class GettingStartedTests(unittest.TestCase):
 
 
 class KubernetesLayoutTests(WorkstationTest):
-    """Each Kubernetes layout, with the stub cluster's values, against the stub cluster."""
-
     def setUp(self):
         super().setUp()
         self.work = self.root / "workstation"
@@ -167,15 +148,11 @@ class KubernetesLayoutTests(WorkstationTest):
                 path.write_text(yaml.safe_dump(filled))
                 code, result, err = self.deploy("plan", "--fleet", str(path))
                 self.assertEqual(code, 0, (result, err))
-                # The layout names no engines, which discover derives, so plan has none to
-                # judge against a node loss.
                 notes = [note for note in result["data"]["notes"] if "node loss" in note]
                 self.assertEqual(notes, [])
 
 
 class SshLayoutTests(unittest.TestCase):
-    """The SSH layout, with the faked hosts' values, against the deployment tests' hosts."""
-
     deploy = test_deploy.DeployTests.deploy
 
     def setUp(self):
@@ -203,11 +180,6 @@ class SshLayoutTests(unittest.TestCase):
 
 
 class ChartEndToEndLayoutTests(unittest.TestCase):
-    """chart-e2e applies each Kubernetes layout with the kind cluster's values.
-
-    The unit suite builds the same documents, since chart-e2e runs outside it.
-    """
-
     def test_each_kubernetes_layout_builds_a_fleet_the_schema_accepts(self):
         from tools.maintenance import chart_e2e
 

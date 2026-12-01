@@ -1,5 +1,3 @@
-"""The endpoint picker's watches read each object by name, then watch it by name alone."""
-
 import threading
 import unittest
 
@@ -10,8 +8,6 @@ from tests.gateway.test_picker import PODS, endpoint, lease, pod
 
 
 class ScriptedClient:
-    """Answers get and watch from scripts, and stops the run once both are spent."""
-
     def __init__(self, stop, gets, watches):
         self.stop = stop
         self.gets = list(gets)
@@ -76,7 +72,6 @@ class NamedWatchTests(unittest.TestCase):
         )
         self.assertEqual(calls[0], ("get", "leases", "narwhal-router"))
         self.assertEqual(calls[1], ("watch", "leases", "10", {"metadata.name": "narwhal-router"}))
-        # The next watch resumes after the bookmark.
         self.assertEqual(calls[2][2], "15")
         self.assertEqual([written for _, written in seen], [False, True])
         self.assertEqual(seen[1][0], renewed)
@@ -119,8 +114,6 @@ class NamedWatchTests(unittest.TestCase):
 
 
 class HalfOpenTests(unittest.TestCase):
-    """A Lease watch whose connection goes half-open hears nothing and raises nothing."""
-
     def test_a_silent_lease_watch_is_read_again_within_the_hold_window(self):
         now = [0.0]
         picker = p.Picker(PODS, 8000, clock=lambda: now[0])
@@ -130,8 +123,6 @@ class HalfOpenTests(unittest.TestCase):
         picked = []
 
         class HalfOpen:
-            """Renewals arrive while the connection lives; the first one dies after one."""
-
             def __init__(self):
                 self.gets = [lease("router-0", version="10"), lease("router-0", version="20")]
                 self.silences = []
@@ -147,7 +138,6 @@ class HalfOpenTests(unittest.TestCase):
                     # timeout, the server's own 300 s and a margin when there is none.
                     now[0] += options.get("read_timeout_s") or k.WATCH_TIMEOUT_S + 30
                     raise k.Unavailable(0, "Unavailable", "ReadTimeout: timed out")
-                # The next renewal, a second later, on a new connection.
                 now[0] += 1
                 yield k.WatchEvent("MODIFIED", lease("router-0", version="21"))
                 picked.append((now[0], picker.pick().endpoint))
@@ -174,7 +164,6 @@ class HalfOpenTests(unittest.TestCase):
         self.assertIsNone(w.lease_silence({"metadata": {}}, picker))
 
     def test_a_released_lease_is_read_again_only_after_a_long_silence(self):
-        # Nobody renews a released Lease: its quiet watch is no lost connection.
         picker = p.Picker(PODS, 8000, safety_margin_s=1.0)
         released = lease("", duration=5)
         self.assertEqual(w.lease_silence(released, picker), w.RELEASED_SILENCE_S)

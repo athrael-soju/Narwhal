@@ -1,5 +1,3 @@
-"""Host steps, uploads, the SSH supervision runner and the host HTTP checks of `narwhal deploy`."""
-
 import base64
 import gzip
 import hashlib
@@ -35,8 +33,6 @@ HOST = Host("node-1", "NARWHAL_NODE_1_SSH", None, ("engine-1",))
 
 
 class LocalSSH:
-    """Run host scripts in a local home directory, as `SSH.run` runs them on a host."""
-
     def __init__(self, home: Path) -> None:
         self.home = home
         self.logs = home / "logs"
@@ -95,8 +91,6 @@ class StepTests(unittest.TestCase):
         self.assertTrue((self.home / "Narwhal-deploy/x/runs/deploy/r/work").is_dir())
 
     def test_a_step_of_the_host_image_runs_in_its_container(self):
-        # A stand-in Docker daemon: the socket, and a `docker` that records each command and
-        # runs the step's script as the container would.
         server = socket.socket(socket.AF_UNIX)
         server.bind(str(self.home / "docker.sock"))
         self.addCleanup(server.close)
@@ -223,8 +217,6 @@ class SSHRunnerTests(unittest.TestCase):
         self.assertEqual(self.runner(["narwhal-no-such-command"]).returncode, 127)
 
     def test_the_input_never_follows_a_link_planted_at_its_file(self):
-        # The input can hold a unit's credentials. The step creates its file new.
-        # It refuses a link or file already at that path instead of writing through it.
         root = Path(tempfile.mkdtemp())
         folder = root / "input-folder"
         folder.mkdir(mode=0o700)
@@ -340,12 +332,6 @@ class HostHTTPTests(unittest.TestCase):
 
 
 class RealRouter:
-    """The router's FastAPI app on a loopback port, for readmission against its own lifecycle.
-
-    The engines are not real, so the test replaces the readmission validation that probes them.
-    The lifecycle states, the readmit route's rules and the lifecycle document are the router's.
-    """
-
     def __init__(self, test: unittest.TestCase) -> None:
         folder = tempfile.TemporaryDirectory()
         test.addCleanup(folder.cleanup)
@@ -420,8 +406,6 @@ class ReadmissionTests(unittest.TestCase):
         return ValidationOutcome(starts=dict.fromkeys(engines, 101.0))
 
     def test_a_held_engine_is_readmitted_alone_beside_one_recovery_returned(self):
-        # Outside a wave the router holds one engine at a time.
-        # Recovery already validated e3's restart and recorded its new process start.
         self.router.router.lifecycle.process_starts["e3"] = 101.0
         self.router.drain(["e0"])
         code, files, err, validate = self.readmit("e0=100.0", "e3=100.0")
@@ -449,7 +433,6 @@ class ReadmissionTests(unittest.TestCase):
         engines = self.router.drain_wave()
         code, files, err, validate = self.readmit(*(f"{iid}=100.0" for iid in engines))
         self.assertEqual(code, 0, err)
-        # One readmission for the whole wave.
         self.assertEqual([call.args[1] for call in validate.call_args_list], [engines])
         record = json.loads(files["readmission.json"])
         self.assertEqual([(r["wave"], r["status"]) for r in record["requests"]], [(engines, 200)])
@@ -487,8 +470,6 @@ class ReadmissionTests(unittest.TestCase):
 
 class ReturnedFileTests(unittest.TestCase):
     def test_a_returned_file_is_private_from_its_creation(self):
-        # Under a umask that leaves new files readable by others, the file must still never
-        # be readable by them, not even before a later chmod.
         directory = Path(tempfile.mkdtemp())
         previous = os.umask(0o022)
         try:
@@ -522,7 +503,6 @@ class DigestTests(unittest.TestCase):
         data = b"calibration attempt\n" * 50_000
         packed = base64.b64encode(gzip.compress(data, mtime=0)).decode()
         self.assertEqual(remote.files(f"{remote.FILE_GZ}c.json {packed}"), {"c.json": data})
-        # The step refuses a stream that expands past the limit or carries more after it.
         with (
             patch.object(remote, "FILE_GZ_LIMIT", len(data) - 1),
             self.assertRaisesRegex(ValueError, "c.json in an unreadable form"),

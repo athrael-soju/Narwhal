@@ -225,7 +225,6 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.text, "sglang:num_running_reqs 1\n")
             self.assertEqual(seen, [("/metrics", True)])
-            # Another engine process gets neither the key nor the request.
             start = 101.0
             self.assertEqual((await client.get(attestation.ENGINE_METRICS_PATH)).status_code, 503)
             self.assertEqual(seen, [("/metrics", True)])
@@ -265,7 +264,6 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
             transport=httpx.ASGITransport(app=app), base_url="http://sidecar"
         ) as client:
             response = await client.get("/metrics")
-        # The counts answer even while the engine does not.
         self.assertEqual(response.status_code, 200)
         self.assertIn('narwhal_supervisor_restarts{process="sidecar"} 2', response.text)
         self.assertIn('narwhal_kubelet_restarts{container="engine"} 1', response.text)
@@ -428,8 +426,6 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
                             transport=httpx.ASGITransport(app=apps["none"]),
                         )
                     )
-                    # Without the counter, as for a device another network namespace sees,
-                    # the port and host still publish, with the reason.
                     (counters / "port_xmit_data").unlink()
                     unreadable = await client.get("/v1/hca")
                     self.assertEqual(unreadable.status_code, 200)
@@ -515,13 +511,10 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
-# The route and field each backend whose identity needs the key publishes its version in.
 KEYED_IDENTITY = {"sglang": ("/server_info", "version"), "llamacpp": ("/props", "build_info")}
 
 
 class KeyedEngineSidecarTests(unittest.TestCase):
-    """An engine that serves its identity only with its key still gets attested."""
-
     def setUp(self):
         contract = FleetConfig.load(ROOT / "tests/data/fleet.json").engine_contract
         self.document = AttestationDocument(contract, dict.fromkeys(contract.fields(), "launch"))
@@ -541,10 +534,6 @@ class KeyedEngineSidecarTests(unittest.TestCase):
         return httpx.MockTransport(handle)
 
     def run_sidecar(self, backend, argv, clock=lambda: 100.0, **kwargs):
-        """Run `main` against the fake engine, whose process start `clock` reads.
-
-        Return its status, stderr, the headers the engine saw, and the served app's /health status.
-        """
         seen: list[str | None] = []
         transport = self.engine(backend, seen)
         client = httpx.AsyncClient
@@ -594,7 +583,6 @@ class KeyedEngineSidecarTests(unittest.TestCase):
                     backend, [], engine_headers={"Authorization": "Bearer engine-key"}
                 )
                 self.assertEqual((status, health), (0, 200))
-                # Startup and /health each read the identity with the key.
                 self.assertEqual(seen, ["Bearer engine-key"] * 2)
 
     def test_sidecar_reads_the_engine_key_from_the_variable_it_names(self):
@@ -625,7 +613,6 @@ class KeyedEngineSidecarTests(unittest.TestCase):
                     engine_headers={"Authorization": "Bearer engine-key"},
                 )
                 self.assertEqual((status, health), (0, 503))
-                # Only the startup read reached the engine.
                 self.assertEqual(seen, ["Bearer engine-key"])
 
     def test_a_refused_key_fails_startup_without_logging_the_key(self):
