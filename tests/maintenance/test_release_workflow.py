@@ -397,12 +397,14 @@ class DistributionAttestationTests(unittest.TestCase):
         script = " ".join(
             self.step("Write the distributions' SBOM")["run"].replace("\\\n", " ").split()
         )
-        self.assertIn('python -m venv --without-pip "$RUNNER_TEMP/installed"', script)
-        self.assertIn(
-            'python -m pip --python "$RUNNER_TEMP/installed" install dist/*.whl '
-            "-c constraints-dev.txt",
-            script,
+        install = (
+            'python -m venv "$RUNNER_TEMP/installed" '
+            "python tools/maintenance/install_pinned.py "
+            '--python "$RUNNER_TEMP/installed/bin/python" dist/*.whl '
+            '"$RUNNER_TEMP/installed/bin/python" -m pip uninstall --yes pip '
+            'syft scan "dir:$RUNNER_TEMP/installed"'
         )
+        self.assertIn(install, script)
         self.assertIn(
             'syft scan "dir:$RUNNER_TEMP/installed" --quiet '
             '--source-name narwhal-inference --source-version "$VERSION" '

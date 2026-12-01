@@ -443,6 +443,8 @@ class InstallCommandTests(unittest.TestCase):
                 "python tools/maintenance/install_pinned.py --project . --extras dev --editable",
                 "python tools/maintenance/install_pinned.py --project .",
                 "python tools/maintenance/install_pinned.py --project .",
+                "python tools/maintenance/install_pinned.py "
+                '--python "$RUNNER_TEMP/installed/bin/python" dist/*.whl',
             ],
         }
         for name, installs in expected.items():

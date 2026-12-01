@@ -416,8 +416,9 @@ jobs:
           SYFT_CHECK_FOR_APP_UPDATE: 'false'
         run: |
           set -euo pipefail
-          python -m venv --without-pip "$RUNNER_TEMP/installed"
-          python -m pip --python "$RUNNER_TEMP/installed" install dist/*.whl -c constraints-dev.txt
+          python -m venv "$RUNNER_TEMP/installed"
+          python tools/maintenance/install_pinned.py --python "$RUNNER_TEMP/installed/bin/python" dist/*.whl
+          "$RUNNER_TEMP/installed/bin/python" -m pip uninstall --yes pip
           syft scan "dir:$RUNNER_TEMP/installed" --quiet \
             --source-name narwhal-inference --source-version "$VERSION" \
             --output "spdx-json@2.3=$RUNNER_TEMP/distributions-sbom.spdx.json"
