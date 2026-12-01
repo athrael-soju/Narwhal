@@ -20,8 +20,7 @@ DOCKER_LOGS_SECONDS = 120
 def container_output(run: Path, plan: dict, cid: str, *options: str) -> str:
     """Return the output and error output that `docker logs` prints for container `cid`.
 
-    `options` go to `docker logs`. The text, and the error a failed read raises, have the launch's
-    credentials redacted, so they may be recorded and printed.
+    The output and any raised error have the launch's credentials redacted.
     """
     result = subprocess.run(
         ["docker", "logs", *options, cid],

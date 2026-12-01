@@ -1,17 +1,4 @@
-"""Render a Kubernetes launch plan into its engine pod, and check the pod's records.
-
-`prepare --backend kubernetes` writes `kubernetes.json`. It holds three immutable ConfigMaps
-(the launch's hook files, the pod steps, and the launch plan and environment file for the
-attestation sidecar), the engine pod's specification, and the service account, Role and
-RoleBinding that the sidecar uses to read the pod.
-
-The pod runs every engine step in the unmodified engine image. An init container hashes the
-served model, and a second runs the runtime probe. `check` reads the records that the init
-containers leave in the pod's own directory, an emptyDir that the sidecar serves, judges the
-probe output again and writes checked.json. The pod mounts no PersistentVolumeClaim but the
-model's. The sidecar runs as `NARWHAL_KUBERNETES_SIDECAR_USER`, apart from the controller's
-user, and keeps everything it does not publish private. The engine API key stays in its Secret.
-"""
+"""Render a Kubernetes launch plan into its engine pod, and check the pod's records."""
 
 from __future__ import annotations
 
@@ -50,22 +37,16 @@ API_KEY_SECRET_ENV = "NARWHAL_KUBERNETES_API_KEY_SECRET"
 SERVICE_ACCOUNT_ENV = "NARWHAL_KUBERNETES_SERVICE_ACCOUNT"
 SIDECAR_IMAGE_ENV = "NARWHAL_KUBERNETES_SIDECAR_IMAGE"
 RUNTIME_CLASS_ENV = "NARWHAL_KUBERNETES_RUNTIME_CLASS"
-# The user the attestation sidecar runs as. The chart's settings name it.
+# The attestation sidecar's user, which the chart's settings also name.
 SIDECAR_USER_ENV = "NARWHAL_KUBERNETES_SIDECAR_USER"
 DEFAULT_SIDECAR_USER = 10002
-# The user and group the controller and the gate Jobs that read the sidecar's evidence run as,
-# the chart's controller.runAsUser and runAsGroup. The sidecar's primary group is that group.
+# Match the chart's controller.runAsUser and runAsGroup; the sidecar's primary group is that group.
 RUN_AS_USER_ENV = "NARWHAL_KUBERNETES_RUN_AS_USER"
 RUN_AS_GROUP_ENV = "NARWHAL_KUBERNETES_RUN_AS_GROUP"
-# The Narwhal image's own user and group.
 DEFAULT_RUN_AS = 10001
-# The user and group of the engine, runtime-check and checkpoint containers: root, as the vLLM,
-# SGLang and TensorRT-LLM images run, without the capabilities that pass file modes or reach
-# another user's processes.
+# The engine, runtime-check and checkpoint containers: root, as the engine images run.
 ENGINE_USER = 0
-# Volume sources that serve a staged checkpoint to the pod.
 MODEL_VOLUME_SOURCES = ("persistentVolumeClaim", "hostPath", "nfs", "csi")
-# The pod steps, by file name in the pod-step ConfigMap. The engine's probe reader joins them.
 POD_FILES = {
     "pod.py": Path(pod.__file__),
     "checkpoint.py": Path(checkpoint_module.__file__),
@@ -74,38 +55,25 @@ POD_FILES = {
 PROBE_READER = "probe_reader.py"
 RUNTIME_CHECK_STAGE = "pod-runtime-check"
 MANIFESTS = "kubernetes.json"
-# The pod's records, copied into the launch directory by pod UID.
 POD_RECORDS = "pods"
-# The engine volume holds one engine process's startup log, at most pod.STARTUP_LOG_BYTES, and
-# its inspections and cache layout. The kubelet evicts a pod whose volume outgrows the limit.
+# The kubelet evicts a pod whose volume outgrows the limit.
 ENGINE_VOLUME_LIMIT = "64Mi"
-# The pod's own directory, at the pod steps' STATE in each container: an emptyDir, which the
-# checkpoint step hands to the sidecar's user.
 EVIDENCE_VOLUME = "narwhal-evidence"
-# The ConfigMap volume of the launch plan and environment file, which the sidecar mounts here
-# and completes with the check of its pod, CHECKED_ANNOTATION.
 LAUNCH_VOLUME = "narwhal-launch"
 LAUNCH_MOUNT = Path("/narwhal-launch")
 LAUNCH_FILES = ("launch.json", "container.env")
-# The pod annotation that holds checked.json, the check of this pod's records. The fleet
-# controller sets it after engine-check passes. The chart's admission policy refuses it from
-# anyone else.
+# The fleet controller sets it after engine-check passes; the admission policy refuses anyone else.
 CHECKED_ANNOTATION = f"{API_GROUP}/checked-launch"
 DOWNWARD_ENV = (
     (POD_ADDRESS_ENV, "status.podIP"),
     (pod.POD_UID_ENV, "metadata.uid"),
     (pod.NODE_NAME_ENV, "spec.nodeName"),
 )
-# The attestation sidecar also takes its pod's name, to read the pod through the API.
 SIDECAR_ENV = (*DOWNWARD_ENV, ("NARWHAL_POD_NAME", "metadata.name"))
 SIDECAR = "attestation"
-# The sidecar's service account token lasts this long. The kubelet renews it before it expires.
 TOKEN_SECONDS = 3600
 RBAC_API = "rbac.authorization.k8s.io/v1"
-# Runs first in each pod container. It checks every delivered file against the SHA-256 that
-# the pod specification pins, then runs the pod steps. Isolated mode keeps the hook
-# directory, which the engine's PYTHONPATH names, off the import path. The -B option stops
-# the pod steps from writing bytecode beside the files they check.
+# Isolated mode keeps the hook directory off the import path; -B stops bytecode beside it.
 BOOTSTRAP = f"""import hashlib, json, os, runpy, sys
 pins = json.loads(sys.argv[1])
 for root, files in sorted(pins.items()):
@@ -163,8 +131,7 @@ def model_volume(env: dict[str, str]) -> dict:
 def api_key_secret(env: Mapping[str, str]) -> dict | None:
     """Return the Secret and key that hold the engine API key, or None for an engine without one.
 
-    A Kubernetes launch takes the key by this reference only. The function refuses a launch whose
-    inputs hold the key itself, so no launch file can hold it.
+    The function refuses a launch whose inputs hold the key itself.
     """
     reference = env.get(API_KEY_SECRET_ENV, "")
     if env.get("NARWHAL_ENGINE_API_KEY"):
@@ -212,9 +179,7 @@ def run_as(env: Mapping[str, str]) -> tuple[int, int]:
 def sidecar_user(env: Mapping[str, str]) -> int:
     """Return the non-root user the attestation sidecar runs as, `DEFAULT_SIDECAR_USER` unless set.
 
-    The user must differ from every user that another Narwhal process runs as, which excludes
-    `NARWHAL_KUBERNETES_RUN_AS_USER` and the image's own user, `DEFAULT_RUN_AS`. Such a user would
-    read the sidecar's private files and could rewrite its evidence.
+    The user must differ from `NARWHAL_KUBERNETES_RUN_AS_USER` and `DEFAULT_RUN_AS`.
     """
     user = _non_root(env, SIDECAR_USER_ENV, DEFAULT_SIDECAR_USER, "user")
     taken = {run_as(env)[0]: RUN_AS_USER_ENV, DEFAULT_RUN_AS: "the Narwhal image's own user"}
@@ -238,11 +203,7 @@ def sidecar_image(env: dict[str, str]) -> str:
 
 
 def hca_device(record: dict) -> tuple[str, int]:
-    """Return the HCA and port of the launch record's one `<HCA>:<port>` transfer device.
-
-    The fleet's RDMA resource hands the pod this HCA, which the pod checks before it sends KV
-    through it, at this port.
-    """
+    """Return the HCA and port of the launch record's one `<HCA>:<port>` transfer device."""
     net = record["transfer"]["net_devices"]
     match = re.fullmatch(r"([^,:]+):([1-9][0-9]{0,2})", net)
     if match is None:
@@ -253,18 +214,14 @@ def hca_device(record: dict) -> tuple[str, int]:
     return match[1], int(match[2])
 
 
-# The extended resources of AMD's GPU device plugin. Only an engine pod that requests one of
-# them runs ROCm, and so without a seccomp filter.
+# AMD GPU device plugin resources; a pod that requests one runs ROCm, without a seccomp filter.
 ROCM_RESOURCE_PREFIX = "amd.com/"
 
 
 def rocm_launch(record: dict, gpu: str) -> bool:
     """Whether the engine pod runs ROCm, from the fleet's GPU resource `gpu`.
 
-    The launch record's GPU runtime comes from a probe that runs in the engine image, so the
-    record only has to agree with the resource. The function refuses a ROCm record on another
-    resource and a CUDA record on an AMD resource. The image alone never turns the seccomp
-    filter off.
+    The function refuses a ROCm record on another resource and a CUDA record on an AMD resource.
     """
     rocm = record["gpu_visibility_env"] == "ROCR_VISIBLE_DEVICES"
     amd = gpu.startswith(ROCM_RESOURCE_PREFIX)
@@ -294,8 +251,7 @@ def pod_settings(env: dict[str, str], record: dict, plan: dict) -> dict:
             f"set {SERVICE_ACCOUNT_ENV} to the service account the attestation sidecar reads "
             "its pod with"
         )
-    # A node whose default container runtime exposes no accelerators runs the engine pod under
-    # the RuntimeClass of the runtime that does.
+    # A node whose default runtime exposes no accelerators needs the RuntimeClass of one that does.
     runtime_class = env.get(RUNTIME_CLASS_ENV, "")
     if runtime_class and not re.fullmatch(DNS_SUBDOMAIN, runtime_class):
         raise ValueError(f"set {RUNTIME_CLASS_ENV} to a RuntimeClass name, or leave it unset")
@@ -311,13 +267,11 @@ def pod_settings(env: dict[str, str], record: dict, plan: dict) -> dict:
         "rdma_resource": rdma,
         "hca": hca,
         "hca_port": port,
-        # The UCX devices a ucx_tcp engine sends KV through: its node's fabric interface.
         **({"net_devices": record["transfer"]["net_devices"]} if tcp else {}),
         "model_volume": model_volume(env),
         "service_account": account,
         "sidecar_image": sidecar_image(env),
         "sidecar_user": sidecar_user(env),
-        # The sidecar's primary group, which the gate Jobs that read its evidence run with.
         "sidecar_group": run_as(env)[1],
         **({"api_key_secret": secret} if secret is not None else {}),
         **({"runtime_class": runtime_class} if runtime_class else {}),
@@ -329,11 +283,7 @@ def pod_settings(env: dict[str, str], record: dict, plan: dict) -> dict:
 
 
 def runtime_probe(run: Path, plan: dict, environment: dict[str, str]) -> list[str]:
-    """Return the probe arguments the runtime-check init container runs.
-
-    The model's custom-code check reads the prepared copy here. The pod's checkpoint record
-    later shows that the copy equals the files the pod serves.
-    """
+    """Return the probe arguments the runtime-check init container runs."""
     context = check_context(run, plan, MANIFESTS, environment)
     return plan_launcher(plan).runtime_probe(context)
 
@@ -391,10 +341,7 @@ def pod_env(run: Path, plan: dict) -> list[dict]:
 
 
 def credential_variables(plan: dict) -> str:
-    """Return the variables the serve step redacts from the engine's output, comma-separated.
-
-    They are the plan's engine launcher's API key variable and the routers' control token.
-    """
+    """Return the variables the serve step redacts from the engine's output, comma-separated."""
     return ",".join(sorted({plan_launcher(plan).api_key_env, ROUTER_TOKEN_ENV}))
 
 
@@ -441,16 +388,11 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str, str]
     profile = "Unconfined" if settings["seccomp_unconfined"] else "RuntimeDefault"
     security = {
         "securityContext": {
-            # Root, whatever user the engine image sets. It is never the sidecar's user,
-            # because that user would reach the sidecar's token and evidence through the shared
-            # process namespace. It is never a Narwhal user or group, because those read what
-            # the sidecar shares.
+            # Root, never a Narwhal user or group: those would reach what the sidecar shares.
             "runAsUser": ENGINE_USER,
             "runAsGroup": ENGINE_USER,
             "allowPrivilegeEscalation": False,
-            # Docker lifts the engine's locked-memory limit, and RDMA memory registration needs
-            # that. Without the other capabilities, root in the engine reaches neither the
-            # sidecar's files through /proc nor the evidence the sidecar writes.
+            # Docker lifts the locked-memory limit, which RDMA memory registration needs.
             "capabilities": {"drop": ["ALL"], "add": ["IPC_LOCK"]},
             "seccompProfile": {"type": profile},
         }
@@ -471,8 +413,7 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str, str]
             {
                 "name": "checkpoint",
                 "image": plan["image"],
-                # It runs as root with CHOWN and FOWNER alone, to hand the pod's own directory
-                # to the sidecar's user.
+                # Root with CHOWN and FOWNER alone, to hand the pod directory to the sidecar's user.
                 "command": command("checkpoint", str(settings["sidecar_user"])),
                 "env": env[: len(DOWNWARD_ENV)],
                 "volumeMounts": [*delivered, state(False)],
@@ -493,8 +434,7 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str, str]
                 "env": env,
                 "resources": resources,
                 "volumeMounts": [*serving, state(False)],
-                # The reason a refused check prints is its termination message, which
-                # engine-start reports.
+                # A refused check's reason is its termination message, which engine-start reports.
                 "terminationMessagePolicy": "FallbackToLogsOnError",
                 **security,
             },
@@ -563,8 +503,7 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str, str]
 def sidecar_env(plan: dict) -> list[dict]:
     """Return the sidecar's downward API values.
 
-    For an engine with a key, they include the key from its Secret in `API_KEY_ENV`, because the
-    sidecar calls the engine it attests.
+    For an engine with a key, they include the key from its Secret in `API_KEY_ENV`.
     """
     env: list[dict] = [
         {"name": name, "valueFrom": {"fieldRef": {"fieldPath": field}}}
@@ -577,13 +516,7 @@ def sidecar_env(plan: dict) -> list[dict]:
 
 
 def sidecar(plan: dict, mounts: list[dict]) -> dict:
-    """Return the attestation sidecar container, which runs in the Narwhal image.
-
-    It mounts the launch plan and environment file read-only. It completes them with the
-    check of its pod from the pod's CHECKED_ANNOTATION. It writes its attestation in the pod's
-    directory and reads the engine process's directory in the engine volume. It runs as its
-    own non-root user, with no capabilities. Its primary group is the gate Jobs' group.
-    """
+    """Return the attestation sidecar container, which runs in the Narwhal image."""
     user = plan["kubernetes"]["sidecar_user"]
     group = plan["kubernetes"]["sidecar_group"]
     launch = {"name": LAUNCH_VOLUME, "mountPath": str(LAUNCH_MOUNT), "readOnly": True}
@@ -617,10 +550,7 @@ def sidecar(plan: dict, mounts: list[dict]) -> dict:
 
 
 def access_objects(plan: dict) -> dict:
-    """Return the service account the sidecar runs as, and the Role and RoleBinding for it.
-
-    The Role lets the sidecar get the pods of its namespace and nothing else.
-    """
+    """Return the service account the sidecar runs as, and the Role and RoleBinding for it."""
     account = plan["kubernetes"]["service_account"]
     role = f"{account}-pod-reader"
     return {
@@ -657,8 +587,6 @@ def write_manifests(run: Path, plan: dict, probe: list[str]) -> None:
         observed = {name: hashlib.sha256(text.encode()).hexdigest() for name, text in data.items()}
         if observed != pinned[root]:
             raise ValueError(f"the files for {root} differ from the launch plan")
-    # The sidecar checks the plan against the hook copy, and the environment file against the
-    # plan's digest of it.
     launch = {name: (run / name).read_text() for name in LAUNCH_FILES}
     # The pod-step ConfigMap's name follows its content, so engines of one release share it.
     maps = (
@@ -690,11 +618,7 @@ def read_record(path: Path) -> tuple[str, dict]:
 def check(run: Path, plan: dict, evidence: Path) -> None:
     """Check an engine pod's records against its plan, and write checked.json.
 
-    `evidence` holds the records of one pod, as the pod's own directory holds them and its sidecar
-    serves them. A failed init container runs again in the same pod and replaces its record, so the
-    check keeps each record of this plan that it reads under pods/<pod UID>/, named by its SHA-256.
-    The check reads records and not the pod, so it accepts the records of a pod that ran this plan
-    and has since stopped.
+    The check reads records, not the pod, so it accepts a pod that ran this plan and then stopped.
     """
     if (run / "checked.json").exists():
         require_checked(run, plan)
@@ -787,8 +711,7 @@ def check(run: Path, plan: dict, evidence: Path) -> None:
         "pod_uid": uid,
         "node": node,
         "transfer_device": device,
-        # The status of the model files the checkpoint init container hashed, which the
-        # attestation sidecar compares with the files it serves.
+        # The status of the model files the checkpoint step hashed, for the sidecar to compare.
         "model_status_sha256": model["status_sha256"],
     }
     finish_check(context, judged, identity)

@@ -1,19 +1,4 @@
-"""Fetch the checkpoint for the `model` stage, from a model hub, object storage or a path.
-
-`NARWHAL_MODEL_SOURCE` turns the stage on and names the source:
-
-- `hf://<owner>/<name>`: a Hugging Face Hub repository, at the commit that
-  `NARWHAL_MODEL_SOURCE_REVISION` names by its full hash.
-- `s3://<bucket>/<prefix>`: the objects under a prefix of an S3-compatible bucket.
-- an absolute path or `file://<path>`: a directory on the workstation.
-- `host:<path>`: a directory on each engine host, such as a shared mount.
-
-`NARWHAL_MODEL_SOURCE_TOKEN_ENV` names the variable that holds the access token. The token
-travels only in a request header, and no message, log or record holds it.
-
-On Kubernetes, `python -m narwhal.deployment.model_fetch volume` runs in the model Job and
-fetches into the model volume.
-"""
+"""Fetch the checkpoint for the `model` stage, from a model hub, object storage or a path."""
 
 from __future__ import annotations
 
@@ -53,12 +38,10 @@ TOKEN_ENV = "NARWHAL_MODEL_SOURCE_TOKEN_ENV"
 ENDPOINT_ENV = "NARWHAL_MODEL_SOURCE_ENDPOINT"
 REGION_ENV = "NARWHAL_MODEL_SOURCE_REGION"
 CACHE_ENV = "NARWHAL_MODEL_SOURCE_CACHE"
-# The variables of the `model` input fact. The token's variable and the cache, where the
-# workstation keeps the files, decide nothing about the tree, so neither is an input.
+# The `model` input fact's variables: the token's variable and the cache do not decide the tree.
 INPUTS = (SOURCE_ENV, REVISION_ENV, ENDPOINT_ENV, REGION_ENV)
 NOT_INPUTS = (TOKEN_ENV, CACHE_ENV)
 DEFAULT_CACHE = "runs/models"
-# The variable the Kubernetes model Job reads its token from, set from the fleet's Secret.
 JOB_TOKEN = "NARWHAL_MODEL_TOKEN"
 
 HUB = "hub"
@@ -67,7 +50,7 @@ PATH = "path"
 HOST = "host"
 HUB_ENDPOINT = "https://huggingface.co"
 DEFAULT_REGION = "us-east-1"
-# What a failure line starts with, so a gate's log and an SSH step name the cause.
+# Starts a failure line, so a gate's log and an SSH step name the cause.
 FAILURE = "narwhal-model: "
 
 _REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}(/[A-Za-z0-9][A-Za-z0-9._-]{0,95})?")
@@ -81,9 +64,7 @@ _TIMEOUT_S = 60
 _WORKERS = 4
 _CHUNK = 8 * 1024 * 1024
 _PART = ".narwhal-part"
-# The directory beside the tree that holds one record for each file of the source.
 _RECORDS = "files"
-# The manifest of the last tree a cache directory fetched whose digest matched.
 _FETCHED = "fetched.json"
 _S3 = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 _EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
@@ -144,8 +125,7 @@ def _loopback(host: str) -> bool:
 def source(env: Mapping[str, str]) -> Source | None:
     """Return the source `env` names, or None when the stage is off.
 
-    Raise `ValueError` naming every problem with the source, revision, endpoint, region or
-    token variable.
+    Raise `ValueError` naming every problem found.
     """
     value = env.get(SOURCE_ENV, "")
     if not value:
@@ -233,8 +213,6 @@ def redact(text: str, token: str | None) -> str:
     return text
 
 
-# HTTP.
-
 Signer = Callable[[str, str, Mapping[str, str]], Mapping[str, str]]
 
 
@@ -267,8 +245,7 @@ class _Remote:
 class _Records:
     """Each file's record: the source version and, once the file is whole, its SHA-256.
 
-    The record keeps the file status the bytes were hashed at. Each record is its own file, so
-    the download threads never write the same one.
+    Each record is its own file, so the download threads never write the same one.
     """
 
     def __init__(self, directory: Path) -> None:
@@ -327,9 +304,7 @@ def _listed(remote: _Remote, sha256: str, git_sha1: str) -> bool:
 class _Client:
     """HTTPS requests that send the credential only to the host it was issued for.
 
-    A redirect to another host, as from the Hub to its content delivery network, goes there
-    without the credential, so no third party receives it. The URL a redirect names may hold
-    a signature of its own, so no message names it.
+    A redirect to another host goes there without the credential.
     """
 
     def __init__(self, signer: Signer | None, stop: threading.Event) -> None:
@@ -396,11 +371,7 @@ class _Client:
         return body
 
     def download(self, remote: _Remote, destination: Path, records: _Records) -> None:
-        """Download `remote` to `destination`, resuming the part an earlier fetch left.
-
-        The part must be of the same source version. A cached file stays only while it holds
-        the source's version.
-        """
+        """Download `remote` to `destination`, resuming the part an earlier fetch left."""
         version = remote.version()
         record = records.read(remote.path)
         if destination.is_file():
@@ -469,11 +440,7 @@ class _Client:
 def _holds(
     remote: _Remote, path: Path, record: Mapping[str, Any] | None, records: _Records
 ) -> bool:
-    """Return whether the cached file at `path` holds the version of `remote` the source lists.
-
-    A record of the same version vouches for the bytes while the file keeps the status they
-    were hashed at, or still hashes to them. Without one, the listing's digests decide.
-    """
+    """Return whether the cached file at `path` holds the version of `remote` the source lists."""
     if path.stat().st_size != remote.size:
         return False
     if record is not None and record.get("source") == remote.version() and record.get("sha256"):
@@ -493,15 +460,8 @@ def _holds(
     return True
 
 
-# The Hub.
-
-
 def hub_head(location: str, token: str | None, endpoint: str | None = None) -> str:
-    """Return the full commit hash that `main` of the Hub repository `location` names.
-
-    The hash is the one at the time of the call. `narwhal deploy init` pins it, because a
-    branch can move.
-    """
+    """Return the full commit hash that `main` of the Hub repository `location` names."""
     client = _Client(_hub_signer(token) if token else None, threading.Event())
     repo = quote(location, safe="/")
     try:
@@ -554,9 +514,6 @@ def _hub_signer(token: str) -> Signer:
     return sign
 
 
-# Object storage.
-
-
 def _bucket_url(source: Source) -> tuple[str, str]:
     """Return the bucket's URL and the tree's key prefix, which ends with `/` unless empty."""
     bucket, _, prefix = source.location.partition("/")
@@ -583,8 +540,7 @@ def sigv4(
 ) -> dict[str, str]:
     """Return the headers that sign a GET request to S3 with AWS Signature Version 4.
 
-    `path` is the request target as sent, percent-encoded. `signed` names request headers to
-    sign beyond the host, date and payload headers.
+    `path` is the request target as sent, percent-encoded.
     """
     stamp = now.strftime("%Y%m%dT%H%M%SZ")
     day = stamp[:8]
@@ -677,9 +633,6 @@ def _objects(source: Source, client: _Client) -> list[_Remote]:
     return files
 
 
-# The fetch.
-
-
 def _inspect(root: Path) -> dict[str, Any]:
     try:
         return dict(checkpoint.inspect_checkpoint(root))
@@ -707,8 +660,7 @@ def _verify(
 def _fetched(directory: Path, expected: str | None) -> dict[str, Any] | None:
     """Return the manifest of a cached tree whose digest matched `expected`.
 
-    Any digest matches when `expected` is None. The files must also keep the status they had
-    then, which shows no file changed without reading one.
+    Any digest matches when `expected` is None.
     """
     try:
         manifest = json.loads((directory / _FETCHED).read_text())
@@ -724,9 +676,7 @@ def _fetched(directory: Path, expected: str | None) -> dict[str, Any] | None:
 def cached(found: Source, cache: Path, expected: str | None) -> Path | None:
     """Return the workstation tree that `fetch` would return for `found`, without fetching.
 
-    It is a workstation path source's directory, or the tree a hub or object storage source last
-    fetched into `cache` whose digest matched `expected`, any digest when it is None. Return None
-    for a source on the engine hosts, or when `cache` holds no such tree.
+    Return None for a source on the engine hosts, or when `cache` holds no such tree.
     """
     if found.kind == PATH:
         return Path(found.location)
@@ -773,10 +723,7 @@ def fetch(
 ) -> tuple[Path, dict[str, Any]]:
     """Fetch the tree of `source` and return its directory and manifest.
 
-    A hub or object storage tree lands in `cache/<source key>/tree`. A workstation path is used
-    where it is. In both cases the tree's digest must equal `expected`. With `expected` None, as
-    `narwhal deploy init` fetches a tree to learn its digest, the fetch keeps any digest and
-    returns it in the manifest.
+    With `expected` None, the fetch keeps any digest and returns it in the manifest.
     """
     stop = stop or threading.Event()
     try:
@@ -841,11 +788,7 @@ def fetch(
 def _suspect(
     files: Sequence[_Remote], manifest: Mapping[str, Any], records: _Records
 ) -> list[_Remote]:
-    """Return the files of a tree whose digest differs that may be the cause.
-
-    They are each file whose bytes differ from its record, and each whose source names no
-    version beyond its size.
-    """
+    """Return the files of a tree whose digest differs that may be the cause."""
     hashed = {row["path"]: row["sha256"] for row in manifest["files"]}
     return [
         remote
@@ -879,9 +822,6 @@ def _download_all(
         pool.shutdown(cancel_futures=True)
 
 
-# The tree a stage sends a host.
-
-
 def send_tree(root: Path, manifest: Mapping[str, Any], output: IO[bytes]) -> None:
     """Write the files `manifest` lists under `root` to `output` as one tar stream."""
     with tarfile.open(fileobj=output, mode="w|", format=tarfile.PAX_FORMAT) as tar:
@@ -908,15 +848,10 @@ def request(action: str, model_dir: str, tree: str, **extra: str) -> bytes:
 HOST_SCRIPT = Path(model_host.__file__).read_text()
 
 
-# The Kubernetes model Job.
-
-
 def volume(spec: Mapping[str, Any], root: Path, token: str | None) -> dict[str, Any]:
     """Stage the tree `spec` names at `root`, the model volume, and return what was done.
 
-    The files download under `root/.cache/huggingface/narwhal/`, which the tree digest leaves
-    out, and are linked into place once their digest matches. A tree in place that already
-    matches is kept.
+    The files download under `root/.cache/huggingface/narwhal/`, which the tree digest leaves out.
     """
     expected = str(spec["tree_sha256"])
     fields = dict(spec["source"])
