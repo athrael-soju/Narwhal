@@ -481,6 +481,7 @@ FIRST_RUN = (
     "router_pair",
     "model_token_env",
     "gpus_per_engine",
+    "interface",
 )
 
 
@@ -554,6 +555,13 @@ def _first_run_options(action: argparse.ArgumentParser) -> None:
         "host's GPUs (default: discover derives the engines. It derives two on one host, or "
         "one on each of several hosts. Each gets an equal share of its host's GPUs)",
     )
+    first.add_argument(
+        "--interface",
+        metavar="NAME",
+        help="the network interface every host serves on: the routers, HAProxy, the engines "
+        "and their sidecars take its address on their host. Each host must hold one address "
+        "on it (default: the default route's interface)",
+    )
 
 
 def _init_options(action: argparse.ArgumentParser) -> None:
@@ -623,6 +631,14 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         "must divide each host's GPUs (default: discover derives the engines. It derives two "
         "on one host, or one on each of several hosts. Each gets an equal share of its "
         "host's GPUs)",
+    )
+    action.add_argument(
+        "--interface",
+        metavar="NAME",
+        help="with --target ssh, the network interface every host serves on, written as "
+        "spec.engines.fabricInterface. The routers, HAProxy, the engines and their sidecars "
+        "take its address on their host. Each host must hold one address on it (default: the "
+        "default route's interface)",
     )
     action.add_argument(
         "--run",
@@ -771,6 +787,7 @@ def _write_fleet(
             name=args.name,
             router_pair=args.router_pair,
             gpus_per_engine=args.gpus_per_engine,
+            interface=args.interface,
             signed=not args.skip_signature_check,
             step=step,
         )
@@ -2146,6 +2163,7 @@ def _local_init(args: argparse.Namespace, directory: Path) -> int:
             "skip_signature_check",
             "model_token_env",
             "router_pair",
+            "interface",
         )
         if getattr(args, option)
     ]

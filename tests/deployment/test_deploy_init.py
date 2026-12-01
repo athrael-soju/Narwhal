@@ -543,7 +543,100 @@ class SshInitTests(unittest.TestCase):
             )
         self.assertEqual(code, 0, err)
         self.assertIn("warning: the router will serve on 192.0.2.10, a public address", err)
-        self.assertIn("set spec.ssh.router.url to an address of it before you deploy", err)
+        self.assertIn("it is the default route's on node-1", err)
+        self.assertIn("write them again with --interface and the interface's name", err)
+
+    def test_interface_serves_the_routers_engines_and_sidecars_on_its_address(self):
+        observations = {
+            f"deploy@h{n}": host(f"198.51.100.{n}", f"192.0.2.{9 + n}", model=self.config)
+            for n in range(1, 4)
+        }
+        out, document, stdout = self.layout(observations, "--router-pair", "--interface", "fabric0")
+        spec = document["spec"]
+        # discover gives each engine and its sidecar the address of fabric0 on its host.
+        self.assertEqual(spec["engines"]["fabricInterface"], "fabric0")
+        machines = [
+            topology.host_machine(f"node-{n}", found, False)
+            for n, found in enumerate(observations.values(), start=1)
+        ]
+        env = {"NARWHAL_FABRIC_INTERFACE": spec["engines"]["fabricInterface"]}
+        derived = topology.derive(env, machines, topology.assign(machines, [0, 1, 2])).values
+        self.assertEqual(
+            [derived[f"NARWHAL_NODE_{n}_IP"] for n in (1, 2, 3)],
+            ["198.51.100.1", "198.51.100.2", "198.51.100.3"],
+        )
+        ssh = spec["ssh"]
+        self.assertEqual(ssh["router"], {"url": "http://198.51.100.1:8000"})
+        self.assertEqual(ssh["standby"]["url"], "http://198.51.100.2:8000")
+        self.assertEqual(ssh["loadBalancer"]["url"], "http://198.51.100.3:8080")
+        self.assertIn(
+            'url: "http://198.51.100.1:8000", from --interface: the address of fabric0 on node-1, '
+            "port 8000",
+            stdout,
+        )
+        self.assertIn("From: --interface: discover gives each engine", out.read_text())
+        code, result = self.deploy("plan", "--fleet", str(out))
+        self.assertEqual(code, 0, (result, self.stderr.getvalue()))
+
+    def test_interface_is_refused_where_a_host_cannot_serve_on_it(self):
+        two = host("198.51.100.2", "192.0.2.11", model=self.config)
+        two["interfaces"][1]["addr_info"].append({"local": "198.51.100.9", "scope": "global"})
+        three = host("198.51.100.3", "192.0.2.12", model=self.config)
+        three["interfaces"][1]["ifname"] = "other0"
+        rdma = {
+            f"deploy@h{n}": host(
+                f"198.51.100.{n}", f"192.0.2.{9 + n}", [hca("mlx5_0")], self.config
+            )
+            for n in (1, 2)
+        }
+        out = self.root / "fleet.yaml"
+        cases = (
+            (
+                {
+                    "deploy@h1": host("198.51.100.1", "192.0.2.10", model=self.config),
+                    "deploy@h2": two,
+                    "deploy@h3": three,
+                },
+                "fabric0",
+                "--interface fabric0: fabric0 on node-2 holds no global address, or several of "
+                "one IP version; node-3 has no interface fabric0",
+            ),
+            (
+                rdma,
+                "eth0",
+                "--interface eth0: eth0 on node-1 has no ACTIVE HCA port with a verbs device, "
+                "which the engines' KV over ucx_rdma takes",
+            ),
+        )
+        for observations, interface, said in cases:
+            with self.subTest(said):
+                self.observations = observations
+                code, _, err = self.init(
+                    "--hosts", ",".join(observations), "--out", str(out),
+                    "--model", "/models/checkpoint", "--interface", interface,
+                )  # fmt: skip
+                self.assertEqual(code, 2)
+                self.assertIn(said, err)
+                self.assertFalse(out.exists())
+        # Over ucx_rdma, the interface of the engines' HCA port serves.
+        _, document, _ = self.layout(rdma, "--interface", "fabric0")
+        self.assertEqual(document["spec"]["ssh"]["router"], {"url": "http://198.51.100.1:8000"})
+
+    def test_a_router_on_a_public_interface_that_interface_names_is_warned_of(self):
+        self.observations = {"deploy@h1": host("198.51.100.1", "192.0.2.10", model=self.config)}
+        out = self.root / "fleet.yaml"
+        public = PropertyMock(return_value=True)
+        with patch.object(deploy_init.ipaddress.IPv4Address, "is_global", public):
+            code, _, err = self.init(
+                "--hosts", "deploy@h1", "--out", str(out), "--model", "/models/checkpoint",
+                "--interface", "fabric0",
+            )  # fmt: skip
+        self.assertEqual(code, 0, err)
+        self.assertIn(
+            "the router will serve on 198.51.100.1, a public address: it is fabric0's on node-1, "
+            "which --interface names",
+            err,
+        )
 
     def first_run(self, *args: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()

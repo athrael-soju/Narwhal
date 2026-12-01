@@ -399,6 +399,8 @@ class Derivation:
     # Each host of --hosts in order, as (machine, SSH destination, whether it runs engines).
     # A host whose inspection found no GPU runs none, only a router, HAProxy or the witness.
     hosts: list[tuple[Machine, str, bool]] = field(default_factory=list)
+    # The interface that --interface names, where the routers, engines and sidecars serve.
+    interface: str = ""
 
     @property
     def calibration(self) -> list[int]:
@@ -538,6 +540,7 @@ def derive_ssh(
     model_token: str | None = None,
     cache: Path = Path(model_fetch.DEFAULT_CACHE),
     gpus_per_engine: int | None = None,
+    interface: str | None = None,
     step: Callable[[str], None] = lambda _: None,
 ) -> Derivation:
     """Derive a fleet from the SSH hosts.
@@ -545,7 +548,8 @@ def derive_ssh(
     The hosts are reached through the known-hosts file and the optional jump host, as the stages do,
     and inspected from the release's host image. `transport`, from --transport, replaces the
     transport that discover derives from the hosts' HCAs. `gpus_per_engine`, from --gpus-per-engine,
-    replaces the engines that discover derives from the hosts.
+    replaces the engines that discover derives from the hosts. `interface`, from --interface,
+    replaces the default route's interface as the one every host serves on.
     """
     destinations = _split(hosts)
     if not destinations:
@@ -628,11 +632,50 @@ def derive_ssh(
                 f"{host.id} has no GPU, so it runs no engine; spec.ssh.hosts marks it "
                 "engines: false"
             )
+    if interface:
+        _serve_on(derived, interface)
     derived.release = release
     derived.tree, derived.tree_source, derived.revision = tree, tree_source, revision
     if model_token:
         derived.secrets[MODEL_TOKEN_KEY] = model_token
     return derived
+
+
+def _serve_on(derived: Derivation, interface: str) -> None:
+    """Give each host of `derived` the address of `interface` to serve on, from --interface.
+
+    Each host must hold one global address on it, of its default route's IP version where it
+    holds both. Over ucx_rdma an engine host's KV takes the interface's HCA port, so the interface
+    needs an ACTIVE one with a verbs device.
+    """
+    problems = []
+    for machine, _, engines in derived.hosts:
+        names = {found.get("ifname") for found in machine.observed.get("interfaces") or []}
+        address = topology.interface_address(machine.observed, interface)
+        if interface not in names:
+            problems.append(f"{machine.label} has no interface {interface}")
+        elif not address:
+            problems.append(
+                f"{interface} on {machine.label} holds no global address, or several of one IP "
+                "version"
+            )
+        elif derived.rdma and engines and not topology.interface_port(machine.observed, interface):
+            problems.append(
+                f"{interface} on {machine.label} has no ACTIVE HCA port with a verbs device, "
+                f"which the engines' KV over {RDMA} takes; give --transport {TCP}, or name the "
+                "interface of an HCA port"
+            )
+        machine.route_address = address
+    if problems:
+        raise ValueError(f"--interface {interface}: " + "; ".join(problems))
+    derived.interface = interface
+
+
+def _address_source(derived: Derivation, machine: Machine, port: int) -> str:
+    """Return the source of the URL at port `port` on `machine` that init writes."""
+    if derived.interface:
+        return f"--interface: the address of {derived.interface} on {machine.label}, port {port}"
+    return f"discovery: the default route's address on {machine.label}, port {port}"
 
 
 def _split(hosts: Sequence[str]) -> list[str]:
@@ -789,6 +832,13 @@ def fleet_spec(derived: Derivation) -> _Tree:
                 f"{derived.placed}: engine-{engine.n} takes {share} of the "
                 f"{len(host.gpus)} GPUs of {host.label}",
             )
+    if derived.interface:
+        tree.put(
+            ("engines", "fabricInterface"),
+            derived.interface,
+            "--interface: discover gives each engine and its sidecar this interface's address "
+            "on its host",
+        )
     if derived.backend:
         tree.launch("NARWHAL_ENGINE_BACKEND", derived.backend, "NARWHAL_ENGINE_BACKEND")
     if derived.transport_source == "--transport":
@@ -853,12 +903,12 @@ def ssh_section(
     tree.put(
         (*here, "router", "url"),
         f"http://{_url_host(router.route_address)}:{ROUTER_PORT}",
-        f"discovery: the default route's address on {router.label}, port {ROUTER_PORT}",
+        _address_source(derived, router, ROUTER_PORT),
     )
     serving = {router.name}
     if derived.router_pair:
         held = Counter(derived.nodes().values())
-        serving |= _router_pair(tree, router, listed, held)
+        serving |= _router_pair(tree, derived, router, listed, held)
     # A host that runs no engine must run a router, HAProxy or the witness: `plan` refuses a
     # host of the fleet file that runs nothing.
     idle = [
@@ -905,6 +955,7 @@ def _pair_hosts(count: int) -> None:
 
 def _router_pair(
     tree: _Tree,
+    derived: Derivation,
     router: Machine,
     hosts: Sequence[tuple[Machine, str, bool]],
     engines: Mapping[str, int],
@@ -941,7 +992,7 @@ def _router_pair(
     tree.put(
         (*here, "standby", "url"),
         f"http://{_url_host(standby.route_address)}:{ROUTER_PORT}",
-        f"discovery: the default route's address on {standby.label}, port {ROUTER_PORT}",
+        _address_source(derived, standby, ROUTER_PORT),
     )
     tree.put(
         (*here, "loadBalancer", "host"),
@@ -952,8 +1003,7 @@ def _router_pair(
     tree.put(
         (*here, "loadBalancer", "url"),
         f"http://{_url_host(balancer.route_address)}:{BALANCER_PORT}",
-        f"discovery: the default route's address on {balancer.label}, port {BALANCER_PORT}; "
-        "clients send requests here",
+        _address_source(derived, balancer, BALANCER_PORT) + "; clients send requests here",
     )
     tree.put(
         (*here, "lease", "witnessHost"),
@@ -1149,6 +1199,7 @@ def ssh_init(
     name: str | None = None,
     router_pair: bool = False,
     gpus_per_engine: int | None = None,
+    interface: str | None = None,
     fetcher: Callable[[str], bytes] = release_manifest.fetch,
     signed: bool = False,
     step: Callable[[str], None] = lambda _: None,
@@ -1193,6 +1244,7 @@ def ssh_init(
         transport=transport,
         model_token=token,
         gpus_per_engine=gpus_per_engine,
+        interface=interface,
         step=step,
     )
     derived.name = name or ""
@@ -1261,7 +1313,8 @@ def _facts(derived: Derivation, written: Written) -> list[tuple[str, str]]:
 def _exposure(derived: Derivation, written: Written) -> list[str]:
     """Return a warning when the router's address is a public one.
 
-    Init takes the address from the default route of engine 1's host.
+    Init takes the address from the interface that --interface names, else from the default route
+    of engine 1's host.
     """
     url = _valued(written, "spec.ssh.router.url")
     try:
@@ -1271,9 +1324,15 @@ def _exposure(derived: Derivation, written: Written) -> list[str]:
     if not address.is_global:
         return []
     host = derived.machines[derived.engines[0].machine].name
+    source = (
+        f"{derived.interface}'s on {host}, which --interface names"
+        if derived.interface
+        else f"the default route's on {host}"
+    )
     return [
-        f"the router will serve on {address}, a public address: it is the default route's on "
-        f"{host}, and discover gives the engines and sidecars the same interface. Unless a "
-        "firewall closes it, anyone on the internet reaches them. To serve on another "
-        "interface, set spec.ssh.router.url to an address of it before you deploy"
+        f"the router will serve on {address}, a public address: it is {source}, and discover "
+        "gives the engines and sidecars the same interface. Unless a firewall closes it, anyone "
+        "on the internet reaches them. To serve on another interface, remove "
+        f"{written.out} and {written.secrets} and write them again with --interface and the "
+        "interface's name"
     ]
