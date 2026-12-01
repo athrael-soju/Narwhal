@@ -1373,8 +1373,10 @@ class ChartTests(Rendering, unittest.TestCase):
         values["monitoring"]["grafana"]["anonymous"] = True
         compose = yaml.safe_load((OBSERVABILITY / "compose.yml").read_text())["services"]
         enabled = env(values)
-        for name in ("GF_AUTH_ANONYMOUS_ENABLED", "GF_AUTH_ANONYMOUS_ORG_ROLE"):
-            self.assertEqual(enabled[name], compose["grafana"]["environment"][name], name)
+        self.assertEqual(enabled["GF_AUTH_ANONYMOUS_ENABLED"], "true")
+        # The Compose stack takes the same role when its start enables anonymous access.
+        role = "GF_AUTH_ANONYMOUS_ORG_ROLE"
+        self.assertEqual(enabled[role], compose["grafana"]["environment"][role])
 
     def test_monitoring_values(self):
         disabled = copy.deepcopy(self.values)
