@@ -1,5 +1,3 @@
-"""Role exports keep workstation access credentials local and preserve shell literals."""
-
 import json
 import os
 import subprocess

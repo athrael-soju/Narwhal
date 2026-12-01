@@ -339,8 +339,6 @@ class RendezvousProbeTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RefusedConnectionTrustTests(unittest.IsolatedAsyncioTestCase):
-    """A refused connection on any leg ends the trust of an attested engine at that address."""
-
     async def refused_dial(self, host, port):
         raise ConnectionRefusedError(f"nothing listens on {host}:{port}")
 

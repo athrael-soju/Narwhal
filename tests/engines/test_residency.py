@@ -70,7 +70,6 @@ class ResidencyIndexTests(unittest.TestCase):
         names = identities(prompt)
         self.assertTrue(index.known)
         self.assertEqual(index.cached_prefix_blocks(identities((*prompt, 7, 7, 7, 7))), 3)
-        # Without Mamba state at block 2, a two-block prefix gives the engine nothing to reuse.
         self.assertEqual(index.cached_prefix_blocks(identities(prompt[:8] + (9,) * 4)), 0)
         snapshot = index.snapshot()
         self.assertEqual(snapshot["sequence"], 0)
@@ -102,13 +101,11 @@ class ResidencyIndexTests(unittest.TestCase):
         names = identities(tuple(range(16)))
         removed = {"type": "BlockRemoved", "group_idx": 0}
         self.apply(index, 0, stored([1, 2, 3], prompt))
-        # Block 4 arrives and leaves within one batch.
         self.apply(
             index, 1, stored([4], (12, 13, 14, 15), parent=3), {**removed, "block_hashes": [4]}
         )
         delta = index.changes_after(0).changes[0]["groups"]["0"]
         self.assertEqual((delta["stored"], delta["removed"]), ([], []))
-        # A second copy of block 3 arrives and one copy leaves.
         self.apply(index, 2, stored([3], prompt[8:], parent=2), {**removed, "block_hashes": [3]})
         self.assertEqual(index.cached_prefix_blocks(names), 3)
         self.assertEqual(index.changes_after(1).changes[0]["groups"]["0"]["removed"], [])
@@ -125,10 +122,8 @@ class ResidencyIndexTests(unittest.TestCase):
         self.apply(index, 1, {"type": "BlockRemoved", "block_hashes": [2], "group_idx": 0})
         self.assertIsNotNone(index.changes_after(-1))
         self.apply(index, 2, stored([2], prompt[4:], parent=1))
-        # The log holds at most three changed blocks.
         self.assertIsNone(index.changes_after(-1))
         self.assertEqual(len(index.changes_after(0).changes), 2)
-        # The batch-count bound applies with the block bound.
         bounded = ResidencyIndex(MODEL, TOKENIZER, max_changes=2, max_change_blocks=3)
         for sequence in range(4):
             self.apply(
@@ -190,7 +185,6 @@ class ResidencyIndexTests(unittest.TestCase):
                 kv_cache_spec_sliding_window=5,
             ),
         )
-        # The window frees early blocks. A 5-token window needs one block before each end.
         self.apply(index, 1, {"type": "BlockRemoved", "block_hashes": [1, 2], "group_idx": 1})
         self.assertEqual(index.cached_prefix_blocks(names), 6)
         self.apply(index, 2, {"type": "BlockRemoved", "block_hashes": [6], "group_idx": 1})
@@ -207,13 +201,11 @@ class ResidencyIndexTests(unittest.TestCase):
         index = ResidencyIndex(MODEL, TOKENIZER)
         self.apply(index, 0, stored([1, 2], prompt))
         self.apply(index, 1, {"type": "BlockRemoved", "block_hashes": [2], "group_idx": 0})
-        # Replayed batch 0 and a late batch 1.
         self.apply(index, 0, stored([1, 2], prompt))
         self.apply(index, 1, {"type": "BlockRemoved", "block_hashes": [1], "group_idx": 0})
         self.assertTrue(index.known)
         self.assertEqual(index.sequence, 1)
         self.assertEqual(index.cached_prefix_blocks(identities(prompt)), 1)
-        # A duplicate store inside one batch leaves one resident block.
         self.apply(
             index,
             2,
@@ -228,7 +220,6 @@ class ResidencyIndexTests(unittest.TestCase):
         prompt = tuple(range(12))
         self.apply(index, 0, stored([1], prompt[:4], medium="CPU"))
         self.assertEqual(index.snapshot()["groups"], [])
-        # A continuation whose parent the index never saw is resident but unnamed.
         self.apply(index, 1, stored([9], prompt[4:8], parent=8))
         self.assertEqual(index.snapshot()["groups"][0]["unnamed"], 1)
         self.apply(index, 2, stored([1, 2], prompt[:8]))
@@ -263,7 +254,6 @@ class PageRunTests(unittest.TestCase):
         self.assertEqual(SGLANG_EVENTS.min_block_tokens, 64)
         self.assertIsNone(VLLM_EVENTS.min_block_tokens)
         prompt = tuple(range(100, 110))
-        # The second store continues the first mid-run.
         self.apply(0, sglang.page_stored(range(1, 7), prompt[:6]))
         self.apply(1, sglang.page_stored(range(7, 11), prompt[6:], parent=6))
         names = identities(prompt[:8])
@@ -286,7 +276,6 @@ class PageRunTests(unittest.TestCase):
         self.assertEqual(
             self.index.changes_after(1).changes[0]["groups"]["None"]["removed"], [names[1].hex()]
         )
-        # A second copy of a page keeps its run until both copies leave.
         self.apply(3, sglang.page_stored([4], prompt[3:4], parent=3))
         self.apply(4, {"type": "BlockRemoved", "block_hashes": [4]})
         self.assertEqual(self.index.cached_prefix_blocks(names), 1)
@@ -331,7 +320,6 @@ class ResidencyFeedTests(unittest.TestCase):
         self.assertEqual(index.cached_prefix_blocks(identities(prompt)), 2)
         publisher.publish(batch())
         self.assertTrue(wait_for(lambda: index.sequence == 2))
-        # A batch lost on the live socket is recovered from replay.
         last = publisher.sequence
         publisher.publish(batch({"type": "BlockRemoved", "block_hashes": [2]}), deliver=False)
         publisher.publish(batch())
@@ -423,7 +411,6 @@ class ResidencyFeedTests(unittest.TestCase):
             publisher.publish(batch())
         index = ResidencyIndex(MODEL, TOKENIZER)
         run_feed(self, publisher, index, VLLM_EVENTS, paced=True)
-        # The feed marks the index current once its catch-up rounds end.
         self.assertTrue(wait_for(lambda: index.sequence == 12 and index.current))
         self.assertTrue(index.known)
         self.assertEqual(index.cached_prefix_blocks(identities(prompt)), 1)
@@ -432,8 +419,6 @@ class ResidencyFeedTests(unittest.TestCase):
 
     def test_a_replay_round_that_times_out_after_applied_rounds_leaves_residency_unknown(self):
         class Stalling(FakePublisher):
-            """Serves the first replay request, truncated, and answers none after it."""
-
             def serve_replay(self):
                 while not self.stopped.is_set():
                     if not self.router.poll(50):
@@ -459,7 +444,6 @@ class ResidencyFeedTests(unittest.TestCase):
         index = ResidencyIndex(MODEL, TOKENIZER)
         run_feed(self, publisher, index, VLLM_EVENTS, paced=True)
         self.assertTrue(wait_for(lambda: index.current))
-        # Batches 4 to 7 never arrived, so the index cannot claim the engine's cache.
         self.assertEqual(index.sequence, 3)
         self.assertFalse(index.known)
         self.assertIn("replay is unavailable", index.reason)
@@ -474,7 +458,6 @@ class ResidencyFeedTests(unittest.TestCase):
         self.assertTrue(wait_for(lambda: index.sequence == 2))
         self.assertFalse(index.known)
         cleared = batch({"type": "AllBlocksCleared"})
-        # Repeat the reset until the live subscription has joined.
         self.assertTrue(wait_for(lambda: publisher.publish(cleared) or index.known))
 
     def test_malformed_messages_leave_residency_unknown(self):

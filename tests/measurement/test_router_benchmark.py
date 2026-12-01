@@ -1,5 +1,3 @@
-"""Router benchmark helpers, report rows and the simulated-engine router contract."""
-
 import copy
 import hashlib
 import io

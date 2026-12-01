@@ -1,5 +1,3 @@
-"""The router pair's host helpers: the lease check, the HAProxy configuration and overhead."""
-
 import base64
 import io
 import json
@@ -88,7 +86,6 @@ class OverheadTests(unittest.TestCase):
 
     def test_a_counter_reset_is_refused_and_the_window_measured_again(self):
         # The router restarted during the first window, so its counters reset.
-        # A window without a restart measures it.
         windows = iter(
             [
                 scrape(30.0, 20, 18.0, 4.0, 1.5),
@@ -168,10 +165,7 @@ class OverheadTests(unittest.TestCase):
         self.assertEqual(len(result["rounds"]), 1)
 
     def rounds(self, *seconds, requests=4):
-        """Serve one measurement window for each of `seconds`.
-
-        Each value is the router's own time per request.
-        """
+        """Each value is the router's own time per request."""
         windows = iter(
             scrape(value, count, 0.0, 0.0, 0.0)
             for each in seconds
@@ -185,7 +179,6 @@ class OverheadTests(unittest.TestCase):
         return stack
 
     def test_fewer_first_tokens_than_completions_is_a_reset(self):
-        # A restart between the scrapes that the new process's counters outgrew.
         windows = iter([scrape(1.0, 10, 0.5, 0.1, 0.1), scrape(1.2, 11, 0.6, 0.1, 0.1)] * 3)
         with (
             patch.object(host_http, "_metrics", lambda base: next(windows)),

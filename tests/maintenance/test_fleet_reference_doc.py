@@ -1,5 +1,3 @@
-"""The NarwhalFleet reference page, whose field tables come from the CRD schema."""
-
 import unittest
 
 from narwhal.deployment import fleet_resource, fleet_spec
@@ -50,7 +48,6 @@ class TargetTests(unittest.TestCase):
             ("spec.ssh", "SSH", "SSH"),
             ("spec.ssh.knownHosts", "SSH", "Yes"),
             ("spec.engines.modelVolume", "Kubernetes", "Kubernetes"),
-            # The controller generates the Secret, derives the nodes and pins the tree.
             ("spec.controlTokenSecret", "Kubernetes", ""),
             ("spec.engines.nodeCount", "Kubernetes", ""),
             ("spec.images.host", "Kubernetes", ""),
