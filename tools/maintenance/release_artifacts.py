@@ -9,6 +9,8 @@ The release workflow and `make release-dry-run` run these commands.
   `release_manifest.UPSTREAM` pins, and the chart once it is pushed.
 - `package` and `verify` package the narwhal chart at the manifest's version and check it.
 - `push-chart` pushes one package and prints its digest.
+- `check-pushed` refuses an image, chart or manifest that an earlier attempt pushed and that
+  differs from this run's build, before the sign job signs.
 
 `manifest` needs `narwhal-inference` installed in the Python that runs it. The other commands
 need only the standard library, docker with buildx, and helm.
@@ -399,6 +401,65 @@ def push_chart(archive: Path, remote: str, helm: str = "helm", plain_http: bool 
     return found[0]
 
 
+def check_pushed(
+    version: str,
+    data: bytes,
+    built: Mapping[str, str],
+    charts: Mapping[str, str],
+    held: bytes | None = None,
+    read: Callable[[str], str] = published,
+) -> None:
+    """Refuse to sign unless the registry, the manifest and the release hold this run's build.
+
+    `built` and `charts` name each image and chart as `<repository>@sha256:<hex>`, the digests
+    the image and charts jobs pass on. `data` is the manifest this run wrote. `held` is the
+    manifest the GitHub release already holds, if any. `read` gives the digest a tag names.
+    """
+    if set(built) != set(release_manifest.BUILT) or set(charts) != set(CHARTS):
+        raise ValueError(
+            f"name the built images {', '.join(release_manifest.BUILT)} and the charts "
+            f"{', '.join(CHARTS)}, each once"
+        )
+    manifest = release_manifest.parse(data)
+    problems = []
+    if manifest.version != checked_version(version):
+        problems.append(f"the release manifest is for {manifest.version}, not {version}")
+    for kind, artifacts in (("image", built), ("chart", charts)):
+        for name, reference in sorted(artifacts.items()):
+            repository, _, digest = reference.partition("@")
+            if not DIGEST.fullmatch(digest):
+                raise ValueError(f"{kind} {reference!r} is not <repository>@sha256:<hex>")
+            tag = f"{repository}:{version}"
+            pushed = read(tag)
+            if pushed != digest:
+                problems.append(
+                    f"the {kind} {tag} names {pushed or 'nothing'} in its registry, not "
+                    f"{digest}, which this run built"
+                )
+            if kind == "image":
+                entry = manifest.images.get(name)
+                written = entry.reference if entry else "nothing"
+            else:
+                chart = manifest.charts.get(name)
+                written = f"{chart.reference}@{chart.digest}" if chart else "nothing"
+                reference = f"oci://{tag}@{digest}"
+            if written != reference:
+                problems.append(
+                    f"the release manifest names the {kind} {name} {written}, not {reference}, "
+                    "which this run built"
+                )
+    if held is not None and held != data:
+        problems.append(
+            f"the GitHub release v{version} holds another {release_manifest.FILE_NAME} than "
+            "the one this run wrote, and a release never replaces it"
+        )
+    if problems:
+        raise ValueError(
+            "A pushed artifact differs from this run's build, so the release signs nothing:\n"
+            + "\n".join(f"- {problem}" for problem in problems)
+        )
+
+
 def read_manifest(path: Path, *, charts: bool = False) -> Manifest:
     return release_manifest.parse(path.read_bytes(), charts=charts)
 
@@ -440,6 +501,14 @@ def main() -> None:
     push.add_argument("remote")
     push.add_argument("--helm", default="helm")
     push.add_argument("--plain-http", action="store_true")
+    pushed = commands.add_parser(
+        "check-pushed", help="refuse a pushed artifact that differs from this run's build"
+    )
+    pushed.add_argument("--version", required=True)
+    pushed.add_argument("--manifest", type=Path, required=True)
+    pushed.add_argument("--image", action="append", default=[], metavar="NAME=REFERENCE")
+    pushed.add_argument("--chart", action="append", default=[], metavar="NAME=REFERENCE")
+    pushed.add_argument("--held", type=Path, metavar="FILE", help="the release's manifest")
     args = parser.parse_args()
     try:
         if args.command == "image-digest":
@@ -462,6 +531,15 @@ def main() -> None:
             manifest = read_manifest(args.manifest)
             verify(args.directory, manifest)
             print(f"the chart is at {manifest.version} and names the manifest's images")
+        elif args.command == "check-pushed":
+            check_pushed(
+                args.version,
+                args.manifest.read_bytes(),
+                _pairs(args.image, "image"),
+                _pairs(args.chart, "chart"),
+                args.held.read_bytes() if args.held else None,
+            )
+            print("the registry, the manifest and the release hold this run's build")
         else:
             print(push_chart(args.archive, args.remote, args.helm, args.plain_http))
     except (ValueError, OSError, subprocess.CalledProcessError) as error:

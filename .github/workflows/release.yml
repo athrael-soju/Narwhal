@@ -347,7 +347,8 @@ jobs:
 
   # The only job that requests an OIDC token for the images, chart and manifest. Cosign signs each
   # one keylessly as this workflow, attaches each image's SBOM as a signed attestation and writes
-  # the manifest's bundle. GitHub attests each image's SLSA build provenance.
+  # the manifest's bundle. GitHub attests each image's SLSA build provenance. Before it signs, the
+  # job checks that the registry, the manifest and the GitHub release hold this run's build.
   sign:
     needs: [inspect, image, charts, manifest]
     if: needs.inspect.outputs.release == 'true'
@@ -362,6 +363,7 @@ jobs:
       IMAGE: ghcr.io/athrael-soju/narwhal
       HOST_IMAGE: ghcr.io/athrael-soju/narwhal-host
       CHARTS: ghcr.io/athrael-soju/charts
+      VERSION: ${{ needs.inspect.outputs.version }}
       DIGEST: ${{ needs.image.outputs.digest }}
       HOST_DIGEST: ${{ needs.image.outputs.host-digest }}
       NARWHAL_CHART_DIGEST: ${{ needs.charts.outputs.narwhal }}
@@ -384,6 +386,29 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      # A retry can find images, a chart or a manifest that an earlier attempt pushed. Each must
+      # be the one this run built and wrote, or the job stops before it signs anything.
+      - name: Check each pushed artifact against this run's build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          held=()
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[].name' > "$RUNNER_TEMP/attached" 2> "$RUNNER_TEMP/release-error"; then
+            if grep -qxF narwhal-release-manifest.json "$RUNNER_TEMP/attached"; then
+              gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+                --pattern narwhal-release-manifest.json --dir "$RUNNER_TEMP/held"
+              held=(--held "$RUNNER_TEMP/held/narwhal-release-manifest.json")
+            fi
+          elif ! grep -q "release not found" "$RUNNER_TEMP/release-error"; then
+            cat "$RUNNER_TEMP/release-error" >&2
+            exit 1
+          fi
+          python3 tools/maintenance/release_artifacts.py check-pushed --version "$VERSION" \
+            --manifest "$RUNNER_TEMP/manifest/narwhal-release-manifest.json" \
+            --image "narwhal=$IMAGE@$DIGEST" --image "narwhal-host=$HOST_IMAGE@$HOST_DIGEST" \
+            --chart "narwhal=$CHARTS/narwhal@$NARWHAL_CHART_DIGEST" "${held[@]}"
       - name: Write each image's SBOM
         env:
           SYFT_CHECK_FOR_APP_UPDATE: 'false'
