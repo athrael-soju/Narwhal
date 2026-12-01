@@ -39,7 +39,7 @@ description: Reference for the narwhal command and the six narwhal-* commands in
 
     ---
 
-    At the router that holds the lease, report a deployed fleet against its fleet file. Drain and readmit engines. Reset the fleet to the file.
+    At the router that holds the lease, report a deployed fleet against its fleet file and watch its roles, load and latency. Drain and readmit engines. Reset the fleet to the file.
 
 -   [`narwhal-engine`](cli/Engine.md)
 

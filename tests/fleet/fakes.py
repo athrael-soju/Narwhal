@@ -49,6 +49,8 @@ class Router:
         self.fleet = fleet
         self.controls = controls
         self.token = token
+        # Every router answers /metrics with its own counters, as a standby does too.
+        self.metrics = ""
 
     def _refused(self) -> httpx.Response:
         error = {"message": "this router does not control the fleet", "reason": "shadowing"}
@@ -109,6 +111,8 @@ class Router:
             return httpx.Response(
                 503, json={"status": "not_ready", "control_ready": False, "reason": "shadowing"}
             )
+        if request.method == "GET" and path == "/metrics":
+            return httpx.Response(200, text=self.metrics)
         if request.method == "GET":
             if not self.controls:
                 return self._refused()
