@@ -1,9 +1,4 @@
-"""Size a declared KV workload's link budget and bind directed link samples to it.
-
-`narwhal deploy fabric` sizes each cache group's budget from its representative's captured
-cache layout or measured handoffs, and records each directed link sample against the budget of
-every source role that sends KV over that link.
-"""
+"""Size a declared KV workload's link budget and bind directed link samples to it."""
 
 from __future__ import annotations
 
@@ -16,12 +11,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-# The record that a backend's transfer measurement tool writes, as `TransferMeasurement` in
-# `launch_engine/backend.py` describes.
 TRANSFER_SCHEMA = "narwhal.kv-transfer-measurement"
 EVIDENCE_SCHEMA = "narwhal.fabric-edge-evidence"
 COMPARISON_SCHEMA = "narwhal.fabric-edge-comparison"
-# Version 2 records the source role, because one sample serves every role behind a link.
 EVIDENCE_VERSION = 2
 TRANSPORTS = ("ucx_tcp", "ucx_rdma")
 # The column of a perftest report, run with --report_gbits, that holds the average rate.
@@ -154,11 +146,7 @@ def budget(
     runtime_layout: bytes | None = None,
     transfer: bytes | None = None,
 ) -> dict:
-    """Return the budget document of one cache group from its representative's cache source.
-
-    The source is the captured `cache-layout.json` or the `transfer.json` of measured
-    handoffs. A `cache-layout.json` must describe this model and launch record.
-    """
+    """Return the budget document of one cache group from its representative's cache source."""
     if (runtime_layout is None) == (transfer is None):
         raise ValueError("size the budget from one runtime layout or one transfer record")
     tp = json.loads(launch_data)["tensor_parallel_size"]
