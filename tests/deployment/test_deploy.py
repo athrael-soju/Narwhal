@@ -859,6 +859,24 @@ class DeployTests(unittest.TestCase):
         self.assertIn("sidecar-start[engine-2]", self.ran(result))
         self.assertEqual(self.fleet.calls["start sidecar-2"], 2)
 
+    def test_plan_estimates_from_the_config_json_engine_1_s_host_holds(self):
+        self.fleet.model_config = {
+            "hidden_size": 2048,
+            "num_hidden_layers": 24,
+            "num_attention_heads": 16,
+            "num_key_value_heads": 4,
+            "intermediate_size": 5632,
+            "vocab_size": 32000,
+            "max_position_embeddings": 32768,
+            "torch_dtype": "bfloat16",
+        }
+        code, result = self.deploy("plan")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["data"]["estimate"]["verdict"], "fits")
+        self.assertFalse(
+            [note for note in result["data"]["notes"] if "no first-token budget" in note]
+        )
+
     def test_plan_reads_a_restarted_unit_without_running_its_check(self):
         self.deploy("run")
         self.fleet.restart_unit("sidecar-2")
