@@ -60,10 +60,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: pip install -e '.[dev]' -c constraints-dev.txt
+      - run: python tools/maintenance/install_pinned.py --project . --extras dev --editable
       - run: make check VENV_PYTHON=python
       - run: python tools/maintenance/release.py check --release
-      - run: python -m build
+      - run: python -m build --no-isolation
       - run: twine check dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -91,6 +91,7 @@ jobs:
         env:
           EXPECTED_VERSION: ${{ needs.inspect.outputs.version }}
         run: |
+          # Installs as a user does, unpinned, so the check sees what PyPI's resolver picks.
           python -m pip install dist/*.whl
           python -c 'import importlib.metadata, os, narwhal; assert importlib.metadata.version("narwhal-inference") == os.environ["EXPECTED_VERSION"]'
           python - <<'PY'
@@ -238,7 +239,7 @@ jobs:
           python-version: '3.12'
       # Needs the installed package: the release tool reads engine images from its registered backends.
       - name: Install the package
-        run: pip install . -c constraints-dev.txt
+        run: python tools/maintenance/install_pinned.py --project .
       - name: Install the pinned helm
         run: |
           python3 tools/maintenance/chart_tools.py "$RUNNER_TEMP/tools"
@@ -320,7 +321,7 @@ jobs:
           python-version: '3.12'
       # Needs the installed package: the release tool reads engine images from its registered backends.
       - name: Install the package
-        run: pip install . -c constraints-dev.txt
+        run: python tools/maintenance/install_pinned.py --project .
       - name: Write the release manifest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -419,8 +420,9 @@ jobs:
           SYFT_CHECK_FOR_APP_UPDATE: 'false'
         run: |
           set -euo pipefail
-          python -m venv --without-pip "$RUNNER_TEMP/installed"
-          python -m pip --python "$RUNNER_TEMP/installed" install dist/*.whl -c constraints-dev.txt
+          python -m venv "$RUNNER_TEMP/installed"
+          python tools/maintenance/install_pinned.py --python "$RUNNER_TEMP/installed/bin/python" dist/*.whl
+          "$RUNNER_TEMP/installed/bin/python" -m pip uninstall --yes pip
           syft scan "dir:$RUNNER_TEMP/installed" --quiet \
             --source-name narwhal-inference --source-version "$VERSION" \
             --output "spdx-json@2.3=$RUNNER_TEMP/distributions-sbom.spdx.json"

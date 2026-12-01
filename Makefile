@@ -5,11 +5,9 @@ VENV_PYTHON ?= .venv/bin/python
 # A VENV_PYTHON override disables automatic `.venv` creation.
 BOOTSTRAP := $(filter .venv/bin/python,$(VENV_PYTHON))
 
-venv_install = if $(VENV_PYTHON) -m pip --version >/dev/null 2>&1; then \
-	  $(VENV_PYTHON) -m pip install $(1); \
-	else \
-	  uv pip install --python $(VENV_PYTHON) $(1); \
-	fi
+# Installs the checkout editable with extra $(1), only from the hashed pins of constraints-dev.txt.
+# install_pinned.py uses `uv pip` for an interpreter without pip.
+venv_install = $(VENV_PYTHON) tools/maintenance/install_pinned.py --project . --extras $(1) --editable
 
 TEST_ARGS ?=
 UNIT_JOBS ?=
@@ -23,12 +21,12 @@ DOCS_PORT ?= 8000
 
 .venv/bin/python:
 	$(PYTHON) -m venv .venv
-	.venv/bin/pip install -e '.[dev]' -c constraints-dev.txt
+	.venv/bin/python tools/maintenance/install_pinned.py --project . --extras dev --editable
 
 setup: .venv/bin/python
 
 sync: $(BOOTSTRAP)
-	$(call venv_install,-e '.[dev]' -c constraints-dev.txt)
+	$(call venv_install,dev)
 
 help:
 	@printf '%s\n' \
@@ -110,7 +108,7 @@ boundary:
 check: publication versions boundary lint format types unit links
 
 docs-setup: $(BOOTSTRAP)
-	$(call venv_install,-e '.[docs]' -c constraints-dev.txt)
+	$(call venv_install,docs)
 
 docs-serve: $(BOOTSTRAP)
 	$(VENV_PYTHON) -m mkdocs serve --dev-addr 127.0.0.1:$(DOCS_PORT)
@@ -128,6 +126,8 @@ CHART_OUT := runs/chart
 CHART_KUBE_VERSION ?= 1.35.0
 HELM ?= $(CHART_TOOLS)/helm
 KUBECONFORM ?= $(CHART_TOOLS)/kubeconform
+# kubeconform's `default` location reads the schemas' master branch. This pins one commit.
+KUBERNETES_SCHEMAS := https://raw.githubusercontent.com/yannh/kubernetes-json-schema/e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json
 
 chart-tools:
 	$(PYTHON) tools/maintenance/chart_tools.py $(CHART_TOOLS)
@@ -144,7 +144,7 @@ chart-check: $(BOOTSTRAP) chart-tools
 	  $(HELM) template narwhal $(CHART) --namespace example --kube-version $(CHART_KUBE_VERSION) \
 	    -f $(CHART_OUT)/$$fleet.json > $(CHART_OUT)/$$fleet.manifests.yaml && \
 	  $(KUBECONFORM) -strict -summary -kubernetes-version $(CHART_KUBE_VERSION) \
-	    -schema-location default \
+	    -schema-location '$(KUBERNETES_SCHEMAS)' \
 	    -schema-location '$(CHART_SCHEMAS)/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
 	    $(CHART_OUT)/$$fleet.manifests.yaml || exit 1; \
 	done

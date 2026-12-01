@@ -231,7 +231,7 @@ With `monitoring.dashboardConfigMap.enabled`, the chart runs no Grafana. It rend
 
 ## Checking the chart
 
-`make chart-check` installs the pinned helm and kubeconform into `local/bin`, renders the chart for the default values, a release with every optional value set, the same with the cluster's Prometheus and Grafana, each Gateway mode and direct engines, verifies the manifests against the Kubernetes API schemas and the Prometheus Operator v0.95.2 CRDs that `tools/maintenance/operator_schemas.py` pins, and runs `tests/deployment/test_helm_chart.py`.
+`make chart-check` installs the pinned helm and kubeconform into `local/bin`, renders the chart for the default values, a release with every optional value set, the same with the cluster's Prometheus and Grafana, each Gateway mode and direct engines, verifies the manifests against the Kubernetes API schemas of the `yannh/kubernetes-json-schema` commit that the Makefile pins, and the Prometheus Operator v0.95.2 CRDs that `tools/maintenance/operator_schemas.py` pins, and runs `tests/deployment/test_helm_chart.py`.
 
 - no values but the release's image stamps, as the released chart installs
 - a release with every optional value set
@@ -239,7 +239,7 @@ With `monitoring.dashboardConfigMap.enabled`, the chart runs no Grafana. It rend
 - a release behind a Gateway, in each mode
 - a release with direct engines
 
-It verifies the manifests against the Kubernetes API schemas and the Prometheus Operator v0.95.2 CRDs that `tools/maintenance/operator_schemas.py` pins, and runs `tests/deployment/test_helm_chart.py`.
+It verifies the manifests against the Kubernetes API schemas of the `yannh/kubernetes-json-schema` commit that the Makefile pins, and the Prometheus Operator v0.95.2 CRDs that `tools/maintenance/operator_schemas.py` pins, and runs `tests/deployment/test_helm_chart.py`.
 
 `python -m tests.deployment.chart_live --kubeconfig <file> --namespace <ns> --release <name>` checks an installed release against an API server: the controller's grants, the objects it builds, the pods the admission policy must refuse and its model volume rules. With `--lifecycle <chart> <values> --upgrade-set <key>=<value>`, it also uninstalls, installs, upgrades, uninstalls and installs the release again with the admission policy in place.
 
