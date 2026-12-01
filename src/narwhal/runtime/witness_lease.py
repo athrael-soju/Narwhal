@@ -16,6 +16,7 @@ import math
 import threading
 import time
 from collections.abc import Callable
+from decimal import ROUND_CEILING, Decimal
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -67,6 +68,11 @@ def check_settings(ttl_s: float, safety_margin_s: float) -> None:
             "a witness lease's safety margin must be positive and less than the ttl: it "
             "separates the holder's deadline from the witness's expiry"
         )
+
+
+def _stamp_ceiling(started_at: float) -> float:
+    """Return the earliest time whose six-decimal stamp is not before `started_at`."""
+    return float(Decimal(started_at).quantize(Decimal("0.000001"), rounding=ROUND_CEILING))
 
 
 class _SignedBeforeStart(Exception):
@@ -250,7 +256,7 @@ class WitnessLease:
                 raise LeaseError(
                     f"the witness at {self.url} refused the request: {refused}"
                 ) from None
-            self._stamp_floor = refused.started_at
+            self._stamp_floor = _stamp_ceiling(refused.started_at)
             try:
                 return self._send_once(method, path, body)
             except _SignedBeforeStart as again:

@@ -46,7 +46,7 @@ Every answer to a lease route, a refusal too, carries `X-Narwhal-Witness-Signatu
 
 The witness reads a wall clock in two places only: the 30-second window and its start time. They decide only whether a request is heard. A router whose clock drifts past the window cannot renew, so it fences, and it cannot claim. Keep the hosts' clocks synchronised, such as with chrony or systemd-timesyncd.
 
-The witness forgets the nonces it saw when it restarts. It therefore refuses with HTTP 401 an acquire, renew or release signed before it started. That signed refusal gives the witness's start as `started_at`, in Unix seconds. A router whose clock runs behind the witness's signs its requests with that time until its own clock passes it. It then renews at once instead of fencing.
+The witness forgets the nonces it saw when it restarts. It therefore refuses with HTTP 401 an acquire, renew or release signed before it started. That signed refusal gives the witness's start as `started_at`, in Unix seconds. A router whose clock runs behind the witness's signs its requests with that time, rounded up to the microsecond, until its own clock passes it. It then renews at once instead of fencing.
 
 A request captured before a restart can be replayed after it only when the signing router's clock runs ahead of the witness's clock. The lead must exceed the time the witness was down. Even then, a replay can only repeat what a router asked for. It can delay a takeover by one TTL, but it cannot grant the lease to a router that did not ask for it. Reads stay open, because a replayed read changes nothing.
 

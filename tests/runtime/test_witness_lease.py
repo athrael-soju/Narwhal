@@ -345,6 +345,11 @@ class CaseTableTests(unittest.TestCase):
         pair.stop_witness()
         pair.run(0.5)
         pair.start_witness()
+        # A start whose six-decimal stamp rounds down, as about a third of starts do. A request
+        # stamped at that rounded time would still be signed before the start.
+        started = float(f"{pair.gate.started_at:.6f}") + 3e-7
+        self.assertLess(float(f"{started:.6f}"), started)
+        pair.gate.started_at = started
         pair.run(30.0)
         self.assertTrue(pair.a.serving(), pair.events)
         self.assertIsNone(pair.b.first_valid)
