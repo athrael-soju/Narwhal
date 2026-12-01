@@ -509,6 +509,8 @@ class SshInitTests(unittest.TestCase):
         ]
         out, document, stdout = self.layout({"deploy@h1": observed}, "--gpus-per-engine", "1")
         self.assertEqual(document["spec"]["engines"]["nodes"], [{"node": "node-1"}] * 4)
+        # The fleet keeps the GPUs of each engine, which discover then gives each one.
+        self.assertEqual(document["spec"]["engines"]["gpusPerEngine"], 1)
         self.assertIn("spec.engines.nodes places 4 engines, each with 1 GPU: 4 on node-1", stdout)
         self.assertIn("engine-3 takes 1 of the 4 GPUs of node-1", out.read_text())
         code, result = self.deploy("plan", "--fleet", str(out))

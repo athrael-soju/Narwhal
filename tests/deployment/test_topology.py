@@ -146,6 +146,28 @@ class LayoutTests(unittest.TestCase):
             self.shape(engines), [(1, 0, ("0", "1")), (1, 1, ("2", "3")), (0, 0, ("0", "1"))]
         )
 
+    def test_gpus_per_engine_sets_each_engines_gpus_in_place_of_the_share(self):
+        engines = topology.assign([machine("a", 8), machine("b", 4)], [0, 1, 0], per_engine=2)
+        self.assertEqual(
+            self.shape(engines), [(0, 0, ("0", "1")), (1, 0, ("0", "1")), (0, 1, ("2", "3"))]
+        )
+
+    def test_a_machine_short_of_gpus_per_engine_names_both_fields(self):
+        with self.assertRaises(ValueError) as caught:
+            topology.assign([machine("a", 4), machine("b", 4)], [0, 0, 1], per_engine=3)
+        self.assertEqual(
+            str(caught.exception),
+            "node a has 4 GPUs, and spec.engines.nodes places 2 engines there with "
+            "spec.engines.gpusPerEngine 3 each, 6 GPUs",
+        )
+
+    def test_gpus_per_engine_comes_from_its_variable(self):
+        self.assertIsNone(topology.gpus_per_engine({}))
+        self.assertEqual(topology.gpus_per_engine({topology.GPUS_PER_ENGINE: "2"}), 2)
+        for value in ("0", "two", "-1"):
+            with self.subTest(value), self.assertRaisesRegex(ValueError, "gpusPerEngine"):
+                topology.gpus_per_engine({topology.GPUS_PER_ENGINE: value})
+
 
 class DerivationTests(unittest.TestCase):
     def machines(self) -> list[Machine]:
@@ -556,6 +578,21 @@ class DiscoveryFixtureTests(unittest.TestCase):
         derived, _ = self.discover(env)
         self.assertEqual(derived["NARWHAL_NODE_1_GPU_IDS"], "0,1,2,3")
         self.assertEqual(derived["NARWHAL_NODE_2_GPU_IDS"], "4,5,6,7")
+
+    def test_gpus_per_engine_gives_each_engine_that_many_gpus(self):
+        env = {"NARWHAL_NODE_2_SSH": "test@host1.invalid", topology.GPUS_PER_ENGINE: "2"}
+        derived, _ = self.discover(env)
+        self.assertEqual(derived["NARWHAL_NODE_1_GPU_IDS"], "0,1")
+        self.assertEqual(derived["NARWHAL_NODE_2_GPU_IDS"], "2,3")
+
+    def test_gpus_per_engine_beyond_a_hosts_gpus_is_refused(self):
+        env = {"NARWHAL_NODE_2_SSH": "test@host1.invalid", topology.GPUS_PER_ENGINE: "5"}
+        with self.assertRaisesRegex(
+            ValueError,
+            "has 8 GPUs, and spec.engines.nodes places 2 engines there with "
+            "spec.engines.gpusPerEngine 5 each, 10 GPUs",
+        ):
+            self.discover(env)
 
 
 # What a passed `discover` wrote to deployment.env for engine 1.

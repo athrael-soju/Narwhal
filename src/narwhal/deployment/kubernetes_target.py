@@ -3842,8 +3842,9 @@ class KubernetesDeployment:
     def _layout(self) -> tuple[list[topology.Machine], list[topology.Engine], str]:
         """Return the machines of the inventory `access` recorded and the engines on them.
 
-        These are the engines the fleet places, or the layout that keeps the fleet serving through
-        a node loss where the GPUs allow.
+        These are the engines the fleet places, or as many as each node's GPUs hold at
+        `gpusPerEngine`, or the layout that keeps the fleet serving through a node loss where the
+        GPUs allow.
         """
         env = self.env
         resource = self.gpu_resource()
@@ -3857,11 +3858,18 @@ class KubernetesDeployment:
             for name, allocatable in self.inventory().items()
         ]
         named = engine_nodes(env)
+        per_engine = topology.gpus_per_engine(env)
+        if not named and per_engine is not None:
+            try:
+                engines, why = topology.layout_by_gpus(machines, per_engine)
+            except ValueError as error:
+                raise ValueError(f"spec.engines.gpusPerEngine {per_engine}: {error}") from None
+            return machines, engines, why
         if not named:
             engines, why = topology.layout(machines, node_loss=True)
             return machines, engines, why
         index = {machine.name: at for at, machine in enumerate(machines)}
-        engines = topology.assign(machines, [index[node] for node in named.values()])
+        engines = topology.assign(machines, [index[node] for node in named.values()], per_engine)
         return machines, engines, "the engines spec.engines.nodes places"
 
     def _derive(

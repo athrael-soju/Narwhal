@@ -772,6 +772,7 @@ def fleet_spec(derived: Derivation) -> _Tree:
                 "the commit main named when init fetched the tree; a branch can move",
             )
     if derived.placed:
+        tree.put(("engines", "gpusPerEngine"), len(derived.engines[0].gpu_ids), derived.placed)
         # Each engine by name, in role order, in place of the engines discover derives.
         for index, engine in enumerate(derived.engines):
             host = derived.machines[engine.machine]

@@ -988,6 +988,51 @@ class ControllerDefaultTests(unittest.TestCase):
         problems = fleet_spec.check_document(document, target="ssh")
         self.assertTrue(any(p.startswith("spec.engines.tolerations chooses") for p in problems))
 
+    def test_gpus_per_engine_reaches_the_controller_as_discovery_input(self) -> None:
+        env = self.env(lambda d: d["spec"]["engines"].update(gpusPerEngine=2))
+        self.assertEqual(env[fleet_resource.GPUS_PER_ENGINE_ENV], "2")
+        self.assertEqual(kubernetes_target.fact_of(fleet_resource.GPUS_PER_ENGINE_ENV), "discovery")
+        self.assertNotIn(fleet_resource.GPUS_PER_ENGINE_ENV, self.env(lambda d: None))
+        # No launch entry sets it in place of the field.
+        self.assertIsNotNone(re.fullmatch(LAUNCH_REFUSED, "NARWHAL_GPUS_PER_ENGINE"))
+
+    def test_gpu_ids_that_disagree_with_gpus_per_engine_name_both_fields(self) -> None:
+        engines = {
+            "gpusPerEngine": 2,
+            "launch": [
+                {"name": "NARWHAL_NODE_1_GPU_IDS", "value": "0,1"},
+                {"name": "NARWHAL_NODE_2_GPU_IDS", "value": "2,3,4"},
+            ],
+        }
+        self.assertEqual(
+            fleet_resource.gpu_ids_problems(engines),
+            [
+                "the spec.engines.launch entry NARWHAL_NODE_2_GPU_IDS names 3 GPUs and "
+                "spec.engines.gpusPerEngine is 2: give the entry 2 GPU IDs, or leave it out"
+            ],
+        )
+        self.assertEqual(fleet_resource.gpu_ids_problems({"launch": engines["launch"]}), [])
+        with self.assertRaisesRegex(ValueError, "spec.engines.gpusPerEngine is 2"):
+            self.env(lambda d: d["spec"]["engines"].update(engines))
+
+    def test_ssh_hosts_take_gpus_per_engine_only_with_the_engines_named(self) -> None:
+        from narwhal.deployment import fleet_spec
+
+        named = fleet_fixtures.changed(lambda d: d["spec"]["engines"].update(gpusPerEngine=2))
+        problems = fleet_spec.check_document(named, target="ssh")
+        self.assertFalse(any("gpusPerEngine" in problem for problem in problems))
+
+        def unnamed(document: dict) -> None:
+            document["spec"]["engines"].pop("nodes")
+            document["spec"]["engines"]["gpusPerEngine"] = 2
+
+        problems = fleet_spec.check_document(fleet_fixtures.changed(unnamed), target="ssh")
+        self.assertIn(
+            "spec.engines.gpusPerEngine needs spec.engines.nodes on SSH hosts: name each "
+            "engine's host there, as narwhal deploy init --gpus-per-engine writes it",
+            problems,
+        )
+
     def test_ssh_hosts_still_need_the_image_and_the_tree(self) -> None:
         from narwhal.deployment import fleet_spec
 

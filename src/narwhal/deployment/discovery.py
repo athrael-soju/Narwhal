@@ -539,7 +539,8 @@ def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: SSH) -> 
     }
     if sorted(places) != list(range(1, len(places) + 1)):
         raise ValueError("number the engines' NARWHAL_NODE_<n>_SSH from 1, with no gap")
-    engines = topology.assign(machines, [places[n] for n in sorted(places)])
+    per_engine = topology.gpus_per_engine(env)
+    engines = topology.assign(machines, [places[n] for n in sorted(places)], per_engine)
     if topology.transport(env, machines, engines)[0] != topology.RDMA:
         for machine, host in zip(machines, engine_hosts, strict=True):
             topology.network(machine, observed[host.id], False)

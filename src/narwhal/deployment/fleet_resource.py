@@ -131,6 +131,11 @@ MAX_NODE_LABELS = 16
 # The tolerations the engine pods and the gate Jobs pinned to a node carry, as a JSON list.
 TOLERATIONS_ENV = "NARWHAL_KUBERNETES_TOLERATIONS"
 MAX_TOLERATIONS = 16
+# The GPUs each engine takes, on both targets.
+GPUS_PER_ENGINE_ENV = topology.GPUS_PER_ENGINE
+MAX_GPUS_PER_ENGINE = 64
+# A launch entry that names one engine's GPUs, or every engine's.
+GPU_IDS_ENTRY = r"NARWHAL_(NODE_[0-9]+_)?GPU_IDS"
 # The Secret and key that hold the model fetch's token, as `<name>/<key>`.
 MODEL_TOKEN_SECRET_ENV = "NARWHAL_KUBERNETES_MODEL_TOKEN_SECRET"
 # The variable each field of spec.engines.model.fetch sets. On SSH hosts the same variables
@@ -169,7 +174,7 @@ LAUNCH_REFUSED = (
     r"|MODEL_(TREE_SHA256|PATH|SHA256|DIR|SOURCE(_.*)?)|URL|ATTESTATION_URL|IP|FABRIC_.*|RDMA_.*"
     r"|RUN_DIR|ROUTER_.*|TTFT_S|TPOT_S|FIRST_TOKEN_MARGIN_S|PROFILE_.*|CALIBRATION_.*"
     r"|STAGE_.*|TRIAL_.*|SSH.*|HOSTS|FLEET(_.*)?|LAUNCH_CONFIG|WHEEL.*|REQUIREMENTS.*|TOOLS_COMMIT"
-    r"|DEPLOYMENT_.*|ROLE|POD_.*|NODE_NAME"
+    r"|DEPLOYMENT_.*|ROLE|POD_.*|NODE_NAME|GPUS_PER_ENGINE"
     # A credential is a name that holds a word only credentials use, or that has a word naming
     # one as a whole segment. The name can have any prefix and any suffix, such as _FILE.
     r"|.*(SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY).*|(.*_)?(TOKENS?|KEYS?|CREDS)(_.*)?"
@@ -800,10 +805,20 @@ _ENGINES = _object(
             "hosts or nodes. Without it, every host in ssh.hosts, or on Kubernetes the nodes "
             "nodeCount and nodeSelector choose, runs the fewest engines each that give the "
             "fleet two, and on Kubernetes keep two through the loss of any one node where "
-            "their GPUs allow, each engine with an equal share of the GPUs",
+            "their GPUs allow, each engine with an equal share of the GPUs. With gpusPerEngine "
+            "on Kubernetes, each node runs as many engines as its GPUs hold",
             _NODE,
             MAX_ENGINES,
             min_items=2,
+        ),
+        "gpusPerEngine": _integer(
+            "How many GPUs each engine takes, which sets each engine pod's GPU request on "
+            "Kubernetes. Without it, each engine takes an equal share of its host's or node's "
+            "GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node "
+            "runs as many engines as its GPUs hold. On SSH hosts it needs nodes, and each "
+            "host needs that many GPUs for each engine nodes places there",
+            1,
+            MAX_GPUS_PER_ENGINE,
         ),
         "nodeCount": _integer(
             "How many nodes the engines run on: the first, by name, of the Ready, schedulable "
@@ -2057,6 +2072,27 @@ def check_router_margin(fleet: Mapping[str, Any], picker_margin: float) -> None:
         )
 
 
+def gpu_ids_problems(engines: Mapping[str, Any]) -> list[str]:
+    """Return a problem for each GPU IDs launch entry whose count is not `gpusPerEngine`.
+
+    `engines` is the fleet's `spec.engines`. A fleet without `gpusPerEngine` has none.
+    """
+    per = engines.get("gpusPerEngine")
+    if per is None:
+        return []
+    problems = []
+    for item in engines.get("launch") or []:
+        name = str(item.get("name", ""))
+        ids = [part for part in str(item.get("value", "")).split(",") if part.strip()]
+        if re.fullmatch(GPU_IDS_ENTRY, name) and len(ids) != per:
+            problems.append(
+                f"the spec.engines.launch entry {name} names {len(ids)} "
+                f"{'GPU' if len(ids) == 1 else 'GPUs'} and spec.engines.gpusPerEngine is {per}: "
+                f"give the entry {per} GPU IDs, or leave it out"
+            )
+    return problems
+
+
 def spec_env(
     fleet: Mapping[str, Any],
     *,
@@ -2134,6 +2170,9 @@ def spec_env(
         env[NODE_SELECTOR_ENV] = canonical(engines["nodeSelector"]).decode()
     if "tolerations" in engines:
         env[TOLERATIONS_ENV] = canonical(engines["tolerations"]).decode()
+    if problems := gpu_ids_problems(engines):
+        raise ValueError("; ".join(problems))
+    _set(env, GPUS_PER_ENGINE_ENV, engines, "gpusPerEngine")
     for n, node in enumerate(engines.get("nodes") or [], start=1):
         role = f"engine-{n}"
         prefix = f"NARWHAL_NODE_{n}_"
