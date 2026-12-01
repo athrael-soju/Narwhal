@@ -187,7 +187,9 @@ Leave every engine and sidecar running through profiling, preflight, and the tri
 
 ## What the router trusts
 
-The router sends the engine credential to an engine only while that engine is a member of the fleet or a join candidate under validation. It sends it only after the engine serves an attestation that verifies against the fleet's `engine_contract` for the process it runs. Members come from the fleet file the deployment writes, or from a join that passed validation.
+The router sends the engine credential to an engine only while that engine is a member of the fleet or a join candidate under validation. It sends it only after the engine serves an attestation that verifies against the fleet's `engine_contract` for the process it runs.
+
+The router checks that process again on each liveness sweep. A refused connection to the engine, on any request, withdraws the credential and holds the engine out of placement until it attests again. A process that replaces an attested one between two requests, with no refused connection in between, receives the credential and requests until the next sweep checks its identity. Sweeps start every `recovery.liveness_every * controller.monitor_interval_s` seconds, 10 s by default, or every `10 * controller.monitor_interval_s` seconds when `recovery.liveness_every` is `0`. The check itself takes up to a `/health` probe and an attestation read. Members come from the fleet file the deployment writes, or from a join that passed validation.
 
 Only a caller that holds the router's [control token](../HTTP-API.md#control-token) can make a candidate. A join, removal, drain or readmission without it gets HTTP `401` before the router contacts any engine. A join with the token may name any HTTP address, so the address alone gives no trust. The token decides who may ask, and the attestation decides which process gets the credential.
 

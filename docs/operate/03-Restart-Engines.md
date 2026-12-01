@@ -565,9 +565,9 @@ Complete the activation:
 
 ## Detect process replacement
 
-When `recovery.liveness_every` is above `0`, a liveness sweep runs every `recovery.liveness_every * controller.monitor_interval_s` seconds. `recovery.liveness_every` defaults to `10` and must be above `0` under `whole_wave`.
+When `recovery.liveness_every` is above `0`, a liveness sweep runs every `recovery.liveness_every * controller.monitor_interval_s` seconds. `recovery.liveness_every` defaults to `10` and must be above `0` under `whole_wave`. When it is `0`, a fleet with an `engine_contract` still runs the sweep every `10 * controller.monitor_interval_s` seconds for the identity checks below, and ejects no engine for a silent `/health`.
 
-The sweep probes `/health` on each engine that is not ejected or draining. The router ejects an engine whose `/health` stays silent after `recovery.liveness_misses` consecutive sweeps (default `2`). In a fleet with an `engine_contract`, one refused connection takes the engine out of placement at once. The process behind the address may have changed. It counts as one miss, not an ejection, so it does not start a restart wave. The next sweep that gets a 200 attests the engine again. The engine gets the engine key or any request only after that.
+The sweep probes `/health` on each engine that is not ejected or draining. The router ejects an engine whose `/health` stays silent after `recovery.liveness_misses` consecutive sweeps (default `2`). In a fleet with an `engine_contract`, one refused connection, on the sweep or on any request, takes the engine out of placement at once. The process behind the address may have changed. It counts as one miss, not an ejection, so it does not start a restart wave. The next sweep that gets a 200 attests the engine again. The engine gets the engine key or any request only after that.
 
 In a fleet with an [`engine_contract`](../configuration/01-Fleet-Schema.md#engine-shape-and-compatibility-contract), the sweep also checks each engine that answered. The router ejects the engine with cause `process_identity` when one of these checks fails:
 

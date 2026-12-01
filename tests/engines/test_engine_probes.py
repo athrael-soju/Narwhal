@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import time
 import unittest
@@ -14,6 +15,7 @@ from narwhal.engines.client import (
     leg_failure_class,
 )
 from narwhal.engines.stream import parse_event, sse_error
+from narwhal.engines.trust import EngineTrust
 from narwhal.types import (
     LEG_CONNECTION,
     LEG_INFERENCE_STATUS,
@@ -334,3 +336,59 @@ class RendezvousProbeTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(time.monotonic() - began, 2)
         self.assertEqual(result.prefill, ProbeLeg(failed=LEG_INFERENCE_STATUS))
         self.assertEqual(result.decode, ProbeLeg(inconclusive=True))
+
+
+class RefusedConnectionTrustTests(unittest.IsolatedAsyncioTestCase):
+    """A refused connection on any leg ends the trust of an attested engine at that address."""
+
+    async def refused_dial(self, host, port):
+        raise ConnectionRefusedError(f"nothing listens on {host}:{port}")
+
+    @staticmethod
+    def refuse(request):
+        raise httpx.ConnectError("connection refused", request=request)
+
+    def client(self, *, attested=True):
+        self.refused = []
+        trust = EngineTrust(attested=attested, configured=["http://engine"])
+        trust.grant("http://engine", 100.0)
+        client = EngineClient(
+            **vllm_engine(),
+            model="stub",
+            engine_api_key="synthetic-engine-key",
+            transport=httpx.MockTransport(self.refuse),
+            dial=self.refused_dial,
+            trust=trust,
+            on_refused=self.refused.append,
+        )
+        self.addAsyncCleanup(client.aclose)
+        return client
+
+    async def test_every_leg_that_finds_nothing_listening_revokes_the_engine_key(self):
+        body = {"model": "stub", "prompt": "hello", "max_tokens": 4}
+
+        async def decode(client):
+            async for _ in client.decode("http://engine", "/v1/completions", body, {}, None):
+                pass
+
+        for name, leg in (
+            ("prefill", lambda c: c.prefill("http://engine", "/v1/completions", body, {})),
+            ("decode", decode),
+            ("tokenize", lambda c: c.tokenize("http://engine", body, 1.0, strict=True)),
+            ("probe", lambda c: c.probe_inference("http://engine", deadline_s=1.0)),
+        ):
+            with self.subTest(leg=name):
+                client = self.client()
+                self.assertIn("authorization", client._auth(None, "http://engine"))
+                with contextlib.suppress(httpx.ConnectError, EngineError):
+                    await leg(client)
+                self.assertFalse(client.trust.allows("http://engine"))
+                self.assertNotIn("authorization", client._auth(None, "http://engine"))
+                self.assertEqual(set(self.refused), {"http://engine"})
+
+    async def test_a_contract_free_fleet_keeps_trusting_its_members(self):
+        client = self.client(attested=False)
+        with self.assertRaises(httpx.ConnectError):
+            await client.prefill("http://engine", "/v1/completions", {"model": "stub"}, {})
+        self.assertTrue(client.trust.allows("http://engine"))
+        self.assertEqual(self.refused, [])

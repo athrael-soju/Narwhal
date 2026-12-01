@@ -18,7 +18,7 @@ from narwhal.profiling.generation import AttestationMismatch, read_generation
 from narwhal.runtime.lifecycle.identity import check_process_identities
 from narwhal.runtime.lifecycle.join import join_engine
 from narwhal.runtime.lifecycle.readmission import validate_readmission
-from narwhal.runtime.monitoring import readmit, sweep_liveness
+from narwhal.runtime.monitoring import monitor_once, readmit, sweep_liveness
 from narwhal.serving.router.routing import NarwhalRouter
 from narwhal.types import Role
 from tests.fixtures import fleet, profile
@@ -362,6 +362,47 @@ class RefusedHealthTests(CredentialOrderHarness):
         await self.router.verifier._verify_health("e0", engine.spec.url)
         self.assertNotIn("e0", [inst.iid for inst in self.router.scheduler.live_instances()])
         self.assertFalse(self.router.trust.allows(engine.spec.url))
+
+
+class LivenessOffTests(CredentialOrderHarness):
+    """A contracted fleet with `recovery.liveness_every: 0` still checks process identities."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg.liveness_every = 0
+
+    def live(self):
+        return [inst.iid for inst in self.router.scheduler.live_instances()]
+
+    async def test_a_replaced_process_loses_the_key_at_the_next_monitor_check(self):
+        await self.verify_members()
+        engine = self.stub("e0")
+        engine.start = 300.0
+        await monitor_once(self.router)
+        self.assertFalse(self.router.trust.allows(engine.spec.url))
+        ejections = self.router.scheduler.availability.ejections
+        self.assertEqual(ejections[("e0", "process_identity")], 1)
+        self.assertEqual([entry for entry in engine.keyed() if entry[2] == 300.0], [])
+
+    async def test_a_held_engine_returns_when_its_process_attests_and_silence_ejects_none(
+        self,
+    ):
+        await self.verify_members()
+        engine = self.stub("e0")
+        engine.down = True
+        # A refused request leg holds the engine out, and a silent health route ejects nothing.
+        probe = await self.router.engines.probe_inference(engine.spec.url, deadline_s=1)
+        self.assertEqual(probe.prefill.failed, "connection")
+        await monitor_once(self.router)
+        self.assertNotIn("e0", self.live())
+        self.assertEqual(self.router.scheduler.ejected, {})
+        self.assertEqual(self.router.scheduler.liveness_misses, {})
+        engine.down = False
+        self.router.scheduler.availability._last_sweep = 0.0
+        await monitor_once(self.router)
+        self.assertIn("e0", self.live())
+        self.assertTrue(self.router.trust.allows(engine.spec.url))
+        self.assert_key_follows_verification("e0")
 
 
 class ProbeAndHealthCredentialTests(CredentialOrderHarness):

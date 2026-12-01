@@ -1,8 +1,15 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import AsyncExitStack, aclosing
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterator,
+    Mapping,
+)
+from contextlib import AsyncExitStack, aclosing, contextmanager
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeGuard, TypeVar
@@ -163,20 +170,22 @@ class _HandoffCalls:
 
     async def get(self, url: str, path: str, *, timeout_s: float) -> dict[str, Any]:
         client = self._client
-        r = await client._control.get(
-            f"{url}{path}",
-            timeout=client._phase_timeout(timeout_s),
-            headers=client._auth(None, url),
-        )
+        with client._watched(url):
+            r = await client._control.get(
+                f"{url}{path}",
+                timeout=client._phase_timeout(timeout_s),
+                headers=client._auth(None, url),
+            )
         return self._payload(r.status_code, r.text, r.json)
 
     async def post(
         self, url: str, path: str, body: dict[str, Any], *, timeout_s: float
     ) -> dict[str, Any]:
         client = self._client
-        r = await client._wire.post(
-            f"{url}{path}", body, client._auth(None, url), timeout_s=timeout_s
-        )
+        with client._watched(url):
+            r = await client._wire.post(
+                f"{url}{path}", body, client._auth(None, url), timeout_s=timeout_s
+            )
         return self._payload(r.status_code, r.text, r.json)
 
 
@@ -238,7 +247,7 @@ class EngineClient:
         self._engine_api_key = engine_api_key
         # With `trust`, the credential goes only to the engines it trusts.
         self.trust = trust
-        # Called with an engine's base URL once a refused health connection revoked its trust.
+        # Called with an engine's base URL once a refused connection revoked its trust.
         self.on_refused = on_refused
         self._calls = _HandoffCalls(self)
 
@@ -252,6 +261,26 @@ class EngineClient:
         ):
             out["authorization"] = f"Bearer {self._engine_api_key}"
         return out
+
+    def _refused(self, url: str, exc: BaseException) -> None:
+        """Revoke the trust of an attested engine at `url` when `exc` is a refused connection.
+
+        Nothing listens there, so the attested process may be gone, and the next one must attest.
+        Until it does, it gets no credential, so `on_refused` takes it out of placement.
+        """
+        if isinstance(exc, httpx.ConnectError) and self.trust is not None and self.trust.attested:
+            self.trust.revoke(url)
+            if self.on_refused is not None:
+                self.on_refused(url)
+
+    @contextmanager
+    def _watched(self, url: str) -> Iterator[None]:
+        """Run a request to the engine at `url`, revoking its trust if it refuses the connection."""
+        try:
+            yield
+        except httpx.ConnectError as exc:
+            self._refused(url, exc)
+            raise
 
     async def aclose(self) -> None:
         await self._wire.aclose()
@@ -275,24 +304,17 @@ class EngineClient:
 
         try:
             # Health carries no credential, so it can reach an engine not yet attested.
-            r = await self._control.get(
-                f"{url}{self.dialect.health_path}",
-                timeout=self._phase_timeout(self._health_timeout),
-                extensions={"trace": trace},
-            )
+            with self._watched(url):
+                r = await self._control.get(
+                    f"{url}{self.dialect.health_path}",
+                    timeout=self._phase_timeout(self._health_timeout),
+                    extensions={"trace": trace},
+                )
         except httpx.PoolTimeout:
             return None
         except httpx.TimeoutException:
             if loop.time() - started[-1] > self._health_timeout * LATE_TIMEOUT_FACTOR:
                 return None
-            return False
-        except httpx.ConnectError:
-            # Nothing listens: the attested process may be gone, and the next one must attest.
-            # Until it does, it gets no credential, so `on_refused` takes it out of placement.
-            if self.trust is not None and self.trust.attested:
-                self.trust.revoke(url)
-                if self.on_refused is not None:
-                    self.on_refused(url)
             return False
         except httpx.HTTPError:
             return False
@@ -356,9 +378,10 @@ class EngineClient:
     async def _tokenize_call(
         self, url: str, path: str, request: dict[str, Any], timeout_s: float
     ) -> Any:
-        r = await self._wire.post(
-            f"{url}{path}", request, self._auth(None, url), timeout_s=timeout_s
-        )
+        with self._watched(url):
+            r = await self._wire.post(
+                f"{url}{path}", request, self._auth(None, url), timeout_s=timeout_s
+            )
         if r.status_code != 200:
             raise EngineError("tokenize", url, r.status_code, r.text[:200])
         try:
@@ -557,13 +580,14 @@ class EngineClient:
 
         try:
             async with asyncio.timeout(self._prefill_timeout):
-                r = await self._wire.post(
-                    f"{url}{endpoint}",
-                    leg,
-                    self._auth(headers, url),
-                    timeout_s=self._prefill_timeout,
-                    on_connection=started,
-                )
+                with self._watched(url):
+                    r = await self._wire.post(
+                        f"{url}{endpoint}",
+                        leg,
+                        self._auth(headers, url),
+                        timeout_s=self._prefill_timeout,
+                        on_connection=started,
+                    )
         except TimeoutError as exc:
             if not io_started:
                 raise httpx.PoolTimeout(
@@ -637,7 +661,8 @@ class EngineClient:
                 remaining = (
                     max(0.0, deadline - asyncio.get_running_loop().time()) if deadline else None
                 )
-                r = await asyncio.wait_for(opening, timeout=remaining)
+                with self._watched(url):
+                    r = await asyncio.wait_for(opening, timeout=remaining)
             except TimeoutError as exc:
                 raise EngineError("decode", url, 504, _first_token_detail(budget_s, 0)) from exc
             if r.status_code != 200:
@@ -773,12 +798,13 @@ class EngineClient:
             if self.kv.staged:
                 seat = await self._claim(url, "prefill")
                 body = {**body, **seat}
-            r = await self._control.post(
-                f"{url}{_PROBE_ENDPOINT}",
-                json=body,
-                timeout=self._phase_timeout(self._prefill_timeout),
-                headers=self._auth(None, url),
-            )
+            with self._watched(url):
+                r = await self._control.post(
+                    f"{url}{_PROBE_ENDPOINT}",
+                    json=body,
+                    timeout=self._phase_timeout(self._prefill_timeout),
+                    headers=self._auth(None, url),
+                )
             if r.status_code != 200:
                 return ProbeLeg(failed=_status_class(r.status_code))
             if self.kv.concurrent:
@@ -864,6 +890,7 @@ class EngineClient:
         except httpx.PoolTimeout:
             return ProbeLeg(inconclusive=True)
         except httpx.HTTPError as exc:
+            self._refused(url, exc)
             return ProbeLeg(failed=leg_failure_class(exc))
         except HandoffStepError:
             return ProbeLeg(failed=LEG_KV_HANDOFF)
