@@ -197,7 +197,7 @@ Run the routers as in [Starting a router pair](01-Start-Routers.md#starting-a-ro
 
 ### Frozen engine drill
 
-`docker pause` freezes an engine's container without ending its process. The engine stops answering, and its process identity does not change. Use this drill to check that the router takes an engine that stops answering out of placement. The router must return the engine when it answers again, with no restart and no new profiles. Run the drill on an idle fleet, with the dashboard open:
+`docker pause` freezes an engine's container without ending its process. The engine stops answering, and its process identity does not change. Run the drill on an idle fleet, with the dashboard open:
 
 1. Run `narwhal fleet status --fleet <fleet file> --run <run>` and save the result. It exits `0`.
 2. On the engine's host, in the deployment directory, freeze the container, whose ID is in `container.id` in the engine's newest launch directory:
