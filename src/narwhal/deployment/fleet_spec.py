@@ -558,16 +558,22 @@ def parse_env(text: str, source: str = ".env") -> dict[str, str]:
 def read_document(path: Path) -> dict[str, Any]:
     """Return the fleet document in `path`.
 
-    An `.env` is refused, naming the field that replaces each variable it sets.
+    An `.env` is refused, naming the field that replaces each variable it sets. A file that is
+    neither YAML nor an `.env` is refused with the line where the YAML parser stopped.
     """
     try:
         text = path.read_text()
     except UnicodeDecodeError:
         raise InputError([f"{path} is not a text file"]) from None
+    malformed = ""
     try:
         document = yaml.safe_load(text)
-    except yaml.YAMLError:
+    except yaml.YAMLError as error:
         document = None
+        mark = getattr(error, "problem_mark", None)
+        where = f" at line {mark.line + 1}" if mark is not None else ""
+        problem = getattr(error, "problem", None)
+        malformed = f"{path} is not valid YAML{where}" + (f": {problem}" if problem else "")
     if isinstance(document, dict) and ("apiVersion" in document or "kind" in document):
         return document
     try:
@@ -583,6 +589,8 @@ def read_document(path: Path) -> dict[str, Any]:
                 *problems,
             ]
         )
+    if malformed:
+        raise InputError([malformed])
     raise InputError([f"{path} holds no {KIND}: give apiVersion {API_VERSION} and kind {KIND}"])
 
 
@@ -1039,7 +1047,8 @@ def ssh_env(
         name = str(item.get("name", ""))
         owner = _launch_owner(name, env)
         if owner is not None:
-            problems.append(f"spec.engines.launch: {name} is set by {owner}")
+            # `terms` keeps a name that follows "spec.engines.launch entry".
+            problems.append(f"spec.engines.launch entry {name} is set by {owner}")
             continue
         env[name] = _text(item.get("value", ""))
 

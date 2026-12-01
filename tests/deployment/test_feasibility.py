@@ -313,6 +313,20 @@ class SshPlanTests(unittest.TestCase):
         self.assertIsNone(result["data"]["estimate"])
         self.assertTrue(any("give --model" in n for n in result["data"]["notes"]))
 
+    def test_plan_names_the_field_and_the_file_of_a_config_it_cannot_price_and_lists_stages(self):
+        config = json.loads((self.model / "config.json").read_text())
+        del config["num_hidden_layers"]
+        (self.model / "config.json").write_text(json.dumps(config))
+        code, result = self.deploy("plan", "--model", str(self.model))
+        self.assertEqual(code, 0, result)
+        self.assertIsNone(result["data"]["estimate"])
+        self.assertIn(
+            f"no first-token budget estimate: {self.model / 'config.json'} has no "
+            "num_hidden_layers",
+            result["data"]["notes"],
+        )
+        self.assertTrue(result["data"]["stages"])
+
     def test_plan_refuses_a_model_dtype_the_engines_do_not_load_until_the_fleet_names_one(self):
         config = json.loads((self.model / "config.json").read_text())
         for dtype in ("float32", "float64", "int8"):

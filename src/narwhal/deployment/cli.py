@@ -1076,13 +1076,15 @@ class _Estimated:
     code: int | None = None
 
 
-def _workstation_config(argument: str) -> dict[str, Any]:
-    """Return the model configuration `--model` names on this workstation.
-
-    It is a directory's config.json, or the file itself.
-    """
+def _config_path(argument: str) -> Path:
+    """Return the file `--model` names: a directory's config.json, or the file itself."""
     path = Path(argument)
-    config_path = path if path.suffix == ".json" else path / "config.json"
+    return path if path.suffix == ".json" else path / "config.json"
+
+
+def _workstation_config(argument: str) -> dict[str, Any]:
+    """Return the model configuration `--model` names on this workstation."""
+    config_path = _config_path(argument)
     try:
         config = json.loads(config_path.read_text())
     except FileNotFoundError:
@@ -1094,28 +1096,43 @@ def _workstation_config(argument: str) -> dict[str, Any]:
     return config
 
 
-def _fetched_config(env: Mapping[str, str]) -> dict[str, Any] | None:
+def _fetched_config(env: Mapping[str, str]) -> tuple[dict[str, Any] | None, str]:
     """Return the config.json of the checkpoint tree the fleet's model source fetched here.
 
     It is the tree the `model` stage stages, which `init` or an earlier run fetched into the
-    workstation cache. Return None when the fleet fetches nothing, or nothing was fetched yet.
+    workstation cache. The path of the file comes with it. Return None when the fleet fetches
+    nothing, or nothing was fetched yet.
     """
     try:
         found = model_fetch.source(env)
     except ValueError:
-        return None
+        return None, ""
     if found is None:
-        return None
+        return None, ""
     engines = feasibility.engines(env)
     expected = discovery.value(env, engines[0] if engines else 1, "MODEL_TREE_SHA256")
     cache = Path(env.get(model_fetch.CACHE_ENV) or model_fetch.DEFAULT_CACHE).resolve()
     pinned = expected if re.fullmatch(r"[0-9a-f]{64}", expected) else None
     tree = model_fetch.cached(found, cache, pinned)
+    if tree is None:
+        return None, ""
     try:
-        config = json.loads((tree / "config.json").read_text()) if tree is not None else None
+        config = json.loads((tree / "config.json").read_text())
     except (OSError, ValueError):
-        return None
-    return config if isinstance(config, dict) else None
+        return None, ""
+    return (config, str(tree / "config.json")) if isinstance(config, dict) else (None, "")
+
+
+def _host_config_path(env: Mapping[str, str], hosts: Sequence[Host]) -> tuple[Host | None, str]:
+    """Return engine 1's host and the path of the model's config.json there.
+
+    The host is None when the fleet names no model directory or engine host.
+    """
+    directory = discovery.value(env, 1, "MODEL_DIR")
+    host = next((h for h in hosts if any(r.startswith("engine-") for r in h.roles)), None)
+    if not directory or host is None:
+        return None, ""
+    return host, f"{directory.rstrip('/')}/config.json"
 
 
 def _host_config(env: Mapping[str, str], hosts: Sequence[Host]) -> tuple[dict | None, str]:
@@ -1123,11 +1140,9 @@ def _host_config(env: Mapping[str, str], hosts: Sequence[Host]) -> tuple[dict | 
 
     Return None and why not when it cannot be read.
     """
-    directory = discovery.value(env, 1, "MODEL_DIR")
-    host = next((h for h in hosts if any(r.startswith("engine-") for r in h.roles)), None)
-    if not directory or host is None:
+    host, path = _host_config_path(env, hosts)
+    if host is None:
         return None, "no first-token budget estimate: the fleet names no engine host's model"
-    path = f"{directory.rstrip('/')}/config.json"
     try:
         text = SSH(env, _access_logs()).run(
             host, "access", "read the model's config.json", f"cat -- {shlex.quote(path)}"
@@ -1151,16 +1166,20 @@ def _estimate(
     name: Any = lambda n: n,
     basis: str = "",
     action: str = "plan",
+    source: str = "the model's config.json",
 ) -> _Estimated:
     """Estimate the first-token budget from the model's configuration and the variables `env`.
 
     `env` holds the checked variables. Report a budget that cannot fit as a failed gate and a close
     budget as a warning. Without a configuration, `missing` says why. `basis`, when given, names the
-    topology that the estimate prices.
+    topology that the estimate prices, and `source` the file the configuration comes from.
     """
     if config is None:
         return _Estimated(None, [missing])
-    shape = feasibility.ModelShape.of(dict(config))
+    try:
+        shape = feasibility.ModelShape.of(dict(config))
+    except feasibility.MissingField as error:
+        return _Estimated(None, [f"no first-token budget estimate: {source} has no {error.field}"])
     found = feasibility.estimate(shape, feasibility.settings(env), name)
     basis_notes = [basis] if basis else []
     if found.verdict == "exceeds":
@@ -1308,10 +1327,16 @@ def _host_checks(
     derives = args.target == "ssh" and not feasibility.named(env)
     # Without --model, a fleet that fetches its checkpoint gives the tree that `init` or an
     # earlier run fetched to this workstation, once there is one.
-    config = _workstation_config(model) if model is not None else _fetched_config(env)
+    config: dict[str, Any] | None
+    if model is not None:
+        config, source = _workstation_config(model), str(_config_path(model))
+    else:
+        config, source = _fetched_config(env)
     if config is not None and not derives:
         # A copy on the workstation is judged before any host is reached.
-        estimated = _estimate(args, env, config, missing, _estimate_field, action=action)
+        estimated = _estimate(
+            args, env, config, missing, _estimate_field, action=action, source=source
+        )
         if estimated.code is not None:
             return _Checked({}, estimated)
     problems: dict[str, list[str]] = {}
@@ -1349,6 +1374,8 @@ def _host_checks(
                 usable = False
         if config is None:
             config, missing = _host_config(env, hosts)
+            first, path = _host_config_path(env, hosts)
+            source = f"{path} on {first.id}" if first is not None else source
         # The inspection runs in a container on each engine host. A host whose Docker daemon `plan`
         # could not use already has its own problem above.
         inspected = _inspect(args, env, ssh) if usable else None
@@ -1367,7 +1394,7 @@ def _host_checks(
     if refusal := _dtype_refusal(env, config):
         refused.append(refusal)
     if estimated is None:
-        estimated = _estimate(args, priced, config, missing, _estimate_field, basis, action)
+        estimated = _estimate(args, priced, config, missing, _estimate_field, basis, action, source)
     return _Checked(problems, estimated, refused, unchecked)
 
 
@@ -2263,7 +2290,8 @@ def _cluster_plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     config = _workstation_config(args.model) if args.model is not None else None
     missing = "no first-token budget estimate: give --model with the model's config.json"
     priced, basis = _recorded_env(directory, fleet_env)
-    estimated = _estimate(args, priced, config, missing, _estimate_field, basis)
+    source = str(_config_path(args.model)) if args.model is not None else ""
+    estimated = _estimate(args, priced, config, missing, _estimate_field, basis, source=source)
     if estimated.code is not None:
         return estimated.code
     # Into a run directory, plan logs to a directory of its own there, as every command does.
