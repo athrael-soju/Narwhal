@@ -347,8 +347,8 @@ def _demo(root: Path, args: argparse.Namespace) -> dict:
             ]
         )
     fleet = local_target.load(path)
-    state = lifecycle._read_state(root) if (root / "lifecycle.json").exists() else {}
-    if not local_target.prepared(fleet, root) or state.get("phase") not in ask.PHASES:
+    # The recorded phase stays `ready` after the processes end, so the live status decides.
+    if not local_target.prepared(fleet, root) or lifecycle.status(root)["status"] != "ready":
         print("starting the fleet ...", file=sys.stderr, flush=True)
         local_target.run(fleet, root)
     return demo.run(
