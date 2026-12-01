@@ -4,6 +4,8 @@ description: >-
   A Narwhal fleet on Kubernetes - the fleet controller with its RBAC and
   admission policy, the router pair, monitoring, and optionally the NarwhalFleet
   itself.
+sources:
+  - https://github.com/athrael-soju/Narwhal
 type: application
 version: 0.50.0
 appVersion: 0.50.0
