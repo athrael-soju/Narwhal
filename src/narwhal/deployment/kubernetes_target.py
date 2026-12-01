@@ -95,6 +95,7 @@ from .fleet_resource import (
     NODE_SELECTOR_ENV,
     ROUTER_TOKEN_SECRET,
     ROUTERS_ENV,
+    TOLERATIONS_ENV,
     VolumePolicy,
     check_model_volume,
     spec_env,
@@ -1718,6 +1719,20 @@ def node_choice(env: Mapping[str, str]) -> tuple[int | None, dict[str, str]]:
     return (int(count) if count is not None else None), dict(selector)
 
 
+def tolerations(env: Mapping[str, str]) -> list[dict[str, Any]]:
+    """Return the fleet's `spec.engines.tolerations`, which the API server checked.
+
+    The engine pods and the gate Jobs pinned to a node carry them.
+    """
+    try:
+        value = json.loads(env.get(TOLERATIONS_ENV) or "[]")
+    except ValueError:
+        value = None
+    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+        raise ValueError(f"{TOLERATIONS_ENV} must hold a JSON list of tolerations")
+    return value
+
+
 def offered_gpu(nodes: Sequence[Mapping[str, Any]]) -> tuple[str, str]:
     """Return the one `<domain>/gpu` extended resource the `nodes` offer, and a problem if several.
 
@@ -2708,6 +2723,7 @@ class KubernetesDeployment:
                 ),
                 run_as_user=run_as(env)[0],
                 run_as_group=run_as(env)[1],
+                tolerations=tuple(tolerations(env)),
             )
         return self._fleet
 
@@ -3433,6 +3449,7 @@ class KubernetesDeployment:
         rdma = self.env.get(RDMA_RESOURCE, "")
         inventory: list[dict[str, Any]] = []
         named = engine_nodes(self.env)
+        tolerated = tolerations(self.env)
         resource = self.env.get(GPU_RESOURCE) or ""
         if not resource:
             offering: list[Mapping[str, Any]]
@@ -3467,13 +3484,15 @@ class KubernetesDeployment:
             # the stages that run there wait for it.
             taints = [
                 taint
-                for taint in topology.untolerated(node, [resource, rdma])
+                for taint in topology.untolerated(node, [resource, rdma], tolerated)
                 if not taint.startswith(topology.CONDITION_TAINTS)
             ]
             if taints:
+                one = len(taints) == 1
                 problems.append(
                     f"node {name} of {role} {topology.tainted(taints)}: remove the "
-                    f"{'taint' if len(taints) == 1 else 'taints'}, or place {role} on another node"
+                    f"{'taint' if one else 'taints'}, or place {role} on another node, or "
+                    f"tolerate {'it' if one else 'them'} in spec.engines.tolerations"
                 )
         if not named:
             # The inventory discover derives the engines from: every Ready, schedulable node
@@ -3482,7 +3501,7 @@ class KubernetesDeployment:
             listed = cluster.list(NODE)
             matching, skipped = selected_nodes(listed, selector)
             try:
-                machines, unusable = topology.node_machines(matching, (), resource)
+                machines, unusable = topology.node_machines(matching, (), resource, tolerated)
             except ValueError as error:
                 problems.append(
                     f"{error} that matches spec.engines.nodeSelector" if selector else str(error)
@@ -3823,8 +3842,9 @@ class KubernetesDeployment:
     def _layout(self) -> tuple[list[topology.Machine], list[topology.Engine], str]:
         """Return the machines of the inventory `access` recorded and the engines on them.
 
-        These are the engines the fleet places, or the layout that keeps the fleet serving through
-        a node loss where the GPUs allow.
+        These are the engines the fleet places, or as many as each node's GPUs hold at
+        `gpusPerEngine`, or the layout that keeps the fleet serving through a node loss where the
+        GPUs allow.
         """
         env = self.env
         resource = self.gpu_resource()
@@ -3838,11 +3858,18 @@ class KubernetesDeployment:
             for name, allocatable in self.inventory().items()
         ]
         named = engine_nodes(env)
+        per_engine = topology.gpus_per_engine(env)
+        if not named and per_engine is not None:
+            try:
+                engines, why = topology.layout_by_gpus(machines, per_engine)
+            except ValueError as error:
+                raise ValueError(f"spec.engines.gpusPerEngine {per_engine}: {error}") from None
+            return machines, engines, why
         if not named:
             engines, why = topology.layout(machines, node_loss=True)
             return machines, engines, why
         index = {machine.name: at for at, machine in enumerate(machines)}
-        engines = topology.assign(machines, [index[node] for node in named.values()])
+        engines = topology.assign(machines, [index[node] for node in named.values()], per_engine)
         return machines, engines, "the engines spec.engines.nodes places"
 
     def _derive(

@@ -506,6 +506,11 @@ class Rules(unittest.TestCase):
         released = fleet_fixtures.full_fleet()
         released["spec"]["release"] = {"version": "1.2.3", "manifestSha256": "a" * 64}
         documents.append(released)
+        tolerated = fleet_fixtures.full_fleet()
+        tolerated["spec"]["engines"]["tolerations"] = [
+            {"key": "example.com/dedicated", "operator": "Equal", "value": "inference"}
+        ]
+        documents.append(tolerated)
         checked = set()
         for document in documents:
             for path, value in strings(document["spec"], "spec"):
@@ -954,6 +959,79 @@ class ControllerDefaultTests(unittest.TestCase):
                 kubernetes_target.node_choice(env)
         with self.assertRaisesRegex(ValueError, "nodeCount"):
             kubernetes_target.node_choice({fleet_resource.NODE_COUNT_ENV: "0"})
+
+    def test_tolerations_reach_the_controller_and_rerun_access(self) -> None:
+        tolerations = [
+            {"key": "example.com/dedicated", "operator": "Equal", "value": "inference"},
+            {"key": "maintenance", "operator": "Exists", "effect": "NoExecute"},
+        ]
+        env = self.env(lambda d: d["spec"]["engines"].update(tolerations=tolerations))
+        self.assertEqual(kubernetes_target.tolerations(env), tolerations)
+        self.assertEqual(kubernetes_target.fact_of(fleet_resource.TOLERATIONS_ENV), "cluster")
+        self.assertEqual(kubernetes_target.tolerations(self.env(lambda d: None)), [])
+        toleration = at("spec.engines.tolerations")["items"]
+        self.assertIn(
+            "has(self.key) || (has(self.operator) && self.operator == 'Exists')", rules(toleration)
+        )
+        self.assertIn(
+            "!has(self.tolerationSeconds) || (has(self.effect) && self.effect == 'NoExecute')",
+            rules(toleration),
+        )
+        self.assertEqual(fleet_resource.TARGET_ONLY["spec.engines.tolerations"], "Kubernetes")
+
+    def test_ssh_hosts_refuse_tolerations(self) -> None:
+        from narwhal.deployment import fleet_spec
+
+        document = fleet_fixtures.changed(
+            lambda d: d["spec"]["engines"].update(tolerations=[{"operator": "Exists"}])
+        )
+        problems = fleet_spec.check_document(document, target="ssh")
+        self.assertTrue(any(p.startswith("spec.engines.tolerations chooses") for p in problems))
+
+    def test_gpus_per_engine_reaches_the_controller_as_discovery_input(self) -> None:
+        env = self.env(lambda d: d["spec"]["engines"].update(gpusPerEngine=2))
+        self.assertEqual(env[fleet_resource.GPUS_PER_ENGINE_ENV], "2")
+        self.assertEqual(kubernetes_target.fact_of(fleet_resource.GPUS_PER_ENGINE_ENV), "discovery")
+        self.assertNotIn(fleet_resource.GPUS_PER_ENGINE_ENV, self.env(lambda d: None))
+        # No launch entry sets it in place of the field.
+        self.assertIsNotNone(re.fullmatch(LAUNCH_REFUSED, "NARWHAL_GPUS_PER_ENGINE"))
+
+    def test_gpu_ids_that_disagree_with_gpus_per_engine_name_both_fields(self) -> None:
+        engines = {
+            "gpusPerEngine": 2,
+            "launch": [
+                {"name": "NARWHAL_NODE_1_GPU_IDS", "value": "0,1"},
+                {"name": "NARWHAL_NODE_2_GPU_IDS", "value": "2,3,4"},
+            ],
+        }
+        self.assertEqual(
+            fleet_resource.gpu_ids_problems(engines),
+            [
+                "the spec.engines.launch entry NARWHAL_NODE_2_GPU_IDS names 3 GPUs and "
+                "spec.engines.gpusPerEngine is 2: give the entry 2 GPU IDs, or leave it out"
+            ],
+        )
+        self.assertEqual(fleet_resource.gpu_ids_problems({"launch": engines["launch"]}), [])
+        with self.assertRaisesRegex(ValueError, "spec.engines.gpusPerEngine is 2"):
+            self.env(lambda d: d["spec"]["engines"].update(engines))
+
+    def test_ssh_hosts_take_gpus_per_engine_only_with_the_engines_named(self) -> None:
+        from narwhal.deployment import fleet_spec
+
+        named = fleet_fixtures.changed(lambda d: d["spec"]["engines"].update(gpusPerEngine=2))
+        problems = fleet_spec.check_document(named, target="ssh")
+        self.assertFalse(any("gpusPerEngine" in problem for problem in problems))
+
+        def unnamed(document: dict) -> None:
+            document["spec"]["engines"].pop("nodes")
+            document["spec"]["engines"]["gpusPerEngine"] = 2
+
+        problems = fleet_spec.check_document(fleet_fixtures.changed(unnamed), target="ssh")
+        self.assertIn(
+            "spec.engines.gpusPerEngine needs spec.engines.nodes on SSH hosts: name each "
+            "engine's host there, as narwhal deploy init --gpus-per-engine writes it",
+            problems,
+        )
 
     def test_ssh_hosts_still_need_the_image_and_the_tree(self) -> None:
         from narwhal.deployment import fleet_spec

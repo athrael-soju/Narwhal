@@ -29,6 +29,7 @@ from narwhal.deployment import (
     kubernetes_cli,
     release_manifest,
     router_settings,
+    topology,
 )
 from narwhal.deployment.deploy import InputError
 from narwhal.deployment.hosts import write_private
@@ -410,6 +411,22 @@ class Files(unittest.TestCase):
         document["spec"]["engines"]["launch"] = [{"name": "NARWHAL_NODE_2_GPU_IDS", "value": "1"}]
         env = fleet_spec.load(self.write(document), target="ssh").env
         self.assertEqual(env["NARWHAL_NODE_2_GPU_IDS"], "1")
+
+    def test_gpus_per_engine_reaches_discover_and_gpu_ids_must_agree(self):
+        document = copy.deepcopy(self.document)
+        document["spec"]["engines"]["gpusPerEngine"] = 2
+        env = fleet_spec.load(self.write(document), target="ssh").env
+        self.assertEqual(env[topology.GPUS_PER_ENGINE], "2")
+        # The variable is a discovery input, so a new value reruns discover.
+        self.assertIsNone(deploy.claimed_by(topology.GPUS_PER_ENGINE))
+        document["spec"]["engines"]["launch"] = [{"name": "NARWHAL_NODE_2_GPU_IDS", "value": "1"}]
+        with self.assertRaises(InputError) as caught:
+            fleet_spec.load(self.write(document), target="ssh")
+        self.assertIn(
+            "the spec.engines.launch entry NARWHAL_NODE_2_GPU_IDS names 1 GPU and "
+            "spec.engines.gpusPerEngine is 2: give the entry 2 GPU IDs, or leave it out",
+            caught.exception.problems,
+        )
 
     def test_an_env_file_is_refused_with_each_replacement(self):
         env_file = self.root / ".env"

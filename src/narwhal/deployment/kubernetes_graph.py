@@ -150,8 +150,9 @@ FACTS = (
         WORKSTATION,
         "Namespace or fleet, such as a fleet deleted and made again, the nodes it may run on, "
         "or a node of the inventory that left the cluster",
-        "The fleet's namespace and uid, its `engines.nodeCount` and `engines.nodeSelector`, and "
-        "the `access` attempt whose inventory `discover` found a node gone from",
+        "The fleet's namespace and uid, its `engines.nodeCount`, `engines.nodeSelector` and "
+        "`engines.tolerations`, and the `access` attempt whose inventory `discover` found a node "
+        "gone from",
         (Rerun("access", onward=True),),
         per_run=True,
     ),

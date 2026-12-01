@@ -632,9 +632,15 @@ def check_document(document: Mapping[str, Any], *, target: str) -> list[str]:
         problems.extend(
             f"spec.engines.{name} chooses Kubernetes nodes; on SSH hosts spec.ssh.hosts lists "
             "the engine hosts"
-            for name in ("nodeCount", "nodeSelector")
+            for name in ("nodeCount", "nodeSelector", "tolerations")
             if name in engines
         )
+        # discover places engines on hosts before it inspects them, so the fleet names each one.
+        if "gpusPerEngine" in engines and "nodes" not in engines:
+            problems.append(
+                "spec.engines.gpusPerEngine needs spec.engines.nodes on SSH hosts: name each "
+                "engine's host there, as narwhal deploy init --gpus-per-engine writes it"
+            )
     if target == "ssh" and isinstance(spec, dict) and "reuseFrom" in spec:
         # A fleet UID names a controller's run directory; SSH hosts have none to name.
         problems.append(
@@ -1010,6 +1016,8 @@ def ssh_env(
     rdma = _block(engines, "rdma")
     _put(env, "NARWHAL_RDMA_GID_INDEX", rdma, "gidIndex")
     _put(env, "NARWHAL_RDMA_ROCE_MODE", rdma, "roceMode")
+    _put(env, fleet_resource.GPUS_PER_ENGINE_ENV, engines, "gpusPerEngine")
+    problems.extend(fleet_resource.gpu_ids_problems(engines))
     for n, node in enumerate(nodes, start=1):
         prefix = f"NARWHAL_NODE_{n}_"
         _put(env, prefix + "FABRIC_INTERFACE", node, "fabricInterface")

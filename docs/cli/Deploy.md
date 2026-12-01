@@ -87,7 +87,7 @@ narwhal deploy run --hosts deploy@<host-a>,deploy@<host-b> --known-hosts ssh.kno
 
 It writes `narwhal-fleet.yaml` and its secrets file as [`init`](#writing-the-fleet-with-init) does, makes the host checks of `plan`, and runs the stages. In a terminal it names the step under way while it pulls the host image, inspects the hosts and hashes the checkpoint. It then prints the fleet in a few lines. The lines name its hosts and GPUs, the engines and how they send KV, and the model. They also name the engine image, the router's address and where the secrets are. Each value's source is a comment in the file. Outside a terminal it prints every value with its source, as `init` does.
 
-`--gpus-per-engine N` gives each engine `N` GPUs: every host runs as many engines as its GPUs hold, and the fleet names each one in `spec.engines.nodes`. `N` must divide each host's GPUs, since the engines of a host share its GPUs equally.
+`--gpus-per-engine N` gives each engine `N` GPUs: every host runs as many engines as its GPUs hold, the fleet names each one in `spec.engines.nodes`, and `spec.engines.gpusPerEngine` holds `N`. `N` must divide each host's GPUs, since the engines of a host share its GPUs equally.
 
 With a fleet file present, `run` deploys it as written and refuses these options with exit code `2`. A later `narwhal deploy run` with no options resumes or redeploys the fleet.
 

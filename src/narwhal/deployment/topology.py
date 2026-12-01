@@ -26,6 +26,8 @@ TCP, RDMA = "ucx_tcp", "ucx_rdma"
 # floors. Engine monitoring moves an engine between roles to fill a floor, so after a node
 # loss the fleet serves while this many engines remain on the other nodes.
 SERVING_ENGINES = 2
+# The variable of the fleet's spec.engines.gpusPerEngine, the GPUs each engine takes.
+GPUS_PER_ENGINE = "NARWHAL_GPUS_PER_ENGINE"
 # Where no field sets them, engine n, the first being 1, takes engine port 8000+n,
 # attestation port 9000+n, side channel port 5600+n and 100 UCX TCP ports from
 # 20000+100(n-1), so engines that share a machine never share a port.
@@ -423,17 +425,33 @@ _EXCLUDING = ("NoSchedule", "NoExecute")
 CONDITION_TAINTS = "node.kubernetes.io/"
 
 
-def untolerated(node: Mapping[str, Any], resources: Sequence[str] = ()) -> list[str]:
+def tolerates(toleration: Mapping[str, Any], taint: Mapping[str, Any]) -> bool:
+    """Return whether `toleration` matches `taint`, as the Kubernetes scheduler matches them."""
+    effect, key = toleration.get("effect") or "", toleration.get("key") or ""
+    if (effect and effect != taint.get("effect")) or (key and key != taint.get("key")):
+        return False
+    if toleration.get("operator") == "Exists":
+        return True
+    return (toleration.get("value") or "") == (taint.get("value") or "")
+
+
+def untolerated(
+    node: Mapping[str, Any],
+    resources: Sequence[str] = (),
+    tolerations: Sequence[Mapping[str, Any]] = (),
+) -> list[str]:
     """Return each taint of `node` that keeps the engine pods off it, as `key[=value]:effect`.
 
-    Engine pods carry no toleration of their own, so every NoSchedule and NoExecute taint counts. A
-    taint whose key is one of `resources`, the extended resources the pods request, does not count.
-    Clusters that taint a GPU node by its resource name, such as `nvidia.com/gpu`, add the
+    Every NoSchedule and NoExecute taint counts unless one of `tolerations`, the fleet's, matches
+    it. A taint whose key is one of `resources`, the extended resources the pods request, does not
+    count. Clusters that taint a GPU node by its resource name, such as `nvidia.com/gpu`, add the
     toleration to each pod that requests the resource.
     """
     found = []
     for taint in (node.get("spec") or {}).get("taints") or []:
         key, effect = str(taint.get("key") or ""), str(taint.get("effect") or "")
+        if any(tolerates(toleration, taint) for toleration in tolerations):
+            continue
         if effect in _EXCLUDING and key not in resources:
             value = f"={taint['value']}" if taint.get("value") else ""
             found.append(f"{key}{value}:{effect}")
@@ -450,12 +468,16 @@ def tainted(taints: Sequence[str]) -> str:
 
 
 def node_machines(
-    nodes: Sequence[Mapping[str, Any]], chosen: Sequence[str], gpu_resource: str = ""
+    nodes: Sequence[Mapping[str, Any]],
+    chosen: Sequence[str],
+    gpu_resource: str = "",
+    tolerations: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[list[Machine], list[str]]:
     """Return the Ready, schedulable GPU nodes (or the `chosen` ones) and the nodes skipped.
 
     `gpu_resource`, when the fleet names it, is the GPU resource each node must offer. A node whose
-    taints keep the engine pods off it is not schedulable for them.
+    taints keep the engine pods off it, which carry the fleet's `tolerations`, is not schedulable
+    for them.
     """
     machines, skipped = [], []
     by_name = {str(node["metadata"]["name"]): node for node in nodes}
@@ -472,7 +494,7 @@ def node_machines(
         if not gpus:
             why = why or f"offers no {gpu_resource or 'GPU resource'}"
         rdma = _resource(allocatable, _rdma)
-        if not why and (taints := untolerated(node, [*gpus, *rdma])):
+        if not why and (taints := untolerated(node, [*gpus, *rdma], tolerations)):
             why = tainted(taints)
         if why:
             if chosen:
@@ -540,13 +562,27 @@ def survives(engines: Sequence[Engine]) -> bool:
     )
 
 
-def assign(machines: Sequence[Machine], places: Sequence[int]) -> list[Engine]:
+def assign(
+    machines: Sequence[Machine], places: Sequence[int], per_engine: int | None = None
+) -> list[Engine]:
     """Return the engines at `places`, engine n on machine `places[n - 1]`.
 
-    Each engine takes an equal share of its machine's GPUs: the GPUs of the machine with the fewest
-    per engine, divided evenly. Raises `ValueError` when a machine has fewer GPUs than engines.
+    Each engine takes `per_engine` GPUs, the fleet's `spec.engines.gpusPerEngine`. Without it, each
+    takes an equal share: the GPUs of the machine with the fewest per engine, divided evenly.
+    Raises `ValueError` when a machine has fewer GPUs than its engines take.
     """
     held = [places.count(index) for index in range(len(machines))]
+    if per_engine is not None:
+        short = [
+            f"{machine.label} has {len(machine.gpus)} {'GPU' if len(machine.gpus) == 1 else 'GPUs'}"
+            f", and spec.engines.nodes places {count} "
+            f"{'engine' if count == 1 else 'engines'} there with spec.engines.gpusPerEngine "
+            f"{per_engine} each, {count * per_engine} GPUs"
+            for machine, count in zip(machines, held, strict=True)
+            if count * per_engine > len(machine.gpus)
+        ]
+        if short:
+            raise ValueError("; ".join(short))
     short = [
         f"{machine.label} has {len(machine.gpus)} GPUs for {count} engines, one each at least"
         for machine, count in zip(machines, held, strict=True)
@@ -554,7 +590,9 @@ def assign(machines: Sequence[Machine], places: Sequence[int]) -> list[Engine]:
     ]
     if short:
         raise ValueError("; ".join(short))
-    share = min(len(m.gpus) // count for m, count in zip(machines, held, strict=True) if count)
+    share = per_engine or min(
+        len(m.gpus) // count for m, count in zip(machines, held, strict=True) if count
+    )
     engines: list[Engine] = []
     slots = [0] * len(machines)
     for n, index in enumerate(places, start=1):
@@ -623,6 +661,19 @@ def layout_by_gpus(machines: Sequence[Machine], per_engine: int) -> tuple[list[E
         f"{'GPU' if per_engine == 1 else 'GPUs'}: {held}"
     )
     return engines, why
+
+
+def gpus_per_engine(env: Mapping[str, str]) -> int | None:
+    """Return the GPUs each engine takes, from `GPUS_PER_ENGINE`, or None where the fleet sets none.
+
+    Raises `ValueError` for a value that is not a whole number of at least 1.
+    """
+    value = env.get(GPUS_PER_ENGINE)
+    if value is None:
+        return None
+    if not value.isdecimal() or int(value) < 1:
+        raise ValueError("spec.engines.gpusPerEngine must be a whole number of at least 1")
+    return int(value)
 
 
 def default_ports(n: int) -> dict[str, str]:

@@ -146,6 +146,28 @@ class LayoutTests(unittest.TestCase):
             self.shape(engines), [(1, 0, ("0", "1")), (1, 1, ("2", "3")), (0, 0, ("0", "1"))]
         )
 
+    def test_gpus_per_engine_sets_each_engines_gpus_in_place_of_the_share(self):
+        engines = topology.assign([machine("a", 8), machine("b", 4)], [0, 1, 0], per_engine=2)
+        self.assertEqual(
+            self.shape(engines), [(0, 0, ("0", "1")), (1, 0, ("0", "1")), (0, 1, ("2", "3"))]
+        )
+
+    def test_a_machine_short_of_gpus_per_engine_names_both_fields(self):
+        with self.assertRaises(ValueError) as caught:
+            topology.assign([machine("a", 4), machine("b", 4)], [0, 0, 1], per_engine=3)
+        self.assertEqual(
+            str(caught.exception),
+            "node a has 4 GPUs, and spec.engines.nodes places 2 engines there with "
+            "spec.engines.gpusPerEngine 3 each, 6 GPUs",
+        )
+
+    def test_gpus_per_engine_comes_from_its_variable(self):
+        self.assertIsNone(topology.gpus_per_engine({}))
+        self.assertEqual(topology.gpus_per_engine({topology.GPUS_PER_ENGINE: "2"}), 2)
+        for value in ("0", "two", "-1"):
+            with self.subTest(value), self.assertRaisesRegex(ValueError, "gpusPerEngine"):
+                topology.gpus_per_engine({topology.GPUS_PER_ENGINE: value})
+
 
 class DerivationTests(unittest.TestCase):
     def machines(self) -> list[Machine]:
@@ -466,6 +488,38 @@ class NodeSelectionTests(unittest.TestCase):
         _, skipped = topology.node_machines([*nodes, other], (), "nvidia.com/gpu")
         self.assertEqual(len(skipped), 1)
 
+    def test_a_taint_the_fleet_tolerates_keeps_the_node(self):
+        dedicated = {"key": "dedicated", "value": "inference", "effect": "NoSchedule"}
+        nodes = [
+            gpu_node("gpu-a", dedicated),
+            gpu_node("gpu-b", {"key": "maintenance", "effect": "NoExecute"}),
+        ]
+        tolerations = [{"key": "dedicated", "operator": "Equal", "value": "inference"}]
+        machines, skipped = topology.node_machines(nodes, (), "nvidia.com/gpu", tolerations)
+        self.assertEqual([m.name for m in machines], ["gpu-a"])
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("node gpu-b carries the taint maintenance:NoExecute", skipped[0])
+
+    def test_a_toleration_matches_a_taint_as_the_scheduler_does(self):
+        taint = {"key": "dedicated", "value": "inference", "effect": "NoSchedule"}
+        for toleration, matches in (
+            ({"key": "dedicated", "operator": "Equal", "value": "inference"}, True),
+            # Equal is the default operator.
+            ({"key": "dedicated", "value": "inference", "effect": "NoSchedule"}, True),
+            ({"key": "dedicated", "operator": "Exists"}, True),
+            ({"operator": "Exists"}, True),
+            ({"operator": "Exists", "effect": "NoSchedule"}, True),
+            ({"key": "dedicated", "value": "training"}, False),
+            ({"key": "dedicated", "operator": "Exists", "effect": "NoExecute"}, False),
+            ({"key": "other", "operator": "Exists"}, False),
+            ({"operator": "Exists", "effect": "NoExecute"}, False),
+        ):
+            with self.subTest(toleration):
+                self.assertEqual(topology.tolerates(toleration, taint), matches)
+                node = gpu_node("gpu-a", taint)
+                found = topology.untolerated(node, (), [toleration])
+                self.assertEqual(found, [] if matches else ["dedicated=inference:NoSchedule"])
+
     def test_every_gpu_node_tainted_names_no_node(self):
         nodes = [gpu_node("gpu-a", {"key": "dedicated", "effect": "NoSchedule"})]
         with self.assertRaisesRegex(ValueError, "no Ready, schedulable node with a GPU resource"):
@@ -524,6 +578,21 @@ class DiscoveryFixtureTests(unittest.TestCase):
         derived, _ = self.discover(env)
         self.assertEqual(derived["NARWHAL_NODE_1_GPU_IDS"], "0,1,2,3")
         self.assertEqual(derived["NARWHAL_NODE_2_GPU_IDS"], "4,5,6,7")
+
+    def test_gpus_per_engine_gives_each_engine_that_many_gpus(self):
+        env = {"NARWHAL_NODE_2_SSH": "test@host1.invalid", topology.GPUS_PER_ENGINE: "2"}
+        derived, _ = self.discover(env)
+        self.assertEqual(derived["NARWHAL_NODE_1_GPU_IDS"], "0,1")
+        self.assertEqual(derived["NARWHAL_NODE_2_GPU_IDS"], "2,3")
+
+    def test_gpus_per_engine_beyond_a_hosts_gpus_is_refused(self):
+        env = {"NARWHAL_NODE_2_SSH": "test@host1.invalid", topology.GPUS_PER_ENGINE: "5"}
+        with self.assertRaisesRegex(
+            ValueError,
+            "has 8 GPUs, and spec.engines.nodes places 2 engines there with "
+            "spec.engines.gpusPerEngine 5 each, 10 GPUs",
+        ):
+            self.discover(env)
 
 
 # What a passed `discover` wrote to deployment.env for engine 1.

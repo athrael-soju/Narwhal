@@ -3081,6 +3081,67 @@ class DerivedTopologyTests(KubernetesTest):
             ["gpu-a", "gpu-b"],
         )
 
+    def test_a_gpu_node_with_a_taint_the_fleet_tolerates_runs_engines(self):
+        self.taint("gpu-c", key="dedicated", value="training", effect="NoSchedule")
+        tolerations = [
+            {"key": "dedicated", "operator": "Equal", "value": "training", "effect": "NoSchedule"}
+        ]
+        self.without_nodes(tolerations=tolerations)
+        code, result = self.deploy("run", "--until", "engine-start")
+        self.assertEqual(code, 0, result)
+        inventory = json.loads(self.record_file("access", "access.json"))["inventory"]
+        self.assertEqual([entry["node"] for entry in inventory], ["gpu-a", "gpu-b", "gpu-c"])
+        # Each Job pinned to a node, and each engine pod, tolerates the taint.
+        pinned = [job["job"] for job in self.rig.jobs.values() if job["entry"].get("node")]
+        self.assertIn("gpu-c", {job["entry"].get("node") for job in self.rig.jobs.values()})
+        for job in pinned:
+            self.assertEqual(job["spec"]["template"]["spec"]["tolerations"], tolerations)
+        engines = self.rig.store.get(STATEFUL_SET, NAMESPACE, "engine")
+        self.assertEqual(engines["spec"]["template"]["spec"]["tolerations"], tolerations)
+
+    def test_a_named_node_with_a_taint_the_fleet_tolerates_passes_access(self):
+        self.taint("gpu-b", key="dedicated", value="training", effect="NoSchedule")
+        tolerated = copy.deepcopy(self.rig.fleet)
+        tolerated["spec"]["engines"]["tolerations"] = [{"key": "dedicated", "operator": "Exists"}]
+        self.rig.fleet = self.rig.store.put(tolerated)
+        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        with patch.dict(os.environ, self.rig.env, clear=True):
+            code, result = self.deploy("run", "--until", "access")
+        self.assertEqual(code, 0, result)
+
+    def test_gpus_per_engine_runs_as_many_engines_as_each_nodes_gpus_hold(self):
+        self.without_nodes(gpusPerEngine=1)
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 0, result)
+        engines = self.topology()["engines"]
+        self.assertEqual(
+            [(e["machine"], e["gpu_ids"]) for e in engines],
+            [(node, gpu) for gpu in ("0", "1") for node in ("gpu-a", "gpu-b", "gpu-c")],
+        )
+
+    def test_gpus_per_engine_sets_the_gpus_of_each_named_engine(self):
+        fleet = copy.deepcopy(self.rig.fleet)
+        fleet["spec"]["engines"]["gpusPerEngine"] = 1
+        self.rig.fleet = self.rig.store.put(fleet)
+        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        with patch.dict(os.environ, self.rig.env, clear=True):
+            code, result = self.deploy("run", "--until", "engine-start")
+        self.assertEqual(code, 0, result)
+        self.assertEqual({e["gpu_ids"] for e in self.topology()["engines"]}, {"0"})
+        engines = self.rig.store.get(STATEFUL_SET, NAMESPACE, "engine")
+        limits = [
+            container["resources"]["limits"][GPU]
+            for container in engines["spec"]["template"]["spec"]["containers"]
+            if GPU in (container.get("resources") or {}).get("limits", {})
+        ]
+        self.assertEqual(limits, ["1"])
+
+    def test_gpus_per_engine_that_does_not_divide_a_nodes_gpus_fails_discover(self):
+        self.without_nodes(gpusPerEngine=3)
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertNotEqual(code, 0, result)
+        self.assertIn("spec.engines.gpusPerEngine 3: node gpu-a has 2 GPUs", json.dumps(result))
+
     def test_a_named_node_with_a_taint_fails_access_and_names_it(self):
         self.taint("gpu-b", key="dedicated", value="training", effect="NoSchedule")
         code, result = self.deploy("run", "--until", "discover")

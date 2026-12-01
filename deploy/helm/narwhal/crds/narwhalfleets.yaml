@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal.example.com/schema-sha256": "5f4e116780fd81a0f4cec6608239fe5a87fc065123801bc0b073a25617f744b8"
+    "narwhal.example.com/schema-sha256": "399214889dd5955e868495fd563d0fc99eeb7d6392ea31dbc2d41c1eb7dfca3d"
 spec:
   group: "narwhal.example.com"
   names:
@@ -352,7 +352,7 @@ spec:
                           message: "the engine, attestation and side channel ports must lie outside the UCX TCP port range"
                     nodes:
                       type: "array"
-                      description: "The engines, one entry each, in place of the engines discover derives from the hosts or nodes. Without it, every host in ssh.hosts, or on Kubernetes the nodes nodeCount and nodeSelector choose, runs the fewest engines each that give the fleet two, and on Kubernetes keep two through the loss of any one node where their GPUs allow, each engine with an equal share of the GPUs"
+                      description: "The engines, one entry each, in place of the engines discover derives from the hosts or nodes. Without it, every host in ssh.hosts, or on Kubernetes the nodes nodeCount and nodeSelector choose, runs the fewest engines each that give the fleet two, and on Kubernetes keep two through the loss of any one node where their GPUs allow, each engine with an equal share of the GPUs. With gpusPerEngine on Kubernetes, each node runs as many engines as its GPUs hold"
                       items:
                         type: "object"
                         description: "One engine, in role order, so the first entry is engine-1: the host or node it runs on, and any value it overrides of those discover derives. Two engines may share a host or node, each with its own ports."
@@ -418,6 +418,11 @@ spec:
                       minItems: 2
                       maxItems: 64
                       x-kubernetes-list-type: "atomic"
+                    gpusPerEngine:
+                      type: "integer"
+                      description: "How many GPUs each engine takes, which sets each engine pod's GPU request on Kubernetes. Without it, each engine takes an equal share of its host's or node's GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node runs as many engines as its GPUs hold. On SSH hosts it needs nodes, and each host needs that many GPUs for each engine nodes places there"
+                      minimum: 1
+                      maximum: 64
                     nodeCount:
                       type: "integer"
                       description: "How many nodes the engines run on: the first, by name, of the Ready, schedulable nodes that offer the GPU resource and match nodeSelector. Every such node by default"
@@ -434,6 +439,52 @@ spec:
                       x-kubernetes-validations:
                         - rule: "self.all(k, k.size() <= 317)"
                           message: "a label key holds at most 317 characters"
+                    tolerations:
+                      type: "array"
+                      description: "The tolerations of the engine pods and of the gate Jobs that run on an engine node, so the engines run on nodes with these taints"
+                      items:
+                        type: "object"
+                        description: "One toleration, as a Kubernetes pod spec writes it"
+                        properties:
+                          key:
+                            type: "string"
+                            description: "The taint key it matches. Without it, operator Exists matches every taint"
+                            maxLength: 317
+                            pattern: "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$"
+                          operator:
+                            type: "string"
+                            description: "Equal matches the taint's key and value, Exists its key alone. Default Equal"
+                            maxLength: 8
+                            enum:
+                              - "Equal"
+                              - "Exists"
+                          value:
+                            type: "string"
+                            description: "The taint value Equal matches"
+                            maxLength: 63
+                            pattern: "^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$"
+                          effect:
+                            type: "string"
+                            description: "The taint effect it matches. Without it, every effect"
+                            maxLength: 16
+                            enum:
+                              - "NoSchedule"
+                              - "PreferNoSchedule"
+                              - "NoExecute"
+                          tolerationSeconds:
+                            type: "integer"
+                            description: "With effect NoExecute, how long a pod stays on its node once the taint appears. Without it, the pod stays"
+                            minimum: 0
+                            maximum: 604800
+                        x-kubernetes-validations:
+                          - rule: "has(self.key) || (has(self.operator) && self.operator == 'Exists')"
+                            message: "a toleration without a key needs operator Exists"
+                          - rule: "!has(self.operator) || self.operator != 'Exists' || !has(self.value) || self.value == ''"
+                            message: "operator Exists matches no value, so leave value out"
+                          - rule: "!has(self.tolerationSeconds) || (has(self.effect) && self.effect == 'NoExecute')"
+                            message: "tolerationSeconds needs effect NoExecute"
+                      maxItems: 16
+                      x-kubernetes-list-type: "atomic"
                     apiKeySecret:
                       type: "object"
                       description: "The Secret that holds the engines' API key. The key check refuses a key under 32 random bytes before any engine starts. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns"
@@ -464,7 +515,7 @@ spec:
                             maxLength: 128
                             pattern: "^NARWHAL_[A-Z0-9_]+$"
                             x-kubernetes-validations:
-                              - rule: "!self.matches(r'^NARWHAL_(NODE_[0-9]+_)?(KUBERNETES_.*|KUBECTL|HELM|ENGINE_(IMAGE|MODEL_NAME|PORT|LAUNCH_CONFIG)|ATTEST_PORT|KV_SIDE_CHANNEL_PORT|UCX_TCP_PORT_RANGE|MODEL_(TREE_SHA256|PATH|SHA256|DIR|SOURCE(_.*)?)|URL|ATTESTATION_URL|IP|FABRIC_.*|RDMA_.*|RUN_DIR|ROUTER_.*|TTFT_S|TPOT_S|FIRST_TOKEN_MARGIN_S|PROFILE_.*|CALIBRATION_.*|STAGE_.*|TRIAL_.*|SSH.*|HOSTS|FLEET(_.*)?|LAUNCH_CONFIG|WHEEL.*|REQUIREMENTS.*|TOOLS_COMMIT|DEPLOYMENT_.*|ROLE|POD_.*|NODE_NAME|.*(SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY).*|(.*_)?(TOKENS?|KEYS?|CREDS)(_.*)?)$')"
+                              - rule: "!self.matches(r'^NARWHAL_(NODE_[0-9]+_)?(KUBERNETES_.*|KUBECTL|HELM|ENGINE_(IMAGE|MODEL_NAME|PORT|LAUNCH_CONFIG)|ATTEST_PORT|KV_SIDE_CHANNEL_PORT|UCX_TCP_PORT_RANGE|MODEL_(TREE_SHA256|PATH|SHA256|DIR|SOURCE(_.*)?)|URL|ATTESTATION_URL|IP|FABRIC_.*|RDMA_.*|RUN_DIR|ROUTER_.*|TTFT_S|TPOT_S|FIRST_TOKEN_MARGIN_S|PROFILE_.*|CALIBRATION_.*|STAGE_.*|TRIAL_.*|SSH.*|HOSTS|FLEET(_.*)?|LAUNCH_CONFIG|WHEEL.*|REQUIREMENTS.*|TOOLS_COMMIT|DEPLOYMENT_.*|ROLE|POD_.*|NODE_NAME|GPUS_PER_ENGINE|.*(SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY).*|(.*_)?(TOKENS?|KEYS?|CREDS)(_.*)?)$')"
                                 message: "another field of the fleet sets this variable, or it names a credential, which belongs in engines.apiKeySecret or controlTokenSecret"
                           value:
                             type: "string"
