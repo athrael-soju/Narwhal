@@ -31,12 +31,6 @@ Install from a checkout on the Linux filesystem:
     python -m pip check
     ```
 
-    A consistent environment prints:
-
-    ```text
-    No broken requirements found.
-    ```
-
 3. Overwrite the wheel's Python files with the pinned GGUF plugin sources:
 
     ```bash
