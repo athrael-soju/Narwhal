@@ -357,7 +357,7 @@ For each newly scoped milestone:
 9. Merge the milestone PR after you check off every task and the milestone criteria pass.
 10. Close the issue and the milestone.
 
-The issue records the outcome, scope, exclusions, dependencies, tasks, acceptance criteria, integration branch, and starting commit. Each task records its prerequisites and acceptance criteria as nested checkboxes, plus its package and required checks when they differ from the issue's defaults.
+The issue records the goal, scope, exclusions, dependencies, tasks, acceptance criteria, integration branch, and starting commit. Each task records its prerequisites and acceptance criteria as nested checkboxes, plus its package and required checks when they differ from the issue's defaults.
 
 Link cross-milestone prerequisites explicitly. Deliver shared contracts through the defining milestone's merge to `main`, then update dependent integration branches from `main` after it lands.
 
@@ -367,7 +367,7 @@ Keep Narwhal's scope and shared contracts hardware and GPU agnostic. Milestones,
 
 Select hardware and model inputs when the corresponding work starts. Keep those selections, pinned execution inputs, and raw evidence in the private locations under [Working files and deployment artifacts](#working-files-and-deployment-artifacts).
 
-Keep hardware and model identities out of public milestone and issue text, comments, and attachments, including any copied configuration and logs.
+Keep hardware and model identities out of public milestone and issue text, comments, and attachments, including any copied configuration and logs. Hardware and models the documentation publishes as a reference, such as the [dev runtime templates](docs/Dev-Runtime.md), are exempt.
 
 ## Pull requests
 
