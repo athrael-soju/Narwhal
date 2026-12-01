@@ -48,6 +48,7 @@ def askpass_answer(helper):
         os.close(pipe)
 
 
+# bash runs a lone command in place of itself, as sshd's login shells do.
 SSHD_LIKE = """#!/usr/bin/env python3
 import os, subprocess, sys
 helper = os.environ.get("SSH_ASKPASS")
@@ -58,6 +59,7 @@ status = shell.wait()
 sys.exit(255 if status < 0 else status)
 """
 
+# A `timeout` that, like uutils coreutils on Ubuntu 25.10 and later, signals only its child.
 CHILD_ONLY_TIMEOUT = """#!/usr/bin/env python3
 import os, signal, subprocess, sys
 args = sys.argv[1:]
@@ -276,6 +278,7 @@ class SshTests(unittest.TestCase):
         )
 
         def effective(ssh, host):
+            # `ssh -G` prints the configuration a connection would use, without connecting.
             args = ssh._arguments(host, ["-T"])
             output = subprocess.run(
                 ["ssh", "-F", str(config), "-G", *args[1:]],
@@ -379,6 +382,7 @@ class SshTests(unittest.TestCase):
             "NARWHAL_STAGE_IMAGES_TIMEOUT_SECONDS": "2.5",
         }
         self.assertEqual(stage_limit(both, "images"), 2.5)
+        # A limit that `timeout` would see as 0.000s would remove the host-side limit.
         for value in ("0", "-1", "inf", "nan", "soon", "0.0001", "0.0009"):
             with (
                 self.subTest(value=value),
@@ -416,6 +420,7 @@ class SshTests(unittest.TestCase):
         return sent
 
     def test_an_interrupted_command_is_stopped_on_the_host(self):
+        # sshd sends no signal to a command without a terminal when its client dies.
         children = self.root / "children"
         script = f"sleep 30 & echo $! > {shlex.quote(str(children))}; wait"
         with self.sshd_like():
@@ -431,6 +436,7 @@ class SshTests(unittest.TestCase):
         self.assert_private_logs()
 
     def test_another_thread_interrupts_a_command_and_it_is_stopped_on_the_host(self):
+        # A concurrent stage's instance runs in a worker thread, which Ctrl+C never reaches.
         children = self.root / "children"
         script = f"sleep 30 & echo $! > {shlex.quote(str(children))}; wait"
         interruption = hosts.Interruption()
@@ -512,6 +518,7 @@ class SshTests(unittest.TestCase):
         return len(self.attempts.read_text().splitlines())
 
     def test_a_connection_dropped_before_the_command_started_is_retried(self):
+        # sshd drops a connection past MaxStartups before the command runs: safe to resend.
         ran, payload = self.root / "ran", self.root / "payload"
         payload.write_bytes(b"synthetic-role-file")
         with self.dropping_ssh(2), patch.object(hosts, "CONNECT_RETRY_S", (0.01, 0.01, 0.01, 0.01)):
@@ -694,6 +701,7 @@ class SshTests(unittest.TestCase):
         return max(counts)
 
     def test_connections_that_log_in_share_the_startup_limit_across_threads(self):
+        # sshd drops connections past MaxStartups, which counts those still logging in.
         self.assertEqual((hosts.SSH_STARTUPS, hosts.STARTUPS, hosts._startups.slots), (10, 8, 8))
         hosts.limit_startups(2)
         self.addCleanup(hosts.limit_startups, hosts.STARTUPS)
@@ -705,6 +713,7 @@ class SshTests(unittest.TestCase):
         self.assertEqual(self.logging_in(jump=True), 1)
 
     def test_a_command_gives_up_its_startup_slot_once_it_started(self):
+        # Only a connection still logging in counts against MaxStartups.
         hosts.limit_startups(1)
         self.addCleanup(hosts.limit_startups, hosts.STARTUPS)
         began, finish = self.root / "began", self.root / "finish"
@@ -775,6 +784,7 @@ class SshTests(unittest.TestCase):
         self.assertIsNone(hosts.current_interruption())
 
     def test_an_interrupt_after_the_client_exited_stays_an_interrupt(self):
+        # Ctrl+C can land after `ssh` was reaped, so killing its process group raises ESRCH.
         class Exited:
             pid = 4242
             returncode = 0
@@ -830,6 +840,7 @@ class SshTests(unittest.TestCase):
         return patch.dict(os.environ, {"PATH": f"{tools}:{os.environ['PATH']}"})
 
     def test_a_host_command_keeps_the_default_sigint_and_sigquit(self):
+        # A background job of a shell without job control ignores SIGINT and SIGQUIT.
         script = "awk '/^SigIgn:/ { print $2 }' /proc/$$/status"
         for tools in ("host", "child-only"):
             with (
@@ -912,6 +923,7 @@ class SshTests(unittest.TestCase):
         self.assertIn("the parent of the command is not its timeout", log)
 
     def test_a_recorded_process_id_with_a_leading_zero_kills_no_group(self):
+        # dash reads `kill -- -01` as `kill -- -1`.
         tools = self.root / "zero-timeout"
         tools.mkdir()
         (tools / "timeout").write_text(
@@ -1229,6 +1241,7 @@ class SshTests(unittest.TestCase):
             ssh.tunnel(self.hosts[0], ["127.0.0.1:18000:127.0.0.1:8000"])
 
     def test_a_stop_signal_closes_the_tunnel_and_its_ssh(self):
+        # Ctrl+C reaches `ssh` through the terminal's process group. SIGTERM and SIGHUP do not.
         inventory = self.root / "hosts.json"
         router = {"id": "node-1", "ssh_env": "NODE_2_SSH", "roles": ["router", "engine-1"]}
         inventory.write_text(json.dumps({"hosts": [router]}))

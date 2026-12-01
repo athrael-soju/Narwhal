@@ -109,6 +109,7 @@ class Instance(unittest.TestCase):
         self.assertEqual(template.instance_gpus(recorded), GPUS[:3])
 
     def test_the_memory_settings_apply_on_each_gpu(self):
+        # Three engines of 2867 MiB exceed the 7168 MiB of one GPU, and fit one per GPU.
         self.initialize(gpu_uuids=GPUS[:3], engine_count=3)
         saved = lifecycle.read(self.root / "template.json")["allocation"]
         self.assertEqual(

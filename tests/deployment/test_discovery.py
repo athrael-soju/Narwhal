@@ -428,6 +428,7 @@ class DiscoveryTests(unittest.TestCase):
         )
 
     def test_rdma_engines_that_share_a_host_need_its_hca_counters(self):
+        # Preflight checks same-host KV on the HCA's transmit counter, ten minutes in.
         env = environment(Path("/synthetic"))
         for node, host, gpus in ((1, 1, "0"), (2, 1, "1"), (3, 2, "0")):
             env[f"NARWHAL_NODE_{node}_SSH"] = f"test@host{host}.invalid"

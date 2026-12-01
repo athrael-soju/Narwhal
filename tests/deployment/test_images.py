@@ -391,6 +391,7 @@ esac""",
         host = Host("node-2", "B", None, ("engine-2",))
         wanted = images.wanted(host, {}, self.release)
         host_image = wanted[release_manifest.HOST]
+        # The containerd store reports the digest, the classic store the config digest.
         for image_id in (host_image.digest, host_image.platforms[PLATFORM].image_id):
             images.check(host, PLATFORM, {release_manifest.HOST: image_id}, wanted)
         with self.assertRaisesRegex(
@@ -463,9 +464,11 @@ exec sh "$@\"""",
         self.assertNotIn("/missing/run:/missing/run:ro", run)
         self.assertNotIn("--gpus", run)
         self.assertNotIn("--privileged", run)
+        # `docker run --rm` removes the container of a step that ends.
         self.assertNotIn("rm", words[words.index(IMAGE_ID) :])
 
     def test_a_stopped_step_removes_its_container(self):
+        # A time limit's SIGTERM stops the script, but `docker run` leaves the container.
         script = remote.in_image(remote.Container(IMAGE_ID, "Narwhal-deploy/x"), "sleep 2")
         environment = {**os.environ, "HOME": str(self.root)}
         environment["PATH"] = f"{self.root / 'bin'}:{environment['PATH']}"
@@ -480,6 +483,7 @@ exec sh "$@\"""",
         self.assertEqual(words[-3:], ["rm", "--force", name])
 
     def test_a_second_signal_during_the_stop_still_removes_the_container(self):
+        # `timeout` passes the signal on to the group, which can land while `docker rm` runs.
         stand_in(
             self.root,
             "docker",

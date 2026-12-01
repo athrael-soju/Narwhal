@@ -25,6 +25,7 @@ from narwhal.deployment.launch_engine.inspection import (
 from tests.deployment.fixtures import cuda_engine, launcher_inputs
 
 IMAGE = "sha256:" + "a" * 64
+# Patching inspection.os.stat replaces os.stat itself. Host files keep the real one.
 REAL_STAT = os.stat
 ROCM_GPUS = [
     {"id": "0", "name": "synthetic-gpu", "device": "/dev/dri/renderD128"},
@@ -267,6 +268,7 @@ class HostInspectionTests(unittest.TestCase):
         self.assertIn("the engine port 8000 at 0.0.0.0 is unavailable", port)
 
     def test_the_ucx_range_needs_one_free_port_per_listener(self):
+        # Ports that closed connections hold in TIME-WAIT are busy.
         tp = self.record["tensor_parallel_size"]
         self.host.busy = set(range(39000, 39004 - tp))
         report = self.inspect()
@@ -328,6 +330,7 @@ class HostInspectionTests(unittest.TestCase):
         self.assertIn("/dev/dri/renderD128 carries an access control list", problems)
 
     def test_an_engine_user_in_a_user_namespace_is_refused(self):
+        # Under rootless Docker or userns-remap, root in the image is an unprivileged host user.
         remapped = "         0     100000      65536\n"
         self.host.credentials = {"uid": 0, "gid": 0, "groups": [], **Host.maps(remapped)}
         failures = self.failures()
@@ -351,6 +354,7 @@ class HostInspectionTests(unittest.TestCase):
         )
 
     def test_a_symbolically_linked_model_file_inside_the_directory_passes(self):
+        # Hugging Face downloads may link files to blobs inside the model directory.
         model = Path(self.env["NARWHAL_MODEL_DIR"])
         (model / "blobs").mkdir()
         (model / "config.json").rename(model / "blobs" / "cfg")
@@ -493,6 +497,7 @@ class GpuInventoryTests(unittest.TestCase):
         self.assertEqual(common, ["/dev/nvidiactl", "/dev/nvidia-uvm"])
 
     def test_the_device_node_carries_the_driver_minor_not_the_index(self):
+        # A host that exposes the second half of a machine's GPUs numbers them from 0.
         rows = "".join(
             f"{i}, synthetic-gpu, GPU-{i}, 00000000:0{'abcd'[i]}:00.0\n" for i in range(4)
         )

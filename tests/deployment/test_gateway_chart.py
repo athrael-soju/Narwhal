@@ -66,6 +66,7 @@ class GatewayChartTests(Rendering, unittest.TestCase):
             route = self.of(documents, "HTTPRoute")
             self.assertEqual(matched(route), set(balancer.SERVING_ROUTES))
             self.assertEqual(route["spec"]["parentRefs"], [chart_fixtures.GATEWAY])
+            # The source distribution holds a copy, as the archive stores links as files.
             chart_routes = CHART / "files" / balancer.ROUTES
             package_routes = source_tree.ROOT / "src/narwhal/deployment" / balancer.ROUTES
             if not source_tree.SDIST:

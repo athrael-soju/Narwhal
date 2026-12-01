@@ -78,6 +78,7 @@ class WatchTests(DirectInstance):
                 {"iid": "n4", "role": "decode", "requests": 0, "state": "ejected"},
             ],
         )
+        # Twenty requests arrived in the window, all between 0.25 and 0.5 s.
         self.assertEqual(shown["ttft_s"], {"p50": 0.375, "p95": 0.4875})
         self.assertEqual(shown["tpot_s"], {"p50": 0.025, "p95": 0.0475})
         self.assertEqual(
@@ -174,6 +175,7 @@ class WatchTests(DirectInstance):
         self.assertEqual((text.count("\x1b["), text.count("narwhal dev watch")), (0, 3))
         self.assertIn("router unreachable: refused", text)
         self.assertEqual(naps, [2.0, 2.0])
+        # The failed reading took a clock tick, so the two samples are 20 s apart.
         self.assertEqual((shown["served"], shown["requests_per_second"]), (30, 1.0))
 
     def test_samples_older_than_the_window_leave_the_figures(self):
@@ -191,6 +193,7 @@ class WatchTests(DirectInstance):
             clock=lambda: next(ticks),
             sleep=lambda seconds: None,
         )
+        # The first sample is 50 s old, so the figures cover the last ten requests only.
         self.assertEqual((shown["window_s"], shown["requests_per_second"]), (10.0, 1.0))
         self.assertEqual(shown["ttft_s"]["p50"], 0.375)
 

@@ -17,6 +17,7 @@ from narwhal.dev import lifecycle, template
 MODULE = "tests.deployment.interruption_harness"
 ROOT = Path(__file__).resolve().parents[2]
 
+# Seconds the controller has to reach the stage under test: three cold interpreters start first.
 BARRIER_S = 60
 
 

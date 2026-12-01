@@ -30,6 +30,7 @@ from tests.deployment import deploy_hosts, layouts, test_deploy, test_kubernetes
 from tests.deployment.deploy_hosts import inspection
 from tests.deployment.test_deploy_init import model_dir
 
+# A small dense model: 48 KiB of KV per token over every layer, about a billion active weights.
 CONFIG = {
     "hidden_size": 2048,
     "num_hidden_layers": 24,
@@ -398,6 +399,7 @@ class DerivedTopologyPlanTests(unittest.TestCase):
             self.fleet.inspected[host] = inspection(gpus, f"198.51.100.{n}")
 
     def test_the_estimate_prices_the_gpus_and_transport_discover_derives(self):
+        # A one-GPU count puts even the low end of the estimate above this target.
         os.environ["NARWHAL_TTFT_S"] = "0.95"
         self.hosts(4)
         code, result = self.deploy("plan", "--model", str(self.model))
@@ -639,6 +641,7 @@ class DerivedTargetTests(unittest.TestCase):
         slow = self.store.get(self.second)
         assert slow is not None
         budget = self.DEADLINE + slow.prefill_time(self.LONGEST) + self.OVERHEAD
+        # Its largest measured cohort: 16 requests holding 100,000 KV tokens.
         interval = slow.token_interval(100_000, 16)
         found = self.targets()
         self.assertEqual(found.origin, feasibility.DERIVED)

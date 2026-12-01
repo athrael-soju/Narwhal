@@ -577,6 +577,7 @@ class Variables(unittest.TestCase):
                 ),
             ):
                 env(margin(*args), 1.0)
+        # argparse takes the last value.
         env(margin("--lease-safety-margin", "3", "--lease-safety-margin=1"), 1.0)
         env(margin("--lease-safety-margin", "0.5"), 1.0)
         env(margin(), 1.0)
@@ -1135,6 +1136,7 @@ CSI = {"csi": {"driver": "csi.example.com", "readOnly": True}}
 NFS_POLICY = fleet_resource.VolumePolicy(
     ("nfs",), nfs_servers=("nfs.example.com",), nfs_path_prefixes=("/exports/models",)
 )
+# /proc/self/mountinfo of a controller pod whose state claim is an NFS subdir export.
 MOUNTINFO = (
     "1180 1100 0:53 / / rw,relatime master:1 - overlay overlay rw,lowerdir=/x\n"
     "1201 1180 0:60 / /narwhal-state rw,relatime shared:9 - nfs4 "

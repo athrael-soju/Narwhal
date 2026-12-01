@@ -507,6 +507,7 @@ class FailureTests(FabricTestCase):
         fleet = self.fleet([[1], [2]])
         home = fleet.ssh.home("node-2")
         (home / "silent-server").touch()
+        # The server never exits by itself, so the stop waits EXIT_TENTHS before it signals.
         with (
             patch("narwhal.deployment.fabric.LISTEN_TENTHS", 5),
             patch("narwhal.deployment.fabric.EXIT_TENTHS", 5),
@@ -530,6 +531,7 @@ class FailureTests(FabricTestCase):
             "#!/bin/sh\ncase \"$*\" in --version) echo 'iperf 3.16';; *) exit 1;; esac\n"
         )
         client.chmod(0o755)
+        # The server waits for a client that never came, so the stop waits EXIT_TENTHS first.
         with patch("narwhal.deployment.fabric.EXIT_TENTHS", 5):
             self.fails(fleet, RemoteError, "the iperf3 client exited with status 1")
         operations = [call[2] for call in fleet.ssh.calls]
@@ -539,6 +541,7 @@ class FailureTests(FabricTestCase):
         self.assertEqual(list((deployment / "runs/fabric").iterdir()), [])
 
 
+# A container is a process group whose leader's PID is recorded by name.
 DOCKER = r"""
 import os, signal, subprocess, sys, time
 from pathlib import Path

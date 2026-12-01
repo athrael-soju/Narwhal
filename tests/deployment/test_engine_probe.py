@@ -18,6 +18,7 @@ from narwhal.deployment.launch_engine.probe import RECORD, probe
 ENDPOINT = "http://192.0.2.11:8000"
 IMAGE = "sha256:" + "a" * 64
 CONTAINER = "c" * 64
+# The container start that start recorded, half a second before the process start /metrics reports.
 STARTED_AT = "1970-01-01T00:02:03.000000000Z"
 KEYS = {
     "vllm": "VLLM_API_KEY",
@@ -247,6 +248,7 @@ class EngineProbeTests(unittest.TestCase):
             self.probe("trtllm", Engine("trtllm"))
 
     def test_a_process_start_other_than_the_container_start_fails(self):
+        # Another engine on the port: its process started long before this run's container.
         metrics = httpx.Response(200, text="process_start_time_seconds 60.0\n")
         with self.assertRaisesRegex(CheckFailed, "is not the container start .*another process"):
             self.probe("vllm", Engine("vllm", **{"/metrics": metrics}))

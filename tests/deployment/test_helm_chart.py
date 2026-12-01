@@ -699,8 +699,10 @@ class ChartTests(Rendering, unittest.TestCase):
                 },
             ],
         )
+        # RBAC cannot limit create by name, so a router could take the controller's Lease name.
         lease = self.find("Lease", "narwhal-router")
         self.assertNotIn("spec", lease)
+        # `helm uninstall` leaves it, as it leaves the state claim, so its epoch never goes back.
         self.assertEqual(lease["metadata"]["annotations"], {"helm.sh/resource-policy": "keep"})
         self.assertEqual(lease["metadata"]["labels"]["app.kubernetes.io/component"], "router")
         binding = self.find("RoleBinding", "narwhal-router")
@@ -752,6 +754,7 @@ class ChartTests(Rendering, unittest.TestCase):
                 ("apps", "replicasets", operations),
             },
         )
+        # helm uninstall keeps both, so the policy outlives the controller and what it made.
         for kind in ("ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding"):
             annotations = self.find(kind, name)["metadata"]["annotations"]
             self.assertEqual(annotations, {"helm.sh/resource-policy": "keep"})
@@ -904,6 +907,7 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertIn("variables.oldComponent in variables.kinds", guarded)
 
     def test_an_update_that_keeps_a_workloads_template_passes_the_state_claim_rules(self):
+        # The garbage collector removes a finalizer or an owner reference as itself.
         document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
         variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
         self.assertEqual(
@@ -946,6 +950,7 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertEqual(rule["reason"], "Forbidden")
 
     def test_helm_applies_no_workload_whose_label_the_policy_reserves(self):
+        # Helm applies the chart's workloads as the installing user, whom the policy does not trust.
         document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
         variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
         reserved = set(re.findall(r"'([a-z-]+)': \[", variables["kinds"]))
@@ -1498,6 +1503,7 @@ class DefaultsTests(Rendering, unittest.TestCase):
 
 
 OPERATOR_KINDS = ("ServiceMonitor", "PodMonitor", "ScrapeConfig", "PrometheusRule")
+# The target labels Prometheus Operator sets before a monitor's relabelings.
 OPERATOR_LABELS = ("namespace", "service", "pod", "container", "endpoint")
 
 
@@ -1747,6 +1753,7 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         self.assertLessEqual({"narwhal-router", "sidecars", "engines"}, set(self.jobs))
 
     def test_the_monitors_scrape_as_the_bundled_prometheus_does(self):
+        # The router rules count samples of the last 30 seconds: scrape at the bundled interval.
         interval = self.config["global"]["scrape_interval"]
         self.assertEqual(self.of("ServiceMonitor")["spec"]["endpoints"][0]["interval"], interval)
         self.assertEqual(

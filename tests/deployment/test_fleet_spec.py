@@ -779,6 +779,7 @@ class RouterSettings(unittest.TestCase):
 
     def test_a_router_stop_must_fit_the_router_start_time_limit(self):
         env = environment(Path(tempfile.mkdtemp()))
+        # 575 s drain, 10 s stop grace and 15 s for the commands around the stop: 600 s.
         deploy.inputs({**env, **router_settings.env({"serving": {"gracefulTimeoutS": "575"}})})
         long = {**env, **router_settings.env({"serving": {"gracefulTimeoutS": "900"}})}
         with self.assertRaises(InputError) as raised:

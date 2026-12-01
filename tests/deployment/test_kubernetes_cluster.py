@@ -170,6 +170,7 @@ class StoreTest(unittest.TestCase):
         self.clock = Clock()
         self.store = ObjectStore(self.clock)
         self.store.define_crd(FLEET_CRD)
+        # A watch from resourceVersion "0" starts anywhere, so the tests start after a write.
         self.store.create({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": NS}})
         for name in ("gpu-a", "gpu-b"):
             self.store.create(node(name))
@@ -435,10 +436,12 @@ class GarbageCollectionTests(StoreTest):
         self.store.delete(FLEET, NS, "fleet", propagation_policy="Background")
         with self.refused(404):
             self.store.get(FLEET, NS, "fleet")
+        # Until the garbage collector runs, the Job and its pod remain.
         self.store.get(JOB, NS, "gate")
         self.store.settle()
         with self.refused(404):
             self.store.get(JOB, NS, "gate")
+        # The pod terminates for its grace period, then goes.
         self.assertIn(
             "deletionTimestamp", self.store.get(POD, NS, gate_pod["metadata"]["name"])["metadata"]
         )
@@ -537,6 +540,7 @@ class GarbageCollectionTests(StoreTest):
         with self.assertRaisesRegex(AssertionError, "must send Background"):
             self.store.delete(JOB, NS, "gate")
         self.assertEqual(self.store.deletes, [Deletion("Job", NS, "gate", None)])
+        # The API default orphans a Job's pods, which is why the strict check exists.
         self.store.strict_job_deletes = False
         self.store.delete(JOB, NS, "gate")
         self.store.settle()
@@ -645,6 +649,7 @@ class ServerSideApplyTests(StoreTest):
             "engines": [{"name": "a", "image": "a:1"}],
         }
         self.store.apply(fleet(first), field_manager="one")
+        # The schema gives `containers` no list type, so one manager owns the whole list.
         with self.refused(409) as refusal:
             self.store.apply(
                 fleet({"containers": [{"name": "b", "image": "b:1"}]}), field_manager="two"
@@ -705,6 +710,7 @@ class ServerSideApplyTests(StoreTest):
             (entry["subresource"], entry["fieldsV1"]),
             ("status", {"f:status": {".": {}, "f:serving": {}}}),
         )
+        # Status in an apply to the object itself is dropped.
         ignored = self.store.apply(
             {**fleet({"slo": {"ttftS": 4}}), "status": {"serving": False}},
             field_manager="narwhal-cli",
@@ -1024,6 +1030,7 @@ class SchedulingTests(StoreTest):
         self.store.settle()
         refused = self.store.get(POD, NS, "bound")["status"]
         self.assertEqual((refused["phase"], refused["reason"]), ("Failed", "NodeAffinity"))
+        # No kubelet runs a pod bound to a node the cluster lacks.
         self.assertEqual(self.store.get(POD, NS, "nowhere")["status"], {"phase": "Pending"})
 
     def test_a_pod_that_was_never_gated_takes_no_node_affinity(self):
@@ -1055,6 +1062,7 @@ class SchedulingTests(StoreTest):
         self.assertEqual(pods["engine-1"]["spec"]["subdomain"], "engine")
         self.store.delete(POD, NS, "engine-1")
         self.store.settle()
+        # The StatefulSet waits for the old pod to go before it makes its replacement.
         self.assertEqual(
             self.store.get(POD, NS, "engine-1")["metadata"]["uid"],
             pods["engine-1"]["metadata"]["uid"],
@@ -1324,6 +1332,7 @@ class TransportTests(StoreTest):
         self.assertEqual(self.http.get("/version").json()["gitVersion"], "v1.37.3")
 
     def test_a_copied_transport_reaches_the_same_store(self):
+        # lightkube deep-copies the transport it is given.
         transport = self.store.transport()
         self.assertIs(copy.deepcopy(transport), transport)
         with httpx2.Client(transport=copy.deepcopy(transport), base_url="https://stub") as client:
