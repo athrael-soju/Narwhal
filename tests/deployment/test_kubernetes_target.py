@@ -50,6 +50,7 @@ from tests.deployment.kubernetes_cluster import (
     SERVICE,
     STATEFUL_SET,
     TREE,
+    Evict,
     Exit,
     Reject,
     Rig,
@@ -2124,6 +2125,39 @@ class FailFastTests(KubernetesTest):
         code, result = self.deploy("run")
         self.assertEqual(code, 4, result)
         self.assert_failed_fast("discover", "refused the pod: OutOfgpu.example.com/gpu", result)
+
+    def test_a_job_pod_the_node_evicts_is_replaced_and_the_stage_passes(self):
+        self.rig.evictions["profile"] = Evict()
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        # The kubelet evicted the Job's first pod, and the Job made another in the same attempt.
+        self.assertNotIn("profile", self.rig.evictions)
+        self.assertEqual(self.record()["stages"]["profile"]["attempt"], 1)
+
+    def test_a_job_that_fails_because_its_node_shut_down_is_run_again_at_the_next_pass(self):
+        # The kubelet refuses new pods while its node shuts down, which marks no disruption, so
+        # the Job fails. The node may serve again, so the attempt is interrupted, not failed.
+        self.rig.outcomes["profile"] = Reject(
+            "NodeShutdown", "Pod was rejected as the node is shutting down."
+        )
+        code, result = self.deploy("run")
+        self.assertEqual(code, 4, result)
+        entry = self.record()["stages"]["profile"]
+        self.assertEqual(entry["status"], "interrupted")
+        self.assertIn("the cluster ended pod", entry["failure"]["message"])
+        self.assertIn("NodeShutdown", entry["failure"]["message"])
+        del self.rig.outcomes["profile"]
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+
+    def test_an_engine_pod_the_node_evicts_at_start_is_replaced_and_pinned(self):
+        self.assertEqual(self.deploy("run", "--until", "install")[0], 0)
+        self.rig.evictions["engine-2"] = Evict()
+        code, result = self.deploy("run", "--until", "engine-start")
+        self.assertEqual(code, 0, result)
+        pod = self.rig.store.get(POD, NAMESPACE, "engine-2")
+        self.assertEqual(pod["status"]["phase"], "Running")
+        self.assertEqual(pod["spec"]["nodeName"], "gpu-b")
 
     def test_an_engine_pod_no_node_can_schedule_fails_its_start(self):
         node = self.rig.store.get(kubernetes_node_kind(), None, "gpu-b")

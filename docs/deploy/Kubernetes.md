@@ -749,6 +749,8 @@ A Job or pod that cannot run fails its stage at once. Three cases apply:
 
  A router pod may wait up to five minutes for a node, as for a cluster autoscaler.
 
+A pod that the cluster ends for its own reasons does not fail its stage. These are an eviction for node pressure, a graceful node shutdown and a preemption, which Kubernetes marks with the pod condition `DisruptionTarget`. The Job's pod failure policy ignores such a pod, and the Job starts another within its time limit. `engine-start` pins the replacement of an engine pod the cluster ended, and `router-start` waits for the StatefulSet to replace a router pod. A Job pod that the kubelet refuses while its node shuts down, with reason `NodeShutdown`, carries no such condition, so its Job fails. The attempt then ends `interrupted`, and the next pass runs it again.
+
 ### Checking cluster access
 
 `access` checks that the namespace holds the fleet the pass runs for, by uid. When `spec.engines.nodes` names the engines' nodes, it checks that each node exists and offers at least one GPU and one HCA under the fleet's resource names. It also checks that each carries no taint that keeps the engine pods off it. It fails and names each missing node, resource or taint. Otherwise it takes the Ready, schedulable nodes that offer the GPU resource, as [Choosing the engine nodes](#choosing-the-engine-nodes) describes, and fails when there is none. `access.json` holds the namespace, the fleet, the GPU resource in `gpu_resource` and, under `inventory`, each of these nodes with its allocatable resources. `discover` derives the [engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) from this inventory.

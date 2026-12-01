@@ -286,6 +286,9 @@ WRITE_TRIES = 3
 NEVER_STARTS = ("CreateContainerConfigError", "InvalidImageName")
 # An engine pod that waits for its image this way runs no other image.
 IMAGE_FAILURES = ("ErrImagePull", "ImagePullBackOff")
+# The reasons the kubelet gives a pod it ends for its node's sake: an eviction for node pressure,
+# a node shutdown, and the preemption of a critical pod. The pod could run on that node later.
+DISRUPTIONS = ("Evicted", "Terminated", "Shutdown", "NodeShutdown", "Preempting")
 
 _COMPLETION_PROMPT = "Return one sentence about narwhals."
 _FABRIC_TEST = re.compile(r"NARWHAL_(FABRIC_TEST_PORT|(NODE_[1-9][0-9]*_)?RDMA_.*)")
@@ -1017,15 +1020,39 @@ def _conditions(obj: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     return {c.get("type"): c for c in (obj.get("status") or {}).get("conditions") or []}
 
 
+def disrupted(pod: Mapping[str, Any]) -> str | None:
+    """Return why the cluster ended the pod for its own reasons, or None.
+
+    Kubernetes gives the DisruptionTarget condition to a pod it evicts, preempts or ends for a
+    node shutdown. A failed pod with one of DISRUPTIONS as its reason counts too.
+    """
+    status = pod.get("status") or {}
+    condition = _conditions(pod).get("DisruptionTarget") or {}
+    if condition.get("status") == "True":
+        reason, message = condition.get("reason"), condition.get("message")
+    elif status.get("phase") == "Failed" and status.get("reason") in DISRUPTIONS:
+        reason, message = status["reason"], status.get("message")
+    else:
+        return None
+    node = (pod.get("spec") or {}).get("nodeName") or "its node"
+    name = (pod.get("metadata") or {}).get("name")
+    return f"the cluster ended pod {name} on {node}: {reason}: {message or 'no message'}"
+
+
+def _other_pod(uid: str, pod: Mapping[str, Any]) -> bool:
+    return (pod.get("metadata") or {}).get("uid") != uid
+
+
 def never_runs(pod: Mapping[str, Any], *, scheduled: bool) -> str | None:
     """Return why a pod will never run by itself, or None.
 
     The causes are a container whose configuration the kubelet cannot build and a pod the kubelet
     refused at admission, such as `OutOfnvidia.com/gpu` on a node a Job is pinned to. With
-    `scheduled`, a pod no node can schedule is a cause too.
+    `scheduled`, a pod no node can schedule is a cause too. A pod the cluster ended for its own
+    reasons, as `disrupted` says, is no cause: another pod takes its place.
     """
     status = pod.get("status") or {}
-    if status.get("phase") == "Failed" and status.get("reason"):
+    if status.get("phase") == "Failed" and status.get("reason") and not disrupted(pod):
         node = (pod.get("spec") or {}).get("nodeName") or "its node"
         return f"the kubelet on {node} refused the pod: {status['reason']}: " + str(
             status.get("message") or "no message"
@@ -3092,6 +3119,13 @@ class KubernetesDeployment:
             )
         pods = self._patient(name, limit, lambda: self.job_pods(cluster, job))
         pod = pods[-1] if pods else {}
+        if failed and pod and (why := disrupted(pod)):
+            # The Job starts another pod for a disruption its pod failure policy names. The Job
+            # failed, so the cluster ended this pod in a way that policy does not name.
+            self.remove(cluster, JOB, name)
+            if gate.files:
+                self._patient(name, limit, lambda: self.remove(cluster, CONFIG_MAP, name))
+            raise Interrupted(f"Job {name}: {why}; the next pass runs the gate again")
         if failed and pod and never_runs(pod, scheduled=False):
             # A pod the kubelet refused ran nothing, so it has no log to read.
             output = ""
@@ -4149,6 +4183,15 @@ class KubernetesDeployment:
                             else "the controller tries again once the node is Ready"
                         )
                     )
+                if ended := disrupted(pod):
+                    # The StatefulSet makes the pod again, held at the placement gate.
+                    self.announce(f"engine-start[{role}]: {ended}; pinning its replacement")
+                    self.remove(cluster, POD, role)
+                    pod = self._wait_pod(
+                        context, role, functools.partial(_other_pod, pod["metadata"]["uid"])
+                    )
+                    self._pin(cluster, pod, role)
+                    continue
                 cause = never_runs(pod, scheduled=True) or refused_check(pod)
                 if cause is None and waiting.get("reason") in IMAGE_FAILURES:
                     cause = waiting.get("message", waiting["reason"])
