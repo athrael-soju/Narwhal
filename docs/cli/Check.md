@@ -87,10 +87,18 @@ Before `produce`, preflight reads [`GET /v1/hca`](Attest.md#routes) from each li
 Only engines on one host need the transmit counter. A sidecar may not read the counter. Preflight then fails that engine in one case: another live engine shares its host, and the two can send KV to each other:
 
 ```text
-  FAIL  n1 HCA mlx5_0:1 counters are unreadable, and its same-host KV with n2 needs them: /sys/class/infiniband/mlx5_0/ports/1/counters/port_xmit_data: [Errno 2] No such file or directory
+  FAIL  n1 HCA mlx5_0:1 counters are unreadable, and its same-host KV with n2 needs them: /sys/class/infiniband/mlx5_0/ports/1/counters/port_xmit_data: Permission denied
 ```
 
-An engine without such a peer passes with `n1 sends KV through HCA mlx5_0:1 and has no same-host peer; the same-host HCA check does not apply`. A container that sees the host's RDMA devices from its own network namespace has no port counters. This happens under the kernel's shared RDMA namespace mode.
+A container that sees the host's RDMA devices from its own network namespace has no counter files under the port. This happens under the kernel's shared RDMA namespace mode. The sidecar then sets `counter_missing`, and preflight skips the same-host HCA check of that engine instead of failing it. The line names the engine and its host:
+
+```text
+  SKIP  n1 on node-a: same-host HCA check skipped, because HCA mlx5_0:1 has no counter files. Its KV with n2 goes unchecked
+```
+
+This skip does not count as a skipped gate. `consume` still probes the pair, without the counter check, and the run passes. The JSON result and the evidence file list the engine in `hca_unchecked`.
+
+An engine without such a peer passes with `n1 sends KV through HCA mlx5_0:1 and has no same-host peer; the same-host HCA check does not apply`.
 
 Two engines that publish an HCA share a host when both readings name the same `host`. A Kubernetes engine pod's sidecar names its node. When either reading names no host, the engines share a host when they report the same `boot_id`. Nodes that run as containers on one kernel, such as kind nodes, share a boot ID, so the node name tells them apart. For each such pair that `consume` probes, preflight reads the producer's `port_xmit_data` before and after the transfer. The pair passes when the counter grew. It prints the bytes sent, which equal four times the counter's growth:
 
@@ -122,7 +130,7 @@ The run fails in any of these cases:
 - An engine's profiles no longer match its live generation.
 - The fleet or profile file changes during the run.
 
-`narwhal-check` writes the evidence file either way, with `status` `passed` or `failed`.
+`narwhal-check` writes the evidence file either way, with `status` `passed` or `failed`. Its `hca_unchecked` lists the engines whose [same-host HCA check](#same-host-hca-path) preflight skipped because their port has no counter files. KV between such an engine and its same-host peers passed without proof that it crossed the HCA. A file without `hca_unchecked` left no engine unchecked.
 
 `--verify-evidence` runs in place of preflight. It fails in any of these cases:
 

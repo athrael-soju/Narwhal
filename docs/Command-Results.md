@@ -67,7 +67,7 @@ Branch on `status`, the error `code`, and the stage recovery data in the error `
 | `narwhal-engine inspect-host` | `out`, the evidence directory, and on success `role` and `passed` |
 | `narwhal-engine probe` | `out`, the evidence directory, `runs`, the launch directory, and on success `role` and `passed` |
 | `narwhal-profile` | `engines`, the selected engine IDs |
-| `narwhal-check` preflight | `failed`, `skipped`, `warnings`, `pairs`, and [`first_token_calibration`](cli/Check.md#the-calibration-gate) |
+| `narwhal-check` preflight | `failed`, `skipped`, `warnings`, [`hca_unchecked`](cli/Check.md#same-host-hca-path), `pairs`, and [`first_token_calibration`](cli/Check.md#the-calibration-gate) |
 | `narwhal-check --verify-evidence` | `failed` |
 | `narwhal-check --print-example-config` | The packaged example fleet configuration |
 | `narwhal-check --print-contract-versions` | The versioned interface registry |

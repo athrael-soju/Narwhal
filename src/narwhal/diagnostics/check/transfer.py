@@ -34,11 +34,14 @@ async def gate_hca(
 
     The sidecar publishes the port only for a launch with no shared-memory device and no CUDA IPC.
     An engine whose counter is unreadable fails when a live peer on its host can send it KV or
-    take KV from it. Two readings share a host when both name it and the names match, or else
-    when their boot IDs match. The function returns the readings that have a counter.
+    take KV from it. A port without the counter file skips that check instead, and `rep` records
+    the engine in `hca_unchecked`. Two readings share a host when both name it and the names
+    match, or else when their boot IDs match. The function returns the readings with a counter.
     """
     readings: dict[str, Mapping[str, Any]] = {}
-    lines: list[tuple[bool, str]] = []
+    # A line is passed, failed or None for a skipped check.
+    lines: list[tuple[bool | None, str]] = []
+    unchecked: list[str] = []
     for spec in cfg.engines:
         if spec.iid not in live or not spec.attestation_url:
             continue
@@ -64,6 +67,17 @@ async def gate_hca(
         )
         if published["port_xmit_data"] is not None:
             lines.append((True, f"{iid} sends KV through HCA {_port(published)}"))
+        elif peers and published.get("counter_missing") is True:
+            unchecked.append(iid)
+            node = published.get("host") or httpx.URL(by_id[iid].url).host
+            lines.append(
+                (
+                    None,
+                    f"{iid} on {node}: same-host HCA check skipped, because HCA "
+                    f"{_port(published)} has no counter files. Its KV with {', '.join(peers)} "
+                    "goes unchecked",
+                )
+            )
         elif peers:
             lines.append(
                 (
@@ -83,10 +97,13 @@ async def gate_hca(
     if lines:
         print("hca")
     for passed, line in lines:
-        if passed:
+        if passed is None:
+            print(f"  SKIP  {line}")
+        elif passed:
             rep.ok(line)
         else:
             rep.fail(line)
+    rep.hca_unchecked.extend(unchecked)
     return {iid: r for iid, r in readings.items() if r["port_xmit_data"] is not None}
 
 

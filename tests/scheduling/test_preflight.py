@@ -948,6 +948,48 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
                 report.failed,
             )
 
+    async def test_hca_gate_skips_the_same_host_check_of_a_port_without_counter_files(self):
+        # A node in a network namespace of its own lists its HCA port without counter files.
+        missing = "/sys/class/infiniband/mlx5_0/ports/1/counters/port_xmit_data: missing"
+        hosts = {"engine-0.invalid": "node-a", "engine-3.invalid": "node-a"}
+
+        def sidecar(request):
+            reading = {"device": "mlx5_0", "port": 1, "boot_id": "shared"}
+            reading["host"] = hosts[request.url.host]
+            if request.url.host == "engine-0.invalid":
+                reading.update(port_xmit_data=None, counter_error=missing, counter_missing=True)
+            else:
+                reading["port_xmit_data"] = 7
+            return httpx.Response(200, json=reading)
+
+        report = Report()
+        with redirect_stdout(io.StringIO()) as printed:
+            ports = await transfer.gate_hca(
+                self.cfg, {"e0", "e3"}, report, httpx.MockTransport(sidecar)
+            )
+        self.assertEqual(set(ports), {"e3"})
+        self.assertEqual((report.failed, report.skipped), ([], []))
+        self.assertEqual(report.hca_unchecked, ["e0"])
+        self.assertIn(
+            "  SKIP  e0 on node-a: same-host HCA check skipped, because HCA mlx5_0:1 has no "
+            "counter files. Its KV with e3 goes unchecked\n",
+            printed.getvalue(),
+        )
+        # An engine with a counter on the same node is still checked.
+        self.assertIn("  ok    e3 sends KV through HCA mlx5_0:1\n", printed.getvalue())
+
+    async def test_directed_evidence_lists_the_engines_left_without_an_hca_check(self):
+        fleet_path = self.cfg.profiles_path.parent / "fleet.json"
+        fleet_path.write_text("{}")
+        evidence_path = fleet_path.parent / "kv-evidence.json"
+        report = Report(hca_unchecked=["e0"])
+        digest = sha256(fleet_path.read_bytes()).hexdigest()
+        evidence.write_directed_evidence(
+            self.cfg, report, 1, evidence_path, fleet_path, digest, None
+        )
+        document = json.loads(evidence_path.read_text())
+        self.assertEqual((document["status"], document["hca_unchecked"]), ("passed", ["e0"]))
+
     async def test_consume_requires_same_host_kv_to_cross_the_producer_hca(self):
         connector = NixlConnector()
         result = connector.prefill_result(
