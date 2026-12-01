@@ -283,6 +283,38 @@ class DirectLifecycleTests(DirectInstance):
             )
         self.assertNotIn(key, "".join(p.read_text() for p in run.rglob("*.json")))
 
+    def test_a_keyed_fleet_names_engines_that_refuse_an_unkeyed_metrics_scrape(self):
+        keyed = {
+            "engine": {"backend": "llamacpp", "engine_api_key_env": "NARWHAL_ENGINE_API_KEY"},
+            "engines": [{"iid": "n1", "url": "http://192.0.2.10:18101"}],
+        }
+        path = load("llamacpp").metrics.path
+        for fleet, status, notice in (
+            (keyed, 401, True),
+            (keyed, 200, False),
+            ({**keyed, "engine": {"backend": "llamacpp"}}, 401, False),
+        ):
+            seen: list[httpx.Request] = []
+
+            def answer(request, status=status, seen=seen):
+                seen.append(request)
+                return httpx.Response(status)
+
+            with (
+                self.subTest(status=status, keyed="engine_api_key_env" in fleet["engine"]),
+                httpx.Client(transport=httpx.MockTransport(answer)) as client,
+                contextlib.redirect_stderr(io.StringIO()) as printed,
+            ):
+                launch._report_closed_metrics(client, fleet)
+            lines = printed.getvalue().splitlines()
+            if notice:
+                self.assertEqual(len(lines), 1)
+                self.assertIn(f"answer {path} with HTTP 401", lines[0])
+                self.assertEqual(str(seen[0].url), "http://192.0.2.10:18101" + path)
+                self.assertNotIn("authorization", seen[0].headers)
+            else:
+                self.assertEqual(lines, [])
+
     def test_up_refuses_an_exported_engine_key_for_engines_that_take_none(self):
         with patch.dict(os.environ, {"NARWHAL_ENGINE_API_KEY": "synthetic-engine-key"}):
             self.init()
