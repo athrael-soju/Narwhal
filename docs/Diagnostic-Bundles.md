@@ -79,11 +79,11 @@ By default, the bundle excludes `journal.jsonl` and `completion.json`. It replac
 
 In either mode, credential redaction covers the values in:
 
-- recognised credential fields, authorization headers, URL credentials, credential query parameters, and launch arguments
+- recognised credential fields in snake case or camel case, such as `engine_key` and `engineKey`, authorization headers, URL credentials, credential query parameters, and launch arguments
 - `*_env` references in selected JSON sources
 - environment variables whose names identify credentials
 
-Selected credential files get an `excluded` outcome: `.env`, `.env.*`, `*.env`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`, `authorized_keys`, `credentials`, and `credentials.json`.
+Selected credential files get an `excluded` outcome: `*-secrets.*`, which covers the secrets file that `narwhal deploy init` writes beside a fleet, `.env`, `.env.*`, `*.env`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`, `authorized_keys`, `credentials`, and `credentials.json`.
 
 JSON and JSONL exports get field-level redaction that keeps the document structure and `*_env` reference names. In incomplete JSON and free-text logs, retained text ends at the first labelled credential or request field, including multiline and truncated values.
 

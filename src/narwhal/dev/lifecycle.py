@@ -312,15 +312,8 @@ def _fleet_up(root: Path) -> bool:
     state = json.loads((root / "lifecycle.json").read_text())
     if state["phase"] == "stopped":
         return False
-    for record in state["processes"]:
-        try:
-            os.kill(record["identity"]["pid"], 0)
-        except ProcessLookupError:
-            continue
-        except PermissionError:
-            pass
-        return True
-    return False
+    # A recorded PID that another process took since names no process of this fleet.
+    return any(native_engine.owns_process(record["identity"]) for record in state["processes"])
 
 
 def up(root: Path, alongside: bool = False) -> dict:

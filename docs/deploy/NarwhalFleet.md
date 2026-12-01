@@ -319,7 +319,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.recovery` | object | Both |  | How the routers take a failing engine out of placement and back. A field left out keeps the router's default. |
 | `spec.recovery.ejectAfter` | integer | Both |  | Failed checks before an engine leaves placement. Default 3. From 0 to 2147483647. |
 | `spec.recovery.readmitEvery` | integer | Both |  | Ticks between readmission checks. Default 10. From 0 to 2147483647. |
-| `spec.recovery.livenessEvery` | integer | Both |  | Ticks between liveness checks; 0 turns them off. Default 10. From 0 to 2147483647. |
+| `spec.recovery.livenessEvery` | integer | Both |  | Monitor intervals between liveness checks. 0 stops the health probes that eject an engine, and a fleet with an engine contract still checks process identities every 10 monitor intervals. Default 10. From 0 to 2147483647. |
 | `spec.recovery.livenessMisses` | integer | Both |  | Missed liveness checks before an engine leaves. Default 2. From 0 to 2147483647. |
 | `spec.recovery.engineRestartPolicy` | string | Both |  | Restart engines one at a time, or as a whole wave. Default "individual". One of `individual`, `whole_wave`. |
 | `spec.recovery.failureQuarantineS` | string | Both |  | Seconds an engine that failed a request leg stays out of placement; 0 turns it off. Default "0.0". At most 16 characters. |

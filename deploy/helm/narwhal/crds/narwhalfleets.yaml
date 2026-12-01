@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal.example.com/schema-sha256": "3a4a9ec56b675428f0c57cf625106c3f43dafa87ce4a295767a50d18e6641cb7"
+    "narwhal.example.com/schema-sha256": "826abb944f14f33801cc9d176c4e9882e552ba04967232c5f53a965060f54250"
 spec:
   group: "narwhal.example.com"
   names:
@@ -775,7 +775,7 @@ spec:
                       maximum: 2147483647
                     livenessEvery:
                       type: "integer"
-                      description: "Ticks between liveness checks; 0 turns them off. Default 10"
+                      description: "Monitor intervals between liveness checks. 0 stops the health probes that eject an engine, and a fleet with an engine contract still checks process identities every 10 monitor intervals. Default 10"
                       minimum: 0
                       maximum: 2147483647
                     livenessMisses:

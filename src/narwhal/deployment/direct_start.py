@@ -40,6 +40,9 @@ class NominalFigures:
 
 
 class DirectStart(ABC):
+    # The variable from which the engine server reads its API key, or None when it takes none.
+    key_variable: str | None = None
+
     @abstractmethod
     def check(self, binary: Path, runtime: dict[str, Any]) -> str:
         """Return the binary's version; raise ValueError when the runtime section refuses it."""
@@ -69,11 +72,16 @@ class DirectStart(ABC):
         """Return the engine's nominal profile figures from its reply to `probe`."""
 
 
-def measure(start: DirectStart, fleet: dict, runtime: dict) -> dict[str, NominalFigures]:
+def measure(
+    start: DirectStart,
+    fleet: dict,
+    runtime: dict,
+    headers: Mapping[str, str] | None = None,
+) -> dict[str, NominalFigures]:
     """Each engine's figures with every engine serving its full number of requests.
 
     Engines that share a device are measured together, because an engine measured alone
-    reports a speed it loses as soon as its neighbours serve.
+    reports a speed it loses as soon as its neighbours serve. Each request carries `headers`.
     """
     endpoint, body = start.probe(fleet["model"])
     each = start.probe_requests(runtime)
@@ -89,6 +97,7 @@ def measure(start: DirectStart, fleet: dict, runtime: dict) -> dict[str, Nominal
     client = httpx.Client(
         timeout=PROBE_TIMEOUT_S,
         trust_env=False,
+        headers=dict(headers or {}),
         limits=httpx.Limits(max_connections=len(engines)),
     )
     pool = ThreadPoolExecutor(max_workers=len(engines))

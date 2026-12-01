@@ -24,6 +24,9 @@ if TYPE_CHECKING:
     from ..serving.router.routing import NarwhalRouter
 
 log = logging.getLogger("narwhal.monitoring_loop")
+# Monitor intervals between the identity checks of a contracted fleet whose
+# `recovery.liveness_every` is 0. Those sweeps eject no engine for a silent health route.
+IDENTITY_EVERY = 10
 
 MONITOR_STAGES = (
     "controller",
@@ -299,7 +302,11 @@ async def attested(router: NarwhalRouter, engines: list[str]) -> list[str]:
     return [iid for iid, ok in zip(engines, results, strict=True) if ok]
 
 
-async def sweep_liveness(router: NarwhalRouter) -> list[str]:
+async def sweep_liveness(router: NarwhalRouter, *, eject: bool = True) -> list[str]:
+    """Probe each placed engine's health, then check the identities of those that answered.
+
+    Without `eject`, a silent engine counts no miss and stays. Return the engines ejected.
+    """
     misses = router.scheduler.liveness_misses
     live = [
         iid
@@ -331,6 +338,8 @@ async def sweep_liveness(router: NarwhalRouter) -> list[str]:
         if ok is None:
             # Pool exhaustion leaves the engine's miss counter unchanged.
             log.info("liveness %s: probe waited out the control pool; sweep skipped", iid)
+            continue
+        if not eject:
             continue
         misses[iid] = misses.get(iid, 0) + 1
         if misses[iid] < router.cfg.liveness_misses:
@@ -417,11 +426,13 @@ async def monitor_once(router: NarwhalRouter, *, urgent: bool = False) -> Instan
             complete_leaves(router)
     with router.monitoring.stage("transfer_refresh"):
         refresh_consumers(router)
-    if router.cfg.liveness_every and router.scheduler.sweep_due(
-        interval * router.cfg.liveness_every
-    ):
+    every = router.cfg.liveness_every
+    if not every and router.cfg.engine_contract is not None:
+        # A process that replaced an attested one keeps the engine key until a check sees it.
+        every = IDENTITY_EVERY
+    if every and router.scheduler.sweep_due(interval * every):
         with router.monitoring.stage("liveness"):
-            await sweep_liveness(router)
+            await sweep_liveness(router, eject=bool(router.cfg.liveness_every))
     with router.monitoring.stage("telemetry"):
         router.scheduler.refresh_floor_state()
         lp = router.scheduler.pool_load(Role.PREFILL)

@@ -313,12 +313,11 @@ class _Launch:
             ),
             "release": Input(provenance.source_digest(), str(Path(provenance.__file__).parent)),
         }
-        if not self.direct:
-            variable = _key_variable(lifecycle.read(self.root / "fleet.json"))
-            secret = os.environ.get(variable, "") if variable else ""
-            values["engine_key"] = Input.value(
-                {"variable": variable, "key": secret}, variable or "no engine API key"
-            )
+        variable = _key_variable(lifecycle.read(self.root / "fleet.json"))
+        secret = os.environ.get(variable, "") if variable else ""
+        values["engine_key"] = Input.value(
+            {"variable": variable, "key": secret}, variable or "no engine API key"
+        )
         return values
 
     def _announced(
@@ -461,11 +460,11 @@ class _Launch:
         fleet = lifecycle.read(self.root / "fleet.json")
         # The fleet file's recovery settings stay; the router keeps its state in the run.
         fleet.setdefault("recovery", {})["state_path"] = str(self.run / "router-state.json")
+        variable = _key_variable(fleet)
+        if variable:
+            fleet.setdefault("engine", {})["engine_api_key_env"] = variable
         if not self.direct:
             fleet.pop("engine_contract", None)
-            variable = _key_variable(fleet)
-            if variable:
-                fleet.setdefault("engine", {})["engine_api_key_env"] = variable
             allocation = lifecycle.read(self.root / "engine-launch.json")
             for engine in self.engines:
                 lifecycle.write(
@@ -670,6 +669,9 @@ class _Launch:
                         SUPERVISOR.stop(
                             process_group(lifecycle._read_identity(run / "native-process.json"))
                         )
+            # Their sidecars hold the attestation ports that the new engines bind.
+            for number in range(1, len(self.engines) + 1):
+                self._forget(f"sidecar-{number}")
             # An engine that compiles kernels on its first start needs a longer window.
             ready = self.spec["runtime"].get("ready_seconds", READY_SECONDS)
             # Engines on one GPU start as its shared group. Engines on their own GPUs start one
@@ -768,6 +770,15 @@ class _Launch:
         shared.mkdir(mode=0o700)
         threads = direct._threads(self.config["engine_count"])
         environment = start.environment(binary)
+        if engine_key := FleetConfig.load(
+            context.outputs("package") / "fleet.json"
+        ).resolve_engine_key():
+            if start.key_variable is None:
+                raise ValueError(
+                    f"the {self.spec['runtime']['backend']} engines of this template take no "
+                    f"API key: unset {_key_variable(fleet)} to run them without one"
+                )
+            environment[start.key_variable] = engine_key
         groups: dict[str, ProcessGroup] = {}
         try:
             for name, engine in zip(self.engines, fleet["engines"], strict=True):
@@ -804,7 +815,8 @@ class _Launch:
         fleet = lifecycle.read(context.outputs("package") / "fleet.json")
         store = ProfileStore(context.directory / "profiles.json")
         start = direct._direct_start(self.spec)
-        for iid, figures in measure(start, fleet, self.spec["runtime"]).items():
+        headers = FleetConfig.load(context.outputs("package") / "fleet.json").engine_headers()
+        for iid, figures in measure(start, fleet, self.spec["runtime"], headers).items():
             store.put(
                 nominal_profile(
                     iid,

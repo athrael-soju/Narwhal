@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import io
 import json
@@ -97,11 +98,12 @@ class DemoTests(DirectInstance):
             cli._main(["dev", "demo", "--run", str(self.root), "--concurrency", "0"])
         self.assertEqual(stopped.exception.code, 2)
 
-    def demo_command(self, *flags, prepared=True):
+    def demo_command(self, *flags, prepared=True, status="ready"):
         """Run the command with the local target faked. Return the code and the fakes."""
         outcome = {"status": "completed", "failed": self.failed, "requests": 9}
         fleet = object()
         with (
+            patch.object(lifecycle, "status", return_value={"status": status}),
             patch.object(target, "init") as init,
             patch.object(target, "load", return_value=fleet),
             patch.object(target, "prepared", return_value=prepared),
@@ -118,7 +120,7 @@ class DemoTests(DirectInstance):
         self.state("stopped")
         self.failed = 2
         code, init, started, ran, errors = self.demo_command(
-            "--phase-seconds", "5", "--engine-count", "3", "--accelerator", "none"
+            "--phase-seconds", "5", "--engine-count", "3", "--accelerator", "none", status="stopped"
         )
         init.assert_called_once_with(
             self.root, template_name=None, local={"accelerator": "none", "engineCount": 3}
@@ -140,6 +142,31 @@ class DemoTests(DirectInstance):
         code, _, started, _, _ = self.demo_command(prepared=False)
         started.assert_called_once()
         self.assertEqual(code, 0)
+
+    def test_the_command_starts_a_fleet_whose_processes_ended_since_it_was_ready(self):
+        (self.root / target.FLEET_FILE).write_text("written by init")
+        self.state("ready")
+        self.failed = 0
+        code, _, started, _, _ = self.demo_command(status="degraded")
+        started.assert_called_once()
+        self.assertEqual(code, 0)
+
+    def test_cancelling_the_load_ends_the_requests_in_flight(self):
+        arrived = threading.Event()
+
+        async def hang(request):
+            arrived.set()
+            await asyncio.sleep(60)
+
+        load = demo.Load("http://router.test", "served", {}, 60.0, 2, httpx.MockTransport(hang))
+        sender = threading.Thread(target=load.run, daemon=True)
+        sender.start()
+        self.assertTrue(arrived.wait(5))
+        load.cancel()
+        sender.join(5)
+        self.assertFalse(sender.is_alive())
+        self.assertIsNone(load.error)
+        self.assertTrue(load.done.is_set())
 
     def test_the_command_leaves_an_existing_fleet_file_to_its_own_settings(self):
         (self.root / target.FLEET_FILE).write_text("written by init")

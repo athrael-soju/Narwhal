@@ -40,24 +40,32 @@ _SECRET_KEY = re.compile(
     r"(?:password|passwd|secret|token|api[_-]?key|authorization|private[_-]?key|credential)",
     re.I,
 )
+# Field names are matched in snake case, so `engineKey` reads as `engine_key`.
 _SECRET_FIELD = re.compile(
-    r"(?:^|[_-])(?:password|passwd|secret|token|api[_-]?key|authorization|"
-    r"private[_-]?key|credential[s]?|access[_-]?key)$",
+    r"(?:^|[_-])(?:password[s]?|passwd|secret|token|api[_-]?key|authorization|"
+    r"private[_-]?key|credential[s]?|access[_-]?key|engine[_-]?key)$",
     re.I,
 )
+_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _REQUEST_KEY = re.compile(
     r"^(?:messages|prompt|content|completion|request_body|response_body|text|input|output)$",
     re.I,
 )
 _SENSITIVE_TEXT = re.compile(
-    r"(?i)(?:[\"']?(?:[\w-]*[_-])?(?:password|passwd|secret|token|api[_-]?key|"
-    r"authorization|private[_-]?key|credential[s]?|access[_-]?key)[\"']?\s*[:=]\s*)"
+    r"(?i)(?:[\"']?(?:[\w-]*[_-])?(?:password[s]?|passwd|secret|token|api[_-]?key|"
+    r"authorization|private[_-]?key|credential[s]?|access[_-]?key|engine[_-]?key)[\"']?"
+    r"\s*[:=]\s*)"
 )
 _REQUEST_TEXT = re.compile(
     r"(?i)(?:\b(?:messages|prompt|content|completion|request_body|response_body|text|input|"
     r"output)[\"']?\s*[:=]\s*)"
 )
 _REDACTED = "[REDACTED]"
+
+
+def _secret_field(name: str) -> bool:
+    """Return whether a field or argument name holds a credential, in any of its spellings."""
+    return bool(_SECRET_FIELD.search(_CAMEL_BOUNDARY.sub("_", name)))
 
 
 def _now() -> str:
@@ -80,7 +88,7 @@ class Redactor:
                 if str(key).endswith("_env") and isinstance(item, str):
                     if secret := os.environ.get(item):
                         self.secrets.add(secret)
-                elif _SECRET_FIELD.search(str(key)) and isinstance(item, str) and item:
+                elif _secret_field(str(key)) and isinstance(item, str) and item:
                     self.secrets.add(item)
                 self.references(item)
         elif isinstance(value, list):
@@ -111,7 +119,7 @@ class Redactor:
             for key, item in value.items():
                 if str(key).endswith("_env") and isinstance(item, str):
                     result[key] = item
-                elif _SECRET_FIELD.search(str(key)) or (
+                elif _secret_field(str(key)) or (
                     not self.include_request_content and _REQUEST_KEY.fullmatch(str(key))
                 ):
                     result[key] = _REDACTED
@@ -131,7 +139,7 @@ class Redactor:
                     hide_next = (
                         isinstance(item, str)
                         and item.startswith("--")
-                        and bool(_SECRET_FIELD.search(item.removeprefix("--")))
+                        and _secret_field(item.removeprefix("--"))
                     )
             return result_list
         return self.text(value) if isinstance(value, str) else value
@@ -176,8 +184,10 @@ def _write(path: Path, data: bytes) -> None:
 
 
 def _credential_file(path: Path) -> bool:
+    # `narwhal deploy init` writes a fleet's secrets beside it as `<fleet>-secrets.yaml`.
     return (
-        path.name == ".env"
+        path.stem.endswith("-secrets")
+        or path.name == ".env"
         or path.name.startswith(".env.")
         or path.suffix.lower() in {".env", ".pem", ".key", ".p12", ".pfx"}
         or path.name

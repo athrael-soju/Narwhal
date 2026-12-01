@@ -205,7 +205,14 @@ SETTINGS: tuple[Setting, ...] = (
     ),
     _s("recovery.eject_after", "int", 3, "Failed checks before an engine leaves placement"),
     _s("recovery.readmit_every", "int", 10, "Ticks between readmission checks"),
-    _s("recovery.liveness_every", "int", 10, "Ticks between liveness checks; 0 turns them off"),
+    _s(
+        "recovery.liveness_every",
+        "int",
+        10,
+        "Monitor intervals between liveness checks. 0 stops the health probes that eject an "
+        "engine, and a fleet with an engine contract still checks process identities every 10 "
+        "monitor intervals",
+    ),
     _s("recovery.liveness_misses", "int", 2, "Missed liveness checks before an engine leaves"),
     _s(
         "recovery.engine_restart_policy",
