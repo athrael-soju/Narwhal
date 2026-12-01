@@ -263,6 +263,36 @@ class ReleaseTriggerTests(unittest.TestCase):
             'gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" "${upload[@]}"', attached
         )
 
+    def test_the_sign_job_checks_each_pushed_artifact_before_it_signs(self) -> None:
+        steps = self.jobs["sign"]["steps"]
+        checked = [
+            index
+            for index, step in enumerate(steps)
+            if "release_artifacts.py check-pushed" in step.get("run", "")
+        ]
+        self.assertEqual(len(checked), 1)
+        for step in steps[: checked[0]]:
+            self.assertFalse(publishes({"steps": [step]}), step)
+        self.assertTrue(any(publishes({"steps": [step]}) for step in steps[checked[0] :]))
+        script = " ".join(steps[checked[0]]["run"].replace("\\\n", " ").split())
+        for argument in (
+            '--version "$VERSION"',
+            '--manifest "$RUNNER_TEMP/manifest/narwhal-release-manifest.json"',
+            '--image "narwhal=$IMAGE@$DIGEST"',
+            '--image "narwhal-host=$HOST_IMAGE@$HOST_DIGEST"',
+            '--chart "narwhal=$CHARTS/narwhal@$NARWHAL_CHART_DIGEST"',
+            '"${held[@]}"',
+            'held=(--held "$RUNNER_TEMP/held/narwhal-release-manifest.json")',
+        ):
+            self.assertIn(argument, script)
+        # Only a release that does not exist yet reads as one that holds no manifest.
+        self.assertIn('elif ! grep -q "release not found"', script)
+        env = self.jobs["sign"]["env"]
+        self.assertEqual(env["VERSION"], "${{ needs.inspect.outputs.version }}")
+        self.assertEqual(env["DIGEST"], "${{ needs.image.outputs.digest }}")
+        self.assertEqual(env["HOST_DIGEST"], "${{ needs.image.outputs.host-digest }}")
+        self.assertEqual(env["NARWHAL_CHART_DIGEST"], "${{ needs.charts.outputs.narwhal }}")
+
     def test_the_manifest_names_the_chart_and_the_sign_job_bundles_it(self) -> None:
         written = "\n".join(step.get("run", "") for step in self.jobs["manifest"]["steps"])
         self.assertEqual(written.count("--chart "), 1)

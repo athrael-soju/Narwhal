@@ -493,11 +493,12 @@ Before the `publish` job creates the GitHub release, the same workflow publishes
 - `charts` writes the release manifest's images with `tools/maintenance/release_artifacts.py`. The images are both narwhal images and the upstream images that `src/narwhal/deployment/release_manifest.py` pins. Each has its digest and, for each platform, its manifest and config digests from the registry. The job packages the narwhal chart at the release version and appVersion, with its CRD and dashboard. It sets every image default to the manifest's image, checks the package, and pushes it to `oci://ghcr.io/athrael-soju/charts`. When GHCR already holds a chart at the version, the job pulls it, checks it against the same images and keeps it.
 - `manifest` writes `narwhal-release-manifest.json` with the images' and the chart's digests.
 - `sign` runs these steps:
-    1. It signs both images and the chart keylessly with cosign, as the workflow's GitHub OIDC identity.
-    2. It attaches each image's SPDX SBOM from syft as a signed attestation.
-    3. It attests each image's SLSA build provenance.
-    4. It signs the manifest into `narwhal-release-manifest.json.sigstore.json` with `cosign sign-blob`.
-    5. It runs the `cosign verify` and `cosign verify-blob` of [Verifying a release](docs/deploy/Kubernetes.md#verifying-a-release).
+    1. It checks each artifact against this run's build with `release_artifacts.py check-pushed`. GHCR's tag at the version must name the digest that `image` or `charts` passed on, and the manifest must name the same digests. When the GitHub release already holds a manifest, its bytes must equal this run's. A retry can find an image, chart or manifest that an earlier attempt pushed. When one differs, the job stops before it signs and names each artifact that differs.
+    2. It signs both images and the chart keylessly with cosign, as the workflow's GitHub OIDC identity.
+    3. It attaches each image's SPDX SBOM from syft as a signed attestation.
+    4. It attests each image's SLSA build provenance.
+    5. It signs the manifest into `narwhal-release-manifest.json.sigstore.json` with `cosign sign-blob`.
+    6. It runs the `cosign verify` and `cosign verify-blob` of [Verifying a release](docs/deploy/Kubernetes.md#verifying-a-release).
 
   Apart from `pypi`, `sign` is the only job that can request an OIDC token.
 - `attach` uploads the manifest and its bundle to the GitHub release. It skips an asset that is already there. It fails if the release holds a manifest with other bytes, because a fleet pins its SHA-256.
@@ -516,7 +517,7 @@ The rehearsal does the following:
 
 1. It installs the pinned helm, cosign and syft into `local/bin` (`RELEASE_TOOLS` overrides the directory).
 2. It builds both images from the working tree, writes the manifest, and packages the chart with `tools/maintenance/release_artifacts.py`, as the workflow does.
-3. It pushes the images and the chart to a `registry:3` container on a loopback port.
+3. It pushes the images and the chart to a `registry:3` container on a loopback port. It checks each tag and the manifest with `check-pushed`, as the `sign` job does, and checks that `check-pushed` refuses an image digest the run did not build.
 4. It signs them, attaches the SBOMs, and signs the manifest with a cosign key pair that it generates into a temporary directory.
 5. It checks that cosign accepts each signature with that key and refuses it with another key. It checks that cosign refuses the manifest's bundle for changed bytes.
 6. It pulls the narwhal chart back and runs three checks. Every image default names the manifest's image. The chart renders with no values file, with its CRD first. Each built image's ID is one the manifest accepts.
