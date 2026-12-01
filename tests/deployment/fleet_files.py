@@ -1,10 +1,4 @@
-"""Run `narwhal deploy` from a fleet file the tests' deployment variables describe.
-
-The deployment tests describe each fleet as the variables an `.env` held. `main` converts the
-`NARWHAL_` variables of the environment into a fleet file and a secrets file with
-`env_fleets`, and runs the command with `--fleet` and an environment without them. Every test
-that runs through it also checks that a converted fleet gives the stages the variables it gave.
-"""
+"""Run `narwhal deploy` from a fleet file the tests' deployment variables describe."""
 
 from __future__ import annotations
 
@@ -20,14 +14,12 @@ from narwhal.deployment.hosts import write_private
 from narwhal.dev import cli
 from tests.deployment import env_fleets
 
-# The subcommands that read no fleet file.
 _NO_FILE = ("init", "cache-groups")
 
 
 def write(
     env: Mapping[str, str], directory: Path, *, target: str = "ssh"
 ) -> tuple[Path, env_fleets.Converted]:
-    """Write the fleet file, and on SSH hosts its secrets file, that `env` describes."""
     directory.mkdir(parents=True, exist_ok=True)
     secrets = directory / "fleet-secrets.yaml"
     secrets.unlink(missing_ok=True)
@@ -43,8 +35,6 @@ def write(
     return path, converted
 
 
-# The stage commands, which the tests run from a converted fleet file. The subcommands run alone
-# take the variables as the file would give them. `test_fleet_spec` covers their file.
 _STAGE_COMMANDS = ("plan", "run", "status", "down")
 
 
@@ -62,10 +52,7 @@ def argv(arguments: Sequence[str], env: Mapping[str, str] | None = None) -> list
 
 
 def main(arguments: Sequence[str]) -> int:
-    """Run `narwhal <arguments>` from the fleet file the environment's variables describe.
-
-    Those variables are unset, as `narwhal deploy` reads no other input.
-    """
+    """Run `narwhal <arguments>` from the fleet file the environment's variables describe."""
     words = argv(arguments)
     variables = {name: value for name, value in os.environ.items() if name.startswith("NARWHAL_")}
     kept = fleet_spec.workstation(os.environ)
@@ -91,11 +78,7 @@ def main(arguments: Sequence[str]) -> int:
 
 
 def controller_main(arguments: Sequence[str]) -> int:
-    """Run `narwhal <arguments>` with the environment's variables as the ones a fleet file gives.
-
-    The tests that run the fleet controller's stage graph through the SSH target's commands use it,
-    because the controller reads its variables from the fleet in the cluster.
-    """
+    """Run `narwhal <arguments>` with the environment's variables as the ones a fleet file gives."""
     words = [*arguments, "--fleet", os.devnull] if "--fleet" not in arguments else list(arguments)
     variables = {name: value for name, value in os.environ.items() if name.startswith("NARWHAL_")}
 

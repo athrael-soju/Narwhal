@@ -1,10 +1,4 @@
-"""Synthetic engine hosts for fabric qualification tests.
-
-Each host is a directory with its own deployment directory, its own `bin/` that holds only the
-real commands the fabric scripts use and synthetic `ip`, `ss`, `iperf3` and `ib_write_bw`, and
-files that set the state those commands report: interfaces, routes, busy ports, tool versions,
-measured rates and the RDMA GID tables under one shared `sys/` tree.
-"""
+"""Synthetic engine hosts for fabric qualification tests."""
 
 from __future__ import annotations
 
@@ -224,11 +218,7 @@ def layout(model: bytes, launch: bytes, tp: int) -> dict:
 
 
 class Fleet:
-    """The role files an `images` attempt wrote and the engine hosts it copied them to.
-
-    `assignment` lists each host's engine roles. The router shares the first host. With
-    `rdma`, every engine sends KV through its own HCA, named `mlx5_<n>`, port 1, GID index 3.
-    """
+    """The role files an `images` attempt wrote and the engine hosts it copied them to."""
 
     def __init__(
         self,
@@ -254,7 +244,6 @@ class Fleet:
         ]
         self.manifest = {"remote_dir": REMOTE_DIR}
         nodes = [node for host in assignment for node in host]
-        # Engines on one host share its fabric address, as discovery derives it.
         self.address = {
             node: address(index) for index, host in enumerate(assignment, start=1) for node in host
         }
@@ -359,11 +348,7 @@ class Fleet:
         return self.ssh.home(host.id)
 
     def groups_file(self, groups, transfers=None, name="cache-groups") -> Path:
-        """Write the `cache-groups.json` that `narwhal deploy cache-groups` would derive.
-
-        A vLLM representative's geometry source is a workstation copy of its host's captured layout.
-        An SGLang representative's is its `transfers` entry, when given.
-        """
+        """Write the `cache-groups.json` that `narwhal deploy cache-groups` would derive."""
         folder = self.root / name
         folder.mkdir(parents=True, exist_ok=True)
         engines = {}

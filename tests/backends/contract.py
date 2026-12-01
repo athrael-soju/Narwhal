@@ -31,17 +31,13 @@ from tools.measurement import simulated_engine as sim
 
 @dataclass(frozen=True)
 class ContractFixtures:
-    # A metrics scrape and the values the backend's mapping reads from it.
     metrics: str
     kv_capacity: int | None
     cache_block_tokens: int | None
     prefix_cache_hits: int
     transfer_totals: tuple[float, float] | None
-    # Cache event batches as published, with the event type each one decodes to.
     kv_batches: list[tuple[bytes, list[type[CacheEvent] | None]]]
     malformed_kv_batch: bytes
-    # A verified attestation payload and the limits the identity reader takes from it. Its
-    # launch section is the producer launch that handoffs and role switches read.
     attestation: dict[str, Any]
     sequence_limit: int | None
     kv_lease: int | None
@@ -51,16 +47,10 @@ class ContractFixtures:
     memory_args: list[str] = field(default_factory=list)
     memory_fraction: str = ""
     launch_runtime: dict[str, Any] = field(default_factory=dict)
-    # Stdout of the backend's runtime check probe for a launch plan.
     check_output: Callable[[dict], str] | None = None
-    # Writes the evidence a started container's captures leave in an attempt directory, given
-    # the launch directory, the attempt, the plan and the container ID.
     attestation_evidence: Callable[[Path, Path, dict, str], None] | None = None
     startup_log: str = ""
-    # What the started engine answers its attestation captures, given an attempt that
-    # attestation_evidence wrote.
     engine_answers: Callable[[Path], "EngineAnswers"] | None = None
-    # Distributions an engine image reports to discovery, and the .env fields discovery reads.
     image_packages: dict[str, str] = field(default_factory=dict)
     discovery_settings: dict[str, str] = field(default_factory=dict)
 
@@ -90,9 +80,7 @@ def fixtures(backend: str) -> ContractFixtures:
 
 
 CONTAINER_ID = "c" * 64
-# A capture attempt's directory name, as `capture` names one.
 ATTEMPT = "20260101T000000Z-00000000"
-# The serving container's State.StartedAt, and the process start /metrics reports for it.
 CONTAINER_STARTED_AT = "2026-01-01T00:00:00.25Z"
 CONTAINER_STARTED_S = 1767225600.25
 MODEL_CONFIG = {
@@ -163,10 +151,7 @@ def prepared(
     transfer: dict | None = None,
     **environment: str,
 ) -> tuple[Path, dict, str]:
-    """Prepare a two-GPU container or Kubernetes launch, or a native launch on a shared GPU.
-
-    The Kubernetes launch transfers KV over RDMA, unless `transfer` names another.
-    """
+    """Prepare a two-GPU container or Kubernetes launch, or a native launch on a shared GPU."""
     _, env = launcher_inputs(root)
     config = root / "model" / "config.json"
     config.write_text(json.dumps(MODEL_CONFIG))
@@ -209,7 +194,6 @@ class Stages:
         environment = kwargs.get("env")
         self.calls.append(
             {
-                # A probe script passed inline is recorded line by line.
                 "command": [arg.splitlines() if "\n" in arg else arg for arg in command],
                 "stage": kwargs.get("stage"),
                 "log": str(kwargs.get("log")),
@@ -227,7 +211,6 @@ class Stages:
 
 
 def capture_attempt(run: Path) -> Path:
-    """Return a capture attempt directory in the launch directory `run`."""
     attempt = run / "attestation" / ATTEMPT
     attempt.mkdir(parents=True)
     return attempt
@@ -249,20 +232,13 @@ def running_container(image_id: str) -> contextlib.AbstractContextManager:
 class EngineAnswers:
     """What a started engine answers its attestation captures."""
 
-    # JSON bodies, or text, by HTTP route.
     routes: dict[str, Any]
-    # Stdout of each inspection script the captures run, by a tag the script's source holds.
     scripts: dict[str, str] = field(default_factory=dict)
-    # Lines the runtime check's probe logged for the checked plan.
     check_log: str = ""
 
 
 def started_container(root: Path, name: str) -> tuple[Path, Path]:
-    """Start a container engine of backend `name` in `root`.
-
-    Return its launch directory and an attempt, outside it, holding the captures the fixtures
-    expect.
-    """
+    """Start a container engine of backend `name` in `root`."""
     fixture = fixtures(name)
     launcher = load_backend(name).launcher
     assert launcher is not None and fixture.check_output is not None
@@ -283,19 +259,13 @@ def started_container(root: Path, name: str) -> tuple[Path, Path]:
 
 
 class LiveContainer:
-    """A started container as its attestation captures reach it.
-
-    It answers Docker inspection, logs and exec, inspection containers of its image, and the
-    engine's HTTP routes.
-    """
+    """A started container as its attestation captures reach it."""
 
     def __init__(self, run: Path, image_id: str, answers: EngineAnswers, startup_log: str) -> None:
         self.image_id = image_id
         self.answers = answers
         self.started_at = CONTAINER_STARTED_AT
-        # Log text by the container start that wrote it.
         self.logs = [(CONTAINER_STARTED_AT, startup_log)]
-        # Routes that answer 503 once.
         self.unavailable: set[str] = set()
         self.calls: list[dict] = []
         if answers.check_log:
@@ -382,11 +352,7 @@ class LiveContainer:
 
 
 class Engines:
-    """Engines that answer each backend's routes as its simulated engine does.
-
-    Each request is recorded. A rendezvous leg waits for its peer leg, and an engine serves
-    only its live role, so a pair needs the backend's role switch first.
-    """
+    """Engines that answer each backend's routes as its simulated engine does."""
 
     def __init__(self, backend: str, random_fields: tuple[str, ...]) -> None:
         self.protocol = sim.PROTOCOLS[backend]
@@ -414,15 +380,12 @@ class Engines:
         return f"<{name} {number}>"
 
     def masked(self, body: dict, prefix: str = "") -> dict:
-        # A dotted name masks a field inside an object field.
         masked = {}
         for key, value in body.items():
             name = prefix + key
             if name in self.random_fields:
                 masked[key] = self.placeholder(name, value)
             elif key in ("prompt", "prompt_token_ids") and _char_ids(value):
-                # The simulated tokenizer gives one ID per character. The record holds the text it
-                # read.
                 masked[key] = f"<token IDs of {''.join(map(chr, value))!r}>"
             elif isinstance(value, dict):
                 masked[key] = self.masked(value, name + ".")
