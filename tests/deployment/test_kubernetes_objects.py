@@ -982,7 +982,7 @@ DENIED = {
     "app.kubernetes.io/instance": "fleet",
     "app.kubernetes.io/managed-by": "Helm",
     "helm.sh/chart": "narwhal-0.13.0",
-    "argocd.argoproj.io/tracking-id": "narwhal:narwhal.example.com/NarwhalFleet:example/fleet",
+    "argocd.argoproj.io/tracking-id": f"narwhal:{GROUP}/NarwhalFleet:example/fleet",
     "argocd.argoproj.io/instance": "narwhal",
     "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
     "meta.helm.sh/release-name": "narwhal",
@@ -1086,7 +1086,7 @@ class MetadataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid value"):
             objects.metadata(OWNER, "x", "gate", extra={"run": "not a label value"})
         with self.assertRaisesRegex(ValueError, "expected"):
-            Owner.of({"apiVersion": "narwhal.io/v1alpha1", "kind": "NarwhalFleet"})
+            Owner.of({"apiVersion": f"other.{GROUP}/v1alpha1", "kind": "NarwhalFleet"})
         with self.assertRaisesRegex(ValueError, "uid"):
             Owner("fleet", "", "example")
 

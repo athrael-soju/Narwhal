@@ -21,7 +21,7 @@ from unittest.mock import patch
 import yaml
 
 from narwhal.backends import load
-from narwhal.deployment import run_record
+from narwhal.deployment import fleet_resource, run_record
 from narwhal.deployment.deploy import InputError
 from narwhal.dev import direct, downloads, launch, lifecycle, target
 from narwhal.dev.cli import RETIRED, main
@@ -49,7 +49,7 @@ def run_cli(*argv):
 
 def fleet_document(local, **spec):
     return {
-        "apiVersion": "narwhal.example.com/v1alpha1",
+        "apiVersion": fleet_resource.API_VERSION,
         "kind": "NarwhalFleet",
         "metadata": {"name": "fleet"},
         "spec": {"local": local, **spec},

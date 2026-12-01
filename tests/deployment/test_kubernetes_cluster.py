@@ -10,7 +10,7 @@ from typing import ClassVar
 
 import httpx2
 
-from narwhal.deployment import kubernetes_objects, kubernetes_target
+from narwhal.deployment import fleet_resource, kubernetes_objects, kubernetes_target
 from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,
     CONFIG_MAP_BYTES,
@@ -36,7 +36,9 @@ from tests.deployment.kubernetes_cluster import (
 )
 
 NS = "team"
-FLEET = custom_kind("narwhal.example.com", "v1alpha1", "NarwhalFleet", "narwhalfleets")
+FLEET = custom_kind(
+    fleet_resource.GROUP, fleet_resource.VERSION, fleet_resource.KIND, fleet_resource.PLURAL
+)
 GATE = "example.com/placement"
 _ITEM = {"type": "object", "properties": {"name": {"type": "string"}, "image": {"type": "string"}}}
 # A structural schema in the shape of a NarwhalFleet. It stands in for the CRD in the narwhal
@@ -75,9 +77,9 @@ FLEET_SCHEMA = {
 FLEET_CRD = {
     "apiVersion": "apiextensions.k8s.io/v1",
     "kind": "CustomResourceDefinition",
-    "metadata": {"name": "narwhalfleets.narwhal.example.com"},
+    "metadata": {"name": fleet_resource.CRD_NAME},
     "spec": {
-        "group": "narwhal.example.com",
+        "group": fleet_resource.GROUP,
         "scope": "Namespaced",
         "names": {"kind": "NarwhalFleet", "plural": "narwhalfleets", "singular": "narwhalfleet"},
         "versions": [
@@ -501,7 +503,7 @@ class GarbageCollectionTests(StoreTest):
         for name, wrong in (
             ("right", {}),
             ("wrong-kind", {"kind": "Deployment", "apiVersion": "apps/v1"}),
-            ("wrong-version", {"apiVersion": "narwhal.example.com/v1"}),
+            ("wrong-version", {"apiVersion": f"{fleet_resource.GROUP}/v1"}),
             ("wrong-name", {"name": "other"}),
         ):
             self.store.create(config_map(name, ownerReferences=[{**right, **wrong}]))
@@ -1193,7 +1195,7 @@ class PruningTests(StoreTest):
         self.assertEqual(self.store.last_warnings, ['unknown field "spec.unknown"'])
 
     def test_the_crd_is_served_and_stored(self):
-        stored = self.store.get(CRD, None, "narwhalfleets.narwhal.example.com")
+        stored = self.store.get(CRD, None, fleet_resource.CRD_NAME)
         self.assertEqual(stored["spec"]["versions"][0]["schema"]["openAPIV3Schema"], FLEET_SCHEMA)
         self.assertEqual(self.store.kind_of(fleet()), FLEET)
 
@@ -1407,7 +1409,7 @@ class TransportTests(StoreTest):
         )
         self.assertEqual(forced.json()["spec"]["slo"]["ttftS"], 5)
         yaml_body = (
-            "apiVersion: narwhal.example.com/v1alpha1\nkind: NarwhalFleet\n"
+            f"apiVersion: {fleet_resource.API_VERSION}\nkind: NarwhalFleet\n"
             "metadata:\n  name: fleet\nspec:\n  slo:\n    ttftS: 5\n"
         )
         self.assertEqual(
