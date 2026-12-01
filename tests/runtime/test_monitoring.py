@@ -338,28 +338,88 @@ class MonitoringPassTests(unittest.IsolatedAsyncioTestCase):
             self.router.lifecycle.records.clear()
             self.router.scheduler.draining.clear()
             self.router.scheduler.ejected["e0"] = self.router._clock() - 100
+            control = [True]
+
+            async def validate(*_args, outcome=outcome, fenced=fenced, control=control, **_kwargs):
+                # A fenced case loses the lease while validation runs.
+                control[0] = not fenced
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome
+
             with self.subTest(outcome=outcome, fenced=fenced), ExitStack() as stack:
                 stack.enter_context(
                     patch.object(self.router.engines, "healthy", new=AsyncMock(return_value=True))
                 )
                 stack.enter_context(patch.object(monitoring, "attested", new=answering))
                 stack.enter_context(
-                    patch.object(monitoring, "controls_fleet", return_value=not fenced)
-                )
-                stack.enter_context(
                     patch.object(
                         monitoring,
-                        "validate_readmission",
-                        new=AsyncMock(
-                            side_effect=outcome if isinstance(outcome, Exception) else None,
-                            return_value=outcome,
-                        ),
+                        "controls_fleet",
+                        side_effect=lambda _r, control=control: control[0],
                     )
                 )
+                stack.enter_context(patch.object(monitoring, "validate_readmission", new=validate))
                 stack.enter_context(self.assertLogs("narwhal.monitoring_loop", level="WARNING"))
                 self.assertEqual(await readmit(self.router, 0), [])
             self.assertEqual(self.router.lifecycle.records["e0"].state, "blocked")
             self.assertIn("e0", self.router.scheduler.ejected)
+
+    async def test_a_router_that_does_not_control_the_fleet_runs_no_monitoring_pass(self):
+        """A primary whose lease lapsed waits like a standby, before its fence."""
+        self.router.cfg.monitor_interval_s = 0.01
+        lease = self.enterContext(patch.object(self.router, "lease", create=True))
+        lease.valid.return_value = False
+        with (
+            patch.object(monitoring, "monitor_once", new=AsyncMock()) as periodic,
+            patch.object(monitoring, "urgent_control_once", new=AsyncMock()) as urgent,
+        ):
+            task = asyncio.create_task(monitoring.monitor_loop(self.router))
+            self.router.control_wakeup.set()
+            await asyncio.sleep(0.1)
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+        self.assertFalse(self.router.standby)
+        periodic.assert_not_awaited()
+        urgent.assert_not_awaited()
+
+    async def test_a_router_that_loses_control_during_the_health_probes_acts_on_no_engine(self):
+        """Neither recovery nor liveness ejects, releases or validates an engine after a fence."""
+        self.router.cfg.engine_contract = fleet(
+            self.router.cfg.profiles_path.parent
+        ).engine_contract
+        self.router.cfg.liveness_misses = 1
+        self.router.scheduler.eject("e0", "liveness")
+        lease = self.enterContext(patch.object(self.router, "lease", create=True))
+        lease.valid.return_value = True
+
+        async def fence(_url):
+            lease.valid.return_value = False
+            return False
+
+        validate = AsyncMock(return_value=ValidationOutcome(starts={"e0": 101}))
+        with (
+            patch.object(self.router.engines, "healthy", new=AsyncMock(side_effect=fence)),
+            patch.object(monitoring, "validate_readmission", new=validate),
+        ):
+            self.assertEqual(await sweep_liveness(self.router), [])
+        self.assertNotIn("e3", self.router.scheduler.ejected)
+        lease.valid.return_value = True
+
+        async def healthy(_url):
+            lease.valid.return_value = False
+            return True
+
+        with (
+            patch.object(self.router.engines, "healthy", new=AsyncMock(side_effect=healthy)),
+            patch.object(monitoring, "attested", new=answering),
+            patch.object(monitoring, "validate_readmission", new=validate),
+        ):
+            self.assertEqual(await readmit(self.router, 0), [])
+        validate.assert_not_awaited()
+        self.assertNotIn("e0", self.router.lifecycle.records)
+        self.assertIn("e0", self.router.scheduler.ejected)
 
     async def test_a_failed_automatic_recovery_is_tried_again_with_backoff_until_it_passes(self):
         # Two engines that come back with their node fail one fabric check 8 s after the node
