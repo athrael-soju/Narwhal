@@ -15,11 +15,7 @@ class CheckFailed(ValueError):
 
 
 def evidence_directory(out: Path, names: Iterable[str]) -> Path:
-    """Create `out` at mode 0700 when absent, and refuse it when it holds any of `names`.
-
-    The stage runner passes each attempt its own directory, which already exists, so `out`
-    may exist. The function never overwrites an earlier attempt's evidence in it.
-    """
+    """Create `out` at mode 0700 when absent, and refuse it when it holds any of `names`."""
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     for name in names:
         path = out / name

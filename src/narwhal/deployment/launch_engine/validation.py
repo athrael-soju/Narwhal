@@ -1,8 +1,6 @@
 """The `narwhal-engine` actions that validate an engine host and its live engine.
 
-`inspect-host` runs before `prepare`, and `probe` after the engine starts. Each writes its
-evidence into an `--out` directory and refuses to overwrite earlier evidence there. A failed
-check exits 1, and with `--format json` reports `failed_gate`.
+A failed check exits 1, and with `--format json` reports `failed_gate`.
 """
 
 from __future__ import annotations

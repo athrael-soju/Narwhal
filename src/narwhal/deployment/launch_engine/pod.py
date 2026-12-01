@@ -1,17 +1,6 @@
 """Run the steps of a Kubernetes engine pod with the Python of the unmodified engine image.
 
-The launch delivers this module to the pod in a ConfigMap, with checkpoint.py, verdict.py and
-the backend's probe reader (as probe_reader.py). All import only the standard library. The
-bootstrap checks each against its SHA-256, then runs this module in isolated mode. Each step
-takes its arguments after its name:
-
-- `checkpoint <sidecar user>` gives the pod's directory to the sidecar's user and records the
-  tree digest of the model files the pod serves.
-- `runtime-check <seconds> <probe arguments>` runs the probe in that budget and records its verdict.
-- `serve <credential variables> <engine arguments>` judges the records again, then replaces
-  itself with the engine. It redacts each comma-separated credential variable from the output.
-
-The records go to the pod's own directory, which the sidecar serves to the engine-check Job.
+Delivered in a ConfigMap with checkpoint.py, verdict.py and probe_reader.py, all stdlib-only.
 """
 
 from __future__ import annotations
@@ -28,31 +17,24 @@ from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
 
-# The pod's paths below lie under the directory that holds the pod-step directory: / in the
-# pod, and a directory of its own when a test runs the steps.
+# Pod paths lie under /, or under a directory of its own when a test runs the steps.
 ROOT = Path(__file__).parent.parent
 HOOKS = Path("/narwhal-hooks")
 TOOLS = Path("/narwhal-pod")
 STATE = Path("/narwhal-state")
 MODEL = Path("/model")
-# The volume the engine container shares with its attestation sidecar.
 ENGINE = Path("/narwhal-engine")
 PROC = Path("/proc")
 VERBS_DEVICES = Path("/dev/infiniband")
 VERBS_CLASS = Path("/sys/class/infiniband_verbs")
 CHECKPOINT_RECORD = "checkpoint.json"
 RUNTIME_RECORD = "runtime-check.json"
-# An engine process's directory in the engine volume holds the outputs of the backend's
-# inspections, the engine's output, and the KV cache layout the cache capture hook writes.
 INSPECTIONS_RECORD = "inspections.json"
 STARTUP_LOG = "startup.log"
-# The engine's output the startup log keeps: its start, which the attestation reads. The rest
-# reaches the container's output alone, which the kubelet rotates.
+# The startup log keeps the engine's start, which the attestation reads; the rest is not kept.
 STARTUP_LOG_BYTES = 16 * 1024 * 1024
-# The line that ends a startup log that reached STARTUP_LOG_BYTES.
 STARTUP_LOG_FULL = b"[narwhal: the startup log ends here; the container's output holds the rest]\n"
 CACHE_LAYOUT = "cache-layout.json"
-# The backend's inspections, delivered with the pod steps when the backend has any.
 INSPECTIONS_MODULE = "inspections"
 # The pod specification sets both from the downward API.
 POD_UID_ENV = "NARWHAL_POD_UID"
@@ -106,8 +88,7 @@ def record_header(plan_sha256: str) -> dict:
 
 
 def write_record(name: str, record: dict) -> None:
-    # A restarted pod sandbox runs its init containers again. The latest record replaces the
-    # earlier one, and `narwhal-engine check` keeps each copy it reads.
+    # A restarted pod sandbox runs its init containers again; `narwhal-engine check` keeps each.
     pending = local(STATE) / f".{name}.{os.getpid()}"
     pending.write_text(json.dumps(record, indent=2) + "\n")
     os.replace(pending, local(STATE) / name)
@@ -126,9 +107,7 @@ def network_device(plan: dict) -> dict:
 def transfer_device(plan: dict) -> dict:
     """Return the HCA the RDMA device plugin allocated to this container, at the plan's port.
 
-    For a ucx_tcp plan, which holds no HCA, return its network interface. The container sends KV
-    through no HCA but the one the plan names, so the fleet's RDMA resource must hold that HCA
-    alone on the node.
+    For a ucx_tcp plan, which holds no HCA, return its network interface.
     """
     if plan["kubernetes"]["hca"] is None:
         return network_device(plan)
@@ -187,10 +166,7 @@ def fail(message: str) -> int:
 
 
 def hand_over(user: int) -> None:
-    """Give the pod's own directory to the sidecar's user.
-
-    The directory keeps its group, root's as the kubelet makes it, and lets that group write.
-    """
+    """Give the pod's own directory to the sidecar's user."""
     directory = local(STATE)
     os.chown(directory, user, -1)
     directory.chmod(0o775)
@@ -211,7 +187,6 @@ def checkpoint(user: int) -> int:
         {
             **header,
             "model_tree_sha256": manifest["model_tree_sha256"],
-            # The attestation sidecar compares the files' status with it, reading no file.
             "status_sha256": manifest["status_sha256"],
             "file_count": manifest["file_count"],
             "bytes_verified": manifest["bytes_verified"],
@@ -306,19 +281,13 @@ def passed_records(plan: dict, plan_sha256: str) -> dict:
 
 
 def process_name() -> str:
-    """Return this process's name in the engine volume: its process ID and start ticks.
-
-    The pod shares one process namespace, so the sidecar sees the engine under the same ID.
-    """
+    """Return this process's name in the engine volume: its process ID and start ticks."""
     stat = local(PROC / "self" / "stat").read_text()
     return f"{stat.split(' ', 1)[0]}-{stat.rsplit(')', 1)[1].split()[19]}"
 
 
 def process_directory() -> Path:
-    """Open this process's directory in the engine volume and remove the earlier directories.
-
-    The engine's user writes the directory. The sidecar runs as its own user and reads it.
-    """
+    """Open this process's directory in the engine volume and remove the earlier directories."""
     root = local(ENGINE)
     name = process_name()
     for entry in root.iterdir():
@@ -334,11 +303,7 @@ def process_directory() -> Path:
 
 
 def inspect(plan: dict, plan_sha256: str, device: dict, directory: Path) -> None:
-    """Run the backend's inspections in this container, and record each one's output.
-
-    The attestation capture reads the record where a container capture runs each inspection
-    in the live container through Docker.
-    """
+    """Run the backend's inspections in this container, and record each one's output."""
     if not (local(TOOLS) / f"{INSPECTIONS_MODULE}.py").exists():
         return
     commands = delivered_module(INSPECTIONS_MODULE).inspections(plan, plan_sha256)
@@ -373,14 +338,9 @@ def inspect(plan: dict, plan_sha256: str, device: dict, directory: Path) -> None
     path.chmod(0o644)
 
 
-# Copies its input to its output, and its first bytes to the file it names, which it creates.
-# The file ends with the line it is given once it holds the number of bytes it is given.
-# The serve step's first argument names the variables that can hold a credential in the
-# engine container, comma-separated: the plan's engine launcher's API key variable and the
-# routers' control token. The pod spec passes them, so the pod steps name no engine.
+# Copies its input to its output and its first bytes to the file it names, then the given line.
 VARIABLE = re.compile(r"[A-Z_][A-Z0-9_]*")
-# The copy replaces each credential, as its value and as Python and JSON quote it, wherever it
-# appears. A chunk that ends in what could start one holds that tail until the next chunk.
+# The copy replaces each credential as its value and as Python and JSON quote it, across chunk ends.
 TEE = """import json, os, sys
 log = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
 room, full = int(sys.argv[2]), sys.argv[3].encode()
@@ -430,8 +390,7 @@ emit(pending)
 def tee_command(path: Path, variables: Sequence[str]) -> list[str]:
     """Return the copy's command, which reads credential values from the inherited environment.
 
-    The command names the credential variables, so its argument list holds no credential. The
-    copy in `path` stops at STARTUP_LOG_BYTES.
+    The command names the credential variables, so its argument list holds no credential.
     """
     full = STARTUP_LOG_FULL.decode()
     return [
@@ -450,7 +409,7 @@ def tee_command(path: Path, variables: Sequence[str]) -> list[str]:
 def tee(path: Path, variables: Sequence[str]) -> None:
     """Send the output of this process, then of the engine, to the container's output and `path`.
 
-    Each credential the container holds is redacted. `path` keeps the first STARTUP_LOG_BYTES.
+    Each credential the container holds is redacted.
     """
     reader, writer = os.pipe()
     subprocess.Popen(tee_command(path, variables), stdin=reader)
@@ -473,8 +432,7 @@ def serve(variables: list[str], arguments: list[str]) -> int:
         return fail(str(error))
     if device != checked.get("transfer_device"):
         return fail("the allocated HCA differs from the HCA the runtime check recorded")
-    # The kubelet restarts this container without its init containers. Each start judges the
-    # recorded probe output again and does not trust the recorded verdict.
+    # The kubelet restarts this container without its init containers, so each start re-judges.
     try:
         judged = judge(plan, device, checked["stdout"])
     except ValueError as error:
@@ -485,7 +443,6 @@ def serve(variables: list[str], arguments: list[str]) -> int:
     inspect(plan, plan_sha256, device, directory)
     os.environ["UCX_NET_DEVICES"] = device["ucx_net_devices"]
     if "cache_capture_sha256" in plan:
-        # The cache capture hook records the KV cache layout, as a container start enables it.
         os.environ.update(
             NARWHAL_CAPTURE_CACHE="1",
             NARWHAL_CACHE_PLAN=str(HOOKS / "launch.json"),

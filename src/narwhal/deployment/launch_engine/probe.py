@@ -1,13 +1,4 @@
-"""`narwhal-engine probe`: prove that a checked plan's engine serves over HTTP.
-
-The probe first requires the engine that `start` recorded to run unchanged: the same container
-on its first start, or the same native process. It then reads the engine's health, its version
-and its model list. The version must equal the checked version. The model list must name the
-plan's served model. As the backend's `LiveProbe` declares, the probe reads the process start
-from /metrics, which must be the recorded engine's start, and sends one completion. Each
-response goes to the output directory as it arrives, so a failed probe keeps the responses that
-led to its failure.
-"""
+"""`narwhal-engine probe`: prove that a checked plan's engine serves over HTTP."""
 
 from __future__ import annotations
 
@@ -29,7 +20,7 @@ from .runtime import digest
 
 SCHEMA = "narwhal.engine-probe"
 RECORD = "probe.json"
-# Seconds each request may take, including the completion on an engine that just started.
+# Seconds per request, including the completion on an engine that just started.
 REQUEST_TIMEOUT_S = 60.0
 COMPLETION = {"prompt": "The sea is", "max_tokens": 32, "temperature": 0}
 
@@ -60,8 +51,7 @@ def probe(
         raise ValueError("probe does not apply to a Kubernetes plan; the kubelet starts its pod")
     require_checked(run, plan)
     checked = read_checked(run)
-    # An endpoint answers for whichever process holds its port. Binding the probe to the started
-    # engine keeps a stale engine from passing for a run whose own start failed.
+    # An endpoint answers for whichever process holds its port; bind the probe to the started one.
     try:
         engine = live_identity(run, plan, checked)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -125,9 +115,7 @@ async def _requests(
     ) as client:
         health = _ok(await client.get(f"{base}/health"))
         write_bytes(out / "health.txt", health.content)
-        # The backend's reader takes the version from the route its engine publishes it on,
-        # and returns only the version, because a route such as /server_info carries the
-        # engine's API keys too.
+        # The reader returns only the version: a route such as /server_info carries API keys too.
         try:
             version = await identity.version(client, base)
         except httpx.HTTPStatusError as error:
