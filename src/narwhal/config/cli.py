@@ -50,7 +50,10 @@ def run(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as exc:
         if json_mode():
             raise
-        print(str(exc), file=sys.stderr)
+        cause = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+        if not cause.startswith(f"{args.fleet}: "):
+            cause = f"{args.fleet}: {cause}"
+        print(f"narwhal: config {args.action}: {cause}", file=sys.stderr)
         return 2
     result = inspect_config(config, args.fleet)
     set_data(result)

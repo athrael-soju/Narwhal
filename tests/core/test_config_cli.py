@@ -242,6 +242,22 @@ class ConfigCliTests(unittest.TestCase):
                 self.assertIn(str(self.path), stderr)
                 self.assertIn("schema version 99", stderr)
 
+    def test_a_text_failure_is_one_line_naming_the_command_and_the_fleet(self):
+        self.path.write_text('{"schema": "narwhal.fleet", "schema_version": 99}')
+        loader = self.run_command("validate")[2]
+        self.path.write_text("{\n")
+        malformed = self.run_command("inspect")[2]
+        self.path.unlink()
+        missing = self.run_command("validate")[2]
+        for stderr, action in ((loader, "validate"), (malformed, "inspect"), (missing, "validate")):
+            with self.subTest(stderr=stderr):
+                self.assertEqual(len(stderr.splitlines()), 1, stderr)
+                self.assertTrue(stderr.startswith(f"narwhal: config {action}: {self.path}: "))
+                self.assertNotIn(f"{self.path}: {self.path}", stderr)
+        self.assertEqual(
+            missing, f"narwhal: config validate: {self.path}: No such file or directory\n"
+        )
+
     def test_artifact_paths_preserve_literal_home_and_environment_syntax(self):
         self.raw["profiles"] = {"path": "~/profiles.json"}
         self.raw["recovery"] = {"state_path": "${CONFIG_STATE_DIR}/state.json"}
