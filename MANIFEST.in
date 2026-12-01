@@ -1,8 +1,5 @@
-# Explicit paths keep private fleet overrides, Helm values and run artifacts out of the sdist.
+# tests/maintenance/test_supply_chain.py fails when a tracked file under deploy/ or tests/ is missing.
 # deploy/ is listed file by file because an untracked values file there would match a pattern.
-# The package modules and the package data in pyproject.toml join the sdist without a line here.
-# tests/maintenance/test_supply_chain.py fails when a tracked file under deploy/ or tests/ is
-# missing. The image build files and the dev container stay in the repository.
 include LICENSE NOTICE CITATION.cff CHANGELOG.md CONTRIBUTING.md
 include Makefile .gitignore .pre-commit-config.yaml
 include .release-please-manifest.json release-please-config.json
