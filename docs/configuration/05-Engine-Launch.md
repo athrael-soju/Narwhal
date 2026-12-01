@@ -32,11 +32,7 @@ The generated fleet references the derived variables:
 }
 ```
 
-Discovery adds one fleet record per engine.
-
 A fleet you write by hand can hold a single engine, with both [role floors](02-Serving-and-Role-Control.md#role-floors) at `1`.
-
-Keep per-site fleet files private, as [Configuration provenance and publication](06-Fabric-and-Operations.md#configuration-provenance-and-publication) describes.
 
 Run the profiling, preflight and serving commands by hand in the [router-role shell](../deploy/02-Install.md#opening-a-role-shell), whose role environment sets `NARWHAL_FLEET`, and pass `--fleet "$NARWHAL_FLEET"`.
 
@@ -52,8 +48,6 @@ The file holds one launch record per `engine-<n>` role. Discovery builds each re
 - the [launch policy](../deploy/01-Discover.md#confirming-the-launch-policy) in the fleet's `spec.engines.launch` entries
 
 Discovery also writes `engine-launch.sources.json` beside the file. That file maps each role to its inspection file and policy source.
-
-The [launch-record example](https://github.com/athrael-soju/Narwhal/blob/main/config/engine-launch.example.json) shows a complete record.
 
 To change GPU allocation or runtime policy, change the `spec.engines.launch` entry and run `narwhal deploy run` again. A changed entry reruns `discover` and every stage after it. When you run `discover` alone, move the previous generated files aside, then rerun it with a new `--out` directory.
 
@@ -86,10 +80,7 @@ With `ucx_rdma`, the launcher sets `UCX_SHM_DEVICES=none` and the GPU transport 
 
 On vLLM, an engine has CUDA IPC peers when `transfer.gpu_tls` is `cuda` and the engine shares a GPU or can see another engine's GPUs. [Peer memory release](../concepts/03-Failure-and-State.md#peer-memory-release) depends on `UCX_CUDA_IPC_CACHE` in `runtime.environment`.
 
-When preparation reports an error in a fleet file input or a remote prerequisite:
-
-1. Fix the input or prerequisite.
-2. Prepare a new run.
+After an error in a fleet file input or a remote prerequisite, fix it and prepare a new run.
 
 
 ## Runtime launch records and image verification
@@ -161,9 +152,9 @@ The launcher sets `--page-size 1`, `--attention-backend triton`, `--stream-inter
 
 At engine start, the launcher passes `NARWHAL_KV_SIDE_CHANNEL_PORT` as `--disaggregation-bootstrap-port`. It passes the engine credential, if any, as `--api-key`.
 
-The launch wrapper runs SGLang's server in its own process. It adds `--api-key` only to the server's in-memory arguments, so the key appears in no process's command line. `ps` shows those command lines to every user on the host.
+The launch wrapper runs SGLang's server in its own process. It adds `--api-key` only to the server's in-memory arguments, so the key appears in no process's command line.
 
-SGLang logs its arguments at startup. The wrapper replaces the key with `[REDACTED]` in everything the server's process logs or writes to stdout and stderr. `docker logs` and `kubectl logs` show that output.
+SGLang logs its arguments at startup. The wrapper replaces the key with `[REDACTED]` in everything the server's process logs or writes to stdout and stderr.
 
 Prefill and decode engines must use the same page size. A decode engine that connects to a prefill engine with a different page size fails with `Page size mismatch`.
 
@@ -175,13 +166,13 @@ An engine that holds KV pages from an aborted transfer refuses a switch with `in
 
 While prefix caching is on, the launcher also adds `--disaggregation-decode-enable-radix-cache`. A switched decode engine then evicts finished requests to admit new ones.
 
-On SGLang 0.5.23 and later, discovery adds `--decode-attention-backend flashinfer` to every SGLang engine unless the engine arguments set `--decode-attention-backend`. At page size 1, FlashInfer decode attention costs less per KV token in the batch than Triton.
+On SGLang 0.5.23 and later, discovery adds `--decode-attention-backend flashinfer` to every SGLang engine unless the engine arguments set `--decode-attention-backend`.
 
 On an SGLang release before 0.5.23, discovery adds `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule` to every SGLang engine for a model with SSM state. It does not add them when the engine arguments already set `--mamba-radix-cache-strategy` or `NARWHAL_PREFIX_CACHING` is `false`.
 
 With the overlap scheduler on, those releases use `extra_buffer` for a model that supports it. An engine switched to decode then exits under sustained load. On those releases, when your `NARWHAL_ENGINE_ARGS` sets `--mamba-radix-cache-strategy`, set it to `no_buffer` and add `--disable-overlap-schedule`.
 
-`--disaggregation-ib-device` names the InfiniBand devices an engine uses for KV transfer. Without it, SGLang detects the devices itself. The engine arguments are cache inputs. Engines whose `--disaggregation-ib-device` differs fall into different cache groups. [`transfer-measure`](../deploy/04-Qualify-Fabric.md#measuring-kv-handoffs) then finds no peer for them and fails with `no other engine matches it`. Leave the option unset, or give it the same value on every engine of a cache group.
+`--disaggregation-ib-device` names the InfiniBand devices an engine uses for KV transfer. Without it, SGLang detects the devices itself. Engines whose `--disaggregation-ib-device` differs fall into different cache groups. [`transfer-measure`](../deploy/04-Qualify-Fabric.md#measuring-kv-handoffs) then finds no peer for them and fails with `no other engine matches it`. Leave the option unset, or give it the same value on every engine of a cache group.
 
 `narwhal-engine prepare` rejects a native SGLang launch whose model path is a file.
 
@@ -243,8 +234,6 @@ The check fails when the resolved cache-event endpoints differ from `launch.json
 | `node`              | The node that ran the engine pod, for the Kubernetes backend                                                  |
 | `transfer_device`   | The HCA the RDMA device plugin allocated, for the Kubernetes backend, as [`transfer_device`](#transfer-device) describes |
 
-A Kubernetes plan's check runs in its engine pod, as [Kubernetes plans](../cli/Engine.md#kubernetes-plans) describes.
-
 ### Transfer device
 
 `transfer_device` names the HCA that the engine pod sends KV through. The pod's runtime check reads it, and the engine starts only on the same HCA. The stages that measure an engine's KV path take the device to measure from it. The check records the device and does not measure it.
@@ -259,8 +248,6 @@ A Kubernetes plan's check runs in its engine pod, as [Kubernetes plans](../cli/E
 When `peer_release` is `false`, the check prints a warning to recover a crashed engine with a whole-wave restart.
 
 On vLLM, the [live HTTP process check](../deploy/03-Validate-Engines.md#proving-the-live-http-process) compares the engine's `/version` response with `engine_version`. For a native engine, `narwhal-engine start-shared` and `start-native` compare the version from `/version` on vLLM and TensorRT-LLM, or from `/server_info` on SGLang, with the checked version.
-
-Record the application revision, launcher digest and container ID with each deployment.
 
 ### Prefix caching and cache events
 

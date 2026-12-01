@@ -31,7 +31,7 @@ The peer accepts the handoffs and resizes for decode as the engine itself would.
 
 An engine with no such peer would be alone in its cache group, and nothing could decode its handoffs. The stage stops before it reaches a host and names that engine. Add an engine with the same launch inputs, or change the engine's inputs to match another. The runtime settings include the engine arguments, so a per-engine SGLang `--disaggregation-ib-device` leaves each engine without a peer, as [SGLang runtime fields](../configuration/05-Engine-Launch.md#sglang-runtime-fields) describes.
 
-Run alone, the command writes `before.prom`, `after.prom` and `transfer.json` for each engine to `<out>/<role>/`. It also writes `transfer-measure.json` with each engine's peer, record SHA-256 and payload per handoff. [Deriving the groups](03-Validate-Engines.md#deriving-cache-equivalence-groups) reads each engine's `transfer.json` as its measured handoffs. A changed `spec.fabric.workload.promptTokens` repeats the measurement, because the budget refuses a record of another prompt length.
+Run alone, the command writes `before.prom`, `after.prom` and `transfer.json` for each engine to `<out>/<role>/`. It also writes `transfer-measure.json` with each engine's peer, record SHA-256 and payload per handoff. A changed `spec.fabric.workload.promptTokens` repeats the measurement, because the budget refuses a record of another prompt length.
 
 ## Running the qualification
 
@@ -47,7 +47,7 @@ narwhal deploy fabric \
   --groups runs/cache-groups/first-deploy/cache-groups.json --out runs/fabric/first-deploy
 ```
 
-The command takes each group and its representative from the file. It sizes each group's budget as the groups recorded it. On vLLM and TensorRT-LLM it uses the representative's cache layout. On SGLang it uses the representative's transfer record. It refuses groups derived from another run's launch records. It also refuses a layout or record that changed after the groups were derived.
+The command refuses groups derived from another run's launch records. It also refuses a layout or record that changed after the groups were derived.
 
 The command runs `fabric-budget` for each group, then `fabric-edge` for every directed host edge, one at a time. It stops at the first failure and names the edge or role and the cause.
 
@@ -63,15 +63,7 @@ max(handoffs_per_second, burst_handoffs / transfer_budget_seconds) *
 headroom / 1e9
 ```
 
-The defaults suit a first qualification:
-
-| Field                                  | Default |
-| -------------------------------------- | :-----: |
-| `spec.fabric.workload.handoffsPerS`    | 1       |
-| `spec.fabric.workload.promptTokens`    | 1024    |
-| `spec.fabric.workload.burst`           | 1       |
-| `spec.fabric.workload.transferBudgetS` | 1       |
-| `spec.fabric.workload.headroom`        | 1.25    |
+The [defaults](../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) suit a first qualification.
 
 `payload_bytes` comes from the representative. On vLLM and TensorRT-LLM, it is the padded cache pages of a prompt in the captured `cache-layout.json`, summed over every TP rank. On SGLang, it is the mean of the representative's [measured handoffs](#measuring-kv-handoffs). Every directed edge leaving a group's hosts carries the full handoff rate.
 
@@ -102,7 +94,7 @@ When the workload or the cache layout changes, the command recalculates the budg
 
 ## Transfers between engines of one host
 
-With `ucx_tcp`, engines on one host do not send KV over the fabric. The launcher starts them in the host IPC namespace, so UCX moves KV through shared memory or CUDA IPC. With `ucx_rdma`, the launcher sets `UCX_SHM_DEVICES=none` and uses the GPU copy transport, `cuda_copy` or `rocm_copy`, without GPU IPC. Engines on one host then send KV to each other over their HCAs. Give each of those engines its own HCA in `transfer.net_devices`. A Kubernetes engine pod sends through the one HCA that the RDMA device plugin allocated to it.
+With `ucx_tcp`, engines on one host do not send KV over the fabric. The launcher starts them in the host IPC namespace, so UCX moves KV through shared memory or CUDA IPC. With `ucx_rdma`, engines on one host send KV to each other over their HCAs. Give each of those engines its own HCA in `transfer.net_devices`. A Kubernetes engine pod sends through the one HCA that the RDMA device plugin allocated to it.
 
 [Preflight](06-Profile-and-Preflight.md#running-preflight) then checks each such transfer through the transmitting HCA's counters.
 
