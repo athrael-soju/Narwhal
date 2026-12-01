@@ -1,82 +1,11 @@
-{{- /*
-The namespace's admission policy. It keeps write access to the fleet, or to pods in the namespace,
-from running a privileged pod beyond the engine and fabric pods the controller derives. It checks
-every pod, and the pod template of every Job, StatefulSet, Deployment and ReplicaSet, that anyone
-creates or changes in the release's namespace. It holds the rules of the Pod Security baseline
-level. The namespace cannot enforce that level itself, because the engine pods need the host network
-and IPC_LOCK.
-
-- Only the controller's engine StatefulSet and its fabric and transfer-measure gate Jobs, and the
-  pods the StatefulSet and Job controllers make for them, use the host network or add IPC_LOCK. The
-  policy trusts a label only on an object whose requester it trusts: the controller's ServiceAccount
-  for a workload, and the Kubernetes controller that owns a pod. The init container named checkpoint
-  in those engine pods may add CHOWN and FOWNER, to hand the pod's evidence directory to the
-  attestation sidecar's user. No container adds another capability.
-- Only the controller's workloads carry the engine, router, gate and HAProxy labels. The routers'
-  NetworkPolicy admits the last three.
-- Only the controller's Deployment, the ReplicaSets the Deployment controller makes for it and the
-  pods the ReplicaSet controller makes for those run as the controller's ServiceAccount, so no other
-  pod gets the controller's token. The policy takes a Deployment of the controller's name as the
-  controller's only from a requester who may update this policy, as the chart's installer may. So a
-  user with the namespace's edit role can neither change the controller's pod template nor, after
-  `helm uninstall`, make a Deployment of its name. A pod names its ReplicaSet only by name, so the
-  policy takes a ReplicaSet named after the controller's Deployment as one of its own. Only the
-  Deployment controller makes such a ReplicaSet with the controller's ServiceAccount.
-- Only the router StatefulSet the controller applies, and the pods the StatefulSet controller makes
-  for it, run as the routers' ServiceAccount, so no other pod gets the token that renews the router
-  Lease. A pod names its StatefulSet only by name, so the policy takes a pod that the StatefulSet
-  controller makes for a StatefulSet of the routers' name as a router pod. Any StatefulSet that runs
-  as the routers' ServiceAccount is the controller's.
-- Only the controller's gate Jobs, the controller's own Deployment, and the pods and ReplicaSets the
-  Kubernetes controllers make for them mount the state claim, which holds the run directories, their
-  salts and the key check's HMACs. No engine, router or HAProxy pod mounts it, so none of those can
-  hang its node's shutdown on a lost NFS server. Of the pods that mount it, only the controller's
-  own pods mount its root. Every other container mounts it by subPath: a directory under deploy/ or,
-  read-only, a run record or a stage's attempts under runs/. An update that leaves a workload's pod
-  template as it was passes these rules, so the garbage collector can finish a foreground or orphan
-  delete of the controller's Deployment.
-- Only the controller sets an engine pod's checked-launch annotation, the check of the pod's records
-  that its attestation sidecar waits for. No pod is created with one.
-- No one adds an ephemeral container to the controller's pod, or to a pod the controller made, when
-  the container carries a component label that only the controller's workloads carry, runs as the
-  controller's, the routers' or the engines' ServiceAccount, uses the host network or mounts the
-  state claim. A pod's ServiceAccount, host network and volumes cannot change. No update removes or
-  changes a pod's component label once it carries one of the controller's. So neither a relabel nor
-  an edit of the pod opens one of those pods to an ephemeral container.
-- Only the Job controller makes a pod that names a Job as its controller or carries the Job
-  controller's job-name labels, and no update gives a pod either. So a pod that someone else makes
-  cannot pass for an export Job's pod.
-- No pod is privileged, shares the host's process or IPC namespace, binds a host port, or sets an
-  unsafe SELinux type, an unconfined AppArmor profile, an unmasked /proc, an unsafe sysctl, a
-  Windows host process or a RuntimeClass outside runtimeClassNames. Every pod but an engine pod that
-  requests an amd.com GPU resource runs the RuntimeDefault or a Localhost seccomp profile. That
-  engine pod may run unconfined, as the ROCm launch does.
-- Every image is named by registry digest. An update may change a pod's images, so only the
-  controller and a requester who may update this policy change an image of a pod that the ephemeral
-  container rule closes. The controller replaces a pod by deleting it.
-- An engine pod's containers run as the users the controller gives them, whatever the engine image
-  sets. The attestation sidecar runs as sidecarUser in controller.runAsGroup, and every other
-  container runs as root, user and group 0. The pod sets no supplementary group and no fsGroup. An
-  engine image that ran as the sidecar's user would reach its token and evidence through the pod's
-  shared process namespace, and one in a Narwhal group would read what the sidecar shares.
-- The model volume follows the cluster admin's allow-lists, as the controller's check_model_volume
-  does. An NFS export must also lie in modelNfsPathPrefixes, since the policy cannot see the state
-  volume's storage and must not mount it. Every container mounts the model volume read-only, except
-  the controller's model-fetch gate Job and its pods, which write the checkpoint that the model
-  stage fetches. Every other volume is a ConfigMap, Secret, emptyDir, projected, downward API or
-  PersistentVolumeClaim volume, so no other pod mounts a host path.
-
-A pod's spec cannot change after it is created, apart from its images and ephemeral containers, so
-the policy checks an update to a pod for those. `helm uninstall` keeps the policy, so it outlives
-the controller and the workloads the fleet leaves behind.
-*/ -}}
+{{- /* The namespace's admission policy. docs/deploy/Kubernetes.md, "Security and access", states what it enforces. */ -}}
 {{- $name := printf "%s-narwhal" .Release.Namespace }}
 {{- $model := include "narwhal.fleet.modelVolume" . }}
 {{- $controllerName := include "narwhal.controller" . }}
 {{- $controller := printf "system:serviceaccount:%s:%s" .Release.Namespace $controllerName }}
 {{- $routerName := include "narwhal.routerName" . }}
 {{- $engineAccount := include "narwhal.engineAccount" . }}
-{{- /* The router StatefulSet's name, kubernetes_objects.ROUTER_SET. */}}
+{{- /* Equals kubernetes_objects.ROUTER_SET. */}}
 {{- $routerSet := "router" }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy

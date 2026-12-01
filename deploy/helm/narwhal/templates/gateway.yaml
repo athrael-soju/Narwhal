@@ -1,19 +1,4 @@
-{{- /*
-The fleet behind a Gateway API Gateway the cluster already runs, when gateway.mode is set.
-
-Both modes attach an HTTPRoute whose matches are the routes HAProxy forwards. It reads them from
-files/serving-routes.json, the file from which narwhal.deployment.balancer renders HAProxy's route
-filter. Every other path, /narwhal/* among them, matches no rule and gets 404 at the Gateway.
-
-- httpRoute: the route's backend is the Service haproxy. HAProxy forwards to the router in rotation
-  and holds a request while the routers take over.
-- inferencePool: the route's backend is an InferencePool of the router pods, from the Gateway API
-  Inference Extension's inference.networking.k8s.io/v1 API. Its endpoint picker, the Deployment
-  <release>-endpoint-picker, sends each request to the router that holds the router Lease. It
-  answers 503 while no router may take the request. The picker runs as a non-root user on a
-  read-only root filesystem and holds no engine key or control token. It may only get and watch the
-  Lease and the two router pods. Its NetworkPolicy admits only gateway.peers to its gRPC port.
-*/ -}}
+{{- /* The fleet behind a Gateway that the cluster already runs, when gateway.mode is set. */ -}}
 {{- $gateway := .Values.gateway }}
 {{- if $gateway.mode }}
 {{- $pool := eq $gateway.mode "inferencePool" }}
@@ -26,7 +11,7 @@ filter. Every other path, /narwhal/* among them, matches no rule and gets 404 at
 {{- end }}
 {{- $picker := printf "%s-endpoint-picker" .Release.Name }}
 {{- $lease := include "narwhal.routerName" . }}
-{{- /* The router pods, kubernetes_objects.ROUTER_PODS, and their port, ROUTER_PORT. */}}
+{{- /* Equal kubernetes_objects.ROUTER_PODS and ROUTER_PORT. */}}
 {{- $routerPods := list "router-0" "router-1" }}
 {{- $routerPort := 8000 }}
 {{- $grpcPort := 9002 }}
@@ -86,12 +71,9 @@ spec:
     name: {{ $picker }}
     port:
       number: {{ $grpcPort }}
-    # While the Gateway cannot reach the picker it answers with an error. FailOpen would let it
-    # send the request to any router pod, the standby too.
+    # FailOpen would send requests to the standby too.
     failureMode: FailClose
 ---
-# The picker reads the router Lease, whose holderIdentity starts with the holder's pod name, and
-# the two router pods' readiness, each by name, and nothing else.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -147,10 +129,9 @@ spec:
         {{- include "narwhal.labels" (dict "root" . "component" "endpoint-picker") | nindent 8 }}
     spec:
       serviceAccountName: {{ $picker }}
-      # Only the picker container mounts the token, a projected one of an hour.
       automountServiceAccountToken: false
       enableServiceLinks: false
-      # The Narwhal image's own user. The picker mounts no volume of the fleet.
+      # The Narwhal image's user.
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -264,8 +245,6 @@ spec:
       targetPort: metrics
 {{- if .Values.networkPolicy.enabled }}
 ---
-# The Gateway's pods reach the picker's gRPC port, and monitoring reaches its metrics port. Nothing
-# else reaches the picker.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -298,8 +277,6 @@ spec:
 {{- with .Values.monitoring }}
 {{- if and .enabled (.serviceMonitors).enabled }}
 ---
-# The cluster's Prometheus scrapes each picker pod. The bundled Prometheus, whose configuration
-# is the one make observe runs, does not.
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
