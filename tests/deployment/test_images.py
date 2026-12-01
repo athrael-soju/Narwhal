@@ -507,6 +507,37 @@ exec sh "$@\"""",
         name = words[words.index("--name") + 1]
         self.assertEqual(words[-3:], ["rm", "--force", name])
 
+    def test_a_second_signal_during_the_stop_still_removes_the_container(self):
+        # An interrupt's stop signals the command's process group, and `timeout` passes the
+        # signal on to the group, which can land while `docker rm` runs.
+        stand_in(
+            self.root,
+            "docker",
+            f"""test "$1" = rm && sleep 1
+printf '%s\\n' "$@" >> {self.argv}
+test "$1" = run || exit 0
+while test "$1" != sh; do shift; done
+shift
+exec sh "$@\"""",
+        )
+        script = remote.in_image(remote.Container(IMAGE_ID, "Narwhal-deploy/x"), "sleep 5")
+        environment = {**os.environ, "HOME": str(self.root)}
+        environment["PATH"] = f"{self.root / 'bin'}:{environment['PATH']}"
+        step = subprocess.Popen(
+            ["sh", "-c", script], cwd=self.root, env=environment, start_new_session=True
+        )
+        deadline = time.monotonic() + 10
+        while not self.argv.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        os.killpg(step.pid, signal.SIGTERM)
+        time.sleep(0.3)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(step.pid, signal.SIGTERM)
+        self.assertEqual(step.wait(timeout=10), 143)
+        words = self.argv.read_text().splitlines()
+        name = words[words.index("--name") + 1]
+        self.assertEqual(words[-3:], ["rm", "--force", name])
+
     def test_accelerators_rdma_and_the_process_namespace_are_opted_into(self):
         container = remote.Container(
             IMAGE_ID, "Narwhal-deploy/" + "a" * 32, gpus="cuda", rdma=True, pid_host=True

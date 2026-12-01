@@ -167,8 +167,9 @@ def in_image(container: Container, script: str) -> str:
     """Return a host script that runs `script` in a container of the host image.
 
     The script exits with the container's status, runs from the user's home and passes its standard
-    input on. A signal that stops the host script, such as its time limit, removes the container,
-    which would otherwise outlive its `docker run` client.
+    input on. A signal that stops the host script, such as its time limit or an interrupt's stop,
+    removes the container, which would otherwise outlive its `docker run` client. The script then
+    ignores further signals, as `timeout` passes the stop's signal on to the process group again.
     """
     name = f"narwhal-step-{uuid.uuid4().hex[:16]}"
     return f"""set -eu
@@ -176,7 +177,7 @@ umask 077
 fail() {{ printf '{HOST_CAUSE}%s\\n' "$1" >&2; exit 4; }}
 {options(container)}name={name}
 trap 'docker rm --force "$name" > /dev/null 2>&1 || true' EXIT
-trap 'exit 143' TERM HUP INT
+trap 'trap "" TERM HUP INT; exit 143' TERM HUP INT
 exec 3<&0
 docker run --rm -i --pull never --name "$name" -w "$home" "$@" {container.image} \\
   sh -c {shlex.quote(script)} narwhal-step <&3 &
