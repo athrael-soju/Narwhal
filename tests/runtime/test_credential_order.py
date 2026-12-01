@@ -434,6 +434,16 @@ class ProbeAndHealthCredentialTests(CredentialOrderHarness):
         self.assert_never_keyed("e3")
         self.assert_key_follows_verification("e0")
 
+    async def test_the_router_reads_an_attested_engines_process_start_without_the_key(self):
+        url = self.cfg.engines[0].url
+        with self.assertRaisesRegex(ValueError, "no engine the router attested"):
+            await self.router.engines.process_start(url)
+        await self.verify_members()
+        self.stub("e0").start = 300.0
+        before = len(self.stub("e0").log)
+        self.assertEqual(await self.router.engines.process_start(url), 300.0)
+        self.assertEqual([entry for entry in self.stub("e0").log[before:] if entry[1]], [])
+
 
 class GuardedIdentityTests(unittest.IsolatedAsyncioTestCase):
     """An engine whose version route needs the key gets it only after its attestation."""

@@ -688,33 +688,45 @@ def build_app(
 ) -> FastAPI:
     """Return the sidecar app.
 
-    `headers` is the engine's authorization header. It goes with every request that the sidecar
-    sends the engine, and never to a sidecar. With `evidence`, a pod's sidecar serves the evidence
-    of the pod on EVIDENCE_PATH to a caller that sends `headers` when the engine has a key.
+    `headers` is the engine's authorization header. It goes to the engine only on a read that
+    needs it, after the sidecar found the engine's process start to be the bound one, and never
+    to a sidecar. With `evidence`, a pod's sidecar serves the evidence of the pod on EVIDENCE_PATH
+    to a caller that sends `headers` when the engine has a key.
     """
     app = FastAPI(title="narwhal-engine-attestation")
     # Each sidecar process serves its own epoch.
     epoch = uuid4().hex
+    identity_reader = reader or load_backend(DEFAULT_BACKEND).identity
+
+    def changed() -> HTTPException:
+        return HTTPException(
+            status_code=503, detail="engine process changed; restart the attestation sidecar"
+        )
 
     async def current_identity() -> EngineIdentity:
+        keyed, clock = None, process
         try:
+            if identity_reader.identity_needs_key and headers:
+                if process is None:
+                    raise ValueError("an engine that guards its version needs a process clock")
+                start = await asyncio.to_thread(process)
+                if start != bound_identity.process_start_time_seconds:
+                    raise changed()
+                keyed, clock = headers, lambda: start
             current = await fetch_engine_identity(
                 engine_base,
                 timeout_s=timeout_s,
                 transport=transport,
-                headers=headers,
-                reader=reader,
-                process=process,
+                headers=keyed,
+                reader=identity_reader,
+                process=clock,
             )
         except (httpx.HTTPError, OSError, ValueError, subprocess.SubprocessError) as exc:
             raise HTTPException(
                 status_code=503, detail=f"engine identity unreadable: {exc}"
             ) from exc
         if current != bound_identity:
-            raise HTTPException(
-                status_code=503,
-                detail="engine process changed; restart the attestation sidecar",
-            )
+            raise changed()
         return current
 
     @app.get("/health")
@@ -841,8 +853,8 @@ def main(
 ) -> int:
     """Run the sidecar.
 
-    `engine_headers` is the engine's authorization header. It goes with every request to the
-    engine, and the contract tool passes the headers of its launch. Without it, the header holds
+    `engine_headers` is the engine's authorization header, for the identity reads that need it.
+    The contract tool passes the headers of its launch. Without it, the header holds
     the key in the variable that `--engine-key-env` names. `evidence` is the evidence of a pod
     sidecar, which `build_app` serves.
     """
@@ -867,8 +879,8 @@ def main(
     parser.add_argument(
         "--engine-key-env",
         metavar="NAME",
-        help="environment variable holding the engine API key, sent as a bearer token on "
-        "every request to the engine",
+        help="environment variable holding the engine API key, sent as a bearer token on the "
+        "identity reads that need it",
     )
     parser.add_argument(
         "--kv-events",

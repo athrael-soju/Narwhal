@@ -23,7 +23,7 @@ The contract tool passes these options:
 - `--kv-events` and `--model`, when the checked launch has prefix caching on and publishes cache events.
 - `--hca` with the launch's `UCX_NET_DEVICES`, when the launch sends KV through its HCA even to engines on its own host. That is the case when the launch's environment file sets `UCX_SHM_DEVICES=none` and a single `DEVICE:PORT` in `UCX_NET_DEVICES`. Its `UCX_TLS` must name `rc` and one of `cuda_copy` (CUDA) or `rocm_copy` (ROCm), and none of `cuda`, `cuda_ipc`, `rocm` and `rocm_ipc`.
 
-When the launch holds an engine API key, the contract tool gives the sidecar the key. The key comes from the launch's environment file, or from `NARWHAL_ENGINE_KEY` in a Kubernetes engine pod. The sidecar sends it on every request to the engine. SGLang's `/server_info` and llama.cpp's `/props` answer only with the key.
+When the launch holds an engine API key, the contract tool gives the sidecar the key. The key comes from the launch's environment file, or from `NARWHAL_ENGINE_KEY` in a Kubernetes engine pod. SGLang's `/server_info` and llama.cpp's `/props` answer only with the key, so the sidecar sends it on those reads. It first reads the engine's process start on the host, and sends the key only while that start is the one it read at startup. It sends no key on the reads of engines that serve their identity without one.
 
 The contract tool refuses an environment file whose digest differs from the plan's `env_sha256`. It refuses to start the sidecar when the attestation document differs from the launch directory's current evidence.
 
@@ -51,7 +51,7 @@ While the engine's version or process start time differs from startup, or cannot
 | `--host HOST`           | `127.0.0.1` | Address to bind.                                                                                                   |
 | `--port PORT`           | `8010`      | Port to listen on.                                                                                                 |
 | `--timeout-s SECONDS`   | `5.0`       | Timeout for reading the engine's identity.                                                                         |
-| `--engine-key-env NAME` | optional    | Environment variable holding the engine API key. The sidecar sends it as a bearer token on every request to the engine, and never logs it. |
+| `--engine-key-env NAME` | optional    | Environment variable holding the engine API key. The sidecar sends it as a bearer token on the identity reads that need it, once the engine's process start is the one it read at startup, and never logs it. |
 | `--kv-events DIR`       | optional    | Engine cache-event socket directory that turns on the residency routes.                                            |
 | `--model NAME`          | optional    | Served model name for block identities, required with `--kv-events`.                                               |
 | `--engine-container ID` |             | Engine container whose start time identifies the engine process. Required for llama.cpp, SGLang and TensorRT-LLM unless `--engine-pid` is set. |

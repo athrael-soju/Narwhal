@@ -485,8 +485,8 @@ class KeyedEngineSidecarTests(unittest.TestCase):
 
         return httpx.MockTransport(handle)
 
-    def run_sidecar(self, backend, argv, **kwargs):
-        """Run `main` against the fake engine.
+    def run_sidecar(self, backend, argv, clock=lambda: 100.0, **kwargs):
+        """Run `main` against the fake engine, whose process start `clock` reads.
 
         Return its status, stderr, the headers the engine saw, and the served app's /health status.
         """
@@ -496,7 +496,7 @@ class KeyedEngineSidecarTests(unittest.TestCase):
         served = {}
         with (
             patch.object(attestation.AttestationDocument, "load", return_value=self.document),
-            patch.object(attestation, "process_clock", return_value=lambda: 100.0),
+            patch.object(attestation, "process_clock", return_value=clock),
             patch.object(
                 attestation.httpx,
                 "AsyncClient",
@@ -558,6 +558,20 @@ class KeyedEngineSidecarTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit) as exit:
             self.run_sidecar("sglang", ["--engine-key-env", "ENGINE_KEY"])
         self.assertEqual(exit.exception.code, 2)
+
+    def test_sidecar_sends_no_key_to_an_engine_process_that_replaced_the_bound_one(self):
+        for backend in KEYED_IDENTITY:
+            starts = iter([100.0, 200.0])
+            with self.subTest(backend=backend):
+                status, _, seen, health = self.run_sidecar(
+                    backend,
+                    [],
+                    clock=lambda starts=starts: next(starts),
+                    engine_headers={"Authorization": "Bearer engine-key"},
+                )
+                self.assertEqual((status, health), (0, 503))
+                # Only the startup read reached the engine.
+                self.assertEqual(seen, ["Bearer engine-key"])
 
     def test_a_refused_key_fails_startup_without_logging_the_key(self):
         status, stderr, seen, health = self.run_sidecar(

@@ -46,6 +46,7 @@ async def attest_member(
     grants trust again once the attestation verifies.
     """
     transport = router.lifecycle_transport if transport is None else transport
+    router.attested_specs[endpoint(spec.url)] = spec
     if payload is None:
         payload = await read_attestation(
             spec, timeout_s=router.cfg.health_timeout_s, transport=transport
@@ -62,6 +63,19 @@ async def attest_member(
     if attested.failures or not router.trust.observe(spec.url, start):
         router.trust.revoke(spec.url)
     return attested
+
+
+async def live_process_start(router: NarwhalRouter, url: str) -> float:
+    """Read the process start of the engine at `url` with no credential.
+
+    The engine is one that `attest_member` checked, a member or a join candidate.
+    """
+    spec = router.attested_specs.get(endpoint(url))
+    if spec is None:
+        raise ValueError(f"{url} is no engine the router attested")
+    return await read_process_start_of(
+        router.cfg, spec, transport=router.lifecycle_transport, identify=fetch_spec_identity
+    )
 
 
 def exclude_refused(router: NarwhalRouter, url: str) -> None:
