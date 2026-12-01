@@ -149,6 +149,11 @@ STAGE_FAILED = "StageFailed"
 _CONFLICT = re.compile(
     r'conflict with "([^"]+)"(?: with subresource "[^"]+")?(?: using [^:\s]+)?: (\.?[^\s;]+)'
 )
+# The API server's message for several conflicts: a line for each manager, then a line for each of
+# its fields. kubectl's message reaches `conflicts` on one line.
+_CONFLICTS = re.compile(
+    r'conflicts with "([^"]+)"(?: with subresource "[^"]+")?(?: using [^:\s]+)?:((?:\s+- \S+)+)'
+)
 
 
 class ExportError(ValueError):
@@ -462,7 +467,10 @@ def spec_managers(fleet: Mapping[str, Any] | None) -> list[str]:
 
 def conflicts(error: KubernetesError) -> list[tuple[str, str]]:
     """Return the managers and fields an apply's conflict names, as the API server reports them."""
-    return [(manager, path) for manager, path in _CONFLICT.findall(error.message)]
+    found = [(manager, path) for manager, path in _CONFLICT.findall(error.message)]
+    for manager, paths in _CONFLICTS.findall(error.message):
+        found += [(manager, path) for path in re.findall(r"- (\S+)", paths)]
+    return found
 
 
 # Status.

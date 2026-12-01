@@ -2288,16 +2288,27 @@ class ObjectStore:
             if other.key != key and path in other.fields
         ]
         if conflicts and not force:
-            detail = "; ".join(
-                f'conflict with "{other.manager}"'
-                + (f' with subresource "{other.subresource}"' if other.subresource else "")
-                + f": {_dotted(path)}"
-                for other, path in conflicts
-            )
+
+            def named(other: _Manager) -> str:
+                return f'"{other.manager}"' + (
+                    f' with subresource "{other.subresource}"' if other.subresource else ""
+                )
+
+            if len(conflicts) == 1:
+                [(other, path)] = conflicts
+                detail = f"1 conflict: conflict with {named(other)}: {_dotted(path)}"
+            else:
+                # The API server groups several conflicts by manager, in manager order.
+                paths: dict[str, list[str]] = {}
+                for other, path in conflicts:
+                    paths.setdefault(named(other), []).append(_dotted(path))
+                detail = f"{len(conflicts)} conflicts: " + "\n".join(
+                    f"conflicts with {who}:\n" + "\n".join(f"- {path}" for path in paths[who])
+                    for who in sorted(paths)
+                )
             raise ApiError(
                 409,
-                f"Apply failed with {len(conflicts)} "
-                f"conflict{'s' if len(conflicts) != 1 else ''}: {detail}",
+                f"Apply failed with {detail}",
                 kind=kind.plural,
                 name=meta["name"],
                 causes=[

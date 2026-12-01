@@ -656,6 +656,33 @@ class PlanResultTests(WorkstationTest):
             {"manager": "kubectl-edit", "field": ".spec.slo.ttftS"}, error["context"]["fields"]
         )
 
+    def test_an_apply_that_meets_several_of_another_managers_fields_names_each(self):
+        self.assertEqual(self.deploy("run")[0], 0)
+        self.env["NARWHAL_TTFT_S"] = "3"
+        handled = self.rig._handle
+
+        def race(request: httpx2.Request) -> httpx2.Response:
+            if request.headers.get("content-type", "").startswith("application/apply-patch"):
+                self.store.patch(
+                    self.fleet_kind,
+                    NAMESPACE,
+                    fleet_resource.NAME,
+                    {"spec": {"slo": {"ttftS": "5", "tpotS": "0.9"}}},
+                    patch_type="merge",
+                    field_manager="kubectl-edit",
+                )
+            return handled(request)
+
+        with patch.object(self.rig, "_handle", race), patch.dict(os.environ, self.env):
+            code, result, _ = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (4, "error"), result)
+        [error] = result["errors"]
+        self.assertEqual(error["code"], "apply_conflict")
+        self.assertEqual(
+            sorted(item["field"] for item in error["context"]["fields"]),
+            [".spec.slo.tpotS", ".spec.slo.ttftS"],
+        )
+
     def test_each_plan_into_a_run_directory_logs_apart_from_the_last(self):
         self.assertEqual(self.deploy("run")[0], 0)
         seen: list[Path] = []
@@ -1650,10 +1677,12 @@ class KubectlWorkstationTests(unittest.TestCase):
         ws = self.workstation()
         self.answer(
             "",
-            'error: Apply failed with 2 conflicts: conflict with "helm" using '
-            f'{fleet_resource.API_VERSION}: .spec.slo.ttftS\nconflict with "argocd-controller" '
-            f"using {fleet_resource.API_VERSION}: .spec.routers.size\nPlease review the fields "
-            "above--they currently have other managers.\n",
+            'error: Apply failed with 3 conflicts: conflicts with "argocd-controller" using '
+            f'{fleet_resource.API_VERSION}:\n- .spec.routers.size\nconflicts with "helm" using '
+            f"{fleet_resource.API_VERSION}:\n- .spec.slo.ttftS\n- .spec.slo.tpotS\nPlease review "
+            "the fields above--they currently have other managers. Here are the ways you can "
+            "resolve this warning:\n* If you intend to manage all of these fields, please re-run "
+            "the apply\n  command with the `--force-conflicts` flag.\n",
             1,
         )
         session = kubernetes_cli.Session(self.root / "run", {}, announce=lambda line: None)
@@ -1662,7 +1691,11 @@ class KubectlWorkstationTests(unittest.TestCase):
             session.apply({"kind": "NarwhalFleet"})
         self.assertEqual(
             caught.exception.fields,
-            [("helm", ".spec.slo.ttftS"), ("argocd-controller", ".spec.routers.size")],
+            [
+                ("argocd-controller", ".spec.routers.size"),
+                ("helm", ".spec.slo.ttftS"),
+                ("helm", ".spec.slo.tpotS"),
+            ],
         )
         self.answer("", 'The NarwhalFleet "fleet" is invalid: spec.until: Unsupported value', 1)
         with self.assertRaises(kubernetes_target.ClusterError) as refused:
