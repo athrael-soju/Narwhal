@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.backends.sglang import discovery as sglang_discovery
-from narwhal.deployment import fleet_resource
+from narwhal.deployment import fleet_resource, inspection_probe, kubernetes_target
 from narwhal.deployment.discovery import (
     PROBE,
     build_records,
@@ -36,7 +36,7 @@ from narwhal.deployment.launch_engine.accelerators import (
     HCA_COUNTERS_MISSING,
     hca_counter_errors,
 )
-from narwhal.deployment.launch_engine.plan import build, conv_state_layers
+from narwhal.deployment.launch_engine.plan import build, conv_state_layers, image_environment
 from narwhal.deployment.role_env import select_values
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
@@ -1126,7 +1126,7 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_probe_applies_the_launcher_convolutional_state_rule(self):
         rule = inspect.getsource(conv_state_layers)
-        self.assertTrue(PROBE.startswith(rule))
+        self.assertIn(rule, PROBE)
         namespace = {}
         exec(compile(rule, "remote discovery rule", "exec"), namespace)
         model = {
@@ -1137,6 +1137,23 @@ class DiscoveryTests(unittest.TestCase):
         }
         self.assertTrue(namespace["conv_state_layers"](model))
         self.assertFalse(namespace["conv_state_layers"]({"layer_types": ["full"]}))
+
+    def test_one_filter_withholds_credential_and_compatibility_variables(self):
+        variables = [
+            ("VLLM_ROCM_USE_AITER", "1"),
+            ("VLLM_API_KEY", "private"),
+            ("NIXL_SECRET", "private"),
+            ("VLLM_PASSWORD_FILE", "private"),
+            ("VLLM_SSH_AUTH_SOCK", "private"),
+            ("VLLM_SKIP_COMPAT_CHECK", "1"),
+            ("VLLM_MANAGED", "1"),
+            ("LD_LIBRARY_PATH", "/lib"),
+            ("PATH", "/bin"),
+        ]
+        found = image_environment(variables, ("VLLM_", "NIXL_"), {"VLLM_MANAGED"})
+        self.assertEqual(found, {"VLLM_ROCM_USE_AITER": "1", "LD_LIBRARY_PATH": "/lib"})
+        for probe in (PROBE, kubernetes_target.POD_PROBE):
+            self.assertTrue(probe.startswith(inspection_probe.SHARED))
 
     def test_probe_maps_rocm_pci_ids_and_filters_image_environment(self):
         inputs = {

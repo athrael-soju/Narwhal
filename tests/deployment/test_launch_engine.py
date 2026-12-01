@@ -1986,3 +1986,4 @@ class ModelDtypeTests(unittest.TestCase):
         for probe in (discovery.PROBE, kubernetes_target.POD_PROBE):
             self.assertIn(source, probe)
             self.assertIn('"model_dtype": checkpoint_dtype(model),', probe)
+            self.assertIn("**model,", probe)
