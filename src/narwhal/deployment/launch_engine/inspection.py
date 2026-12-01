@@ -45,6 +45,9 @@ CREDENTIALS = (
     "'gid_map': open('/proc/self/gid_map').read()}))"
 )
 ACL = "system.posix_acl_access"
+NETWORK_DEVICES = Path("/sys/class/net")
+# The values UCX reads as yes for a boolean setting such as UCX_TCP_BRIDGE_ENABLE.
+UCX_YES = {"y", "yes", "on", "1"}
 
 
 class Inputs(NamedTuple):
@@ -322,7 +325,8 @@ class _Inspection:
     def fabric_interface(self, observed: dict) -> None:
         name = self.inputs.env["NARWHAL_FABRIC_INTERFACE"]
         address = ipaddress.ip_address(self.inputs.env[f"NARWHAL_NODE_{self.inputs.node}_IP"])
-        interfaces = json.loads(self.command(["ip", "-json", "address", "show", "dev", name]))
+        every = json.loads(self.command(["ip", "-json", "address", "show"]))
+        interfaces = [entry for entry in every if entry.get("ifname") == name]
         if not interfaces:
             raise CheckFailed(f"{name} is not an interface on this host")
         flags = interfaces[0].get("flags", [])
@@ -341,8 +345,36 @@ class _Inspection:
             problems.append(f"{name} is down")
         if str(address) not in {str(ipaddress.ip_address(local)) for local in addresses}:
             problems.append(f"{name} does not hold NARWHAL_NODE_{self.inputs.node}_IP {address}")
+        if self.record["transfer"]["transport"] == "ucx_tcp":
+            problems += self.ucx_tcp_devices(observed, every)
         if problems:
             raise CheckFailed("; ".join(problems))
+
+    def ucx_tcp_devices(self, observed: dict, interfaces: list[dict]) -> list[str]:
+        """Refuse a bridge in UCX_NET_DEVICES, which UCX's TCP transport does not list.
+
+        UCX lists a bridge only with UCX_TCP_BRIDGE_ENABLE set. The devices it offers are the
+        interfaces that are up, running and addressed, and no bridge.
+        """
+        values = self.inputs.values
+        if values.get("UCX_TCP_BRIDGE_ENABLE", "n").lower() in UCX_YES:
+            return []
+        named = [d for d in values.get("UCX_NET_DEVICES", "").split(",") if d.strip()]
+        bridges = [d for d in named if (NETWORK_DEVICES / d / "bridge").is_dir()]
+        offered = [
+            str(entry["ifname"])
+            for entry in interfaces
+            if {"UP", "LOWER_UP"} <= set(entry.get("flags", []))
+            and any("local" in found for found in entry.get("addr_info", []))
+            and not (NETWORK_DEVICES / str(entry["ifname"]) / "bridge").is_dir()
+        ]
+        observed["ucx_tcp_devices"] = offered
+        return [
+            f"UCX_NET_DEVICES names {device}, a bridge, which UCX does not list as a TCP device "
+            f"unless UCX_TCP_BRIDGE_ENABLE is y; UCX offers {', '.join(offered) or 'none'}; set "
+            "spec.engines.fabricInterface, or this engine's in spec.engines.nodes, to one of them"
+            for device in bridges
+        ]
 
     def ports(self, observed: dict) -> None:
         plan, node = self.inputs.plan, self.inputs.node

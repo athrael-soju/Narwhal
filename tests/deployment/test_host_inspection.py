@@ -253,6 +253,36 @@ class HostInspectionTests(unittest.TestCase):
             failures,
         )
 
+    def test_a_ucx_tcp_engine_on_a_bridge_is_refused_with_the_devices_ucx_offers(self):
+        sysfs = self.root / "net"
+        (sysfs / "fabric0" / "bridge").mkdir(parents=True)
+        (sysfs / "docker0" / "bridge").mkdir(parents=True)
+        self.host.interface += [
+            {
+                "ifname": name,
+                "flags": [*flags, "UP", "LOWER_UP"],
+                "addr_info": [{"local": local}],
+            }
+            for name, flags, local in (
+                ("lo", ["LOOPBACK"], "127.0.0.1"),
+                ("eth0", ["BROADCAST"], "198.51.100.11"),
+                ("docker0", ["BROADCAST"], "203.0.113.1"),
+            )
+        ]
+        with patch.object(inspection, "NETWORK_DEVICES", sysfs):
+            failures = self.failures()
+            self.assertIn(
+                "fabric_interface: UCX_NET_DEVICES names fabric0, a bridge, which UCX does not "
+                "list as a TCP device unless UCX_TCP_BRIDGE_ENABLE is y; UCX offers lo, eth0; set "
+                "spec.engines.fabricInterface, or this engine's in spec.engines.nodes, to one of "
+                "them",
+                failures,
+            )
+            self.record["runtime"]["environment"]["UCX_TCP_BRIDGE_ENABLE"] = "y"
+            self.save_record()
+            self.out = self.out.with_name("second-inspection")
+            self.assertTrue(self.inspect()["passed"])
+
     def test_a_model_file_must_match_its_pinned_sha256(self):
         model = Path(self.env["NARWHAL_MODEL_DIR"]) / "weights.gguf"
         model.write_bytes(b"weights")
