@@ -2737,13 +2737,21 @@ class KubernetesDeployment:
 
         A background delete removes the Job first. Its pod holds its node's resources, such as the
         GPUs a discovery Job takes, until the kubelet ends it, and a Job started on that node before
-        then is refused at admission.
+        then is refused at admission. A pod being deleted on a node that is not Ready stays until
+        the node returns, and holds nothing a Job can use meanwhile, so the wait leaves it out.
         """
+
+        def held(pod: Mapping[str, Any]) -> bool:
+            node = (pod.get("spec") or {}).get("nodeName")
+            if not node or not pod["metadata"].get("deletionTimestamp"):
+                return True
+            return not self.node_lost(cluster, node)
+
         self._wait_gone(
             f"Job {name}",
             lambda: (
                 cluster.get(JOB, name) is not None
-                or bool(cluster.list(POD, {JOB_NAME_LABEL: name}))
+                or any(held(pod) for pod in cluster.list(POD, {JOB_NAME_LABEL: name}))
             ),
         )
 

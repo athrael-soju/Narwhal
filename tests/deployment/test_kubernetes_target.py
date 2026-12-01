@@ -1254,6 +1254,43 @@ class NodeLossTests(KubernetesTest):
         # Nothing is left beside the log but the logs themselves.
         self.assertEqual([p.name for p in again.log.parent.glob(".*")], [])
 
+    def test_a_gate_whose_pod_a_lost_node_keeps_runs_again_at_each_pass(self):
+        lost: dict[str, str] = {}
+
+        def lose_the_node() -> None:
+            for job in self.rig.live_jobs():
+                spec = job["spec"]["template"]["spec"]
+                if job["metadata"]["name"].startswith("prepare-") and spec["nodeName"] != "gpu-b":
+                    self.rig.released.add(job["metadata"]["name"])
+            for pod in self.rig.store.live(POD, NAMESPACE):
+                job = (pod["metadata"].get("labels") or {}).get("job-name", "")
+                running = (pod.get("status") or {}).get("phase") == "Running"
+                if job.startswith("prepare-") and pod["spec"]["nodeName"] == "gpu-b" and running:
+                    lost.setdefault("pod", pod["metadata"]["name"])
+                    self.set_ready("gpu-b", "Unknown")
+                    self.rig.hold = set()
+
+        self.rig.hold = {"prepare"}
+        self.rig.on_tick = lose_the_node
+        self.deploy("run", "--until", "engine-prepare")
+        self.rig.on_tick = None
+        stage = "engine-prepare[engine-2]"
+        self.assertEqual(self.record()["stages"][stage]["status"], "interrupted")
+        # The deleted Job's pod stays Terminating on the lost node.
+        left = self.rig.store.get(POD, NAMESPACE, lost["pod"])
+        self.assertIsNotNone(left["metadata"].get("deletionTimestamp"))
+        start = self.rig.store.clock()
+        code, result = self.deploy("run", "--until", "engine-prepare")
+        self.assertEqual(code, 4, result)
+        entry = self.record()["stages"][stage]
+        self.assertEqual(entry["status"], "interrupted", entry)
+        self.assertIn("node gpu-b is Ready Unknown", entry["failure"]["message"])
+        self.assertLess(self.rig.store.clock() - start, kubernetes_target.GONE_SECONDS)
+        self.set_ready("gpu-b", "True")
+        code, result = self.deploy("run", "--until", "engine-prepare")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.record()["stages"][stage]["status"], "passed")
+
     def test_an_engine_whose_node_is_lost_retries_and_starts_once_the_node_returns(self):
         self.assertEqual(self.deploy("run")[0], 0)
         self.set_ready("gpu-b", "Unknown")
