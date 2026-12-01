@@ -264,6 +264,34 @@ class RouterInstanceQueryTests(unittest.TestCase):
             ],
         )
 
+    def test_the_load_columns_read_the_series_a_vllm_engine_exports(self):
+        # vLLM 0.30.0 labels its series with model_name and engine.
+        labels = 'job="engines",instance="n1:8000",iid="n1",model_name="m",engine="0"'
+        times = scrapes(0)
+        fleet = {
+            **router("r1:8000", 0, LENGTH, {"n1": "prefill"}),
+            **engines("n1"),
+            'narwhal_resident_requests{job="narwhal-router",instance="r1:8000",iid="n1",'
+            'phase="prefill"}': dict.fromkeys(times, "2"),
+            f"vllm:num_requests_running{{{labels}}}": dict.fromkeys(times, "3"),
+            f"vllm:kv_cache_usage_perc{{{labels}}}": dict.fromkeys(times, "0.25"),
+            f"vllm:prefix_cache_queries_total{{{labels}}}": {t: str(20 * t) for t in times},
+            f"vllm:prefix_cache_hits_total{{{labels}}}": {t: str(5 * t) for t in times},
+        }
+
+        def column(ref: str) -> str:
+            return panel_query("panel-7", ref).replace("$__rate_interval", "20s")
+
+        self.check(
+            fleet,
+            [
+                (column("R"), 60, {'{iid="n1"}': 2}),
+                (column("F"), 60, {'{iid="n1"}': 3}),
+                (column("H"), 60, {'{iid="n1"}': 0.25}),
+                (column("P"), 60, {'{iid="n1"}': 0.25}),
+            ],
+        )
+
     def test_without_a_router_the_table_lists_the_scraped_engines(self):
         fleet = {
             'up{job="narwhal-router",instance="r1:8000"}': dict.fromkeys(scrapes(0), "0"),
