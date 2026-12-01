@@ -263,11 +263,7 @@ def materialize(
     engine_memory_mib: int | None = None,
     device_memory_mib: int | None = None,
 ) -> Path:
-    """Check the host against the template and the settings, then write a fresh instance's files.
-
-    The files go into `output`, which may exist but holds no instance yet. `recorded` adds facts
-    the caller keeps with the instance to `instance.json`.
-    """
+    """Check the host against the template and the settings, then write a fresh instance's files."""
     output = output.expanduser().resolve()
     if (output / "instance.json").exists():
         raise ValueError(f"{output} already holds an instance")
@@ -324,7 +320,6 @@ def materialize(
         raise ValueError("size the engines by fractions of the GPU or in MiB, with one pair")
     for kind, names in (("fractions", _FRACTIONS), ("mib", _MIB)):
         other = _MIB if kind == "fractions" else _FRACTIONS
-        # A pair of one kind replaces the template's pair of the other kind.
         if given[kind] and any(name in spec["allocation"] for name in other):
             if len(given[kind]) != len(names):
                 raise ValueError(f"this template needs both {' and '.join(names)}")
@@ -375,8 +370,6 @@ def materialize(
     ports, used_ports = _port_layout(spec, count)
     if gpu_uuids is not None:
         _check_gpu_list(gpu_uuids, count)
-    # Engines on a shared GPU split its allowance. An engine on its own GPU has the allowance
-    # of that GPU.
     per_gpu = count if gpu_uuids is None else 1
     sized = _sized_in_mib(spec)
     if not sized:
@@ -386,7 +379,6 @@ def materialize(
     if product and gpus[0]["name"] != product:
         raise ValueError(f"template requires {product}; found {gpus[0]['name']}")
     memories = {gpu["uuid"]: gpu_memory(gpu["uuid"]) for gpu in gpus}
-    # The smallest GPU sets the fractions, so that every GPU holds the stated MiB.
     total_mib = min(memory["total_mib"] for memory in memories.values())
     if total_mib < spec["gpu"].get("minimum_total_mib", 0):
         raise ValueError("GPU VRAM is below the qualified template minimum")
@@ -419,7 +411,6 @@ def materialize(
         _check_budgets(needs, per_gpu)
     fraction = spec["allocation"]["gpu_memory_utilization"]
     allowance = spec["allocation"]["device_allowance"]
-    # A shared GPU holds the whole allowance. A GPU of its own holds the fraction of one engine.
     held = allowance if gpu_uuids is None else fraction
     for uuid, memory in memories.items():
         available = memory["total_mib"] - memory["used_mib"]
@@ -438,7 +429,6 @@ def materialize(
     engine.check_dev_files(spec["runtime"])
     address = _address(fabric_interface)
     _check_free_ports(used_ports, "127.0.0.1")
-    # Engines on one GPU form its shared_device group. Engines on their own GPUs form none.
     shared = (
         {
             "group": f"{socket.gethostname()}:{gpus[0]['uuid']}",
@@ -572,7 +562,6 @@ def materialize(
             + "\n",
         )
     except BaseException:
-        # write_private refuses a file that exists, so each of these is this call's own.
         for path in written:
             path.unlink(missing_ok=True)
         raise

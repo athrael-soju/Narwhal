@@ -75,17 +75,13 @@ class _GapBoundStream(httpx.AsyncByteStream):
         await self.stream.aclose()
 
 
-# EngineError detail prefixes for failure shapes that the breaker classifies explicitly.
-# The controller risk note of the router matches them too.
 FIRST_OUTPUT_DETAIL = "no first token within"
 STREAM_SILENCE_DETAIL = "engine went silent between tokens"
 STREAM_UNTERMINATED_DETAIL = "stream ended before the [DONE] terminator"
 STREAM_EMPTY_DETAIL = "stream ended with [DONE] before any token arrived"
 NO_HANDOFF_DETAIL = "no handoff"
-# A health timeout surfacing this far past its budget measured router scheduling delay.
 LATE_TIMEOUT_FACTOR = 1.5
 
-# The probe runs the plain completion route every dialect serves.
 _PROBE_ENDPOINT = "/v1/completions"
 _PROBE_PROMPT = "breaker verification"
 
@@ -109,14 +105,12 @@ def leg_failure_class(exc: BaseException) -> str | None:
             return LEG_OVERLOAD if exc.status in (408, 429) else None
         detail = exc.detail
         if detail.startswith(FIRST_OUTPUT_DETAIL) or detail.startswith(STREAM_SILENCE_DETAIL):
-            # Stream progress requires inference verification.
             return LEG_STREAM
         if exc.status == 200 and detail.startswith(NO_HANDOFF_DETAIL):
             return LEG_KV_HANDOFF
         if detail.startswith(STREAM_UNTERMINATED_DETAIL) or detail.startswith(STREAM_EMPTY_DETAIL):
             return LEG_STREAM
         return LEG_INFERENCE_STATUS
-    # Unclassified failures require health verification.
     return LEG_TIMEOUT
 
 
@@ -220,7 +214,6 @@ class EngineClient:
     ) -> None:
         self.kv = kv
         self.dialect = dialect
-        # The served model name used in inference-probe requests.
         self.model = model
         # Bounds gaps between transport chunks. 0 disables the bound.
         self._read_timeout = read_timeout_s if read_timeout_s > 0 else None
@@ -251,16 +244,10 @@ class EngineClient:
         self._health_timeout = health_timeout_s
         self._connect_timeout = connect_timeout_s
         self._pool_timeout = pool_timeout_s
-        # A caller-supplied authorization header overrides the engine credential.
         self._engine_api_key = engine_api_key
-        # With `trust`, the credential goes only to the engines it trusts.
         self.trust = trust
-        # Called with an engine's base URL once a refused connection revoked its trust.
         self.on_refused = on_refused
-        # With `trust` attested and a credential, a connection carries the credential only once
-        # the engine's process start, read after the connection opened, is the trusted one.
         self.process_start = process_start
-        # The latest identity check of each endpoint and the loop time it started.
         self._checks: dict[str, tuple[float, asyncio.Future[None]]] = {}
         self._calls = _HandoffCalls(self)
 
@@ -289,11 +276,7 @@ class EngineClient:
         return partial(self._vouch, url)
 
     async def _vouch(self, url: str, opened_at: float) -> None:
-        """Check the process behind a connection to `url` that opened at loop time `opened_at`.
-
-        One check that started after the connection opened covers it, so concurrent connections
-        share a check. A failed check raises `httpx.ConnectError`.
-        """
+        """Check the process behind a connection to `url` that opened at loop time `opened_at`."""
         gate = self._gate()
         if gate is None:
             return
@@ -306,12 +289,7 @@ class EngineClient:
         await asyncio.shield(found[1])
 
     def guard(self, url: str, headers: dict[str, str]) -> dict[str, Any]:
-        """Return the extensions of an HTTP request to the engine at `url`, and adjust `headers`.
-
-        While the engine is trusted, a connection that the request opens passes the identity
-        check before the request goes on it. Otherwise the request closes its connection after
-        the response, so no unchecked connection stays for a later request with the credential.
-        """
+        """Return the extensions of an HTTP request to the engine at `url`, and adjust `headers`."""
         gate = self._gate()
         if gate is None:
             return {}
@@ -333,11 +311,7 @@ class EngineClient:
         return hook
 
     def _refused(self, url: str, exc: BaseException) -> None:
-        """Revoke the trust of an attested engine at `url` when `exc` is a refused connection.
-
-        Nothing listens there, so the attested process may be gone, and the next one must attest.
-        Until it does, it gets no credential, so `on_refused` takes it out of placement.
-        """
+        """Revoke the trust of an attested engine at `url` when `exc` is a refused connection."""
         if isinstance(exc, httpx.ConnectError) and self.trust is not None and self.trust.attested:
             self.trust.revoke(url)
             if self.on_refused is not None:
@@ -365,7 +339,6 @@ class EngineClient:
 
     async def healthy(self, url: str) -> bool | None:
         loop = asyncio.get_running_loop()
-        # Lateness counts from the first connection event, after any wait for the pool.
         started = [loop.time()]
 
         headers: dict[str, str] = {}
@@ -378,7 +351,6 @@ class EngineClient:
                 await guard(event, info)
 
         try:
-            # Health carries no credential, so it can reach an engine not yet attested.
             with self._watched(url):
                 r = await self._control.get(
                     f"{url}{self.dialect.health_path}",
@@ -412,7 +384,6 @@ class EngineClient:
             return None
         model = body.get("model")
         try:
-            # One deadline covers the render and the count.
             async with asyncio.timeout(timeout_s):
                 if dialect.render_path is not None and "messages" in body:
                     rendered = await self._tokenize_call(
@@ -516,7 +487,6 @@ class EngineClient:
             if self.kv.concurrent:
                 return None
             return self._prefill_result(r, url, endpoint, request_id)
-        # The prefill deadline covers the claim, the leg and the export.
         deadline = asyncio.get_running_loop().time() + self._prefill_timeout
         seat = await self._staged_step(
             "prefill", url, deadline, lambda _: self._claim(url, "prefill")
@@ -634,7 +604,6 @@ class EngineClient:
                 yield batch
             finished = True
         except EngineError as exc:
-            # A decode leg without its prefill only times out. The prefill error is the cause.
             failure = handoff.failure()
             if failure is not None:
                 raise failure from exc
@@ -710,15 +679,13 @@ class EngineClient:
             raise EngineError("decode", url, 502, f"invalid continuation: {exc}") from exc
         budget_s = first_token_timeout_s or 0.0
         deadline = asyncio.get_running_loop().time() + budget_s if budget_s > 0 else None
-        first = True  # no generated token observed yet
+        first = True
 
         def gap() -> float | None:
-            # The first-token deadline replaces the read gap for headers and pre-token reads.
             return None if first and deadline is not None else self._read_timeout
 
         async with AsyncExitStack() as stack:
             if self.kv.staged:
-                # The first-token deadline covers the claim and the restore.
                 try:
                     seat = await self._staged_step(
                         "decode", url, deadline, lambda _: self._claim(url, "decode")
@@ -752,11 +719,11 @@ class EngineClient:
             except TimeoutError as exc:
                 raise EngineError("decode", url, 504, _first_token_detail(budget_s, 0)) from exc
             if r.status_code != 200:
-                first = False  # Error bodies retain the ordinary transport-gap bound.
+                first = False
                 detail = (await r.aread()).decode("utf-8", "replace")
                 raise EngineError("decode", url, r.status_code, detail)
             batches = await stack.enter_async_context(aclosing(sse_batches(r.aiter_bytes())))
-            metadata = 0  # pre-token frames that carried no token
+            metadata = 0
             while True:
                 try:
                     if first and deadline is not None:
@@ -841,11 +808,9 @@ class EngineClient:
         if handoff.task is None:
             prefill = prefills[0]
             if prefill_url is not None and (prefill.failed or prefill.inconclusive):
-                # A producer failure provides no evidence about the consumer.
                 handoff.close()
                 return InferenceProbe(prefill=prefill, decode=ProbeLeg(inconclusive=True))
             try:
-                # The connector decides what a decode on the producer takes from its handoff.
                 decode = await _bounded(
                     self._probe_decode(url, kv_params=handoff.result, prompt=prompt),
                     deadline_s,
@@ -866,7 +831,6 @@ class EngineClient:
         await handoff.settle(cancel=False)
         prefill = prefills[0]
         if prefill.failed or prefill.inconclusive:
-            # Decode cannot finish without its prefill leg, so its result says nothing.
             decode = ProbeLeg(inconclusive=True)
         return InferenceProbe(prefill=prefill, decode=decode)
 
@@ -904,7 +868,6 @@ class EngineClient:
                 if result is None:
                     raise ValueError("missing handoff parameters")
             except (ValueError, TypeError, KeyError, IndexError, AttributeError):
-                # A 200 whose payload resists reading carries no readable handoff.
                 return ProbeLeg(failed=LEG_KV_HANDOFF)
             if self.kv.staged:
                 result = await self.kv.export(
@@ -936,14 +899,12 @@ class EngineClient:
             "prompt": prompt,
             "max_tokens": 1,
             "stream": True,
-            # A model may end this prompt at once.
             **self.dialect.decode_probe_extras(1),
         }
         body = self.kv.decode_body(
             body, result=kv_params, rendezvous=rendezvous, url=url, endpoint=_PROBE_ENDPOINT
         )
         timeouts = self._control.timeout.as_dict()
-        # probe_inference's per-leg deadline bounds the wait for the first token.
         timeouts["read"] = None
         seat: dict[str, Any] = {}
         try:
@@ -974,7 +935,6 @@ class EngineClient:
                         if not bearing and sse_token_bearing(event, self.dialect):
                             bearing = True
                         if event.done:
-                            # The terminal marker is evidence only after output arrived.
                             return ProbeLeg() if bearing else ProbeLeg(failed=LEG_STREAM)
                 return ProbeLeg(failed=LEG_STREAM)
         except httpx.PoolTimeout:
@@ -990,8 +950,6 @@ class EngineClient:
 
 
 def client_options(cfg: FleetConfig) -> dict[str, Any]:
-    # The serving timeouts, pools, backend and credential of the fleet. Callers add transport
-    # and dial.
     backend = load_backend(cfg.backend)
     return {
         "timeout_s": cfg.request_timeout_s,

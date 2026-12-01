@@ -23,10 +23,7 @@ from .report import Report
 async def pair_snapshot(
     cfg: FleetConfig, iid: str, *, key: EngineKey | None = None
 ) -> dict[str, object]:
-    """Return the identity, attestation and KV transfer totals of engine `iid`.
-
-    A connection that carries the engine key passes the process check of `key` first.
-    """
+    """Return the identity, attestation and KV transfer totals of engine `iid`."""
     if cfg.engine_contract is None:
         raise ValueError("directed KV evidence requires a declared engine contract")
     spec = next(spec for spec in cfg.engines if spec.iid == iid)
@@ -52,7 +49,6 @@ async def pair_snapshot(
         if not math.isfinite(count) or not math.isfinite(seconds):
             raise ValueError(f"{iid} returned non-finite KV transfer metrics")
     elif load_backend(cfg.backend).dialect.transfer_report_headers:
-        # Each decode leg's reply reports its own transfer.
         count = seconds = None
     else:
         raise ValueError(f"{iid} exposes no KV transfer metrics")

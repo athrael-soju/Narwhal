@@ -9,9 +9,7 @@ from typing import Any
 import httpx
 
 Trace = Callable[[str, dict[str, Any]], Awaitable[None]]
-# Reads the live process start of the engine at a base URL, with no credential.
 ProcessRead = Callable[[str], Awaitable[float]]
-# The `httpx` trace event that follows a new TCP connection, before a request goes on it.
 CONNECTED = "connection.connect_tcp.complete"
 DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -69,16 +67,8 @@ def endpoint(url: str) -> str:
 
 
 class EngineTrust:
-    """The engine base URLs the router sends its engine credential to.
+    """The engine base URLs the router sends its engine credential to."""
 
-    On a fleet with an engine contract, the router trusts an endpoint once its attestation
-    verifies, for the process start that it attested. The trust ends when the router sees that
-    process end, or sees another start in its place. A fleet without a contract has no
-    attestation to verify. The router trusts the engines that its configuration names for as
-    long as they are members.
-    """
-
-    # The process start that a trusted endpoint must run, as a connection refusal names it.
     held = "attested"
 
     def __init__(self, *, attested: bool, configured: Iterable[str] = ()) -> None:
@@ -88,10 +78,7 @@ class EngineTrust:
             self.configure(url)
 
     def configure(self, url: str) -> None:
-        """Trust a member that the fleet's configuration or saved membership names.
-
-        Use it when the fleet has no contract to attest the member against.
-        """
+        """Trust a member that the fleet's configuration or saved membership names."""
         if not self.attested:
             self._starts[endpoint(url)] = None
 
@@ -112,10 +99,7 @@ class EngineTrust:
             self._starts.pop(endpoint(url), None)
 
     def observe(self, url: str, process_start: float) -> bool:
-        """Revoke the trust of the endpoint when it runs another process.
-
-        Return whether the trust holds.
-        """
+        """Revoke the trust of the endpoint when it runs another process."""
         key = endpoint(url)
         if self.attested and key in self._starts and self._starts[key] != process_start:
             del self._starts[key]
@@ -132,13 +116,7 @@ def _place(url: httpx.URL) -> tuple[str, str, int | None, str]:
 
 
 class FirstStartTrust(EngineTrust):
-    """Trust each engine of a tool run for the process start that the first check of it reads.
-
-    Each new connection to one of the engines reads the engine's process start with no
-    credential before a request goes on it. The connection goes on only while that start is the
-    first one read. A refused connection keeps the first start, so a later process at the
-    address never gets the credential.
-    """
+    """Trust each engine of a tool run for the process start that the first check of it reads."""
 
     held = "first checked"
 
