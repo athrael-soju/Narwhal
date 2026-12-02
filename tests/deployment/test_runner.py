@@ -273,9 +273,9 @@ class Fleet:
                     self.running[stage] -= 1
 
         def attempt(context):
-            (context.directory / "evidence.json").write_text(
-                json.dumps({"stage": stage, "instance": context.instance})
-            )
+            evidence = context.directory / "evidence.json"
+            evidence.write_text(json.dumps({"stage": stage, "instance": context.instance}))
+            evidence.chmod(0o600)
             if self.interrupt is not None and self.interrupt[:2] == (stage, context.instance):
                 try:
                     signal.raise_signal(self.interrupt[2])
