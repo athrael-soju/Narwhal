@@ -226,3 +226,23 @@ DERIVED = (JOB, CONFIG_MAP, SERVICE, STATEFUL_SET, DEPLOYMENT)
 
 def store_kind(kind: kubernetes_target.Kind) -> Kind:
     return Kind(kind.group, kind.version, kind.kind, kind.plural, namespaced=kind.namespaced)
+
+
+JOBS = [
+    "key-check",
+    *("discovery", "fabric-probe") * 2,
+    *("prepare",) * 2,
+    *("engine-check",) * 2,
+    *("pod-evidence",) * 4,
+    *("sidecar-verify",) * 2,
+    "finalize-fleet",
+    "profile",
+    "calibrate",
+    "state",
+    "preflight",
+    "router-check",
+]
+
+
+class Crash(BaseException):
+    """The controller's process ends, as a lost Lease's `os._exit` or a killed pod leaves it."""

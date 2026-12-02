@@ -1203,3 +1203,14 @@ class DeployCase(unittest.TestCase):
 
     def ran(self, result: dict) -> set[str]:
         return set(result["data"]["ran"])
+
+
+ROUTERS = ("node-1", "node-2")
+
+
+HOSTS = ("node-1", "node-2")
+
+
+SLO_RERUN = {"fleet-limits"} | {
+    f"{stage}[{host}]" for stage in ("preflight", "router-start") for host in ROUTERS
+}

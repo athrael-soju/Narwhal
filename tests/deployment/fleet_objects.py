@@ -3,6 +3,7 @@
 import base64
 import copy
 import gzip
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -380,3 +381,90 @@ def model_volume_allowed(volume: dict, policy: fleet_resource.VolumePolicy) -> b
 def entry(name: str) -> dict:
     [found] = [item for item in INPUTS["gates"] if item["name"] == name]
     return copy.deepcopy(found)
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+GROUP = objects.GROUP
+
+
+OTHER = Owner("fleet", "6a3c2b9d-1e8f-4f70-8b2a-5c4d3e2f1a00", chart_fixtures.NAMESPACE)
+
+
+CHART_PLACEMENT = "narwhal.io/placement"
+
+
+def metadata_blocks(document: Any) -> list[dict]:
+    found = []
+    if isinstance(document, dict):
+        for key, value in document.items():
+            if key == "metadata" and isinstance(value, dict):
+                found.append(value)
+            else:
+                found += metadata_blocks(value)
+    elif isinstance(document, list):
+        for value in document:
+            found += metadata_blocks(value)
+    return found
+
+
+def spec_only(document: dict) -> dict:
+    document = copy.deepcopy(document)
+    if document.get("kind") == "Job":
+        document["spec"].pop("podFailurePolicy", None)
+    for block in metadata_blocks(document):
+        for key in ("labels", "annotations", "ownerReferences", "namespace"):
+            block.pop(key, None)
+    selector = document.get("spec", {}).get("selector", {})
+    for labels in (selector, selector.get("matchLabels", {})):
+        labels.pop("app.kubernetes.io/instance", None)
+    for gate_ in (document.get("spec", {}).get("template", {}).get("spec", {})).get(
+        "schedulingGates", []
+    ):
+        if gate_["name"] == CHART_PLACEMENT:
+            gate_["name"] = objects.PLACEMENT_GATE
+    return document
+
+
+def by_name(documents: list[dict]) -> dict[tuple[str, str], dict]:
+    return {(d["kind"], d["metadata"]["name"]): d for d in documents}
+
+
+def template(document: dict) -> dict:
+    return document["spec"]["template"]["spec"]
+
+
+def live(document: dict, *, uid: str = "", owner: Owner | None = OWNER, **meta: Any) -> dict:
+    document = copy.deepcopy(document)
+    document["metadata"]["uid"] = (
+        uid
+        or hashlib.sha256(
+            json.dumps(document["metadata"]["name"] + document["kind"]).encode()
+        ).hexdigest()[:8]
+    )
+    if owner is None:
+        document["metadata"].pop("ownerReferences", None)
+    else:
+        document["metadata"]["ownerReferences"] = [owner.reference()]
+    document["metadata"].update(meta)
+    return document
+
+
+def named(
+    kind: str,
+    name: str,
+    owner: Owner | None = OWNER,
+    namespace: str = chart_fixtures.NAMESPACE,
+    **meta: Any,
+) -> dict:
+    api = {"Deployment": "apps/v1", "StatefulSet": "apps/v1", "Job": "batch/v1"}
+    return live(
+        {
+            "apiVersion": api.get(kind, "v1"),
+            "kind": kind,
+            "metadata": {"name": name, "namespace": namespace},
+        },
+        owner=owner,
+        **meta,
+    )
