@@ -29,7 +29,8 @@ from narwhal.deployment.deploy_init import Model
 from narwhal.deployment.hosts import Host, RemoteError
 from narwhal.deployment.ssh import commands as ssh_commands
 from narwhal.runtime.control_token import token_problem
-from tests.deployment import deploy_hosts, fleet_files, test_deploy
+from tests.deployment import deploy_hosts, fleet_files
+from tests.deployment.deploy_hosts import DeployCase
 from tests.deployment.kubernetes_cluster import GPU, RDMA
 from tests.deployment.model_fixtures import model_dir
 from tools.maintenance import fake_release
@@ -366,11 +367,9 @@ def checkpoint(tree: str = TREE, weights: str = "1" * 64) -> dict:
     }
 
 
-class SshInitTests(unittest.TestCase):
-    deploy = test_deploy.DeployTests.deploy
-
+class SshInitTests(DeployCase):
     def setUp(self):
-        test_deploy.DeployTests.setUp(self)
+        super().setUp()
         self.known = self.env["NARWHAL_SSH_KNOWN_HOSTS"]
         self.config = json.loads((model_dir(self.root) / "config.json").read_text())
         self.observations: dict[str, dict] = {}

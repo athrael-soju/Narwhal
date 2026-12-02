@@ -29,8 +29,8 @@ from narwhal.profiling.calibration import CalibrationCheck
 from narwhal.profiling.fitting import MAX_PREFILL_FIT_MAPE
 from narwhal.profiling.store import ProfileStore
 from tests import fixtures
-from tests.deployment import deploy_hosts, test_deploy, workstations
-from tests.deployment.deploy_hosts import inspection
+from tests.deployment import deploy_hosts, workstations
+from tests.deployment.deploy_hosts import DeployCase, inspection
 from tests.deployment.model_fixtures import model_dir
 from tools.maintenance import reference_layouts as layouts
 
@@ -252,11 +252,9 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(feasibility.settings(written).gpus, 4)
 
 
-class SshPlanTests(unittest.TestCase):
-    deploy = test_deploy.DeployTests.deploy
-
+class SshPlanTests(DeployCase):
     def setUp(self):
-        test_deploy.DeployTests.setUp(self)
+        super().setUp()
         self.model = model_dir(self.root)
 
     def test_plan_fails_long_tcp_lengths_before_any_host(self):
@@ -379,12 +377,11 @@ class SshPlanTests(unittest.TestCase):
             self.assertIsNotNone(result["data"]["estimate"])
 
 
-class DerivedTopologyPlanTests(unittest.TestCase):
-    deploy = test_deploy.DeployTests.deploy
+class DerivedTopologyPlanTests(DeployCase):
     PROBE = "inspect GPUs, interfaces and HCAs"
 
     def setUp(self):
-        test_deploy.DeployTests.setUp(self)
+        super().setUp()
         self.model = qualified(self.root)
         os.environ.update(
             {

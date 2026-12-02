@@ -5,7 +5,7 @@ from unittest.mock import patch
 from narwhal.backends import load
 from narwhal.deployment.launch_engine import cli
 from narwhal.deployment.launch_engine.backend import launcher
-from tests.backends import contract, test_contract
+from tests.backends import contract, contract_cases
 
 BARE = dataclasses.replace(load("vllm"), launcher=None)
 LAUNCH_TESTS = {
@@ -24,12 +24,19 @@ LAUNCH_TESTS = {
     },
 }
 
+CASES = {
+    "VllmContractTests": contract_cases.BackendContract,
+    "VllmFlowTests": contract_cases.BackendFlows,
+    "VllmCharacterizationTests": contract_cases.BackendCharacterization,
+}
+
 
 class OptionalLauncherTests(unittest.TestCase):
     def skipped(self, case: str) -> tuple[set[str], int]:
-        suite = unittest.defaultTestLoader.loadTestsFromTestCase(getattr(test_contract, case))
+        tests = type(case, (CASES[case],), {"name": "vllm"})
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(tests)
         result = unittest.TestResult()
-        with patch.object(test_contract, "load", return_value=BARE):
+        with patch.object(contract_cases, "load", return_value=BARE):
             suite.run(result)
         self.assertEqual((result.failures, result.errors), ([], []))
         return {test.id().rsplit(".", 1)[1] for test, _ in result.skipped}, result.testsRun
