@@ -12,9 +12,8 @@ from ...deployment.launch_engine.backend import (
     LiveProbe,
     TransferMeasurement,
 )
-from ...deployment.launch_engine.check import CheckContext
+from ...deployment.launch_engine.check import CheckContext, launcher_probe
 from . import attestation, dev, discovery, probe_reader
-from . import check as runtime_check
 from . import plan as policy
 from .runtime import API_KEY_ENV, BOOTSTRAP_PORT_ENV, LAUNCHER
 
@@ -83,7 +82,7 @@ class SglangLauncher(EngineLauncher, TransferMeasurement):
         return policy.memory_fraction(args)
 
     def runtime_probe(self, context: CheckContext) -> list[str]:
-        return runtime_check.probe(context)
+        return launcher_probe(context)
 
     def attestation_captures(self, context: CaptureContext) -> list[Capture]:
         return attestation.attestation_captures(context)

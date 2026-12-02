@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from ...deployment.launch_engine.plan import discovered_launch_settings, discovered_settings
+from ...deployment.launch_engine.plan import (
+    discovered_launch_settings,
+    discovered_record,
+    discovered_settings,
+)
 from .plan import sequence_limit as plan_sequence_limit
 
 IMAGE_PACKAGES = "tensorrt_llm|torch"
@@ -18,18 +22,9 @@ def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) 
         )
     if observed.get("requires_trust_remote_code") and "--trust_remote_code" not in args:
         args.append("--trust_remote_code")
-    record = {
-        "backend": "trtllm",
-        "connector": connector,
-        "expected_packages": observed["packages"],
-        "model_dtype": dtype,
-        "kv_cache_dtype": "auto",
-        "context_length": context_length,
-        **fields,
-    }
-    sequences = setting("MAX_SEQUENCES", "")
-    if sequences:
-        record["max_sequences"] = int(sequences)
+    record = discovered_record(
+        "trtllm", connector, observed, dtype, context_length, fields, setting
+    )
     return {**record, "environment": environment, "extra_args": args}
 
 

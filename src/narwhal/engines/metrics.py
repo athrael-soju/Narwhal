@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from abc import ABC, abstractmethod
+from abc import ABC
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import ClassVar
@@ -42,11 +42,14 @@ class EngineMetrics(ABC):
     # The engine route whose text the methods below read.
     path: ClassVar[str] = "/metrics"
     dashboard_series: ClassVar[Mapping[str, str]] = {}
+    # The histogram whose `_count` and `_sum` count KV transfers and their seconds.
     transfer_series: ClassVar[str | None] = None
     # The KV cache size in tokens, and the tokens per cache block; None where the engine
     # publishes neither.
     kv_capacity_series: ClassVar[Series | None]
     block_tokens_series: ClassVar[Series | None]
+    # The prompt tokens the prefix cache served, summed over the series' samples.
+    prefix_hits_series: ClassVar[Series | None]
 
     def kv_capacity(self, metrics: str) -> int | None:
         values = [int(value) for value in _read(self.kv_capacity_series, metrics)]
@@ -56,11 +59,24 @@ class EngineMetrics(ABC):
         values = {int(value) for value in _read(self.block_tokens_series, metrics)}
         return values.pop() if len(values) == 1 and min(values) > 0 else None
 
-    @abstractmethod
-    def prefix_cache_hits(self, metrics: str) -> int | None: ...
+    def prefix_cache_hits(self, metrics: str) -> int | None:
+        values = _read(self.prefix_hits_series, metrics)
+        return round(sum(values)) if values else None
 
-    @abstractmethod
-    def transfer_totals(self, metrics: str) -> tuple[float, float] | None: ...
+    def transfer_totals(self, metrics: str) -> tuple[float, float] | None:
+        """Return the transfer count and seconds, or None where the engine reports neither."""
+        if self.transfer_series is None:
+            return None
+        samples = self.transfer_samples(parse(metrics))
+        count = Series(f"{self.transfer_series}_count").values(samples)
+        seconds = Series(f"{self.transfer_series}_sum").values(samples)
+        if not count and not seconds:
+            return None
+        return sum(count), sum(seconds)
+
+    def transfer_samples(self, samples: list[Sample]) -> list[Sample]:
+        """Return the samples of `transfer_series` that count completed transfers."""
+        return samples
 
 
 def _read(series: Series | None, metrics: str) -> list[float]:

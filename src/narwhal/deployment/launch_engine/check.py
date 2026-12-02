@@ -50,6 +50,33 @@ class CheckContext:
         return ValueError(f"{message}; inspect {self.run / self.log}")
 
 
+def cache_layout_binding(run: Path, plan: dict) -> dict:
+    """Return the plan fields that a live cache layout record must carry unchanged."""
+    return {
+        "image": plan["image"],
+        "expected_packages": plan["expected_packages"],
+        "revision": plan["revision"],
+        "model_config_sha256": plan["model_config_sha256"],
+        "launch_config_sha256": plan["launch_sha256"],
+        "plan_sha256": digest(run / "launch.json"),
+        "launcher_sha256": plan["launcher_sha256"],
+        "cache_capture_sha256": plan["cache_capture_sha256"],
+    }
+
+
+def launcher_probe(context: CheckContext) -> list[str]:
+    """Return the probe that runs the launcher's `_check` on the plan's pins and arguments."""
+    plan = context.plan
+    # The wrapper's own "-m launch_engine serve" precedes the server arguments.
+    arguments = list(plan["args"][3:])
+    return [
+        context.launcher_path,
+        "_check",
+        json.dumps(plan["expected_packages"]),
+        json.dumps(arguments),
+    ]
+
+
 def check_context(
     run: Path, plan: dict, log: str, environment: dict[str, str], *, model_metadata: bool = True
 ) -> CheckContext:

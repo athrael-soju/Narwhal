@@ -8,9 +8,8 @@ from typing import ClassVar
 from ...deployment.attestation_contract.capture import Capture, CaptureContext
 from ...deployment.attestation_contract.document import AttestationContext, AttestationEvidence
 from ...deployment.launch_engine.backend import CacheCapture, EngineLauncher, LiveProbe
-from ...deployment.launch_engine.check import CheckContext
+from ...deployment.launch_engine.check import CheckContext, launcher_probe
 from . import attestation, captures, dev, discovery, probe_reader
-from . import check as runtime_check
 from . import plan as policy
 from .runtime import API_KEY_ENV, LAUNCHER
 
@@ -80,7 +79,7 @@ class TrtllmLauncher(EngineLauncher, CacheCapture):
         return policy.memory_fraction(args)
 
     def runtime_probe(self, context: CheckContext) -> list[str]:
-        return runtime_check.probe(context)
+        return launcher_probe(context)
 
     def capture_cache(self, run: Path, plan: dict) -> None:
         captures.capture_cache(run, plan)

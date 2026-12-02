@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
-from narwhal.files import digest, write_private
+from narwhal.files import write_private
 
-from ...deployment.launch_engine.check import require_checked
-from ...deployment.launch_engine.docker import docker
+from ...deployment.launch_engine.check import cache_layout_binding, require_checked
+from ...deployment.launch_engine.docker import docker, serving_container
 from . import plan as policy
 
 # Each rank of the serving container writes its own layout record here.
@@ -26,27 +25,8 @@ def capture_cache(run: Path, plan: dict) -> None:
     if destination.exists():
         raise ValueError("cache layout capture exists; retain it and use a fresh plan")
     native = plan.get("backend") == "native"
-    if not native:
-        cid = (run / "container.id").read_text().strip()
-        if not re.fullmatch(r"[0-9a-f]{64}", cid):
-            raise ValueError("container.id must contain the recorded serving container")
-        state = json.loads(
-            docker(["inspect", "--format", "{{json .State}}", cid], run, "cache-capture.log")
-        )
-        if not state["Running"]:
-            raise ValueError(
-                "serving container exited; inspect its launch log before cache capture"
-            )
-    expected = {
-        "image": plan["image"],
-        "expected_packages": plan["expected_packages"],
-        "revision": plan["revision"],
-        "model_config_sha256": plan["model_config_sha256"],
-        "launch_config_sha256": plan["launch_sha256"],
-        "plan_sha256": digest(run / "launch.json"),
-        "launcher_sha256": plan["launcher_sha256"],
-        "cache_capture_sha256": plan["cache_capture_sha256"],
-    }
+    cid = "" if native else serving_container(run, "cache-capture.log")
+    expected = cache_layout_binding(run, plan)
     merged: dict | None = None
     for rank in range(tensor_parallel_size(plan)):
         if native:

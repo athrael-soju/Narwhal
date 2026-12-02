@@ -3,8 +3,11 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+import httpx
 
 from narwhal.files import digest, write_private
 
@@ -13,7 +16,7 @@ from ...engines.host_process import started_at_seconds
 from ..launch_engine.backend import LiveModelDimensions, plan_launcher
 from ..launch_engine.check import read_checked
 from ..launch_engine.kubernetes import UID
-from ..launch_engine.plan import env_file_name, read_env
+from ..launch_engine.plan import env_file_name, launch_headers, read_env
 from ..native_engine import native_identity, process_identity
 from .pod_engine import PodEngine, live_pod, model_config
 
@@ -297,3 +300,28 @@ def capture_model_dimensions(run: Path, out: Path) -> Path:
     if isinstance(engine, LiveModelDimensions):
         return engine.capture_model_dimensions(run, out)
     return config_model_dimensions(run, plan, out)
+
+
+def capture_server(
+    run: Path, out: Path, read: Callable[[httpx.Client, str, dict], dict[str, Any]]
+) -> Path:
+    """Write the live engine's server fields to `out/server-info.json`, bound to its process.
+
+    `read(client, base, checked)` returns the fields from the engine at `base`, and raises when
+    its version differs from the checked runtime.
+    """
+    plan, checked, plan_hash = checked_plan(run)
+    identity = live_identity(run, plan, checked)
+    destination = out / "server-info.json"
+    if destination.exists():
+        raise ValueError("Server evidence already exists; retain the capture")
+    with httpx.Client(timeout=10, headers=launch_headers(run, plan)) as client:
+        server = read(client, plan["endpoint"].rstrip("/"), checked)
+    record = {
+        "server": server,
+        "process_start_time_seconds": engine_process_start(identity),
+        "plan_sha256": plan_hash,
+        **live_binding(plan, checked, identity),
+    }
+    write_private_json(destination, record)
+    return destination

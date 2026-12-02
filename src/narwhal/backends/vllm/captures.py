@@ -13,8 +13,8 @@ from ...deployment.attestation_contract.pod_engine import (
     recorded_inspection,
 )
 from ...deployment.launch_engine import pod as pod_steps
-from ...deployment.launch_engine.check import read_checked, require_checked
-from ...deployment.launch_engine.docker import docker, run_runtime_script
+from ...deployment.launch_engine.check import cache_layout_binding, read_checked, require_checked
+from ...deployment.launch_engine.docker import docker, run_runtime_script, serving_container
 from ...deployment.launch_engine.plan import container_options
 from .inspections import (
     CACHE_REGISTRATION,
@@ -230,14 +230,7 @@ def capture_cache(run: Path, plan: dict) -> None:
     pending = run / "cache-layout.pending.json"
     if destination.exists() or pending.exists():
         raise ValueError("cache layout capture exists; retain it and use a fresh plan")
-    cid = (run / "container.id").read_text().strip()
-    if not re.fullmatch(r"[0-9a-f]{64}", cid):
-        raise ValueError("container.id must contain the recorded serving container")
-    state = json.loads(
-        docker(["inspect", "--format", "{{json .State}}", cid], run, "cache-capture.log")
-    )
-    if not state["Running"]:
-        raise ValueError("serving container exited; inspect its launch log before cache capture")
+    cid = serving_container(run, "cache-capture.log")
     docker(["cp", f"{cid}:/tmp/narwhal-cache-layout.json", str(pending)], run, "cache-capture.log")
     pending.chmod(0o600)
     require_live_layout(json.loads(pending.read_text()), run, plan)
@@ -248,16 +241,7 @@ def capture_cache(run: Path, plan: dict) -> None:
 
 def require_live_layout(record: dict, run: Path, plan: dict) -> None:
     """Require a cache layout that the serving engine's hook wrote to belong to the plan."""
-    expected = {
-        "image": plan["image"],
-        "expected_packages": plan["expected_packages"],
-        "revision": plan["revision"],
-        "model_config_sha256": plan["model_config_sha256"],
-        "launch_config_sha256": plan["launch_sha256"],
-        "plan_sha256": digest(run / "launch.json"),
-        "launcher_sha256": plan["launcher_sha256"],
-        "cache_capture_sha256": plan["cache_capture_sha256"],
-    }
+    expected = cache_layout_binding(run, plan)
     if any(record.get(key) != value for key, value in expected.items()):
         raise ValueError("live cache capture differs from the checked serving plan")
     tp = int(plan["args"][plan["args"].index("--tensor-parallel-size") + 1])

@@ -3,22 +3,20 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import httpx
 
+from ...deployment.attestation_contract import evidence
 from ...deployment.attestation_contract.capture import Capture, CaptureContext
 from ...deployment.attestation_contract.document import AttestationContext, AttestationEvidence
 from ...deployment.attestation_contract.evidence import (
-    checked_plan,
     engine_environment,
-    engine_process_start,
     live_binding,
-    live_identity,
     read_json,
     require_binding,
-    write_private_json,
 )
-from ...deployment.launch_engine.plan import launch_headers, option
+from ...deployment.launch_engine.plan import option
 from .identity import SERVER_INFO_PATH, server_version
 
 SECRET_FIELDS = ("api_key", "admin_api_key")
@@ -38,33 +36,23 @@ LAUNCH_VARYING_FLAGS = frozenset(
 )
 
 
-def capture_server(run: Path, out: Path) -> Path:
-    plan, checked, plan_hash = checked_plan(run)
-    identity = live_identity(run, plan, checked)
-    destination = out / "server-info.json"
-    if destination.exists():
-        raise ValueError("Server evidence already exists; retain the capture")
-    headers = launch_headers(run, plan)
-    base = plan["endpoint"].rstrip("/")
-    with httpx.Client(timeout=10, headers=headers) as client:
-        info = client.get(f"{base}{SERVER_INFO_PATH}")
-        info.raise_for_status()
+def server_fields(client: httpx.Client, base: str, checked: dict) -> dict[str, Any]:
+    """Return the `/server_info` fields that the evidence records, refusing credentials."""
+    info = client.get(f"{base}{SERVER_INFO_PATH}")
+    info.raise_for_status()
     payload = info.json()
     if not isinstance(payload, dict):
         raise ValueError("/server_info returned no object")
     if server_version(payload) != checked["engine_version"]:
         raise ValueError("HTTP version differs from the checked runtime")
     server = {name: payload.get(name) for name in SERVER_FIELDS}
-    record = {
-        "server": server,
-        "process_start_time_seconds": engine_process_start(identity),
-        "plan_sha256": plan_hash,
-        **live_binding(plan, checked, identity),
-    }
-    if any(name in json.dumps(record) for name in SECRET_FIELDS):
+    if any(name in json.dumps(server) for name in SECRET_FIELDS):
         raise ValueError("Server evidence must not hold credentials")
-    write_private_json(destination, record)
-    return destination
+    return server
+
+
+def capture_server(run: Path, out: Path) -> Path:
+    return evidence.capture_server(run, out, server_fields)
 
 
 def attestation_captures(context: CaptureContext) -> list[Capture]:

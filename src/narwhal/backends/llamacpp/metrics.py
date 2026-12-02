@@ -4,7 +4,6 @@ from collections.abc import Mapping
 from typing import ClassVar
 
 from ...engines.metrics import EngineMetrics, Series
-from ...observability.metrics.exposition import parse
 
 _CACHED_TOKENS = Series("llamacpp:prompt_tokens_cached_total")
 
@@ -13,6 +12,7 @@ class LlamacppMetrics(EngineMetrics):
     # llama.cpp publishes neither series, so both readers return None.
     kv_capacity_series = None
     block_tokens_series = None
+    prefix_hits_series = _CACHED_TOKENS
     dashboard_series: ClassVar[Mapping[str, str]] = {
         "running": "sum by(iid) (llamacpp:requests_processing{@sel})",
         "waiting": "sum by(iid) (llamacpp:requests_deferred{@sel})",
@@ -33,10 +33,3 @@ class LlamacppMetrics(EngineMetrics):
             'llamacpp:tokens_predicted_total",@sel})'
         ),
     }
-
-    def prefix_cache_hits(self, metrics: str) -> int | None:
-        values = _CACHED_TOKENS.values(parse(metrics))
-        return round(sum(values)) if values else None
-
-    def transfer_totals(self, metrics: str) -> tuple[float, float] | None:
-        return None
