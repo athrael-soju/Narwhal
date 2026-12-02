@@ -21,6 +21,7 @@ from . import topology
 from .commands import Shell
 from .engine_launch import load_launches
 from .hosts import SSH, Host, load_hosts, parallel, write_private
+from .inputs import node_number
 from .inspection_probe import SHARED
 from .launch_engine import checkpoint as checkpoint_manifest
 from .launch_engine.accelerators import (
@@ -121,7 +122,7 @@ def check_hca_counters(
             continue
         for role in shared:
             readings = observations[role].get("hca_counters") or {}
-            for port in rdma_ports(env, int(role.split("-")[1])):
+            for port in rdma_ports(env, node_number(role)):
                 error = readings.get(port)
                 if error is None:
                     continue
@@ -307,7 +308,7 @@ def build_records(
         roles = [r for r in host.roles if r.startswith("engine-")]
         allocated: set[str] = set()
         for role in roles:
-            node = int(role.split("-")[1])
+            node = node_number(role)
             observed = observations[role]
             derived[f"NARWHAL_NODE_{node}_IP"] = fabric_address(env, node, observed["interfaces"])
             digest = value(env, node, "MODEL_CONFIG_SHA256")
@@ -477,7 +478,7 @@ def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: Shell) -
     observed = {host.id: found for host, found in parallel(ssh, probe, engine_hosts, 6)}
     machines = [topology.host_machine(h.id, observed[h.id], True) for h in engine_hosts]
     places = {
-        int(role.split("-")[1]): index
+        node_number(role): index
         for index, host in enumerate(engine_hosts)
         for role in host.roles
         if role.startswith("engine-")
@@ -555,7 +556,7 @@ def discover(env: Mapping[str, str], out: Path, shell: Callable[[SSH], Any] | No
             "Archive previous generated configuration and choose a fresh discovery directory"
         )
     trees = {
-        role: expected_tree(env, int(role.split("-")[1]))
+        role: expected_tree(env, node_number(role))
         for host in hosts
         for role in host.roles
         if role.startswith("engine-")
@@ -577,7 +578,7 @@ def discover(env: Mapping[str, str], out: Path, shell: Callable[[SSH], Any] | No
         for role in host.roles:
             if not role.startswith("engine-"):
                 continue
-            node = int(role.split("-")[1])
+            node = node_number(role)
             fields = {
                 "image": "ENGINE_IMAGE",
                 "model_dir": "MODEL_DIR",

@@ -247,6 +247,11 @@ def claimed_by(name: str) -> str | None:
     return None
 
 
+def node_number(role: str) -> int:
+    """Return the node number `<n>` of an `engine-<n>` or `router-<n>` role."""
+    return int(role.split("-")[1])
+
+
 def recovery_url(page: str) -> str:
     """Return the published page of a gate section that `docs/` names as `page.md#anchor`."""
     path, _, anchor = page.partition("#")

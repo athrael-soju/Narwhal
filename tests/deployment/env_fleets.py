@@ -29,7 +29,7 @@ from narwhal.deployment.fleet_resource import (
     stage_timeout_env,
 )
 from narwhal.deployment.fleet_spec import PASSWORDS, SECRET_KEYS
-from narwhal.deployment.inputs import CALIBRATION, MARGIN, PROFILE, SLO, InputError
+from narwhal.deployment.inputs import CALIBRATION, MARGIN, PROFILE, SLO, InputError, node_number
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
 from narwhal.deployment.kubernetes import target
 from narwhal.deployment.kubernetes.cli import Built, _derived_problems
@@ -540,11 +540,11 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
         secret, _, key = reference.partition("/")
         engines["apiKeySecret"] = {"name": secret, "key": key}
     roles = target.engine_nodes(env)
-    if [target._node(role) for role in roles] != list(range(1, len(roles) + 1)):
+    if [node_number(role) for role in roles] != list(range(1, len(roles) + 1)):
         problems.append("number the engines' NARWHAL_NODE_<n>_KUBERNETES_NODE from 1, with no gap")
     nodes = []
     for role, node in roles.items():
-        n = target._node(role)
+        n = node_number(role)
         entry: dict[str, Any] = {"node": node}
         _put(entry, "fabricInterface", discovery.value(env, n, "FABRIC_INTERFACE"))
         rdma: dict[str, Any] = {}

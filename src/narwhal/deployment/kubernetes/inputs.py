@@ -34,7 +34,7 @@ from ..fleet_resource import (
 )
 from ..fleet_resource import MAX_ENGINES as MAX_NODE_COUNT
 from ..graph import INPUT as INPUT_FACT
-from ..inputs import InputError, settings
+from ..inputs import InputError, node_number, settings
 from ..inputs import recovery_url as recovery_url
 from ..launch_engine.backend import (
     engine_backend,
@@ -118,10 +118,6 @@ UID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 TRANSPORT = "TRANSFER_TRANSPORT"
 
 
-def _node(role: str) -> int:
-    return int(role.split("-")[1])
-
-
 def engine_nodes(env: Mapping[str, str]) -> dict[str, str]:
     """Each engine role and the Kubernetes node its pod runs on, in role order."""
     found = {
@@ -129,7 +125,7 @@ def engine_nodes(env: Mapping[str, str]) -> dict[str, str]:
         for name, value in env.items()
         if (match := NODE_NAME.fullmatch(name))
     }
-    return dict(sorted(found.items(), key=lambda item: _node(item[0])))
+    return dict(sorted(found.items(), key=lambda item: node_number(item[0])))
 
 
 def target_env(env: Mapping[str, str]) -> dict[str, str]:
@@ -327,7 +323,7 @@ def port_problems(
     taken: dict[str, list[tuple[str, str, range]]] = {}
     test = env.get(fabric.TEST_PORT, "")
     for role, node in nodes.items():
-        n = _node(role)
+        n = node_number(role)
         spans: list[tuple[str, range]] = []
         for name, what in _ENGINE_PORTS:
             value = discovery.value(env, n, name)
@@ -375,7 +371,7 @@ def port_problems(
 def transport_problems(env: Mapping[str, str], nodes: Mapping[str, str]) -> list[str]:
     """Return what keeps the engines' KV transport from serving on Kubernetes."""
     problems: list[str] = []
-    named = {role: discovery.value(env, _node(role), TRANSPORT) for role in nodes}
+    named = {role: discovery.value(env, node_number(role), TRANSPORT) for role in nodes}
     problems.extend(
         f"{role}: NARWHAL_TRANSFER_TRANSPORT is {value}, not ucx_rdma or ucx_tcp"
         for role, value in named.items()
@@ -452,10 +448,10 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
             )
     if len(nodes) == 1:
         problems.append("set NARWHAL_NODE_<n>_KUBERNETES_NODE for each engine, at least two")
-    if [_node(role) for role in nodes] != list(range(1, len(nodes) + 1)):
+    if [node_number(role) for role in nodes] != list(range(1, len(nodes) + 1)):
         problems.append("number the engines' NARWHAL_NODE_<n>_KUBERNETES_NODE from 1, with no gap")
     for role, node in nodes.items() or {"engine-1": ""}.items():
-        n = _node(role)
+        n = node_number(role)
         if node and not DNS_NAME.fullmatch(node):
             problems.append(f"NARWHAL_NODE_{n}_KUBERNETES_NODE must name a Kubernetes node")
         try:
@@ -501,7 +497,10 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
     if (
         fetched is not None
         and len(
-            {discovery.value(env, _node(r), "MODEL_TREE_SHA256") for r in nodes or {"engine-1": ""}}
+            {
+                discovery.value(env, node_number(r), "MODEL_TREE_SHA256")
+                for r in nodes or {"engine-1": ""}
+            }
             - {""}
         )
         != 1

@@ -41,7 +41,7 @@ from . import (
     supervision,
     topology,
 )
-from . import deploy as stage_run
+from . import inputs as deploy_inputs
 from . import trial as capacity
 from .deploy_graph import DEPLOY_GRAPH
 from .hosts import SSH, Host, RemoteError, RemoteTimeout, SignalStop, load_hosts
@@ -61,6 +61,8 @@ from .runner import (
     stage_result,
     stale_notice,
 )
+from .ssh import inputs as ssh_inputs
+from .ssh import target as stage_run
 
 # Kubernetes stages share the SSH stages' names; `install` exists only on Kubernetes.
 RUN_STAGES = DEPLOY_GRAPH.order()[: DEPLOY_GRAPH.order().index(stage_run.TRIAL_STAGE) + 1] + tuple(
@@ -1022,12 +1024,12 @@ def _inputs(args: argparse.Namespace, env: dict[str, str]) -> dict[str, Any] | N
             try:
                 args.trial_snapshot = capacity.snapshot(args.trial) if args.trial else None
             except ValueError as error:
-                raise stage_run.InputError([str(error)]) from None
+                raise deploy_inputs.InputError([str(error)]) from None
             inputs: dict[str, Any] = stage_run.inputs(env, args.trial_snapshot)
         else:
             inputs = TARGETS[args.target].inputs(env)
         return inputs
-    except stage_run.InputError as error:
+    except deploy_inputs.InputError as error:
         terms = fleet_spec.terms if args.target == "ssh" else fleet_resource.fleet_terms
         _invalid(args.action, [terms(problem) for problem in error.problems])
         return None
@@ -1495,7 +1497,7 @@ def _topology_notes(args: argparse.Namespace, env: dict[str, str]) -> list[str]:
         # The default run directory follows the fleet's name, so a renamed fleet starts afresh.
         if directory.parent == RUNS.resolve():
             left += stage_run.earlier_runs(directory, env)
-        return [stage_run.survival(env), *exposed, *left]
+        return [ssh_inputs.survival(env), *exposed, *left]
     return []
 
 
@@ -2030,7 +2032,7 @@ def _local(args: argparse.Namespace) -> int:
         if args.action == "status":
             return _local_status(directory)
         return _local_down(args, directory)
-    except stage_run.InputError as error:
+    except deploy_inputs.InputError as error:
         _invalid(args.action, error.problems)
         return 2
     except metadata.PackageNotFoundError as error:
@@ -2237,7 +2239,7 @@ def _cluster_fleet(args: argparse.Namespace, env: dict[str, str]) -> Any:
             until=args.until,
             reuse_from=getattr(args, "reuse_from", None),
         )
-    except stage_run.InputError as error:
+    except deploy_inputs.InputError as error:
         _invalid(args.action, [fleet_resource.fleet_terms(problem) for problem in error.problems])
         return None
     if built.dropped:
@@ -2936,7 +2938,7 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
         except fleet_spec.EnvFileRefused as error:
             _invalid(args.action, error.problems)
             return None
-        except (stage_run.InputError, ValueError) as error:
+        except (deploy_inputs.InputError, ValueError) as error:
             problems = getattr(error, "problems", None) or [str(error)]
             _invalid(args.action, [fleet_spec.terms(problem) for problem in problems])
             return None

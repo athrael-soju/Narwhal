@@ -17,7 +17,6 @@ import yaml
 from narwhal import command
 from narwhal.config import FleetConfig
 from narwhal.deployment import (
-    deploy,
     discovery,
     fleet_resource,
     fleet_spec,
@@ -29,6 +28,8 @@ from narwhal.deployment import (
 from narwhal.deployment.hosts import write_private
 from narwhal.deployment.inputs import InputError
 from narwhal.deployment.kubernetes import cli as kubernetes_cli
+from narwhal.deployment.ssh import inputs as ssh_inputs
+from narwhal.deployment.ssh import target as deploy
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 from tests.deployment import env_fleets, fleet_files, fleet_fixtures, test_release_manifest
@@ -605,7 +606,7 @@ class Files(unittest.TestCase):
         self.assertEqual(env["NARWHAL_WITNESS_URL"], "http://10.0.0.3:8470")
         self.assertIn(
             "stops when node-1 (primary router, load balancer) or arbiter (witness) is lost",
-            deploy.survival(env),
+            ssh_inputs.survival(env),
         )
         with self.assertRaisesRegex(InputError, "witnessHost: nowhere is no host"):
             self.lease_env({"witnessHost": "nowhere"})

@@ -75,7 +75,7 @@ from ..fleet_resource import (
     spec_env,
 )
 from ..hosts import HOST_CAUSE, Host
-from ..inputs import InputError, limits_slo, settings
+from ..inputs import InputError, limits_slo, node_number, settings
 from ..inputs import recovery_url as recovery_url
 from ..inspection_probe import SHARED
 from ..launch_engine import checkpoint as checkpoint_manifest
@@ -141,7 +141,6 @@ from .inputs import (
     SIDECAR_USER,
     STATE,
     STATE_CLAIM,
-    _node,
     _object,
     control_token_secret,
     engine_backend_name,
@@ -767,7 +766,7 @@ def placement_roles(nodes: Mapping[str, str]) -> dict[str, str]:
     """Return the role discovery starts each engine role of `nodes` in."""
     grouped: dict[str, list[str]] = {}
     for role, node in nodes.items():
-        grouped.setdefault(node, []).append(f"n{_node(role)}")
+        grouped.setdefault(node, []).append(f"n{node_number(role)}")
     started = discovery.start_roles(list(grouped.values()))
     return {f"engine-{iid[1:]}": role for iid, role in started.items()}
 
@@ -866,7 +865,7 @@ class EngineNodes:
     def rows(self) -> list[dict[str, Any]]:
         """One entry per engine for the deployment status: its iid, node and readiness."""
         return [
-            {"iid": f"n{_node(role)}", "node": node, "ready": node not in self.lost}
+            {"iid": f"n{node_number(role)}", "node": node, "ready": node not in self.lost}
             for role, node in self.nodes.items()
         ]
 
@@ -1395,7 +1394,7 @@ class KubernetesDeployment:
         return engine_nodes(self.topology_env())[role]
 
     def attestation_url(self, role: str) -> str:
-        return discovery.value(self.topology_env(), _node(role), "ATTESTATION_URL")
+        return discovery.value(self.topology_env(), node_number(role), "ATTESTATION_URL")
 
     def recorded(self, stage: str, instance: str = "") -> Path:
         """Return the attempt directory of a stage's last passed attempt, from the run record."""
@@ -2408,7 +2407,7 @@ class KubernetesDeployment:
     def _discovery_gates(self, role: str) -> tuple[Gate, Gate, dict[str, Any]]:
         """Return the inspection Job of `role`'s node, its interface probe Job and inputs."""
         env = self.topology_env()
-        n = _node(role)
+        n = node_number(role)
         node = self.node(role)
         engine = engine_backend(env.get("NARWHAL_ENGINE_BACKEND")).engine_launcher()
         packages = engine.image_packages
@@ -2727,7 +2726,7 @@ class KubernetesDeployment:
                 probed[node] = topology.node_observation(output)
         derived, transport = self._derive(machines, engines, probed)
         unpinned = [
-            r for r in roles if not discovery.value(self.env, _node(r), "MODEL_TREE_SHA256")
+            r for r in roles if not discovery.value(self.env, node_number(r), "MODEL_TREE_SHA256")
         ]
         if unpinned:
             trees = {
@@ -2743,11 +2742,13 @@ class KubernetesDeployment:
             }
             tree = self.tree_to_pin(trees)
             for role in unpinned:
-                derived.put(self.env, _node(role), "MODEL_TREE_SHA256", tree, PINNED_TREE)
+                derived.put(self.env, node_number(role), "MODEL_TREE_SHA256", tree, PINNED_TREE)
         self._topology = derived.written()
         self.announce(f"discover: {why}; {transport}")
         env = self.topology_env()
-        if missing := [r for r in roles if not discovery.value(env, _node(r), "FABRIC_INTERFACE")]:
+        if missing := [
+            r for r in roles if not discovery.value(env, node_number(r), "FABRIC_INTERFACE")
+        ]:
             raise ValueError(
                 f"{', '.join(missing)}: discovery found no single global address on the "
                 "default route's interface of its node; set spec.engines.fabricInterface, or "
@@ -2781,9 +2782,9 @@ class KubernetesDeployment:
             )
             self._ports_free(role, interfaces)
             readings = hca_readings(interfaces.output)
-            ports = discovery.rdma_ports(env, _node(role))
+            ports = discovery.rdma_ports(env, node_number(role))
             observed["hca_counters"] = {port: readings[port] for port in ports if port in readings}
-            interface = discovery.value(env, _node(role), "FABRIC_INTERFACE")
+            interface = discovery.value(env, node_number(role), "FABRIC_INTERFACE")
             listed = gate_json(
                 interfaces, lines.get("narwhal-interfaces", "[]"), "interface list", node
             )
@@ -2798,7 +2799,7 @@ class KubernetesDeployment:
                 model_tree_sha256=checkpoint["model_tree_sha256"],
                 model_file_count=checkpoint["file_count"],
             )
-            relative = discovery.model_file(env, _node(role), MODEL)
+            relative = discovery.model_file(env, node_number(role), MODEL)
             if relative is not None:
                 files = {row["path"]: row["sha256"] for row in checkpoint["files"]}
                 if relative not in files:
@@ -2806,14 +2807,14 @@ class KubernetesDeployment:
                         f"{role}: NARWHAL_MODEL_PATH names no file in the model volume"
                     )
                 observed.update(model_file=relative, model_file_sha256=files[relative])
-            if checkpoint["model_tree_sha256"] != discovery.expected_tree(env, _node(role)):
+            if checkpoint["model_tree_sha256"] != discovery.expected_tree(env, node_number(role)):
                 raise GateFailed(
                     self.node(role),
                     f"{role} checkpoint",
                     1,
                     f"checkpoint tree digest {checkpoint['model_tree_sha256']} differs from "
                     + (
-                        f"{discovery.expected_tree(env, _node(role))}, the tree the first "
+                        f"{discovery.expected_tree(env, node_number(role))}, the tree the first "
                         "discover pinned in status.model.treeSha256; set "
                         "spec.engines.model.treeSha256 to accept another tree"
                         if role in unpinned
@@ -2933,7 +2934,7 @@ class KubernetesDeployment:
             for line in lines
             if (match := re.fullmatch(rf"{LISTENING} ([0-9A-Fa-f]{{1,4}})", line))
         }
-        n = _node(role)
+        n = node_number(role)
         env = self.topology_env()
         wanted: dict[str, range] = {}
         for name, what in _ENGINE_PORTS:
@@ -2982,7 +2983,7 @@ class KubernetesDeployment:
         selected = {}
         for role in launches["engines"]:
             selected[role] = select_values(
-                "engine", _node(role), fleet, stage_env, by_reference=True
+                "engine", node_number(role), fleet, stage_env, by_reference=True
             )
             selected[role]["NARWHAL_DEPLOYMENT_REVISION"] = revision
         for role, entry in launches["engines"].items():
@@ -3191,7 +3192,7 @@ class KubernetesDeployment:
                 1,
                 f"the scheduler placed {role} on {node}, and discovery inspected "
                 f"{self.node(role)}; free {self.node(role)} for it or set "
-                f"NARWHAL_NODE_{_node(role)}_KUBERNETES_NODE to {node} and discover again",
+                f"NARWHAL_NODE_{node_number(role)}_KUBERNETES_NODE to {node} and discover again",
                 context.directory / "pod.json",
             )
         value = {
@@ -3934,7 +3935,7 @@ class KubernetesDeployment:
             for role, engine in state["engines"].items()
             if before["engines"].get(role) != engine
         )
-        iids = [f"n{_node(role)}" for role in restarted]
+        iids = [f"n{node_number(role)}" for role in restarted]
         lifecycle = self.directory / previous["directory"] / "router" / "lifecycle.json"
         starts = _json(lifecycle).get("process_starts", {}) if lifecycle.is_file() else {}
         engines = [f"{iid}={starts[iid]!r}" if iid in starts else iid for iid in iids]

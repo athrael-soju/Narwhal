@@ -212,7 +212,7 @@ Paths are relative to `src/narwhal/`. Put each change in the package that implem
 - `profiling/` and `diagnostics/` do not import `runtime/`.
 - `runtime/` imports `serving/` at run time only for `Membership`, in `runtime/state.py`. Its other imports from `serving/` are type-only, under `TYPE_CHECKING`.
 - Config models import scheduling definitions from `scheduling/control.py` and serving policy from `serving/policy.py`. Loading either module loads no router construction in `serving/router/` or `serving/app.py`.
-- Loading `deployment/runner.py`, `deployment/inputs.py`, `deployment/commands.py` or the CRD schema in `deployment/fleet_resource.py` loads neither the SSH client in `deployment/hosts.py` nor the SSH target in `deployment/deploy.py`.
+- Loading `deployment/runner.py`, `deployment/inputs.py`, `deployment/commands.py` or the CRD schema in `deployment/fleet_resource.py` loads neither the SSH client in `deployment/hosts.py` nor the SSH target in `deployment/ssh/target.py`.
 - Loading the router (`cli.py` and `serving/`) loads no module of `profiling/probe/`.
 - A standalone module runs where Narwhal is not installed, so it imports only the standard library, also inside its functions. `STANDALONE` in the tool lists them.
 - A name imported from a subpackage module, such as `profiling/probe/engine.py`, comes from the module that defines it.
@@ -379,7 +379,8 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/remote.py` | Host steps that run in the release's `narwhal-host` image |
 | `deployment/host_image.py` | The `narwhal-host` image's entry point, run with `python -m` |
 | `deployment/host_http.py` | The HTTP checks a deploy makes from a host, run with `python -m` |
-| `deployment/deploy.py` | The SSH target: its stage actions, live checks and topology |
+| `deployment/ssh/target.py` | The SSH target: its stage actions, live checks and topology |
+| `deployment/ssh/inputs.py` | The SSH target's inputs, the router pair they describe, and their checks |
 | `deployment/supervision.py` | Long-lived processes a deployment leaves running |
 | `deployment/balancer.py` | The SSH router pair's load balancer |
 | `deployment/topology.py` | Machines, their engines and their fabric values |

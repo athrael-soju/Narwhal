@@ -79,7 +79,7 @@ RULES = (
             "narwhal.deployment.inputs",
             "narwhal.deployment.runner",
         ),
-        ("narwhal.deployment.hosts", "narwhal.deployment.deploy"),
+        ("narwhal.deployment.hosts", "narwhal.deployment.ssh.target"),
         loads=True,
     ),
     Rule(

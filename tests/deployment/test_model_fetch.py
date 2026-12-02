@@ -20,20 +20,15 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from xml.sax.saxutils import escape
 
-from narwhal.deployment import (
-    deploy,
-    fleet_resource,
-    inputs,
-    model_fetch,
-    model_host,
-    release_manifest,
-)
+from narwhal.deployment import fleet_resource, inputs, model_fetch, model_host, release_manifest
+from narwhal.deployment import inputs as deploy_inputs
 from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
 from narwhal.deployment.hosts import write_private
 from narwhal.deployment.kubernetes import objects as kubernetes_objects
 from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine import checkpoint
 from narwhal.deployment.model_fetch import FetchError, Source
+from narwhal.deployment.ssh import target as deploy
 from tests.deployment import chart_live, deploy_hosts
 
 REPO = "example/tiny"
@@ -949,7 +944,7 @@ class StageTests(unittest.TestCase):
             model_fetch.SOURCE_ENV: "host:/srv/share/tiny",
             "NARWHAL_NODE_2_MODEL_TREE_SHA256": "1" * 64,
         }
-        with self.assertRaisesRegex(deploy.InputError, "one NARWHAL_MODEL_TREE_SHA256"):
+        with self.assertRaisesRegex(deploy_inputs.InputError, "one NARWHAL_MODEL_TREE_SHA256"):
             deploy.inputs(env)
 
 

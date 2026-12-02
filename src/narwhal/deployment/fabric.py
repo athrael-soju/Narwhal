@@ -35,6 +35,7 @@ from .fabric_budget import (
     write_private,
 )
 from .hosts import HOST_CAUSE, PID_PATTERN, Host
+from .inputs import node_number
 from .launch_engine.backend import cache_capture, launcher, transfer_measurement
 from .role_env import read_environment
 
@@ -256,7 +257,7 @@ def _node_value(env: Mapping[str, str], node: int, field: str) -> str:
 
 def rdma_input(env: Mapping[str, str], role: str, net_devices: str) -> Rdma:
     """Return the HCA port of a ucx_rdma launch with its GID index and RoCE mode inputs."""
-    node = int(role.split("-")[1])
+    node = node_number(role)
     match = re.fullmatch(r"([A-Za-z0-9_.-]+):([1-9][0-9]*)", net_devices)
     if match is None:
         raise ValueError(
@@ -278,10 +279,6 @@ def rdma_input(env: Mapping[str, str], role: str, net_devices: str) -> Rdma:
     return Rdma(match[1], int(match[2]), int(index), mode)
 
 
-def _node(role: str) -> int:
-    return int(role.split("-")[1])
-
-
 def read_engines(hosts: Sequence[Host], run: Path) -> dict[str, Engine]:
     """Read every engine role of an installed package from its role environment and launch."""
     engines: dict[str, Engine] = {}
@@ -290,7 +287,7 @@ def read_engines(hosts: Sequence[Host], run: Path) -> dict[str, Engine]:
             role_env = read_environment(run / host.id / f".env.{role}")
             launch_path = run / host.id / f"engine-launch.{role}.json"
             launch = json.loads(launch_path.read_text())
-            address = role_env.get(f"NARWHAL_NODE_{_node(role)}_IP", "")
+            address = role_env.get(f"NARWHAL_NODE_{node_number(role)}_IP", "")
             interface = role_env.get("NARWHAL_FABRIC_INTERFACE", "")
             if not address or not interface:
                 raise ValueError(f"{role}: its role environment lacks a fabric address")
@@ -427,7 +424,7 @@ def decode_peers(engines: Mapping[str, Engine]) -> dict[str, str]:
     """Choose the decode peer of each engine that measures its handoffs."""
     measuring = sorted(
         (engine for engine in engines.values() if engine.measures_transfer),
-        key=lambda engine: _node(engine.role),
+        key=lambda engine: node_number(engine.role),
     )
     peers = {}
     for engine in measuring:
@@ -483,8 +480,8 @@ def measure_transfer(
     Returns the SHA-256 of `transfer.json`, which is the stage's `handoff_geometry` product.
     """
     role = engine.role
-    prefill = engine.env.get(f"NARWHAL_NODE_{_node(role)}_URL", "")
-    decode = peer.env.get(f"NARWHAL_NODE_{_node(peer.role)}_URL", "")
+    prefill = engine.env.get(f"NARWHAL_NODE_{node_number(role)}_URL", "")
+    decode = peer.env.get(f"NARWHAL_NODE_{node_number(peer.role)}_URL", "")
     if not prefill or not decode:
         raise ValueError(
             f"{role}: the role environments lack the engine URL of {role} or {peer.role}"

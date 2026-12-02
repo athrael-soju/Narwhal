@@ -14,7 +14,7 @@ from typing import Any
 
 from narwhal.contracts import ContractVersionError
 from narwhal.deployment import cli as deploy_cli
-from narwhal.deployment import deploy, reuse, run_record
+from narwhal.deployment import reuse, run_record
 from narwhal.deployment.attestation_contract.document import planned_launch
 from narwhal.deployment.deploy_graph import CAPABILITIES, DEPLOY_GRAPH
 from narwhal.deployment.discovery import build_records, derive_hosts
@@ -33,6 +33,7 @@ from narwhal.deployment.runner import (
     StageFailed,
     StaticTopology,
 )
+from narwhal.deployment.ssh import target as deploy
 from narwhal.engines.attestation import launch_digest
 from tests.deployment.fixtures import launcher_inputs
 from tests.deployment.test_discovery import environment, observation

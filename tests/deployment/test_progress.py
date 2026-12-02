@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from rich.console import Console
 
-from narwhal.deployment import deploy, progress
+from narwhal.deployment import progress
 from narwhal.deployment.deploy_graph import (
     DEPLOY_GRAPH,
     EDGE,
@@ -24,6 +24,7 @@ from narwhal.deployment.deploy_graph import (
     WORKSTATION,
 )
 from narwhal.deployment.runner import Decision, Observer, Runner, StageFailed
+from narwhal.deployment.ssh import target as deploy
 from tests.deployment import fleet_files, runner_harness
 from tests.deployment.deploy_hosts import Fleet
 from tests.deployment.test_deploy import one_host
