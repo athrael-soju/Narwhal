@@ -24,8 +24,8 @@ from narwhal.deployment import (
     listen_ports,
     release_manifest,
     remote,
-    router_stages,
     supervision,
+    target_stages,
 )
 from narwhal.deployment.hosts import Host, RemoteError, stage_limit
 from narwhal.deployment.role_env import write_environment
@@ -705,12 +705,12 @@ class Fleet:
                 (deploy, "load_hosts", lambda path, env: deploy.discovery.derive_hosts(env)),
                 (deploy.Deployment, "supervisor", lambda _, *args: self.supervisor(*args)),
                 (deploy.supervision, "check_docker_host", lambda runner: []),
-                (router_stages.AttestationDocument, "load", fabric_doubles.document),
+                (target_stages.AttestationDocument, "load", fabric_doubles.document),
                 (deploy, "_load_client", self.load_client),
                 (deploy.capacity, "sample_router", self.router_sample),
                 (deploy.capacity, "prometheus_at", self.prometheus),
                 (deploy.capacity, "prometheus_started", self.prometheus_started),
-                (router_stages, "launch_digest", lambda contract, launch: json.dumps(launch)),
+                (target_stages, "launch_digest", lambda contract, launch: json.dumps(launch)),
             )
             for owner, name, value in targets:
                 stack.enter_context(patch.object(owner, name, value))

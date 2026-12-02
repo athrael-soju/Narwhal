@@ -380,6 +380,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/release_manifest.py` | The release manifest: every image and chart of a release, by digest |
 | `deployment/fleet_spec.py` | The fleet file, on SSH hosts and on Kubernetes |
 | `deployment/router_settings.py` | The router sections of a `NarwhalFleet` |
+| `deployment/target_stages.py` | Stage computations that the deploy targets share: the profile, calibrate and fleet-limits files, the attestation outcome and the engines a router readmits |
 | `deployment/deploy_init.py` | `narwhal deploy init` for SSH hosts |
 | `deployment/hosts.py` | Host inventory and SSH commands against pinned host keys |
 | `deployment/remote.py` | Host steps that run in the release's `narwhal-host` image |

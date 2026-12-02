@@ -40,25 +40,22 @@ from .. import (
     release_manifest,
     remote,
     router_settings,
-    router_stages,
     stages,
     supervision,
+    target_stages,
     topology,
 )
 from .. import trial as capacity
 from ..attestation_contract.capture import PUBLISHED
 from ..commands import RemoteError, RemoteTimeout, stage_limit
 from ..deploy_graph import (
-    CACHE_CAPTURE,
     DEPLOY_GRAPH,
     EDGE,
     ENGINE,
     GROUP,
     HOST,
-    MODEL_FETCH,
     ROUTER,
     ROUTER_PAIR,
-    TRANSFER_MEASUREMENT,
 )
 from ..deploy_graph import TRIAL_STAGE as TRIAL_STAGE
 from ..hosts import ROUTER_ROLES, SSH, Host, load_hosts, parallel
@@ -71,7 +68,6 @@ from ..inputs import (
     recovery_url,
     settings,
 )
-from ..launch_engine.backend import cache_capture, launcher, transfer_measurement
 from ..launch_engine.evidence import CheckFailed
 from ..launch_engine.start import USED_RECORDS
 from ..reconcile import reconcile
@@ -1071,7 +1067,9 @@ class Deployment:
             ),
             returns={"attestation/": f"{self.remote(context)}/attestation"},
         )
-        return router_stages.attestation_outcome(context.directory, role)
+        return target_stages.attestation_outcome(
+            context.directory / "attestation" / "engine-attestation.json", role
+        )
 
     def supervisor(self, ssh: SSH, host: Host, stage: str, run_id: str) -> supervision.Containers:
         return supervision.Containers(run_id, remote.SSHRunner(ssh, host, stage))
@@ -1321,13 +1319,14 @@ class Deployment:
 
     def profile(self, context: StageContext) -> None:
         values = settings(self.env)
-        fleet = _json(context.outputs("finalize-fleet", self.primary()) / "host" / "fleet.json")
         work = self.remote(context)
-        fleet["profiles"]["path"] = f"{work}/profiles.json"
+        fleet = target_stages.profile_fleet(
+            context.outputs("finalize-fleet", self.primary()) / "host" / "fleet.json", work
+        )
         draft = context.directory / "fleet.json"
         _private(draft, fleet)
         env, _, _ = self.package_of(context)
-        args = router_stages.profile_args(
+        args = target_stages.profile_args(
             values,
             f"{work}/fleet.json",
             "runs/deployment/profiling-limits.json",
@@ -1349,7 +1348,7 @@ class Deployment:
             context,
             "calibrate the first-token deadline",
             shlex.join(
-                router_stages.calibrate_args(
+                target_stages.calibrate_args(
                     values, f"{work}/fleet.json", f"{work}/first-token-calibration.json"
                 )
             ),
@@ -1368,15 +1367,14 @@ class Deployment:
         profiled = context.outputs("profile") / "host"
         calibrated = context.outputs("calibrate") / "host"
         work = self.remote(context)
-        fleet, candidate, targets = router_stages.limits_fleet(
+        fleet, candidate, targets = target_stages.limits_fleet(
             context, values, self.env, work, f"{work}/router-state.json"
         )
         engine = fleet["engine"]
         _private(context.directory / "fleet.json", fleet)
+        folders = {"first-token-calibration.json": calibrated}
         copies = {
-            "first-token-calibration.json": calibrated / "first-token-calibration.json",
-            "profiles.json": profiled / "profiles.json",
-            "profiles.samples.json": profiled / "profiles.samples.json",
+            name: folders.get(name, profiled) / name for name in target_stages.LIMITS_FILES[1:]
         }
         for name, source in copies.items():
             write_private(context.directory / name, source.read_bytes())
@@ -1791,9 +1789,6 @@ class Deployment:
         observation = units.check(identity)  # type: ignore[arg-type]
         if observation.state != "running":
             return None
-        iids, engines = router_stages.restarted_engines(
-            self.directory / previous["directory"], before, state
-        )
         env, remote_dir, _ = self.package_of(context)
         ssh = self.image_ssh(context, env)
         controlling = None
@@ -1808,6 +1803,9 @@ class Deployment:
                 controlling = candidate
                 break
         if controlling is not None:
+            iids, engines = target_stages.restarted_engines(
+                self.directory / previous["directory"], before, state
+            )
             through = "" if controlling == url else f" through {urlsplit(controlling).netloc}"
             self.announce(f"router-start: readmitting {', '.join(iids) or 'no engines'}{through}")
             output = ssh.run(
@@ -3020,8 +3018,7 @@ class Topology:
         if scope == ROUTER:
             return [host.id for role in ROUTER_ROLES for host in hosts if role in host.roles]
         if scope == GROUP:
-            path = self.deployment.recorded("cache-groups") / cache_groups.EVIDENCE
-            return [group["representative"] for group in _json(path)["groups"]]
+            return cache_groups.representatives(self.deployment.recorded("cache-groups"))
         if scope == EDGE:
             return [edge.name for edge in self.deployment.recorded_fabric().edges()]
         raise ValueError(f"the deployment topology has no scope {scope}")
@@ -3031,15 +3028,11 @@ class Topology:
         return scope not in (GROUP, EDGE)
 
     def capable(self, capability: str, instance: str) -> bool:
-        backend = launcher(self.deployment.env.get("NARWHAL_ENGINE_BACKEND"))
-        if capability == CACHE_CAPTURE:
-            return cache_capture(backend) is not None
-        if capability == TRANSFER_MEASUREMENT:
-            return transfer_measurement(backend) is not None
         if capability == ROUTER_PAIR:
             return paired(self.deployment.env)
-        if capability == MODEL_FETCH:
-            return model_fetch.enabled(self.deployment.env)
+        found = target_stages.capable(self.deployment.env, capability)
+        if found is not None:
+            return found
         raise ValueError(f"the deployment topology has no capability {capability}")
 
     def related(self, relation: str, instance: str) -> Sequence[str]:

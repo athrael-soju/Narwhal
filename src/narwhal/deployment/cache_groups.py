@@ -283,3 +283,10 @@ def group_of(recorded: Path, role: str) -> dict[str, Any]:
     return next(
         g for g in json.loads((recorded / EVIDENCE).read_text())["groups"] if role in g["roles"]
     )
+
+
+def representatives(recorded: Path) -> list[str]:
+    """Return each cache group's representative, from the cache-groups stage's `recorded` output."""
+    return [
+        group["representative"] for group in json.loads((recorded / EVIDENCE).read_text())["groups"]
+    ]

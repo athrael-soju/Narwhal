@@ -1,4 +1,4 @@
-"""What every target's profile, calibrate, fleet-limits, attest-capture and router-start compute."""
+"""Stage computations that the deploy targets share."""
 
 from __future__ import annotations
 
@@ -10,10 +10,41 @@ from typing import Any
 
 from narwhal.engines.attestation import AttestationDocument, launch_digest
 
-from . import feasibility, router_settings
+from . import feasibility, model_fetch, router_settings
+from .deploy_graph import CACHE_CAPTURE, MODEL_FETCH, TRANSFER_MEASUREMENT
 from .inputs import Settings, limits_slo, node_number
-from .launch_engine.backend import launcher, transfer_measurement
+from .launch_engine.backend import cache_capture, launcher, transfer_measurement
 from .runner import Outcome, StageContext
+
+# The files fleet-limits writes for the routers: the fleet file, then what it names.
+LIMITS_FILES = (
+    "fleet.json",
+    "first-token-calibration.json",
+    "profiles.json",
+    "profiles.samples.json",
+)
+
+
+def capable(env: Mapping[str, str], capability: str) -> bool | None:
+    """Return whether the fleet `env` describes has a backend or model `capability`.
+
+    Return None for a capability that only a target decides.
+    """
+    backend = launcher(env.get("NARWHAL_ENGINE_BACKEND"))
+    if capability == CACHE_CAPTURE:
+        return cache_capture(backend) is not None
+    if capability == TRANSFER_MEASUREMENT:
+        return transfer_measurement(backend) is not None
+    if capability == MODEL_FETCH:
+        return model_fetch.enabled(env)
+    return None
+
+
+def profile_fleet(source: Path, work: str) -> dict[str, Any]:
+    """Return finalize-fleet's fleet file at `source`, with its profiles written under `work`."""
+    fleet = _json(source)
+    fleet["profiles"]["path"] = f"{work}/profiles.json"
+    return fleet
 
 
 def profile_args(values: Settings, fleet: str, limits: str, backend: str | None) -> list[str]:
@@ -85,9 +116,9 @@ def limits_fleet(
     return fleet, candidate, targets
 
 
-def attestation_outcome(directory: Path, role: str) -> Outcome:
-    """Return the launch binding and contract of the attestation an attempt retrieved."""
-    document = AttestationDocument.load(directory / "attestation" / "engine-attestation.json")
+def attestation_outcome(path: Path, role: str) -> Outcome:
+    """Return the launch binding and contract of the engine attestation at `path`."""
+    document = AttestationDocument.load(path)
     if document.launch is None:
         raise ValueError(f"{role}: the attestation holds no launch evidence")
     contract = document.contract.fields()

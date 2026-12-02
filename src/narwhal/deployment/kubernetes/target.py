@@ -56,12 +56,12 @@ from .. import (
     release_manifest,
     remote,
     reuse,
-    router_stages,
     run_record,
+    target_stages,
     topology,
 )
 from ..attestation_contract.pod_engine import CONTAINERS
-from ..deploy_graph import CACHE_CAPTURE, EDGE, ENGINE, GROUP, MODEL_FETCH, TRANSFER_MEASUREMENT
+from ..deploy_graph import EDGE, ENGINE, GROUP
 from ..engine_launch import check_hardware, load_launches, profiling_limits
 from ..fleet_resource import (
     CONTROL_TOKEN_SECRET_ENV,
@@ -84,11 +84,9 @@ from ..launch_engine.accelerators import HCA_COUNTERS_MISSING
 from ..launch_engine.backend import (
     CacheRegistration,
     ModelFormats,
-    cache_capture,
     engine_backend,
     launcher,
     plan_launcher,
-    transfer_measurement,
 )
 from ..launch_engine.kubernetes import (
     API_KEY_SECRET_ENV,
@@ -170,12 +168,7 @@ FLEET = Kind(
 INPUT = "/narwhal-input"
 ROUTER_HOME = "/narwhal-router"
 ROUTERS = kubernetes_objects.ROUTER_PODS
-LIMITS_FILES = (
-    "fleet.json",
-    "first-token-calibration.json",
-    "profiles.json",
-    "profiles.samples.json",
-)
+LIMITS_FILES = target_stages.LIMITS_FILES
 # The first three LIMITS_FILES: a router reads no profile sample.
 ROUTER_FILES = LIMITS_FILES[:3]
 ROUTER_COMPONENT = "router"
@@ -3469,7 +3462,9 @@ class KubernetesDeployment:
         role = context.instance
         self._published(context, role, "attestation")
         self._representative_check(context, role)
-        return router_stages.attestation_outcome(context.directory, role)
+        return target_stages.attestation_outcome(
+            context.directory / "attestation" / "engine-attestation.json", role
+        )
 
     def _representative_check(self, context: StageContext, role: str) -> None:
         """Refuse an attestation whose live cache layout differs from its group's."""
@@ -3570,9 +3565,10 @@ class KubernetesDeployment:
     def profile(self, context: StageContext) -> None:
         values = settings(self.env)
         work = self.state_dir(context)
-        fleet = _json(context.outputs("finalize-fleet") / "host" / "fleet.json")
-        fleet["profiles"]["path"] = f"{work}/profiles.json"
-        args = router_stages.profile_args(
+        fleet = target_stages.profile_fleet(
+            context.outputs("finalize-fleet") / "host" / "fleet.json", work
+        )
+        args = target_stages.profile_args(
             values,
             f"{work}/fleet.json",
             f"{work}/profiling-limits.json",
@@ -3596,7 +3592,7 @@ class KubernetesDeployment:
         values = settings(self.env)
         work = self.state_dir(context)
         source = context.outputs("profile") / "host" / "fleet.json"
-        args = router_stages.calibrate_args(
+        args = target_stages.calibrate_args(
             values, f"{work}/fleet.json", f"{work}/first-token-calibration.json"
         )
         self.narwhal_gate(
@@ -3615,7 +3611,7 @@ class KubernetesDeployment:
         profiled = context.outputs("profile") / "host"
         calibrated = context.outputs("calibrate") / "host"
         work = self.state_dir(context)
-        fleet, candidate, _ = router_stages.limits_fleet(
+        fleet, candidate, _ = target_stages.limits_fleet(
             context, values, self.env, work, f"{ROUTER_HOME}/router-state.json"
         )
         engine = fleet["engine"]
@@ -3829,7 +3825,7 @@ class KubernetesDeployment:
             or self._routers(cluster) != recorded
         ):
             return None
-        iids, engines = router_stages.restarted_engines(
+        iids, engines = target_stages.restarted_engines(
             self.directory / previous["directory"], before, state
         )
         self.announce(f"router-start: readmitting {', '.join(iids) or 'no engines'}")
@@ -4307,13 +4303,9 @@ class _FleetContext(_LiveContext):
 
 def capable(env: Mapping[str, str], capability: str) -> bool:
     """Return whether the fleet `env` describes has `capability`."""
-    backend = launcher(env.get("NARWHAL_ENGINE_BACKEND"))
-    if capability == CACHE_CAPTURE:
-        return cache_capture(backend) is not None
-    if capability == TRANSFER_MEASUREMENT:
-        return transfer_measurement(backend) is not None
-    if capability == MODEL_FETCH:
-        return model_fetch.enabled(env)
+    found = target_stages.capable(env, capability)
+    if found is not None:
+        return found
     raise ValueError(f"the Kubernetes topology has no capability {capability}")
 
 
@@ -4327,8 +4319,7 @@ class Topology:
         if scope == ENGINE:
             return self.deployment.engines()
         if scope == GROUP:
-            path = self.deployment.recorded("cache-groups") / cache_groups.EVIDENCE
-            return [group["representative"] for group in _json(path)["groups"]]
+            return cache_groups.representatives(self.deployment.recorded("cache-groups"))
         if scope == EDGE:
             return [edge.name for edge in self.deployment.fabric_plan().edges()]
         raise ValueError(f"the Kubernetes topology has no scope {scope}")

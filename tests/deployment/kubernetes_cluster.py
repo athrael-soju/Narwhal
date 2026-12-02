@@ -24,7 +24,7 @@ from unittest.mock import patch
 
 import httpx2
 
-from narwhal.deployment import fleet_resource, kubernetes_gate, router_stages
+from narwhal.deployment import fleet_resource, kubernetes_gate, target_stages
 from narwhal.deployment.hosts import Host
 from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import objects as kubernetes_objects
@@ -3719,10 +3719,10 @@ class Rig:
             stack.enter_context(patch.object(target.fabric, "qualify_edge", self.qualify_edge))
             stack.enter_context(patch.object(target.fabric, "observe", self.observe))
             stack.enter_context(
-                patch.object(router_stages.AttestationDocument, "load", fabric_doubles.document)
+                patch.object(target_stages.AttestationDocument, "load", fabric_doubles.document)
             )
             stack.enter_context(
-                patch.object(router_stages, "launch_digest", lambda c, launch: "binding")
+                patch.object(target_stages, "launch_digest", lambda c, launch: "binding")
             )
             stack.enter_context(patch.object(target, "plan_launcher", lambda plan: _Registration()))
             stack.enter_context(patch.object(target, "CacheRegistration", _Registration))
