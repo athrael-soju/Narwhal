@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, cast
 
 if TYPE_CHECKING:
     from ...backends import EngineBackend
@@ -48,6 +48,10 @@ class EngineLauncher(ABC):
     live_probe: ClassVar[LiveProbe]
     # One value for the fleet; the launcher refuses a NARWHAL_NODE_<n>_ override.
     fleet_settings: ClassVar[frozenset[str]] = frozenset()
+    # attestation_captures(context) and attestation_evidence(context).
+    attestation: ClassVar[ModuleType]
+    # runtime(template, model_dir, memory_fraction) and check_imports().
+    dev: ClassVar[ModuleType]
 
     @abstractmethod
     def validate_runtime(self, runtime: dict) -> None: ...
@@ -99,25 +103,29 @@ class EngineLauncher(ABC):
     def runtime_probe(self, context: CheckContext) -> list[str]:
         """Return the interpreter arguments of the in-image probe; raise for a failed input."""
 
-    @abstractmethod
     def attestation_captures(self, context: CaptureContext) -> list[Capture]:
         """Return the backend's attestation captures, in order, for a container or native engine."""
+        return cast("list[Capture]", self.attestation.attestation_captures(context))
 
     @abstractmethod
     def transfer_package(self, plan: dict) -> str | None:
         """Name the pinned package whose version the contract records as transfer_version."""
 
-    @abstractmethod
-    def attestation_evidence(self, context: AttestationContext) -> AttestationEvidence: ...
+    def attestation_evidence(self, context: AttestationContext) -> AttestationEvidence:
+        """Return the evidence of the attempt's live engine that the attestation records."""
+        return cast("AttestationEvidence", self.attestation.attestation_evidence(context))
 
-    @abstractmethod
-    def dev_runtime(self, template: dict, model_dir: Path, memory_fraction: float) -> dict: ...
+    def dev_runtime(self, template: dict, model_dir: Path, memory_fraction: float) -> dict:
+        """Return the runtime record of a dev template's engine."""
+        return cast(dict, self.dev.runtime(template, model_dir, memory_fraction))
 
-    @abstractmethod
-    def check_dev_imports(self, runtime: dict) -> None: ...
+    def check_dev_imports(self, runtime: dict) -> None:
+        """Raise unless the dev engine's Python imports the backend."""
+        self.dev.check_imports()
 
-    @abstractmethod
-    def check_dev_files(self, runtime: dict) -> None: ...
+    def check_dev_files(self, runtime: dict) -> None:
+        """Raise when a file the dev runtime names is missing or changed."""
+        return None
 
 
 class CacheCapture(ABC):

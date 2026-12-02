@@ -5,8 +5,6 @@ from pathlib import Path
 from types import ModuleType
 from typing import ClassVar
 
-from ...deployment.attestation_contract.capture import Capture, CaptureContext
-from ...deployment.attestation_contract.document import AttestationContext, AttestationEvidence
 from ...deployment.launch_engine.backend import CacheCapture, EngineLauncher, LiveProbe
 from ...deployment.launch_engine.check import CheckContext, launcher_probe
 from . import attestation, captures, dev, discovery, probe_reader
@@ -31,6 +29,8 @@ class TrtllmLauncher(EngineLauncher, CacheCapture):
     prefix_cache_name = "KV block reuse"
     launch_varying_flags = attestation.LAUNCH_VARYING_FLAGS
     probe_reader: ClassVar[ModuleType] = probe_reader
+    attestation: ClassVar[ModuleType] = attestation
+    dev: ClassVar[ModuleType] = dev
     # /metrics serves JSON iteration statistics, with no process start.
     live_probe = LiveProbe(None, completion=True)
 
@@ -84,20 +84,5 @@ class TrtllmLauncher(EngineLauncher, CacheCapture):
     def capture_cache(self, run: Path, plan: dict) -> None:
         captures.capture_cache(run, plan)
 
-    def attestation_captures(self, context: CaptureContext) -> list[Capture]:
-        return attestation.attestation_captures(context)
-
     def transfer_package(self, plan: dict) -> str | None:
         return "tensorrt_llm" if plan["expected_packages"].get("tensorrt_llm") else None
-
-    def attestation_evidence(self, context: AttestationContext) -> AttestationEvidence:
-        return attestation.attestation_evidence(context)
-
-    def dev_runtime(self, template: dict, model_dir: Path, memory_fraction: float) -> dict:
-        return dev.runtime(template, model_dir, memory_fraction)
-
-    def check_dev_imports(self, runtime: dict) -> None:
-        dev.check_imports()
-
-    def check_dev_files(self, runtime: dict) -> None:
-        return None

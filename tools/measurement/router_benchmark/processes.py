@@ -10,6 +10,7 @@ import signal
 import socket
 import subprocess
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -108,3 +109,38 @@ def free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return probe.getsockname()[1]
+
+
+async def clients_ready(clients: Mapping[str, subprocess.Popen]) -> None:
+    """Wait up to 60 seconds for each client's ready line."""
+    deadline = time.monotonic() + 60.0
+    for process in clients.values():
+        if await ready_line(process, deadline) != {"ready": True}:
+            raise RuntimeError(f"client {process.pid} printed an unexpected ready line")
+
+
+def release_clients(clients: Mapping[str, subprocess.Popen]) -> float:
+    """Tell every client to start offering one second from now, and return that start time."""
+    start_at = time.monotonic() + 1.0
+    for process in clients.values():
+        assert process.stdin is not None, "clients run with stdin=PIPE"
+        process.stdin.write((json.dumps({"start_at": start_at}) + "\n").encode())
+        process.stdin.close()
+    return start_at
+
+
+def router_argv(python: str, fleet: Path, port: int, journal: Path) -> list[str]:
+    """Return the command line of one router on 127.0.0.1:`port`."""
+    return [
+        python,
+        "-m",
+        "narwhal.cli",
+        "--fleet",
+        str(fleet),
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+        "--journal",
+        str(journal),
+    ]

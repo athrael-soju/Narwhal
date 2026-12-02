@@ -11,8 +11,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
-import subprocess
 import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -158,30 +156,6 @@ class KubectlWorkstation(KubectlCluster):
 
     Its fleet applies never force a conflict, and every fleet it reads keeps its `managedFields`.
     """
-
-    def _call(
-        self, argv: list[str], data: bytes | None, timeout: float, *, write: bool
-    ) -> tuple[subprocess.CompletedProcess[bytes], Path]:
-        """Run kubectl, keeping the command and its standard error in a log of its own."""
-        self.log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self._count += 1
-        log = self.log_dir / f"{self._count:03d}-kubectl-{argv[1]}.log"
-        try:
-            result = subprocess.run(
-                argv,
-                input=data,
-                stdin=None if data is not None else subprocess.DEVNULL,
-                capture_output=True,
-                timeout=timeout,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            target.write_private(log, f"$ {shlex.join(argv)}\ntimed out\n".encode())
-            raise cluster.kubectl_error(argv, 124, "timed out", log, write=write) from None
-        target.write_private(
-            log, f"$ {shlex.join(argv)}\nexit {result.returncode}\n".encode() + result.stderr
-        )
-        return result, log
 
     def _run(self, argv: list[str], data: str | None, timeout: float, *, write: bool) -> str:
         result, log = self._call(
