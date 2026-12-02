@@ -43,16 +43,6 @@ class Standby:
     def __post_init__(self) -> None:
         if self.claim_first and not self.peer:
             raise ValueError("claim_first needs standby_of, the peer to shadow after a lost claim")
-        for name, value in (
-            ("standby_probe_interval_s", self.probe_interval_s),
-            ("standby_max_handoff_age_s", self.max_handoff_age_s),
-        ):
-            if value is not None and not math.isfinite(value):
-                raise ValueError(f"{name} must be finite")
-            if value is not None and value <= 0:
-                raise ValueError(f"{name} must be positive")
-        if self.takeover_after is not None and self.takeover_after < 1:
-            raise ValueError("standby_takeover_after must be at least 1")
 
 
 def router_lease(
@@ -62,7 +52,10 @@ def router_lease(
     router_id: str,
     token: str,
 ) -> RouterLease | None:
-    """Return the given lease, or the one `options` name; raise ValueError on a conflict."""
+    """Return the given lease, or the one `options` name.
+
+    Raise ValueError for conflicting lease arguments, or a lease or standby timing out of range.
+    """
     if lease is not None and options.shared:
         raise ValueError("give one of lease, lease_path, kubernetes_lease and lease_url")
     if lease is not None and options.witness is not None:
@@ -74,10 +67,21 @@ def router_lease(
         )
     if lease is None:
         options.check()
-    if not math.isfinite(options.renew_interval_s):
-        raise ValueError("lease_renew_interval_s must be finite")
+    for name, value in (
+        ("lease_renew_interval_s", options.renew_interval_s),
+        ("standby_probe_interval_s", standby.probe_interval_s),
+        ("standby_max_handoff_age_s", standby.max_handoff_age_s),
+    ):
+        if value is not None and not math.isfinite(value):
+            raise ValueError(f"{name} must be finite")
     if options.renew_interval_s <= 0:
         raise ValueError("lease_renew_interval_s must be positive")
+    if standby.max_handoff_age_s is not None and standby.max_handoff_age_s <= 0:
+        raise ValueError("standby_max_handoff_age_s must be positive")
+    if standby.probe_interval_s is not None and standby.probe_interval_s <= 0:
+        raise ValueError("standby_probe_interval_s must be positive")
+    if standby.takeover_after is not None and standby.takeover_after < 1:
+        raise ValueError("standby_takeover_after must be at least 1")
     return lease if lease is not None else options.build(new_holder(router_id), token)
 
 
