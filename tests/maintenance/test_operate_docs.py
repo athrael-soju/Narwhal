@@ -18,6 +18,7 @@ from narwhal.deployment.launch_engine.cli import ACTIONS as ENGINE_ACTIONS
 from narwhal.profiling.probe.sweep import DECODE_REPEATS
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from narwhal.serving import app as serving_app
+from narwhal.serving import lifecycle_api
 from tests import CONTROL_HEADERS
 from tests.fixtures import ROOT, fleet
 
@@ -72,7 +73,7 @@ class HandoffCheckTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_activation_check_accepts_the_routers_handoff_with_a_hold(self):
         with patch.object(
-            serving_app,
+            lifecycle_api,
             "capture_process_identities",
             new=AsyncMock(return_value=({"e0": 100}, {})),
         ):

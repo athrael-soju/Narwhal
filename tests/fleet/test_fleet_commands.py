@@ -19,6 +19,7 @@ from narwhal.fleet import record
 from narwhal.fleet.routers import RouterClient
 from narwhal.runtime.lifecycle.records import ValidationOutcome
 from narwhal.serving import app as serving_app
+from narwhal.serving import lifecycle_api
 from tests.fixtures import fleet as fixture_fleet
 from tests.fleet.fakes import ROUTER_A, ROUTER_B, TOKEN, entry
 from tests.fleet.fleet_commands import FleetCommandTest, ForwardedFleetTest, ssh_run
@@ -626,7 +627,7 @@ class RealRouterTests(unittest.IsolatedAsyncioTestCase):
                 return await transports[request.url.host].handle_async_request(request)
 
         capture = AsyncMock(return_value=({"e0": 100}, {}))
-        with patch.object(serving_app, "capture_process_identities", capture):
+        with patch.object(lifecycle_api, "capture_process_identities", capture):
             async with RouterClient(
                 [ROUTER_A, ROUTER_B],
                 timeout_s=5,
@@ -684,7 +685,7 @@ class WaveReadmitTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.client.__aexit__, None, None, None)
         members = ["e0", "e1", "e3"]
         capture = AsyncMock(return_value=(dict.fromkeys(members, 100.0), {}))
-        with patch.object(serving_app, "capture_process_identities", capture):
+        with patch.object(lifecycle_api, "capture_process_identities", capture):
             drained = await self.client.act(
                 "POST", "/narwhal/lifecycle/drain", 0.0, json={"wave": True}
             )
@@ -697,7 +698,7 @@ class WaveReadmitTests(unittest.IsolatedAsyncioTestCase):
         async def passing(router, engines, **kwargs):
             return ValidationOutcome(starts=dict.fromkeys(engines, 101.0))
 
-        with patch.object(serving_app, "validate_readmission", AsyncMock(side_effect=passing)):
+        with patch.object(lifecycle_api, "validate_readmission", AsyncMock(side_effect=passing)):
             return await actions.perform(verb, self.client, timeout_s=5, env={}, **kwargs)
 
     async def readmit(self, engines):
@@ -726,7 +727,7 @@ class WaveReadmitTests(unittest.IsolatedAsyncioTestCase):
         async def failing(router, engines, **kwargs):
             return ValidationOutcome(failures={"e1": ["fabric produce to e3 failed"]})
 
-        with patch.object(serving_app, "validate_readmission", AsyncMock(side_effect=failing)):
+        with patch.object(lifecycle_api, "validate_readmission", AsyncMock(side_effect=failing)):
             return await actions.perform(verb, self.client, timeout_s=5, env={}, **kwargs)
 
     async def test_a_refused_wave_gives_each_member_its_own_reason(self):

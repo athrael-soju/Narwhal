@@ -17,6 +17,7 @@ class TrtllmMetrics(EngineMetrics):
     path = METRICS_PATH
     kv_capacity_series = _MAX_BLOCKS
     block_tokens_series = Series("trtllm_kv_cache_tokens_per_block")
+    prefix_hits_series = _CACHED_TOKENS
     dashboard_series: ClassVar[Mapping[str, str]] = {
         "running": "sum by(iid) (trtllm_num_requests_running{@sel})",
         "waiting": "sum by(iid) (trtllm_num_requests_waiting{@sel})",
@@ -47,10 +48,3 @@ class TrtllmMetrics(EngineMetrics):
         if tokens is None or not blocks or min(blocks) <= 0:
             return None
         return min(blocks) * tokens
-
-    def prefix_cache_hits(self, metrics: str) -> int | None:
-        values = _CACHED_TOKENS.values(parse(metrics))
-        return round(sum(values)) if values else None
-
-    def transfer_totals(self, metrics: str) -> tuple[float, float] | None:
-        return None

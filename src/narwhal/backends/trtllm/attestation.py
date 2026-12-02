@@ -2,21 +2,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import httpx
 
+from ...deployment.attestation_contract import evidence
 from ...deployment.attestation_contract.capture import Capture, CaptureContext
 from ...deployment.attestation_contract.document import AttestationContext, AttestationEvidence
-from ...deployment.attestation_contract.evidence import (
-    checked_plan,
-    engine_process_start,
-    live_binding,
-    live_identity,
-    read_json,
-    require_binding,
-    write_private_json,
-)
-from ...deployment.launch_engine.plan import launch_headers, option
+from ...deployment.launch_engine.plan import option
 from .identity import SERVER_INFO_PATH, VERSION_PATH
 from .plan import CONFIG_FILE
 
@@ -25,33 +18,24 @@ SERVER_FIELDS = ("tokens_per_block", "max_batch_size", "kv_cache_hash_algo")
 LAUNCH_VARYING_FLAGS = frozenset(("--host", "--port", "--served_model_name", "--config"))
 
 
-def capture_server(run: Path, out: Path) -> Path:
-    plan, checked, plan_hash = checked_plan(run)
-    identity = live_identity(run, plan, checked)
-    destination = out / "server-info.json"
-    if destination.exists():
-        raise ValueError("Server evidence already exists; retain the capture")
-    headers = launch_headers(run, plan)
-    base = plan["endpoint"].rstrip("/")
-    with httpx.Client(timeout=10, headers=headers) as client:
-        version = client.get(f"{base}{VERSION_PATH}")
-        version.raise_for_status()
-        info = client.get(f"{base}{SERVER_INFO_PATH}")
-        info.raise_for_status()
+def server_fields(client: httpx.Client, base: str, checked: dict) -> dict[str, Any]:
+    """Return the `/version` and `/server_info` fields that the evidence records."""
+    version = client.get(f"{base}{VERSION_PATH}")
+    version.raise_for_status()
+    info = client.get(f"{base}{SERVER_INFO_PATH}")
+    info.raise_for_status()
     reported = version.json().get("version") if isinstance(version.json(), dict) else None
     if reported != checked["engine_version"]:
         raise ValueError("HTTP version differs from the checked runtime")
     payload = info.json()
     if not isinstance(payload, dict):
         raise ValueError(f"{SERVER_INFO_PATH} returned no object")
-    record = {
-        "server": {"version": reported, **{name: payload.get(name) for name in SERVER_FIELDS}},
-        "process_start_time_seconds": engine_process_start(identity),
-        "plan_sha256": plan_hash,
-        **live_binding(plan, checked, identity),
-    }
-    write_private_json(destination, record)
-    return destination
+    return {"version": reported, **{name: payload.get(name) for name in SERVER_FIELDS}}
+
+
+def capture_server(run: Path, out: Path) -> Path:
+    """Capture the live engine's server evidence of the launch in `run` into `out`."""
+    return evidence.capture_server(run, out, server_fields)
 
 
 def attestation_captures(context: CaptureContext) -> list[Capture]:
@@ -60,16 +44,8 @@ def attestation_captures(context: CaptureContext) -> list[Capture]:
 
 
 def attestation_evidence(context: AttestationContext) -> AttestationEvidence:
-    run, plan, checked = context.run, context.plan, context.checked
-    server_path = context.attempt / "server-info.json"
-    captured = read_json(server_path)
-    require_binding(
-        captured,
-        "Server evidence",
-        plan_sha256=context.plan_hash,
-        **live_binding(plan, checked, context.identity),
-    )
-    server = captured["server"]
+    run, plan = context.run, context.plan
+    server_path, server = evidence.recorded_server(context)
     config = json.loads(plan["config_files"][CONFIG_FILE])
     blocks = config.get("kv_cache_config", {}).get("tokens_per_block")
     if blocks is not None and server.get("tokens_per_block") != blocks:
