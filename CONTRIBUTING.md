@@ -199,6 +199,7 @@ To contribute a Narwhal dev template for a new small CUDA GPU, follow the checks
 | Engine backend registry and backend implementations                                 | `backends/`, `backends/<name>/`                       |
 | The Gateway API Inference Extension endpoint picker                                 | `gateway/`                                            |
 | Command results, CLI error rendering, and shared command options                    | `command_results.py`, `cli_errors.py`, `cli_support.py` |
+| Credential redaction for command results, diagnostic bundles and deploy messages  | `redaction.py`                                        |
 | Serving entry point, versioned document contracts, the Kubernetes API group, build identity, and shared types | `cli.py`, `contracts.py`, `provenance.py`, `types.py` |
 
 Paths are relative to `src/narwhal/`. Put each change in the package that implements the operation or holds the state. Other code loads a backend with `narwhal.backends.load`.
@@ -258,6 +259,7 @@ Import each name from the subpackage module that defines it.
 | `deployment/hosts.py`                                                        | Host inventory, SSH with pinned host keys, and remote command time limits |
 | `deployment/listen_ports.py`                                                 | The ports a fleet listens on by host, and `plan`'s check of what holds them |
 | `deployment/discovery.py`                                                    | Host discovery and the generated deployment configuration                |
+| `deployment/inspection_probe.py`                                             | The probe source that SSH discovery and the Kubernetes discovery pod share |
 | `deployment/role_env.py`                                                     | Role environments and the helper snapshots of each backend               |
 | `deployment/images.py`                                                       | The `images` stage: release images and role files on SSH hosts           |
 | `deployment/cache_groups.py`                                                 | Cache-equivalence groups of the engine roles                             |

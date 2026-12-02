@@ -19,13 +19,13 @@ from tests.tools import required
 MAJOR = PROMETHEUS_VERSION.split(".")[0]
 RUN_TIMEOUT_S = 120
 UNAVAILABLE = f"the {PROMETHEUS_IMAGE} image and a promtool {MAJOR}.x are unavailable"
-STALLED = f"Docker did not run promtool from {PROMETHEUS_IMAGE} within {RUN_TIMEOUT_S} seconds"
+STALLED = f"Docker stalled checking or running {PROMETHEUS_IMAGE}"
 
 # The shipped alert rules, as the rule tests that load them name them.
 ALERT_FILES = {"alerts.yml": artifacts.BASE / "prometheus-alerts.yml"}
 
 FOUND: dict[str, str | None] = {}
-# Set when Docker fails to run promtool in time, so each later case fails at once.
+# Set when Docker fails to check the image or run promtool in time, so each later case fails.
 STALL: dict[str, bool] = {"stalled": False}
 
 
@@ -40,6 +40,7 @@ def _docker_image() -> bool:
             timeout=30,
         )
     except subprocess.TimeoutExpired:
+        STALL["stalled"] = True
         return False
     return found.returncode == 0
 
@@ -95,12 +96,15 @@ def check_rules(
     """Pass `case` when promtool passes the rule test file `test`, beside copies of `files`.
 
     The case skips when no promtool is present, unless `NARWHAL_REQUIRE_TOOLS` names promtool.
-    It fails when Docker does not run promtool in time, and so does each later case.
+    It fails when Docker does not check the image or run promtool in time, and so does each
+    later case.
     """
     if STALL["stalled"]:
         case.fail(STALLED)
     with tempfile.TemporaryDirectory() as folder:
         found = command(Path(folder))
+        if STALL["stalled"]:
+            case.fail(STALLED)
         if found is None:
             if required("promtool"):
                 case.fail(UNAVAILABLE)

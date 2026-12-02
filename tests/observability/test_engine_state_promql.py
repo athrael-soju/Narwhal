@@ -351,9 +351,12 @@ class PromtoolAvailabilityTests(unittest.TestCase):
                 EngineStateQueryTests(name).run(result)
         return result, [call.args[0] for call in patched.call_args_list]
 
-    def test_an_image_check_that_times_out_skips_every_case(self):
+    def test_an_image_check_that_times_out_fails_every_case(self):
         result, commands = self.run_cases(subprocess.TimeoutExpired("docker", 30))
-        self.assertEqual([reason for _, reason in result.skipped], [promtool.UNAVAILABLE] * 2)
+        self.assertEqual(result.skipped, [])
+        self.assertEqual(len(result.failures), 2)
+        for _, trace in result.failures:
+            self.assertIn(promtool.STALLED, trace)
         self.assertEqual(commands, [["docker", "image", "inspect", PROMETHEUS_IMAGE]])
 
     def test_a_promtool_run_that_times_out_fails_the_remaining_cases(self):
