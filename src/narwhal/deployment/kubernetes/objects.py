@@ -16,7 +16,6 @@ from typing import Any
 from narwhal import __version__
 
 from .. import router_settings, supervision
-from ..balancer import SERVING_ROUTES as SERVING_ROUTES
 from ..balancer import route_rules
 from ..fleet_resource import (
     API_VERSION,

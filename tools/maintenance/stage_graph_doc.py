@@ -15,10 +15,10 @@ from pathlib import Path
 
 from narwhal import backends
 from narwhal.deployment.deploy_graph import CAPABILITIES, DEPLOY_GRAPH
-from narwhal.deployment.dev_graph import DIRECT_GRAPH, LAUNCHED_GRAPH
 from narwhal.deployment.graph import StageGraph
 from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine import backend as launch_backend
+from narwhal.dev.graph import DIRECT_GRAPH, LAUNCHED_GRAPH
 
 ROOT = Path(__file__).resolve().parents[2]
 END = "<!-- End of the generated stage tables. -->"
@@ -50,8 +50,8 @@ PAGES = {
         ),
     ),
     ROOT / "docs/cli/Dev.md": (
-        Block(LAUNCHED_GRAPH, "LAUNCHED_GRAPH in src/narwhal/deployment/dev_graph.py", "../"),
-        Block(DIRECT_GRAPH, "DIRECT_GRAPH in src/narwhal/deployment/dev_graph.py", "../"),
+        Block(LAUNCHED_GRAPH, "LAUNCHED_GRAPH in src/narwhal/dev/graph.py", "../"),
+        Block(DIRECT_GRAPH, "DIRECT_GRAPH in src/narwhal/dev/graph.py", "../"),
     ),
 }
 

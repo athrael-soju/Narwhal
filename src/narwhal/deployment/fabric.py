@@ -24,9 +24,9 @@ from narwhal.files import write_private
 from . import deployment_status
 from .cache_groups import SCHEMA as CACHE_GROUPS_SCHEMA
 from .commands import Shell
-from .fabric_budget import TEST_PORT as TEST_PORT
-from .fabric_budget import WORKLOAD as WORKLOAD
 from .fabric_budget import (
+    TEST_PORT,
+    WORKLOAD,
     Workload,
     budget,
     link_fingerprint,

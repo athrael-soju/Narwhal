@@ -14,9 +14,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from ..observability.stack.artifacts import STATE
-from ..observability.stack.make_targets import DEFAULT_FLEET
-from ..observability.stack.start.services import (
+from ...observability.stack.artifacts import STATE
+from ...observability.stack.make_targets import DEFAULT_FLEET
+from ...observability.stack.start.services import (
     DEFAULT_GRAFANA_BIND_ADDRESS,
     DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
     GRAFANA_PORT,
@@ -24,22 +24,22 @@ from ..observability.stack.start.services import (
     grafana_bind_host,
     parse_prometheus_listener,
 )
-from ..observability.stack.start.services import (
+from ...observability.stack.start.services import (
     Listener as StackListener,
 )
-from ..observability.stack.start.stack import (
+from ...observability.stack.start.stack import (
     PROJECT_LABEL,
     RENDERER_PORT,
     WORKING_DIR_LABEL,
     project_name,
 )
-from ..runtime.witness import SIGNATURE_WINDOW_S
-from . import images, remote, run_record, supervision
-from .discovery import value
-from .fabric_budget import TEST_PORT
-from .hosts import SSH, Host
-from .model_fetch import SOURCE_ENV
-from .topology import default_ports
+from ...runtime.witness import SIGNATURE_WINDOW_S
+from .. import images, remote, run_record, supervision
+from ..discovery import value
+from ..fabric_budget import TEST_PORT
+from ..hosts import SSH, Host
+from ..model_fetch import SOURCE_ENV
+from ..topology import default_ports
 
 OPERATION = "check Docker, the fleet's ports and what its stages need"
 _ENGINE_PORTS = (

@@ -370,7 +370,6 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `observability/stack/chart_dashboard.py` | The Helm chart's Grafana dashboard |
 | `deployment/graph.py` | Stage graphs: stages, facts and rerun rules |
 | `deployment/deploy_graph.py` | The fleet deployment stage graph |
-| `deployment/dev_graph.py` | The `narwhal deploy --target local` stage graphs |
 | `deployment/run_record.py` | Run record contract and the run directory lock |
 | `deployment/runner.py` | Stage runner: skips, reruns, attempts and cancellation |
 | `deployment/commands.py` | Time limits, interruption and failures of a stage's commands, on any target |
@@ -397,7 +396,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/supervision.py` | Long-lived processes a deployment leaves running |
 | `deployment/balancer.py` | The SSH router pair's load balancer |
 | `deployment/topology.py` | Machines, their engines and their fabric values |
-| `deployment/listen_ports.py` | The ports a fleet listens on by host, and `plan`'s check of what holds them |
+| `deployment/ssh/listen_ports.py` | The ports a fleet listens on by host, and `plan`'s check of what holds them |
 | `deployment/discovery.py` | Host discovery and the generated deployment configuration |
 | `deployment/inspection_probe.py` | The probe source that SSH discovery and the Kubernetes discovery pod share |
 | `deployment/role_env.py` | Role environments and the helper snapshots of each backend |
@@ -413,7 +412,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/fabric.py` | Fabric qualification: transfer measurement, budgets and directed edges |
 | `deployment/feasibility.py` | The estimate of whether the first-token budget fits `slo.ttft_s` |
 | `deployment/cli.py` | `narwhal deploy` |
-| `deployment/trial.py` | The capacity trial's definition, prerequisites and Prometheus series checks |
+| `deployment/ssh/trial.py` | The capacity trial's definition, prerequisites and Prometheus series checks |
 | `deployment/load_trial.py` | Synthetic load client of the capacity trial and the measurement tools, run with `python -m` |
 | `deployment/reconcile.py` | Join of client offers to router journals and counters |
 | `deployment/launch_engine/runtime.py` | The run salt, keyed digests and launcher code digests |
@@ -458,6 +457,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `dev/cli.py` | `narwhal dev` |
 | `dev/target.py` | The `narwhal deploy --target local` fleet on one workstation |
 | `dev/launch.py` | The local target's stages |
+| `dev/graph.py` | The `narwhal deploy --target local` stage graphs |
 | `dev/template.py` | Dev templates, their model files, GPUs and ports |
 | `dev/downloads.py` | Template downloads, checked against their SHA-256 |
 | `dev/direct.py` | A dev fleet whose engines start as plain processes |

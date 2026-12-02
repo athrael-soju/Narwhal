@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from narwhal.deployment import run_record
+from narwhal.deployment import deploy_graph, run_record
 from narwhal.deployment.ssh import target as deploy
 from tests.deployment import fleet_files
 from tests.deployment.deploy_hosts import Fleet
@@ -397,7 +397,7 @@ class CapacityTrialTests(unittest.TestCase):
         self.assertEqual(states["trial"], "failed")
         self.assertIsNone(status["last_passed_at"])
         record = run_record.read(self.run)
-        self.assertEqual(record["until"], deploy.TRIAL_STAGE)
+        self.assertEqual(record["until"], deploy_graph.TRIAL_STAGE)
 
 
 if __name__ == "__main__":

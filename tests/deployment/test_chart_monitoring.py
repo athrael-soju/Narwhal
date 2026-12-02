@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from narwhal.deployment import fleet_resource
+from narwhal.deployment import balancer, fleet_resource
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.launch_engine import engine_set
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
@@ -192,7 +192,7 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
             discovery["url"],
             f"http://{objects.HAPROXY}.{SERVICES}:{port['port']}/narwhal/targets",
         )
-        self.assertIn(("GET", "/narwhal/targets"), objects.SERVING_ROUTES)
+        self.assertIn(("GET", "/narwhal/targets"), balancer.SERVING_ROUTES)
 
     def test_each_target_gets_the_bundled_job_address_and_fleet(self):
         router_endpoint = self.of("ServiceMonitor")["spec"]["endpoints"][0]

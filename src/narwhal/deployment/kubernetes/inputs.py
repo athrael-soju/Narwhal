@@ -35,7 +35,6 @@ from ..fleet_resource import (
 from ..fleet_resource import MAX_ENGINES as MAX_NODE_COUNT
 from ..graph import INPUT as INPUT_FACT
 from ..inputs import InputError, node_number, settings
-from ..inputs import recovery_url as recovery_url
 from ..launch_engine.backend import (
     engine_backend,
 )

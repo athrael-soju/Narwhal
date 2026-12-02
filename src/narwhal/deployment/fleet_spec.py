@@ -19,7 +19,7 @@ import yaml
 from ..backends import RETIRED_SIDE_CHANNEL_PORTS
 from ..runtime.control_token import ROUTER_TOKEN_ENV
 from . import (
-    fabric,
+    fabric_budget,
     fleet_resource,
     model_fetch,
     release_manifest,
@@ -405,12 +405,12 @@ MAPPING: tuple[Row, ...] = (
     *(
         Row(name, name, f"spec.fabric.workload.{key}")
         for (_, name, _), key in zip(
-            fabric.WORKLOAD,
+            fabric_budget.WORKLOAD,
             ("promptTokens", "handoffsPerS", "burst", "transferBudgetS", "headroom"),
             strict=True,
         )
     ),
-    Row(fabric.TEST_PORT, fabric.TEST_PORT, "spec.fabric.testPort"),
+    Row(fabric_budget.TEST_PORT, fabric_budget.TEST_PORT, "spec.fabric.testPort"),
     Row(
         fleet_resource.TIMEOUT_ENV,
         fleet_resource.TIMEOUT_ENV,
@@ -975,12 +975,12 @@ def ssh_env(
     fabric_block = _block(spec, "fabric")
     workload = _block(fabric_block, "workload")
     for (_, name, _), key in zip(
-        fabric.WORKLOAD,
+        fabric_budget.WORKLOAD,
         ("promptTokens", "handoffsPerS", "burst", "transferBudgetS", "headroom"),
         strict=True,
     ):
         _put(env, name, workload, key)
-    _put(env, fabric.TEST_PORT, fabric_block, "testPort")
+    _put(env, fabric_budget.TEST_PORT, fabric_block, "testPort")
     timeouts = _block(spec, "timeouts")
     _put(env, fleet_resource.TIMEOUT_ENV, timeouts, "defaultSeconds")
     for stage, seconds in _block(timeouts, "stages").items():

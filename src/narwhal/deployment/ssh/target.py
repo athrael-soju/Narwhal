@@ -45,7 +45,6 @@ from .. import (
     supervision,
     topology,
 )
-from .. import trial as capacity
 from ..attestation_contract.capture import PUBLISHED
 from ..commands import RemoteError, RemoteTimeout, stage_limit
 from ..deploy_graph import (
@@ -59,8 +58,8 @@ from ..deploy_graph import (
     ROUTER,
     ROUTER_PAIR,
     TRANSFER_MEASUREMENT,
+    TRIAL_STAGE,
 )
-from ..deploy_graph import TRIAL_STAGE as TRIAL_STAGE
 from ..hosts import ROUTER_ROLES, SSH, Host, load_hosts, parallel
 from ..inputs import (
     MONITORING,
@@ -90,8 +89,8 @@ from ..runner import (
     Unobserved,
     check_directory,
 )
+from . import trial as capacity
 from .inputs import DESTINATIONS, Pair, pair, paired, placed
-from .inputs import inputs as inputs
 
 LAST_STAGE = "monitoring"
 # `hosts.STARTUPS` keeps logins under sshd's MaxStartups, whatever this value is.

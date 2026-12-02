@@ -13,7 +13,7 @@ from pathlib import Path
 import httpx
 import yaml
 
-from narwhal.deployment import trial
+from narwhal.deployment.ssh import trial
 from narwhal.observability.stack import artifacts
 
 DEFINITION = {
