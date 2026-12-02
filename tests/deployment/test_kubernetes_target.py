@@ -18,7 +18,9 @@ from unittest.mock import patch
 
 from narwhal.deployment.capacity import fabric
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
+from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes import objects
+from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
@@ -295,7 +297,7 @@ class KubernetesDeployTests(KubernetesTest):
     def _router_check(self, bases: list[str]) -> list[str]:
         deployment = self.deployment()
         sent = []
-        result = kubernetes_target.GateResult("check", self.root / "log", "", {}, {})
+        result = kubernetes_jobs.GateResult("check", self.root / "log", "", {}, {})
         with (
             patch.object(deployment, "gate", lambda context, gate: sent.append(gate) or result),
             patch.object(deployment, "router_urls", lambda: bases),
@@ -874,7 +876,7 @@ class ColocatedTests(KubernetesTest):
             {"name": f"NARWHAL_NODE_{n}_GPU_IDS", "value": str(n - 1)} for n in (1, 2)
         ]
         self.rig.fleet = self.rig.store.put(fleet)
-        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        self.rig.env = kubernetes_rollout.settings_env(self.rig.fleet, self.rig.settings)
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
@@ -937,7 +939,7 @@ class ColocatedTests(KubernetesTest):
                 fleet["spec"]["engines"]["nodes"][1]["node"] = NODES["engine-2"]
                 if "engine" not in ports:
                     fleet["spec"]["engines"]["ports"]["engine"] = 8000
-                env = kubernetes_target.settings_env(fleet, self.rig.settings)
+                env = kubernetes_rollout.settings_env(fleet, self.rig.settings)
                 with self.assertRaisesRegex(
                     kubernetes_target.InputError,
                     f"engine-2: its {what} lies in its UCX TCP port range",
@@ -957,7 +959,7 @@ class StageTimeoutTests(KubernetesTest):
         fleet = copy.deepcopy(self.rig.fleet)
         fleet["spec"]["timeouts"] = {"stages": stages}
         self.rig.fleet = self.rig.store.put(fleet)
-        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        self.rig.env = kubernetes_rollout.settings_env(self.rig.fleet, self.rig.settings)
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
@@ -971,7 +973,7 @@ class StageTimeoutTests(KubernetesTest):
         self.assertEqual(result["errors"][0]["code"], "stage_timeout")
         self.assertEqual(self.record()["stages"]["profile"]["status"], "timeout")
         self.assertIn("profile exhausted 30s", result["errors"][0]["message"])
-        self.assertLess(self.rig.store.clock() - start, kubernetes_target.JOB_SECONDS["profile"])
+        self.assertLess(self.rig.store.clock() - start, kubernetes_jobs.JOB_SECONDS["profile"])
         [profile] = self.entries("profile")
         self.assertEqual(profile["deadlineSeconds"], 30)
 
@@ -981,7 +983,7 @@ class StageTimeoutTests(KubernetesTest):
         [profile] = self.entries("profile")
         self.assertEqual(profile["deadlineSeconds"], 18000)
         [preflight] = self.entries("preflight")
-        self.assertEqual(preflight["deadlineSeconds"], kubernetes_target.JOB_SECONDS["preflight"])
+        self.assertEqual(preflight["deadlineSeconds"], kubernetes_jobs.JOB_SECONDS["preflight"])
 
     def test_an_engine_start_past_its_limit_ends_as_a_timeout(self):
         self.limit(**{"engine-start": 60})
@@ -1112,7 +1114,7 @@ class WalkthroughTests(KubernetesTest):
             "{}",
         )
         self.assertEqual(len(patched), 2)
-        with self.assertRaisesRegex(kubernetes_target.GateFailed, "no longer the checked pod"):
+        with self.assertRaisesRegex(kubernetes_jobs.GateFailed, "no longer the checked pod"):
             give(None, Cluster("u2", None), "engine-1", "u1", "{}")
 
     def test_fleet_limits_changes_the_mode_of_its_own_files_alone(self):

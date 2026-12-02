@@ -49,7 +49,7 @@ from ..spec.fleet_resource import (
     stage_condition,
 )
 from ..spec.inputs import InputError
-from . import cluster, placement, rollout, target
+from . import cluster, jobs, placement, rollout, target
 from . import export as kubernetes_export
 from . import fleet as kubernetes_fleet
 from . import inputs as k8s_inputs
@@ -809,7 +809,7 @@ class Session:
         log = self._job_log(answer)
         output = log.decode(errors="replace")
         try:
-            files = target.gate_files(output)
+            files = jobs.gate_files(output)
         except ValueError as error:
             raise ExportError(f"export Job {name}: {error}") from None
         reports = [line for line in output.splitlines() if line.startswith(SUMMARY)]

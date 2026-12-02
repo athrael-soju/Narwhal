@@ -18,7 +18,10 @@ from unittest.mock import patch
 
 from narwhal.deployment.capacity import fabric
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
+from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes import objects
+from narwhal.deployment.kubernetes import placement as kubernetes_placement
+from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine.accelerators import HCA_COUNTERS_MISSING
@@ -89,7 +92,7 @@ class PodProbeTests(unittest.TestCase):
             patch.object(Path, "glob", lambda path, pattern: [topology / "0"]),
             contextlib.redirect_stdout(output),
         ):
-            exec(compile(kubernetes_target.POD_PROBE, "pod probe", "exec"), {})
+            exec(compile(kubernetes_jobs.POD_PROBE, "pod probe", "exec"), {})
         found = json.loads(output.getvalue())
         facts = model_facts(str(model_dir))
         self.assertEqual({key: found[key] for key in facts}, facts)
@@ -184,7 +187,7 @@ class DerivedTopologyTests(KubernetesTest):
         if launch is not None:
             fleet["spec"]["engines"]["launch"] = launch
         self.rig.fleet = self.rig.store.put(fleet)
-        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        self.rig.env = kubernetes_rollout.settings_env(self.rig.fleet, self.rig.settings)
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
@@ -216,10 +219,10 @@ class DerivedTopologyTests(KubernetesTest):
         self.assertEqual(code, 0, result)
         deployment = self.deployment()
         self.assertEqual(
-            kubernetes_target.recorded_engine_nodes(deployment.directory),
+            kubernetes_placement.recorded_engine_nodes(deployment.directory),
             {"engine-1": "gpu-a", "engine-2": "gpu-b", "engine-3": "gpu-c"},
         )
-        recorded = kubernetes_target.recorded_topology(deployment.directory)
+        recorded = kubernetes_placement.recorded_topology(deployment.directory)
         self.assertEqual(recorded["NARWHAL_NODE_3_GPU_IDS"], "0,1")
         addresses = [
             f"engine-{n}.{fleet_resource.ENGINE_SERVICE}.{NAMESPACE}.svc:{9000 + n}"
@@ -230,8 +233,8 @@ class DerivedTopologyTests(KubernetesTest):
         self.assertEqual(
             json.loads(live["data"][objects.SIDECAR_TARGETS_KEY]), [{"targets": addresses}]
         )
-        self.assertEqual(kubernetes_target.recorded_engine_nodes(self.root / "none"), {})
-        self.assertEqual(kubernetes_target.recorded_topology(self.root / "none"), {})
+        self.assertEqual(kubernetes_placement.recorded_engine_nodes(self.root / "none"), {})
+        self.assertEqual(kubernetes_placement.recorded_topology(self.root / "none"), {})
 
     def test_one_gpu_node_runs_two_engines_each_with_half_its_gpus(self):
         for name in ("gpu-b", "gpu-c"):
@@ -291,7 +294,7 @@ class DerivedTopologyTests(KubernetesTest):
             self.assertIn("takes the Ready GPU nodes the cluster has now", message)
             self.assertEqual(len(self.rig.jobs), jobs)
             self.assertEqual(self.record()["stages"]["discover"]["status"], "interrupted")
-            stale = json.loads((self.run / kubernetes_target.STALE_INVENTORY_FILE).read_text())
+            stale = json.loads((self.run / kubernetes_placement.STALE_INVENTORY_FILE).read_text())
             self.assertEqual(stale, {"access": "stages/access/attempt-1", "gone": ["gpu-c"]})
             code, result = self.deploy("run", "--until", "discover")
             self.assertEqual(code, 0, result)
@@ -364,7 +367,7 @@ class DerivedTopologyTests(KubernetesTest):
         tolerated = copy.deepcopy(self.rig.fleet)
         tolerated["spec"]["engines"]["tolerations"] = [{"key": "dedicated", "operator": "Exists"}]
         self.rig.fleet = self.rig.store.put(tolerated)
-        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        self.rig.env = kubernetes_rollout.settings_env(self.rig.fleet, self.rig.settings)
         with patch.dict(os.environ, self.rig.env, clear=True):
             code, result = self.deploy("run", "--until", "access")
         self.assertEqual(code, 0, result)
@@ -395,7 +398,7 @@ class DerivedTopologyTests(KubernetesTest):
         fleet = copy.deepcopy(self.rig.fleet)
         fleet["spec"]["engines"]["gpusPerEngine"] = 1
         self.rig.fleet = self.rig.store.put(fleet)
-        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        self.rig.env = kubernetes_rollout.settings_env(self.rig.fleet, self.rig.settings)
         with patch.dict(os.environ, self.rig.env, clear=True):
             code, result = self.deploy("run", "--until", "engine-start")
         self.assertEqual(code, 0, result)
@@ -457,7 +460,7 @@ class DerivedTopologyTests(KubernetesTest):
         fleet = copy.deepcopy(self.rig.fleet)
         fleet["spec"]["engines"]["resources"].pop("gpu")
         self.rig.fleet = self.rig.store.put(fleet)
-        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        self.rig.env = kubernetes_rollout.settings_env(self.rig.fleet, self.rig.settings)
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
@@ -468,7 +471,7 @@ class DerivedTopologyTests(KubernetesTest):
         self.assertEqual(code, 0, result)
         access = json.loads(self.record_file("access", "access.json"))
         self.assertEqual(access["gpu_resource"], GPU)
-        derived = self.record_file("discover", f"config/{kubernetes_target.TOPOLOGY_ENV}")
+        derived = self.record_file("discover", f"config/{kubernetes_placement.TOPOLOGY_ENV}")
         self.assertIn(f"{kubernetes_target.GPU_RESOURCE}={GPU}", derived)
 
     def test_the_engines_request_the_gpu_resource_access_found(self):
@@ -527,7 +530,7 @@ class DerivedTopologyTests(KubernetesTest):
         fleet = copy.deepcopy(self.rig.fleet)
         fleet["spec"]["engines"]["model"].pop("treeSha256")
         self.rig.fleet = self.rig.store.put(fleet)
-        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        self.rig.env = kubernetes_rollout.settings_env(self.rig.fleet, self.rig.settings)
         self.assertNotIn("NARWHAL_MODEL_TREE_SHA256", self.rig.env)
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
@@ -570,7 +573,7 @@ class DerivedTopologyTests(KubernetesTest):
         fleet = copy.deepcopy(self.rig.fleet)
         fleet["spec"]["engines"]["model"].pop("treeSha256")
         self.rig.fleet = self.rig.store.put(fleet)
-        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        self.rig.env = kubernetes_rollout.settings_env(self.rig.fleet, self.rig.settings)
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
@@ -585,7 +588,7 @@ class DerivedTopologyTests(KubernetesTest):
         fleet = copy.deepcopy(self.rig.fleet)
         fleet["spec"]["engines"]["model"].pop("treeSha256")
         self.rig.fleet = self.rig.store.put(fleet)
-        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        self.rig.env = kubernetes_rollout.settings_env(self.rig.fleet, self.rig.settings)
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
@@ -624,7 +627,7 @@ class ModelFetchTests(KubernetesTest):
             "tokenSecret": {"name": "model-token", "key": "token"},
         }
         self.rig.fleet = self.rig.store.put(fleet)
-        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        self.rig.env = kubernetes_rollout.settings_env(self.rig.fleet, self.rig.settings)
         patcher = patch.dict(os.environ, self.rig.env, clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -755,7 +758,7 @@ class InterfaceProbeTests(unittest.TestCase):
                 else:
                     path.write_text("#!/bin/sh\n" + body)
                     path.chmod(stat.S_IRWXU)
-            script = kubernetes_target.interface_script(self.IMAGE, hca_ports)
+            script = kubernetes_placement.interface_script(self.IMAGE, hca_ports)
             self.assertIn(f"{fabric.INFINIBAND}/", script)
             script = script.replace(f"{fabric.INFINIBAND}/", f"{sysfs}/")
             return subprocess.run(
@@ -772,7 +775,7 @@ class InterfaceProbeTests(unittest.TestCase):
         self.assertEqual(ran.returncode, 1)
         self.assertNotIn("narwhal-interfaces", ran.stdout)
         self.assertEqual(
-            kubernetes_target.failure_cause(ran.stderr),
+            kubernetes_jobs.failure_cause(ran.stderr),
             f"the narwhal-host image {self.IMAGE} has no ip; build it with the iproute2 package",
         )
 
@@ -787,13 +790,13 @@ class InterfaceProbeTests(unittest.TestCase):
         )
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertIn('narwhal-interfaces [{"ifname":"fabric0"}]\n', ran.stdout)
-        self.assertTrue(ran.stdout.endswith(f"{kubernetes_target.LISTENING_DONE}\n"))
+        self.assertTrue(ran.stdout.endswith(f"{kubernetes_placement.LISTENING_DONE}\n"))
 
     def test_the_probe_reads_each_hca_counter_or_says_why_it_cannot(self):
         ports = ("narwhal-test-hca0:1", "narwhal-test-hca:1")
         self.assertIn(
             "/sys/class/infiniband/narwhal-test-hca/ports/1/counters/port_xmit_data",
-            kubernetes_target.interface_script(self.IMAGE, ports),
+            kubernetes_placement.interface_script(self.IMAGE, ports),
         )
         ran = self.run_probe(
             {"tr": None, "cat": None, "ip": "echo '[]'\n"},
@@ -801,14 +804,14 @@ class InterfaceProbeTests(unittest.TestCase):
             counters={"narwhal-test-hca0:1": "123"},
         )
         self.assertEqual(ran.returncode, 0, ran.stderr)
-        found = kubernetes_target.hca_readings(ran.stdout)
+        found = kubernetes_placement.hca_readings(ran.stdout)
         self.assertEqual(list(found), list(ports))
         self.assertIsNone(found["narwhal-test-hca0:1"])
         self.assertIn(
             "/narwhal-test-hca/ports/1/counters/port_xmit_data", found["narwhal-test-hca:1"] or ""
         )
         self.assertEqual(
-            kubernetes_target.hca_readings("narwhal-hca mlx5_0:1 123\n"), {"mlx5_0:1": None}
+            kubernetes_placement.hca_readings("narwhal-hca mlx5_0:1 123\n"), {"mlx5_0:1": None}
         )
 
     def test_the_probe_reports_a_port_without_counter_files_as_missing(self):
@@ -821,6 +824,6 @@ class InterfaceProbeTests(unittest.TestCase):
             counters={"narwhal-test-hca0:1": None, "narwhal-test-hca1:1": "none"},
         )
         self.assertEqual(ran.returncode, 0, ran.stderr)
-        found = kubernetes_target.hca_readings(ran.stdout)
+        found = kubernetes_placement.hca_readings(ran.stdout)
         self.assertEqual(found["narwhal-test-hca0:1"], HCA_COUNTERS_MISSING)
         self.assertEqual(found["narwhal-test-hca1:1"], "none")

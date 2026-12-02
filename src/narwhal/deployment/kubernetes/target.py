@@ -99,6 +99,7 @@ from ..spec.role_env import (
     write_environment,
 )
 from ..spec.topology import GONE, node_not_ready
+from . import jobs, placement, rollout
 from . import objects as kubernetes_objects
 from .cluster import (
     NAMESPACE,
@@ -133,70 +134,7 @@ from .inputs import (
     transport_problems,
 )
 from .inputs import inputs as inputs
-from .jobs import (
-    INPUT,
-    JOB_SECONDS,
-    KINDS,
-    POD_PROBE,
-    POLL_SECONDS,
-    REMOTE_DIR,
-    STOP_ORDER,
-    Gate,
-    GateFailed,
-    GateOutputError,
-    GateResult,
-    JobReplaced,
-    _conditions,
-    _empty,
-    _finished,
-    _fresh,
-    _gate_command,
-    _Limit,
-    _on_state,
-    _other_pod,
-    _same_gate,
-    _shell,
-    disrupted,
-    failure_cause,
-    gate_files,
-    gate_json,
-    kind_of,
-    name_fields,
-    never_runs,
-    output_tail,
-    refused_check,
-    stage_seconds,
-    transient,
-    unschedulable,
-)
 from .objects import GateJob, Owner, controlled
-from .placement import (
-    _PUBLISHED,
-    ENGINES_STOPPED_FILE,
-    LISTENING,
-    LISTENING_DONE,
-    STALE_INVENTORY_FILE,
-    TOPOLOGY_ENV,
-    EngineNodes,
-    EnginesStopped,
-    NodeLost,
-    _json,
-    _pointer,
-    hca_readings,
-    held_hca,
-    interface_script,
-    stale_inventory,
-)
-from .rollout import (
-    _container,
-    container_identity,
-    deployment_rolled,
-    deployment_stuck,
-    lease_holder,
-    observed,
-    stamp,
-    statefulset_rolled,
-)
 
 TARGET = "kubernetes"
 LAST_STAGE = "router-start"
@@ -347,22 +285,22 @@ class _Action:
         where = key(self.name, context.instance)
         resumed = " (resumed)" if context.resumed else ""
         deployment.announce(f"{where}: attempt {context.attempt}{resumed}")
-        seconds = stage_seconds(deployment.env, self.name)
+        seconds = jobs.stage_seconds(deployment.env, self.name)
         if seconds is not None:
             evidence = context.directory / "logs"
-            limit = _Limit(where, seconds, deployment.clock() + seconds, evidence)
+            limit = jobs.Limit(where, seconds, deployment.clock() + seconds, evidence)
             deployment.limits.current = limit
         try:
             deployment.begin(context)
             deployment.save_credential()
             if context.resumed:
-                _empty(context.directory)
+                jobs.empty(context.directory)
             else:
                 deployment.remove_stale(context)
             try:
                 outcome = self.action(context)
             except Exception as error:
-                name_fields(error)
+                jobs.name_fields(error)
                 raise
             deployment.clean_up(context)
         finally:
@@ -496,7 +434,7 @@ class KubernetesDeployment:
         moved = [
             reuse.Evidence(item.path.removeprefix("host/"), item.data, item.mode) for item in host
         ]
-        reuse.write(self.state_root / _on_state(self.state_dir(context)), moved)
+        reuse.write(self.state_root / jobs.on_state(self.state_dir(context)), moved)
 
     def host_fingerprints(self, read: Read) -> dict[str, Any]:
         """Return each engine node's fingerprint, from the inspection records `discover` wrote."""
@@ -511,7 +449,7 @@ class KubernetesDeployment:
         """Return the fleet's variables with the topology of the last or current `discover`."""
         if self._topology is None:
             try:
-                path = self.recorded("discover") / "config" / TOPOLOGY_ENV
+                path = self.recorded("discover") / "config" / placement.TOPOLOGY_ENV
                 self._topology = read_environment(path)
             except (OSError, ValueError, KeyError):
                 return self.env
@@ -539,7 +477,7 @@ class KubernetesDeployment:
         The routers start each engine in it and may move it later.
         """
         try:
-            fleet = _json(self.recorded("fleet-limits") / "fleet.json")
+            fleet = placement.read_json(self.recorded("fleet-limits") / "fleet.json")
         except (OSError, ValueError):
             return {}
         engines = fleet.get("engines") if isinstance(fleet, dict) else None
@@ -594,7 +532,7 @@ class KubernetesDeployment:
     def located(self, inputs: Mapping[str, Input]) -> dict[str, Input]:
         """Return `inputs` with the stale node inventory `discover` recorded added to `cluster`."""
         found = dict(inputs)
-        stale = stale_inventory(self.directory)
+        stale = placement.stale_inventory(self.directory)
         if stale is not None and "cluster" in found:
             reference = found["cluster"]
             found["cluster"] = Input.value(
@@ -612,7 +550,7 @@ class KubernetesDeployment:
         path = self.directory / CREDENTIAL_FILE
         if not path.is_file():
             return None
-        found = _json(path)
+        found = placement.read_json(path)
         fields = (
             [field for field in _RECORDED.values() if field in found]
             if isinstance(found, dict)
@@ -652,7 +590,7 @@ class KubernetesDeployment:
         if self._credential is None or not (self.directory / run_record.RECORD).is_file():
             return
         path = self.directory / CREDENTIAL_FILE
-        if path.is_file() and _json(path) == self._credential:
+        if path.is_file() and placement.read_json(path) == self._credential:
             return
         pending = path.with_name(f".{CREDENTIAL_FILE}.{os.getpid()}")
         write_private(pending, (json.dumps(self._credential) + "\n").encode())
@@ -663,13 +601,13 @@ class KubernetesDeployment:
         cluster = self.cluster()
         # Delete a key check an earlier process left: its HMAC may be of an earlier key.
         name = kubernetes_objects.job_name(KEY_CHECK, self.env[FLEET_UID], KEY_CHECK, "", 0, 0)
-        command = _gate_command(
+        command = jobs.gate_command(
             inputs=True,
             returns={"key.json": "/tmp/narwhal-key.json"},
             command=["python", "-c", _KEY_HMAC],
         )
         files = {kubernetes_gate.INPUTS: kubernetes_gate.pack({"salt": salt.encode()})}
-        gate = Gate(KEY_CHECK, KEY_CHECK, command, files=files)
+        gate = jobs.Gate(KEY_CHECK, KEY_CHECK, command, files=files)
         keep = f"deploy/{KEY_CHECK}/{name}"
         job = self._gate_job_at(gate, name, keep, None)
         fleet = self.fleet()
@@ -683,12 +621,12 @@ class KubernetesDeployment:
                 self.remove(cluster, JOB, name)
                 self._gone(cluster, name)
                 self.apply(cluster, inputs)
-                self.create_job(cluster, stamp(kubernetes_objects.job(fleet, job), inputs))
+                self.create_job(cluster, rollout.stamp(kubernetes_objects.job(fleet, job), inputs))
                 result = self.finish_gate(context, gate, name)
             finally:
                 self.remove(cluster, JOB, name)
                 self.remove(cluster, CONFIG_MAP, name)
-        reported = gate_json(result, result.files["key.json"], "key.json")
+        reported = jobs.gate_json(result, result.files["key.json"], "key.json")
         held = {"control_hmac_sha256": "the router control token"}
         if api_key_secret(self.env) is not None:
             held["hmac_sha256"] = "the engine API key"
@@ -696,7 +634,7 @@ class KubernetesDeployment:
         for name_of, what in held.items():
             digest = reported.get(name_of) if isinstance(reported, dict) else None
             if not isinstance(digest, str) or not HEX64.fullmatch(digest):
-                raise GateOutputError(f"Job {name} reported no HMAC of {what}")
+                raise jobs.GateOutputError(f"Job {name} reported no HMAC of {what}")
             digests[name_of] = digest
         result.log.unlink(missing_ok=True)
         if self.state_root is not None:
@@ -706,7 +644,7 @@ class KubernetesDeployment:
         if (secret := api_key_secret(self.env)) is not None:
             weak = reported.get(ENGINE_KEY_WEAK)
             if not isinstance(weak, bool):
-                raise GateOutputError(f"Job {name} reported no check of the engine API key")
+                raise jobs.GateOutputError(f"Job {name} reported no check of the engine API key")
             if weak:
                 raise KeyRefused(
                     [
@@ -786,7 +724,7 @@ class KubernetesDeployment:
 
         An apply is idempotent, so one whose outcome is unknown is made again.
         """
-        kind = kind_of(document)
+        kind = jobs.kind_of(document)
         for attempt in range(WRITE_TRIES):
             try:
                 return cluster.apply(kind, document)
@@ -862,13 +800,13 @@ class KubernetesDeployment:
                     recorded = None
                     continue
                 if recorded is not None and uid != recorded:
-                    raise JobReplaced(
+                    raise jobs.JobReplaced(
                         f"Job {name} was replaced: its uid is {uid}, not {recorded}, the uid of "
                         "the Job this attempt created, so another client made it under the "
                         "name. It is not adopted and its log is not read; the next attempt "
                         "deletes it and runs the gate again"
                     ) from None
-                if not _same_gate(live, job):
+                if not jobs.same_gate(live, job):
                     self.announce(f"Job {name} is another run's or attempt's; replacing it")
                     self.remove(cluster, JOB, name)
                     self._gone(cluster, name)
@@ -927,7 +865,7 @@ class KubernetesDeployment:
         while left():
             if self.clock() > deadline:
                 raise ValueError(f"{what} was not deleted within {GONE_SECONDS}s")
-            self.pause(POLL_SECONDS)
+            self.pause(jobs.POLL_SECONDS)
 
     def pause(self, seconds: float) -> None:
         """Wait `seconds` between two reads of a wait, unless the stage attempt ran out of time."""
@@ -941,7 +879,7 @@ class KubernetesDeployment:
 
         An attempt of a stage it sets none for runs on.
         """
-        limit: _Limit | None = getattr(self.limits, "current", None)
+        limit: jobs.Limit | None = getattr(self.limits, "current", None)
         if limit is not None and self.clock() >= limit.deadline:
             raise StageTimeout(
                 limit.where,
@@ -954,7 +892,7 @@ class KubernetesDeployment:
 
     def limited(self, seconds: float) -> float:
         """Return how long a wait or Job of the running stage attempt may take."""
-        limit: _Limit | None = getattr(self.limits, "current", None)
+        limit: jobs.Limit | None = getattr(self.limits, "current", None)
         return seconds if limit is None else limit.seconds
 
     @staticmethod
@@ -986,7 +924,7 @@ class KubernetesDeployment:
             if name in uids and live["metadata"].get("uid") != uids[name]:
                 found = True
                 continue
-            if _finished(live) and not self.job_pods(cluster, live):
+            if jobs.finished(live) and not self.job_pods(cluster, live):
                 self.announce(
                     f"{where}: Job {name} finished and no pod of it is left to read; attempt "
                     f"{previous['attempt']} does not resume, and a new attempt starts"
@@ -1044,20 +982,20 @@ class KubernetesDeployment:
             len(started),
         )
 
-    def _gate_job(self, context: StageContext, gate: Gate, name: str) -> GateJob:
+    def _gate_job(self, context: StageContext, gate: jobs.Gate, name: str) -> GateJob:
         keep = self.state_dir(context).removeprefix(f"{STATE}/") + f"/jobs/{name}"
-        seconds = int(self.limited(JOB_SECONDS[gate.kind]))
+        seconds = int(self.limited(jobs.JOB_SECONDS[gate.kind]))
         return self._gate_job_at(gate, name, keep, context.run_id, seconds)
 
     @staticmethod
     def _gate_job_at(
-        gate: Gate, name: str, keep: str, run: str | None, seconds: int | None = None
+        gate: jobs.Gate, name: str, keep: str, run: str | None, seconds: int | None = None
     ) -> GateJob:
         return GateJob(
             name=name,
             kind=gate.kind,
             command=["sh", "-c", _KEEP, "sh", *gate.command],
-            deadline_seconds=seconds or JOB_SECONDS[gate.kind],
+            deadline_seconds=seconds or jobs.JOB_SECONDS[gate.kind],
             keep=keep,
             node=gate.node,
             env=dict(gate.env),
@@ -1077,7 +1015,7 @@ class KubernetesDeployment:
     def start_gates(
         self,
         context: StageContext,
-        gates: Sequence[Gate],
+        gates: Sequence[jobs.Gate],
         before: Callable[[], None] | None = None,
     ) -> list[str]:
         """Start each gate's Job, with its inputs ConfigMap, and return their names."""
@@ -1088,7 +1026,7 @@ class KubernetesDeployment:
         for gate, name in zip(gates, names, strict=True):
             job = self._gate_job(context, gate, name)
             inputs = kubernetes_objects.inputs(fleet, job, gate.files) if gate.files else None
-            built.append((name, inputs, stamp(kubernetes_objects.job(fleet, job), inputs)))
+            built.append((name, inputs, rollout.stamp(kubernetes_objects.job(fleet, job), inputs)))
         if before is not None:
             before()
         record = getattr(context, "record_jobs", None)
@@ -1127,7 +1065,7 @@ class KubernetesDeployment:
     def job_log(self, cluster: Cluster, job: Mapping[str, Any], *, finished: bool = True) -> str:
         """Return the log of the Job's newest pod."""
         name = job["metadata"]["name"]
-        backoff = POLL_SECONDS
+        backoff = jobs.POLL_SECONDS
         for attempt in range(LOG_TRIES):
             try:
                 pods = self.job_pods(cluster, job)
@@ -1139,7 +1077,7 @@ class KubernetesDeployment:
                     errors="replace"
                 )
             except LogTooLarge as error:
-                raise GateOutputError(f"Job {name}: {error}") from None
+                raise jobs.GateOutputError(f"Job {name}: {error}") from None
             except KubernetesError as error:
                 if not finished:
                     return ""
@@ -1160,7 +1098,7 @@ class KubernetesDeployment:
         After that the attempt is interrupted, for the next pass to adopt its Job.
         """
         started = self.clock()
-        backoff = POLL_SECONDS
+        backoff = jobs.POLL_SECONDS
         while True:
             try:
                 return call()
@@ -1184,33 +1122,33 @@ class KubernetesDeployment:
         raise Cancelled(f"{key(context.stage, context.instance)} was cancelled; its Jobs are gone")
 
     def finish_gate(
-        self, context: StageContext, gate: Gate, name: str, where: str = ""
-    ) -> GateResult:
+        self, context: StageContext, gate: jobs.Gate, name: str, where: str = ""
+    ) -> jobs.GateResult:
         """Wait for one gate Job, keep its log, and return its output and files."""
         cluster = self.cluster(context)
         here = where or gate.node or "cluster"
-        limit = self.limited(JOB_SECONDS[gate.kind]) + GRACE_SECONDS
+        limit = self.limited(jobs.JOB_SECONDS[gate.kind]) + GRACE_SECONDS
         deadline = self.clock() + limit
         while True:
             if getattr(context, "cancelled", False):
                 self._cancel(context, cluster)
             job = self._patient(name, limit, lambda: cluster.get(JOB, name))
             if job is None:
-                raise GateFailed(
+                raise jobs.GateFailed(
                     here, f"Job {name}", 4, "the Job is gone before it finished", context.directory
                 )
             if replaced := self.replaced(name, job):
-                raise GateFailed(here, f"Job {name}", 4, replaced, context.directory)
-            conditions = _conditions(job)
+                raise jobs.GateFailed(here, f"Job {name}", 4, replaced, context.directory)
+            conditions = jobs.status_conditions(job)
             done = [c for t, c in conditions.items() if t in ("Complete", "Failed")]
             if any(c.get("status") == "True" for c in done):
                 break
             pods = self._patient(name, limit, functools.partial(self.job_pods, cluster, job))
             for pod in pods:
-                if cause := never_runs(pod, scheduled=False):
+                if cause := jobs.never_runs(pod, scheduled=False):
                     self.remove(cluster, JOB, name)
                     self._refused_for_old_pods(context, cluster, gate, name, pod, cause, deadline)
-                    raise GateFailed(here, f"Job {name}", 4, cause, context.directory / "logs")
+                    raise jobs.GateFailed(here, f"Job {name}", 4, cause, context.directory / "logs")
             if gate.node and (
                 why := self._patient(
                     name, limit, functools.partial(self.node_lost, cluster, gate.node)
@@ -1220,7 +1158,7 @@ class KubernetesDeployment:
                 self.remove(cluster, JOB, name)
                 if gate.files:
                     self.remove(cluster, CONFIG_MAP, name)
-                raise NodeLost(
+                raise placement.NodeLost(
                     f"Job {name} cannot run: node {gate.node} {why}; "
                     + (
                         self.node_gone(gate.node)
@@ -1230,18 +1168,18 @@ class KubernetesDeployment:
                 )
             if self.clock() > deadline:
                 self.check_limit()
-                raise GateFailed(
+                raise jobs.GateFailed(
                     here,
                     f"Job {name}",
                     124,
                     "did not finish within its time limit",
                     context.directory / "logs",
                 )
-            self.pause(POLL_SECONDS)
+            self.pause(jobs.POLL_SECONDS)
         failed = conditions.get("Failed", {}).get("status") == "True"
         if failed and conditions["Failed"].get("reason") == "DeadlineExceeded":
             self.check_limit()
-            raise GateFailed(
+            raise jobs.GateFailed(
                 here,
                 f"Job {name}",
                 124,
@@ -1250,12 +1188,12 @@ class KubernetesDeployment:
             )
         pods = self._patient(name, limit, lambda: self.job_pods(cluster, job))
         pod = pods[-1] if pods else {}
-        if failed and pod and (why := disrupted(pod)):
+        if failed and pod and (why := jobs.disrupted(pod)):
             self.remove(cluster, JOB, name)
             if gate.files:
                 self._patient(name, limit, lambda: self.remove(cluster, CONFIG_MAP, name))
             raise Interrupted(f"Job {name}: {why}; the next pass runs the gate again")
-        if failed and pod and (cause := never_runs(pod, scheduled=False)):
+        if failed and pod and (cause := jobs.never_runs(pod, scheduled=False)):
             self._refused_for_old_pods(context, cluster, gate, name, pod, cause, deadline)
             output = ""
         else:
@@ -1267,15 +1205,17 @@ class KubernetesDeployment:
         if gate.files:
             self._patient(name, limit, lambda: self.remove(cluster, CONFIG_MAP, name))
         if failed:
-            terminated = (_container(pod, GATE_CONTAINER) or {}).get("state", {}).get("terminated")
+            terminated = (
+                (rollout.container(pod, GATE_CONTAINER) or {}).get("state", {}).get("terminated")
+            )
             status = int((terminated or {}).get("exitCode", 4))
             reason = conditions["Failed"].get("message") or conditions["Failed"].get("reason", "")
-            cause = failure_cause(output) or never_runs(pod, scheduled=False)
-            raise GateFailed(
+            cause = jobs.failure_cause(output) or jobs.never_runs(pod, scheduled=False)
+            raise jobs.GateFailed(
                 here, f"Job {name}", status, cause or reason or f"exited {status}", log
             )
-        files = {} if gate.plain else gate_files(output)
-        return GateResult(name, log, output, files, pod)
+        files = {} if gate.plain else jobs.gate_files(output)
+        return jobs.GateResult(name, log, output, files, pod)
 
     def old_pods(self, cluster: Cluster, node: str, pod: Mapping[str, Any]) -> list[str]:
         """Return the fleet's engine and gate pods, but `pod`, that are being deleted on `node`."""
@@ -1293,7 +1233,7 @@ class KubernetesDeployment:
         self,
         context: StageContext,
         cluster: Cluster,
-        gate: Gate,
+        gate: jobs.Gate,
         name: str,
         pod: Mapping[str, Any],
         cause: str,
@@ -1315,7 +1255,7 @@ class KubernetesDeployment:
         )
         while left := self.old_pods(cluster, gate.node, pod):
             if why := self.node_lost(cluster, gate.node):
-                raise NodeLost(
+                raise placement.NodeLost(
                     f"Job {name} cannot run: node {gate.node} {why}; "
                     + (
                         self.node_gone(gate.node)
@@ -1324,7 +1264,7 @@ class KubernetesDeployment:
                     )
                 )
             if self.clock() > deadline:
-                raise GateFailed(
+                raise jobs.GateFailed(
                     gate.node,
                     f"Job {name}",
                     4,
@@ -1332,15 +1272,15 @@ class KubernetesDeployment:
                     f"{gate.node} still hold it",
                     context.directory / "logs",
                 )
-            self.pause(POLL_SECONDS)
+            self.pause(jobs.POLL_SECONDS)
         raise Interrupted(
             f"Job {name}: {cause}, while the fleet's pods {', '.join(old)} being deleted on node "
             f"{gate.node} held its resources. They are gone, and the next pass runs the gate again"
         )
 
     def gates(
-        self, context: StageContext, gates: Sequence[Gate], into: Path | None = None
-    ) -> list[GateResult]:
+        self, context: StageContext, gates: Sequence[jobs.Gate], into: Path | None = None
+    ) -> list[jobs.GateResult]:
         """Run gate Jobs together. Write each one's returned files under `into`."""
         names = self.start_gates(context, gates)
         results = [
@@ -1354,7 +1294,9 @@ class KubernetesDeployment:
             remote.write(into or context.directory, result.files)
         return results
 
-    def gate(self, context: StageContext, gate: Gate, into: Path | None = None) -> GateResult:
+    def gate(
+        self, context: StageContext, gate: jobs.Gate, into: Path | None = None
+    ) -> jobs.GateResult:
         return self.gates(context, [gate], into)[0]
 
     def narwhal_gate(
@@ -1365,12 +1307,12 @@ class KubernetesDeployment:
         returns: Mapping[str, str],
         files: Mapping[str, bytes] | None = None,
         **options: Any,
-    ) -> GateResult:
+    ) -> jobs.GateResult:
         """Return a gate Job in the Narwhal image that runs `script` and returns `returns`."""
         archive = {kubernetes_gate.INPUTS: kubernetes_gate.pack(dict(files))} if files else {}
-        command = _gate_command(inputs=bool(files), returns=returns, command=_shell(script))
+        command = jobs.gate_command(inputs=bool(files), returns=returns, command=jobs.shell(script))
         return self.gate(
-            context, Gate(kind, context.instance or kind, command, files=archive, **options)
+            context, jobs.Gate(kind, context.instance or kind, command, files=archive, **options)
         )
 
     def access(self, context: StageContext) -> None:
@@ -1481,7 +1423,7 @@ class KubernetesDeployment:
             },
         )
         if problems:
-            raise GateFailed(
+            raise jobs.GateFailed(
                 "cluster", "access", 1, "; ".join(problems), context.directory / "access.json"
             )
 
@@ -1516,10 +1458,10 @@ class KubernetesDeployment:
                 out,
             ]
             gates.append(
-                Gate(
+                jobs.Gate(
                     "model-fetch",
                     node or "model",
-                    _gate_command(
+                    jobs.gate_command(
                         inputs=True, returns={f"staged-{index}.json": out}, command=command
                     ),
                     node=node,
@@ -1531,10 +1473,10 @@ class KubernetesDeployment:
         results = self.gates(context, gates)
         for result in results:
             for name, data in result.files.items():
-                staged = gate_json(result, data, name)
+                staged = jobs.gate_json(result, data, name)
                 self.announce(f"model: {staged['action']} the checkpoint {staged['tree_sha256']}")
 
-    def _discovery_gates(self, role: str) -> tuple[Gate, Gate, dict[str, Any]]:
+    def _discovery_gates(self, role: str) -> tuple[jobs.Gate, jobs.Gate, dict[str, Any]]:
         """Return the inspection Job of `role`'s node, its interface probe Job and inputs."""
         env = self.topology_env()
         n = node_number(role)
@@ -1562,13 +1504,13 @@ class KubernetesDeployment:
         count = str(self.inventory()[node][self.gpu_resource()])
         script = (
             "mkdir -p /tmp/narwhal-out\n"
-            f"python3 {INPUT}/probe.py < {INPUT}/inputs.json > /tmp/narwhal-out/observed.json\n"
-            f"python3 {INPUT}/checkpoint.py < {INPUT}/inputs.json "
+            f"python3 {jobs.INPUT}/probe.py < {jobs.INPUT}/inputs.json > /tmp/narwhal-out/observed.json\n"
+            f"python3 {jobs.INPUT}/checkpoint.py < {jobs.INPUT}/inputs.json "
             "> /tmp/narwhal-out/checkpoint.json\n"
         )
         command = [
             "python3",
-            f"{INPUT}/gate.py",
+            f"{jobs.INPUT}/gate.py",
             "run",
             "--return",
             "observed.json=/tmp/narwhal-out/observed.json",
@@ -1577,15 +1519,15 @@ class KubernetesDeployment:
             "--return",
             f"model-config.json={MODEL}/config.json",
             "--",
-            *_shell(script),
+            *jobs.shell(script),
         ]
         files = {
-            "probe.py": POD_PROBE.encode(),
+            "probe.py": jobs.POD_PROBE.encode(),
             "checkpoint.py": Path(checkpoint_manifest.__file__).read_bytes(),
             "gate.py": Path(kubernetes_gate.__file__).read_bytes(),
             "inputs.json": json.dumps(selected).encode(),
         }
-        inspect_gate = Gate(
+        inspect_gate = jobs.Gate(
             "discovery",
             role,
             command,
@@ -1596,11 +1538,11 @@ class KubernetesDeployment:
             runtime_class=env.get(RUNTIME_CLASS) or None,
             model_volume=json.loads(env[MODEL_VOLUME]),
         )
-        interfaces = Gate(
+        interfaces = jobs.Gate(
             "fabric-probe",
             f"{role}-interfaces",
-            _shell(
-                interface_script(
+            jobs.shell(
+                placement.interface_script(
                     env.get(FABRIC_IMAGE_ENV, ""),
                     discovery.rdma_ports(env, n),
                 )
@@ -1639,7 +1581,7 @@ class KubernetesDeployment:
 
     def _engines_down(self, context: StageContext, cluster: Cluster) -> bool:
         """Return whether an attempt of `discover` stopped the engines and none runs."""
-        attempts = context.directory.parent.glob(f"attempt-*/{ENGINES_STOPPED_FILE}")
+        attempts = context.directory.parent.glob(f"attempt-*/{placement.ENGINES_STOPPED_FILE}")
         if not any(path.is_file() for path in attempts):
             return False
         component = {kubernetes_objects.COMPONENT_LABEL: kubernetes_objects.ENGINE}
@@ -1658,10 +1600,10 @@ class KubernetesDeployment:
             try:
                 down = self._engines_down(context, cluster)
             except KubernetesError:
-                down = (context.directory / ENGINES_STOPPED_FILE).is_file()
+                down = (context.directory / placement.ENGINES_STOPPED_FILE).is_file()
             if not down:
                 raise
-            raise EnginesStopped(error) from error
+            raise placement.EnginesStopped(error) from error
 
     def _nodes_hold(self, cluster: Cluster, nodes: Sequence[str]) -> None:
         """Raise `NodeLost` unless every node `discover` inspects is in the cluster and Ready."""
@@ -1671,7 +1613,7 @@ class KubernetesDeployment:
         if gone:
             self.inventory_stale(gone)
             one = len(gone) == 1
-            raise NodeLost(
+            raise placement.NodeLost(
                 f"discover cannot run: {'node' if one else 'nodes'} {', '.join(gone)} "
                 f"{'is' if one else 'are'} gone from the cluster. It stopped no engine, and "
                 + self.access_again()
@@ -1690,7 +1632,7 @@ class KubernetesDeployment:
             leave = "delete its Node object once you know the node is off"
             if named:
                 leave += ", and take its engines out of spec.engines.nodes"
-            raise NodeLost(
+            raise placement.NodeLost(
                 "discover cannot run: "
                 + "; ".join(f"node {name} {why}" for name, why in sorted(lost.items()))
                 + ". It inspects every engine node and stops the fleet's engines to do it, and "
@@ -1702,12 +1644,12 @@ class KubernetesDeployment:
     def inventory_stale(self, gone: Sequence[str]) -> None:
         """Record that the nodes `gone` left the inventory `access` took, so it runs again."""
         access = self.recorded("access").relative_to(self.directory).as_posix()
-        recorded = stale_inventory(self.directory) or {}
+        recorded = placement.stale_inventory(self.directory) or {}
         if recorded.get("access") == access and isinstance(recorded.get("gone"), list):
             gone = [*gone, *map(str, recorded["gone"])]
         record = {"access": access, "gone": sorted(set(gone))}
         if record != recorded:
-            _private(self.directory / STALE_INVENTORY_FILE, record)
+            _private(self.directory / placement.STALE_INVENTORY_FILE, record)
 
     def access_again(self) -> str:
         """Return what the pass after a node left the cluster does, as the end of a message."""
@@ -1727,12 +1669,12 @@ class KubernetesDeployment:
 
     def gpu_resource(self) -> str:
         return self.env.get(GPU_RESOURCE) or str(
-            _json(self.recorded("access") / "access.json")["gpu_resource"]
+            placement.read_json(self.recorded("access") / "access.json")["gpu_resource"]
         )
 
     def inventory(self) -> dict[str, dict[str, Any]]:
         """Each node of the inventory `access` recorded, with what it can allocate."""
-        recorded = _json(self.recorded("access") / "access.json")
+        recorded = placement.read_json(self.recorded("access") / "access.json")
         found = {entry["node"]: entry["allocatable"] for entry in recorded.get("inventory", [])}
         for entry in recorded["nodes"].values():
             found.setdefault(entry["node"], entry["allocatable"])
@@ -1823,14 +1765,14 @@ class KubernetesDeployment:
         for role in roles:
             by_node.setdefault(self.node(role), []).append(role)
         pending = {role: self._discovery_gates(role) for role in roles}
-        gates: list[Gate] = []
+        gates: list[jobs.Gate] = []
         for node_roles in by_node.values():
             gates.append(pending[node_roles[0]][0])
             gates.extend(pending[role][1] for role in node_roles)
 
         def stop() -> None:
             # Only once every Job is built: a fleet whose Jobs cannot be built keeps serving.
-            marker = context.directory / ENGINES_STOPPED_FILE
+            marker = context.directory / placement.ENGINES_STOPPED_FILE
 
             def stopped() -> None:
                 if not marker.exists():
@@ -1840,7 +1782,7 @@ class KubernetesDeployment:
 
         self._nodes_hold(cluster, list(by_node))
         finished = self._discovery_jobs(context, cluster, gates, stop)
-        results: dict[str, tuple[GateResult, GateResult]] = {}
+        results: dict[str, tuple[jobs.GateResult, jobs.GateResult]] = {}
         at = 0
         for node_roles in by_node.values():
             inspected = finished[at]
@@ -1861,7 +1803,7 @@ class KubernetesDeployment:
         if unpinned:
             trees = {
                 role: str(
-                    gate_json(
+                    jobs.gate_json(
                         results[role][0],
                         results[role][0].files["checkpoint.json"],
                         "checkpoint.json",
@@ -1890,15 +1832,17 @@ class KubernetesDeployment:
         for role in roles:
             inspected, interfaces = results[role]
             node = self.node(role)
-            observed = gate_json(inspected, inspected.files["observed.json"], "observed.json", node)
-            checkpoint = gate_json(
+            observed = jobs.gate_json(
+                inspected, inspected.files["observed.json"], "observed.json", node
+            )
+            checkpoint = jobs.gate_json(
                 inspected, inspected.files["checkpoint.json"], "checkpoint.json", node
             )
-            status = _container(inspected.pod, GATE_CONTAINER) or {}
+            status = rollout.container(inspected.pod, GATE_CONTAINER) or {}
             image = pending[role][2]["image"]
             image_id = str(status.get("imageID", ""))
             if not image_id.endswith("@" + image.rpartition("@")[2]):
-                raise GateFailed(
+                raise jobs.GateFailed(
                     self.node(role),
                     f"{role} discovery",
                     1,
@@ -1911,11 +1855,11 @@ class KubernetesDeployment:
                 if line.startswith("narwhal-interfaces ")
             )
             self._ports_free(role, interfaces)
-            readings = hca_readings(interfaces.output)
+            readings = placement.hca_readings(interfaces.output)
             ports = discovery.rdma_ports(env, node_number(role))
             observed["hca_counters"] = {port: readings[port] for port in ports if port in readings}
             interface = discovery.value(env, node_number(role), "FABRIC_INTERFACE")
-            listed = gate_json(
+            listed = jobs.gate_json(
                 interfaces, lines.get("narwhal-interfaces", "[]"), "interface list", node
             )
             observed.update(
@@ -1938,7 +1882,7 @@ class KubernetesDeployment:
                     )
                 observed.update(model_file=relative, model_file_sha256=files[relative])
             if checkpoint["model_tree_sha256"] != discovery.expected_tree(env, node_number(role)):
-                raise GateFailed(
+                raise jobs.GateFailed(
                     self.node(role),
                     f"{role} checkpoint",
                     1,
@@ -1960,7 +1904,7 @@ class KubernetesDeployment:
         values = derived.written()
         if not self.env.get(GPU_RESOURCE):
             values[GPU_RESOURCE] = self.gpu_resource()
-        write_environment(context.directory / "config" / TOPOLOGY_ENV, values)
+        write_environment(context.directory / "config" / placement.TOPOLOGY_ENV, values)
         if unpinned:
             # Pinned last, once every check holds: a discover that fails leaves no pin.
             self.pin_tree(tree)
@@ -1969,7 +1913,7 @@ class KubernetesDeployment:
     def pinned_tree(self) -> str | None:
         """Return the tree the first discover of this run directory pinned, or None before it."""
         try:
-            found = _json(self.directory / TREE_PIN_FILE)
+            found = placement.read_json(self.directory / TREE_PIN_FILE)
         except FileNotFoundError:
             return None
         tree = found.get("tree_sha256") if isinstance(found, dict) else None
@@ -2005,11 +1949,11 @@ class KubernetesDeployment:
         self,
         context: StageContext,
         cluster: Cluster,
-        gates: Sequence[Gate],
+        gates: Sequence[jobs.Gate],
         before: Callable[[], None],
-    ) -> list[GateResult]:
+    ) -> list[jobs.GateResult]:
         """Run discovery's Jobs and return their results."""
-        budget = stage_seconds(self.env, "discover")
+        budget = jobs.stage_seconds(self.env, "discover")
         started = self.clock()
         for attempt in range(1, DISCOVERY_TRIES + 1):
             names = self.start_gates(context, gates, before if attempt == 1 else None)
@@ -2018,8 +1962,8 @@ class KubernetesDeployment:
                     self._discovery_result(context, gate, name)
                     for gate, name in zip(gates, names, strict=True)
                 ]
-            except GateFailed as error:
-                if not transient(error) or attempt == DISCOVERY_TRIES:
+            except jobs.GateFailed as error:
+                if not jobs.transient(error) or attempt == DISCOVERY_TRIES:
                     raise
                 if budget is not None and self.clock() - started >= budget:
                     raise
@@ -2031,14 +1975,16 @@ class KubernetesDeployment:
                 self.announce(f"discover: {error}; starting its Jobs again ({attempt + 1})")
         raise AssertionError("unreachable")
 
-    def _discovery_result(self, context: StageContext, gate: Gate, name: str) -> GateResult:
+    def _discovery_result(
+        self, context: StageContext, gate: jobs.Gate, name: str
+    ) -> jobs.GateResult:
         try:
             return self.finish_gate(context, gate, name)
-        except GateFailed as error:
+        except jobs.GateFailed as error:
             resource = self.gpu_resource()
             if gate.kind != "discovery" or f"OutOf{resource}" not in str(error):
                 raise
-            raise GateFailed(
+            raise jobs.GateFailed(
                 gate.node or "cluster",
                 f"Job {name}",
                 4,
@@ -2048,11 +1994,11 @@ class KubernetesDeployment:
                 context.directory / "logs",
             ) from error
 
-    def _ports_free(self, role: str, probe: GateResult) -> None:
+    def _ports_free(self, role: str, probe: jobs.GateResult) -> None:
         """Fail when a port `role`'s engine binds is already in use on its node's host network."""
         lines = probe.output.splitlines()
-        if LISTENING_DONE not in lines:
-            raise GateFailed(
+        if placement.LISTENING_DONE not in lines:
+            raise jobs.GateFailed(
                 self.node(role),
                 f"{role} interface probe",
                 4,
@@ -2062,7 +2008,7 @@ class KubernetesDeployment:
         listening = {
             int(match[1], 16)
             for line in lines
-            if (match := re.fullmatch(rf"{LISTENING} ([0-9A-Fa-f]{{1,4}})", line))
+            if (match := re.fullmatch(rf"{placement.LISTENING} ([0-9A-Fa-f]{{1,4}})", line))
         }
         n = node_number(role)
         env = self.topology_env()
@@ -2078,7 +2024,7 @@ class KubernetesDeployment:
             if listening & set(span)
         ]
         if busy:
-            raise GateFailed(
+            raise jobs.GateFailed(
                 self.node(role),
                 f"{role} interface probe",
                 1,
@@ -2161,7 +2107,7 @@ class KubernetesDeployment:
         extra: Mapping[str, str] | None = None,
     ) -> bytes:
         """Return a role file for a Job's inputs ConfigMap, which holds no secret."""
-        fleet = _json(self.package() / "fleet.json")
+        fleet = placement.read_json(self.package() / "fleet.json")
         key = fleet.get("engine", {}).get("engine_api_key_env")
         values = {**role_env, **(extra or {})}
         lines = [
@@ -2235,7 +2181,7 @@ class KubernetesDeployment:
         ]
         pods = cluster.list(POD, component)
         for deletion in kubernetes_objects.prune(self.owner(), desired, live, pods):
-            self.remove(cluster, KINDS[deletion.kind], deletion.name)
+            self.remove(cluster, jobs.KINDS[deletion.kind], deletion.name)
         statefulset = cluster.get(STATEFUL_SET, engine_set.STATEFULSET) or {}
         _private(context.directory / "statefulset.json", statefulset.get("status", {}))
 
@@ -2270,14 +2216,14 @@ class KubernetesDeployment:
         while identity is None:
             pod = cluster.get(POD, role)
             if pod is not None:
-                running = container_identity(pod, ENGINE_CONTAINER)
-                status = _container(pod, ENGINE_CONTAINER) or {}
+                running = rollout.container_identity(pod, ENGINE_CONTAINER)
+                status = rollout.container(pod, ENGINE_CONTAINER) or {}
                 if running is not None and status.get("ready"):
                     identity = running
                     break
                 waiting = status.get("state", {}).get("waiting") or {}
                 if why := self.node_lost(cluster, self.node(role)):
-                    raise NodeLost(
+                    raise placement.NodeLost(
                         f"{role} cannot start: node {self.node(role)} {why}; "
                         + (
                             self.node_gone(self.node(role))
@@ -2285,30 +2231,30 @@ class KubernetesDeployment:
                             else "the controller tries again once the node is Ready"
                         )
                     )
-                if ended := disrupted(pod):
+                if ended := jobs.disrupted(pod):
                     self.announce(f"engine-start[{role}]: {ended}; pinning its replacement")
                     self.remove(cluster, POD, role)
                     pod = self._wait_pod(
-                        context, role, functools.partial(_other_pod, pod["metadata"]["uid"])
+                        context, role, functools.partial(jobs.other_pod, pod["metadata"]["uid"])
                     )
                     self._pin(cluster, pod, role)
                     continue
-                cause = never_runs(pod, scheduled=True) or refused_check(pod)
+                cause = jobs.never_runs(pod, scheduled=True) or jobs.refused_check(pod)
                 if cause is None and waiting.get("reason") in IMAGE_FAILURES:
                     cause = waiting.get("message", waiting["reason"])
                 if cause is not None:
-                    raise GateFailed(
+                    raise jobs.GateFailed(
                         self.node(role), f"{role} start", 4, cause, context.directory / "logs"
                     )
             if self.clock() > deadline:
-                raise GateFailed(
+                raise jobs.GateFailed(
                     self.node(role),
                     f"{role} start",
                     124,
                     f"the engine container did not become ready within {seconds:g}s",
                     context.directory / "logs",
                 )
-            self.pause(POLL_SECONDS)
+            self.pause(jobs.POLL_SECONDS)
         assert pod is not None
         node = pod.get("spec", {}).get("nodeName", "")
         _private(
@@ -2316,7 +2262,7 @@ class KubernetesDeployment:
             {"metadata": pod["metadata"], "status": pod.get("status", {})},
         )
         if node != self.node(role):
-            raise GateFailed(
+            raise jobs.GateFailed(
                 node or "cluster",
                 f"{role} placement",
                 1,
@@ -2378,7 +2324,7 @@ class KubernetesDeployment:
         annotations = pod["metadata"].get("annotations")
         annotate: dict[str, Any] = {
             "op": "add",
-            "path": "/metadata/annotations/" + _pointer(ATTESTATION_PORT),
+            "path": "/metadata/annotations/" + placement.pointer(ATTESTATION_PORT),
             "value": str(port),
         }
         if annotations is None:
@@ -2403,16 +2349,18 @@ class KubernetesDeployment:
         """Return the engine StatefulSet once its controller has seen the applied template."""
         cluster = self.cluster(context)
         deadline = self.clock() + START_SECONDS
-        while why := observed(statefulset := cluster.get(STATEFUL_SET, engine_set.STATEFULSET)):
+        while why := rollout.observed(
+            statefulset := cluster.get(STATEFUL_SET, engine_set.STATEFULSET)
+        ):
             if self.clock() > deadline:
-                raise GateFailed(
+                raise jobs.GateFailed(
                     "cluster",
                     f"StatefulSet {engine_set.STATEFULSET}",
                     124,
                     why,
                     context.directory / "logs",
                 )
-            self.pause(POLL_SECONDS)
+            self.pause(jobs.POLL_SECONDS)
         assert statefulset is not None
         return statefulset
 
@@ -2426,10 +2374,10 @@ class KubernetesDeployment:
             if pod is not None and condition(pod):
                 return pod
             if self.clock() > deadline:
-                raise GateFailed(
+                raise jobs.GateFailed(
                     "cluster", f"pod {name}", 124, "no new pod started", context.directory / "logs"
                 )
-            self.pause(POLL_SECONDS)
+            self.pause(jobs.POLL_SECONDS)
 
     def _launch_files(self, role: str) -> dict[str, bytes]:
         """Return the files of the launch engine-prepare wrote for `role`, by path within it."""
@@ -2459,9 +2407,9 @@ class KubernetesDeployment:
             self._launch_files(role),
         )
         text = (context.directory / "checked.json").read_text()
-        checked = gate_json(result, text, "checked.json", identity["node"])
+        checked = jobs.gate_json(result, text, "checked.json", identity["node"])
         if not isinstance(checked, dict) or checked.get("pod_uid") != uid:
-            raise GateFailed(
+            raise jobs.GateFailed(
                 identity["node"],
                 f"{role} check",
                 1,
@@ -2473,12 +2421,12 @@ class KubernetesDeployment:
 
     def _give_check(self, cluster: Cluster, role: str, uid: str, text: str) -> None:
         """Set the CHECKED_ANNOTATION of pod `role`, only while it is the pod `uid`."""
-        pointer = "/metadata/annotations/" + _pointer(CHECKED_ANNOTATION)
+        pointer = "/metadata/annotations/" + placement.pointer(CHECKED_ANNOTATION)
         for attempt in range(WRITE_TRIES):
             pod = cluster.get(POD, role) or {}
             metadata = pod.get("metadata") or {}
             if metadata.get("uid") != uid:
-                raise GateFailed(
+                raise jobs.GateFailed(
                     "cluster",
                     f"{role} check",
                     4,
@@ -2511,7 +2459,7 @@ class KubernetesDeployment:
         script = (
             f"{_FETCH} --run /tmp/narwhal-in --into {POD_COPY} --published {container} "
             f"--seconds {PUBLISH_SECONDS}\n"
-            f"python -c {shlex.quote(_PUBLISHED)} {POD_COPY}/{CONTAINERS}/{container} "
+            f"python -c {shlex.quote(placement.PUBLISHED)} {POD_COPY}/{CONTAINERS}/{container} "
             "/tmp/narwhal-published\n"
         )
         self.narwhal_gate(
@@ -2537,7 +2485,7 @@ class KubernetesDeployment:
         env = self.stage_env()
         package = self.package()
         engines, peers, prompt = fabric.measure_handoffs(
-            self.hosts(), {"remote_dir": REMOTE_DIR}, package, env
+            self.hosts(), {"remote_dir": jobs.REMOTE_DIR}, package, env
         )
         role = context.instance
         engine = engines[role]
@@ -2558,7 +2506,7 @@ class KubernetesDeployment:
             engine,
             engines[peers[role]],
             shell,
-            REMOTE_DIR,
+            jobs.REMOTE_DIR,
             prompt,
             context.directory / "transfer",
         )
@@ -2613,7 +2561,7 @@ class KubernetesDeployment:
         expected = cache_groups.representative_layout(context, role)
         if expected is None:
             return
-        plan = _json(self.recorded("engine-prepare", role) / "launch" / "launch.json")
+        plan = placement.read_json(self.recorded("engine-prepare", role) / "launch" / "launch.json")
         engine = plan_launcher(plan)
         if not isinstance(engine, CacheRegistration):
             raise ValueError(
@@ -2623,7 +2571,7 @@ class KubernetesDeployment:
         source = context.directory / "attestation" / "cache-layout.json"
         layout = engine.cache_layout(source)
         if layout != expected:
-            raise GateFailed(
+            raise jobs.GateFailed(
                 self.node(role),
                 f"{role} attestation",
                 1,
@@ -2639,25 +2587,27 @@ class KubernetesDeployment:
         while True:
             pod = cluster.get(POD, role) or {}
             if pod.get("metadata", {}).get("uid") != engine["pod_uid"]:
-                raise GateFailed(
+                raise jobs.GateFailed(
                     engine["node"],
                     f"{role} sidecar",
                     4,
                     f"pod {role} is no longer the checked pod",
                     context.directory / "logs",
                 )
-            identity = container_identity(pod, SIDECAR_CONTAINER)
-            if identity is not None and (_container(pod, SIDECAR_CONTAINER) or {}).get("ready"):
+            identity = rollout.container_identity(pod, SIDECAR_CONTAINER)
+            if identity is not None and (rollout.container(pod, SIDECAR_CONTAINER) or {}).get(
+                "ready"
+            ):
                 break
             if self.clock() > deadline:
-                raise GateFailed(
+                raise jobs.GateFailed(
                     engine["node"],
                     f"{role} sidecar",
                     124,
                     "the attestation sidecar did not become ready",
                     context.directory / "logs",
                 )
-            self.pause(POLL_SECONDS)
+            self.pause(jobs.POLL_SECONDS)
         value = {"pod": role, "pod_uid": engine["pod_uid"], "node": engine["node"], **identity}
         return Outcome(
             {"sidecar_identity": value},
@@ -2701,7 +2651,7 @@ class KubernetesDeployment:
             f"--fleet {work}/fleet.json\n",
             {"host/": work},
             {"fleet.json": fleet},
-            state={_on_state(work): True},
+            state={jobs.on_state(work): True},
         )
 
     def profile(self, context: StageContext) -> None:
@@ -2720,14 +2670,14 @@ class KubernetesDeployment:
             context,
             "profile",
             f"mkdir -p {work}\ncp /tmp/narwhal-in/fleet.json /tmp/narwhal-in/profiling-limits.json "
-            f"{work}/\n{_fresh(work, 'profiles.json', 'profiles.samples.json')}"
+            f"{work}/\n{jobs.fresh(work, 'profiles.json', 'profiles.samples.json')}"
             f"{shlex.join(args)}\n",
             {"host/": work},
             {
                 "fleet.json": (json.dumps(fleet, indent=2) + "\n").encode(),
                 "profiling-limits.json": (self.package() / "profiling-limits.json").read_bytes(),
             },
-            state={_on_state(work): True},
+            state={jobs.on_state(work): True},
         )
 
     def calibrate(self, context: StageContext) -> None:
@@ -2741,10 +2691,10 @@ class KubernetesDeployment:
             context,
             "calibrate",
             f"mkdir -p {work}\ncp /tmp/narwhal-in/fleet.json {work}/\n"
-            f"{_fresh(work, 'first-token-calibration.json')}{shlex.join(args)}\n",
+            f"{jobs.fresh(work, 'first-token-calibration.json')}{shlex.join(args)}\n",
             {"host/": work},
             {"fleet.json": source.read_bytes()},
-            state={_on_state(work): True},
+            state={jobs.on_state(work): True},
         )
 
     def fleet_limits(self, context: StageContext) -> None:
@@ -2785,8 +2735,8 @@ class KubernetesDeployment:
             {"state/fleet.json": f"{work}/fleet.json"},
             {"fleet.json": files["fleet.json"]},
             state={
-                _on_state(work): True,
-                **{_on_state(source.rpartition("/")[0]): False for source in sources.values()},
+                jobs.on_state(work): True,
+                **{jobs.on_state(source.rpartition("/")[0]): False for source in sources.values()},
             },
         )
         self.announce(
@@ -2809,7 +2759,7 @@ class KubernetesDeployment:
         self.narwhal_gate(
             context,
             "preflight",
-            f"mkdir -p {work}\n{_fresh(work, 'preflight-evidence.json')}"
+            f"mkdir -p {work}\n{jobs.fresh(work, 'preflight-evidence.json')}"
             + shlex.join(
                 [
                     "narwhal-check",
@@ -2821,7 +2771,7 @@ class KubernetesDeployment:
             )
             + "\n",
             {"host/": work},
-            state={_on_state(work): True, self._limits(context).rpartition("/")[0]: False},
+            state={jobs.on_state(work): True, self._limits(context).rpartition("/")[0]: False},
         )
 
     def _routers(
@@ -2834,11 +2784,11 @@ class KubernetesDeployment:
         found = {}
         for name in ROUTERS:
             pod = cluster.get(POD, name) if pods is None else pods[name]
-            identity = container_identity(pod or {}, "router")
+            identity = rollout.container_identity(pod or {}, "router")
             if (
                 pod is None
                 or identity is None
-                or not (_container(pod, "router") or {}).get("ready")
+                or not (rollout.container(pod, "router") or {}).get("ready")
             ):
                 return None
             found[name] = {"pod_uid": pod["metadata"]["uid"], **identity}
@@ -2851,14 +2801,16 @@ class KubernetesDeployment:
         """
         pods = {name: cluster.get(POD, name) for name in ROUTERS}
         statefulset = cluster.get(STATEFUL_SET, kubernetes_objects.ROUTER_SET)
-        if why := statefulset_rolled(statefulset, pods):
+        if why := rollout.statefulset_rolled(statefulset, pods):
             return None, f"StatefulSet {kubernetes_objects.ROUTER_SET}: {why}"
         routers = self._routers(cluster, pods)
         if routers is None:
             return None, "a router container is not ready"
-        if why := deployment_rolled(cluster.get(DEPLOYMENT, kubernetes_objects.HAPROXY)):
+        if why := rollout.deployment_rolled(cluster.get(DEPLOYMENT, kubernetes_objects.HAPROXY)):
             return None, f"Deployment {kubernetes_objects.HAPROXY}: {why}"
-        if why := lease_holder(cluster.get(LEASE, kubernetes_objects.ROUTER_LEASE), routers):
+        if why := rollout.lease_holder(
+            cluster.get(LEASE, kubernetes_objects.ROUTER_LEASE), routers
+        ):
             return None, why
         return routers, ""
 
@@ -2899,30 +2851,34 @@ class KubernetesDeployment:
             routers, pending = self._rolled_routers(cluster)
             if routers is not None:
                 break
-            if stuck := deployment_stuck(cluster.get(DEPLOYMENT, kubernetes_objects.HAPROXY)):
-                raise GateFailed("cluster", "HAProxy rollout", 4, stuck, context.directory / "logs")
+            if stuck := rollout.deployment_stuck(
+                cluster.get(DEPLOYMENT, kubernetes_objects.HAPROXY)
+            ):
+                raise jobs.GateFailed(
+                    "cluster", "HAProxy rollout", 4, stuck, context.directory / "logs"
+                )
             for name in ROUTERS:
                 pod = cluster.get(POD, name)
                 if pod is None:
                     continue
-                cause = never_runs(pod, scheduled=False)
-                if cause is None and (unplaced := unschedulable(pod)):
+                cause = jobs.never_runs(pod, scheduled=False)
+                if cause is None and (unplaced := jobs.unschedulable(pod)):
                     since = waiting.setdefault(pod["metadata"]["uid"], self.clock())
                     if self.clock() - since > ROUTER_UNSCHEDULABLE_SECONDS:
                         cause = f"{unplaced}, for {ROUTER_UNSCHEDULABLE_SECONDS}s"
                 if cause:
-                    raise GateFailed(
+                    raise jobs.GateFailed(
                         "cluster", f"router {name}", 4, cause, context.directory / "logs"
                     )
             if self.clock() > deadline:
-                raise GateFailed(
+                raise jobs.GateFailed(
                     "cluster",
                     "router pair",
                     124,
                     f"the router pair did not roll out within {seconds:g}s: {pending}",
                     context.directory / "logs",
                 )
-            self.pause(POLL_SECONDS)
+            self.pause(jobs.POLL_SECONDS)
         _private(context.directory / "router.json", state)
         self._prune_router_files(cluster, objects)
         self._router_responses(context, completion=True)
@@ -2947,7 +2903,7 @@ class KubernetesDeployment:
         ]
         pods = cluster.list(POD, component)
         for deletion in kubernetes_objects.prune(self.owner(), desired, live, pods):
-            self.remove(cluster, KINDS[deletion.kind], deletion.name)
+            self.remove(cluster, jobs.KINDS[deletion.kind], deletion.name)
 
     def _readmit(
         self,
@@ -2960,7 +2916,7 @@ class KubernetesDeployment:
         recorded = previous["products"].get("router_identity")
         if not earlier.is_file() or recorded is None:
             return None
-        before = _json(earlier)
+        before = placement.read_json(earlier)
         if (
             before["fleet_sha256"] != state["fleet_sha256"]
             or before.get("objects_sha256") != state["objects_sha256"]
@@ -2985,9 +2941,11 @@ class KubernetesDeployment:
             return None
         record = run_record.read(self.directory)
         local = self.directory / deployment_status.LOCAL_NAME
-        previous = _json(local) if local.is_file() else None
+        previous = placement.read_json(local) if local.is_file() else None
         cluster = self.cluster()
-        nodes = EngineNodes.read(lambda name: cluster.get(NODE, name), self.topology_env())
+        nodes = placement.EngineNodes.read(
+            lambda name: cluster.get(NODE, name), self.topology_env()
+        )
         status = deployment_status.build(
             record,
             self.directory,
@@ -3039,7 +2997,7 @@ class KubernetesDeployment:
             f'exec {tool} {shlex.quote(action)} "$base" {shlex.join(args)}\n'
         )
         command = ["sh", "-c", script]
-        result = self.gate(context, Gate("router-check", context.stage, command, plain=True))
+        result = self.gate(context, jobs.Gate("router-check", context.stage, command, plain=True))
         remote.write(context.directory / into, remote.files(result.output))
 
     def fleet_request(
@@ -3054,9 +3012,9 @@ class KubernetesDeployment:
             "timeout_s": FLEET_REQUEST_SECONDS,
         }
         if verb in ("status", "reset"):
-            request["fleet_engines"] = _json(self.recorded("fleet-limits") / "fleet.json")[
-                "engines"
-            ]
+            request["fleet_engines"] = placement.read_json(
+                self.recorded("fleet-limits") / "fleet.json"
+            )["engines"]
         tool = "python -m narwhal.deployment.host_http"
         urls = shlex.join(self.router_urls())
         script = (
@@ -3064,20 +3022,24 @@ class KubernetesDeployment:
         )
         script += f"exec {tool} fleet --request {shlex.quote(json.dumps(request))} {urls}\n"
         context = cast(StageContext, _FleetContext(self.directory, instance=nonce))
-        result = self.gate(context, Gate("router-check", verb, ["sh", "-c", script], plain=True))
+        result = self.gate(
+            context, jobs.Gate("router-check", verb, ["sh", "-c", script], plain=True)
+        )
         found = remote.files(result.output).get("result.json")
         if found is None:
-            raise GateOutputError(
+            raise jobs.GateOutputError(
                 f"Job {result.name} returned no result; its last lines: "
-                f"{output_tail(result.output)}"
+                f"{jobs.output_tail(result.output)}"
             )
-        document = gate_json(result, found, "result")
+        document = jobs.gate_json(result, found, "result")
         if not isinstance(document, dict):
-            raise GateOutputError(f"Job {result.name} returned a result that is no JSON object")
+            raise jobs.GateOutputError(
+                f"Job {result.name} returned a result that is no JSON object"
+            )
         return document
 
     def _router_responses(self, context: StageContext, *, completion: bool) -> None:
-        fleet = _json(context.outputs("fleet-limits") / "fleet.json")
+        fleet = placement.read_json(context.outputs("fleet-limits") / "fleet.json")
         body = json.dumps({"model": fleet["model"], "prompt": _COMPLETION_PROMPT, "max_tokens": 32})
         self._host_http(
             context,
@@ -3090,7 +3052,7 @@ class KubernetesDeployment:
         pod = self.cluster().get(POD, recorded["pod"])
         if pod is None or pod["metadata"].get("uid") != recorded["pod_uid"]:
             return None
-        identity = container_identity(pod, ENGINE_CONTAINER)
+        identity = rollout.container_identity(pod, ENGINE_CONTAINER)
         if identity is None or any(identity[k] != recorded[k] for k in identity):
             return None
         return recorded
@@ -3099,7 +3061,7 @@ class KubernetesDeployment:
         pod = self.cluster().get(POD, recorded["pod"])
         if pod is None or pod["metadata"].get("uid") != recorded["pod_uid"]:
             return None
-        identity = container_identity(pod, SIDECAR_CONTAINER)
+        identity = rollout.container_identity(pod, SIDECAR_CONTAINER)
         if identity is None or any(identity[k] != recorded[k] for k in identity):
             return None
         return recorded
@@ -3147,12 +3109,16 @@ class KubernetesDeployment:
 
         def order(deletion: kubernetes_objects.Deletion) -> tuple[int, int, str]:
             component = components[(deletion.kind, deletion.name)]
-            rank = STOP_ORDER.index(component) if component in STOP_ORDER else len(STOP_ORDER)
+            rank = (
+                jobs.STOP_ORDER.index(component)
+                if component in jobs.STOP_ORDER
+                else len(jobs.STOP_ORDER)
+            )
             return rank, kubernetes_objects.PRUNED_KINDS.index(deletion.kind), deletion.name
 
         deletions = sorted(deletions, key=order)
         for deletion in deletions:
-            self.remove(cluster, KINDS[deletion.kind], deletion.name)
+            self.remove(cluster, jobs.KINDS[deletion.kind], deletion.name)
         self._wait_gone(
             "the stopped fleet's pods",
             lambda: any(pod["metadata"].get("uid") in pods for pod in cluster.list(POD)),
@@ -3171,7 +3137,7 @@ class KubernetesDeployment:
             if entry is None or not (self.directory / entry["directory"] / "access.json").is_file():
                 self.announce(f"{self.directory}: access never ran; this run changed no fleet")
                 return []
-            access = _json(self.directory / entry["directory"] / "access.json")
+            access = placement.read_json(self.directory / entry["directory"] / "access.json")
             uid = (access.get("fleet") or {}).get("uid")
             if access.get("namespace") != self.env[NAMESPACE] or uid != self.env[FLEET_UID]:
                 raise ValueError(
@@ -3248,17 +3214,17 @@ class JobShell:
         self.kind = kind
         self.files = dict(files or {})
 
-    def _gate(self, host: Host, script: str) -> Gate:
+    def _gate(self, host: Host, script: str) -> jobs.Gate:
         """Return a Job on the host's node and network that runs `script`."""
         archive = {}
         if self.files:
             archive = {kubernetes_gate.INPUTS: kubernetes_gate.pack(self.files)}
             unpack = (
                 "from pathlib import Path; from narwhal.deployment.kubernetes_gate import unpack; "
-                f"unpack(Path('{INPUT}/{kubernetes_gate.INPUTS}'), Path('{REMOTE_DIR}'))"
+                f"unpack(Path('{jobs.INPUT}/{kubernetes_gate.INPUTS}'), Path('{jobs.REMOTE_DIR}'))"
             )
             script = f"python -c {shlex.quote(unpack)}\n" + script
-        return Gate(
+        return jobs.Gate(
             self.kind,
             f"{host.id}-{self.kind}",
             ["sh", "-c", script],
@@ -3300,7 +3266,7 @@ class JobShell:
             + fabric.TCP_OMIT_S
             + max(fabric.TCP_DURATION_S, fabric.RDMA_DURATION_S)
         )
-        server_script = held_hca(sample.destination.rdma, sample.destination_roles)
+        server_script = placement.held_hca(sample.destination.rdma, sample.destination_roles)
         server_script += f"""timeout -k 5 {window} {shlex.join(server)} &
 pid=$!
 until ss -Hltn "sport = :{port}" | grep -q .; do
@@ -3311,7 +3277,7 @@ done
 echo narwhal-listening
 wait "$pid"
 """
-        client_script = held_hca(sample.source.rdma, sample.source_roles)
+        client_script = placement.held_hca(sample.source.rdma, sample.source_roles)
         client_script += f"""status=0
 {shlex.join(client)} > /tmp/narwhal-report 2> /tmp/narwhal-client.err || status=$?
 cat /tmp/narwhal-client.err >&2
@@ -3319,19 +3285,19 @@ printf 'narwhal-file report %s\\n' "$(base64 -w 0 < /tmp/narwhal-report)"
 test "$status" -eq 0 ||
   {{ echo "narwhal-host: the {client[0]} client exited with status $status" >&2; exit 1; }}
 """
-        server_gate = Gate(
+        server_gate = jobs.Gate(
             "fabric-server",
             f"{sample.name}-server",
-            _shell(server_script),
+            jobs.shell(server_script),
             node=sample.destination.host.id,
             host_network=True,
             plain=True,
             tcp=sample.source.rdma is None,
         )
-        client_gate = Gate(
+        client_gate = jobs.Gate(
             "fabric-client",
             f"{sample.name}-client",
-            _shell(client_script),
+            jobs.shell(client_script),
             node=sample.source.host.id,
             host_network=True,
             plain=True,
@@ -3339,7 +3305,7 @@ test "$status" -eq 0 ||
         )
         [server_name] = deployment.start_gates(context, [server_gate])
         cluster = deployment.cluster(context)
-        deadline = deployment.clock() + deployment.limited(JOB_SECONDS["fabric-server"])
+        deadline = deployment.clock() + deployment.limited(jobs.JOB_SECONDS["fabric-server"])
         while True:
             job = cluster.get(JOB, server_name) or {}
             replaced = bool(job) and bool(deployment.replaced(server_name, job))
@@ -3350,20 +3316,22 @@ test "$status" -eq 0 ||
             ):
                 break
             finished = any(
-                c.get("status") == "True" for t, c in _conditions(job).items() if t != "Suspended"
+                c.get("status") == "True"
+                for t, c in jobs.status_conditions(job).items()
+                if t != "Suspended"
             )
             lost = deployment.node_lost(cluster, server_gate.node or "")
             if not job or replaced or finished or lost or deployment.clock() > deadline:
                 deployment.finish_gate(context, server_gate, server_name, where)
-                raise GateFailed(
+                raise jobs.GateFailed(
                     sample.destination.host.id,
                     f"{where} {server[0]} server",
                     4,
                     "the server did not listen",
                     context.directory / "logs",
                 )
-            deployment.pause(POLL_SECONDS)
-        if getattr(context, "resumed", False) and _finished(cluster.get(JOB, server_name)):
+            deployment.pause(jobs.POLL_SECONDS)
+        if getattr(context, "resumed", False) and jobs.finished(cluster.get(JOB, server_name)):
             following = deployment.next_job_name(context, "fabric-client")
             if cluster.get(JOB, following) is None:
                 deployment.remove(cluster, JOB, server_name)
@@ -3378,7 +3346,7 @@ test "$status" -eq 0 ||
             deployment.finish_gate(context, server_gate, server_name, where)
         report = remote.files(result.output).get("report")
         if report is None:
-            raise GateOutputError(f"{where}: the {client[0]} client's log holds no report")
+            raise jobs.GateOutputError(f"{where}: the {client[0]} client's log holds no report")
         return report + b"\n"
 
 

@@ -15,7 +15,9 @@ from unittest.mock import patch
 from narwhal.deployment.capacity import fabric
 from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
+from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes import objects
+from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.pipeline.runner import Stop
 from narwhal.deployment.spec import fleet_resource
@@ -51,7 +53,7 @@ class AdoptionTests(KubernetesTest):
             keep="deploy/x/jobs/probe",
             node="gpu-a",
         )
-        job = kubernetes_target.stamp(objects.job(deployment.fleet(), gate), None)
+        job = kubernetes_rollout.stamp(objects.job(deployment.fleet(), gate), None)
         self.rig.store.fail("create", JOB, name="probe", code=503)
         copies: list[dict] = []
         read = cluster.get
@@ -175,7 +177,7 @@ class AdoptionTests(KubernetesTest):
         self.addCleanup(shutil.rmtree, work)
         for name in ("profiles.json", "profiles.samples.json", "fleet.json"):
             (work / name).write_text("{}")
-        line = kubernetes_target._fresh(str(work), "profiles.json", "profiles.samples.json")
+        line = kubernetes_jobs.fresh(str(work), "profiles.json", "profiles.samples.json")
         subprocess.run(["sh", "-c", line], check=True)
         self.assertEqual(sorted(path.name for path in work.iterdir()), ["fleet.json"])
         subprocess.run(["sh", "-c", line], check=True)
@@ -485,7 +487,7 @@ class ReviewTests(KubernetesTest):
         self.assertIn(f"deploy/{second}/", made[1]["keep"])
         self.assertIn((held, earlier), self.rig.preconditions)
         job = self.rig.jobs[held]["job"]
-        self.assertIn(kubernetes_target.SPEC_ANNOTATION, job["metadata"]["annotations"])
+        self.assertIn(kubernetes_rollout.SPEC_ANNOTATION, job["metadata"]["annotations"])
 
     def test_every_delete_names_the_uid_it_read(self):
         self.assertEqual(self.deploy("run")[0], 0)
@@ -650,7 +652,7 @@ class ReviewTests(KubernetesTest):
                 ]
             }
         }
-        self.assertIsNone(kubernetes_target.never_runs(unbound, scheduled=True))
+        self.assertIsNone(kubernetes_jobs.never_runs(unbound, scheduled=True))
         created = {
             "status": {
                 "containerStatuses": [
@@ -658,4 +660,4 @@ class ReviewTests(KubernetesTest):
                 ]
             }
         }
-        self.assertIsNone(kubernetes_target.never_runs(created, scheduled=False))
+        self.assertIsNone(kubernetes_jobs.never_runs(created, scheduled=False))

@@ -16,6 +16,7 @@ from unittest.mock import patch
 import narwhal
 from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import objects
+from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.spec import fleet_resource
@@ -147,9 +148,9 @@ class CredentialTests(KubernetesTest):
             {"name": kubernetes_target.SIDECAR_IMAGE_ENV, "value": other},
         ]
         with self.assertRaisesRegex(ValueError, kubernetes_target.SIDECAR_IMAGE_ENV):
-            kubernetes_target.settings_env(fleet, self.rig.settings)
+            kubernetes_rollout.settings_env(fleet, self.rig.settings)
         del fleet["spec"]["engines"]["launch"][-1]
-        env = kubernetes_target.settings_env(fleet, self.rig.settings)
+        env = kubernetes_rollout.settings_env(fleet, self.rig.settings)
         self.assertEqual(env[kubernetes_target.SIDECAR_IMAGE_ENV], NARWHAL_IMAGE)
 
     def test_a_weak_key_in_the_named_secret_is_refused_before_any_stage(self):

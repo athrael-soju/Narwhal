@@ -20,7 +20,7 @@ from narwhal.backends.vllm.identity import VllmIdentity
 from narwhal.backends.vllm.plan import ENGINE_TTL_S
 from narwhal.backends.vllm.probe_reader import releases_peers
 from narwhal.deployment.attestation_contract.document import planned_launch
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.launch_engine import docker as launch_docker
 from narwhal.deployment.launch_engine import plan as launch_plan
 from narwhal.deployment.launch_engine import start as launch_start
@@ -1531,7 +1531,7 @@ class ModelDtypeTests(unittest.TestCase):
 
     def test_discovery_reads_the_dtype_with_the_same_function(self):
         source = "def checkpoint_dtype(model: dict) -> object:"
-        for probe in (discovery.PROBE, kubernetes_target.POD_PROBE):
+        for probe in (discovery.PROBE, kubernetes_jobs.POD_PROBE):
             self.assertIn(source, probe)
             self.assertIn('"model_dtype": checkpoint_dtype(model),', probe)
             self.assertIn("**model,", probe)

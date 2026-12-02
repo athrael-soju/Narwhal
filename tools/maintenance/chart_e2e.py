@@ -39,6 +39,7 @@ sys.path.insert(1, str(ROOT))
 from narwhal.config.loading import load as load_fleet
 from narwhal.deployment.kubernetes import cli as kubernetes_cli
 from narwhal.deployment.kubernetes import objects
+from narwhal.deployment.kubernetes import placement as kubernetes_placement
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.provision.direct_engine_set import direct_values, fleet_engines
 from narwhal.deployment.spec import fleet_resource
@@ -677,7 +678,7 @@ class Fleet:
         entry = self.stage("discover")
         if entry.get("status") != "passed":
             raise Failure(f"discover has not passed: {entry}")
-        name = kubernetes_target.TOPOLOGY_ENV
+        name = kubernetes_placement.TOPOLOGY_ENV
         path = f"runs/{NAMESPACE}/{self.uid}/{entry['directory']}/config/{name}"
         with tempfile.TemporaryDirectory() as folder:
             env = Path(folder) / name

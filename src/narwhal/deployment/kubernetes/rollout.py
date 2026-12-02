@@ -151,7 +151,7 @@ def generated_secrets(env: Mapping[str, str]) -> list[dict[str, str]]:
     ]
 
 
-def _container(pod: Mapping[str, Any], name: str) -> dict | None:
+def container(pod: Mapping[str, Any], name: str) -> dict | None:
     for status in pod.get("status", {}).get("containerStatuses", []) or []:
         if status.get("name") == name:
             return dict(status)
@@ -160,7 +160,7 @@ def _container(pod: Mapping[str, Any], name: str) -> dict | None:
 
 def container_identity(pod: Mapping[str, Any], name: str) -> dict | None:
     """Return the running container's ID, image ID and start, or None while it does not run."""
-    status = _container(pod, name)
+    status = container(pod, name)
     running = (status or {}).get("state", {}).get("running")
     if status is None or not running or not status.get("containerID"):
         return None

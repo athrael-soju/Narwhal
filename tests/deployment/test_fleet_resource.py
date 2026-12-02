@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
+from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.launch_engine.kubernetes import MODEL_VOLUME_SOURCES
 from narwhal.deployment.pipeline import stages
@@ -577,7 +578,7 @@ class Variables(unittest.TestCase):
         env(margin("--lease-safety-margin", "3"), None)
         settings = {**SETTINGS, "pickerLeaseSafetyMargin": 1}
         with self.assertRaisesRegex(ValueError, "exceeds the endpoint picker's"):
-            kubernetes_target.settings_env(margin("--lease-safety-margin", "2"), settings)
+            kubernetes_rollout.settings_env(margin("--lease-safety-margin", "2"), settings)
 
     def test_each_variable_has_the_fact_the_design_gives_it(self):
         env = spec_env(fleet_fixtures.full_fleet(), state_claim=CLAIM, policy=POLICY)
@@ -761,7 +762,7 @@ class ChartImageTests(unittest.TestCase):
             if images is not None:
                 document["spec"]["images"] = images
 
-        return kubernetes_target.settings_env(fleet_fixtures.changed(change), settings)
+        return kubernetes_rollout.settings_env(fleet_fixtures.changed(change), settings)
 
     def test_a_fleet_without_images_runs_the_chart_s(self) -> None:
         env = self.env(None)
@@ -800,7 +801,7 @@ class ChartImageTests(unittest.TestCase):
 
 class ControllerDefaultTests(unittest.TestCase):
     def env(self, change, settings: dict = SETTINGS) -> dict[str, str]:
-        return kubernetes_target.settings_env(fleet_fixtures.changed(change), settings)
+        return kubernetes_rollout.settings_env(fleet_fixtures.changed(change), settings)
 
     def test_a_fleet_without_an_engine_image_runs_the_chart_s_for_its_backend(self) -> None:
         env = self.env(lambda d: d["spec"]["engines"].pop("image"))
@@ -843,13 +844,13 @@ class ControllerDefaultTests(unittest.TestCase):
         self.assertEqual(env[fleet_resource.CONTROL_TOKEN_SECRET_ENV], "narwhal-router-token/token")
         self.assertEqual(env[kubernetes_target.API_KEY_SECRET_ENV], "narwhal-engine-key/key")
         self.assertEqual(
-            kubernetes_target.generated_secrets(env), list(fleet_resource.GENERATED_SECRETS)
+            kubernetes_rollout.generated_secrets(env), list(fleet_resource.GENERATED_SECRETS)
         )
         k8s_inputs.inputs(env, policy=POLICY)
         named = self.env(
             lambda d: d["spec"]["engines"].update(apiKeySecret={"name": "key", "key": "key"})
         )
-        self.assertEqual(kubernetes_target.generated_secrets(named), [])
+        self.assertEqual(kubernetes_rollout.generated_secrets(named), [])
 
     def test_a_fleet_without_a_tree_leaves_it_to_discover(self) -> None:
         env = self.env(lambda d: d["spec"]["engines"]["model"].pop("treeSha256"))
@@ -1039,7 +1040,7 @@ def without(document, field):
 def refusals(document):
     """Return what the controller refuses in a fleet: `spec_env`'s and `inputs()`'s problems."""
     try:
-        env = kubernetes_target.settings_env(document, SETTINGS)
+        env = kubernetes_rollout.settings_env(document, SETTINGS)
         k8s_inputs.inputs(env, policy=POLICY)
     except InputError as error:
         return list(error.problems)

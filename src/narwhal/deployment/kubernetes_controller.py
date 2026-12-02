@@ -58,6 +58,7 @@ from .kubernetes import (
     fleet as kubernetes_fleet,
 )
 from .kubernetes import inputs as k8s_inputs
+from .kubernetes import jobs as kubernetes_jobs
 from .kubernetes import (
     objects as kubernetes_objects,
 )
@@ -1440,7 +1441,7 @@ class Controller:
                 return {"pod": pod_name, "sha256": digest, "size": len(data)}
             if phase == "Failed":
                 return {"error": f"export Job {name}'s pod {pod_name} failed"}
-            if cause := kubernetes_target.never_runs(pod, scheduled=False):
+            if cause := kubernetes_jobs.never_runs(pod, scheduled=False):
                 return {"error": f"export Job {name}: {cause}"[:1024]}
         job = self.client.get(kubernetes_target.JOB, name)
         if job is None or job["metadata"].get("uid") != uid:

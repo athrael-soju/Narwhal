@@ -107,7 +107,7 @@ def stage_seconds(env: Mapping[str, str], stage: str) -> float | None:
 
 
 @dataclass(frozen=True)
-class _Limit:
+class Limit:
     """The spec.timeouts limit of the stage attempt a thread runs, and when it ends."""
 
     where: str
@@ -218,7 +218,7 @@ def gate_files(output: str) -> dict[str, bytes]:
     return files
 
 
-def _gate_command(*, inputs: bool, returns: Mapping[str, str], command: Sequence[str]) -> list[str]:
+def gate_command(*, inputs: bool, returns: Mapping[str, str], command: Sequence[str]) -> list[str]:
     """Return a Narwhal image's command around `command`: unpack the inputs, return the files."""
     argv = ["python", "-m", "narwhal.deployment.kubernetes_gate", "run"]
     if inputs:
@@ -228,14 +228,14 @@ def _gate_command(*, inputs: bool, returns: Mapping[str, str], command: Sequence
     return [*argv, "--", *command]
 
 
-def _on_state(path: str) -> str:
+def on_state(path: str) -> str:
     """Return a path in the containers' view of the state volume, as the volume's own path."""
     if not path.startswith(f"{STATE}/"):
         raise ValueError(f"{path} is not on the state volume")
     return path.removeprefix(f"{STATE}/")
 
 
-def _shell(script: str) -> list[str]:
+def shell(script: str) -> list[str]:
     return ["sh", "-c", "set -eu\n" + script]
 
 
@@ -300,14 +300,14 @@ def _tool_line(line: str) -> str:
     return text
 
 
-def _conditions(obj: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+def status_conditions(obj: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     return {c.get("type"): c for c in (obj.get("status") or {}).get("conditions") or []}
 
 
 def disrupted(pod: Mapping[str, Any]) -> str | None:
     """Return why the cluster ended the pod for its own reasons, or None."""
     status = pod.get("status") or {}
-    condition = _conditions(pod).get("DisruptionTarget") or {}
+    condition = status_conditions(pod).get("DisruptionTarget") or {}
     if condition.get("status") == "True":
         reason, message = condition.get("reason"), condition.get("message")
     elif status.get("phase") == "Failed" and status.get("reason") in DISRUPTIONS:
@@ -319,7 +319,7 @@ def disrupted(pod: Mapping[str, Any]) -> str | None:
     return f"the cluster ended pod {name} on {node}: {reason}: {message or 'no message'}"
 
 
-def _other_pod(uid: str, pod: Mapping[str, Any]) -> bool:
+def other_pod(uid: str, pod: Mapping[str, Any]) -> bool:
     return (pod.get("metadata") or {}).get("uid") != uid
 
 
@@ -363,7 +363,7 @@ def refused_check(pod: Mapping[str, Any]) -> str | None:
 
 def unschedulable(pod: Mapping[str, Any]) -> str | None:
     """Return why the scheduler finds no node for the pod, or None."""
-    placed = _conditions(pod).get("PodScheduled") or {}
+    placed = status_conditions(pod).get("PodScheduled") or {}
     if placed.get("status") != "False" or placed.get("reason") != "Unschedulable":
         return None
     message = str(placed.get("message") or "Unschedulable")
@@ -409,7 +409,7 @@ print(
 )
 
 
-def _same_gate(live: Mapping[str, Any], desired: Mapping[str, Any]) -> bool:
+def same_gate(live: Mapping[str, Any], desired: Mapping[str, Any]) -> bool:
     """Return whether a Job found under a name is the one `desired` describes."""
 
     def digest(job: Mapping[str, Any]) -> str | None:
@@ -418,16 +418,17 @@ def _same_gate(live: Mapping[str, Any], desired: Mapping[str, Any]) -> bool:
     return digest(desired) is not None and digest(live) == digest(desired)
 
 
-def _finished(job: Mapping[str, Any] | None) -> bool:
+def finished(job: Mapping[str, Any] | None) -> bool:
     """Whether a Job has completed or failed. A missing Job has finished too."""
     if job is None:
         return True
     return any(
-        _conditions(job).get(kind, {}).get("status") == "True" for kind in ("Complete", "Failed")
+        status_conditions(job).get(kind, {}).get("status") == "True"
+        for kind in ("Complete", "Failed")
     )
 
 
-def _fresh(work: str, *names: str) -> str:
+def fresh(work: str, *names: str) -> str:
     """Return the shell line that removes a gate's outputs from its attempt's work directory first.
 
     The tools refuse to write over an output.
@@ -435,7 +436,7 @@ def _fresh(work: str, *names: str) -> str:
     return "rm -f -- " + " ".join(shlex.quote(f"{work}/{name}") for name in names) + "\n"
 
 
-def _empty(directory: Path) -> None:
+def empty(directory: Path) -> None:
     """Remove what an interrupted attempt wrote in its own directory, without following links."""
     for path in directory.iterdir():
         if path.is_dir() and not path.is_symlink():

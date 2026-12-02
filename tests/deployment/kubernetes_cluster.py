@@ -27,6 +27,8 @@ import httpx2
 from narwhal.deployment import kubernetes_gate
 from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import objects as kubernetes_objects
+from narwhal.deployment.kubernetes import placement as kubernetes_placement
+from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.launch_engine.backend import launcher
@@ -3324,7 +3326,7 @@ class Rig:
             "runAsUser": 10001,
             "runAsGroup": 10001,
         }
-        self.env = kubernetes_target.settings_env(self.fleet, self.settings)
+        self.env = kubernetes_rollout.settings_env(self.fleet, self.settings)
         self.store.kubelet = self.kubelet
         self.store.validators.setdefault(JOB, []).append(self._created)
         for kind in (STATEFUL_SET, DEPLOYMENT):
@@ -3400,7 +3402,7 @@ class Rig:
         running = {}
         for name in kubernetes_target.ROUTERS:
             pod = self.store._objects[POD].get((NAMESPACE, name))
-            identity = kubernetes_target.container_identity(pod or {}, "router")
+            identity = kubernetes_rollout.container_identity(pod or {}, "router")
             if pod is not None and identity is not None and _pod_ready(pod):
                 running[name] = (name, pod["metadata"]["uid"], identity["container_id"])
         if not self.elect or not running or self.holder in running.values():
@@ -3654,11 +3656,11 @@ class Rig:
         kind = entry["kind"]
         if kind == "fabric-probe":
             ports = "".join(
-                f"{kubernetes_target.LISTENING} {port:04X}\n"
+                f"{kubernetes_placement.LISTENING} {port:04X}\n"
                 for port in self.listening.get(entry["node"], ())
             )
             interfaces = 'narwhal-interfaces [{"ifname": "fabric0"}]\n'
-            return f"{interfaces}{ports}{kubernetes_target.LISTENING_DONE}\n"
+            return f"{interfaces}{ports}{kubernetes_placement.LISTENING_DONE}\n"
         if kind == "fabric-server":
             return "narwhal-listening\nserver done\n"
         if kind == "fabric-client":

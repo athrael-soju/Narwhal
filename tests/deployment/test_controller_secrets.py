@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import objects
+from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.kubernetes_controller import (
     VALIDATING_ADMISSION_POLICY_BINDING,
@@ -371,7 +372,7 @@ class ReleaseImageTests(ControllerTest):
         backend = kubernetes_target.engine_backend_name(self.rig.env)
         references = {
             "narwhal": "ghcr.io/athrael-soju/narwhal@"
-            + kubernetes_target.image_digest(NARWHAL_IMAGE),
+            + kubernetes_rollout.image_digest(NARWHAL_IMAGE),
             "narwhal-host": self.HOST,
             **release_manifest.UPSTREAM,
             "haproxy": self.HAPROXY,
@@ -390,7 +391,7 @@ class ReleaseImageTests(ControllerTest):
         fleet["spec"]["images"] = {}
         del fleet["spec"]["engines"]["image"]
         found = {**self.rig.settings, "releaseManifest": data.decode(), **(settings or {})}
-        return kubernetes_target.settings_env(fleet, found)
+        return kubernetes_rollout.settings_env(fleet, found)
 
     def test_every_pod_runs_an_image_of_the_pinned_release(self):
         data = self.manifest()
@@ -417,7 +418,7 @@ class ReleaseImageTests(ControllerTest):
         data = self.manifest()
         fleet = copy.deepcopy(self.rig.fleet)
         fleet["spec"]["release"] = fake_release.fleet(data)["spec"]["release"]
-        env = kubernetes_target.settings_env(
+        env = kubernetes_rollout.settings_env(
             fleet, {**self.rig.settings, "releaseManifest": data.decode()}
         )
         images = fleet["spec"]["images"]
@@ -449,7 +450,7 @@ class ReleaseImageTests(ControllerTest):
             ),
         ):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
-                kubernetes_target.settings_env(fleet, {**self.rig.settings, **settings})
+                kubernetes_rollout.settings_env(fleet, {**self.rig.settings, **settings})
 
     def test_a_chart_that_runs_another_releases_images_is_refused(self):
         other = "registry.example/other@sha256:" + "5" * 64

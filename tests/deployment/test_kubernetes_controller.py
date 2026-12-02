@@ -10,7 +10,9 @@ from unittest.mock import patch
 
 from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import cluster as cluster_client
+from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes import objects
+from narwhal.deployment.kubernetes import placement as kubernetes_placement
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.kubernetes_controller import (
     Controller,
@@ -191,7 +193,7 @@ class ReconcileTests(ControllerTest):
         started = self.store.clock()
         self.assertTrue(controller.informer.resync())
         self.assertEqual(self.work(controller), 1)
-        self.assertLess(self.store.clock() - started, kubernetes_target.JOB_SECONDS["fabric-probe"])
+        self.assertLess(self.store.clock() - started, kubernetes_jobs.JOB_SECONDS["fabric-probe"])
         self.assertEqual([e for e in self.rig.created[created:] if e.get("node") == "gpu-b"], [])
         self.assertEqual({edge: self.rig.calls[f"observe[{edge}]"] for edge in EDGES}, observed)
         status = self.status()
@@ -475,7 +477,7 @@ class ReconcileTests(ControllerTest):
                 self.assertEqual((stalled["status"], stalled["reason"]), ("True", "StageFailed"))
                 self.assertIn("discover failed", stalled["message"])
                 self.assertTrue(
-                    stalled["message"].endswith(kubernetes_target.ENGINES_STOPPED),
+                    stalled["message"].endswith(kubernetes_placement.ENGINES_STOPPED),
                     stalled["message"],
                 )
                 ready = self.condition(fleet_resource.READY)

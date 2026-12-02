@@ -12,7 +12,10 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
 
+from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes import objects
+from narwhal.deployment.kubernetes import placement as kubernetes_placement
+from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from tests.deployment import kubernetes_cluster as cluster_kinds
 from tests.deployment.kubernetes_cluster import (
@@ -69,23 +72,21 @@ class NodeLossTests(KubernetesTest):
         self.set_ready("gpu-b", "Unknown")
         deployment = self.deployment()
         context = kubernetes_target._LiveContext(self.run)
-        gate = kubernetes_target.Gate(
+        gate = kubernetes_jobs.Gate(
             "fabric-probe", "gpu-b-probe", ["sh", "-c", "true"], node="gpu-b", plain=True
         )
         start = self.rig.store.clock()
-        with self.assertRaisesRegex(kubernetes_target.NodeLost, "node gpu-b is Ready Unknown"):
+        with self.assertRaisesRegex(kubernetes_placement.NodeLost, "node gpu-b is Ready Unknown"):
             deployment.gate(context, gate)
-        self.assertLess(
-            self.rig.store.clock() - start, kubernetes_target.JOB_SECONDS["fabric-probe"]
-        )
+        self.assertLess(self.rig.store.clock() - start, kubernetes_jobs.JOB_SECONDS["fabric-probe"])
         self.rig.settle()
         [made] = [entry for entry in self.rig.created if entry.get("node") == "gpu-b"][-1:]
         self.assertIsNone(self.rig.store._objects[JOB].get((NAMESPACE, made["name"])))
-        self.assertTrue(issubclass(kubernetes_target.NodeLost, kubernetes_target.Interrupted))
+        self.assertTrue(issubclass(kubernetes_placement.NodeLost, kubernetes_target.Interrupted))
 
     def test_a_live_check_in_a_later_pass_replaces_the_log_its_job_name_left(self):
         self.assertEqual(self.deploy("run")[0], 0)
-        gate = kubernetes_target.Gate(
+        gate = kubernetes_jobs.Gate(
             "fabric-probe", "gpu-b-probe", ["sh", "-c", "true"], node="gpu-b", plain=True
         )
         first = self.deployment().gate(kubernetes_target._LiveContext(self.run), gate)
@@ -148,7 +149,7 @@ class NodeLossTests(KubernetesTest):
             "access again, which fails until spec.engines.nodes names only nodes the cluster has",
             entry["failure"]["message"],
         )
-        stale = json.loads((self.run / kubernetes_target.STALE_INVENTORY_FILE).read_text())
+        stale = json.loads((self.run / kubernetes_placement.STALE_INVENTORY_FILE).read_text())
         self.assertEqual(stale, {"access": "stages/access/attempt-1", "gone": ["gpu-b"]})
         code, result = self.deploy("run")
         self.assertNotEqual(code, 0, result)
@@ -227,7 +228,7 @@ class NodeLossTests(KubernetesTest):
         fleet = copy.deepcopy(self.rig.fleet)
         fleet["spec"]["timeouts"] = {"stages": {"discover": 300}}
         self.rig.fleet = self.rig.store.put(fleet)
-        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        self.rig.env = kubernetes_rollout.settings_env(self.rig.fleet, self.rig.settings)
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
@@ -307,7 +308,7 @@ class ApiFailureTests(KubernetesTest):
             keep="deploy/earlier/jobs/x",
             node="gpu-a",
         )
-        job = kubernetes_target.stamp(objects.job(deployment.fleet(), gate), None)
+        job = kubernetes_rollout.stamp(objects.job(deployment.fleet(), gate), None)
         job["metadata"]["finalizers"] = ["example.com/hold"]
         self.rig.store.create(job)
         self.rig.store.delete(JOB, NAMESPACE, name, propagation_policy="Background")
@@ -464,7 +465,7 @@ class DiscoveryFailureTests(KubernetesTest):
         code, result = self.upgrade(patched.start)
         self.assertEqual(code, 4, result)
         self.assertIn("the discovery Job cannot be built", result["errors"][0]["message"])
-        self.assertNotIn(kubernetes_target.ENGINES_STOPPED, result["errors"][0]["message"])
+        self.assertNotIn(kubernetes_placement.ENGINES_STOPPED, result["errors"][0]["message"])
         self.assertNotIn("StatefulSet", {d.kind for d in self.rig.store.deletes})
         self.assertTrue(self.serving())
 
@@ -491,12 +492,12 @@ class DiscoveryFailureTests(KubernetesTest):
         self.assertEqual(code, 4, result)
         message = result["errors"][0]["message"]
         self.assertIn("did not finish within its time limit", message)
-        self.assertTrue(message.endswith(kubernetes_target.ENGINES_STOPPED), message)
+        self.assertTrue(message.endswith(kubernetes_placement.ENGINES_STOPPED), message)
         self.assertEqual(len(self.discovery_jobs()), 2 + 2 * kubernetes_target.DISCOVERY_TRIES)
         self.assertFalse(self.serving())
 
     def test_the_stage_time_limit_bounds_the_tries(self):
-        limit = kubernetes_target.JOB_SECONDS["discovery"]
+        limit = kubernetes_jobs.JOB_SECONDS["discovery"]
         with patch.dict(os.environ, {"NARWHAL_STAGE_DISCOVER_TIMEOUT_SECONDS": str(limit)}):
             code, result = self.upgrade(self.pull_fails)
         self.assertEqual(code, 4, result)
@@ -506,13 +507,13 @@ class DiscoveryFailureTests(KubernetesTest):
         code, result = self.upgrade(lambda: setattr(self.rig, "fail_kind", "discovery"))
         self.assertEqual(code, 1, result)
         self.assertEqual(len(self.discovery_jobs()), 2 + 2)
-        self.assertIn(kubernetes_target.ENGINES_STOPPED, result["errors"][0]["message"])
+        self.assertIn(kubernetes_placement.ENGINES_STOPPED, result["errors"][0]["message"])
 
     def test_a_first_discovery_that_fails_stopped_no_engines(self):
         self.rig.fail_kind = "discovery"
         code, result = self.deploy("run")
         self.assertEqual(code, 1, result)
-        self.assertNotIn(kubernetes_target.ENGINES_STOPPED, result["errors"][0]["message"])
+        self.assertNotIn(kubernetes_placement.ENGINES_STOPPED, result["errors"][0]["message"])
 
     def set_ready(self, name: str, status: str) -> None:
         node = copy.deepcopy(self.rig.store.get(cluster_kinds.NODE, None, name))
@@ -522,7 +523,9 @@ class DiscoveryFailureTests(KubernetesTest):
         self.rig.store.put(node)
 
     def stopped_markers(self) -> list[Path]:
-        return sorted(self.run.glob(f"stages/discover/*/{kubernetes_target.ENGINES_STOPPED_FILE}"))
+        return sorted(
+            self.run.glob(f"stages/discover/*/{kubernetes_placement.ENGINES_STOPPED_FILE}")
+        )
 
     def test_a_node_that_is_not_ready_stops_no_engine(self):
         code, result = self.upgrade(lambda: self.set_ready("gpu-b", "Unknown"))
@@ -538,14 +541,14 @@ class DiscoveryFailureTests(KubernetesTest):
         self.assertEqual(len(self.discovery_jobs()), 2)
         self.assertEqual(self.stopped_markers(), [])
         self.assertTrue(self.serving())
-        self.assertIsNone(kubernetes_target.engines_stopped_at(self.run))
+        self.assertIsNone(kubernetes_placement.engines_stopped_at(self.run))
         self.set_ready("gpu-b", "True")
         with patch.object(kubernetes_target.provenance, "source_digest", return_value="9" * 64):
             code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         self.assertIn("StatefulSet", {d.kind for d in self.rig.store.deletes})
         self.assertEqual(len(self.stopped_markers()), 1)
-        self.assertIsNotNone(kubernetes_target.engines_stopped_at(self.run))
+        self.assertIsNotNone(kubernetes_placement.engines_stopped_at(self.run))
 
     def test_a_lost_node_that_still_holds_an_engine_pod_holds_discover(self):
         self.assertEqual(self.deploy("run")[0], 0)
@@ -554,7 +557,7 @@ class DiscoveryFailureTests(KubernetesTest):
         deployment._nodes_hold(cluster, ["gpu-a"])
         self.set_ready("gpu-b", "Unknown")
         with self.assertRaisesRegex(
-            kubernetes_target.NodeLost,
+            kubernetes_placement.NodeLost,
             "discover cannot run: node gpu-b is Ready Unknown since 2026-11-28T20:28:33Z and "
             "holds the engine pod engine-2. .* delete its Node object once you know the node "
             "is off, and take its engines out of spec.engines.nodes",
@@ -599,7 +602,7 @@ class DiscoveryFailureTests(KubernetesTest):
         self.assertNotEqual(code, 0, result)
         message = result["errors"][0]["message"]
         self.assertIn("the engine pods was not deleted within", message)
-        self.assertTrue(message.endswith(kubernetes_target.ENGINES_STOPPED), message)
+        self.assertTrue(message.endswith(kubernetes_placement.ENGINES_STOPPED), message)
         self.assertEqual(len(self.stopped_markers()), 1)
         self.assertFalse(self.serving())
 
@@ -644,7 +647,7 @@ class ForeignWorkloadTests(KubernetesTest):
         log = self.rig.log
 
         def unread(entry):
-            return log(entry).replace(kubernetes_target.LISTENING_DONE + "\n", "")
+            return log(entry).replace(kubernetes_placement.LISTENING_DONE + "\n", "")
 
         with patch.object(self.rig, "log", unread):
             code, result = self.deploy("run")
@@ -652,7 +655,7 @@ class ForeignWorkloadTests(KubernetesTest):
         self.assertIn("did not report the node's listening ports", result["errors"][0]["message"])
 
     def test_the_probe_reads_the_listening_sockets_of_its_node(self):
-        script = kubernetes_target.LISTENING_SCRIPT.replace("/proc/net/tcp6", "tcp6").replace(
+        script = kubernetes_placement.LISTENING_SCRIPT.replace("/proc/net/tcp6", "tcp6").replace(
             "/proc/net/tcp", "tcp"
         )
         with tempfile.TemporaryDirectory() as directory:
@@ -676,9 +679,9 @@ class ForeignWorkloadTests(KubernetesTest):
         self.assertEqual(
             out.splitlines(),
             [
-                f"{kubernetes_target.LISTENING} 1FA4",
-                f"{kubernetes_target.LISTENING} 4E34",
-                kubernetes_target.LISTENING_DONE,
+                f"{kubernetes_placement.LISTENING} 1FA4",
+                f"{kubernetes_placement.LISTENING} 4E34",
+                kubernetes_placement.LISTENING_DONE,
             ],
         )
 
@@ -693,18 +696,18 @@ class FailureReportTests(unittest.TestCase):
             "narwhal-gate: sh exited with status 1\n"
         )
         self.assertEqual(
-            kubernetes_target.failure_cause(report),
+            kubernetes_jobs.failure_cause(report),
             "n1 HCA mlx5_0:1 counters are unreadable; n2 HCA mlx5_1:1 counters are unreadable",
         )
         named = (
             "narwhal-host: the ib_write_bw server exited\nnarwhal-gate: sh exited with status 1\n"
         )
-        self.assertEqual(kubernetes_target.failure_cause(named), "the ib_write_bw server exited")
+        self.assertEqual(kubernetes_jobs.failure_cause(named), "the ib_write_bw server exited")
         self.assertEqual(
-            kubernetes_target.failure_cause("noise\nnarwhal-gate: sh exited with status 4\n"),
+            kubernetes_jobs.failure_cause("noise\nnarwhal-gate: sh exited with status 4\n"),
             "sh exited with status 4",
         )
-        self.assertIsNone(kubernetes_target.failure_cause("noise\n"))
+        self.assertIsNone(kubernetes_jobs.failure_cause("noise\n"))
 
     def test_a_tool_that_failed_is_named_by_its_last_error_line_bounded(self):
         output = (
@@ -715,17 +718,17 @@ class FailureReportTests(unittest.TestCase):
             "narwhal-gate: sh exited with status 1\n"
         )
         self.assertEqual(
-            kubernetes_target.failure_cause(output),
+            kubernetes_jobs.failure_cause(output),
             "cp: cannot stat '/narwhal-state/deploy/r/x.json': No such file or directory "
             "(sh exited with status 1)",
         )
         long = "tar: error: " + "x" * 1000 + "\nnarwhal-gate: sh exited with status 2\n"
-        cause = kubernetes_target.failure_cause(long)
+        cause = kubernetes_jobs.failure_cause(long)
         assert cause is not None
         self.assertTrue(cause.endswith("... (sh exited with status 2)"), cause)
-        self.assertLessEqual(len(cause), kubernetes_target.TOOL_LINE_CHARS + 30)
+        self.assertLessEqual(len(cause), kubernetes_jobs.TOOL_LINE_CHARS + 30)
         secret = "wget: unable to fetch https://user:hunter2@host/x?token=abc\n"
-        cause = kubernetes_target.failure_cause(secret + "narwhal-gate: sh exited with status 1")
+        cause = kubernetes_jobs.failure_cause(secret + "narwhal-gate: sh exited with status 1")
         assert cause is not None
         self.assertNotIn("hunter2", cause)
         self.assertNotIn("abc", cause)
@@ -741,7 +744,7 @@ class FailureReportTests(unittest.TestCase):
             "DB_PASSWORD='v'-1",
         ):
             with self.subTest(assignment=assignment):
-                cause = kubernetes_target.failure_cause(
+                cause = kubernetes_jobs.failure_cause(
                     f"Error: {assignment} rejected\nnarwhal-gate: sh exited with status 1\n"
                 )
                 assert cause is not None
@@ -759,7 +762,7 @@ class FailureReportTests(unittest.TestCase):
             "narwhal-gate: sh exited with status 1\n"
         )
         self.assertEqual(
-            kubernetes_target.failure_cause(output),
+            kubernetes_jobs.failure_cause(output),
             "profile fleet /narwhal-state/fleet.json: n2: prefill median fit error 13.7%, "
             "worst point 61.1%",
         )
@@ -773,28 +776,28 @@ class FailureReportTests(unittest.TestCase):
             "narwhal-gate: sh exited with status 1\n"
         )
         self.assertEqual(
-            kubernetes_target.failure_cause(output),
+            kubernetes_jobs.failure_cause(output),
             "PermissionError: [Errno 13] Permission denied: '/narwhal-state/engines/x'",
         )
 
     def test_unreadable_gate_json_names_the_gates_last_lines(self):
         output = "sh: 2: ip: not found\nnarwhal-interfaces \nnarwhal-port-in-use 0035\n"
-        result = kubernetes_target.GateResult("probe-1", Path("/tmp/log"), output, {}, {})
-        with self.assertRaises(kubernetes_target.GateFailed) as raised:
-            kubernetes_target.gate_json(result, "", "interface list", "node-a")
+        result = kubernetes_jobs.GateResult("probe-1", Path("/tmp/log"), output, {}, {})
+        with self.assertRaises(kubernetes_jobs.GateFailed) as raised:
+            kubernetes_jobs.gate_json(result, "", "interface list", "node-a")
         message = str(raised.exception)
         self.assertIn("node-a: Job probe-1 exited 4: its interface list is no JSON", message)
         self.assertIn("last lines: sh: 2: ip: not found | narwhal-interfaces", message)
         self.assertNotIn("narwhal-gate", message)
-        with self.assertRaisesRegex(kubernetes_target.GateOutputError, "last lines: oops"):
-            kubernetes_target.gate_files("oops\nnarwhal-manifest {not json\n")
+        with self.assertRaisesRegex(kubernetes_jobs.GateOutputError, "last lines: oops"):
+            kubernetes_jobs.gate_files("oops\nnarwhal-manifest {not json\n")
 
     def test_a_failure_names_the_fleet_fields_not_the_ssh_variables(self):
         error = ValueError(
             "Set NARWHAL_RDMA_GID_INDEX or NARWHAL_NODE_2_RDMA_GID_INDEX to the GID index "
             "engine-2 uses on mlx5_0:1"
         )
-        kubernetes_target.name_fields(error)
+        kubernetes_jobs.name_fields(error)
         self.assertEqual(
             str(error),
             "Set spec.engines.nodes[1].rdma.gidIndex to the GID index engine-2 uses on mlx5_0:1",
@@ -804,7 +807,7 @@ class FailureReportTests(unittest.TestCase):
             "RDMA device paths; NARWHAL_ENGINE_PORT, NARWHAL_NODE_1_KUBERNETES_NODE and "
             "NARWHAL_KUBERNETES_SIDECAR_USER"
         )
-        kubernetes_target.name_fields(error)
+        kubernetes_jobs.name_fields(error)
         self.assertEqual(
             str(error),
             "engine-1: set the spec.engines.launch entry NARWHAL_TRANSFER_DEVICES or "

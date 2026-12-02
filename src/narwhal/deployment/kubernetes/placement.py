@@ -58,7 +58,7 @@ def engines_stopped_at(directory: Path) -> float | None:
     found = []
     for marker in (directory / "stages" / "discover").glob(f"attempt-*/{ENGINES_STOPPED_FILE}"):
         try:
-            wall = _json(marker).get("wall")
+            wall = read_json(marker).get("wall")
             found.append(float(wall) if wall is not None else marker.stat().st_mtime)
         except (OSError, ValueError, TypeError, AttributeError):
             continue
@@ -68,7 +68,7 @@ def engines_stopped_at(directory: Path) -> float | None:
 def stale_inventory(directory: Path) -> dict[str, Any] | None:
     """Return what `discover` last recorded of a stale node inventory, or None."""
     try:
-        found = _json(directory / STALE_INVENTORY_FILE)
+        found = read_json(directory / STALE_INVENTORY_FILE)
     except (OSError, ValueError):
         return None
     return found if isinstance(found, dict) else None
@@ -149,7 +149,7 @@ def hca_readings(output: str) -> dict[str, str | None]:
     return found
 
 
-_PUBLISHED = """import shutil, sys
+PUBLISHED = """import shutil, sys
 from pathlib import Path
 from narwhal.deployment.attestation_contract.capture import published_attempt
 shutil.copytree(published_attempt(Path(sys.argv[1])), sys.argv[2])
@@ -229,7 +229,7 @@ def node_loss_note(nodes: Mapping[str, str], roles: Mapping[str, str] | None = N
     return "; ".join(notes)
 
 
-def _pointer(key: str) -> str:
+def pointer(key: str) -> str:
     """`key` as one JSON Pointer reference token."""
     return key.replace("~", "~0").replace("/", "~1")
 
@@ -317,7 +317,7 @@ class EngineNodes:
         )
 
 
-def _json(path: Path) -> Any:
+def read_json(path: Path) -> Any:
     return json.loads(path.read_text())
 
 

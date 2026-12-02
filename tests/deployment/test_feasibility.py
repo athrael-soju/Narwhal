@@ -18,7 +18,7 @@ from narwhal.deployment import model_fetch
 from narwhal.deployment.capacity import feasibility
 from narwhal.deployment.capacity.feasibility import ModelShape, Settings, estimate, slo_targets
 from narwhal.deployment.kubernetes import commands as kubernetes_commands
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes import placement as kubernetes_placement
 from narwhal.deployment.launch_engine import checkpoint
 from narwhal.deployment.spec import topology
 from narwhal.deployment.spec.release_manifest import HOST
@@ -534,7 +534,7 @@ class RecordedTopologyTests(unittest.TestCase):
         }
         with (
             tempfile.TemporaryDirectory() as folder,
-            patch.object(kubernetes_target, "recorded_topology", lambda directory: recorded),
+            patch.object(kubernetes_placement, "recorded_topology", lambda directory: recorded),
         ):
             priced, note = kubernetes_commands._recorded_env(Path(folder), self.ENV)
         found = feasibility.settings(priced)
@@ -543,7 +543,7 @@ class RecordedTopologyTests(unittest.TestCase):
         own = {**self.ENV, "NARWHAL_NODE_2_GPU_IDS": "0"}
         with (
             tempfile.TemporaryDirectory() as folder,
-            patch.object(kubernetes_target, "recorded_topology", lambda directory: recorded),
+            patch.object(kubernetes_placement, "recorded_topology", lambda directory: recorded),
         ):
             priced, _ = kubernetes_commands._recorded_env(Path(folder), own)
         self.assertEqual(feasibility.settings(priced).gpus, 1)
