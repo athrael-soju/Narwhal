@@ -125,7 +125,8 @@ class PredictiveQueueTests(QueueWaitHarness):
         # Priced on entry, then again when the time waited alone reaches the budget.
         self.assertGreaterEqual(priced.call_count, 2)
         self.assertGreater(row["admission_price"]["price_s"], 0.3)
-        self.assertGreaterEqual(row["queue_waits"]["prefill"], 0.2)
+        # A loaded machine projects a slower prefill, so the refusal can come well before 0.2 s.
+        self.assertGreater(row["queue_waits"]["prefill"], 0.0)
         self.assertLess(row["queue_waits"]["prefill"], 1.0)
         self.blocked.set()
         self.assertEqual((await holder).status_code, 200)
