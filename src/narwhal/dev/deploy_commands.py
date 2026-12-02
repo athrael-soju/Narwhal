@@ -21,7 +21,6 @@ from ..deployment.command_rows import (
     stage_rows,
     stopped_stages,
 )
-from ..deployment.ssh import target as stage_run
 from . import target as local_target
 
 
@@ -193,9 +192,7 @@ def _local_status(directory: Path) -> int:
     rows: list[dict[str, Any]] = []
     stopped: list[dict[str, Any]] = []
     if record is not None:
-        rows, stopped = stage_rows(
-            record, Path(found["run"]) / local_target.launch.RECORD, stage_run
-        )
+        rows, stopped = stage_rows(record, Path(found["run"]) / local_target.launch.RECORD)
     live = live_rows(checks)
     results.set_data(
         {

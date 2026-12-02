@@ -24,7 +24,6 @@ from narwhal.config import FleetConfig
 from narwhal.deployment import native_engine, router_settings, target_stages
 from narwhal.deployment.attestation_contract.capture import PUBLISHED, published_attempt
 from narwhal.deployment.attestation_contract.fleet import finalize_fleet
-from narwhal.deployment.dev_graph import DIRECT_GRAPH, ENGINE, LAUNCHED_GRAPH
 from narwhal.deployment.direct_start import DirectEngine, measure
 from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.graph import StageGraph
@@ -54,6 +53,7 @@ from narwhal.profiling.store import ProfileStore
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV, token_problem
 
 from . import direct, lifecycle
+from .graph import DIRECT_GRAPH, ENGINE, LAUNCHED_GRAPH
 from .template import _check_free_ports, starts_directly
 
 RECORD = "launch"

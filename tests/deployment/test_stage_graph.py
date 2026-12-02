@@ -3,7 +3,6 @@ import unittest
 from dataclasses import replace
 
 from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
-from narwhal.deployment.dev_graph import DIRECT_GRAPH, LAUNCHED_GRAPH
 from narwhal.deployment.graph import (
     INPUT,
     LIVE,
@@ -16,6 +15,7 @@ from narwhal.deployment.graph import (
     StageGraph,
 )
 from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
+from narwhal.dev.graph import DIRECT_GRAPH, LAUNCHED_GRAPH
 from tests.fixtures import ROOT
 from tools.maintenance import stage_graph_doc
 

@@ -24,8 +24,7 @@ from narwhal.contracts import (
 )
 
 from . import stages
-from .launch_engine.runtime import KEYED, salt_file
-from .launch_engine.runtime import keyed_digest as keyed_digest
+from .launch_engine.runtime import KEYED, keyed_digest, salt_file
 
 RECORD = "run.json"
 LOCK = "run.lock"

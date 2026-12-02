@@ -26,7 +26,6 @@ from .. import (
     feasibility,
     fleet_resource,
     fleet_spec,
-    listen_ports,
     model_fetch,
     progress,
     remote,
@@ -35,7 +34,6 @@ from .. import (
     topology,
 )
 from .. import inputs as deploy_inputs
-from .. import trial as capacity
 from ..command_rows import (
     RUNS,
     access_logs,
@@ -50,7 +48,7 @@ from ..command_rows import (
     stopped_stages,
 )
 from ..command_rows import until as until_stage
-from ..deploy_graph import DEPLOY_GRAPH
+from ..deploy_graph import DEPLOY_GRAPH, TRIAL_STAGE
 from ..estimate import (
     UNDERIVED,
     Estimated,
@@ -71,7 +69,9 @@ from ..runner import (
     stale_notice,
 )
 from . import inputs as ssh_inputs
+from . import listen_ports
 from . import target as stage_run
+from . import trial as capacity
 
 # On Kubernetes the fleet controller runs the graph, so only the SSH target runs it in this process.
 TARGETS: dict[str, Any] = {"ssh": stage_run}
@@ -367,7 +367,7 @@ def check_trial(args: argparse.Namespace) -> None:
     """Refuse a trial on Kubernetes, and a run to the trial stage without a trial."""
     if args.trial is not None and args.target != "ssh":
         raise ValueError("--trial runs the capacity trial on SSH hosts only")
-    if args.until == stage_run.TRIAL_STAGE and args.trial is None:
+    if args.until == TRIAL_STAGE and args.trial is None:
         raise ValueError("--until trial needs --trial with the trial's workload file")
     if args.concurrency is not None and args.target != "ssh":
         raise ValueError(
@@ -785,7 +785,7 @@ def _check_reuse_from(args: argparse.Namespace) -> None:
 
 def _trial_result(directory: Path) -> dict[str, Any] | None:
     """Return the trial result of the run's last trial attempt, when it wrote one."""
-    entry = run_record.read(directory)["stages"].get(stage_run.TRIAL_STAGE)
+    entry = run_record.read(directory)["stages"].get(TRIAL_STAGE)
     path = directory / entry["directory"] / "trial-result.json" if entry else None
     if path is None or not path.is_file():
         return None
@@ -865,7 +865,7 @@ def _served(
     """Print the summary of a run that reached its last stage."""
     name = env.get("NARWHAL_FLEET_NAME") or "The fleet"
     until = _until(args)
-    last = until in (stage_run.LAST_STAGE, stage_run.TRIAL_STAGE)
+    last = until in (stage_run.LAST_STAGE, TRIAL_STAGE)
     balancer = env.get("NARWHAL_LOAD_BALANCER_URL", "")
     facts = [
         ("Load balancer" if balancer else "Router", balancer or env.get("NARWHAL_ROUTER_URL", ""))
@@ -951,7 +951,6 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
             return _host_problems(checked.problems, "run", checked.refused)
     directory.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     results.add_artifact("run_record", directory / "run.json")
-    target = TARGETS[args.target]
     deployment = _deployment(args, env)
     view = None
     if (console := _console(args)) is not None:
@@ -991,12 +990,12 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
             )
     except StageFailed as error:
         failure = error.record["failure"]
-        recovery = target.recovery_url(failure["recovery"])
+        recovery = deploy_inputs.recovery_url(failure["recovery"])
         status, code, exit_code = stage_result(error.record, error.__cause__)
         failed: dict[str, Any] = {"run": str(directory), "failed_stage": error.key}
         if error.others:
             failed["also_failed"] = list(error.others)
-        if error.key == stage_run.TRIAL_STAGE and (found := _trial_result(directory)):
+        if error.key == TRIAL_STAGE and (found := _trial_result(directory)):
             failed["trial"] = found
         results.set_data({**failed, **stale(error.stale_lock), **first})
         results.record_error(
@@ -1067,7 +1066,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
                 print(f"{decision.key}: {line}")
             else:
                 view.note(f"{decision.key}: {line}")
-    if _until(args) == stage_run.TRIAL_STAGE and (found := _trial_result(directory)):
+    if _until(args) == TRIAL_STAGE and (found := _trial_result(directory)):
         data["trial"] = found
     results.set_data({**data, **stale(result.stale_lock), **first})
     if view is None:
@@ -1089,7 +1088,7 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
         deployment.announce = said.append
         checking = progress.Checking(console)
         if (directory / run_record.RECORD).exists():
-            first, _ = stage_rows(run_record.read(directory), directory, target, quiet=True)
+            first, _ = stage_rows(run_record.read(directory), directory, quiet=True)
             progress.print_status(console, list(DEPLOY_GRAPH.stages.values()), first)
 
     def inspect(found: Any, refresh: bool) -> Any:
@@ -1107,7 +1106,7 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
         if console is not None:
             deployment.announce = said.append
         record, checks = inspect(deployment, False)
-    rows, stopped = stage_rows(record, directory, target, quiet=console is not None)
+    rows, stopped = stage_rows(record, directory, quiet=console is not None)
     live = live_rows(checks, quiet=console is not None)
     if checking is not None:
         checking.finish(live, ("holds", "restarted and checked"))

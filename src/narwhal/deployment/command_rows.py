@@ -18,6 +18,7 @@ from . import (
     run_record,
 )
 from .deploy_graph import DEPLOY_GRAPH, TRIAL_STAGE
+from .inputs import recovery_url
 
 
 def access_logs() -> Path:
@@ -79,7 +80,7 @@ def decision_rows(decisions: Any, console: Any = None) -> list[dict[str, Any]]:
 
 
 def stage_rows(
-    record: Mapping[str, Any], directory: Path, target: Any, quiet: bool = False
+    record: Mapping[str, Any], directory: Path, quiet: bool = False
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Print each stage of the run record, unless `quiet`.
 
@@ -103,7 +104,7 @@ def stage_rows(
             )
         if entry["failure"]:
             row["failure"] = entry["failure"]["message"]
-            row["recovery"] = target.recovery_url(entry["failure"]["recovery"])
+            row["recovery"] = recovery_url(entry["failure"]["recovery"])
             line += f"\n  {row['failure']}\n  Recovery: {row['recovery']}"
         if entry["status"] in (run_record.FAILED, run_record.TIMEOUT):
             stopped.append(row)

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from . import deploy_graph
-from .graph import INPUT, LIVE, Fact, Rerun, Scope, Stage, StageGraph
+from ..deployment import deploy_graph
+from ..deployment.graph import INPUT, LIVE, Fact, Rerun, Scope, Stage, StageGraph
 
 PACKAGE_SECTION = "Writing the run's files"
 PACKAGE_PAGE = "cli/Dev.md#writing-the-runs-files"

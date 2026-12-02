@@ -14,9 +14,9 @@ from unittest.mock import patch
 
 from narwhal.deployment import (
     hosts,
-    listen_ports,
     run_record,
 )
+from narwhal.deployment.ssh import listen_ports
 from narwhal.deployment.ssh import target as deploy
 from tests.deployment import deploy_hosts, fleet_files
 from tests.deployment.deploy_hosts import (
