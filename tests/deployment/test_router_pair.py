@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.deployment import balancer, host_http
+from narwhal.observability.metrics import exposition
 
 
 class BalancerTests(unittest.TestCase):
@@ -64,15 +65,16 @@ class BalancerTests(unittest.TestCase):
 
 
 def scrape(ttft_sum, ttft_count, prefill, admission, seat):
-    return {
-        ("narwhal_ttft_seconds_sum", '{slo="2.5"}'): ttft_sum,
-        ("narwhal_ttft_seconds_count", '{slo="2.5"}'): ttft_count,
-        ("narwhal_upstream_seconds_total", '{phase="prefill"}'): prefill,
-        ("narwhal_upstream_seconds_total", '{phase="decode"}'): 100.0,
-        ("narwhal_queue_wait_seconds_sum", '{stage="admission",slo="2.5"}'): admission,
-        ("narwhal_queue_wait_seconds_sum", '{stage="prefill",slo="2.5"}'): seat,
-        ("narwhal_queue_wait_seconds_sum", '{stage="decode",slo="2.5"}'): 50.0,
-    }
+    return exposition.parse(
+        "# TYPE narwhal_ttft_seconds histogram\n"
+        f'narwhal_ttft_seconds_sum{{slo="2.5"}} {ttft_sum}\n'
+        f'narwhal_ttft_seconds_count{{slo="2.5"}} {ttft_count}\n'
+        f'narwhal_upstream_seconds_total{{phase="prefill"}} {prefill}\n'
+        'narwhal_upstream_seconds_total{phase="decode"} 100.0\n'
+        f'narwhal_queue_wait_seconds_sum{{stage="admission",slo="2.5"}} {admission}\n'
+        f'narwhal_queue_wait_seconds_sum{{stage="prefill",slo="2.5"}} {seat}\n'
+        'narwhal_queue_wait_seconds_sum{stage="decode",slo="2.5"} 50.0\n'
+    )
 
 
 class OverheadTests(unittest.TestCase):
@@ -196,20 +198,6 @@ class OverheadTests(unittest.TestCase):
             self.assertEqual(code, 0)
         line = next(line for line in out.getvalue().splitlines() if "overhead.json" in line)
         return json.loads(base64.b64decode(line.split()[-1]))
-
-    def test_the_samples_parse_from_the_exposition(self):
-        text = (
-            "# TYPE narwhal_ttft_seconds histogram\n"
-            'narwhal_ttft_seconds_sum{slo="2.5"} 1.5\n'
-            'narwhal_upstream_seconds_total{phase="prefill"} 0.5\n'
-            "narwhal_offered_total 3\n"
-        )
-        samples = {}
-        for line in text.splitlines():
-            if match := host_http._SAMPLE.match(line):
-                samples[(match[1], match[2] or "")] = float(match[3])
-        self.assertEqual(samples[("narwhal_offered_total", "")], 3)
-        self.assertEqual(host_http._total(samples, "narwhal_ttft_seconds_sum"), 1.5)
 
 
 if __name__ == "__main__":

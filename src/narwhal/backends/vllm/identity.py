@@ -2,24 +2,20 @@ from __future__ import annotations
 
 import json
 import math
-import re
 from collections.abc import Mapping
 from typing import Any
 
 import httpx
 
 from ...engines.attestation import EngineIdentity, EngineIdentityReader, attested_option
-
-_PROCESS_START = re.compile(
-    r"^process_start_time_seconds(?:\{[^}]*\})?\s+([0-9.eE+-]+)(?:\s|$)", re.MULTILINE
-)
+from ...observability.metrics.exposition import parse, values
 
 
 def parse_process_start(metrics: str) -> float:
-    match = _PROCESS_START.search(metrics)
-    if match is None:
+    found = values(parse(metrics), "process_start_time_seconds")
+    if not found:
         raise ValueError("/metrics has no process_start_time_seconds")
-    value = float(match.group(1))
+    value = found[0]
     if not math.isfinite(value) or value <= 0:
         raise ValueError("process_start_time_seconds must be positive and finite")
     return value

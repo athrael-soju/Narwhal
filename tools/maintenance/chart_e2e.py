@@ -43,6 +43,7 @@ from narwhal.deployment.kubernetes import cli as kubernetes_cli
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.role_env import read_environment
+from narwhal.observability.metrics import exposition
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from narwhal.runtime.lease import holder_router
 from tools.maintenance import (
@@ -2180,10 +2181,9 @@ def picker_counts(cluster: Cluster) -> dict[str, float]:
         text = cluster.kubectl(
             "exec", pod["metadata"]["name"], "--", "python3", "-I", "-c", PICKER_METRICS
         )
-        for line in text.splitlines():
-            if line and not line.startswith("#"):
-                key, _, value = line.rpartition(" ")
-                total[key] = total.get(key, 0.0) + float(value)
+        for sample in exposition.parse(text):
+            key = sample.name + exposition.label_text(sample.labels)
+            total[key] = total.get(key, 0.0) + sample.value
     return total
 
 

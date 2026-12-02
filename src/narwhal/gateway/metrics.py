@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
 
+from ..observability.metrics.exposition import metric_lines
 from .picker import REASONS, Picker
 
 PICKS = "narwhal_endpoint_picker_picks_total"
@@ -20,21 +21,36 @@ def render(picker: Picker) -> str:
     """Return the metrics in the Prometheus text format, every router and reason from zero."""
     picks, refusals, changes, held = picker.counts()
     lines = [
-        f"# HELP {PICKS} Requests the endpoint picker sent to the router that holds the Lease.",
-        f"# TYPE {PICKS} counter",
-        *(f'{PICKS}{{router="{pod}"}} {picks.get(pod, 0)}' for pod in picker.pods),
-        f"# HELP {NO_ROUTER} Requests the endpoint picker answered with 503, by reason.",
-        f"# TYPE {NO_ROUTER} counter",
-        *(f'{NO_ROUTER}{{reason="{reason}"}} {refusals.get(reason, 0)}' for reason in REASONS),
-        f"# HELP {LEASE_CHANGES} Changes of the router Lease's holder or epoch the picker saw.",
-        f"# TYPE {LEASE_CHANGES} counter",
-        f"{LEASE_CHANGES} {changes}",
-        f"# HELP {HELD} Requests the endpoint picker held while no ready router held the Lease.",
-        f"# TYPE {HELD} counter",
-        f"{HELD} {held}",
-        f"# HELP {SYNCED} 1 once the picker has read the Lease and every router pod.",
-        f"# TYPE {SYNCED} gauge",
-        f"{SYNCED} {int(picker.synced)}",
+        *metric_lines(
+            PICKS,
+            "Requests the endpoint picker sent to the router that holds the Lease.",
+            "counter",
+            [({"router": pod}, picks.get(pod, 0)) for pod in picker.pods],
+        ),
+        *metric_lines(
+            NO_ROUTER,
+            "Requests the endpoint picker answered with 503, by reason.",
+            "counter",
+            [({"reason": reason}, refusals.get(reason, 0)) for reason in REASONS],
+        ),
+        *metric_lines(
+            LEASE_CHANGES,
+            "Changes of the router Lease's holder or epoch the picker saw.",
+            "counter",
+            [({}, changes)],
+        ),
+        *metric_lines(
+            HELD,
+            "Requests the endpoint picker held while no ready router held the Lease.",
+            "counter",
+            [({}, held)],
+        ),
+        *metric_lines(
+            SYNCED,
+            "1 once the picker has read the Lease and every router pod.",
+            "gauge",
+            [({}, int(picker.synced))],
+        ),
     ]
     return "\n".join(lines) + "\n"
 

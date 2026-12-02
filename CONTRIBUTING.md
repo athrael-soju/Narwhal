@@ -359,7 +359,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `observability/restarts.py` | Restart counts of supervised processes and pod containers |
 | `observability/targets.py` | Prometheus HTTP discovery groups of the engines |
 | `observability/tools.py` | Metrics a tool serves while it sends requests to engines |
-| `observability/metrics/exposition.py` | Prometheus text lines and SLO-scaled histograms |
+| `observability/metrics/exposition.py` | Prometheus text: the lines Narwhal writes, the samples it reads, and SLO-scaled histograms |
 | `observability/metrics/traffic.py`, `runtime.py`, `engines.py`, `control.py` | Metric section renderers |
 | `observability/metrics/deployment.py` | The deployment status and restart sections |
 | `observability/metrics/render.py` | Section order of the metrics document |

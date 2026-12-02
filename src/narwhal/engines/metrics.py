@@ -1,9 +1,41 @@
 from __future__ import annotations
 
-import re
+import math
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from typing import ClassVar
+
+from ..observability.metrics.exposition import Sample, parse
+
+
+@dataclass(frozen=True)
+class Series:
+    """Where a reader finds a number: a sample's value, or the value of one of its labels.
+
+    Without a name, every sample that carries `label` counts. Values that are not finite numbers
+    are skipped.
+    """
+
+    name: str | None = None
+    label: str | None = None
+
+    def values(self, samples: Iterable[Sample]) -> list[float]:
+        """Return this series' numbers among `samples`."""
+        found = []
+        for sample in samples:
+            if self.name is not None and sample.name != self.name:
+                continue
+            if self.label is None:
+                value = sample.value
+            else:
+                try:
+                    value = float(sample.labels[self.label])
+                except (KeyError, ValueError):
+                    continue
+            if math.isfinite(value):
+                found.append(value)
+        return found
 
 
 class EngineMetrics(ABC):
@@ -11,17 +43,17 @@ class EngineMetrics(ABC):
     path: ClassVar[str] = "/metrics"
     dashboard_series: ClassVar[Mapping[str, str]] = {}
     transfer_series: ClassVar[str | None] = None
-    # Each match's first group is one series value: the KV cache size in tokens, and the
-    # tokens per cache block.
-    kv_capacity_pattern: ClassVar[re.Pattern[str]]
-    block_tokens_pattern: ClassVar[re.Pattern[str]]
+    # The KV cache size in tokens, and the tokens per cache block; None where the engine
+    # publishes neither.
+    kv_capacity_series: ClassVar[Series | None]
+    block_tokens_series: ClassVar[Series | None]
 
     def kv_capacity(self, metrics: str) -> int | None:
-        values = [int(float(match)) for match in self.kv_capacity_pattern.findall(metrics)]
+        values = [int(value) for value in _read(self.kv_capacity_series, metrics)]
         return min(values) if values else None
 
     def cache_block_tokens(self, metrics: str) -> int | None:
-        values = {int(float(match)) for match in self.block_tokens_pattern.findall(metrics)}
+        values = {int(value) for value in _read(self.block_tokens_series, metrics)}
         return values.pop() if len(values) == 1 and min(values) > 0 else None
 
     @abstractmethod
@@ -29,3 +61,7 @@ class EngineMetrics(ABC):
 
     @abstractmethod
     def transfer_totals(self, metrics: str) -> tuple[float, float] | None: ...
+
+
+def _read(series: Series | None, metrics: str) -> list[float]:
+    return series.values(parse(metrics)) if series is not None else []

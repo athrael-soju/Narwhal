@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import re
 import subprocess
 import time
 from collections import Counter
@@ -16,6 +15,7 @@ import httpx
 
 from narwhal.deployment import load_trial as trial
 from narwhal.deployment.reconcile import metric_values
+from narwhal.observability.metrics import exposition
 from tools.measurement.simulated_engine import ACTIVE_METRIC
 
 from .client import client_argv, sleep_until
@@ -28,7 +28,6 @@ from .run import Run, settings_of
 
 SCALE_KIND = "narwhal-router-scale"
 SCALE_VERSION = 1
-ACTIVE = re.compile(rf'^{ACTIVE_METRIC}\{{phase="(prefill|decode)"\}}\s+(\S+)$', re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -67,7 +66,11 @@ def allocate_scale(
 
 def engine_active(text: str) -> dict[str, float]:
     """Prefill and decode requests in progress from simulated-engine /metrics text."""
-    return {phase: float(value) for phase, value in ACTIVE.findall(text)}
+    return {
+        sample.labels["phase"]: sample.value
+        for sample in exposition.parse(text)
+        if sample.name == ACTIVE_METRIC and sample.labels.get("phase") in ("prefill", "decode")
+    }
 
 
 def disagreement_seconds(samples: list[dict]) -> int:
