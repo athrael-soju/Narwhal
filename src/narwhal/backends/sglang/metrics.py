@@ -4,20 +4,20 @@ from collections.abc import Mapping
 from typing import ClassVar
 
 from ...engines.metrics import EngineMetrics, Series
-from ...observability.metrics.exposition import parse
+from ...observability.metrics.exposition import Sample, parse
 
 TRANSFER_SERIES = "sglang:per_stage_req_latency_seconds"
 # The consumer records a completed KV receive under this stage.
 TRANSFER_STAGE = "decode_transferred"
 _CACHED_TOKENS = Series("sglang:cached_tokens_total")
 _RUNNING = Series("sglang:num_running_reqs")
-_TRANSFERS = {part: Series(f"{TRANSFER_SERIES}_{part}") for part in ("count", "sum")}
 
 
 class SglangMetrics(EngineMetrics):
     transfer_series: ClassVar[str | None] = TRANSFER_SERIES
     kv_capacity_series = Series("sglang:max_total_num_tokens")
     block_tokens_series = Series("sglang:page_size")
+    prefix_hits_series = _CACHED_TOKENS
     dashboard_series: ClassVar[Mapping[str, str]] = {
         "running": "sum by(iid) (sglang:num_running_reqs{@sel})",
         "waiting": "sum by(iid) (sglang:num_queue_reqs{@sel})",
@@ -44,16 +44,11 @@ class SglangMetrics(EngineMetrics):
 
     def prefix_cache_hits(self, metrics: str) -> int | None:
         # One series per cache source: device, host and storage hits all skip prefill.
-        samples = parse(metrics)
-        values = _CACHED_TOKENS.values(samples)
-        if values:
-            return round(sum(values))
+        hits = super().prefix_cache_hits(metrics)
+        if hits is not None:
+            return hits
         # SGLang creates the hit series at the engine's first cache hit.
-        return 0 if _RUNNING.values(samples) else None
+        return 0 if _RUNNING.values(parse(metrics)) else None
 
-    def transfer_totals(self, metrics: str) -> tuple[float, float] | None:
-        samples = [s for s in parse(metrics) if s.labels.get("stage") == TRANSFER_STAGE]
-        found = {part: series.values(samples) for part, series in _TRANSFERS.items()}
-        if not found["count"] and not found["sum"]:
-            return None
-        return sum(found["count"]), sum(found["sum"])
+    def transfer_samples(self, samples: list[Sample]) -> list[Sample]:
+        return [s for s in samples if s.labels.get("stage") == TRANSFER_STAGE]

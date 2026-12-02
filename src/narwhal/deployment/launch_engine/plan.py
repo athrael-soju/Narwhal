@@ -164,6 +164,31 @@ def discovered_launch_settings(setting: Callable[[str, str], str]) -> dict:
     return fields
 
 
+def discovered_record(
+    backend: str,
+    connector: str,
+    observed: dict,
+    dtype: str,
+    context_length: int,
+    fields: dict,
+    setting: Callable[[str, str], str],
+) -> dict:
+    """Return the runtime fields that discovery records for every launch-wrapper backend."""
+    record = {
+        "backend": backend,
+        "connector": connector,
+        "expected_packages": observed["packages"],
+        "model_dtype": dtype,
+        "kv_cache_dtype": "auto",
+        "context_length": context_length,
+        **fields,
+    }
+    sequences = setting("MAX_SEQUENCES", "")
+    if sequences:
+        record["max_sequences"] = int(sequences)
+    return record
+
+
 def gpu_transport(role: str, transfer: Mapping, visibility: str, *, pod: bool = False) -> str:
     """Return the UCX GPU transport of a launch record, or its default when it names none."""
     rocm = visibility == "ROCR_VISIBLE_DEVICES"
