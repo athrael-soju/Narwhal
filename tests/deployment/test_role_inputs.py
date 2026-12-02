@@ -13,7 +13,7 @@ from narwhal.deployment.ssh import target as deploy
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment.deploy_hosts import Fleet
 from tests.deployment.fixtures import launch_document, runtime
-from tests.deployment.test_images import SYNTHETIC_HARDWARE
+from tests.deployment.hardware_fixtures import SYNTHETIC_HARDWARE
 
 HOSTS = [
     Host("node-1", "NARWHAL_NODE_1_SSH", None, ("router", "engine-1")),

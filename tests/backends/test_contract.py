@@ -54,7 +54,7 @@ from tests.backends.contract import (
     started_container,
 )
 from tests.characterization.golden import assert_golden
-from tests.characterization.test_launch import env_lines, placeholders, redacted
+from tests.characterization.launch_records import env_lines, placeholders, redacted
 from tests.deployment.fixtures import model_file_fields
 from tests.deployment.pod_fixtures import NODE, POD_UID, EnginePod
 from tests.wire import engine_transports, serving_app

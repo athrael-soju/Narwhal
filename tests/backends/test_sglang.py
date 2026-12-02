@@ -36,7 +36,7 @@ from narwhal.serving.completion import reassemble
 from narwhal.serving.router.routing import NarwhalRouter
 from narwhal.types import Phase, Request, Role
 from tests.backends.fixtures.sglang import batch, page_stored
-from tests.backends.test_sglang_registrations import fake_sglang
+from tests.backends.sglang_fakes import fake_sglang
 from tests.deployment.fixtures import model_file_fields
 from tests.fixtures import fleet
 

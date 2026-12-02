@@ -10,20 +10,8 @@ import httpx
 
 from narwhal import command
 from narwhal.dev import ask, lifecycle
+from tests.deployment.chat_streams import chat_stream
 from tests.deployment.test_dev_direct import DirectInstance
-
-
-def chat_stream(texts: list[str], tokens: int | None, rid: str = "rid-1") -> httpx.Response:
-    frames = [{"choices": [{"index": 0, "delta": {"content": text}}]} for text in texts]
-    frames.append({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
-    if tokens is not None:
-        frames.append({"choices": [], "usage": {"completion_tokens": tokens}})
-    wire = "".join("data: " + json.dumps(frame) + "\n\n" for frame in frames)
-    return httpx.Response(
-        200,
-        text=wire + "data: [DONE]\n\n",
-        headers={"content-type": "text/event-stream", "x-request-id": rid},
-    )
 
 
 class AskTests(DirectInstance):

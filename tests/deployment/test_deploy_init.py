@@ -31,6 +31,7 @@ from narwhal.deployment.ssh import commands as ssh_commands
 from narwhal.runtime.control_token import token_problem
 from tests.deployment import deploy_hosts, fleet_files, test_deploy
 from tests.deployment.kubernetes_cluster import GPU, RDMA
+from tests.deployment.model_fixtures import model_dir
 from tools.maintenance import fake_release
 from tools.maintenance.fake_release import document as test_manifest
 
@@ -59,24 +60,6 @@ def node(name: str, gpus: int, *, rdma: int = 0, ready: bool = True) -> dict[str
         "metadata": {"name": name},
         "status": {"allocatable": allocatable, "conditions": [status]},
     }
-
-
-def model_dir(root: Path, context: int = 32768, name: str = "served-model") -> Path:
-    """Return a small dense model's configuration, 48 KiB of KV per token over every layer."""
-    directory = root / name
-    directory.mkdir()
-    config = {
-        "hidden_size": 2048,
-        "num_hidden_layers": 24,
-        "num_attention_heads": 16,
-        "num_key_value_heads": 4,
-        "intermediate_size": 5632,
-        "vocab_size": 32000,
-        "max_position_embeddings": context,
-        "torch_dtype": "bfloat16",
-    }
-    (directory / "config.json").write_text(json.dumps(config))
-    return directory
 
 
 class ModelTests(unittest.TestCase):
