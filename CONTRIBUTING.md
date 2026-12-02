@@ -434,6 +434,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/kubernetes_controller.py` | The fleet controller: its loop, Lease, status and stop, run with `python -m` |
 | `deployment/kubernetes/fleet.py` | Fleet requests: the `fleet-request` annotation and the controller's answers |
 | `deployment/kubernetes/cli.py` | The workstation side of `narwhal deploy --target kubernetes` |
+| `deployment/kubernetes/commands.py` | The `narwhal deploy --target kubernetes` commands: plan, run, status and down |
 | `deployment/attestation_contract/evidence.py` | Matches the live engine to its checked plan, and reads model dimensions |
 | `deployment/attestation_contract/document.py` | Engine attestation document assembly |
 | `deployment/attestation_contract/capture.py` | One engine's attestation captures, in attempts, and the published one |

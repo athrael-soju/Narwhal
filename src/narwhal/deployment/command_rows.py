@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import sys
 import uuid
 from collections.abc import Mapping, Sequence
@@ -15,6 +16,7 @@ from . import (
     run_record,
 )
 from .deploy_graph import DEPLOY_GRAPH
+from .ssh.target import TRIAL_STAGE
 
 # Kubernetes stages share the SSH stages' names; `install` exists only on Kubernetes.
 
@@ -137,3 +139,24 @@ def stopped_stages(stopped: list[dict[str, Any]]) -> None:
             context={"recovery": row["recovery"]} if "recovery" in row else None,
         )
     results.set_status("failed_gate")
+
+
+def until(args: argparse.Namespace, last_stage: str) -> str:
+    """Return the stage a run stops after.
+
+    It is `--until`, else the trial with `--trial`, else the target's `last_stage`.
+    """
+    if args.until:
+        return str(args.until)
+    if args.trial:
+        return TRIAL_STAGE
+    return last_stage
+
+
+def degraded(checks: Any, *, unobserved: bool = False) -> bool:
+    """Return whether a recorded process or route does not hold.
+
+    With `unobserved`, a route that the workstation could not observe does not count.
+    """
+    fine = ("holds", "restarted and checked", *(("not observed",) if unobserved else ()))
+    return any(check.state not in fine for check in checks)
