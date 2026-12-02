@@ -146,7 +146,7 @@ def start_simulated_engines(processes, root, roles):
         port = free_port()
         sidecar = processes.start(
             [
-                *(sys.executable, "-m", "narwhal.engines.attestation"),
+                *(sys.executable, "-m", "narwhal.engines.attestation_server"),
                 *("--document", str(document), "--engine-base", ready["url"]),
                 *("--backend", "vllm", "--port", str(port)),
             ],

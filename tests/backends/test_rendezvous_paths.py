@@ -19,8 +19,8 @@ from narwhal.engines.attestation import (
     PROCESS_PATH,
     AttestationDocument,
     EngineIdentity,
-    build_app,
 )
+from narwhal.engines.attestation_server import build_app
 from narwhal.engines.client import EngineClient, InferenceProbe, ProbeLeg
 from narwhal.engines.engine_key import EngineKey
 from narwhal.observability.tools import ToolActivity
