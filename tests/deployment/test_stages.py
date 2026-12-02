@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from narwhal.deployment import stages
 from narwhal.deployment.launch_engine import docker as launch_docker
+from tests.process_guard import alive
 
 
 class StageTests(unittest.TestCase):
@@ -587,11 +588,3 @@ class StageCancelTests(unittest.TestCase):
             self.assertEqual(cleanup["surviving_processes"], {})
             self.assertFalse(any(alive(int(pid)) for pid in record["processes"]))
             self.assertEqual(stages.active(record), {})
-
-
-def alive(pid):
-    try:
-        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-    except (FileNotFoundError, ProcessLookupError):
-        return False
-    return state not in {"Z", "X"}

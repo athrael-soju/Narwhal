@@ -26,6 +26,19 @@ from narwhal.types import Instance
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class Clock:
+    """A settable time source: calling it returns `now`, and `advance` moves it on."""
+
+    def __init__(self, now: float = 0.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
 class DescriptorHandoffs:
     kv = NixlConnector()
     start_handoff = EngineClient.start_handoff

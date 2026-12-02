@@ -20,6 +20,7 @@ from narwhal.deployment import fabric, fleet_resource, remote
 from narwhal.deployment.hosts import Host, RemoteError
 from tests.deployment.fabric_hosts import REMOTE_DIR, Fleet, address
 from tests.deployment.fleet_files import main
+from tests.process_guard import alive
 
 
 class FabricTestCase(unittest.TestCase):
@@ -515,9 +516,9 @@ class FailureTests(FabricTestCase):
             self.fails(fleet, RemoteError, "the iperf3 server did not listen on port 5201")
         pid = int((home / "server-pid").read_text())
         deadline = time.monotonic() + 5
-        while _alive(pid) and time.monotonic() < deadline:
+        while alive(pid) and time.monotonic() < deadline:
             time.sleep(0.05)
-        self.assertFalse(_alive(pid), "the test server outlived its failed start")
+        self.assertFalse(alive(pid), "the test server outlived its failed start")
         operations = [call[2] for call in fleet.ssh.calls]
         self.assertEqual(operations[-1], "node-1-to-node-2 engine-1-to-engine-2 iperf3 server stop")
         deployment = home / fleet.manifest["remote_dir"]
@@ -668,9 +669,9 @@ class ImageShellTests(FabricTestCase):
             self.qualify_in_image(fleet, [["engine-1", "engine-2"]])
         pid = int((home / "server-pid").read_text())
         deadline = time.monotonic() + 5
-        while _alive(pid) and time.monotonic() < deadline:
+        while alive(pid) and time.monotonic() < deadline:
             time.sleep(0.05)
-        self.assertFalse(_alive(pid), "the test server outlived its container")
+        self.assertFalse(alive(pid), "the test server outlived its container")
         self.assertEqual(self.left(fleet), {"node-1": [], "node-2": []})
 
 
@@ -865,15 +866,6 @@ class TransferMeasurementTests(FabricTestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-def _alive(pid):
-    """Whether `pid` runs and is not a zombie."""
-    try:
-        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-    except OSError:
-        return False
-    return state != "Z"
 
 
 class ProbeQuotingTests(unittest.TestCase):

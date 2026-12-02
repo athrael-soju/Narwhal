@@ -3,14 +3,6 @@
 PODS = ("router-0", "router-1")
 
 
-class Clock:
-    def __init__(self):
-        self.now = 100.0
-
-    def __call__(self):
-        return self.now
-
-
 def lease(holder, epoch=1, version="10", uid="lease-uid", duration=5, process="0f3a"):
     """Return the Lease as a router writes it: its holderIdentity is `<pod>:<process id>`."""
     return {

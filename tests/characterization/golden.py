@@ -26,9 +26,11 @@ def assert_golden(
     name: str,
     value: Any,
     replacements: dict[str, str] | None = None,
+    folder: Path = GOLDEN,
 ) -> None:
+    """Compare `value` with record `name` in `folder`; NARWHAL_UPDATE_GOLDEN=1 rewrites it."""
     text = json.dumps(_plain(value, replacements or {}), indent=2, sort_keys=True) + "\n"
-    path = GOLDEN / f"{name}.json"
+    path = folder / f"{name}.json"
     if os.environ.get("NARWHAL_UPDATE_GOLDEN") == "1":
         path.write_text(text)
         return

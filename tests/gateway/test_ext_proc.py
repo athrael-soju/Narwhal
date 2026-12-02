@@ -12,7 +12,8 @@ from grpc_health.v1 import health_pb2, health_pb2_grpc
 
 from narwhal.gateway import ext_proc, metrics
 from narwhal.gateway import picker as p
-from tests.gateway.picker_fixtures import PODS, Clock, endpoint, lease, pod
+from tests.fixtures import Clock
+from tests.gateway.picker_fixtures import PODS, endpoint, lease, pod
 
 FULL_DUPLEX = processing_mode_pb2.ProcessingMode.FULL_DUPLEX_STREAMED
 BUFFERED = processing_mode_pb2.ProcessingMode.BUFFERED
@@ -41,7 +42,7 @@ def body(field, data, end):
 
 class Rig:
     def __init__(self, hold_s=0.0):
-        self.clock = Clock()
+        self.clock = Clock(100.0)
         self.picker = p.Picker(PODS, 8000, clock=self.clock)
         self.health = ext_proc.Health()
         self.hold_s = hold_s

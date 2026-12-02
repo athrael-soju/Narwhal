@@ -17,7 +17,7 @@ from narwhal.deployment import native_engine, stages
 from narwhal.deployment.runner import Outcome
 from narwhal.dev import launch, lifecycle
 
-MODULE = "tests.deployment.interruption_harness"
+MODULE = "tests.dev.interruption_harness"
 
 
 def register(registry: Path) -> None:

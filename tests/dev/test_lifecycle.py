@@ -28,8 +28,7 @@ from narwhal.deployment.launch_engine.plan import option
 from narwhal.deployment.supervision import ProcessGroup
 from narwhal.dev import ask, launch, lifecycle, template
 from narwhal.profiling.probe.sweep import Sweep, bounded_sweep
-
-from .fixtures import process_group_with_worker
+from tests.deployment.fixtures import process_group_with_worker
 
 
 def synthetic_identity(pid=1):

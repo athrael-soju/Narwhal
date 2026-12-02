@@ -14,7 +14,7 @@ from unittest.mock import patch
 from narwhal.deployment import stages
 from narwhal.dev import lifecycle, template
 
-MODULE = "tests.deployment.interruption_harness"
+MODULE = "tests.dev.interruption_harness"
 ROOT = Path(__file__).resolve().parents[2]
 
 # Seconds the controller has to reach the stage under test: three cold interpreters start first.

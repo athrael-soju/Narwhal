@@ -3,6 +3,7 @@
 import base64
 import copy
 import gzip
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -52,7 +53,7 @@ def everything(target: Fleet | None = None) -> list[dict]:
 
 
 def router_settings(**overrides: Any) -> Routers:
-    values = ROUTER_GOLDEN["inputs"]["routers"]
+    values = ROUTER_INPUTS["routers"]
     settings: dict[str, Any] = {
         "fleet_file": values["fleet"],
         "files": ROUTER_FILES,
@@ -65,7 +66,7 @@ def router_settings(**overrides: Any) -> Routers:
 
 
 def router_fleet(**overrides: Any) -> Fleet:
-    inputs = ROUTER_GOLDEN["inputs"]
+    inputs = ROUTER_INPUTS
     key = inputs["credentials"]["engineApiKey"]
     token = inputs["credentials"]["routerControlToken"]
     settings: dict[str, Any] = {
@@ -93,13 +94,15 @@ def unpacked(documents: list[dict]) -> dict[str, bytes]:
     }
 
 
-GOLDEN = json.loads((Path(__file__).parent / "golden" / "kubernetes_objects.json").read_text())
+_INPUTS = json.loads((Path(__file__).parent / "kubernetes_inputs.json").read_text())
 
-INPUTS = GOLDEN["inputs"]
+INPUTS = _INPUTS["fleet"]
 
-ROUTER_GOLDEN = json.loads(
-    (Path(__file__).parent / "golden" / "kubernetes_routers.json").read_text()
-)
+PLACEMENT = _INPUTS["placement"]
+
+ROUTER_INPUTS = _INPUTS["routers"]
+
+GOLDEN = Path(__file__).parent / "golden"
 
 CONTROL = ApiKey(ROUTER_TOKEN_ENV, "router-token", "token")
 
@@ -380,3 +383,94 @@ def model_volume_allowed(volume: dict, policy: fleet_resource.VolumePolicy) -> b
 def entry(name: str) -> dict:
     [found] = [item for item in INPUTS["gates"] if item["name"] == name]
     return copy.deepcopy(found)
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+GROUP = objects.GROUP
+
+
+OTHER = Owner("fleet", "6a3c2b9d-1e8f-4f70-8b2a-5c4d3e2f1a00", chart_fixtures.NAMESPACE)
+
+
+def metadata_blocks(document: Any) -> list[dict]:
+    found = []
+    if isinstance(document, dict):
+        for key, value in document.items():
+            if key == "metadata" and isinstance(value, dict):
+                found.append(value)
+            else:
+                found += metadata_blocks(value)
+    elif isinstance(document, list):
+        for value in document:
+            found += metadata_blocks(value)
+    return found
+
+
+def by_name(documents: list[dict]) -> dict[tuple[str, str], dict]:
+    return {(d["kind"], d["metadata"]["name"]): d for d in documents}
+
+
+def template(document: dict) -> dict:
+    return document["spec"]["template"]["spec"]
+
+
+def live(document: dict, *, uid: str = "", owner: Owner | None = OWNER, **meta: Any) -> dict:
+    document = copy.deepcopy(document)
+    document["metadata"]["uid"] = (
+        uid
+        or hashlib.sha256(
+            json.dumps(document["metadata"]["name"] + document["kind"]).encode()
+        ).hexdigest()[:8]
+    )
+    if owner is None:
+        document["metadata"].pop("ownerReferences", None)
+    else:
+        document["metadata"]["ownerReferences"] = [owner.reference()]
+    document["metadata"].update(meta)
+    return document
+
+
+def named(
+    kind: str,
+    name: str,
+    owner: Owner | None = OWNER,
+    namespace: str = chart_fixtures.NAMESPACE,
+    **meta: Any,
+) -> dict:
+    api = {"Deployment": "apps/v1", "StatefulSet": "apps/v1", "Job": "batch/v1"}
+    return live(
+        {
+            "apiVersion": api.get(kind, "v1"),
+            "kind": kind,
+            "metadata": {"name": name, "namespace": namespace},
+        },
+        owner=owner,
+        **meta,
+    )
+
+
+def recorded(documents: list[dict]) -> list[dict]:
+    """Return `documents` as a golden records them: packed files unpacked, the version label masked.
+
+    The gzip bytes differ between zlib builds, and the version label changes with each release.
+    """
+    found = copy.deepcopy(documents)
+
+    def mask(value: Any) -> None:
+        if isinstance(value, dict):
+            if objects.VERSION_LABEL in value:
+                value[objects.VERSION_LABEL] = "<version>"
+            for item in value.values():
+                mask(item)
+        elif isinstance(value, list):
+            for item in value:
+                mask(item)
+
+    mask(found)
+    for document in found:
+        if document["kind"] == "ConfigMap" and "binaryData" in document:
+            files = unpacked([document])
+            document["binaryData"] = {name: data.decode() for name, data in files.items()}
+    return found

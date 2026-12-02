@@ -1,0 +1,1027 @@
+{
+  "about": "Fleet settings the Kubernetes builder tests build from. golden/ holds what the builders make of them.",
+  "fleet": {
+    "credentials": {
+      "engineApiKey": {
+        "env": "NARWHAL_ENGINE_API_KEY",
+        "key": "api-key",
+        "secretName": "engine-credential"
+      }
+    },
+    "engines": {
+      "access": {
+        "role": {
+          "apiVersion": "rbac.authorization.k8s.io/v1",
+          "kind": "Role",
+          "metadata": {
+            "name": "narwhal-attestation-pod-reader"
+          },
+          "rules": [
+            {
+              "apiGroups": [
+                ""
+              ],
+              "resources": [
+                "pods"
+              ],
+              "verbs": [
+                "get"
+              ]
+            }
+          ]
+        },
+        "roleBinding": {
+          "apiVersion": "rbac.authorization.k8s.io/v1",
+          "kind": "RoleBinding",
+          "metadata": {
+            "name": "narwhal-attestation-pod-reader"
+          },
+          "roleRef": {
+            "apiGroup": "rbac.authorization.k8s.io",
+            "kind": "Role",
+            "name": "narwhal-attestation-pod-reader"
+          },
+          "subjects": [
+            {
+              "kind": "ServiceAccount",
+              "name": "narwhal-attestation"
+            }
+          ]
+        },
+        "serviceAccount": {
+          "apiVersion": "v1",
+          "automountServiceAccountToken": false,
+          "kind": "ServiceAccount",
+          "metadata": {
+            "name": "narwhal-attestation"
+          }
+        }
+      },
+      "configMaps": [
+        {
+          "apiVersion": "v1",
+          "data": {
+            "launch.json": "<launch.json>",
+            "launch_engine.py": "<launch_engine.py>",
+            "sitecustomize.py": "<sitecustomize.py>"
+          },
+          "immutable": true,
+          "kind": "ConfigMap",
+          "metadata": {
+            "name": "narwhal-engine-1-404ee717ee6f-hooks"
+          }
+        },
+        {
+          "apiVersion": "v1",
+          "data": {
+            "container.env": "NARWHAL_ROLE_FILE=engine-1\n",
+            "launch.json": "<launch.json>"
+          },
+          "immutable": true,
+          "kind": "ConfigMap",
+          "metadata": {
+            "name": "narwhal-engine-1-404ee717ee6f-launch"
+          }
+        },
+        {
+          "apiVersion": "v1",
+          "data": {
+            "launch.json": "<launch.json>",
+            "launch_engine.py": "<launch_engine.py>",
+            "sitecustomize.py": "<sitecustomize.py>"
+          },
+          "immutable": true,
+          "kind": "ConfigMap",
+          "metadata": {
+            "name": "narwhal-engine-2-6606f75ecc84-hooks"
+          }
+        },
+        {
+          "apiVersion": "v1",
+          "data": {
+            "container.env": "NARWHAL_ROLE_FILE=engine-2\n",
+            "launch.json": "<launch.json>"
+          },
+          "immutable": true,
+          "kind": "ConfigMap",
+          "metadata": {
+            "name": "narwhal-engine-2-6606f75ecc84-launch"
+          }
+        },
+        {
+          "apiVersion": "v1",
+          "data": {
+            "checkpoint.py": "<checkpoint.py>",
+            "inspections.py": "<inspections.py>",
+            "pod.py": "<pod.py>",
+            "probe_reader.py": "<probe_reader.py>",
+            "verdict.py": "<verdict.py>"
+          },
+          "immutable": true,
+          "kind": "ConfigMap",
+          "metadata": {
+            "name": "narwhal-pod-018c868728e1"
+          }
+        },
+        {
+          "apiVersion": "v1",
+          "data": {
+            "checkpoint.json": "<checkpoint.json>",
+            "engine.json": "<engine.json>",
+            "runtime-check.json": "<runtime-check.json>"
+          },
+          "immutable": true,
+          "kind": "ConfigMap",
+          "metadata": {
+            "name": "narwhal-spec-engine-1-e036b109e4b6"
+          }
+        },
+        {
+          "apiVersion": "v1",
+          "data": {
+            "checkpoint.json": "<checkpoint.json>",
+            "engine.json": "<engine.json>",
+            "runtime-check.json": "<runtime-check.json>"
+          },
+          "immutable": true,
+          "kind": "ConfigMap",
+          "metadata": {
+            "name": "narwhal-spec-engine-2-26e285ffae50"
+          }
+        }
+      ],
+      "count": 2,
+      "gpuResource": "gpu.example.com/gpu",
+      "gpus": 2,
+      "image": "registry.example/engine@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "modelVolume": {
+        "persistentVolumeClaim": {
+          "claimName": "models",
+          "readOnly": true
+        }
+      },
+      "namespace": "example",
+      "podTemplate": {
+        "automountServiceAccountToken": false,
+        "containers": [
+          {
+            "command": [
+              "python3",
+              "-I",
+              "-B",
+              "-c",
+              "import hashlib, json, os, re, sys\nEXPANSION = re.compile(r\"\\$$\\$$|\\$$\\(([A-Za-z_][A-Za-z0-9_]*)\\)\")\ndef expand(value, defined):\n    return EXPANSION.sub(lambda m: \"$$\" if m[0] == \"$$$$\" else defined.get(m[1], m[0]), value)\ndef launch(spec_dir, pins, container, environ, execute):\n    role = environ.pop(\"NARWHAL_ROLE\", \"\")\n    path = os.path.join(spec_dir, container + \".json\")\n    with open(path, \"rb\") as stream:\n        data = stream.read()\n    if hashlib.sha256(data).hexdigest() != pins.get(role, {}).get(container):\n        sys.exit(f\"narwhal: {path} differs from the SHA-256 pinned for {role}\")\n    spec = json.loads(data)\n    defined = {name: environ[name] for name in spec[\"defined\"] if name in environ}\n    for item in spec[\"env\"]:\n        defined[item[\"name\"]] = environ[item[\"name\"]] = expand(item[\"value\"], defined)\n    argv = [expand(part, defined) for part in spec[\"command\"]]\n    execute(argv[0], argv, environ)\nlaunch(sys.argv[1], json.loads(sys.argv[2]), sys.argv[3], dict(os.environ), os.execvpe)\n",
+              "/narwhal-spec",
+              "{\"engine-1\":{\"checkpoint\":\"64684f06a6a7a2ea5ba89ff0f95ac3e490cac660e288a551d009e1444e3e6ffa\",\"engine\":\"4fef8f74aa55ebdc4737f7d38dd665a0750701023ad99f57b771ebb75f00fd4c\",\"runtime-check\":\"9ea6e86483137e9b596e793fbf262e3f8849e2298c445f69068746cf439912eb\"},\"engine-2\":{\"checkpoint\":\"6263ae80075f039dc9fa7eedb0e161a061f0a73acd89d150722bbba5a30ecc7e\",\"engine\":\"138bc6aa3216146ab57b51cac40163e5adc3ff01f6b5d660755f66a48b224675\",\"runtime-check\":\"1dadf6ccbc3412a7f978d276d2c81479e3412c2e78045e58c09e234add797769\"}}",
+              "engine"
+            ],
+            "env": [
+              {
+                "name": "NARWHAL_POD_IP",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "status.podIP"
+                  }
+                }
+              },
+              {
+                "name": "NARWHAL_POD_UID",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "metadata.uid"
+                  }
+                }
+              },
+              {
+                "name": "NARWHAL_NODE_NAME",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "spec.nodeName"
+                  }
+                }
+              },
+              {
+                "name": "VLLM_API_KEY",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "api-key",
+                    "name": "engine-credential"
+                  }
+                }
+              },
+              {
+                "name": "NARWHAL_ROLE",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "metadata.name"
+                  }
+                }
+              }
+            ],
+            "image": null,
+            "name": "engine",
+            "resources": null,
+            "securityContext": {
+              "capabilities": {
+                "add": [
+                  "IPC_LOCK"
+                ]
+              }
+            },
+            "volumeMounts": [
+              {
+                "mountPath": "/narwhal-hooks",
+                "name": "narwhal-hooks",
+                "readOnly": true,
+                "subPathExpr": "$(NARWHAL_ROLE)"
+              },
+              {
+                "mountPath": "/narwhal-pod",
+                "name": "narwhal-pod",
+                "readOnly": true,
+                "subPathExpr": "$(NARWHAL_ROLE)"
+              },
+              {
+                "mountPath": "/model",
+                "name": "model",
+                "readOnly": true
+              },
+              {
+                "mountPath": "/root/.cache",
+                "name": "cache"
+              },
+              {
+                "mountPath": "/dev/shm",
+                "name": "shm"
+              },
+              {
+                "mountPath": "/narwhal-kv-events",
+                "name": "kv-events"
+              },
+              {
+                "mountPath": "/narwhal-engine",
+                "name": "narwhal-engine"
+              },
+              {
+                "mountPath": "/narwhal-state",
+                "name": "narwhal-evidence",
+                "readOnly": true
+              },
+              {
+                "mountPath": "/narwhal-spec",
+                "name": "narwhal-spec",
+                "readOnly": true,
+                "subPathExpr": "$(NARWHAL_ROLE)"
+              }
+            ]
+          },
+          {
+            "command": [
+              "python3",
+              "-I",
+              "-m",
+              "narwhal.deployment.attestation_contract.cli",
+              "serve",
+              "--run",
+              "/narwhal-launch",
+              "--pod-evidence",
+              "/narwhal-state"
+            ],
+            "env": [
+              {
+                "name": "NARWHAL_POD_IP",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "status.podIP"
+                  }
+                }
+              },
+              {
+                "name": "NARWHAL_POD_UID",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "metadata.uid"
+                  }
+                }
+              },
+              {
+                "name": "NARWHAL_NODE_NAME",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "spec.nodeName"
+                  }
+                }
+              },
+              {
+                "name": "NARWHAL_POD_NAME",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "metadata.name"
+                  }
+                }
+              },
+              {
+                "name": "NARWHAL_ROLE",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "metadata.name"
+                  }
+                }
+              }
+            ],
+            "image": "registry.example/narwhal@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "attestation",
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "runAsGroup": 0,
+              "runAsUser": 0
+            },
+            "volumeMounts": [
+              {
+                "mountPath": "/narwhal-hooks",
+                "name": "narwhal-hooks",
+                "readOnly": true,
+                "subPathExpr": "$(NARWHAL_ROLE)"
+              },
+              {
+                "mountPath": "/model",
+                "name": "model",
+                "readOnly": true
+              },
+              {
+                "mountPath": "/narwhal-kv-events",
+                "name": "kv-events"
+              },
+              {
+                "mountPath": "/narwhal-engine",
+                "name": "narwhal-engine"
+              },
+              {
+                "mountPath": "/narwhal-state",
+                "name": "narwhal-evidence"
+              },
+              {
+                "mountPath": "/narwhal-launch",
+                "name": "narwhal-launch",
+                "readOnly": true,
+                "subPathExpr": "$(NARWHAL_ROLE)"
+              },
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "narwhal-api",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "dnsPolicy": "ClusterFirstWithHostNet",
+        "enableServiceLinks": false,
+        "hostNetwork": true,
+        "initContainers": [
+          {
+            "command": [
+              "python3",
+              "-I",
+              "-B",
+              "-c",
+              "import hashlib, json, os, re, sys\nEXPANSION = re.compile(r\"\\$$\\$$|\\$$\\(([A-Za-z_][A-Za-z0-9_]*)\\)\")\ndef expand(value, defined):\n    return EXPANSION.sub(lambda m: \"$$\" if m[0] == \"$$$$\" else defined.get(m[1], m[0]), value)\ndef launch(spec_dir, pins, container, environ, execute):\n    role = environ.pop(\"NARWHAL_ROLE\", \"\")\n    path = os.path.join(spec_dir, container + \".json\")\n    with open(path, \"rb\") as stream:\n        data = stream.read()\n    if hashlib.sha256(data).hexdigest() != pins.get(role, {}).get(container):\n        sys.exit(f\"narwhal: {path} differs from the SHA-256 pinned for {role}\")\n    spec = json.loads(data)\n    defined = {name: environ[name] for name in spec[\"defined\"] if name in environ}\n    for item in spec[\"env\"]:\n        defined[item[\"name\"]] = environ[item[\"name\"]] = expand(item[\"value\"], defined)\n    argv = [expand(part, defined) for part in spec[\"command\"]]\n    execute(argv[0], argv, environ)\nlaunch(sys.argv[1], json.loads(sys.argv[2]), sys.argv[3], dict(os.environ), os.execvpe)\n",
+              "/narwhal-spec",
+              "{\"engine-1\":{\"checkpoint\":\"64684f06a6a7a2ea5ba89ff0f95ac3e490cac660e288a551d009e1444e3e6ffa\",\"engine\":\"4fef8f74aa55ebdc4737f7d38dd665a0750701023ad99f57b771ebb75f00fd4c\",\"runtime-check\":\"9ea6e86483137e9b596e793fbf262e3f8849e2298c445f69068746cf439912eb\"},\"engine-2\":{\"checkpoint\":\"6263ae80075f039dc9fa7eedb0e161a061f0a73acd89d150722bbba5a30ecc7e\",\"engine\":\"138bc6aa3216146ab57b51cac40163e5adc3ff01f6b5d660755f66a48b224675\",\"runtime-check\":\"1dadf6ccbc3412a7f978d276d2c81479e3412c2e78045e58c09e234add797769\"}}",
+              "checkpoint"
+            ],
+            "env": [
+              {
+                "name": "NARWHAL_POD_IP",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "status.podIP"
+                  }
+                }
+              },
+              {
+                "name": "NARWHAL_POD_UID",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "metadata.uid"
+                  }
+                }
+              },
+              {
+                "name": "NARWHAL_NODE_NAME",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "spec.nodeName"
+                  }
+                }
+              },
+              {
+                "name": "NARWHAL_ROLE",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "metadata.name"
+                  }
+                }
+              }
+            ],
+            "image": null,
+            "name": "checkpoint",
+            "volumeMounts": [
+              {
+                "mountPath": "/narwhal-hooks",
+                "name": "narwhal-hooks",
+                "readOnly": true,
+                "subPathExpr": "$(NARWHAL_ROLE)"
+              },
+              {
+                "mountPath": "/narwhal-pod",
+                "name": "narwhal-pod",
+                "readOnly": true,
+                "subPathExpr": "$(NARWHAL_ROLE)"
+              },
+              {
+                "mountPath": "/model",
+                "name": "model",
+                "readOnly": true
+              },
+              {
+                "mountPath": "/narwhal-state",
+                "name": "narwhal-evidence"
+              },
+              {
+                "mountPath": "/narwhal-spec",
+                "name": "narwhal-spec",
+                "readOnly": true,
+                "subPathExpr": "$(NARWHAL_ROLE)"
+              }
+            ]
+          },
+          {
+            "command": [
+              "python3",
+              "-I",
+              "-B",
+              "-c",
+              "import hashlib, json, os, re, sys\nEXPANSION = re.compile(r\"\\$$\\$$|\\$$\\(([A-Za-z_][A-Za-z0-9_]*)\\)\")\ndef expand(value, defined):\n    return EXPANSION.sub(lambda m: \"$$\" if m[0] == \"$$$$\" else defined.get(m[1], m[0]), value)\ndef launch(spec_dir, pins, container, environ, execute):\n    role = environ.pop(\"NARWHAL_ROLE\", \"\")\n    path = os.path.join(spec_dir, container + \".json\")\n    with open(path, \"rb\") as stream:\n        data = stream.read()\n    if hashlib.sha256(data).hexdigest() != pins.get(role, {}).get(container):\n        sys.exit(f\"narwhal: {path} differs from the SHA-256 pinned for {role}\")\n    spec = json.loads(data)\n    defined = {name: environ[name] for name in spec[\"defined\"] if name in environ}\n    for item in spec[\"env\"]:\n        defined[item[\"name\"]] = environ[item[\"name\"]] = expand(item[\"value\"], defined)\n    argv = [expand(part, defined) for part in spec[\"command\"]]\n    execute(argv[0], argv, environ)\nlaunch(sys.argv[1], json.loads(sys.argv[2]), sys.argv[3], dict(os.environ), os.execvpe)\n",
+              "/narwhal-spec",
+              "{\"engine-1\":{\"checkpoint\":\"64684f06a6a7a2ea5ba89ff0f95ac3e490cac660e288a551d009e1444e3e6ffa\",\"engine\":\"4fef8f74aa55ebdc4737f7d38dd665a0750701023ad99f57b771ebb75f00fd4c\",\"runtime-check\":\"9ea6e86483137e9b596e793fbf262e3f8849e2298c445f69068746cf439912eb\"},\"engine-2\":{\"checkpoint\":\"6263ae80075f039dc9fa7eedb0e161a061f0a73acd89d150722bbba5a30ecc7e\",\"engine\":\"138bc6aa3216146ab57b51cac40163e5adc3ff01f6b5d660755f66a48b224675\",\"runtime-check\":\"1dadf6ccbc3412a7f978d276d2c81479e3412c2e78045e58c09e234add797769\"}}",
+              "runtime-check"
+            ],
+            "env": [
+              {
+                "name": "NARWHAL_POD_IP",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "status.podIP"
+                  }
+                }
+              },
+              {
+                "name": "NARWHAL_POD_UID",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "metadata.uid"
+                  }
+                }
+              },
+              {
+                "name": "NARWHAL_NODE_NAME",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "spec.nodeName"
+                  }
+                }
+              },
+              {
+                "name": "VLLM_API_KEY",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "api-key",
+                    "name": "engine-credential"
+                  }
+                }
+              },
+              {
+                "name": "NARWHAL_ROLE",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "metadata.name"
+                  }
+                }
+              }
+            ],
+            "image": null,
+            "name": "runtime-check",
+            "resources": null,
+            "securityContext": {
+              "capabilities": {
+                "add": [
+                  "IPC_LOCK"
+                ]
+              }
+            },
+            "volumeMounts": [
+              {
+                "mountPath": "/narwhal-hooks",
+                "name": "narwhal-hooks",
+                "readOnly": true,
+                "subPathExpr": "$(NARWHAL_ROLE)"
+              },
+              {
+                "mountPath": "/narwhal-pod",
+                "name": "narwhal-pod",
+                "readOnly": true,
+                "subPathExpr": "$(NARWHAL_ROLE)"
+              },
+              {
+                "mountPath": "/model",
+                "name": "model",
+                "readOnly": true
+              },
+              {
+                "mountPath": "/root/.cache",
+                "name": "cache"
+              },
+              {
+                "mountPath": "/dev/shm",
+                "name": "shm"
+              },
+              {
+                "mountPath": "/narwhal-kv-events",
+                "name": "kv-events"
+              },
+              {
+                "mountPath": "/narwhal-state",
+                "name": "narwhal-evidence"
+              },
+              {
+                "mountPath": "/narwhal-spec",
+                "name": "narwhal-spec",
+                "readOnly": true,
+                "subPathExpr": "$(NARWHAL_ROLE)"
+              }
+            ]
+          }
+        ],
+        "serviceAccountName": "narwhal-attestation",
+        "shareProcessNamespace": true,
+        "volumes": [
+          {
+            "name": "narwhal-hooks",
+            "projected": {
+              "defaultMode": 292,
+              "sources": [
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "launch.json",
+                        "path": "engine-1/launch.json"
+                      },
+                      {
+                        "key": "launch_engine.py",
+                        "path": "engine-1/launch_engine.py"
+                      },
+                      {
+                        "key": "sitecustomize.py",
+                        "path": "engine-1/sitecustomize.py"
+                      }
+                    ],
+                    "name": "narwhal-engine-1-404ee717ee6f-hooks"
+                  }
+                },
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "launch.json",
+                        "path": "engine-2/launch.json"
+                      },
+                      {
+                        "key": "launch_engine.py",
+                        "path": "engine-2/launch_engine.py"
+                      },
+                      {
+                        "key": "sitecustomize.py",
+                        "path": "engine-2/sitecustomize.py"
+                      }
+                    ],
+                    "name": "narwhal-engine-2-6606f75ecc84-hooks"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "narwhal-pod",
+            "projected": {
+              "defaultMode": 292,
+              "sources": [
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "checkpoint.py",
+                        "path": "engine-1/checkpoint.py"
+                      },
+                      {
+                        "key": "inspections.py",
+                        "path": "engine-1/inspections.py"
+                      },
+                      {
+                        "key": "pod.py",
+                        "path": "engine-1/pod.py"
+                      },
+                      {
+                        "key": "probe_reader.py",
+                        "path": "engine-1/probe_reader.py"
+                      },
+                      {
+                        "key": "verdict.py",
+                        "path": "engine-1/verdict.py"
+                      }
+                    ],
+                    "name": "narwhal-pod-018c868728e1"
+                  }
+                },
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "checkpoint.py",
+                        "path": "engine-2/checkpoint.py"
+                      },
+                      {
+                        "key": "inspections.py",
+                        "path": "engine-2/inspections.py"
+                      },
+                      {
+                        "key": "pod.py",
+                        "path": "engine-2/pod.py"
+                      },
+                      {
+                        "key": "probe_reader.py",
+                        "path": "engine-2/probe_reader.py"
+                      },
+                      {
+                        "key": "verdict.py",
+                        "path": "engine-2/verdict.py"
+                      }
+                    ],
+                    "name": "narwhal-pod-018c868728e1"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "model"
+          },
+          {
+            "name": "narwhal-launch",
+            "projected": {
+              "defaultMode": 292,
+              "sources": [
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "container.env",
+                        "path": "engine-1/container.env"
+                      },
+                      {
+                        "key": "launch.json",
+                        "path": "engine-1/launch.json"
+                      }
+                    ],
+                    "name": "narwhal-engine-1-404ee717ee6f-launch"
+                  }
+                },
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "container.env",
+                        "path": "engine-2/container.env"
+                      },
+                      {
+                        "key": "launch.json",
+                        "path": "engine-2/launch.json"
+                      }
+                    ],
+                    "name": "narwhal-engine-2-6606f75ecc84-launch"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "emptyDir": {},
+            "name": "narwhal-evidence"
+          },
+          {
+            "emptyDir": {},
+            "name": "cache"
+          },
+          {
+            "emptyDir": {
+              "medium": "Memory"
+            },
+            "name": "shm"
+          },
+          {
+            "emptyDir": {},
+            "name": "kv-events"
+          },
+          {
+            "emptyDir": {},
+            "name": "narwhal-engine"
+          },
+          {
+            "name": "narwhal-api",
+            "projected": {
+              "defaultMode": 292,
+              "sources": [
+                {
+                  "serviceAccountToken": {
+                    "expirationSeconds": 3600,
+                    "path": "token"
+                  }
+                },
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "ca.crt",
+                        "path": "ca.crt"
+                      }
+                    ],
+                    "name": "kube-root-ca.crt"
+                  }
+                },
+                {
+                  "downwardAPI": {
+                    "items": [
+                      {
+                        "fieldRef": {
+                          "fieldPath": "metadata.namespace"
+                        },
+                        "path": "namespace"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "narwhal-spec",
+            "projected": {
+              "defaultMode": 292,
+              "sources": [
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "checkpoint.json",
+                        "path": "engine-1/checkpoint.json"
+                      },
+                      {
+                        "key": "engine.json",
+                        "path": "engine-1/engine.json"
+                      },
+                      {
+                        "key": "runtime-check.json",
+                        "path": "engine-1/runtime-check.json"
+                      }
+                    ],
+                    "name": "narwhal-spec-engine-1-e036b109e4b6"
+                  }
+                },
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "checkpoint.json",
+                        "path": "engine-2/checkpoint.json"
+                      },
+                      {
+                        "key": "engine.json",
+                        "path": "engine-2/engine.json"
+                      },
+                      {
+                        "key": "runtime-check.json",
+                        "path": "engine-2/runtime-check.json"
+                      }
+                    ],
+                    "name": "narwhal-spec-engine-2-26e285ffae50"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "rdmaResource": "rdma.example.com/hca",
+      "schema": "narwhal.engine-set",
+      "schemaVersion": 1,
+      "serviceName": "engines",
+      "sidecarImage": "registry.example/narwhal@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "gates": [
+      {
+        "command": [
+          "python3",
+          "-I",
+          "-m",
+          "narwhal.deployment.discovery"
+        ],
+        "deadlineSeconds": 1800,
+        "keep": "deploy/run-1/jobs/discover-node-a",
+        "kind": "discovery",
+        "name": "discover-node-a",
+        "node": "node-a"
+      },
+      {
+        "command": [
+          "python3",
+          "/narwhal-input/gate.py",
+          "run"
+        ],
+        "deadlineSeconds": 1800,
+        "image": "registry.example/engine@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "inputs": "discover-node-b",
+        "keep": "deploy/run-1/jobs/discover-node-b",
+        "kind": "discovery",
+        "modelVolume": {
+          "hostPath": {
+            "path": "/models",
+            "type": "Directory"
+          }
+        },
+        "name": "discover-node-b",
+        "node": "node-b",
+        "resources": {
+          "gpu.example.com/gpu": "8"
+        },
+        "runtimeClassName": "nvidia"
+      },
+      {
+        "command": [
+          "ib_write_bw"
+        ],
+        "deadlineSeconds": 180,
+        "keep": "deploy/run-1/jobs/fabric-server",
+        "kind": "fabric-server",
+        "name": "fabric-node-a-node-b-server",
+        "node": "node-b"
+      },
+      {
+        "command": [
+          "ib_write_bw",
+          "node-b"
+        ],
+        "deadlineSeconds": 180,
+        "env": {
+          "A": "x y",
+          "B": "2"
+        },
+        "keep": "deploy/run-1/jobs/fabric-client",
+        "kind": "fabric-client",
+        "name": "fabric-node-a-node-b-client",
+        "node": "node-a"
+      },
+      {
+        "command": [
+          "ip",
+          "route"
+        ],
+        "deadlineSeconds": 120,
+        "keep": "deploy/run-1/jobs/probe-node-a",
+        "kind": "fabric-probe",
+        "name": "probe-node-a",
+        "node": "node-a"
+      },
+      {
+        "command": [
+          "narwhal-engine",
+          "prepare"
+        ],
+        "deadlineSeconds": 1800,
+        "env": {
+          "NARWHAL_X": "1"
+        },
+        "inputs": "prepare-engine-1",
+        "keep": "deploy/run-1/jobs/prepare-engine-1",
+        "kind": "prepare",
+        "modelVolume": {
+          "persistentVolumeClaim": {
+            "claimName": "models",
+            "readOnly": true
+          }
+        },
+        "name": "prepare-engine-1",
+        "node": "node-a"
+      },
+      {
+        "command": [
+          "sh",
+          "-c",
+          "true"
+        ],
+        "deadlineSeconds": 900,
+        "hostNetwork": true,
+        "inputs": "measure-node-a",
+        "keep": "deploy/run-1/jobs/measure-node-a",
+        "kind": "transfer-measure",
+        "name": "measure-node-a",
+        "node": "node-a"
+      },
+      {
+        "command": [
+          "python",
+          "-m",
+          "narwhal.deployment.attestation_contract.cli"
+        ],
+        "deadlineSeconds": 300,
+        "keep": "deploy/run-1/jobs/verify-engine-1",
+        "kind": "sidecar-verify",
+        "name": "verify-engine-1",
+        "serviceAccount": true
+      },
+      {
+        "command": [
+          "true"
+        ],
+        "deadlineSeconds": 600,
+        "keep": "deploy/run-1/jobs/state-1",
+        "kind": "state",
+        "name": "state-1"
+      },
+      {
+        "command": [
+          "narwhal-check",
+          "--fleet",
+          "/narwhal-state/fleet.json"
+        ],
+        "deadlineSeconds": 1800,
+        "keep": "deploy/run-1/jobs/preflight",
+        "kind": "preflight",
+        "name": "preflight"
+      }
+    ],
+    "haproxy": {
+      "clusterDomain": "cluster.example",
+      "replicas": 2
+    },
+    "images": {
+      "haproxy": "registry.example/haproxy@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "host": "registry.example/perftest@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "narwhal": "registry.example/narwhal@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "placement": {
+    "engine-1": "node-a",
+    "engine-2": "node-b"
+  },
+  "routers": {
+    "credentials": {
+      "engineApiKey": {
+        "env": "NARWHAL_ENGINE_API_KEY",
+        "key": "api-key",
+        "secretName": "engine-credential"
+      },
+      "routerControlToken": {
+        "env": "NARWHAL_ROUTER_TOKEN",
+        "key": "token",
+        "secretName": "router-token"
+      }
+    },
+    "haproxy": {
+      "clusterDomain": "cluster.example",
+      "replicas": 2
+    },
+    "images": {
+      "haproxy": "registry.example/haproxy@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "host": "registry.example/perftest@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "narwhal": "registry.example/narwhal@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "routers": {
+      "args": [
+        "--lease-ttl",
+        "6",
+        "--log-level",
+        "debug"
+      ],
+      "enabled": true,
+      "fleet": "deploy/run-1/stages/fleet-limits/fleet.json",
+      "size": "2Gi",
+      "storageClassName": "local-path"
+    },
+    "stateClaim": "narwhal-state"
+  }
+}

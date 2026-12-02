@@ -19,10 +19,10 @@ from tests.deployment.kubernetes_cluster import (
     LEASE,
     NODE,
     POD,
+    START,
     STATEFUL_SET,
     TRACKING,
     ApiError,
-    Clock,
     Deletion,
     Exit,
     ObjectStore,
@@ -34,6 +34,7 @@ from tests.deployment.kubernetes_cluster import (
     managers_of,
     node,
 )
+from tests.fixtures import Clock
 
 NS = "team"
 FLEET = custom_kind(
@@ -169,7 +170,7 @@ def condition(obj: dict, kind: str) -> dict:
 
 class StoreTest(unittest.TestCase):
     def setUp(self):
-        self.clock = Clock()
+        self.clock = Clock(START)
         self.store = ObjectStore(self.clock)
         self.store.define_crd(FLEET_CRD)
         # A watch from resourceVersion "0" starts anywhere, so the tests start after a write.

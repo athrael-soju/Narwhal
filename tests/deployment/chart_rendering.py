@@ -1,6 +1,7 @@
 """Render the narwhal chart with helm and compare its objects."""
 
 import json
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -213,3 +214,44 @@ def field(path: str, role: str) -> str:
         "spec.nodeName": NODE,
         "metadata.name": role,
     }[path]
+
+
+OBSERVABILITY = ROOT / "src" / "narwhal" / "observability" / "stack"
+
+
+SERVICES = f"{chart_fixtures.NAMESPACE}.svc.cluster.local"
+
+
+ROUTERS = [f"router-{n}.routers.{SERVICES}:8000" for n in (0, 1)]
+
+
+LOAD_BALANCER = f"haproxy.{SERVICES}:8000"
+
+
+CONTROLLER = "fleet-controller"
+
+
+def relabel(labels: dict[str, str], relabelings: list[dict]) -> dict[str, str] | None:
+    """Return a target's labels after Prometheus applies `relabelings`, or None if dropped."""
+    labels = dict(labels)
+    for step in relabelings:
+        action = step.get("action", "replace").lower()
+        regex = re.compile(f"(?:{step.get('regex', '(.*)')})")
+        if action == "labeldrop":
+            labels = {k: v for k, v in labels.items() if not regex.fullmatch(k)}
+            continue
+        value = step.get("separator", ";").join(
+            labels.get(name, "") for name in step.get("sourceLabels", [])
+        )
+        match = regex.fullmatch(value)
+        if action == "keep":
+            if not match:
+                return None
+        elif action == "replace":
+            if match:
+                template = re.sub(r"\$\{?(\d+)\}?", r"\\g<\1>", step.get("replacement", "$1"))
+                labels[step["targetLabel"]] = match.expand(template)
+        else:
+            raise AssertionError(f"relabel has no {action}")
+    labels.setdefault("instance", labels["__address__"])
+    return {k: v for k, v in labels.items() if not k.startswith("__")}

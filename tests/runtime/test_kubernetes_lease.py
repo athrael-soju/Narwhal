@@ -19,7 +19,8 @@ from narwhal.runtime.lease import FileLease, LeaseError
 from narwhal.runtime.standby import lease_renew_loop, standby_loop
 from narwhal.serving.app import create_app
 from tests import CONTROL_TOKEN, handoff_response
-from tests.deployment.kubernetes_cluster import LEASE, Clock, ObjectStore
+from tests.deployment.kubernetes_cluster import LEASE, ObjectStore
+from tests.fixtures import Clock
 from tests.runtime.standby_fleets import FleetCase
 
 NS = "fleet-a"

@@ -31,8 +31,10 @@ from narwhal.deployment.runner import (
     StaticTopology,
 )
 from tests.deployment import runner_harness
+from tests.deployment.runner_harness import ran
 from tests.deployment.sshd_fixtures import SSHD_LIKE
 from tests.fixtures import ROOT
+from tests.process_guard import alive
 
 TOPOLOGY = StaticTopology(
     scopes={
@@ -212,10 +214,6 @@ def expected(fact, instance=""):
                 chosen = tuple(TOPOLOGY.related(how, instance))
             keys |= {key(stage, name) for name in chosen}
     return keys
-
-
-def ran(result):
-    return {decision.key for decision in result.decisions if decision.ran}
 
 
 def runs(result):
@@ -1047,7 +1045,8 @@ class ConcurrentStageTests(unittest.TestCase):
         self.assertEqual(self.engines.peak["together"], len(ENGINES))
         self.assertEqual(self.engines.peak["alone"], 1)
         self.assertEqual(
-            ran(result), {key(s, e) for s in ("together", "alone") for e in ENGINES} | {"first"}
+            ran(result),
+            {key(s, e) for s in ("together", "alone") for e in ENGINES} | {"first"},
         )
 
     def test_concurrency_caps_the_instances_that_run_at_once(self):
@@ -1368,7 +1367,7 @@ class CommandStageTests(unittest.TestCase):
         context = entry["failure"]["context"]
         self.assertEqual(context["status"], "cancelled")
         self.assertEqual(context["cleanup"]["surviving_processes"], {})
-        self.assertFalse(any(_alive(int(pid)) for pid in context["processes"]))
+        self.assertFalse(any(alive(int(pid)) for pid in context["processes"]))
         self.assertTrue(Path(context["evidence"]).exists())
 
 
@@ -1448,10 +1447,10 @@ class LockTests(unittest.TestCase):
         attempt = self.directory / "stages/second/engine-1/attempt-1"
         evidence = json.loads(next(attempt.glob("helper.log.*.stage.json")).read_text())
         helpers = [int(pid) for pid in evidence["processes"]]
-        self.assertTrue(any(_alive(pid) for pid in helpers))
+        self.assertTrue(any(alive(pid) for pid in helpers))
         result = runner_harness.runner(self.directory).run(runner_harness.INPUTS)
         self.assertEqual(result.stale_lock["pid"], crashed.pid)
-        self.assertFalse(any(_alive(pid) for pid in helpers))
+        self.assertFalse(any(alive(pid) for pid in helpers))
         self.assertEqual(ran(result), {"second[engine-1]", "second[engine-2]", "third"})
         record = run_record.read(self.directory)
         entry = record["stages"]["second[engine-1]"]
@@ -1636,14 +1635,6 @@ class RunRecordTests(unittest.TestCase):
             sorted(p.name for p in self.directory.iterdir()),
             ["run.json", "run.lock", "run.salt", "stages"],
         )
-
-
-def _alive(pid):
-    try:
-        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-    except (FileNotFoundError, ProcessLookupError):
-        return False
-    return state not in {"Z", "X"}
 
 
 if __name__ == "__main__":

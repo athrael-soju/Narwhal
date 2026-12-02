@@ -9,9 +9,9 @@ import httpx
 
 from narwhal import command
 from narwhal.dev import demo, lifecycle, target
-from tests.deployment.chat_streams import chat_stream
-from tests.deployment.dev_instances import DirectInstance
-from tests.deployment.watch_fixtures import STATE, metrics
+from tests.dev.chat_streams import chat_stream
+from tests.dev.instances import DirectInstance
+from tests.dev.watch_fixtures import STATE, metrics
 
 
 class Terminal(io.StringIO):
