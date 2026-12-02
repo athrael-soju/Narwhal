@@ -14,6 +14,7 @@ from narwhal.engines.validation import validation_pairs
 from narwhal.profiling import calibration
 from narwhal.profiling.generation import identity_generation
 from narwhal.profiling.model import Profile
+from narwhal.profiling.probe import calibrate
 from narwhal.profiling.probe.fleet import device_key
 from narwhal.profiling.store import ProfileStore
 from narwhal.scheduling.control import SLO, Thresholds
@@ -121,7 +122,7 @@ def contract_free_router(case, root):
 
 def calibration_document(cfg, generations, starts, seconds=0.25, input_tokens=(8,)):
     pairs = validation_pairs(cfg.engines, mesh=True)
-    rounds = calibration.calibration_rounds(
+    rounds = calibrate.calibration_rounds(
         pairs, {spec.iid: device_key(spec) for spec in cfg.engines}
     )
     numbers = {pair: number for number, members in enumerate(rounds, 1) for pair in members}

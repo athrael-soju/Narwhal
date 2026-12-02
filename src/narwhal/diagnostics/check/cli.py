@@ -14,7 +14,7 @@ from ...cli_support import add_tool_metrics_argument, add_version_argument, tool
 from ...config import FleetConfig
 from ...contracts import manifest
 from ...observability.tools import ToolActivity, serve_tool_metrics
-from ...profiling.calibration import calibrate
+from ...profiling.probe.calibrate import calibrate
 from .evidence import verify_directed_kv_evidence
 from .preflight import run
 
