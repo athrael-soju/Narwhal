@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import httpx
 
+from narwhal import files
 from narwhal.backends.vllm import dev as vllm_dev
 from narwhal.deployment import native_engine, stages
 from narwhal.deployment.runner import Outcome
@@ -58,7 +59,7 @@ def controller(root: Path, selected: str) -> None:
     register(registry)
     original_identity = native_engine.process_identity
     original_write = lifecycle.write
-    original_replace = Path.replace
+    original_replace = files.os.replace
     selected_barrier = False
 
     def child_identity(pid):
@@ -82,18 +83,18 @@ def controller(root: Path, selected: str) -> None:
             wait_workers(registry, 2)
             barrier(root, selected)
 
-    def replace(path, target):
+    def replace(source, target):
         nonlocal selected_barrier
         if (
             selected == "ownership-pending"
             and Path(target).name == "lifecycle.json"
-            and json.loads(path.read_text()).get("processes")
+            and json.loads(Path(source).read_text()).get("processes")
             and not selected_barrier
         ):
             selected_barrier = True
             wait_workers(registry, 2)
             barrier(root, selected)
-        return original_replace(path, target)
+        return original_replace(source, target)
 
     def run_stage(path, module, args, log):
         command = [sys.executable, "-m", MODULE, "helper", str(registry)]
@@ -163,7 +164,7 @@ def controller(root: Path, selected: str) -> None:
                 side_effect=lambda identity, grace=10.0: terminate(identity, 0.05),
             ),
             patch.object(lifecycle, "write", side_effect=write),
-            patch.object(Path, "replace", replace),
+            patch.object(files.os, "replace", replace),
         ):
             stack.enter_context(patched)
         lifecycle.up(root)

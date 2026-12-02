@@ -15,7 +15,7 @@ from narwhal import provenance
 from narwhal.backends import load as load_backend
 from narwhal.config.loading import load as load_fleet
 from narwhal.deployment.direct_start import DirectStart
-from narwhal.deployment.launch_engine.runtime import write_private
+from narwhal.files import write_private
 
 from .template import _check_free_ports, _sha256
 

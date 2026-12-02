@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+from narwhal.files import digest, write_private
+
 from ...deployment.attestation_contract.pod_engine import (
     engine_record,
     live_pod,
@@ -14,7 +16,6 @@ from ...deployment.launch_engine import pod as pod_steps
 from ...deployment.launch_engine.check import read_checked, require_checked
 from ...deployment.launch_engine.docker import docker, run_runtime_script
 from ...deployment.launch_engine.plan import container_options
-from ...deployment.launch_engine.runtime import digest, write_private
 from .inspections import (
     CACHE_REGISTRATION,
     CACHE_REGISTRATION_TAG,

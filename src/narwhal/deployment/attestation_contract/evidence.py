@@ -6,13 +6,14 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from narwhal.files import digest, write_private
+
 from ...engines import host_process
 from ...engines.host_process import started_at_seconds
 from ..launch_engine.backend import LiveModelDimensions, plan_launcher
 from ..launch_engine.check import read_checked
 from ..launch_engine.kubernetes import UID
 from ..launch_engine.plan import env_file_name, read_env
-from ..launch_engine.runtime import digest, write_private
 from ..native_engine import native_identity, process_identity
 from .pod_engine import PodEngine, live_pod, model_config
 

@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
-import hashlib
 import json
 import math
 import os
@@ -29,6 +28,7 @@ import httpx
 
 from narwhal import provenance as build
 from narwhal.engines.stream import event_choices, event_object, token_ids
+from narwhal.files import digest as file_digest
 
 SEED_PROMPT = (
     "List varied ordinary words about geography, science, cooking, music, sports, "
@@ -42,10 +42,6 @@ def private_json(path: Path, value: object) -> None:
         stream.write("\n")
 
 
-def digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def provenance() -> dict:
     """Return where and from which build the client ran."""
     meta = build.stamp()["meta"]
@@ -54,7 +50,7 @@ def provenance() -> dict:
         "narwhal_version": meta["version"],
         "revision": meta["git"],
         "source_sha256": meta["source"],
-        "helper_sha256": digest(Path(__file__)),
+        "helper_sha256": file_digest(Path(__file__)),
         "python": platform.python_version(),
         "httpx": httpx.__version__,
         "command": sys.argv,
@@ -670,7 +666,7 @@ def main(argv: list[str] | None = None) -> int:
                     "unix_socket": str(args.unix_socket) if args.unix_socket else None,
                     "state_socket": str(args.state_socket) if args.state_socket else None,
                 },
-                "workload_sha256": digest(args.workload) if args.workload else None,
+                "workload_sha256": file_digest(args.workload) if args.workload else None,
             },
         )
         return asyncio.run(execute())

@@ -23,12 +23,13 @@ from typing import Any, Protocol, TextIO
 
 from narwhal import __version__
 from narwhal.contracts import canonical_digest
+from narwhal.files import regular_file_digest
 
 from . import reuse, run_record, stages
 from .commands import Interruption, RemoteTimeout, interruptible
 from .graph import INPUT, LIVE, PRODUCT, Fact, Rerun, Stage, StageGraph
 from .launch_engine.evidence import CheckFailed
-from .launch_engine.runtime import SALT_BYTES, regular_file_digest
+from .launch_engine.runtime import SALT_BYTES
 from .reuse import Check as ReuseCheck
 from .run_record import (
     CANCELLED,

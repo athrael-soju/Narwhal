@@ -20,8 +20,8 @@ from narwhal.deployment import fleet_resource, router_settings, run_record
 from narwhal.deployment.dev_graph import DIRECT_GRAPH, LAUNCHED_GRAPH
 from narwhal.deployment.fleet_spec import read_document
 from narwhal.deployment.inputs import InputError
-from narwhal.deployment.launch_engine.runtime import write_private
 from narwhal.deployment.runner import RunResult
+from narwhal.files import write_private
 
 from . import downloads, launch, lifecycle, template
 from .template import starts_directly

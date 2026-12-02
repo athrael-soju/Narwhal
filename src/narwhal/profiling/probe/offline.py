@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from dataclasses import asdict, replace
@@ -10,6 +9,8 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+
+from narwhal.files import digest as file_digest
 
 from ...backends import load as load_backend
 from ...config import FleetConfig
@@ -175,9 +176,9 @@ def merge_profiles(sources: list[Path], output_path: Path, engine_ids: set[str])
         records.append(
             {
                 "profiles": os.path.relpath(source.resolve(), output_path.resolve().parent),
-                "profiles_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                "profiles_sha256": file_digest(source),
                 "samples": os.path.relpath(samples.resolve(), output_path.resolve().parent),
-                "samples_sha256": hashlib.sha256(samples.read_bytes()).hexdigest(),
+                "samples_sha256": file_digest(samples),
             }
         )
     missing = engine_ids - {row.iid for row in profiles.values()}
@@ -291,7 +292,7 @@ async def copy_profile(
                 "profiles": os.path.relpath(
                     cfg.profiles_path.resolve(), output_path.resolve().parent
                 ),
-                "profiles_sha256": hashlib.sha256(cfg.profiles_path.read_bytes()).hexdigest(),
+                "profiles_sha256": file_digest(cfg.profiles_path),
                 "kv_capacity_tokens": capacity,
             },
         }

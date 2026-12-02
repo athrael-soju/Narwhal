@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, TypeVar
 
+from narwhal.files import write_private
+
 from .commands import MIN_STAGE_LIMIT_S as MIN_STAGE_LIMIT_S
 from .commands import STAGE_LIMITS as STAGE_LIMITS
 from .commands import (
@@ -32,8 +34,6 @@ from .commands import (
     interruptible,
     stage_limit,
 )
-from .private_files import replace_private as replace_private
-from .private_files import write_private
 
 ROLE = re.compile(r"router|standby-router|load-balancer|witness|engine-[1-9][0-9]*")
 ROUTER_ROLES = ("router", "standby-router")

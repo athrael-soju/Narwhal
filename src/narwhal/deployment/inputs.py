@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from narwhal.files import write_private
+
 from ..observability.stack.start.services import (
     DEFAULT_GRAFANA_BIND_ADDRESS,
     DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
@@ -18,7 +20,6 @@ from ..observability.stack.start.services import (
 from ..profiling.calibration import MIN_SAMPLES_PER_GROUP
 from . import feasibility, model_fetch, router_settings
 from .fabric_budget import WORKLOAD
-from .private_files import write_private
 from .role_env import ROUTER_OPTIONAL
 from .runner import StageContext
 

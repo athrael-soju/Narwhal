@@ -19,8 +19,8 @@ from narwhal import provenance
 from narwhal.config.loading import load as load_fleet
 from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.launch_engine.backend import launcher
-from narwhal.deployment.launch_engine.runtime import write_private
 from narwhal.deployment.launch_engine.start import gpu_memory
+from narwhal.files import write_private
 from narwhal.runtime.listeners import check_engine_bind
 
 _PORT_RANGE_OFFSETS = {"engine_first": 1, "attestation_first": 101, "side_channel_first": 201}

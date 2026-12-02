@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
+from narwhal.files import write_private
 from narwhal.runtime import kubernetes_api
 from narwhal.runtime.kubernetes_api import (
     ApiClient,
@@ -24,7 +25,6 @@ from narwhal.runtime.kubernetes_api import (
 from .. import (
     fleet_resource,
 )
-from ..private_files import write_private
 from . import objects as kubernetes_objects
 
 NAMESPACE = fleet_resource.NAMESPACE_ENV

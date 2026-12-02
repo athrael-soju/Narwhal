@@ -23,6 +23,7 @@ from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.launch_engine.start import gpu_memory
 from narwhal.diagnostics.check.evidence import verify_directed_kv_evidence
 from narwhal.engines import host_process
+from narwhal.files import replace_private
 
 from .template import (
     _check_free_ports,
@@ -101,16 +102,7 @@ def _read_state(root: Path) -> dict:
 
 
 def write(path: Path, value: dict) -> None:
-    temporary = path.with_name(f".{path.name}-{uuid.uuid4().hex}")
-    try:
-        with os.fdopen(
-            os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w"
-        ) as output:
-            json.dump(value, output, indent=2)
-            output.write("\n")
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    replace_private(path, json.dumps(value, indent=2) + "\n")
 
 
 def instance(root: Path) -> dict:

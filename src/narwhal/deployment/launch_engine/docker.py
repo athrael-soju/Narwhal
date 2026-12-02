@@ -9,10 +9,11 @@ import time
 import uuid
 from pathlib import Path
 
+from narwhal.files import write_private
+
 from ...redaction import redact_secrets
 from .. import stages
 from .plan import container_options, credentials, read_env
-from .runtime import write_private
 
 DOCKER_LOGS_SECONDS = 120
 

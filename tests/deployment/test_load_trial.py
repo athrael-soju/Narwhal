@@ -14,6 +14,7 @@ import httpx
 
 from narwhal.deployment import balancer
 from narwhal.deployment import load_trial as trial
+from narwhal.files import digest as file_digest
 
 WORKLOAD = {
     "schema": 1,
@@ -467,8 +468,8 @@ class AccountingTests(unittest.TestCase):
                 errors.getvalue(),
             )
             manifest = json.loads((root / "run/manifest.json").read_text())
-            self.assertEqual(manifest["helper_sha256"], trial.digest(Path(trial.__file__)))
-            self.assertEqual(manifest["workload_sha256"], trial.digest(root / "seed/workload.json"))
+            self.assertEqual(manifest["helper_sha256"], file_digest(Path(trial.__file__)))
+            self.assertEqual(manifest["workload_sha256"], file_digest(root / "seed/workload.json"))
             rows = [
                 json.loads(row) for row in (root / "run/requests.jsonl").read_text().splitlines()
             ]

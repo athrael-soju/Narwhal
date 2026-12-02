@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, NoReturn
+
+from narwhal.files import digest as file_digest
 
 from ..contracts import PROFILES, validate_document, versioned
 from ..provenance import stamp
@@ -75,11 +76,7 @@ def _read_evidence(
             continue
         try:
             path = next(
-                (
-                    path
-                    for path in candidates
-                    if hashlib.sha256(path.read_bytes()).hexdigest() == source.get("samples_sha256")
-                ),
+                (path for path in candidates if file_digest(path) == source.get("samples_sha256")),
                 None,
             )
         except OSError as exc:

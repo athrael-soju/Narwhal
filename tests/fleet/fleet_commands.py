@@ -18,8 +18,8 @@ import yaml
 
 from narwhal import command
 from narwhal.deployment import run_record
-from narwhal.deployment.hosts import write_private
 from narwhal.deployment.role_env import write_environment
+from narwhal.files import write_private
 from narwhal.fleet import cli as fleet_cli
 from narwhal.fleet import record
 from narwhal.fleet.routers import RouterClient

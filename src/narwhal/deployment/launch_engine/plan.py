@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
+from narwhal.files import digest, regular_file_digest, write_private
+
 from ...runtime.control_token import ROUTER_TOKEN_ENV
 from .backend import (
     EngineLauncher,
@@ -23,15 +25,7 @@ from .backend import (
     plan_launcher,
 )
 from .checkpoint import checkpoint_status, file_status, inspect_checkpoint, json_digest
-from .runtime import (
-    KEYED,
-    code_digest,
-    digest,
-    keyed_digest,
-    regular_file_digest,
-    salt_file,
-    write_private,
-)
+from .runtime import KEYED, code_digest, keyed_digest, salt_file
 from .settings import KV_SIDE_CHANNEL_PORT_ENV, switch
 
 BACKENDS = ("container", "kubernetes", "native")

@@ -6,8 +6,8 @@ import msgpack
 
 from narwhal.backends.vllm.attestation import MODEL_DIMENSIONS_CAPTURE_TAG, NIXL_CAPTURE_TAG
 from narwhal.deployment.launch_engine.plan import option
-from narwhal.deployment.launch_engine.runtime import digest
 from narwhal.engines.kv_events import CacheCleared, RemovedBlocks, StoredBlocks
+from narwhal.files import digest
 from tests.backends.contract import CONTAINER_STARTED_S, ContractFixtures, EngineAnswers
 from tests.deployment.fixtures import runtime, vllm_check_output
 

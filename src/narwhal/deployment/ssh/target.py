@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import math
 import posixpath
@@ -20,6 +19,8 @@ from urllib.parse import urlsplit
 
 from narwhal import provenance
 from narwhal.engines.attestation import AttestationDocument, launch_digest
+from narwhal.files import digest as file_digest
+from narwhal.files import write_private
 
 from ...observability.stack.start.services import (
     DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
@@ -74,7 +75,6 @@ from ..inputs import (
 from ..launch_engine.backend import cache_capture, launcher, transfer_measurement
 from ..launch_engine.evidence import CheckFailed
 from ..launch_engine.start import USED_RECORDS
-from ..private_files import write_private
 from ..reconcile import reconcile
 from ..remote import Container, ImageShell
 from ..reuse import Read, host_fingerprint
@@ -248,10 +248,6 @@ def host_fingerprints(read: Read) -> dict[str, Any]:
         )
         for role in manifest["roles"]
     }
-
-
-def _digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _json(path: Path) -> Any:
@@ -515,7 +511,7 @@ class Deployment:
     def fabric_plan(
         self, env: Mapping[str, str], remote_dir: str, roles: Path, groups: Path
     ) -> fabric.Fabric:
-        cache = (str(roles), _digest(groups))
+        cache = (str(roles), file_digest(groups))
         if self._fabric is None or self._fabric[0] != cache:
             hosts = load_hosts(Path(env["NARWHAL_HOSTS"]), env)
             found = fabric.load(hosts, {"remote_dir": remote_dir}, roles, env, groups)
@@ -793,7 +789,7 @@ class Deployment:
                 "launch": {
                     "host": self.owner(role).id,
                     "directory": launch,
-                    "plan_sha256": _digest(context.directory / "launch.json"),
+                    "plan_sha256": file_digest(context.directory / "launch.json"),
                 }
             }
         )
@@ -1029,7 +1025,7 @@ class Deployment:
             )
             .split()[0]
         )
-        if installed != _digest(fleet_path):
+        if installed != file_digest(fleet_path):
             problems.append(
                 "runs/deployment/fleet.json on the router host differs from the one the images "
                 "stage copied; restore it, or run images again"
@@ -1536,7 +1532,7 @@ class Deployment:
         fleet = context.outputs("fleet-limits") / "fleet.json"
         engines = {role: context.product("engine_identity", role) for role in self.engines()}
         unit_settings = {"url": url, "standby_of": peer, "lease": lease_options}
-        state = {"fleet_sha256": _digest(fleet), "engines": engines, "settings": unit_settings}
+        state = {"fleet_sha256": file_digest(fleet), "engines": engines, "settings": unit_settings}
         if primary:
             self._stop_other_lease_standby(context, ssh, lease_options)
         previous = context.previous
@@ -1666,7 +1662,7 @@ class Deployment:
         env, remote_dir, package = self.package_of(context)
         fleet = context.outputs("fleet-limits") / "fleet.json"
         engines = {role: context.product("engine_identity", role) for role in self.engines()}
-        state = {"fleet_sha256": _digest(fleet), "engines": engines, "settings": {"url": url}}
+        state = {"fleet_sha256": file_digest(fleet), "engines": engines, "settings": {"url": url}}
         previous = context.previous
         if previous is not None and previous["status"] == PASSED:
             kept = self._readmit(context, host, units, previous, state, url)

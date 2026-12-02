@@ -27,10 +27,10 @@ from narwhal.deployment.hosts import (
     RemoteTimeout,
     bounded,
     load_hosts,
-    replace_private,
     stage_limit,
 )
 from narwhal.deployment.launch_engine import checkpoint
+from narwhal.files import replace_private
 from tests.deployment import fleet_files
 from tests.deployment.deploy_hosts import environment
 from tests.deployment.sshd_fixtures import SSHD_LIKE

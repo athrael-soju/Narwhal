@@ -17,6 +17,7 @@ import httpx
 from narwhal import processes
 from narwhal.engines.attestation import EngineIdentity, fetch_engine_identity
 from narwhal.engines.host_process import process_clock
+from narwhal.files import digest, write_private
 from narwhal.redaction import redact_secrets
 from narwhal.runtime.listeners import check_http_bind
 
@@ -34,7 +35,6 @@ from .launch_engine.plan import (
     read_env,
     remove_kv_events_directory,
 )
-from .launch_engine.runtime import digest, write_private
 from .launch_engine.start import (
     READY_SECONDS,
     distinct_roles_and_ports,

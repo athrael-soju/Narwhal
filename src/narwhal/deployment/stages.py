@@ -18,26 +18,12 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from narwhal import processes
+from narwhal.files import replace_private
 
 
 def write_evidence(path: Path, record: dict) -> None:
     """Replace a private record at mode 0600, so a crash leaves the old or the new record whole."""
-    temporary = path.with_name(f".{path.name}-{uuid.uuid4().hex}")
-    try:
-        with os.fdopen(
-            os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w"
-        ) as output:
-            output.write(json.dumps(record, indent=2) + "\n")
-            output.flush()
-            os.fsync(output.fileno())
-        temporary.replace(path)
-        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
-    finally:
-        temporary.unlink(missing_ok=True)
+    replace_private(path, json.dumps(record, indent=2) + "\n")
 
 
 class StageTimeout(ValueError):

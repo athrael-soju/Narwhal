@@ -30,7 +30,6 @@ from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.graph import StageGraph
 from narwhal.deployment.launch_engine.backend import cache_capture, launcher
 from narwhal.deployment.launch_engine.plan import prepare
-from narwhal.deployment.launch_engine.runtime import digest
 from narwhal.deployment.launch_engine.settings import KV_SIDE_CHANNEL_PORT_ENV
 from narwhal.deployment.launch_engine.start import READY_SECONDS
 from narwhal.deployment.run_record import key
@@ -50,6 +49,7 @@ from narwhal.deployment.runner import (
 )
 from narwhal.deployment.supervision import ProcessGroup, ProcessGroups, ProcessSpec, stop_timeout
 from narwhal.engines.attestation import AttestationDocument, launch_digest
+from narwhal.files import digest
 from narwhal.profiling.model import nominal_profile
 from narwhal.profiling.store import ProfileStore
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV, token_problem

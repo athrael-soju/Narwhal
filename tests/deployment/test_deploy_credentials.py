@@ -12,8 +12,8 @@ from narwhal.deployment import (
     images,
     run_record,
 )
-from narwhal.deployment.launch_engine.runtime import digest
 from narwhal.deployment.ssh import target as deploy
+from narwhal.files import digest
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 from tests.deployment import fleet_files

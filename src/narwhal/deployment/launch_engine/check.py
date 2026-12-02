@@ -6,6 +6,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from narwhal.files import digest, write_once
+
 from .. import stages
 from .backend import plan_launcher
 from .docker import docker
@@ -22,7 +24,6 @@ from .plan import (
     read_env,
     requires_remote_code,
 )
-from .runtime import digest, write_once
 from .verdict import verdict
 
 CONTAINER_LAUNCHER = f"{HOOK_MOUNT}/launch_engine.py"

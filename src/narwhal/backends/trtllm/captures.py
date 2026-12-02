@@ -4,9 +4,10 @@ import json
 import re
 from pathlib import Path
 
+from narwhal.files import digest, write_private
+
 from ...deployment.launch_engine.check import require_checked
 from ...deployment.launch_engine.docker import docker
-from ...deployment.launch_engine.runtime import digest, write_private
 from . import plan as policy
 
 # Each rank of the serving container writes its own layout record here.

@@ -20,10 +20,10 @@ from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.launch_engine.backend import EngineLauncher, cache_capture
 from narwhal.deployment.launch_engine.check import check
 from narwhal.deployment.launch_engine.plan import load, prepare
-from narwhal.deployment.launch_engine.runtime import digest
 from narwhal.deployment.launch_engine.start import start
 from narwhal.engines.host_process import started_at_seconds
 from narwhal.engines.kv_events import CacheEvent
+from narwhal.files import digest
 from tests.deployment.fixtures import launcher_inputs
 from tests.deployment.pod_fixtures import RDMA_TRANSFER, kubernetes_env
 from tools.measurement import simulated_engine as sim

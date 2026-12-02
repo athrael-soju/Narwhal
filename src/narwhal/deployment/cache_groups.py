@@ -12,10 +12,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from narwhal.files import digest
+
 from .fabric_budget import TRANSFER_SCHEMA
 from .launch_engine.backend import cache_capture, launcher, transfer_measurement
 from .launch_engine.evidence import evidence_directory, write_json
-from .launch_engine.runtime import digest
 
 if TYPE_CHECKING:
     from .runner import StageContext

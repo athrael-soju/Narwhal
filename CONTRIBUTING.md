@@ -206,6 +206,7 @@ To contribute a Narwhal dev template for a new small CUDA GPU, follow the checks
 | The Gateway API Inference Extension endpoint picker                                 | `gateway/`                                            |
 | The `narwhal` root command, command results, and shared command options and failure messages | `command.py`, `command_results.py`, `cli_support.py` |
 | Credential redaction for command results, diagnostic bundles and deploy messages  | `redaction.py`                                        |
+| Process identity from `/proc`, owner-only file writes, and file digests            | `processes.py`, `files.py`                            |
 | Serving entry point, versioned document contracts, the Kubernetes API group, the installed version and build identity, and shared types | `cli.py`, `contracts.py`, `provenance.py`, `types.py` |
 
 Paths are relative to `src/narwhal/`. Put each change in the package that implements the operation or holds the state.
@@ -371,7 +372,6 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/runner.py` | Stage runner: skips, reruns, attempts and cancellation |
 | `deployment/commands.py` | Time limits, interruption and failures of a stage's commands, on any target |
 | `deployment/inputs.py` | `InputError`, the input variables, settings and SLO limits that every target reads |
-| `deployment/private_files.py` | Owner-only file writes that refuse a symbolic link |
 | `deployment/stages.py` | Bounded helper processes and their output |
 | `deployment/stage_worker.py` | The subreaper that holds one helper tree until release |
 | `deployment/reuse.py` | Evidence of an earlier run directory that a new run reuses |

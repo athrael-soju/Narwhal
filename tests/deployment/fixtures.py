@@ -19,7 +19,7 @@ from narwhal.deployment.launch_engine import check as launch_check
 from narwhal.deployment.launch_engine import docker as launch_docker
 from narwhal.deployment.launch_engine import start as launch_start
 from narwhal.deployment.launch_engine.plan import model_files
-from narwhal.deployment.launch_engine.runtime import digest
+from narwhal.files import digest
 
 VLLM_HOOK = load_backend("vllm").launcher().cache_hook
 # Launcher modules whose functions call `docker`.

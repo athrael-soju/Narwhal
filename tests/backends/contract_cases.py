@@ -32,7 +32,6 @@ from narwhal.deployment.launch_engine import kubernetes
 from narwhal.deployment.launch_engine.backend import EngineLauncher, cache_capture
 from narwhal.deployment.launch_engine.check import check, read_checked
 from narwhal.deployment.launch_engine.plan import load as load_plan
-from narwhal.deployment.launch_engine.runtime import digest
 from narwhal.deployment.launch_engine.settings import SWITCHES, mapped_flags
 from narwhal.deployment.launch_engine.start import start
 from narwhal.deployment.native_engine import start_shared
@@ -41,6 +40,7 @@ from narwhal.engines.client import EngineClient, InferenceProbe, ProbeLeg
 from narwhal.engines.connector import KvConnector, PrefillResult, RendezvousConnector
 from narwhal.engines.role_switch import FixedRoles, RoleSwitcher, restore_roles
 from narwhal.engines.stream import sse_token_bearing
+from narwhal.files import digest
 from narwhal.serving.completion import completion_body_error
 from narwhal.types import Role, RoleModel
 from tests.backends.contract import (

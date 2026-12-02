@@ -6,6 +6,8 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from narwhal.files import digest
+
 from ...config import EngineContract
 from ...contracts import ATTESTATION, versioned
 from ...engines.attestation import AttestationDocument
@@ -16,7 +18,6 @@ from ..launch_engine.backend import (
     plan_launcher,
 )
 from ..launch_engine.plan import check_model_files, model_file_changed
-from ..launch_engine.runtime import digest
 from .evidence import (
     LiveEngine,
     checked_plan,

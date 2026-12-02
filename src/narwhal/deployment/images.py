@@ -12,12 +12,15 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from narwhal.files import digest as file_digest
+from narwhal.files import write_private
+
 from ..backends import DEFAULT_BACKEND
 from ..observability.stack.start import services
 from ..runtime.control_token import ROUTER_TOKEN_ENV
 from . import release_manifest
 from .engine_launch import check_hardware, expose_colocated_gpus, load_launches, profiling_limits
-from .hosts import HOST_CAUSE, ROUTER_ROLES, SSH, Host, write_private
+from .hosts import HOST_CAUSE, ROUTER_ROLES, SSH, Host
 from .inputs import node_number
 from .launch_engine.backend import launcher
 from .role_env import HELPER_DIRECTORY, helpers, select_values, write_environment
@@ -314,7 +317,7 @@ def archive(directory: Path, names: Sequence[str]) -> bytes:
 def copy(ssh: SSH, host: Host, directory: Path, remote: str, helper_names: Sequence[str]) -> None:
     """Copy `host`'s role files from `directory` into its deployment directory `remote`."""
     names = role_files(host, helper_names)
-    expected = {name: hashlib.sha256((directory / name).read_bytes()).hexdigest() for name in names}
+    expected = {name: file_digest(directory / name) for name in names}
     with tempfile.TemporaryDirectory(prefix="narwhal-roles-") as folder:
         payload = Path(folder) / "roles.tar"
         write_private(payload, archive(directory, names))
