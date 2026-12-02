@@ -18,9 +18,10 @@ from pathlib import Path
 import httpx
 
 from narwhal.config import FleetConfig
-from narwhal.deployment import native_engine, stages
 from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.launch_engine.start import gpu_memory
+from narwhal.deployment.pipeline import stages
+from narwhal.deployment.provision import native_engine
 from narwhal.diagnostics.check.evidence import verify_directed_kv_evidence
 from narwhal.engines import host_process
 from narwhal.files import digest, replace_private

@@ -19,7 +19,7 @@ from narwhal.backends.vllm.runtime import (
     runtime_model_dimensions,
     write_once,
 )
-from narwhal.deployment.fabric_budget import (
+from narwhal.deployment.capacity.fabric_budget import (
     Workload,
     budget,
     record_edge,

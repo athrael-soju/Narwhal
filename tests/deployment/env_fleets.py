@@ -10,14 +10,20 @@ from typing import Any
 
 import yaml
 
-from narwhal.deployment import (
-    discovery,
-    fabric_budget,
-    fleet_resource,
-    fleet_spec,
-    model_fetch,
+from narwhal.deployment import model_fetch
+from narwhal.deployment.capacity import fabric_budget
+from narwhal.deployment.kubernetes import inputs as k8s_inputs
+from narwhal.deployment.kubernetes import target
+from narwhal.deployment.kubernetes.cli import Built, _derived_problems
+from narwhal.deployment.launch_engine.kubernetes import (
+    API_KEY_SECRET_ENV,
+    SIDECAR_IMAGE_ENV,
+    api_key_secret,
 )
-from narwhal.deployment.fleet_resource import (
+from narwhal.deployment.launch_engine.plan import API_KEY_ENV
+from narwhal.deployment.provision import discovery
+from narwhal.deployment.spec import fleet_resource, fleet_spec
+from narwhal.deployment.spec.fleet_resource import (
     API_VERSION,
     CONTROL_TOKEN_SECRET_ENV,
     FABRIC_IMAGE_ENV,
@@ -34,17 +40,15 @@ from narwhal.deployment.fleet_resource import (
     TIMEOUT_ENV,
     stage_timeout_env,
 )
-from narwhal.deployment.fleet_spec import PASSWORDS, SECRET_KEYS
-from narwhal.deployment.inputs import CALIBRATION, MARGIN, PROFILE, SLO, InputError, node_number
-from narwhal.deployment.kubernetes import inputs as k8s_inputs
-from narwhal.deployment.kubernetes import target
-from narwhal.deployment.kubernetes.cli import Built, _derived_problems
-from narwhal.deployment.launch_engine.kubernetes import (
-    API_KEY_SECRET_ENV,
-    SIDECAR_IMAGE_ENV,
-    api_key_secret,
+from narwhal.deployment.spec.fleet_spec import PASSWORDS, SECRET_KEYS
+from narwhal.deployment.spec.inputs import (
+    CALIBRATION,
+    MARGIN,
+    PROFILE,
+    SLO,
+    InputError,
+    node_number,
 )
-from narwhal.deployment.launch_engine.plan import API_KEY_ENV
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 
 DEFAULT_SECRETS = "config/fleet-secrets.yaml"

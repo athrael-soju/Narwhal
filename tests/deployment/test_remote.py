@@ -20,8 +20,8 @@ import httpx
 import uvicorn
 
 from narwhal.deployment import host_http, remote
-from narwhal.deployment.hosts import HOST_CAUSE, Host, RemoteError
-from narwhal.deployment.role_env import write_environment
+from narwhal.deployment.spec.hosts import HOST_CAUSE, Host, RemoteError
+from narwhal.deployment.spec.role_env import write_environment
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from narwhal.runtime.lifecycle.records import ValidationOutcome
 from narwhal.runtime.witness import SIGNATURE_HEADER

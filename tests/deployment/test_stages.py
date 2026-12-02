@@ -11,8 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal import processes
-from narwhal.deployment import stages
 from narwhal.deployment.launch_engine import docker as launch_docker
+from narwhal.deployment.pipeline import stages
 from tests.process_guard import alive
 
 

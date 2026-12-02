@@ -16,9 +16,9 @@ from typing import Any
 
 from narwhal import provenance
 from narwhal.config.loading import load as load_fleet
-from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.launch_engine.start import gpu_memory
+from narwhal.deployment.provision.engine_launch import selected_launch
 from narwhal.files import digest, write_private
 from narwhal.runtime.listeners import check_engine_bind
 

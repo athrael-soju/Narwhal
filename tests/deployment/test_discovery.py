@@ -17,8 +17,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.backends.sglang import discovery as sglang_discovery
-from narwhal.deployment import fleet_resource, inspection_probe
-from narwhal.deployment.discovery import (
+from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.launch_engine.accelerators import (
+    HCA_COUNTERS_MISSING,
+    hca_counter_errors,
+)
+from narwhal.deployment.launch_engine.plan import build, conv_state_layers, image_environment
+from narwhal.deployment.provision import inspection_probe
+from narwhal.deployment.provision.discovery import (
     PROBE,
     build_records,
     check_hca_counters,
@@ -29,16 +35,11 @@ from narwhal.deployment.discovery import (
     service_url,
     start_roles,
 )
-from narwhal.deployment.engine_launch import load_launches
-from narwhal.deployment.hosts import load_hosts
-from narwhal.deployment.images import write_roles
-from narwhal.deployment.kubernetes import target as kubernetes_target
-from narwhal.deployment.launch_engine.accelerators import (
-    HCA_COUNTERS_MISSING,
-    hca_counter_errors,
-)
-from narwhal.deployment.launch_engine.plan import build, conv_state_layers, image_environment
-from narwhal.deployment.role_env import select_values
+from narwhal.deployment.provision.engine_launch import load_launches
+from narwhal.deployment.provision.images import write_roles
+from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.hosts import load_hosts
+from narwhal.deployment.spec.role_env import select_values
 from tests.deployment.inspection_fakes import (
     KNOWN_HOSTS,
     FakeInspectionSSH,
@@ -129,7 +130,7 @@ class DiscoveryTests(unittest.TestCase):
             env["NARWHAL_MODEL_PATH"] = env["NARWHAL_MODEL_DIR"] + "/weights.gguf"
             out = root / "discovery"
             with (
-                patch("narwhal.deployment.discovery.SSH", GgufInspectionSSH),
+                patch("narwhal.deployment.provision.discovery.SSH", GgufInspectionSSH),
                 redirect_stdout(io.StringIO()),
             ):
                 discover(env, out)
@@ -187,7 +188,7 @@ class DiscoveryTests(unittest.TestCase):
                 env = environment(root)
                 env["NARWHAL_MODEL_PATH"] = path
                 with (
-                    patch("narwhal.deployment.discovery.SSH", GgufInspectionSSH),
+                    patch("narwhal.deployment.provision.discovery.SSH", GgufInspectionSSH),
                     redirect_stdout(io.StringIO()),
                     self.assertRaisesRegex(ValueError, message),
                 ):
@@ -204,7 +205,7 @@ class DiscoveryTests(unittest.TestCase):
                     NARWHAL_MODEL_PATH=env["NARWHAL_MODEL_DIR"] + "/weights.gguf",
                 )
                 with (
-                    patch("narwhal.deployment.discovery.SSH", GgufInspectionSSH),
+                    patch("narwhal.deployment.provision.discovery.SSH", GgufInspectionSSH),
                     redirect_stdout(io.StringIO()),
                     self.assertRaisesRegex(ValueError, f"{label} serves a model directory"),
                 ):
@@ -406,8 +407,11 @@ class DiscoveryTests(unittest.TestCase):
             root = Path(folder)
             skipped = ["engine-1 on node-1: same-host HCA check skipped"]
             with (
-                patch("narwhal.deployment.discovery.SSH", FakeInspectionSSH),
-                patch("narwhal.deployment.discovery.check_hca_counters", return_value=skipped),
+                patch("narwhal.deployment.provision.discovery.SSH", FakeInspectionSSH),
+                patch(
+                    "narwhal.deployment.provision.discovery.check_hca_counters",
+                    return_value=skipped,
+                ),
                 redirect_stdout(io.StringIO()) as printed,
             ):
                 discover(environment(root), root / "discovery")
@@ -498,7 +502,7 @@ class DiscoveryTests(unittest.TestCase):
             out = root / "discovery"
             self.assertFalse((root / "config").exists())
             with (
-                patch("narwhal.deployment.discovery.SSH", FakeInspectionSSH),
+                patch("narwhal.deployment.provision.discovery.SSH", FakeInspectionSSH),
                 redirect_stdout(io.StringIO()),
             ):
                 discover(env, out)
@@ -541,7 +545,7 @@ class DiscoveryTests(unittest.TestCase):
                 self.assertEqual(file.stat().st_mode & 0o777, 0o600)
                 self.assertNotIn("private-test-password", file.read_text())
             old = Path(env["NARWHAL_FLEET"]).read_bytes()
-            with patch("narwhal.deployment.discovery.SSH") as ssh:
+            with patch("narwhal.deployment.provision.discovery.SSH") as ssh:
                 with self.assertRaisesRegex(ValueError, "Archive previous"):
                     discover(env, root / "another-discovery")
                 ssh.assert_not_called()
@@ -559,7 +563,7 @@ class DiscoveryTests(unittest.TestCase):
             root = Path(folder)
             env = sglang_environment(root)
             with (
-                patch("narwhal.deployment.discovery.SSH", SglangInspectionSSH),
+                patch("narwhal.deployment.provision.discovery.SSH", SglangInspectionSSH),
                 redirect_stdout(io.StringIO()),
             ):
                 discover(env, root / "discovery")
@@ -742,7 +746,7 @@ class DiscoveryTests(unittest.TestCase):
             root = Path(folder)
             env = environment(root)
             with (
-                patch("narwhal.deployment.discovery.SSH", DifferentCheckpointSSH),
+                patch("narwhal.deployment.provision.discovery.SSH", DifferentCheckpointSSH),
                 redirect_stdout(io.StringIO()),
                 self.assertRaisesRegex(ValueError, "checkpoint file config.json differs"),
             ):
@@ -777,7 +781,7 @@ class DiscoveryTests(unittest.TestCase):
             threading.Thread(target=interrupt, daemon=True).start()
             began = time.monotonic()
             with (
-                patch("narwhal.deployment.discovery.SSH", SlowCheckpointSSH),
+                patch("narwhal.deployment.provision.discovery.SSH", SlowCheckpointSSH),
                 redirect_stdout(io.StringIO()),
                 self.assertRaises(KeyboardInterrupt),
             ):
@@ -825,7 +829,7 @@ class DiscoveryTests(unittest.TestCase):
                 if not named:
                     del env["NARWHAL_FABRIC_INTERFACE"]
                 with (
-                    patch("narwhal.deployment.discovery.SSH", DualStack),
+                    patch("narwhal.deployment.provision.discovery.SSH", DualStack),
                     redirect_stdout(io.StringIO()),
                 ):
                     discover(env, root / "discovery")
@@ -968,7 +972,7 @@ class DiscoveryTests(unittest.TestCase):
                 with (
                     self.subTest(value=value),
                     patch.dict(env, {"NARWHAL_SSH_KNOWN_HOSTS": value}),
-                    patch("narwhal.deployment.discovery.SSH") as ssh,
+                    patch("narwhal.deployment.provision.discovery.SSH") as ssh,
                     self.assertRaisesRegex(ValueError, "Set NARWHAL_SSH_KNOWN_HOSTS"),
                 ):
                     discover(env, root / "discovery")
@@ -978,14 +982,14 @@ class DiscoveryTests(unittest.TestCase):
                 with (
                     self.subTest(name=name),
                     patch.dict(env, {name: str(trust)}),
-                    patch("narwhal.deployment.discovery.SSH") as ssh,
+                    patch("narwhal.deployment.provision.discovery.SSH") as ssh,
                     self.assertRaisesRegex(ValueError, "Select distinct private configuration"),
                 ):
                     discover(env, root / "discovery")
                 ssh.assert_not_called()
                 self.assertEqual(trust.read_text(), KNOWN_HOSTS)
             with (
-                patch("narwhal.deployment.discovery.SSH", FakeInspectionSSH),
+                patch("narwhal.deployment.provision.discovery.SSH", FakeInspectionSSH),
                 redirect_stdout(io.StringIO()),
             ):
                 discover(env, root / "discovery")
@@ -1009,14 +1013,14 @@ class DiscoveryTests(unittest.TestCase):
                 with (
                     self.subTest(name=name, value=value),
                     patch.dict(env, {name: value}),
-                    patch("narwhal.deployment.discovery.SSH") as ssh,
+                    patch("narwhal.deployment.provision.discovery.SSH") as ssh,
                     self.assertRaisesRegex(ValueError, "set NARWHAL_MODEL_TREE_SHA256 to the"),
                 ):
                     discover(env, root / "discovery")
                 ssh.assert_not_called()
             env["NARWHAL_MODEL_TREE_SHA256"] = "e" * 64
             with (
-                patch("narwhal.deployment.discovery.SSH", FakeInspectionSSH),
+                patch("narwhal.deployment.provision.discovery.SSH", FakeInspectionSSH),
                 redirect_stdout(io.StringIO()),
                 self.assertRaisesRegex(
                     ValueError,

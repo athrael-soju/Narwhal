@@ -8,7 +8,7 @@ from pathlib import Path
 
 from narwhal.files import digest, write_once
 
-from .. import stages
+from ..pipeline import stages
 from .backend import plan_launcher
 from .docker import docker
 from .plan import (

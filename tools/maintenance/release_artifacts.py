@@ -35,8 +35,8 @@ if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
 from narwhal import backends
-from narwhal.deployment import release_manifest
-from narwhal.deployment.release_manifest import Chart, Image, Manifest, Platform
+from narwhal.deployment.spec import release_manifest
+from narwhal.deployment.spec.release_manifest import Chart, Image, Manifest, Platform
 
 CHARTS = release_manifest.CHARTS
 VERSION = release_manifest.VERSION

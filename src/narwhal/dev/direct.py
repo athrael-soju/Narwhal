@@ -14,7 +14,7 @@ from typing import Any
 from narwhal import provenance
 from narwhal.backends import load as load_backend
 from narwhal.config.loading import load as load_fleet
-from narwhal.deployment.direct_start import DirectStart
+from narwhal.deployment.provision.direct_start import DirectStart
 from narwhal.files import digest, write_private
 
 from .template import _check_free_ports

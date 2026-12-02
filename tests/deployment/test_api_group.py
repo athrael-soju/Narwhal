@@ -16,7 +16,7 @@ from typing import Any
 import yaml
 
 from narwhal import contracts
-from narwhal.deployment import fleet_resource, kubernetes_controller
+from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import (
     cli as kubernetes_cli,
 )
@@ -33,6 +33,7 @@ from narwhal.deployment.kubernetes import (
     target as kubernetes_target,
 )
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
+from narwhal.deployment.spec import fleet_resource
 from narwhal.runtime import kubernetes_lease
 from tests.deployment import chart_fixtures
 from tests.deployment.chart_rendering import CHART, ROOT

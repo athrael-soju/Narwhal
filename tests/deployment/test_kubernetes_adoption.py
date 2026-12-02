@@ -12,13 +12,14 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from narwhal.deployment import fabric, fleet_resource
-from narwhal.deployment.hosts import Host
+from narwhal.deployment.capacity import fabric
 from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import target as kubernetes_target
-from narwhal.deployment.runner import Stop
+from narwhal.deployment.pipeline.runner import Stop
+from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.hosts import Host
 from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,
     JOB,

@@ -16,8 +16,9 @@ import httpx
 
 from narwhal.backends import load
 from narwhal.backends.llamacpp.dev import PROBE_OUTPUT_TOKENS, LlamacppDirect
-from narwhal.deployment import direct_start, native_engine, run_record
-from narwhal.deployment.direct_start import DirectEngine, NominalFigures, measure
+from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.provision import direct_start, native_engine
+from narwhal.deployment.provision.direct_start import DirectEngine, NominalFigures, measure
 from narwhal.dev import direct, launch, lifecycle, template
 from narwhal.dev.template import _check_free_ports
 from narwhal.profiling.store import ProfileStore

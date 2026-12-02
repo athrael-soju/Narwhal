@@ -14,11 +14,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import narwhal
-from narwhal.deployment import fleet_resource
 from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
+from narwhal.deployment.spec import fleet_resource
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment.fleet_objects import unpacked
 from tests.deployment.kubernetes_cluster import (

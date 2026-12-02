@@ -20,13 +20,14 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from xml.sax.saxutils import escape
 
-from narwhal.deployment import fleet_resource, inputs, model_fetch, model_host, release_manifest
-from narwhal.deployment import inputs as deploy_inputs
-from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
+from narwhal.deployment import model_fetch, model_host
 from narwhal.deployment.kubernetes import objects as kubernetes_objects
 from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine import checkpoint
 from narwhal.deployment.model_fetch import FetchError, Source
+from narwhal.deployment.pipeline.deploy_graph import DEPLOY_GRAPH
+from narwhal.deployment.spec import fleet_resource, inputs, release_manifest
+from narwhal.deployment.spec import inputs as deploy_inputs
 from narwhal.deployment.ssh import target as deploy
 from narwhal.files import write_private
 from tests.deployment import deploy_hosts

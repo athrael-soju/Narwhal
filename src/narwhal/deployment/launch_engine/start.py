@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 from narwhal.files import digest, write_private
 
 from ...engines.host_process import started_at_seconds
-from .. import stages
+from ..pipeline import stages
 from .backend import cache_capture, plan_launcher
 from .check import read_checked, require_checked
 from .docker import _docker_owner, container_output, docker, run_runtime_script

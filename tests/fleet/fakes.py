@@ -12,7 +12,7 @@ from typing import Any
 
 import httpx
 
-from narwhal.deployment.hosts import Host, RemoteError
+from narwhal.deployment.spec.hosts import Host, RemoteError
 
 TOKEN = "0123456789abcdef" * 4
 ROUTER_A = "http://router-a.invalid:8000"

@@ -2,8 +2,8 @@
 
 The field tables of docs/deploy/NarwhalFleet.md come from the `NarwhalFleet` schema. The
 mapping table of docs/operate/04-Upgrade-and-Validate.md comes from `fleet_spec.MAPPING`.
-Run it after changing `SCHEMA` in `src/narwhal/deployment/fleet_resource.py` or the mapping in
-`src/narwhal/deployment/fleet_spec.py`. With `--check` it changes nothing and exits 1 when a
+Run it after changing `SCHEMA` in `src/narwhal/deployment/spec/fleet_resource.py` or the mapping in
+`src/narwhal/deployment/spec/fleet_spec.py`. With `--check` it changes nothing and exits 1 when a
 page differs. The unit suite runs that check.
 """
 
@@ -16,18 +16,18 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from narwhal.deployment import fleet_resource, fleet_spec
+from narwhal.deployment.spec import fleet_resource, fleet_spec
 
 ROOT = Path(__file__).resolve().parents[2]
 PAGE = ROOT / "docs/deploy/NarwhalFleet.md"
-SOURCE = "SCHEMA in src/narwhal/deployment/fleet_resource.py"
+SOURCE = "SCHEMA in src/narwhal/deployment/spec/fleet_resource.py"
 BEGIN = (
     f"<!-- Generated from {SOURCE} by tools/maintenance/fleet_reference_doc.py. "
     "Edit the schema, then run the tool. -->"
 )
 END = "<!-- End of the generated field tables. -->"
 MAPPING_PAGE = ROOT / "docs/operate/04-Upgrade-and-Validate.md"
-MAPPING_SOURCE = "MAPPING in src/narwhal/deployment/fleet_spec.py"
+MAPPING_SOURCE = "MAPPING in src/narwhal/deployment/spec/fleet_spec.py"
 MAPPING_BEGIN = (
     f"<!-- Generated from {MAPPING_SOURCE} by tools/maintenance/fleet_reference_doc.py. "
     "Edit the mapping, then run the tool. -->"

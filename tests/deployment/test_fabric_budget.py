@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from narwhal.deployment.fabric_budget import (
+from narwhal.deployment.capacity.fabric_budget import (
     TRANSFER_SCHEMA,
     Workload,
     budget,

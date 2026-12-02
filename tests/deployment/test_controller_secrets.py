@@ -8,13 +8,14 @@ import time
 from typing import ClassVar
 from unittest.mock import patch
 
-from narwhal.deployment import fleet_resource, kubernetes_controller, release_manifest
+from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.kubernetes_controller import (
     VALIDATING_ADMISSION_POLICY_BINDING,
     Settings,
 )
+from narwhal.deployment.spec import fleet_resource, release_manifest
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import kubernetes_cluster
 from tests.deployment.controllers import (

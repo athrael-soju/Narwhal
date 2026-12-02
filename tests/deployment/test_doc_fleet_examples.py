@@ -10,7 +10,7 @@ from typing import Any
 
 import yaml
 
-from narwhal.deployment import fleet_resource
+from narwhal.deployment.spec import fleet_resource
 from tests.deployment import chart_schema
 from tools.maintenance import release_artifacts
 

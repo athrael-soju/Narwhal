@@ -14,7 +14,7 @@ from pathlib import Path
 import httpx
 
 from narwhal.deployment import load_trial as trial
-from narwhal.deployment.reconcile import metric_values
+from narwhal.deployment.ssh.reconcile import metric_values
 from narwhal.observability.metrics import exposition
 from tools.measurement.simulated_engine import ACTIVE_METRIC
 

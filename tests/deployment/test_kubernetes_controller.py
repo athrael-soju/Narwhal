@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from narwhal.deployment import fleet_resource, kubernetes_controller
+from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import target as kubernetes_target
@@ -16,6 +16,7 @@ from narwhal.deployment.kubernetes_controller import (
     Controller,
     Settings,
 )
+from narwhal.deployment.spec import fleet_resource
 from narwhal.observability.metrics.deployment import read_status, render_deployment
 from narwhal.runtime import kubernetes_lease
 from tests.deployment.controllers import JOBS, ControllerTest

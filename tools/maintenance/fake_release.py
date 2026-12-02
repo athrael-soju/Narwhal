@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from narwhal.deployment import release_manifest
+from narwhal.deployment.spec import release_manifest
 
 INDEX = "sha256:" + "a" * 64
 PLATFORM_MANIFEST = "sha256:" + "b" * 64

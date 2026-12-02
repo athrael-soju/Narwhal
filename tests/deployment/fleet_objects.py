@@ -9,10 +9,10 @@ import re
 from pathlib import Path
 from typing import Any
 
-from narwhal.deployment import fleet_resource
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes.objects import ApiKey, Fleet, GateJob, Owner, Routers
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
+from narwhal.deployment.spec import fleet_resource
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import chart_fixtures
 

@@ -17,24 +17,20 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ... import command_results as results
-from .. import (
-    cache_groups,
-    deploy_init,
-    deployment_status,
-    discovery,
-    fabric,
-    feasibility,
-    fleet_resource,
-    fleet_spec,
-    model_fetch,
-    progress,
-    remote,
-    run_record,
-    supervision,
-    topology,
+from .. import model_fetch, remote
+from ..capacity import cache_groups, fabric, feasibility
+from ..capacity.estimate import (
+    UNDERIVED,
+    Estimated,
+    config_path,
+    estimate,
+    estimate_field,
+    workstation_config,
 )
-from .. import inputs as deploy_inputs
-from ..command_rows import (
+from ..capacity.estimate import priced as price_env
+from ..launch_engine.plan import launch_dtype, unloadable_dtype
+from ..pipeline import deployment_status, progress, run_record, supervision
+from ..pipeline.command_rows import (
     RUNS,
     access_logs,
     decision_rows,
@@ -47,27 +43,15 @@ from ..command_rows import (
     stage_rows,
     stopped_stages,
 )
-from ..command_rows import until as until_stage
-from ..deploy_graph import DEPLOY_GRAPH, TRIAL_STAGE
-from ..estimate import (
-    UNDERIVED,
-    Estimated,
-    config_path,
-    estimate,
-    estimate_field,
-    workstation_config,
-)
-from ..estimate import priced as price_env
-from ..hosts import SSH, Host, RemoteError, RemoteTimeout, SignalStop, load_hosts
-from ..launch_engine.plan import launch_dtype, unloadable_dtype
-from ..runner import (
-    RunCancelled,
-    RunLocked,
-    StageFailed,
-    check_source,
-    stage_result,
-    stale_notice,
-)
+from ..pipeline.command_rows import until as until_stage
+from ..pipeline.commands import RemoteError, RemoteTimeout
+from ..pipeline.deploy_graph import DEPLOY_GRAPH, TRIAL_STAGE
+from ..pipeline.run_record import RunLocked
+from ..pipeline.runner import RunCancelled, StageFailed, check_source, stage_result, stale_notice
+from ..provision import discovery
+from ..spec import deploy_init, fleet_resource, fleet_spec, topology
+from ..spec import inputs as deploy_inputs
+from ..spec.hosts import SSH, Host, SignalStop, load_hosts
 from . import inputs as ssh_inputs
 from . import listen_ports
 from . import target as stage_run

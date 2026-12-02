@@ -7,8 +7,8 @@ from importlib.metadata import EntryPoint, entry_points
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from ..deployment.direct_start import DirectStart
     from ..deployment.launch_engine.backend import EngineLauncher
+    from ..deployment.provision.direct_start import DirectStart
     from ..engines.attestation import EngineIdentityReader
     from ..engines.connector import KvHandoff
     from ..engines.dialect import EngineDialect

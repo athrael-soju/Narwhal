@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from narwhal.deployment.reconcile import counter_deltas, metric_values, reconcile
+from narwhal.deployment.ssh.reconcile import counter_deltas, metric_values, reconcile
 from tools.measurement import benchmark_evidence, benchmark_runner
 from tools.measurement.rows import client_row
 

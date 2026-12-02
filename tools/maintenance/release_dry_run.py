@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
-from narwhal.deployment import release_manifest
+from narwhal.deployment.spec import release_manifest
 from tools.maintenance import release_artifacts
 
 REGISTRY_IMAGE = (

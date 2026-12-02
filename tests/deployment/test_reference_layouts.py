@@ -7,7 +7,7 @@ from typing import Any
 
 import yaml
 
-from narwhal.deployment import fleet_spec
+from narwhal.deployment.spec import fleet_spec
 from tests.deployment import deploy_hosts
 from tests.deployment.deploy_hosts import DeployCase
 from tests.deployment.workstations import WorkstationTest

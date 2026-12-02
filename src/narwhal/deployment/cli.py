@@ -15,33 +15,20 @@ from .. import command_results as results
 from ..cli_support import failure, positive_seconds
 from ..dev import target as local_target
 from ..dev.deploy_commands import local_command
-from . import (
-    action_env,
-    deploy_init,
-    fabric,
-    fleet_resource,
-    release_manifest,
-    remote,
-    run_record,
-    supervision,
-)
-from .action_env import ATTACH_ACTIONS
-from .command_rows import (
-    RUNS,
-    default_run,
-    invalid,
-)
-from .deploy_graph import DEPLOY_GRAPH, TRIAL_STAGE
-from .hosts import RemoteError, RemoteTimeout
+from . import remote
+from .capacity import fabric
 from .kubernetes import cli as kubernetes_cli
 from .kubernetes import target as kubernetes_target
 from .kubernetes.commands import CLUSTER_COMMANDS
 from .kubernetes.graph import KUBERNETES_GRAPH
-from .runner import (
-    HelpersSurvived,
-    RunLocked,
-    stale_notice,
-)
+from .pipeline import action_env, run_record, supervision
+from .pipeline.action_env import ATTACH_ACTIONS
+from .pipeline.command_rows import RUNS, default_run, invalid
+from .pipeline.commands import RemoteError, RemoteTimeout
+from .pipeline.deploy_graph import DEPLOY_GRAPH, TRIAL_STAGE
+from .pipeline.run_record import RunLocked
+from .pipeline.runner import HelpersSurvived, stale_notice
+from .spec import deploy_init, fleet_resource, release_manifest
 from .ssh import commands as ssh_commands
 from .ssh import target as stage_run
 from .ssh.commands import (

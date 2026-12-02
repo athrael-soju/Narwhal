@@ -16,7 +16,7 @@ from unittest.mock import patch
 from narwhal.backends import load
 from narwhal.backends.sglang import transfer_measure
 from narwhal.backends.sglang.transfer_measure import main, transfer_payload
-from narwhal.deployment.fabric_budget import TRANSFER_SCHEMA
+from narwhal.deployment.capacity.fabric_budget import TRANSFER_SCHEMA
 from narwhal.deployment.launch_engine.backend import transfer_measurement
 
 

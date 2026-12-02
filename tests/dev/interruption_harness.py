@@ -14,8 +14,9 @@ import httpx
 
 from narwhal import files
 from narwhal.backends.vllm import dev as vllm_dev
-from narwhal.deployment import native_engine, stages
-from narwhal.deployment.runner import Outcome
+from narwhal.deployment.pipeline import stages
+from narwhal.deployment.pipeline.runner import Outcome
+from narwhal.deployment.provision import native_engine
 from narwhal.dev import launch, lifecycle
 
 MODULE = "tests.dev.interruption_harness"

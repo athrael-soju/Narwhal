@@ -17,7 +17,7 @@ from ..launch_engine.backend import LiveModelDimensions, plan_launcher
 from ..launch_engine.check import read_checked
 from ..launch_engine.kubernetes import UID
 from ..launch_engine.plan import env_file_name, launch_headers, read_env
-from ..native_engine import native_identity, process_identity
+from ..provision.native_engine import native_identity, process_identity
 from .pod_engine import PodEngine, live_pod, model_config
 
 if TYPE_CHECKING:

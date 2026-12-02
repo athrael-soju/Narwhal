@@ -15,8 +15,6 @@ from unittest.mock import patch
 
 import httpx2
 
-from narwhal.deployment import fleet_resource
-from narwhal.deployment.fleet_resource import CLI_MANAGER, VolumePolicy
 from narwhal.deployment.kubernetes import (
     cli as kubernetes_cli,
 )
@@ -28,6 +26,8 @@ from narwhal.deployment.kubernetes import (
 )
 from narwhal.deployment.kubernetes.cluster import ApiCluster
 from narwhal.deployment.kubernetes.target import FLEET
+from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import CLI_MANAGER, VolumePolicy
 from narwhal.runtime.kubernetes_api import ApiClient, Connection, Kind
 from tests.deployment import fleet_files
 from tests.deployment.controllers import ControllerTest, Exited

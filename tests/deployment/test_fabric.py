@@ -16,8 +16,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from narwhal.deployment import fabric, fleet_resource, remote
-from narwhal.deployment.hosts import Host, RemoteError
+from narwhal.deployment import remote
+from narwhal.deployment.capacity import fabric
+from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.hosts import Host, RemoteError
 from tests.deployment.fabric_hosts import REMOTE_DIR, Fleet, address
 from tests.deployment.fleet_files import main
 from tests.process_guard import alive
@@ -510,8 +512,8 @@ class FailureTests(FabricTestCase):
         (home / "silent-server").touch()
         # The server never exits by itself, so the stop waits EXIT_TENTHS before it signals.
         with (
-            patch("narwhal.deployment.fabric.LISTEN_TENTHS", 5),
-            patch("narwhal.deployment.fabric.EXIT_TENTHS", 5),
+            patch("narwhal.deployment.capacity.fabric.LISTEN_TENTHS", 5),
+            patch("narwhal.deployment.capacity.fabric.EXIT_TENTHS", 5),
         ):
             self.fails(fleet, RemoteError, "the iperf3 server did not listen on port 5201")
         pid = int((home / "server-pid").read_text())
@@ -533,7 +535,7 @@ class FailureTests(FabricTestCase):
         )
         client.chmod(0o755)
         # The server waits for a client that never came, so the stop waits EXIT_TENTHS first.
-        with patch("narwhal.deployment.fabric.EXIT_TENTHS", 5):
+        with patch("narwhal.deployment.capacity.fabric.EXIT_TENTHS", 5):
             self.fails(fleet, RemoteError, "the iperf3 client exited with status 1")
         operations = [call[2] for call in fleet.ssh.calls]
         self.assertEqual(operations[-1], "node-1-to-node-2 engine-1-to-engine-2 iperf3 server stop")
@@ -662,8 +664,8 @@ class ImageShellTests(FabricTestCase):
         home = fleet.ssh.home("node-2")
         (home / "silent-server").touch()
         with (
-            patch("narwhal.deployment.fabric.LISTEN_TENTHS", 5),
-            patch("narwhal.deployment.fabric.EXIT_TENTHS", 5),
+            patch("narwhal.deployment.capacity.fabric.LISTEN_TENTHS", 5),
+            patch("narwhal.deployment.capacity.fabric.EXIT_TENTHS", 5),
             self.assertRaisesRegex(RemoteError, "the iperf3 server did not listen on port 5201"),
         ):
             self.qualify_in_image(fleet, [["engine-1", "engine-2"]])

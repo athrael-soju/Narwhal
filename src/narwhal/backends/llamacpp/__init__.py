@@ -13,7 +13,7 @@ from .kv_events import NoKvEvents
 from .metrics import LlamacppMetrics
 
 if TYPE_CHECKING:
-    from ...deployment.direct_start import DirectStart
+    from ...deployment.provision.direct_start import DirectStart
 
 
 def _direct() -> DirectStart:

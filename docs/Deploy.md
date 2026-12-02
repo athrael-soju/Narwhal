@@ -130,7 +130,7 @@ Some stages take turns:
 
 When an instance of a concurrent stage fails, running instances finish and keep their evidence, and no other instance starts. The next run reruns only the instances that did not pass.
 
-<!-- Generated from src/narwhal/deployment/deploy_graph.py by tools/maintenance/stage_graph_doc.py. Edit the graph, then run the tool. -->
+<!-- Generated from src/narwhal/deployment/pipeline/deploy_graph.py by tools/maintenance/stage_graph_doc.py. Edit the graph, then run the tool. -->
 
 | Stage | Runs | After | Reusable | Concurrent | Gate section |
 | --- | --- | --- | --- | --- | --- |

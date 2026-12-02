@@ -9,8 +9,8 @@ from typing import Any
 from unittest.mock import patch
 
 from narwhal import command
-from narwhal.deployment import fleet_resource, release_manifest
-from narwhal.deployment.release_manifest import ManifestError
+from narwhal.deployment.spec import fleet_resource, release_manifest
+from narwhal.deployment.spec.release_manifest import ManifestError
 from tools.maintenance.fake_release import (
     CHART,
     CONFIG,

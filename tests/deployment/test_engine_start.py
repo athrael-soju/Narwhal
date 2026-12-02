@@ -316,7 +316,7 @@ class SharedEngineStartTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as folder,
             patch(
-                "narwhal.deployment.stages.run",
+                "narwhal.deployment.pipeline.stages.run",
                 return_value=subprocess.CompletedProcess([], 0, "", "CUDA IPC failed\n"),
             ),
         ):

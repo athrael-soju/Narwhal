@@ -34,12 +34,14 @@ from ...observability.stack.start.stack import (
     project_name,
 )
 from ...runtime.witness import SIGNATURE_WINDOW_S
-from .. import images, remote, run_record, supervision
-from ..discovery import value
-from ..fabric_budget import TEST_PORT
-from ..hosts import SSH, Host
+from .. import remote
+from ..capacity.fabric_budget import TEST_PORT
 from ..model_fetch import SOURCE_ENV
-from ..topology import default_ports
+from ..pipeline import run_record, supervision
+from ..provision import images
+from ..provision.discovery import value
+from ..spec.hosts import SSH, Host
+from ..spec.topology import default_ports
 
 OPERATION = "check Docker, the fleet's ports and what its stages need"
 _ENGINE_PORTS = (

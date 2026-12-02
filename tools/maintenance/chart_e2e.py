@@ -37,12 +37,12 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(1, str(ROOT))
 
 from narwhal.config.loading import load as load_fleet
-from narwhal.deployment import fleet_resource
-from narwhal.deployment.direct_engine_set import direct_values, fleet_engines
 from narwhal.deployment.kubernetes import cli as kubernetes_cli
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import target as kubernetes_target
-from narwhal.deployment.role_env import read_environment
+from narwhal.deployment.provision.direct_engine_set import direct_values, fleet_engines
+from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.role_env import read_environment
 from narwhal.observability.metrics import exposition
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from narwhal.runtime.lease import holder_router
@@ -112,7 +112,7 @@ PROFILE_SCRIPT = """
 import base64, json, os, sys
 from pathlib import Path
 from narwhal.backends import load
-from narwhal.deployment.direct_start import measure
+from narwhal.deployment.provision.direct_start import measure
 from narwhal.profiling.model import nominal_profile
 from narwhal.profiling.store import ProfileStore
 fleet, runtime = json.loads(sys.argv[1]), json.loads(sys.argv[2])

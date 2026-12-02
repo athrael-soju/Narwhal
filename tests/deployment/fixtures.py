@@ -14,11 +14,11 @@ from unittest.mock import MagicMock, patch
 
 from narwhal.backends import load as load_backend
 from narwhal.backends.vllm import captures as launch_captures
-from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.launch_engine import check as launch_check
 from narwhal.deployment.launch_engine import docker as launch_docker
 from narwhal.deployment.launch_engine import start as launch_start
 from narwhal.deployment.launch_engine.plan import model_files
+from narwhal.deployment.provision.engine_launch import selected_launch
 from narwhal.files import digest
 
 VLLM_HOOK = load_backend("vllm").launcher().cache_hook

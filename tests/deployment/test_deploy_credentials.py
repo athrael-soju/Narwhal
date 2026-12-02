@@ -8,10 +8,8 @@ import os
 import stat
 
 from narwhal import command
-from narwhal.deployment import (
-    images,
-    run_record,
-)
+from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.provision import images
 from narwhal.deployment.ssh import target as deploy
 from narwhal.files import digest
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV

@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import yaml
 
-from narwhal.deployment import command_rows, run_record
+from narwhal.deployment.pipeline import command_rows, run_record
 from narwhal.fleet import cli as fleet_cli
 from narwhal.fleet import record
 from narwhal.fleet.routers import RouterClient

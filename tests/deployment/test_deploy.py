@@ -17,15 +17,12 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from narwhal.deployment import (
-    discovery,
-    feasibility,
-    hosts,
-    remote,
-    run_record,
-    supervision,
-)
-from narwhal.deployment import inputs as deploy_inputs
+from narwhal.deployment import remote
+from narwhal.deployment.capacity import feasibility
+from narwhal.deployment.pipeline import run_record, supervision
+from narwhal.deployment.provision import discovery
+from narwhal.deployment.spec import hosts
+from narwhal.deployment.spec import inputs as deploy_inputs
 from narwhal.deployment.ssh import inputs as ssh_inputs
 from narwhal.deployment.ssh import target as deploy
 from narwhal.observability.stack.start import cli as stack_cli

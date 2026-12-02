@@ -18,7 +18,7 @@ from typing import IO, Any
 from narwhal.files import digest as file_digest
 from narwhal.files import write_private
 
-from .hosts import HOST_CAUSE, SSH, Host
+from .spec.hosts import HOST_CAUSE, SSH, Host
 
 FILE = "narwhal-file "
 FILE_GZ = "narwhal-file-gz "
@@ -177,7 +177,7 @@ def supervised_argv(
     stop_timeout_s: int,
 ) -> tuple[str, ...]:
     """Return the host command that runs `argv` as the supervised container `name`."""
-    from .supervision import RUN_LABEL
+    from .pipeline.supervision import RUN_LABEL
 
     script = (
         f"fail() {{ printf '{HOST_CAUSE}%s\\n' \"$1\" >&2; exit 4; }}\n"
@@ -449,7 +449,7 @@ class ImageShell:
 
     def sample(self, plan: Any, where: str, sample: Any) -> bytes:
         """Run one fabric sample: the server on the destination, the client on the source."""
-        from . import fabric
+        from .capacity import fabric
 
         for host in (sample.source.host, sample.destination.host):
             fabric._listeners(plan, self, where, host)

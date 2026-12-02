@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from narwhal.deployment import fleet_resource, kubernetes_controller
+from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.kubernetes_controller import (
@@ -18,6 +18,7 @@ from narwhal.deployment.kubernetes_controller import (
     Controller,
     Settings,
 )
+from narwhal.deployment.spec import fleet_resource
 from narwhal.runtime.kubernetes_api import ApiClient, Connection
 from narwhal.runtime.kubernetes_lease import KubernetesLease
 from tests.deployment.kubernetes_cluster import (

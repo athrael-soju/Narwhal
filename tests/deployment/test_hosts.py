@@ -18,8 +18,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from narwhal.deployment import hosts, remote
-from narwhal.deployment.hosts import (
+from narwhal.deployment import remote
+from narwhal.deployment.launch_engine import checkpoint
+from narwhal.deployment.spec import hosts
+from narwhal.deployment.spec.hosts import (
     HOST_GRACE_S,
     SSH,
     Host,
@@ -29,7 +31,6 @@ from narwhal.deployment.hosts import (
     load_hosts,
     stage_limit,
 )
-from narwhal.deployment.launch_engine import checkpoint
 from narwhal.files import replace_private
 from tests.deployment import fleet_files
 from tests.deployment.deploy_hosts import environment
@@ -140,7 +141,7 @@ class SshTests(unittest.TestCase):
 
     def popen(self, result=(0, b"", b"")):
         return patch(
-            "narwhal.deployment.hosts.subprocess.Popen",
+            "narwhal.deployment.spec.hosts.subprocess.Popen",
             side_effect=lambda args, **kwargs: FakeProcess(self, result, args, **kwargs),
         )
 
@@ -794,8 +795,8 @@ class SshTests(unittest.TestCase):
 
         ssh = SSH(self.env, self.root / "logs")
         with (
-            patch("narwhal.deployment.hosts.subprocess.Popen", Exited),
-            patch("narwhal.deployment.hosts.os.killpg", gone),
+            patch("narwhal.deployment.spec.hosts.subprocess.Popen", Exited),
+            patch("narwhal.deployment.spec.hosts.os.killpg", gone),
             patch.object(SSH, "stop"),
             self.assertRaises(KeyboardInterrupt),
         ):
@@ -850,7 +851,7 @@ class SshTests(unittest.TestCase):
             path: f"trap '' TERM; sleep 30 & echo $! > {shlex.quote(str(path))}; wait"
             for path in (first, second)
         }
-        with self.sshd_like(), patch("narwhal.deployment.hosts.KILL_AFTER_S", 3):
+        with self.sshd_like(), patch("narwhal.deployment.spec.hosts.KILL_AFTER_S", 3):
             ssh = SSH(self.env, self.root / "logs")
             sent = self.interrupt_when(first, second)
             with self.assertRaises(KeyboardInterrupt):
@@ -949,7 +950,10 @@ class SshTests(unittest.TestCase):
         victim = self.root / "victim"
         victim.write_text("untouched\n")
         (records / token.hex).symlink_to(victim)
-        with self.sshd_like(), patch("narwhal.deployment.hosts.uuid.uuid4", return_value=token):
+        with (
+            self.sshd_like(),
+            patch("narwhal.deployment.spec.hosts.uuid.uuid4", return_value=token),
+        ):
             ssh = SSH(self.env, self.root / "logs")
             self.assertEqual(ssh.run(self.hosts[1], "access", "probe", "echo ran"), "ran")
         self.assertEqual(victim.read_text(), "untouched\n")
@@ -992,7 +996,7 @@ class SshTests(unittest.TestCase):
 
         with (
             self.sshd_like(),
-            patch("narwhal.deployment.hosts.subprocess.Popen", recording),
+            patch("narwhal.deployment.spec.hosts.subprocess.Popen", recording),
         ):
             ssh = SSH(self.env, self.root / "logs")
             runner = remote.SSHRunner(ssh, self.hosts[0], "sidecar-start")
@@ -1033,8 +1037,8 @@ class SshTests(unittest.TestCase):
                 self.subTest(timeout=tools, host=host.id, ignores_term=bool(ignore)),
                 patch.dict(os.environ, {"PATH": path}),
                 self.sshd_like(),
-                patch("narwhal.deployment.hosts.HOST_GRACE_S", 60.0),
-                patch("narwhal.deployment.hosts.KILL_AFTER_S", 1),
+                patch("narwhal.deployment.spec.hosts.HOST_GRACE_S", 60.0),
+                patch("narwhal.deployment.spec.hosts.KILL_AFTER_S", 1),
             ):
                 ssh = SSH(self.env, self.root / "logs")
                 started = time.monotonic()
@@ -1061,8 +1065,8 @@ class SshTests(unittest.TestCase):
             with (
                 self.subTest(host=host.id),
                 self.fake_ssh(body),
-                patch("narwhal.deployment.hosts.HOST_GRACE_S", 0.5),
-                patch("narwhal.deployment.hosts.STOP_LIMIT_S", 0.5),
+                patch("narwhal.deployment.spec.hosts.HOST_GRACE_S", 0.5),
+                patch("narwhal.deployment.spec.hosts.STOP_LIMIT_S", 0.5),
             ):
                 ssh = SSH(self.env, self.root / "logs")
                 with self.assertRaisesRegex(RemoteTimeout, f"^{host.id}: management access"):
@@ -1219,14 +1223,14 @@ class SshTests(unittest.TestCase):
                 self.assertEqual(askpass_answer(helper), (PASSWORD + "\n").encode())
             return SimpleNamespace(wait=lambda: 0)
 
-        with patch("narwhal.deployment.hosts.subprocess.Popen", side_effect=execute):
+        with patch("narwhal.deployment.spec.hosts.subprocess.Popen", side_effect=execute):
             for host in self.hosts:
                 ssh.tunnel(host, ["127.0.0.1:18000:127.0.0.1:8000"])
         self.assertEqual([args[0] for args in calls], ["ssh", "ssh"])
         self.assert_private_logs()
         with (
             patch(
-                "narwhal.deployment.hosts.subprocess.Popen",
+                "narwhal.deployment.spec.hosts.subprocess.Popen",
                 return_value=SimpleNamespace(wait=lambda: 255),
             ),
             self.assertRaisesRegex(RemoteError, "^node-1: blocked at service tunnel"),
@@ -1275,7 +1279,7 @@ class SshTests(unittest.TestCase):
     def test_role_shell_allocates_a_terminal(self):
         ssh = SSH(self.env, self.root / "logs")
         with patch(
-            "narwhal.deployment.hosts.subprocess.run",
+            "narwhal.deployment.spec.hosts.subprocess.run",
             return_value=subprocess.CompletedProcess([], 0),
         ) as run:
             ssh.shell(self.hosts[1], "exec bash -l")

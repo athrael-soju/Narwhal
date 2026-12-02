@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal import command
-from narwhal.deployment import fleet_spec
+from narwhal.deployment.spec import fleet_spec
 from narwhal.files import write_private
 from tests.deployment import env_fleets
 

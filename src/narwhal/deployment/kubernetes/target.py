@@ -45,38 +45,9 @@ from narwhal.runtime.lease import holder_router
 
 from ...redaction import redact_secrets
 from ...runtime.control_token import BASE64URL_CHARACTERS, GENERATE, HEX_DIGITS, ROUTER_TOKEN_ENV
-from .. import (
-    cache_groups,
-    deployment_status,
-    discovery,
-    fabric,
-    fleet_resource,
-    kubernetes_gate,
-    model_fetch,
-    release_manifest,
-    remote,
-    reuse,
-    run_record,
-    target_stages,
-    topology,
-)
+from .. import kubernetes_gate, model_fetch, remote
 from ..attestation_contract.pod_engine import CONTAINERS
-from ..deploy_graph import EDGE, ENGINE, GROUP
-from ..engine_launch import check_hardware, load_launches, profiling_limits
-from ..fleet_resource import (
-    CONTROL_TOKEN_SECRET_ENV,
-    ENGINE_KEY_SECRET,
-    FABRIC_IMAGE_ENV,
-    HAPROXY_ENV,
-    HAPROXY_IMAGE_ENV,
-    ROUTER_TOKEN_SECRET,
-    ROUTERS_ENV,
-    VolumePolicy,
-    spec_env,
-)
-from ..hosts import HOST_CAUSE, Host
-from ..inputs import InputError, node_number, settings
-from ..inspection_probe import SHARED
+from ..capacity import cache_groups, fabric
 from ..launch_engine import checkpoint as checkpoint_manifest
 from ..launch_engine import engine_set
 from ..launch_engine.accelerators import HCA_COUNTERS_MISSING
@@ -96,10 +67,10 @@ from ..launch_engine.kubernetes import (
     run_as,
 )
 from ..launch_engine.plan import API_KEY_ENV, gpu_transport
-from ..reuse import Read, host_fingerprint
-from ..role_env import HELPER_DIRECTORY, helpers, read_environment, select_values, write_environment
-from ..run_record import PASSED, key
-from ..runner import (
+from ..pipeline import deployment_status, run_record, target_stages
+from ..pipeline.deploy_graph import EDGE, ENGINE, GROUP
+from ..pipeline.run_record import PASSED, key
+from ..pipeline.runner import (
     Cancelled,
     Held,
     Input,
@@ -112,8 +83,33 @@ from ..runner import (
     Unobserved,
     check_directory,
 )
-from ..stages import StageTimeout
-from ..topology import GONE, SERVING_ENGINES, node_not_ready
+from ..pipeline.stages import StageTimeout
+from ..provision import discovery, reuse
+from ..provision.engine_launch import check_hardware, load_launches, profiling_limits
+from ..provision.inspection_probe import SHARED
+from ..provision.reuse import Read, host_fingerprint
+from ..spec import fleet_resource, release_manifest, topology
+from ..spec.fleet_resource import (
+    CONTROL_TOKEN_SECRET_ENV,
+    ENGINE_KEY_SECRET,
+    FABRIC_IMAGE_ENV,
+    HAPROXY_ENV,
+    HAPROXY_IMAGE_ENV,
+    ROUTER_TOKEN_SECRET,
+    ROUTERS_ENV,
+    VolumePolicy,
+    spec_env,
+)
+from ..spec.hosts import HOST_CAUSE, Host
+from ..spec.inputs import InputError, node_number, settings
+from ..spec.role_env import (
+    HELPER_DIRECTORY,
+    helpers,
+    read_environment,
+    select_values,
+    write_environment,
+)
+from ..spec.topology import GONE, SERVING_ENGINES, node_not_ready
 from . import objects as kubernetes_objects
 from .cluster import (
     NAMESPACE,

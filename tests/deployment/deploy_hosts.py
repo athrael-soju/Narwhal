@@ -20,13 +20,15 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from narwhal.deployment import release_manifest, remote, supervision, target_stages
-from narwhal.deployment.hosts import Host, RemoteError, stage_limit
-from narwhal.deployment.role_env import write_environment
+from narwhal.deployment import remote
+from narwhal.deployment.pipeline import supervision, target_stages
+from narwhal.deployment.pipeline.supervision import DockerContainer, Observation, Supervisor
+from narwhal.deployment.spec import release_manifest
+from narwhal.deployment.spec.hosts import Host, RemoteError, stage_limit
+from narwhal.deployment.spec.role_env import write_environment
 from narwhal.deployment.ssh import commands as ssh_commands
 from narwhal.deployment.ssh import listen_ports
 from narwhal.deployment.ssh import target as deploy
-from narwhal.deployment.supervision import DockerContainer, Observation, Supervisor
 from narwhal.files import write_private
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN

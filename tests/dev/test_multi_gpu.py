@@ -16,8 +16,8 @@ import httpx
 from narwhal.backends.vllm import dev as vllm_dev
 from narwhal.config import FleetConfig
 from narwhal.config.loading import read_engine_spec
-from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.launch_engine.plan import option
+from narwhal.deployment.provision.engine_launch import selected_launch
 from narwhal.dev import launch, lifecycle, template
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV, token_problem
 from narwhal.runtime.lifecycle import leave

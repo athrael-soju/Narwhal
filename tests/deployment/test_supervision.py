@@ -10,8 +10,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from narwhal.deployment import native_engine, remote, supervision
-from narwhal.deployment.supervision import (
+from narwhal.deployment import remote
+from narwhal.deployment.pipeline import supervision
+from narwhal.deployment.pipeline.supervision import (
     RUN_LABEL,
     STOP_GRACE_SECONDS,
     Containers,
@@ -27,6 +28,7 @@ from narwhal.deployment.supervision import (
     run_local,
     stop_timeout,
 )
+from narwhal.deployment.provision import native_engine
 
 from .fixtures import process_group_with_worker
 
@@ -440,7 +442,7 @@ class ProcessGroupTests(unittest.TestCase):
             return started[-1]
 
         with (
-            patch("narwhal.deployment.supervision.subprocess.Popen", side_effect=popen),
+            patch("narwhal.deployment.pipeline.supervision.subprocess.Popen", side_effect=popen),
             patch.object(native_engine, "process_identity", side_effect=ValueError("exited")),
             self.assertRaisesRegex(ValueError, "exited"),
         ):
