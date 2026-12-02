@@ -549,6 +549,10 @@ class Deployment:
 
     # Live checks return the recorded value, `Refreshed` after a passed restart, None once gone.
 
+    def publish_status(self) -> list[str]:
+        """Write and upload the run's status; return a warning for each host it missed."""
+        return self.status.publish_status()
+
     def down(self) -> list[dict[str, Any]]:
         """Stop what this run started, newest first, and return what stopped."""
         return self.teardown.down()
