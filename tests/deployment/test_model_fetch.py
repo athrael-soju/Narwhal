@@ -329,7 +329,9 @@ class SourceTests(unittest.TestCase):
 
     def test_redaction_covers_the_token_and_each_of_its_parts(self):
         text = f"failed with {S3_TOKEN} and AKIDEXAMPLE"
-        self.assertEqual(model_fetch.redact(text, S3_TOKEN), "failed with [token] and [token]")
+        self.assertEqual(
+            model_fetch.redact(text, S3_TOKEN), "failed with [REDACTED] and [REDACTED]"
+        )
         self.assertEqual(model_fetch.redact(text, None), text)
 
     def test_the_signature_matches_the_aws_example(self):

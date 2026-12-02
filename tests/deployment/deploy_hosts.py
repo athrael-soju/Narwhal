@@ -148,6 +148,10 @@ class _Group:
         return self.roles[0]
 
 
+# The operations whose answer is empty when they succeed.
+QUIET_OPERATIONS = frozenset({"create the attempt directory"})
+
+
 class Fleet:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -203,6 +207,8 @@ class Fleet:
         self.monitoring_command = ""
         self.monitoring_listing = ""
         self.overhead_problem: str | None = None
+        # The config.json engine 1's host holds, which `plan` reads for its first-token estimate.
+        self.model_config: dict[str, Any] | None = None
         self.active_router = "node-1"
         self.prefix_caching: bool | None = False
         self.kv_layout = "HND"
@@ -1044,7 +1050,15 @@ class _SSH:
             fleet.verified.append(operation)
             if fleet.fail_verify:
                 raise RemoteError(host.id, stage, operation, self.log(host), ": stubbed")
-        return ""
+            return ""
+        if operation == "read the model's config.json":
+            if fleet.model_config is None:
+                cause = ": cat: config.json: No such file or directory"
+                raise RemoteError(host.id, stage, operation, self.log(host), cause)
+            return json.dumps(fleet.model_config)
+        if operation in QUIET_OPERATIONS or operation.startswith("wait for "):
+            return ""
+        raise AssertionError(f"unscripted SSH operation {operation!r}")
 
     def _local(self, remote_path: str) -> Path:
         parts = Path(remote_path).parts

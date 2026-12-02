@@ -859,6 +859,24 @@ class DeployTests(unittest.TestCase):
         self.assertIn("sidecar-start[engine-2]", self.ran(result))
         self.assertEqual(self.fleet.calls["start sidecar-2"], 2)
 
+    def test_plan_estimates_from_the_config_json_engine_1_s_host_holds(self):
+        self.fleet.model_config = {
+            "hidden_size": 2048,
+            "num_hidden_layers": 24,
+            "num_attention_heads": 16,
+            "num_key_value_heads": 4,
+            "intermediate_size": 5632,
+            "vocab_size": 32000,
+            "max_position_embeddings": 32768,
+            "torch_dtype": "bfloat16",
+        }
+        code, result = self.deploy("plan")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["data"]["estimate"]["verdict"], "fits")
+        self.assertFalse(
+            [note for note in result["data"]["notes"] if "no first-token budget" in note]
+        )
+
     def test_plan_reads_a_restarted_unit_without_running_its_check(self):
         self.deploy("run")
         self.fleet.restart_unit("sidecar-2")
@@ -1042,6 +1060,12 @@ class DeployTests(unittest.TestCase):
         start = self.run / "stages/router-start/node-1/attempt-2/router.json"
         lease = json.loads(start.read_text())["lease"]
         self.assertEqual((lease["holder"], lease["live"]), ("node-1:old", False))
+
+    def test_the_lease_names_the_router_of_a_host_id_with_a_colon(self):
+        host = hosts.Host("node-1:8000", "NODE_1_SSH", None, ("router",))
+        holds = deploy.Deployment._holds
+        self.assertTrue(holds({"holder": "node-1:8000:4f2a"}, host))
+        self.assertFalse(holds({"holder": "node-1:4f2a"}, host))
 
     def test_a_cold_start_after_a_long_stop_starts_the_primary_at_once(self):
         self.fleet.lease_expired_ago = 3600.0

@@ -5,7 +5,6 @@ from __future__ import annotations
 import copy
 import functools
 import hashlib
-import inspect
 import json
 import math
 import os
@@ -46,8 +45,9 @@ from narwhal.runtime.kubernetes_api import (
     OutcomeUnknown,
     Unavailable,
 )
+from narwhal.runtime.lease import holder_router
 
-from ..command_results import redact_secrets
+from ..redaction import redact_secrets
 from ..serving.control_token import BASE64URL_CHARACTERS, GENERATE, HEX_DIGITS, ROUTER_TOKEN_ENV
 from . import (
     cache_groups,
@@ -91,11 +91,12 @@ from .fleet_resource import (
 from .fleet_resource import MAX_ENGINES as MAX_NODE_COUNT
 from .graph import INPUT as INPUT_FACT
 from .hosts import HOST_CAUSE, SSH, Host, replace_private, write_private
+from .inspection_probe import SHARED
 from .kubernetes_graph import KUBERNETES_GRAPH
 from .kubernetes_objects import GateJob, Owner, controlled
 from .launch_engine import checkpoint as checkpoint_manifest
 from .launch_engine import engine_set
-from .launch_engine.accelerators import HCA_COUNTERS_MISSING, driver_identity, gpu_inventory
+from .launch_engine.accelerators import HCA_COUNTERS_MISSING
 from .launch_engine.backend import (
     CacheRegistration,
     ModelFormats,
@@ -118,7 +119,7 @@ from .launch_engine.kubernetes import (
     run_as,
     sidecar_user,
 )
-from .launch_engine.plan import API_KEY_ENV, checkpoint_dtype, conv_state_layers, gpu_transport
+from .launch_engine.plan import API_KEY_ENV, gpu_transport
 from .reuse import Read, host_fingerprint
 from .role_env import HELPER_DIRECTORY, helpers, read_environment, select_values, write_environment
 from .run_record import PASSED, key
@@ -913,7 +914,6 @@ TOOL_ERROR = re.compile(
     re.IGNORECASE,
 )
 PROTOCOL = re.compile(r"narwhal(?:-[a-z]+)* .*|narwhal(?:-[a-z]+)*")
-ASSIGNED_SECRET = re.compile(r"(?i)\b(\w*(?:KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL)\w*=)\S+")
 TOOL_LINE_CHARS = 300
 
 
@@ -947,7 +947,7 @@ def _tool_line(line: str) -> str:
     The line is printable, has credentials redacted and is at most `TOOL_LINE_CHARS` long.
     """
     text = "".join(ch if ch.isprintable() else "?" for ch in line)
-    text = ASSIGNED_SECRET.sub(r"\1[REDACTED]", redact_secrets(text))
+    text = redact_secrets(text)
     if len(text) > TOOL_LINE_CHARS:
         text = text[: TOOL_LINE_CHARS - 3] + "..."
     return text
@@ -1026,40 +1026,12 @@ def unschedulable(pod: Mapping[str, Any]) -> str | None:
 
 
 POD_PROBE = (
-    inspect.getsource(conv_state_layers)
-    + inspect.getsource(checkpoint_dtype)
-    + inspect.getsource(gpu_inventory)
-    + inspect.getsource(driver_identity)
+    SHARED
     + r"""
-import hashlib, json, os, re, subprocess, sys
+import os, re
 from importlib.metadata import distributions
-from pathlib import Path
 
-inputs = json.load(sys.stdin)
-
-
-def command(args):
-    result = subprocess.run(args, capture_output=True, text=True)
-    if result.returncode:
-        raise RuntimeError("Inspection failed: " + args[0])
-    return result.stdout
-
-
-model_path = Path(inputs["model_dir"]) / "config.json"
-model_bytes = model_path.read_bytes()
-model = json.loads(model_bytes)
-tokenizer_path = Path(inputs["model_dir"]) / "tokenizer_config.json"
-tokenizer = json.loads(tokenizer_path.read_text()) if tokenizer_path.is_file() else {}
-
-
-def has_custom_code(value):
-    if isinstance(value, dict):
-        return bool(value.get("auto_map")) or any(has_custom_code(item) for item in value.values())
-    if isinstance(value, list):
-        return any(has_custom_code(item) for item in value)
-    return False
-
-
+model = model_facts(inputs["model_dir"])
 wanted = re.compile(inputs["packages"])
 packages = {
     d.metadata["Name"].lower(): d.version
@@ -1067,28 +1039,16 @@ packages = {
     if wanted.fullmatch(d.metadata["Name"].lower())
 }
 runtime, gpus, common_devices = gpu_inventory(command)
-allowed = tuple(inputs["environment_prefixes"])
-environment = {}
 # The Job's own variables are the image's, apart from the ones the runner set.
-for name, value in sorted(os.environ.items()):
-    if name in inputs["job_environment"] or name in inputs["managed_environment"]:
-        continue
-    if name.startswith(allowed) or name in ("LD_LIBRARY_PATH", "PYTHONPATH"):
-        if not any(
-            word in name
-            for word in ("PASSWORD", "TOKEN", "SECRET", "API_KEY", "SSH", "SKIP_COMPAT")
-        ):
-            environment[name] = value
-text_model = model.get("text_config", model)
+environment = image_environment(
+    sorted(os.environ.items()),
+    tuple(inputs["environment_prefixes"]),
+    {*inputs["job_environment"], *inputs["managed_environment"]},
+)
 print(
     json.dumps(
         {
-            "model_sha256": hashlib.sha256(model_bytes).hexdigest(),
-            "requires_trust_remote_code": has_custom_code(model) or has_custom_code(tokenizer),
-            "conv_state_layers": conv_state_layers(model),
-            "multimodal": any(key in model for key in ("vision_config", "audio_config")),
-            "model_dtype": checkpoint_dtype(model),
-            "max_model_len": text_model.get("max_position_embeddings", 16384),
+            **model,
             "packages": packages,
             "runtime": runtime,
             "gpus": gpus,
@@ -1911,7 +1871,7 @@ def lease_holder(lease: Mapping[str, Any] | None, routers: Mapping[str, Mapping[
     holder = str(spec.get("holderIdentity") or "")
     if not holder:
         return f"the Lease {kubernetes_objects.ROUTER_LEASE} names no holder"
-    pod = holder.partition(":")[0]
+    pod = holder_router(holder)
     if pod not in routers:
         return f"the Lease holder {holder} is no router pod"
     acquired = _instant(str(spec.get("acquireTime") or ""))

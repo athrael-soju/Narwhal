@@ -12,7 +12,7 @@ import httpx
 
 from narwhal import cli
 from narwhal.runtime import standby
-from narwhal.runtime.lease import LeaseError
+from narwhal.runtime.lease import LeaseError, LeaseOptions
 from narwhal.runtime.witness import (
     DEFAULT_MAX_TTL_S,
     NONCE_HEADER,
@@ -670,13 +670,7 @@ class ServeOptionsTests(unittest.TestCase):
         # The first start's lease signs with this host's real clock, so A signs with it too.
         pair.gate = Gate(CONTROL_TOKEN)
         pair.a.lease._wall_clock = time.time
-        args = argparse.Namespace(
-            kubernetes_lease="",
-            lease_url=URL,
-            lease_ttl=TTL,
-            lease_safety_margin=MARGIN,
-            standby_max_handoff_age=30.0,
-        )
+        args = argparse.Namespace(kubernetes_lease="", standby_max_handoff_age=30.0)
 
         def first_start() -> bool:
             transport = Network(pair, Link())
@@ -689,7 +683,10 @@ class ServeOptionsTests(unittest.TestCase):
                 patch.object(httpx.Client, "__init__", client),
                 patch.dict("os.environ", {"NARWHAL_ROUTER_TOKEN": CONTROL_TOKEN}),
             ):
-                return cli._first_start(args)
+                options = LeaseOptions(url=URL, ttl_s=TTL, safety_margin_s=MARGIN)
+                lease = options.build("first-start", CONTROL_TOKEN)
+                assert lease is not None
+                return cli._first_start(lease, args)
 
         self.assertTrue(first_start())
         pair.a.lease.claim()

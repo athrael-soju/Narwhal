@@ -29,7 +29,7 @@ from typing import Any
 from ..cli_support import add_version_argument
 from ..contracts import WITNESS, ContractVersionError, validate_document, versioned
 from ..serving.control_token import read_token, signature_matches
-from .lease import FENCE_CLOCK
+from .lease import FENCE_CLOCK, holder_router
 
 log = logging.getLogger("narwhal.witness")
 
@@ -389,7 +389,7 @@ class Witness:
         return {
             "epoch": self.epoch,
             "holder": self.holder,
-            "router": self.holder.rsplit(":", 1)[0],
+            "router": holder_router(self.holder),
             "ttl_s": self.ttl_s,
             # Negative once expired, by how long; counted from this start after a restart.
             "remaining_s": round(self.expires - now, 6) if held else 0.0,

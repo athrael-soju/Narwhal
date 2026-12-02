@@ -28,7 +28,8 @@ from narwhal.deployment import (
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.runtime import kubernetes_lease
 from tests.deployment import chart_fixtures
-from tests.deployment.test_helm_chart import CHART, HELM, ROOT
+from tests.deployment.test_helm_chart import CHART, ROOT
+from tests.tools import HELM, needs_helm
 
 GROUP = contracts.API_GROUP
 OTHER = "narwhal.example.org"
@@ -287,7 +288,7 @@ class AnotherGroup(unittest.TestCase):
         }
         self.assertEqual(gates, {f"{OTHER}/placement"})
 
-    @unittest.skipUnless(HELM, "needs helm")
+    @needs_helm
     def test_the_chart_renders_the_other_group(self):
         assert HELM is not None
         with tempfile.TemporaryDirectory() as directory:

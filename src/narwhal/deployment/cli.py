@@ -48,7 +48,6 @@ from . import trial as capacity
 from .deploy_graph import DEPLOY_GRAPH
 from .hosts import SSH, Host, RemoteError, RemoteTimeout, SignalStop, load_hosts
 from .kubernetes_graph import KUBERNETES_GRAPH
-from .launch_engine.evidence import CheckFailed
 from .launch_engine.plan import launch_dtype, unloadable_dtype
 from .role_env import read_environment
 from .runner import (
@@ -58,6 +57,7 @@ from .runner import (
     StageFailed,
     check_directory,
     check_source,
+    stage_result,
     stale_notice,
 )
 
@@ -1488,21 +1488,6 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     return 0
 
 
-def _stage_failure(error: StageFailed) -> tuple[str, str, int]:
-    """Return the command result of a failed stage. A rejected check is a failed gate.
-
-    A host step that exits 1 was rejected by its gate; any other failure stopped the stage.
-    """
-    if error.record["status"] == run_record.TIMEOUT:
-        return "error", "stage_timeout", 4
-    cause = error.__cause__
-    if isinstance(cause, (fabric.BelowBudget, CheckFailed)) or (
-        isinstance(cause, remote.StepFailed) and cause.context["exit_status"] == 1
-    ):
-        return "failed_gate", "gate_failed", 1
-    return "error", "operation_failed", 4
-
-
 def _unsigned(args: argparse.Namespace) -> str:
     """Return the note `plan` and `run` print each time `--skip-signature-check` applies."""
     return (
@@ -1770,7 +1755,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
     except StageFailed as error:
         failure = error.record["failure"]
         recovery = target.recovery_url(failure["recovery"])
-        status, code, exit_code = _stage_failure(error)
+        status, code, exit_code = stage_result(error.record, error.__cause__)
         failed: dict[str, Any] = {"run": str(directory), "failed_stage": error.key}
         if error.others:
             failed["also_failed"] = list(error.others)

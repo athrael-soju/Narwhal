@@ -26,9 +26,10 @@ Install the pre-commit hooks:
 .venv/bin/pre-commit install
 ```
 
-Run the local checks:
+Run the local checks. `make check` builds the documentation, so install its tools first:
 
 ```bash
+make docs-setup
 make check
 ```
 
@@ -50,7 +51,7 @@ These targets run the checks:
 
 | Command                    | Action                                                                                                                                         |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `make check`               | Runs publication, version metadata and backend boundary checks, Ruff lint and formatting, mypy, unit tests, and the documentation link checker |
+| `make check`               | Runs what CI's `checks` job runs: publication, version metadata and backend boundary checks, Ruff lint and formatting, mypy, `make chart-check`, unit tests, the documentation link checker and `make docs-build` |
 | `make lint`, `make format` | Runs Ruff in check mode and reports lint and formatting errors                                                                                 |
 | `make types`               | Runs mypy on the `narwhal` package in `src/` with the settings in `pyproject.toml`, and fails on untyped function definitions                  |
 | `make publication`         | Scans the Git index for private files, files that `.gitignore` ignores, and private key material                                               |
@@ -85,7 +86,6 @@ To run the remote CI on a pull request, tick **Run CI** in its description. It r
 On the GitHub-hosted runners, the suite covers:
 
 - `make check`
-- `make chart-check`
 - the unit suite and installed-wheel checks on Python 3.11 through 3.15
 - the documentation build and unit suite from an extracted source distribution on Python 3.12
 
@@ -112,9 +112,9 @@ Run `make chart-e2e` by hand after a change to any of these:
 - the router or HAProxy objects
 - the router lease
 
-`make chart-e2e` needs Docker and about 3 GB of memory, so CI does not run it. The chart tests in `tests/deployment/test_helm_chart.py` also run in `make test` when helm is installed.
+`make chart-e2e` needs Docker and about 3 GB of memory, so CI does not run it. The tests that render the chart skip without helm in `make test` and `make unit`, and fail without it in `make check`.
 
-`tests/observability/test_engine_state_promql.py` runs promtool from the Prometheus image pinned in `src/narwhal/observability/stack/compose.yml`, or a `promtool` on `PATH` of the same major version. It skips when neither is available.
+The `tests/observability/test_*_promql.py` modules run promtool from the Prometheus image pinned in `src/narwhal/observability/stack/compose.yml`, or a `promtool` on `PATH` of the same major version. They skip when neither is available, and fail when Docker does not run promtool within two minutes. `REQUIRE_TOOLS` names the tools whose tests fail rather than skip when the tool is missing: `make check` sets `helm`, and CI sets `helm,promtool`.
 
 To measure the router's per-request bookkeeping cost, run `python tools/measurement/bookkeeping_bench.py`. It prints one JSON line per measurement with the median microseconds per call. `--calls` sets the calls per round (default 20000) and `--rounds` the rounds (default 7).
 
@@ -199,6 +199,7 @@ To contribute a Narwhal dev template for a new small CUDA GPU, follow the checks
 | Engine backend registry and backend implementations                                 | `backends/`, `backends/<name>/`                       |
 | The Gateway API Inference Extension endpoint picker                                 | `gateway/`                                            |
 | Command results, CLI error rendering, and shared command options                    | `command_results.py`, `cli_errors.py`, `cli_support.py` |
+| Credential redaction for command results, diagnostic bundles and deploy messages  | `redaction.py`                                        |
 | Serving entry point, versioned document contracts, the Kubernetes API group, build identity, and shared types | `cli.py`, `contracts.py`, `provenance.py`, `types.py` |
 
 Paths are relative to `src/narwhal/`. Put each change in the package that implements the operation or holds the state. Other code loads a backend with `narwhal.backends.load`.
@@ -258,6 +259,7 @@ Import each name from the subpackage module that defines it.
 | `deployment/hosts.py`                                                        | Host inventory, SSH with pinned host keys, and remote command time limits |
 | `deployment/listen_ports.py`                                                 | The ports a fleet listens on by host, and `plan`'s check of what holds them |
 | `deployment/discovery.py`                                                    | Host discovery and the generated deployment configuration                |
+| `deployment/inspection_probe.py`                                             | The probe source that SSH discovery and the Kubernetes discovery pod share |
 | `deployment/role_env.py`                                                     | Role environments and the helper snapshots of each backend               |
 | `deployment/images.py`                                                       | The `images` stage: release images and role files on SSH hosts           |
 | `deployment/cache_groups.py`                                                 | Cache-equivalence groups of the engine roles                             |

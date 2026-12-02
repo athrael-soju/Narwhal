@@ -20,56 +20,22 @@ from ..types import RoleModel
 from . import topology
 from .engine_launch import load_launches
 from .hosts import SSH, Host, load_hosts, parallel, write_private
+from .inspection_probe import SHARED
 from .launch_engine import checkpoint as checkpoint_manifest
 from .launch_engine.accelerators import (
     HCA_COUNTERS_MISSING,
-    driver_identity,
-    gpu_inventory,
     hca_counter_errors,
 )
 from .launch_engine.backend import ModelFormats, engine_backend
-from .launch_engine.plan import checkpoint_dtype, conv_state_layers, model_context_length
 from .role_env import select_values, write_environment
 from .topology import PROBE as TOPOLOGY_PROBE
 
 PROBE = (
-    inspect.getsource(conv_state_layers)
-    + inspect.getsource(model_context_length)
-    + inspect.getsource(checkpoint_dtype)
-    + inspect.getsource(gpu_inventory)
-    + inspect.getsource(driver_identity)
+    SHARED
     + inspect.getsource(hca_counter_errors)
     + r'''
-import hashlib, json, re, subprocess, sys
-from pathlib import Path
-
-inputs = json.load(sys.stdin)
-
-
-def command(args):
-    result = subprocess.run(args, capture_output=True, text=True)
-    if result.returncode:
-        raise RuntimeError("Inspection failed: " + args[0])
-    return result.stdout
-
-
 image = json.loads(command(["docker", "image", "inspect", inputs["image"]]))[0]
-model_path = Path(inputs["model_dir"]) / "config.json"
-model_bytes = model_path.read_bytes()
-model = json.loads(model_bytes)
-tokenizer_path = Path(inputs["model_dir"]) / "tokenizer_config.json"
-tokenizer = json.loads(tokenizer_path.read_text()) if tokenizer_path.is_file() else {}
-
-
-def has_custom_code(value):
-    if isinstance(value, dict):
-        return bool(value.get("auto_map")) or any(has_custom_code(item) for item in value.values())
-    if isinstance(value, list):
-        return any(has_custom_code(item) for item in value)
-    return False
-
-
-requires_trust_remote_code = has_custom_code(model) or has_custom_code(tokenizer)
+model = model_facts(inputs["model_dir"])
 packages_code = """
 import json, re, sys
 from importlib.metadata import distributions
@@ -100,29 +66,17 @@ if not interfaces:
     raise RuntimeError("Selected fabric interface is unavailable")
 if not Path(inputs["run_dir"]).is_dir():
     raise RuntimeError("Selected run directory is unavailable")
-allowed = tuple(inputs["environment_prefixes"])
-environment = {}
-for entry in image.get("Config", {}).get("Env", []) or []:
-    name, _, value = entry.partition("=")
-    if (
-        name.startswith(allowed) or name in ("LD_LIBRARY_PATH", "PYTHONPATH")
-    ) and name not in inputs["managed_environment"]:
-        if not any(
-            word in name
-            for word in ("PASSWORD", "TOKEN", "SECRET", "API_KEY", "SSH", "SKIP_COMPAT")
-        ):
-            environment[name] = value
+environment = image_environment(
+    [entry.partition("=")[::2] for entry in image.get("Config", {}).get("Env", []) or []],
+    tuple(inputs["environment_prefixes"]),
+    set(inputs["managed_environment"]),
+)
 print(
     json.dumps(
         {
             "hostname": command(["hostname"]).strip(),
             "image_id": image["Id"],
-            "model_sha256": hashlib.sha256(model_bytes).hexdigest(),
-            "requires_trust_remote_code": requires_trust_remote_code,
-            "conv_state_layers": conv_state_layers(model),
-            "multimodal": any(key in model for key in ("vision_config", "audio_config")),
-            "model_dtype": checkpoint_dtype(model),
-            "max_model_len": model_context_length(model),
+            **model,
             "packages": packages,
             "runtime": runtime,
             "gpus": gpus,

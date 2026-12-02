@@ -1135,9 +1135,11 @@ class RouterAppTests(FleetCase):
         self.assertEqual(built, [(NAME, "router-1", 6, 1.5)])
         self.assertIsInstance(app.state.router.lease, KubernetesLease)
         with self.assertRaisesRegex(
-            ValueError, "one of lease, lease_path, kubernetes_lease and lease_url"
+            ValueError, "give one of lease_path, kubernetes_lease and lease_url"
         ):
             create_app(self.cfg, kubernetes_lease=NAME, lease_path=self.root / "lease.json")
+        with self.assertRaisesRegex(ValueError, "lease_witness requires lease_path"):
+            create_app(self.cfg, lease=self.lease("primary"), lease_witness=self.root / "witness")
 
     async def test_a_shutdown_hands_the_lease_to_a_standby_that_watched_it(self):
         primary = self.lease("primary")

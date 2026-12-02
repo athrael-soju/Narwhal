@@ -26,16 +26,11 @@ from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from narwhal.observability.stack.make_targets import load_contract
 from tests.deployment import chart_fixtures, chart_live, test_release_manifest
 from tests.deployment.pod_fixtures import NODE, POD_IP, POD_UID, SECRET_VALUE, expand
+from tests.tools import HELM, needs_helm
 from tools.maintenance import release_artifacts
 
 ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / "deploy" / "helm" / "narwhal"
-LOCAL_HELM = ROOT / "local" / "bin" / "helm"
-HELM = (
-    os.environ.get("HELM")
-    or shutil.which("helm")
-    or (str(LOCAL_HELM) if LOCAL_HELM.is_file() else None)
-)
 IMAGE_ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/root"}
 OBSERVABILITY = ROOT / "src" / "narwhal" / "observability" / "stack"
 SERVICES = f"{chart_fixtures.NAMESPACE}.svc.cluster.local"
@@ -317,7 +312,7 @@ def pod_templates(documents: list[dict]) -> list[tuple[str, dict]]:
     ]
 
 
-@unittest.skipUnless(HELM, "helm is not installed")
+@needs_helm
 class ChartTests(Rendering, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1373,7 +1368,7 @@ class ChartTests(Rendering, unittest.TestCase):
                 self.assertIn(message, result.stderr)
 
 
-@unittest.skipUnless(HELM, "helm is not installed")
+@needs_helm
 class DefaultsTests(Rendering, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1586,7 +1581,7 @@ def relabel(labels: dict[str, str], relabelings: list[dict]) -> dict[str, str] |
     return {k: v for k, v in labels.items() if not k.startswith("__")}
 
 
-@unittest.skipUnless(HELM, "helm is not installed")
+@needs_helm
 class ClusterMonitoringTests(Rendering, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1914,7 +1909,7 @@ LONG_RUNNING = ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Pod")
 PICKER = "fleet-endpoint-picker"
 
 
-@unittest.skipUnless(HELM, "helm is not installed")
+@needs_helm
 class LongRunningPodTests(Rendering, unittest.TestCase):
     def held(self, documents: list[dict]) -> dict[tuple[str, str], set[str]]:
         """Each long-running workload, and the ReadWriteMany or state claims it mounts."""
@@ -2075,7 +2070,7 @@ class DirectEngineSetTests(unittest.TestCase):
         self.assertEqual([e["role"] for e in fleet], ["prefill", "prefill", "decode", "decode"])
 
 
-@unittest.skipUnless(HELM, "helm is not installed")
+@needs_helm
 class DirectChartTests(Rendering, unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -27,6 +27,7 @@ from narwhal.deployment.hosts import Host
 from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.launch_engine.accelerators import HCA_COUNTERS_MISSING
+from narwhal.deployment.launch_engine.plan import model_facts
 from narwhal.deployment.runner import Stop
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import fleet_files
@@ -1097,6 +1098,72 @@ class RolloutRuleTests(unittest.TestCase):
         for why, found in cases.items():
             with self.subTest(why):
                 self.assertIn(why, holder(found, routers))
+
+    def test_a_router_id_with_a_colon_names_its_router(self):
+        routers = {"router-0:8000": {"started_at": "2026-11-29T10:00:05Z"}}
+        lease = {
+            "spec": {
+                "holderIdentity": "router-0:8000:4f2a",
+                "acquireTime": "2026-11-29T10:00:06Z",
+            }
+        }
+        self.assertEqual(kubernetes_target.lease_holder(lease, routers), "")
+
+
+class PodProbeTests(unittest.TestCase):
+    def test_the_pod_probe_reports_the_ssh_probe_s_model_facts_and_variables(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        model_dir = Path(folder.name)
+        (model_dir / "config.json").write_text(
+            '{"torch_dtype": "bfloat16", "max_position_embeddings": 32768.0, "vision_config": {}}'
+        )
+        inputs = {
+            "model_dir": str(model_dir),
+            "packages": "vllm",
+            "environment_prefixes": ["VLLM_"],
+            "managed_environment": ["VLLM_MANAGED"],
+            "job_environment": ["VLLM_JOB"],
+        }
+        environment = {
+            "VLLM_ROCM_USE_AITER": "1",
+            "VLLM_API_KEY": "private",
+            "VLLM_SKIP_COMPAT_CHECK": "1",
+            "VLLM_MANAGED": "1",
+            "VLLM_JOB": "1",
+            "PATH": "/bin",
+        }
+        topology = Path("/sys/class/kfd/kfd/topology/nodes")
+        files = {
+            topology / "0/properties": "drm_render_minor 128\nlocation_id 2048\n",
+            Path("/sys/module/amdgpu/version"): "6.0.0\n",
+        }
+        read_text = Path.read_text
+
+        def run(args, **kwargs):
+            if args != ["rocminfo"]:
+                self.fail(f"unexpected command: {args}")
+            output = "Agent 1\nDevice Type: GPU\nMarketing Name: test GPU\nBDFID: 2048\n"
+            return subprocess.CompletedProcess(args, 0, output, "")
+
+        output = io.StringIO()
+        with (
+            patch("sys.stdin", io.StringIO(json.dumps(inputs))),
+            patch("subprocess.run", side_effect=run),
+            patch.dict(os.environ, environment, clear=True),
+            patch("importlib.metadata.distributions", return_value=[]),
+            patch.object(Path, "exists", lambda path: str(path).startswith("/dev/")),
+            patch.object(Path, "read_text", lambda path: files.get(path) or read_text(path)),
+            patch.object(Path, "glob", lambda path, pattern: [topology / "0"]),
+            contextlib.redirect_stdout(output),
+        ):
+            exec(compile(kubernetes_target.POD_PROBE, "pod probe", "exec"), {})
+        found = json.loads(output.getvalue())
+        facts = model_facts(str(model_dir))
+        self.assertEqual({key: found[key] for key in facts}, facts)
+        self.assertEqual(found["max_model_len"], 32768)
+        self.assertTrue(found["multimodal"])
+        self.assertEqual(found["image_environment"], {"VLLM_ROCM_USE_AITER": "1"})
 
 
 class NodeLossTests(KubernetesTest):
@@ -4250,6 +4317,25 @@ class FailureReportTests(unittest.TestCase):
         assert cause is not None
         self.assertNotIn("hunter2", cause)
         self.assertNotIn("abc", cause)
+
+    def test_a_tool_line_redacts_values_assigned_to_credential_names(self):
+        for assignment in (
+            "SECRET_KEY=v-1",
+            "PGPASSWORD=v-1",
+            "HF_KEY=v-1",
+            "accessToken=v-1",
+            "clientSecret=v-1",
+            "DB_PASSWORD=pa'ss\"v-1",
+            "DB_PASSWORD='v'-1",
+        ):
+            with self.subTest(assignment=assignment):
+                cause = kubernetes_target.failure_cause(
+                    f"Error: {assignment} rejected\nnarwhal-gate: sh exited with status 1\n"
+                )
+                assert cause is not None
+                self.assertNotIn("v-1", cause)
+                self.assertNotIn("-1", cause)
+                self.assertIn("[REDACTED] rejected", cause)
 
     def test_a_failed_profile_names_its_fit_error_not_the_wrappers_exit(self):
         output = (

@@ -28,6 +28,7 @@ from typing import IO, Any
 from urllib.parse import quote, unquote, urlencode, urljoin, urlsplit
 
 from narwhal.contracts import canonical_digest
+from narwhal.redaction import redact_secrets
 
 from . import model_host
 from .launch_engine import checkpoint
@@ -204,13 +205,8 @@ def source(env: Mapping[str, str]) -> Source | None:
 
 
 def redact(text: str, token: str | None) -> str:
-    """Return `text` with the token, and each part of an object storage token, replaced."""
-    if not token:
-        return text
-    for secret in sorted({token, *token.split(":")}, key=len, reverse=True):
-        if len(secret) >= 4:
-            text = text.replace(secret, "[token]")
-    return text
+    """Return `text` with every credential, the token and each part of a storage token redacted."""
+    return redact_secrets(text, [token, *token.split(":")] if token else [])
 
 
 Signer = Callable[[str, str, Mapping[str, str]], Mapping[str, str]]

@@ -27,6 +27,7 @@ from narwhal.contracts import canonical_digest
 from . import reuse, run_record, stages
 from .graph import INPUT, LIVE, PRODUCT, Fact, Rerun, Stage, StageGraph
 from .hosts import Interruption, RemoteTimeout, interruptible
+from .launch_engine.evidence import CheckFailed
 from .launch_engine.runtime import SALT_BYTES, regular_file_digest
 from .reuse import Check as ReuseCheck
 from .run_record import (
@@ -66,6 +67,7 @@ __all__ = [
     "Stop",
     "Topology",
     "Unobserved",
+    "stage_result",
 ]
 
 _TEMPORARY = re.compile(r"\." + re.escape(run_record.RECORD) + r"-[0-9a-f]{32}")
@@ -354,6 +356,27 @@ class StageFailed(RuntimeError):
         failure = record["failure"]
         detail = f"{failure['message']}; see {failure['recovery']}"
         super().__init__(f"{key} {record['status']}: {detail}")
+
+
+def stage_result(
+    entry: Mapping[str, Any], cause: BaseException | None = None
+) -> tuple[str, str, int]:
+    """Return the command result status, error code and exit code of a failed stage's record.
+
+    The stage is a failed gate when `cause`, the error that failed it in this process, is a
+    rejected check, when its host command exited 1, or when a fabric sample fell below a role's
+    budget, whose failure records the required rate.
+    """
+    if entry["status"] == TIMEOUT:
+        return "error", "stage_timeout", 4
+    context = (entry.get("failure") or {}).get("context") or {}
+    if (
+        isinstance(cause, CheckFailed)
+        or context.get("exit_status") == 1
+        or "required_gbps" in context
+    ):
+        return "failed_gate", "gate_failed", 1
+    return "error", "operation_failed", 4
 
 
 class RunCancelled(KeyboardInterrupt):

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import httpx
 
-from ...command_results import redact_secrets
+from ...redaction import redact_secrets
 from ..launch_engine import pod as pod_steps
 from ..launch_engine.backend import (
     CacheRegistration,

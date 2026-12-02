@@ -62,6 +62,10 @@ class PickerTests(unittest.TestCase):
         self.assertEqual(found, p.Pick("router-0", endpoint("router-0")))
         self.assertEqual(self.picker.picks, {"router-0": 1})
 
+    def test_a_router_id_with_a_colon_names_its_pod(self):
+        view = p.LeaseView("lease-uid", "10", "router-0:8000:0f3a", 1, 5.0, None)
+        self.assertEqual(view.pod, "router-0:8000")
+
     def test_a_holder_that_is_not_ready_is_not_picked_and_neither_is_the_standby(self):
         self.renew()
         for change in (

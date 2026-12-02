@@ -476,7 +476,7 @@ With `--target local`, a failed `verify` stage exits `1` and any other failed st
 
 With `--format json`, `plan`, `run`, `status`, `down`, `discover`, `access`, `transfer-measure`, `cache-groups` and `fabric` print a [versioned command result](../Command-Results.md).
 
-A stage of `run` exits with status `failed_gate` and code `1` in two cases. Its host command exited 1, which is the command result contract's rejected gate. Or its check rejected the stage. Any other stage failure exits with status `error` and code `4`. A stage past its time limit has error code `stage_timeout`. The error carries the stage instance. Its `context` holds the host, exit status and log, the run record status and the `recovery` URL.
+A stage of `run` exits with status `failed_gate` and code `1` in three cases. Its host command exited 1, which is the command result contract's rejected gate. Its check rejected the stage. Or a fabric sample fell below a role's budget. Any other stage failure exits with status `error` and code `4`. A stage past its time limit has error code `stage_timeout`. The error carries the stage instance. Its `context` holds the host, exit status and log, the run record status and the `recovery` URL.
 
 Each missing or malformed input is one `invalid_input` error. A failed or timed-out remote command, or a failed fabric check, exits with code `4`. Its error carries the stage, and its `context` names the host, the operation and the log, or the fabric stage instance and host. A fabric sample below a role's budget exits with code `1` and status `failed_gate`, and its `context` names the instance, the role and both rates.
 

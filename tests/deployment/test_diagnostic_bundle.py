@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import httpx
 
+from narwhal import redaction
 from narwhal.deployment import deploy_init
 from narwhal.dev.cli import main
 from narwhal.diagnostics import bundle
@@ -473,6 +474,16 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn(b"endpoint-credential", result)
         self.assertIn(b"CUSTOM_VALUE", result)
 
+    def test_a_bundle_redacts_more_than_a_command_result(self):
+        with patch.dict(os.environ, {"CUSTOM_VALUE": "endpoint-credential"}):
+            result = bundle.Redactor(True).body(
+                b'{"x_env":"CUSTOM_VALUE","detail":"endpoint-credential","ratio_token":3.8,'
+                b'"note":"sent basic header-value"}'
+            )
+        for value in (b"endpoint-credential", b"3.8", b"header-value"):
+            self.assertNotIn(value, result)
+        self.assertIn(b"CUSTOM_VALUE", result)
+
     def test_known_secret_cannot_disable_sensitive_field_detection(self):
         with patch.dict(os.environ, {"TEST_TOKEN": "password"}):
             redactor = bundle.Redactor(True)
@@ -483,6 +494,14 @@ class RedactionTests(unittest.TestCase):
         redactor = bundle.Redactor(True)
         result = redactor.body(b'{"error":"command failed: --api-key=secret-value"}')
         self.assertNotIn(b"secret-value", result)
+
+    def test_a_short_credential_is_redacted_only_as_a_whole_word(self):
+        with patch.dict(os.environ, {"SITE_TOKEN": "ab"}):
+            result = bundle.Redactor(True).body(b'{"detail":"ab table, key ab"}')
+        self.assertEqual(json.loads(result)["detail"], "[REDACTED] table, key [REDACTED]")
+
+    def test_the_bundle_and_command_results_share_one_credential_redactor(self):
+        self.assertIsInstance(bundle.Redactor(True), redaction.Redactor)
 
 
 class DiagnosticCommandTests(unittest.TestCase):

@@ -7,7 +7,6 @@ import json
 import logging
 import math
 import os
-import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -28,7 +27,7 @@ from ..observability.targets import scrape_targets
 from ..profiling.calibration import verify_calibration
 from ..profiling.membership import engine_set_problem, generation_problems
 from ..runtime import state as handoff_state
-from ..runtime.lease import FileLease, LeaseError, RouterLease
+from ..runtime.lease import LeaseError, LeaseOptions, RouterLease, new_holder
 from ..runtime.lifecycle.identity import capture_process_identities, check_process_identities
 from ..runtime.lifecycle.readmission import validate_readmission
 from ..runtime.lifecycle.records import LifecycleError, ValidationOutcome
@@ -125,70 +124,43 @@ def create_app(
         )
     if claim_first and not standby_of:
         raise ValueError("claim_first needs standby_of, the peer to shadow after a lost claim")
-    leases = (lease, lease_path, kubernetes_lease, lease_url)
-    if sum(option is not None for option in leases) > 1:
+    options = LeaseOptions(
+        path=None if lease_path is None else str(lease_path),
+        witness=None if lease_witness is None else str(lease_witness),
+        kubernetes=kubernetes_lease,
+        url=lease_url,
+        ttl_s=lease_ttl_s,
+        renew_interval_s=lease_renew_interval_s,
+        safety_margin_s=lease_safety_margin_s,
+    )
+    if lease is not None and options.shared:
         raise ValueError("give one of lease, lease_path, kubernetes_lease and lease_url")
-    if lease_witness and lease_path is None:
-        raise ValueError("lease_witness needs lease_path")
-    if standby_of and all(option is None for option in leases):
+    if lease is not None and options.witness is not None:
+        raise ValueError("lease_witness requires lease_path")
+    if standby_of and lease is None and not options.shared:
         raise ValueError(
             "automatic standby takeover requires a shared lease_path, a kubernetes_lease or a "
             "lease_url"
         )
+    if lease is None:
+        options.check()
     for name, value in (
-        ("lease_ttl_s", lease_ttl_s),
         ("lease_renew_interval_s", lease_renew_interval_s),
-        ("lease_safety_margin_s", lease_safety_margin_s),
         ("standby_probe_interval_s", standby_probe_interval_s),
         ("standby_max_handoff_age_s", standby_max_handoff_age_s),
     ):
         if value is not None and not math.isfinite(value):
             raise ValueError(f"{name} must be finite")
-    if lease_safety_margin_s < 0:
-        raise ValueError("lease_safety_margin_s must be nonnegative")
-    if lease_renew_interval_s <= 0 or lease_ttl_s <= lease_renew_interval_s + lease_safety_margin_s:
-        raise ValueError(
-            "lease_ttl_s must exceed the renewal interval plus the clock safety margin"
-        )
+    if lease_renew_interval_s <= 0:
+        raise ValueError("lease_renew_interval_s must be positive")
     if standby_max_handoff_age_s is not None and standby_max_handoff_age_s <= 0:
         raise ValueError("standby_max_handoff_age_s must be positive")
     if standby_probe_interval_s is not None and standby_probe_interval_s <= 0:
         raise ValueError("standby_probe_interval_s must be positive")
     if standby_takeover_after is not None and standby_takeover_after < 1:
         raise ValueError("standby_takeover_after must be at least 1")
-    holder = f"{router_id}:{uuid.uuid4().hex}"
-    if kubernetes_lease is not None:
-        from ..runtime.kubernetes_lease import KubernetesLease
-
-        lease = KubernetesLease.in_cluster(
-            kubernetes_lease, holder, lease_ttl_s, safety_margin_s=lease_safety_margin_s
-        )
-    elif lease_url is not None:
-        from ..runtime.witness_lease import WitnessLease
-
-        lease = WitnessLease(
-            lease_url,
-            holder,
-            lease_ttl_s,
-            control_token,
-            safety_margin_s=lease_safety_margin_s,
-        )
-    elif lease is None and lease_path is not None:
-        file_lease = FileLease(
-            Path(lease_path),
-            holder,
-            lease_ttl_s,
-            safety_margin_s=lease_safety_margin_s,
-            witness=Path(lease_witness) if lease_witness else None,
-        )
-        lease = file_lease
-        try:
-            orphans = file_lease.remove_orphans()
-        except (OSError, LeaseError) as exc:
-            log.warning("could not remove orphaned lease temporary files: %s", exc)
-            orphans = []
-        for orphan in orphans:
-            log.info("removed the orphaned lease temporary file %s", orphan)
+    if lease is None:
+        lease = options.build(new_holder(router_id), control_token)
     journal = RunJournal(
         path=Path(journal_path) if journal_path else cfg.profiles_path.parent / "journal.jsonl"
     )

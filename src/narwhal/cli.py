@@ -11,7 +11,6 @@ import math
 import socket
 import sys
 import time
-from pathlib import Path
 
 import uvicorn
 from uvicorn.config import STARTUP_FAILURE
@@ -19,7 +18,14 @@ from uvicorn.config import STARTUP_FAILURE
 from .cli_errors import failure
 from .cli_support import add_version_argument
 from .config import FleetConfig
-from .runtime.lease import DEFAULT_SAFETY_MARGIN_S, FileLease, LeaseError, RouterLease
+from .runtime.lease import (
+    DEFAULT_SAFETY_MARGIN_S,
+    FLAG_NAMES,
+    LeaseError,
+    LeaseOptions,
+    RouterLease,
+    new_holder,
+)
 from .runtime.listeners import check_http_bind
 from .runtime.standby import MAX_HANDOFF_AGE_S
 from .serving.app import create_app
@@ -42,39 +48,12 @@ LOG_LEVELS = {
 }
 
 
-def _first_start(args: argparse.Namespace) -> bool:
+def _first_start(lease: RouterLease, args: argparse.Namespace) -> bool:
     """Return whether a `--first-start-primary` router starts as the primary and claims the lease.
 
     Any other Kubernetes Lease, or one it cannot read, starts the router as the standby.
     """
     try:
-        lease: RouterLease
-        if args.kubernetes_lease:
-            from .runtime.kubernetes_lease import KubernetesLease
-
-            lease = KubernetesLease.in_cluster(
-                args.kubernetes_lease,
-                "first-start",
-                args.lease_ttl,
-                safety_margin_s=args.lease_safety_margin,
-            )
-        elif args.lease_url:
-            from .runtime.witness_lease import WitnessLease
-
-            lease = WitnessLease(
-                args.lease_url,
-                "first-start",
-                args.lease_ttl,
-                read_token(),
-                safety_margin_s=args.lease_safety_margin,
-            )
-        else:
-            lease = FileLease(
-                Path(args.lease_path),
-                "first-start",
-                args.lease_ttl,
-                witness=Path(args.lease_witness) if args.lease_witness else None,
-            )
         record = lease.read()
     except (LeaseError, ValueError):
         return False
@@ -259,13 +238,7 @@ def serve(argv: list[str] | None = None) -> int:
         )
     if args.resume:
         cfg.resume = True
-    for name in (
-        "lease_ttl",
-        "lease_renew_interval",
-        "lease_safety_margin",
-        "standby_probe_interval",
-        "standby_max_handoff_age",
-    ):
+    for name in ("standby_probe_interval", "standby_max_handoff_age"):
         value = getattr(args, name)
         if value is not None and not math.isfinite(value):
             ap.error(f"--{name.replace('_', '-')} must be finite")
@@ -275,42 +248,34 @@ def serve(argv: list[str] | None = None) -> int:
         ap.error("--standby-takeover-after must be at least 1")
     if args.standby_max_handoff_age <= 0:
         ap.error("--standby-max-handoff-age must be positive")
-    if sum(bool(option) for option in (args.lease_path, args.kubernetes_lease, args.lease_url)) > 1:
-        ap.error("give one of --lease-path, --kubernetes-lease and --lease-url")
-    if args.standby_of and not (args.lease_path or args.kubernetes_lease or args.lease_url):
+    options = LeaseOptions(
+        path=args.lease_path or None,
+        witness=args.lease_witness or None,
+        kubernetes=args.kubernetes_lease or None,
+        url=args.lease_url or None,
+        ttl_s=args.lease_ttl,
+        renew_interval_s=args.lease_renew_interval,
+        safety_margin_s=args.lease_safety_margin,
+    )
+    try:
+        options.check(FLAG_NAMES)
+    except ValueError as exc:
+        ap.error(str(exc))
+    if args.standby_of and not options.shared:
         ap.error(
             "--standby-of requires --lease-path, --kubernetes-lease or --lease-url for fenced "
             "takeover"
         )
     if args.first_start_primary and not args.standby_of:
         ap.error("--first-start-primary requires --standby-of")
-    if args.lease_witness and not args.lease_path:
-        ap.error("--lease-witness requires --lease-path")
-    if args.lease_safety_margin < 0:
-        ap.error("--lease-safety-margin must be nonnegative")
-    if (
-        args.lease_renew_interval <= 0
-        or args.lease_ttl <= args.lease_renew_interval + args.lease_safety_margin
-    ):
-        ap.error("--lease-ttl must exceed --lease-renew-interval plus --lease-safety-margin")
-    if args.kubernetes_lease:
-        from .runtime.kubernetes_lease import check_settings
-
-        try:
-            check_settings(args.kubernetes_lease, args.lease_ttl, args.lease_safety_margin)
-        except ValueError as exc:
-            ap.error(f"--kubernetes-lease: {exc}")
-    if args.lease_url:
-        from .runtime.witness_lease import check_settings as check_witness
-        from .runtime.witness_lease import check_url
-
-        try:
-            check_url(args.lease_url)
-            check_witness(args.lease_ttl, args.lease_safety_margin)
-        except ValueError as exc:
-            ap.error(f"--lease-url: {exc}")
+    router_id = args.router_id or f"{socket.gethostname()}:{args.port}"
+    try:
+        token = read_token()
+        lease = options.build(new_holder(router_id), token)
+    except (OSError, ValueError) as exc:
+        return failure("narwhal-serve", f"configure router from {args.fleet}", exc, 2)
     # A first start claims the lease; if another router claims it first, this router shadows it.
-    claim_first = bool(args.first_start_primary and _first_start(args))
+    claim_first = bool(args.first_start_primary and lease and _first_start(lease, args))
     try:
         app = create_app(
             cfg,
@@ -321,14 +286,10 @@ def serve(argv: list[str] | None = None) -> int:
             standby_probe_interval_s=args.standby_probe_interval,
             standby_takeover_after=args.standby_takeover_after,
             standby_max_handoff_age_s=args.standby_max_handoff_age,
-            lease_path=args.lease_path or None,
-            lease_witness=args.lease_witness or None,
-            kubernetes_lease=args.kubernetes_lease or None,
-            lease_url=args.lease_url or None,
-            router_id=args.router_id or f"{socket.gethostname()}:{args.port}",
-            lease_ttl_s=args.lease_ttl,
+            router_id=router_id,
+            lease=lease,
             lease_renew_interval_s=args.lease_renew_interval,
-            lease_safety_margin_s=args.lease_safety_margin,
+            control_token=token,
             deployment_status=args.deployment_status or None,
         )
     except (OSError, ValueError) as exc:

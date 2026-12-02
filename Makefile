@@ -76,10 +76,14 @@ test: $(BOOTSTRAP)
 coverage: $(BOOTSTRAP)
 	$(VENV_PYTHON) tools/maintenance/run_coverage.py $(COVERAGE_ARGS)
 
-unit: $(BOOTSTRAP)
-	$(VENV_PYTHON) tools/maintenance/run_unit.py $(if $(UNIT_JOBS),--jobs $(UNIT_JOBS))
+# Tools whose tests fail, rather than skip, when the tool is missing: helm, promtool.
+REQUIRE_TOOLS ?=
 
-SOURCES := src tools tests
+unit: $(BOOTSTRAP)
+	NARWHAL_REQUIRE_TOOLS=$(REQUIRE_TOOLS) \
+	  $(VENV_PYTHON) tools/maintenance/run_unit.py $(if $(UNIT_JOBS),--jobs $(UNIT_JOBS))
+
+SOURCES := src tools tests overrides
 
 lint: $(BOOTSTRAP)
 	$(VENV_PYTHON) -m ruff check $(SOURCES)
@@ -106,8 +110,9 @@ versions:
 boundary:
 	$(PYTHON) tools/maintenance/check_backend_boundary.py
 
-# Keep this order aligned with `.github/workflows/ci.yml`.
-check: publication versions boundary lint format types unit links
+# The `checks` job of `.github/workflows/ci.yml` runs this target and no other.
+check: REQUIRE_TOOLS = helm
+check: publication versions boundary lint format types chart-check unit links docs-build
 
 docs-setup: $(BOOTSTRAP)
 	$(call venv_install,-e '.[docs]' -c constraints-dev.txt)

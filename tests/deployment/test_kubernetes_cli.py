@@ -50,9 +50,10 @@ from tests.deployment.kubernetes_cluster import (
     Wait,
     _rbac,
 )
-from tests.deployment.test_helm_chart import CHART, HELM, rules
+from tests.deployment.test_helm_chart import CHART, rules
 from tests.deployment.test_kubernetes_controller import ControllerTest, Exited
 from tests.deployment.test_kubernetes_objects import policy_refusals
+from tests.tools import HELM, needs_helm
 
 WORKSTATION_ONLY = (
     kubernetes_target.FLEET_UID,
@@ -1505,7 +1506,7 @@ class RbacTests(WorkstationTest):
         resources = {r for rule in kubernetes_cli.WORKSTATION_RULES for r in rule["resources"]}
         self.assertFalse({"services", "pods/portforward"} & resources)
 
-    @unittest.skipUnless(HELM, "helm is not installed")
+    @needs_helm
     def test_the_fleet_rules_lie_within_the_charts_fleet_editor_role(self):
         rendered = subprocess.run(
             [HELM, "template", "fleet", str(CHART), "--namespace", NAMESPACE, "-f", "-"],
@@ -1702,6 +1703,34 @@ class FollowTests(unittest.TestCase):
         self.answers(old)
         followed = self.session.follow(uid=self.UID, stopped=False, timeout_s=30, stale_stall="t1")
         self.assertEqual(followed.outcome, "timeout")
+
+
+class StallResultTests(unittest.TestCase):
+    def failed(self, context: dict[str, Any], status: str = "failed") -> tuple[str, str, int]:
+        entry = {
+            "status": status,
+            "failure": {
+                "message": "a failure",
+                "recovery": "deploy/04-Qualify-Fabric.md",
+                "context": context,
+            },
+        }
+        stall = {"reason": kubernetes_cli.STAGE_FAILED}
+        return kubernetes_cli.stall_result(stall, ("fabric-edge[edge-1]", entry))
+
+    def test_a_fabric_sample_below_a_role_s_budget_is_a_failed_gate(self):
+        below = {
+            "instance": "edge-1/sample-1",
+            "role": "engine-1",
+            "measured_gbps": 8.0,
+            "required_gbps": 12.5,
+        }
+        self.assertEqual(self.failed(below), ("failed_gate", "gate_failed", 1))
+
+    def test_a_host_command_s_exit_status_decides_the_gate(self):
+        self.assertEqual(self.failed({"exit_status": 1}), ("failed_gate", "gate_failed", 1))
+        self.assertEqual(self.failed({"exit_status": 2}), ("error", "operation_failed", 4))
+        self.assertEqual(self.failed({}, "timeout"), ("error", "stage_timeout", 4))
 
 
 if __name__ == "__main__":

@@ -5,7 +5,8 @@ import yaml
 
 from narwhal.deployment import fleet_resource
 from tests.deployment.chart_fixtures import defaults
-from tests.deployment.test_helm_chart import CHART, HELM, ROOT
+from tests.deployment.test_helm_chart import CHART, ROOT
+from tests.tools import HELM, needs_helm
 
 CRDS = CHART / "crds"
 
@@ -30,7 +31,7 @@ class Directory(unittest.TestCase):
         self.assertFalse((CHART / "templates" / f"{fleet_resource.PLURAL}.yaml").exists())
 
 
-@unittest.skipUnless(HELM, "needs helm")
+@needs_helm
 class Rendering(unittest.TestCase):
     def render(self, *flags: str) -> list[dict]:
         assert HELM is not None

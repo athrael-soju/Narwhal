@@ -1,22 +1,14 @@
 import json
-import os
-import re
 import shutil
 import subprocess
-import tempfile
 import unittest
-import uuid
-from pathlib import Path
 from unittest import mock
 
 from narwhal.observability.stack import artifacts
-from narwhal.observability.stack.start.services import PROMETHEUS_IMAGE, PROMETHEUS_VERSION
+from narwhal.observability.stack.start.services import PROMETHEUS_IMAGE
+from tests.observability import promtool
 
 SHIPPED = json.loads((artifacts.BASE / "grafana-narwhal.json").read_text())
-MAJOR = PROMETHEUS_VERSION.split(".")[0]
-RUN_TIMEOUT_S = 120
-UNAVAILABLE = f"the {PROMETHEUS_IMAGE} image and a promtool {MAJOR}.x are unavailable"
-STALLED = f"Docker did not run promtool from {PROMETHEUS_IMAGE} within {RUN_TIMEOUT_S} seconds"
 LENGTH = 130
 
 ENGINE = {"job": "engines", "instance": "e0:9000", "iid": "p0"}
@@ -26,68 +18,6 @@ TOOL = {"job": "narwhal-tools", "instance": "t:9100"}
 SERVING, BACKLOGGED, PROBING, CALIBRATING = 0, 2, 3, 4
 
 Samples = dict[float, str]
-
-
-def _docker_image() -> bool:
-    if shutil.which("docker") is None:
-        return False
-    try:
-        found = subprocess.run(
-            ["docker", "image", "inspect", PROMETHEUS_IMAGE],
-            capture_output=True,
-            check=False,
-            timeout=30,
-        )
-    except subprocess.TimeoutExpired:
-        return False
-    return found.returncode == 0
-
-
-def _local_promtool() -> str | None:
-    local = shutil.which("promtool")
-    if local is None:
-        return None
-    try:
-        version = subprocess.run(
-            [local, "--version"], capture_output=True, text=True, check=False, timeout=30
-        )
-    except subprocess.TimeoutExpired:
-        return None
-    found = re.search(r"version (\d+)\.", version.stdout + version.stderr)
-    return local if found and found[1] == MAJOR else None
-
-
-FOUND: dict[str, str | None] = {}
-
-
-def _source() -> str | None:
-    if "promtool" not in FOUND:
-        FOUND["promtool"] = "docker" if _docker_image() else _local_promtool()
-    return FOUND["promtool"]
-
-
-def promtool(folder: Path) -> list[str] | None:
-    # The pinned image runs promtool when it is already present. The test never pulls it. The
-    # container runs as this user so it can read the private test folder.
-    source = _source()
-    if source == "docker":
-        return [
-            "docker",
-            "run",
-            "--rm",
-            "--name",
-            f"narwhal-promtool-{uuid.uuid4().hex[:12]}",
-            "--network",
-            "none",
-            "--user",
-            f"{os.getuid()}:{os.getgid()}",
-            "--volume",
-            f"{folder}:{folder}:ro",
-            "--entrypoint",
-            "promtool",
-            PROMETHEUS_IMAGE,
-        ]
-    return [source] if source is not None else None
 
 
 def state_query() -> str:
@@ -213,59 +143,36 @@ def seconds(*spans: tuple[float, float]) -> set[int]:
 
 
 class EngineStateQueryTests(unittest.TestCase):
-    docker_stalled = False
-
     def check(
         self, inputs: list[tuple[str, Samples]], expected: dict[float, int], step: float = 1.0
     ) -> None:
-        if EngineStateQueryTests.docker_stalled:
-            self.skipTest(STALLED)
         interval = f"{round(step * 1000)}ms"
-        with tempfile.TemporaryDirectory() as folder:
-            command = promtool(Path(folder))
-            if command is None:
-                self.skipTest(UNAVAILABLE)
-            lines = [
-                "rule_files: []",
-                f"evaluation_interval: {interval}",
-                "tests:",
-                f"  - interval: {interval}",
-                "    input_series:",
+        lines = [
+            "rule_files: []",
+            f"evaluation_interval: {interval}",
+            "tests:",
+            f"  - interval: {interval}",
+            "    input_series:",
+        ]
+        for name, samples in inputs:
+            cells = ["_"] * round(LENGTH / step)
+            for at, value in samples.items():
+                if at < LENGTH:
+                    cells[round(at / step)] = value
+            if set(cells) != {"_"}:
+                values = " ".join(cells)
+                lines += [f"      - series: {json.dumps(name)}", f"        values: {values!r}"]
+        lines.append("    promql_expr_test:")
+        expr = json.dumps(state_query())
+        for at, value in sorted(expected.items()):
+            lines += [
+                f"      - expr: {expr}",
+                f"        eval_time: {round(at * 1000)}ms",
+                "        exp_samples:",
+                "          - labels: '{iid=\"p0\"}'",
+                f"            value: {value}",
             ]
-            for name, samples in inputs:
-                cells = ["_"] * round(LENGTH / step)
-                for at, value in samples.items():
-                    if at < LENGTH:
-                        cells[round(at / step)] = value
-                if set(cells) != {"_"}:
-                    values = " ".join(cells)
-                    lines += [f"      - series: {json.dumps(name)}", f"        values: {values!r}"]
-            lines.append("    promql_expr_test:")
-            expr = json.dumps(state_query())
-            for at, value in sorted(expected.items()):
-                lines += [
-                    f"      - expr: {expr}",
-                    f"        eval_time: {round(at * 1000)}ms",
-                    "        exp_samples:",
-                    "          - labels: '{iid=\"p0\"}'",
-                    f"            value: {value}",
-                ]
-            path = Path(folder) / "state_test.yml"
-            path.write_text("\n".join(lines) + "\n")
-            try:
-                result = subprocess.run(
-                    [*command, "test", "rules", str(path)],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    timeout=RUN_TIMEOUT_S,
-                )
-            except subprocess.TimeoutExpired:
-                if command[0] != "docker":
-                    raise
-                EngineStateQueryTests.docker_stalled = True
-                self.skipTest(STALLED)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        promtool.check_rules(self, "\n".join(lines) + "\n")
 
     def test_short_routed_requests_read_serving(self):
         cases = {
@@ -430,8 +337,8 @@ class PromtoolAvailabilityTests(unittest.TestCase):
 
     def setUp(self):
         for patch in (
-            mock.patch.dict(FOUND, clear=True),
-            mock.patch.object(EngineStateQueryTests, "docker_stalled", False),
+            mock.patch.dict(promtool.FOUND, clear=True),
+            mock.patch.dict(promtool.STALL, stalled=False),
             mock.patch.object(shutil, "which", side_effect={"docker": "/usr/bin/docker"}.get),
         ):
             patch.start()
@@ -444,19 +351,25 @@ class PromtoolAvailabilityTests(unittest.TestCase):
                 EngineStateQueryTests(name).run(result)
         return result, [call.args[0] for call in patched.call_args_list]
 
-    def test_an_image_check_that_times_out_skips_every_case(self):
+    def test_an_image_check_that_times_out_fails_every_case(self):
         result, commands = self.run_cases(subprocess.TimeoutExpired("docker", 30))
-        self.assertEqual([reason for _, reason in result.skipped], [UNAVAILABLE] * 2)
+        self.assertEqual(result.skipped, [])
+        self.assertEqual(len(result.failures), 2)
+        for _, trace in result.failures:
+            self.assertIn(promtool.STALLED, trace)
         self.assertEqual(commands, [["docker", "image", "inspect", PROMETHEUS_IMAGE]])
 
-    def test_a_promtool_run_that_times_out_skips_the_remaining_cases(self):
+    def test_a_promtool_run_that_times_out_fails_the_remaining_cases(self):
         def run(command: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
             if command[1] == "run":
-                raise subprocess.TimeoutExpired(command, RUN_TIMEOUT_S)
+                raise subprocess.TimeoutExpired(command, promtool.RUN_TIMEOUT_S)
             return subprocess.CompletedProcess(command, 0)
 
         result, commands = self.run_cases(run)
-        self.assertEqual([reason for _, reason in result.skipped], [STALLED] * 2)
+        self.assertEqual(result.skipped, [])
+        self.assertEqual(len(result.failures), 2)
+        for _, trace in result.failures:
+            self.assertIn(promtool.STALLED, trace)
         self.assertEqual(
             [command[:2] for command in commands], [["docker", "image"], ["docker", "run"]]
         )
