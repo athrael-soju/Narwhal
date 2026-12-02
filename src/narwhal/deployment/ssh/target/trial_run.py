@@ -15,19 +15,19 @@ from urllib.parse import urlsplit
 
 from narwhal.files import write_private
 
-from ...observability.stack.start.services import (
+from ....observability.stack.start.services import (
     DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
     parse_prometheus_listener,
 )
-from ..launch_engine.evidence import CheckFailed
-from ..pipeline import stages
-from ..pipeline.commands import stage_limit
-from ..pipeline.deploy_graph import ROUTER
-from ..pipeline.runner import StageContext
-from . import target as ssh_target
-from . import trial as capacity
-from .inputs import pair, paired
-from .reconcile import reconcile
+from ...launch_engine.evidence import CheckFailed
+from ...pipeline import stages
+from ...pipeline.commands import stage_limit
+from ...pipeline.deploy_graph import ROUTER
+from ...pipeline.runner import StageContext
+from .. import trial as capacity
+from ..inputs import pair, paired
+from ..reconcile import reconcile
+from . import deployment as ssh_target
 
 # Three Prometheus scrape intervals, in seconds, that the series window also covers.
 SERIES_MARGIN_S = 15
@@ -176,12 +176,11 @@ class TrialRun:
             if found:
                 raise CheckFailed("; ".join(found) + "; the queries and samples are in series.json")
         work = shlex.quote(self.deployment.remote(context))
-        self.deployment.router_step(
+        limits = self.deployment.measurement.limits_path(context)
+        self.deployment.routers.router_step(
             context,
             "run the post-load KV ring",
-            f"narwhal-check --fleet {shlex.quote(self.deployment.limits_path(context))} "
-            "--ring --format json "
-            f"> {work}/ring.json",
+            f"narwhal-check --fleet {shlex.quote(limits)} --ring --format json > {work}/ring.json",
             host_id=self.deployment.primary(),
         )
         result.update(ring="passed", passed=True)

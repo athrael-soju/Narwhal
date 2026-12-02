@@ -10,7 +10,7 @@ import yaml
 
 from narwhal.deployment.spec import fleet_resource, fleet_spec
 from narwhal.deployment.spec.inputs import InputError
-from narwhal.deployment.ssh import target as deploy
+from narwhal.deployment.ssh.target import deployment as deploy
 from tests.deployment import fleet_files
 from tests.deployment.deploy_hosts import environment
 

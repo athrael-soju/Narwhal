@@ -10,7 +10,7 @@ from narwhal.deployment.provision import images
 from narwhal.deployment.spec import inputs
 from narwhal.deployment.spec.hosts import Host
 from narwhal.deployment.spec.role_env import ROUTER_OPTIONAL, helpers, read_environment
-from narwhal.deployment.ssh import target as deploy
+from narwhal.deployment.ssh.target import deployment as deploy
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment.deploy_hosts import Fleet
 from tests.deployment.fixtures import launch_document, runtime

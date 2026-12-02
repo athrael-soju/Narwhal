@@ -54,8 +54,10 @@ from ..spec import inputs as deploy_inputs
 from ..spec.hosts import SSH, Host, SignalStop, load_hosts
 from . import inputs as ssh_inputs
 from . import listen_ports
-from . import target as stage_run
 from . import trial as capacity
+from .target import deployment as stage_run
+from .target import routers
+from .target import status as target_status
 
 # On Kubernetes the fleet controller runs the graph, so only the SSH target runs it in this process.
 TARGETS: dict[str, Any] = {"ssh": stage_run}
@@ -849,7 +851,7 @@ def _served(
     """Print the summary of a run that reached its last stage."""
     name = env.get("NARWHAL_FLEET_NAME") or "The fleet"
     until = _until(args)
-    last = until in (stage_run.LAST_STAGE, TRIAL_STAGE)
+    last = until in (target_status.LAST_STAGE, TRIAL_STAGE)
     balancer = env.get("NARWHAL_LOAD_BALANCER_URL", "")
     facts = [
         ("Load balancer" if balancer else "Router", balancer or env.get("NARWHAL_ROUTER_URL", ""))
@@ -944,7 +946,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
             console,
             title=f"narwhal deploy run{'  ' + name if name else ''}",
             concurrency=deployment.concurrency,
-            hidden=(stage_run.GONE,),
+            hidden=(routers.GONE,),
             heading=dataclasses.replace(heading, lines=[*heading.lines, *passed]),
         )
         deployment.reporter = view

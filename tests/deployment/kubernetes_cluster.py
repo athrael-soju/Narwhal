@@ -25,6 +25,7 @@ from unittest.mock import patch
 import httpx2
 
 from narwhal.deployment import kubernetes_gate
+from narwhal.deployment.capacity import cache_groups, fabric
 from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import objects as kubernetes_objects
 from narwhal.deployment.kubernetes import placement as kubernetes_placement
@@ -32,8 +33,10 @@ from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
 from narwhal.deployment.kubernetes.target import credentials
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.kubernetes.target import engines as kubernetes_engines
+from narwhal.deployment.kubernetes.target import measurement as kubernetes_measurement
 from narwhal.deployment.kubernetes.target import nodes as kubernetes_nodes
 from narwhal.deployment.kubernetes.target import routers as target_routers
+from narwhal.deployment.launch_engine import engine_set
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.pipeline import target_stages
@@ -3701,7 +3704,7 @@ class Rig:
             stack.enter_context(patch.object(target, "_clock", self.store.clock))
             stack.enter_context(
                 patch.object(
-                    target.kubernetes_objects,
+                    kubernetes_objects,
                     "routers",
                     functools.partial(placed_routers, self),
                 )
@@ -3710,7 +3713,7 @@ class Rig:
                 patch.object(kubernetes_nodes.Nodes, "_write_records", _write_records)
             )
             stack.enter_context(
-                patch.object(target.engine_set, "statefulset_values", self.statefulset_values)
+                patch.object(engine_set, "statefulset_values", self.statefulset_values)
             )
             engine_objects = kubernetes_engines.Engines.engine_objects
 
@@ -3719,19 +3722,23 @@ class Rig:
                 return engine_objects(stages)
 
             stack.enter_context(patch.object(kubernetes_engines.Engines, "engine_objects", engines))
-            stack.enter_context(patch.object(target.cache_groups, "derive", self.derive))
-            stack.enter_context(patch.object(target.fabric, "load", self.load_fabric))
-            stack.enter_context(patch.object(target.fabric, "budget", self.budget))
-            stack.enter_context(patch.object(target.fabric, "qualify_edge", self.qualify_edge))
-            stack.enter_context(patch.object(target.fabric, "observe", self.observe))
+            stack.enter_context(patch.object(cache_groups, "derive", self.derive))
+            stack.enter_context(patch.object(fabric, "load", self.load_fabric))
+            stack.enter_context(patch.object(fabric, "budget", self.budget))
+            stack.enter_context(patch.object(fabric, "qualify_edge", self.qualify_edge))
+            stack.enter_context(patch.object(fabric, "observe", self.observe))
             stack.enter_context(
                 patch.object(target_stages.AttestationDocument, "load", fabric_doubles.document)
             )
             stack.enter_context(
                 patch.object(target_stages, "launch_digest", lambda c, launch: "binding")
             )
-            stack.enter_context(patch.object(target, "plan_launcher", lambda plan: _Registration()))
-            stack.enter_context(patch.object(target, "CacheRegistration", _Registration))
+            stack.enter_context(
+                patch.object(kubernetes_measurement, "plan_launcher", lambda plan: _Registration())
+            )
+            stack.enter_context(
+                patch.object(kubernetes_measurement, "CacheRegistration", _Registration)
+            )
             yield
 
     def statefulset_values(self, runs: Sequence[Path]) -> dict:

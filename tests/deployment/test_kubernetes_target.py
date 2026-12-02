@@ -345,7 +345,7 @@ class KubernetesDeployTests(KubernetesTest):
         self.assertIn(f"narwhal-host: {first} and {second} all answer", ran.stderr)
 
     def test_a_router_check_names_what_each_router_answered_when_none_controls(self):
-        with _router(503) as standby, patch.object(kubernetes_target, "CONTROL_SECONDS", 1):
+        with _router(503) as standby, patch.object(routers, "CONTROL_SECONDS", 1):
             ran = self._run_check(self._router_check([standby, "http://127.0.0.1:9"]))
         self.assertEqual(ran.returncode, 1)
         self.assertIn("narwhal-host: no router controls the fleet", ran.stderr)

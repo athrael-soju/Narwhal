@@ -15,7 +15,8 @@ from unittest.mock import patch
 from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.spec import hosts
 from narwhal.deployment.ssh import listen_ports
-from narwhal.deployment.ssh import target as deploy
+from narwhal.deployment.ssh.target import deployment as deploy
+from narwhal.deployment.ssh.target import teardown
 from tests.deployment import deploy_hosts, fleet_files
 from tests.deployment.deploy_hosts import (
     DeployCase,
@@ -293,7 +294,7 @@ class DeployTests(DeployCase):
                 )
                 return done.stdout
 
-        left = deploy.Deployment._remove_launched(
+        left = teardown.Teardown._remove_launched(
             Shell(), None, str(root / "remote"), {"run_id": run_id}, "engine-1"
         )
         self.assertEqual(sorted(left), [(False, exited), (True, unrecorded)])
@@ -548,7 +549,7 @@ class DeployTests(DeployCase):
 
         deployment = deploy.Deployment.__new__(deploy.Deployment)
         host = hosts.Host("node-1", "NARWHAL_NODE_1_SSH", None, ("router",))
-        found = deployment.unrecorded(Shell(), host, run_id, stack=True)
+        found = deployment.teardown.unrecorded(Shell(), host, run_id, stack=True)
         self.assertEqual(
             found,
             [
@@ -560,7 +561,7 @@ class DeployTests(DeployCase):
             ],
         )
         self.assertEqual(
-            deployment.unrecorded(Shell(), host, run_id, stack=False),
+            deployment.teardown.unrecorded(Shell(), host, run_id, stack=False),
             [found[0], found[1], found[2]],
         )
         self.assertIn(f"--filter label=io.narwhal.run={run_id} ", scripts[0])

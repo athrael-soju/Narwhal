@@ -683,7 +683,7 @@ class CommandTests(FabricTestCase):
             patch.dict(os.environ, {**fleet.env, **changes}),
             patch("narwhal.deployment.ssh.commands.load_hosts", return_value=fleet.hosts),
             patch(
-                "narwhal.deployment.ssh.target.Deployment.recorded_package",
+                "narwhal.deployment.ssh.target.deployment.Deployment.recorded_package",
                 return_value=(
                     {"NARWHAL_HOSTS": "hosts.json", **fleet.env, **changes},
                     fleet.manifest["remote_dir"],

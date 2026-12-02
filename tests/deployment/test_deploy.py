@@ -19,12 +19,13 @@ from unittest.mock import patch
 
 from narwhal.deployment import remote
 from narwhal.deployment.capacity import feasibility
-from narwhal.deployment.pipeline import run_record, supervision
+from narwhal.deployment.pipeline import commands, run_record, supervision
 from narwhal.deployment.provision import discovery
 from narwhal.deployment.spec import hosts
 from narwhal.deployment.spec import inputs as deploy_inputs
 from narwhal.deployment.ssh import inputs as ssh_inputs
-from narwhal.deployment.ssh import target as deploy
+from narwhal.deployment.ssh.target import deployment as deploy
+from narwhal.deployment.ssh.target import routers, supervised
 from narwhal.observability.stack.start import cli as stack_cli
 from narwhal.profiling.calibration import MIN_SAMPLES_PER_GROUP
 from tests import CONTROL_TOKEN
@@ -800,7 +801,7 @@ class DeployTests(DeployCase):
         self.assertEqual(code, 3, result)
         live = {check["key"]: check["state"] for check in result["data"]["live"]}
         self.assertEqual(live["router_identity[node-1]"], "gone")
-        self.assertIn(f"router-start: {deploy.GONE}", self.stderr.getvalue())
+        self.assertIn(f"router-start: {routers.GONE}", self.stderr.getvalue())
         self.assertNotIn("the restarted", self.stderr.getvalue())
 
     def test_a_checked_restart_moves_the_process_record_down_stops(self):
@@ -955,10 +956,10 @@ class DeployTests(DeployCase):
         limits = run_record.read(self.run)["stages"]["fleet-limits"]["directory"]
         fleet = self.run / limits / "fleet.json"
         document = json.loads(fleet.read_text())
-        self.assertEqual(deploy.Deployment._router_stop_timeout(fleet), 40)
+        self.assertEqual(routers.Routers._router_stop_timeout(fleet), 40)
         document.setdefault("serving", {})["graceful_timeout_s"] = 90.0
         fleet.write_text(json.dumps(document))
-        self.assertEqual(deploy.Deployment._router_stop_timeout(fleet), 100)
+        self.assertEqual(routers.Routers._router_stop_timeout(fleet), 100)
 
     def test_a_changed_profiling_sweep_reaches_the_fleet_the_routers_load(self):
         self.deploy("run")
@@ -1028,7 +1029,7 @@ class DeployTests(DeployCase):
 
     def test_the_lease_names_the_router_of_a_host_id_with_a_colon(self):
         host = hosts.Host("node-1:8000", "NODE_1_SSH", None, ("router",))
-        holds = deploy.Deployment._holds
+        holds = supervised.Supervised.holds
         self.assertTrue(holds({"holder": "node-1:8000:4f2a"}, host))
         self.assertFalse(holds({"holder": "node-1:4f2a"}, host))
 
@@ -1226,14 +1227,14 @@ class WitnessPairTests(unittest.TestCase):
             self.assertEqual(argv[argv.index("--lease-url") + 1], "http://10.0.0.3:8470")
 
     def test_a_witness_read_aimed_at_another_address_fails_the_run(self):
-        build = deploy._host_http
+        build = deploy.host_http
 
         def misdirected(remote_dir: str, *args: str, role: str | None = None) -> str:
             if args[:1] == ("witness",):
                 args = ("witness", "http://10.0.0.9:8470")
             return build(remote_dir, *args, role=role)
 
-        with patch.object(deploy, "_host_http", misdirected):
+        with patch.object(deploy, "host_http", misdirected):
             code, result = self.deploy("run")
         self.assertNotEqual(code, 0, result)
         self.assertIn("http://10.0.0.9:8470", json.dumps(result))
@@ -1366,7 +1367,7 @@ class WitnessPairTests(unittest.TestCase):
         def ssh_run(ssh: Any, host: Any, stage: str, operation: str, *args: Any, **kw: Any) -> Any:
             if stage == "down" and host.id == "node-2":
                 tried.append(operation)
-                raise deploy.RemoteError(host.id, stage, operation, ssh.log(host), ": timed out")
+                raise commands.RemoteError(host.id, stage, operation, ssh.log(host), ": timed out")
             return run(ssh, host, stage, operation, *args, **kw)
 
         with patch.object(deploy_hosts._SSH, "run", ssh_run):

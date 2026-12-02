@@ -11,8 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.deployment.pipeline import deploy_graph, run_record
-from narwhal.deployment.ssh import target as deploy
-from narwhal.deployment.ssh import trial_run
+from narwhal.deployment.ssh.target import deployment as deploy
+from narwhal.deployment.ssh.target import trial_run
 from tests.deployment import fleet_files
 from tests.deployment.deploy_hosts import Fleet
 

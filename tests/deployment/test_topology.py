@@ -15,7 +15,7 @@ from narwhal.deployment.provision import discovery
 from narwhal.deployment.spec import topology
 from narwhal.deployment.spec.role_env import read_environment, write_environment
 from narwhal.deployment.spec.topology import Machine, layout, per_machine, placement
-from narwhal.deployment.ssh import target as deploy
+from narwhal.deployment.ssh.target import deployment as deploy
 from tests.deployment import inspection_fakes
 
 

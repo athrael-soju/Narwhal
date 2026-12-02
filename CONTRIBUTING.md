@@ -221,7 +221,7 @@ Paths are relative to `src/narwhal/`. Put each change in the package that implem
 - `profiling/` and `diagnostics/` do not import `runtime/`.
 - `runtime/` imports `serving/` at run time only for `Membership`, in `runtime/state.py`. Its other imports from `serving/` are type-only, under `TYPE_CHECKING`.
 - Config models import scheduling definitions from `scheduling/control.py` and serving policy from `serving/policy.py`. Loading either module loads no router construction in `serving/router/` or `serving/app.py`.
-- Loading `deployment/pipeline/runner.py`, `deployment/spec/inputs.py`, `deployment/pipeline/commands.py` or the CRD schema in `deployment/spec/fleet_resource.py` loads neither the SSH client in `deployment/spec/hosts.py` nor the SSH target in `deployment/ssh/target.py`.
+- Loading `deployment/pipeline/runner.py`, `deployment/spec/inputs.py`, `deployment/pipeline/commands.py` or the CRD schema in `deployment/spec/fleet_resource.py` loads neither the SSH client in `deployment/spec/hosts.py` nor the SSH target in `deployment/ssh/target/deployment.py`.
 - Loading the router (`cli.py` and `serving/`) loads no module of `profiling/probe/`.
 - A standalone module runs where Narwhal is not installed, so it imports only the standard library, also inside its functions. `STANDALONE` in the tool lists them.
 - A name imported from a subpackage module, such as `profiling/probe/engine.py`, comes from the module that defines it.
@@ -416,12 +416,12 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/provision/native_engine.py` | Native engine processes: identity, start and stop |
 | `deployment/provision/direct_start.py` | A backend's engines started as plain processes |
 | `deployment/provision/direct_engine_set.py` | The Helm chart's direct engine values, from a backend's direct start |
-| `deployment/ssh/target.py` | The SSH target: its stage actions, live checks and topology |
+| `deployment/ssh/target/deployment.py` | The SSH target: its stage actions, live checks and topology |
 | `deployment/ssh/commands.py` | The `narwhal deploy --target ssh` commands: init, plan, run, status, down and the host tools |
 | `deployment/ssh/inputs.py` | The SSH target's inputs, the router pair they describe, and their checks |
 | `deployment/ssh/listen_ports.py` | The ports a fleet listens on by host, and `plan`'s check of what holds them |
 | `deployment/ssh/trial.py` | The capacity trial's definition, prerequisites and Prometheus series checks |
-| `deployment/ssh/trial_run.py` | The capacity trial on SSH hosts: offered rates, reconciled with the routers' journals |
+| `deployment/ssh/target/trial_run.py` | The capacity trial on SSH hosts: offered rates, reconciled with the routers' journals |
 | `deployment/ssh/reconcile.py` | Join of client offers to router journals and counters |
 | `deployment/kubernetes/graph.py` | The Kubernetes stage graph |
 | `deployment/kubernetes/target/deployment.py` | The Kubernetes stages' actions, live checks, Job adoption and stop |

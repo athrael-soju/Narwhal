@@ -14,11 +14,11 @@ from unittest.mock import ANY, patch
 import yaml
 
 from narwhal.deployment import remote
-from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.pipeline import run_record, supervision
 from narwhal.deployment.provision import discovery
 from narwhal.deployment.spec import hosts, release_manifest
 from narwhal.deployment.ssh import listen_ports
-from narwhal.deployment.ssh import target as deploy
+from narwhal.deployment.ssh.target import deployment as deploy
 from tests.deployment import deploy_hosts, fleet_files
 from tests.deployment.deploy_hosts import (
     HOSTS,
@@ -291,7 +291,7 @@ class DeployTests(DeployCase):
         )
 
     def test_plan_names_a_host_that_cannot_run_supervised_containers(self):
-        with patch.object(deploy.supervision, "check_docker_host", lambda runner: ["no docker"]):
+        with patch.object(supervision, "check_docker_host", lambda runner: ["no docker"]):
             code, result = self.deploy("plan")
         self.assertEqual((code, result["status"]), (1, "failed_gate"))
         self.assertIn("node-1: no docker", [error["message"] for error in result["errors"]])
@@ -546,7 +546,7 @@ class DeployTests(DeployCase):
 
     def test_plan_leaves_the_inspection_of_a_host_whose_docker_gives_no_answer(self):
         self.held_host_image()
-        with patch.object(deploy.supervision, "check_docker_host", lambda runner: ["no docker"]):
+        with patch.object(supervision, "check_docker_host", lambda runner: ["no docker"]):
             code, result = self.deploy("plan")
         self.assertEqual((code, result["status"]), (1, "failed_gate"))
         self.assertEqual(self.fleet.calls[PROBE], 0)

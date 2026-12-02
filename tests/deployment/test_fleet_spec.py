@@ -29,7 +29,7 @@ from narwhal.deployment.spec import (
 )
 from narwhal.deployment.spec.inputs import InputError
 from narwhal.deployment.ssh import inputs as ssh_inputs
-from narwhal.deployment.ssh import target as deploy
+from narwhal.deployment.ssh.target import deployment as deploy
 from narwhal.files import write_private
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
