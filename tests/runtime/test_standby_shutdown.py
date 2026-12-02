@@ -209,7 +209,8 @@ class IncompatibleReleaseTests(ShadowCase):
             await self.shadow()
             await self.until(lambda: self.router.primary_seen)
         self.assertIn("ignoring the saved handoff", logs.output[0])
-        self.assertEqual(json.loads(self.cfg.state_path.read_text())["schema_version"], 2)
+        # The standby marks the primary seen before it saves the handoff.
+        await self.until(lambda: json.loads(self.cfg.state_path.read_text())["schema_version"] == 2)
 
     def test_an_earlier_version_is_named_before_its_missing_signature(self):
         body = json.dumps({**self.document, "schema_version": 1}).encode()
