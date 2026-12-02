@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 from narwhal.deployment import remote
 from narwhal.deployment.capacity import fabric
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import patterns
 from narwhal.deployment.spec.hosts import Host, RemoteError
 from tests.deployment.fabric_hosts import REMOTE_DIR, Fleet, address
 from tests.deployment.fleet_files import main
@@ -683,7 +683,7 @@ class CommandTests(FabricTestCase):
             patch.dict(os.environ, {**fleet.env, **changes}),
             patch("narwhal.deployment.ssh.commands.load_hosts", return_value=fleet.hosts),
             patch(
-                "narwhal.deployment.ssh.target.Deployment.recorded_package",
+                "narwhal.deployment.ssh.target.deployment.Deployment.recorded_package",
                 return_value=(
                     {"NARWHAL_HOSTS": "hosts.json", **fleet.env, **changes},
                     fleet.manifest["remote_dir"],
@@ -908,7 +908,7 @@ class ProbeQuotingTests(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in root.iterdir()), ["bin"])
 
     def test_the_schema_takes_only_linux_interface_names(self):
-        pattern = re.compile(fleet_resource._FABRIC_INTERFACE)
+        pattern = re.compile(patterns.FABRIC_INTERFACE)
         for name in ("eth0", "enp65s0f0np0", "bond0.100", "ib0", "veth-a_b@1", "a" * 15):
             self.assertTrue(pattern.fullmatch(name), name)
         for name in ("eth0$(id)", "eth 0", "eth0/1", "eth0;id", "`id`", "a" * 16, ""):

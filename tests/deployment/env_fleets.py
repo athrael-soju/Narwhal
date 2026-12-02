@@ -12,9 +12,10 @@ import yaml
 
 from narwhal.deployment import model_fetch
 from narwhal.deployment.capacity import fabric_budget
+from narwhal.deployment.kubernetes import inputs
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
-from narwhal.deployment.kubernetes import target
 from narwhal.deployment.kubernetes.cli import Built, _derived_problems
+from narwhal.deployment.kubernetes.target import deployment as target
 from narwhal.deployment.launch_engine.kubernetes import (
     API_KEY_SECRET_ENV,
     SIDECAR_IMAGE_ENV,
@@ -22,8 +23,12 @@ from narwhal.deployment.launch_engine.kubernetes import (
 )
 from narwhal.deployment.launch_engine.plan import API_KEY_ENV
 from narwhal.deployment.provision import discovery
-from narwhal.deployment.spec import fleet_resource, fleet_spec
-from narwhal.deployment.spec.fleet_resource import (
+from narwhal.deployment.spec import fleet_env, fleet_spec
+from narwhal.deployment.spec.fleet_env import stage_timeout_env
+from narwhal.deployment.spec.fleet_resource import engines as fleet_resource_engines
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource.engines import PORT_FIELDS
+from narwhal.deployment.spec.fleet_resource.identity import (
     API_VERSION,
     CONTROL_TOKEN_SECRET_ENV,
     FABRIC_IMAGE_ENV,
@@ -34,11 +39,9 @@ from narwhal.deployment.spec.fleet_resource import (
     LAUNCH_REFUSED,
     MODEL_MOUNT,
     NAME,
-    PORT_FIELDS,
     ROUTERS_ENV,
     STAGES,
     TIMEOUT_ENV,
-    stage_timeout_env,
 )
 from narwhal.deployment.spec.fleet_spec import PASSWORDS, SECRET_KEYS
 from narwhal.deployment.spec.inputs import (
@@ -340,7 +343,7 @@ def _shared(env: Mapping[str, str], take: Any, problems: list[str]) -> dict[str,
         timeouts["defaultSeconds"] = _number(value, fleet_resource.TIMEOUT_ENV, problems)
     stages = {}
     for stage in fleet_resource.TIMEOUT_STAGES:
-        name = fleet_resource.stage_timeout_env(stage)
+        name = fleet_env.stage_timeout_env(stage)
         if (value := take(name)) is not None:
             stages[stage] = _number(value, name, problems)
     _put(timeouts, "stages", stages)
@@ -452,10 +455,10 @@ _FIELDS = (
     *fleet_resource.FETCH_VARIABLES,
     fleet_resource.MODEL_TOKEN_SECRET_ENV,
     target.MODEL_VOLUME,
-    target.GPU_RESOURCE,
+    inputs.GPU_RESOURCE,
     target.RDMA_RESOURCE,
-    target.RUNTIME_CLASS,
-    *(f"NARWHAL_{name}" for _, name in fleet_resource.PORT_FIELDS),
+    inputs.RUNTIME_CLASS,
+    *(f"NARWHAL_{name}" for _, name in fleet_resource_engines.PORT_FIELDS),
     API_KEY_SECRET_ENV,
     CONTROL_TOKEN_SECRET_ENV,
     "NARWHAL_FABRIC_INTERFACE",
@@ -530,14 +533,14 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
     _put(engines, "model", model)
     _put(engines, "modelVolume", _object(env, target.MODEL_VOLUME, problems))
     resources: dict[str, Any] = {}
-    _put(resources, "gpu", env.get(target.GPU_RESOURCE))
+    _put(resources, "gpu", env.get(inputs.GPU_RESOURCE))
     _put(resources, "rdma", env.get(target.RDMA_RESOURCE))
-    _put(resources, "runtimeClassName", env.get(target.RUNTIME_CLASS))
+    _put(resources, "runtimeClassName", env.get(inputs.RUNTIME_CLASS))
     _put(engines, "resources", resources)
 
     def port_fields(prefix: str) -> dict[str, Any]:
         found: dict[str, Any] = {}
-        for key, name in fleet_resource.PORT_FIELDS:
+        for key, name in fleet_resource_engines.PORT_FIELDS:
             if key == "ucxTcpPortRange":
                 _put(found, key, env.get(prefix + name))
             else:

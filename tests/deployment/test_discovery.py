@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.backends.sglang import discovery as sglang_discovery
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.launch_engine.accelerators import (
     HCA_COUNTERS_MISSING,
     hca_counter_errors,
@@ -37,7 +37,7 @@ from narwhal.deployment.provision.discovery import (
 )
 from narwhal.deployment.provision.engine_launch import load_launches
 from narwhal.deployment.provision.images import write_roles
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec import fleet_env
 from narwhal.deployment.spec.hosts import load_hosts
 from narwhal.deployment.spec.role_env import select_values
 from tests.deployment.inspection_fakes import (
@@ -314,7 +314,7 @@ class DiscoveryTests(unittest.TestCase):
         ) as raised:
             records()
         refusal = str(raised.exception)
-        self.assertEqual(fleet_resource.fleet_terms(refusal), refusal)
+        self.assertEqual(fleet_env.fleet_terms(refusal), refusal)
         gguf_environment(env)
         env["NARWHAL_MODEL_SHA256"] = "7" * 64
         with self.assertRaisesRegex(ValueError, "engine-1: model-file hash differs"):
@@ -1062,7 +1062,7 @@ class DiscoveryTests(unittest.TestCase):
         ]
         found = image_environment(variables, ("VLLM_", "NIXL_"), {"VLLM_MANAGED"})
         self.assertEqual(found, {"VLLM_ROCM_USE_AITER": "1", "LD_LIBRARY_PATH": "/lib"})
-        for probe in (PROBE, kubernetes_target.POD_PROBE):
+        for probe in (PROBE, kubernetes_jobs.POD_PROBE):
             self.assertTrue(probe.startswith(inspection_probe.SHARED))
 
     def test_probe_maps_rocm_pci_ids_and_filters_image_environment(self):

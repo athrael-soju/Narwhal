@@ -130,7 +130,7 @@ class ControlTokenDocsTests(unittest.TestCase):
         import yaml
 
         from narwhal.deployment.spec import fleet_spec
-        from narwhal.deployment.ssh import target as deploy
+        from narwhal.deployment.ssh.target import deployment as deploy
 
         with self.assertRaises(deploy_inputs.InputError) as raised:
             deploy.inputs({})

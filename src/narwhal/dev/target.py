@@ -17,8 +17,10 @@ import yaml
 from narwhal.config.loading import load as load_fleet
 from narwhal.contracts import canonical_digest
 from narwhal.deployment.pipeline import run_record
-from narwhal.deployment.pipeline.runner import RunResult
-from narwhal.deployment.spec import fleet_resource, router_settings
+from narwhal.deployment.pipeline.runner.contract import RunResult
+from narwhal.deployment.spec import fleet_env, router_settings
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource import targets as fleet_resource_targets
 from narwhal.deployment.spec.fleet_spec import read_document
 from narwhal.deployment.spec.inputs import InputError
 from narwhal.files import write_private
@@ -178,7 +180,7 @@ def check(document: dict[str, Any]) -> list[str]:
             )
         else:
             rest[name] = value
-    problems.extend(fleet_resource.structural_problems(rest, fleet_resource.LOCAL_SPEC, "spec"))
+    problems.extend(fleet_env.structural_problems(rest, fleet_resource_targets.LOCAL_SPEC, "spec"))
     memory = spec["local"].get("memory") if isinstance(spec["local"], dict) else None
     if isinstance(memory, dict):
         pairs = (("engineMiB", "deviceMiB"), ("engineFraction", "deviceFraction"))

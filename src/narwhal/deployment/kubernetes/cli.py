@@ -29,11 +29,15 @@ from narwhal.runtime.kubernetes_api import (
     Unavailable,
 )
 
+from ..launch_engine.evidence import write_json
 from ..launch_engine.kubernetes import MODEL_VOLUME_SOURCES, SIDECAR_IMAGE_ENV
 from ..pipeline import run_record
-from ..pipeline.runner import Decision, check_directory, stage_result
-from ..spec import fleet_resource, release_manifest
-from ..spec.fleet_resource import (
+from ..pipeline.runner.contract import Decision, check_directory, stage_result
+from ..spec import fleet_env as spec_fleet_env
+from ..spec import release_manifest
+from ..spec.fleet_env import VolumePolicy
+from ..spec.fleet_resource import identity as fleet_resource
+from ..spec.fleet_resource.identity import (
     API_VERSION,
     CLI_MANAGER,
     FABRIC_IMAGE_ENV,
@@ -45,17 +49,18 @@ from ..spec.fleet_resource import (
     STAGES,
     STALLED,
     STOPPED,
-    VolumePolicy,
     stage_condition,
 )
 from ..spec.inputs import InputError
-from . import cluster, target
+from . import cluster, jobs, placement, rollout
 from . import export as kubernetes_export
 from . import fleet as kubernetes_fleet
 from . import inputs as k8s_inputs
 from .cluster import Cluster, KubectlCluster
 from .graph import KUBERNETES_GRAPH
-from .target import FLEET, KubernetesDeployment
+from .target import credentials, gate_runs
+from .target import deployment as target
+from .target.deployment import FLEET, KubernetesDeployment
 
 FLEET_FILE = "kubernetes-fleet.json"
 KUBECTL_LOGS = "kubectl"
@@ -64,7 +69,7 @@ LOCAL_ONLY = (FLEET_FILE, "kubernetes-export.json", run_record.LOCK, KUBECTL_LOG
 NEVER_EXPORTED = (
     run_record.LOCK,
     run_record.SALT,
-    target.CREDENTIAL_FILE,
+    credentials.CREDENTIAL_FILE,
     "controller-key-check.json",
 )
 RUNS = "runs"
@@ -79,7 +84,7 @@ _PLACEHOLDER_UID = "00000000-0000-4000-8000-000000000000"
 EXPORT_LOG_BYTES = kubernetes_export.EXPORT_LOG_BYTES
 EXPORT_RESERVE = kubernetes_export.EXPORT_RESERVE
 EXPORT_SECONDS = kubernetes_export.EXPORT_SECONDS
-EXPORT_WAIT_SECONDS = EXPORT_SECONDS + 2 * target.GRACE_SECONDS
+EXPORT_WAIT_SECONDS = EXPORT_SECONDS + 2 * gate_runs.GRACE_SECONDS
 # Seconds the annotation may hold another nonce before the request counts as replaced.
 REPLACED_SECONDS = 30.0
 REPLACED = "another request replaced this one before the controller took it"
@@ -303,11 +308,11 @@ def permissive(fleets: Sequence[Mapping[str, Any]]) -> VolumePolicy:
             continue
         for kind, settings in source.items():
             settings = settings if isinstance(settings, Mapping) else {}
-            if kind == "hostPath" and fleet_resource._normalised(str(settings.get("path", ""))):
+            if kind == "hostPath" and spec_fleet_env.normalised(str(settings.get("path", ""))):
                 prefixes.append(str(settings["path"]))
             elif kind == "nfs":
                 servers.append(str(settings.get("server", "")))
-                if fleet_resource._normalised(str(settings.get("path", ""))):
+                if spec_fleet_env.normalised(str(settings.get("path", ""))):
                     exports.append(str(settings["path"]))
             elif kind == "csi":
                 drivers.append(str(settings.get("driver", "")))
@@ -328,13 +333,13 @@ def fleet_env(
         },
     }
     claim = env.get(target.STATE_CLAIM) or DEFAULT_STATE_CLAIM
-    found = fleet_resource.spec_env(stored, state_claim=claim, policy=policy)
+    found = spec_fleet_env.spec_env(stored, state_claim=claim, policy=policy)
     found[target.ENGINE_ACCOUNT] = _ENGINE_ACCOUNT
     found[SIDECAR_IMAGE_ENV] = _NARWHAL_IMAGE
     # The chart's images and generated Secrets stand in for what the fleet leaves out.
     found.setdefault(HAPROXY_IMAGE_ENV, release_manifest.HAPROXY_IMAGE)
     found.setdefault(FABRIC_IMAGE_ENV, _HOST_IMAGE)
-    target.controller_defaults(found, {target.engine_backend_name(found): _ENGINE_IMAGE})
+    rollout.controller_defaults(found, {k8s_inputs.engine_backend_name(found): _ENGINE_IMAGE})
     return found
 
 
@@ -528,7 +533,7 @@ class Session:
             "uid": metadata["uid"],
             "context": self.env.get(k8s_inputs.CONTEXT, ""),
         }
-        target._private(self.directory / FLEET_FILE, document)
+        write_json(self.directory / FLEET_FILE, document)
 
     def live(self) -> dict[str, Any] | None:
         return self.ws.get(FLEET, NAME)
@@ -809,7 +814,7 @@ class Session:
         log = self._job_log(answer)
         output = log.decode(errors="replace")
         try:
-            files = target.gate_files(output)
+            files = jobs.gate_files(output)
         except ValueError as error:
             raise ExportError(f"export Job {name}: {error}") from None
         reports = [line for line in output.splitlines() if line.startswith(SUMMARY)]
@@ -895,7 +900,7 @@ class Session:
                 and reference.get("controller") is True
                 for reference in metadata.get("ownerReferences") or []
             )
-            or (metadata.get("labels") or {}).get(target.JOB_NAME_LABEL) != name
+            or (metadata.get("labels") or {}).get(gate_runs.JOB_NAME_LABEL) != name
         ):
             raise ExportError(f"pod {pod_name} is not the pod of export Job {name}")
         log = self.ws.log(pod_name, kubernetes_export.EXPORT)
@@ -1006,8 +1011,8 @@ class Session:
         engines = ((fleet.get("spec") or {}).get("engines") or {}).get("nodes") or []
         placed = {f"engine-{n}": str(entry.get("node", "")) for n, entry in enumerate(engines, 1)}
         if not placed:
-            placed = target.recorded_engine_nodes(self.directory)
-        if note := target.node_loss_note(placed):
+            placed = placement.recorded_engine_nodes(self.directory)
+        if note := placement.node_loss_note(placed):
             notes.append(note)
         if source := (fleet.get("spec") or {}).get("reuseFrom"):
             notes.append(

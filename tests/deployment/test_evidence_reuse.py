@@ -30,20 +30,20 @@ from narwhal.deployment.pipeline.graph import (
     Stage,
     StageGraph,
 )
-from narwhal.deployment.pipeline.runner import (
+from narwhal.deployment.pipeline.runner.context import StageContext
+from narwhal.deployment.pipeline.runner.contract import (
     Adoptable,
     Input,
     Outcome,
-    Runner,
     Spent,
-    StageContext,
     StageFailed,
     StaticTopology,
 )
+from narwhal.deployment.pipeline.runner.runner import Runner
 from narwhal.deployment.provision import reuse
 from narwhal.deployment.provision.discovery import build_records, derive_hosts
 from narwhal.deployment.provision.engine_launch import selected_launch
-from narwhal.deployment.ssh import target as deploy
+from narwhal.deployment.ssh.target import deployment as deploy
 from narwhal.engines.attestation import launch_digest
 from tests.deployment.fixtures import launcher_inputs
 from tests.deployment.inspection_fakes import environment, observation

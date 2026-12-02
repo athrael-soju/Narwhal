@@ -8,7 +8,9 @@ import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from narwhal.deployment.spec import fleet_resource, router_settings
+from narwhal.deployment.spec import router_settings
+from narwhal.deployment.spec.fleet_resource import engines as fleet_resource_engines
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from tools.maintenance.fake_cluster import (
     CONTROL_SECRET_KEY,
     CONTROL_SECRET_NAME,
@@ -340,14 +342,14 @@ REFUSED: dict[str, Refusal] = {
     "an engine port in its own UCX port range": _rule(
         lambda d: _engines(d)["ports"].update(ucxTcpPortRange="8000-8200"),
         "spec.engines.ports",
-        fleet_resource.PORTS_IN_RANGE,
+        fleet_resource_engines.PORTS_IN_RANGE,
     ),
     "an engine's own side channel in its own UCX port range": _rule(
         lambda d: _engines(d)["nodes"][1].update(
             ports={"sideChannel": 20050, "ucxTcpPortRange": "20000-20099"}
         ),
         "spec.engines.nodes[1].ports",
-        fleet_resource.PORTS_IN_RANGE,
+        fleet_resource_engines.PORTS_IN_RANGE,
     ),
     "a side channel port in the launch inputs": _rule(
         _launch("NARWHAL_NODE_2_KV_SIDE_CHANNEL_PORT", "5602"),

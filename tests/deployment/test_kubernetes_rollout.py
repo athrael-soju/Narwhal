@@ -7,7 +7,8 @@ from collections.abc import Mapping
 from unittest.mock import patch
 
 from narwhal.deployment.kubernetes import objects
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
+from narwhal.deployment.kubernetes.target import routers as target_routers
 from tests.deployment.kubernetes_cluster import (
     DEPLOYMENT,
     NAMESPACE,
@@ -54,7 +55,7 @@ class RolloutTests(KubernetesTest):
         return released
 
     def routers(self) -> dict[str, str]:
-        return {name: self.rig.pods[name]["metadata"]["uid"] for name in kubernetes_target.ROUTERS}
+        return {name: self.rig.pods[name]["metadata"]["uid"] for name in target_routers.ROUTERS}
 
     def test_router_start_passes_on_the_router_pods_of_a_new_fleet_file(self):
         self.assertEqual(self.deploy("run")[0], 0)
@@ -72,7 +73,7 @@ class RolloutTests(KubernetesTest):
         router = self.rig.store.get(STATEFUL_SET, NAMESPACE, objects.ROUTER_SET)
         revision = router["status"]["updateRevision"]
         self.assertEqual(router["status"]["currentRevision"], revision)
-        for name in kubernetes_target.ROUTERS:
+        for name in target_routers.ROUTERS:
             labels = self.rig.pods[name]["metadata"]["labels"]
             self.assertEqual(labels["controller-revision-hash"], revision)
 
@@ -89,11 +90,11 @@ class RolloutTests(KubernetesTest):
         elected: list[bool] = []
 
         def elect() -> None:
-            pods = [self.rig.pods.get(name) for name in kubernetes_target.ROUTERS]
+            pods = [self.rig.pods.get(name) for name in target_routers.ROUTERS]
             rolled = all(
                 pod is not None
                 and pod["metadata"]["uid"] != stale[1]
-                and kubernetes_target.pod_ready(pod)
+                and kubernetes_rollout.pod_ready(pod)
                 for pod in pods
             )
             if rolled and not self.rig.elect:
@@ -126,7 +127,7 @@ class RolloutTests(KubernetesTest):
                 stuck = {
                     "type": "Progressing",
                     "status": "False",
-                    "reason": kubernetes_target.STUCK,
+                    "reason": kubernetes_rollout.STUCK,
                     "message": 'ReplicaSet "haproxy-1" has timed out progressing.',
                 }
                 self.rig.store.put({**haproxy, "status": {"conditions": [stuck]}})
@@ -178,7 +179,7 @@ class RolloutRuleTests(unittest.TestCase):
         return {"metadata": metadata, "status": {"conditions": [condition]}}
 
     def test_a_statefulset_has_rolled_out_once_every_pod_is_ready_at_its_update_revision(self):
-        rolled = kubernetes_target.statefulset_rolled
+        rolled = kubernetes_rollout.statefulset_rolled
         pods = {"router-0": self.pod(), "router-1": self.pod()}
         self.assertEqual(rolled(self.statefulset(), pods), "")
         cases = {
@@ -217,7 +218,7 @@ class RolloutRuleTests(unittest.TestCase):
                 "status": status,
             }
 
-        rolled = kubernetes_target.deployment_rolled
+        rolled = kubernetes_rollout.deployment_rolled
         self.assertEqual(rolled(deployment()), "")
         cases = {
             "has not seen generation 2": deployment(seen=1),
@@ -235,7 +236,7 @@ class RolloutRuleTests(unittest.TestCase):
         def lease(holder, acquired="2026-11-29T10:00:06.250000Z"):
             return {"spec": {"holderIdentity": holder, "acquireTime": acquired}}
 
-        holder = kubernetes_target.lease_holder
+        holder = kubernetes_rollout.lease_holder
         self.assertEqual(holder(lease("router-0:4f2a"), routers), "")
         self.assertEqual(holder(lease("router-0:4f2a", "2026-11-29T10:00:05.500000Z"), routers), "")
         cases = {
@@ -259,4 +260,4 @@ class RolloutRuleTests(unittest.TestCase):
                 "acquireTime": "2026-11-29T10:00:06Z",
             }
         }
-        self.assertEqual(kubernetes_target.lease_holder(lease, routers), "")
+        self.assertEqual(kubernetes_rollout.lease_holder(lease, routers), "")

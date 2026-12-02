@@ -23,8 +23,9 @@ from narwhal.deployment.pipeline.deploy_graph import (
     TRANSFER_MEASUREMENT,
     WORKSTATION,
 )
-from narwhal.deployment.pipeline.runner import Decision, Observer, Runner, StageFailed
-from narwhal.deployment.ssh import target as deploy
+from narwhal.deployment.pipeline.runner.contract import Decision, Observer, StageFailed
+from narwhal.deployment.pipeline.runner.runner import Runner
+from narwhal.deployment.ssh.target import routers
 from tests.deployment import fleet_files, runner_harness
 from tests.deployment.deploy_hosts import Fleet, one_host
 from tests.fixtures import Clock
@@ -74,7 +75,7 @@ class Replay:
             self.console,
             title="narwhal deploy run  eight",
             concurrency=8,
-            hidden=(deploy.GONE,),
+            hidden=(routers.GONE,),
             now=self.clock,
             refresh_per_second=0,
         )
@@ -239,7 +240,7 @@ class ViewTests(unittest.TestCase):
             if found.name == "sidecar-start":
                 break
             replay.hold(found)
-        replay.view.note(f"sidecar-start: {deploy.GONE}")
+        replay.view.note(f"sidecar-start: {routers.GONE}")
         sidecars = stage("sidecar-start")
         replay.view.stage(sidecars.name, ENGINES)
         for engine in ENGINES:
@@ -249,7 +250,7 @@ class ViewTests(unittest.TestCase):
         self.assertRegex(frame, r"(?m)^✓ 1 Discover +holds *$")
         self.assertRegex(frame, r"(?m)^✓ 3 Validate engines +holds *$")
         self.assertRegex(frame, r"(?m)^  · sidecar-start +0/8 sidecar_identity\[\*\] is gone *$")
-        self.assertNotIn(deploy.GONE, frame)
+        self.assertNotIn(routers.GONE, frame)
         self.assertNotIn("no container", frame)
         for engine in ENGINES:
             replay.view.started(sidecars.name, engine, 2)
@@ -838,7 +839,7 @@ class CommandTests(unittest.TestCase):
         self.assertRegex(out, r"(?m)^✓ 5 Attest +ran 4 stages, 7 instances, 1 held +\d+:\d\d$")
         self.assertRegex(out, r"Ran +20 stage instances in \d+:\d\d; 12 held")
         self.assertNotIn("no container", out)
-        self.assertNotIn(deploy.GONE, out)
+        self.assertNotIn(routers.GONE, out)
 
     def test_in_a_terminal_a_failed_run_and_its_status_name_the_stage_and_its_evidence(self):
         self.deploy("run")

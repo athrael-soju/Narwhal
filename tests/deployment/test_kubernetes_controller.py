@@ -10,13 +10,19 @@ from unittest.mock import patch
 
 from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import cluster as cluster_client
+from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes import objects
-from narwhal.deployment.kubernetes import target as kubernetes_target
-from narwhal.deployment.kubernetes_controller import (
-    Controller,
-    Settings,
-)
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.kubernetes import placement as kubernetes_placement
+from narwhal.deployment.kubernetes.controller import controller as fleet_controller
+from narwhal.deployment.kubernetes.controller import log, passes, reconcile
+from narwhal.deployment.kubernetes.controller import publish as controller_publish
+from narwhal.deployment.kubernetes.controller import settings as controller_settings
+from narwhal.deployment.kubernetes.controller.controller import Controller
+from narwhal.deployment.kubernetes.controller.settings import Settings
+from narwhal.deployment.kubernetes.target import deployment
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.spec import fleet_env
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.observability.metrics.deployment import read_status, render_deployment
 from narwhal.runtime import kubernetes_lease
 from tests.deployment.controllers import JOBS, ControllerTest
@@ -53,7 +59,7 @@ class ReconcileTests(ControllerTest):
         self.assertEqual(oct(self.directory().stat().st_mode & 0o777), "0o700")
         created = len(self.rig.created)
         since = len(self.rig.requests)
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         self.assertTrue(controller.informer.resync())
         self.assertEqual(self.work(controller), 1)
         self.assertEqual(self.rig.created[created:], [])
@@ -75,7 +81,7 @@ class ReconcileTests(ControllerTest):
             pod = self.store.get(POD, NAMESPACE, f"engine-{n}")
             self.assertEqual(pod["metadata"]["annotations"][fleet_resource.ATTESTATION_PORT], port)
         since = len(self.rig.requests)
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         self.assertTrue(controller.informer.resync())
         self.work(controller)
         self.assertEqual([w for w in self.writes(since) if w[2] == "configmaps"], [])
@@ -116,7 +122,7 @@ class ReconcileTests(ControllerTest):
             )
         self.assertIn("narwhal_deployment_last_passed_timestamp_seconds", series)
         since = len(self.rig.requests)
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         self.assertTrue(controller.informer.resync())
         self.work(controller)
         self.assertEqual([w for w in self.writes(since) if w[2] == "configmaps"], [])
@@ -145,7 +151,7 @@ class ReconcileTests(ControllerTest):
             {"type": "Ready", "status": "Unknown", "lastTransitionTime": since}
         ]
         self.store.put(node)
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         self.assertTrue(controller.informer.resync())
         self.work(controller)
         lost = self.condition(fleet_resource.ENGINE_NODES_READY)
@@ -169,7 +175,7 @@ class ReconcileTests(ControllerTest):
         node = self.store.get(NODE, None, "gpu-b")
         node["status"]["conditions"] = [{"type": "Ready", "status": "True"}]
         self.store.put(node)
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         self.assertTrue(controller.informer.resync())
         self.work(controller)
         self.assertEqual(self.condition(fleet_resource.ENGINE_NODES_READY)["status"], "True")
@@ -187,11 +193,11 @@ class ReconcileTests(ControllerTest):
         self.store.put(node)
         created = len(self.rig.created)
         self.age_links()
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         started = self.store.clock()
         self.assertTrue(controller.informer.resync())
         self.assertEqual(self.work(controller), 1)
-        self.assertLess(self.store.clock() - started, kubernetes_target.JOB_SECONDS["fabric-probe"])
+        self.assertLess(self.store.clock() - started, kubernetes_jobs.JOB_SECONDS["fabric-probe"])
         self.assertEqual([e for e in self.rig.created[created:] if e.get("node") == "gpu-b"], [])
         self.assertEqual({edge: self.rig.calls[f"observe[{edge}]"] for edge in EDGES}, observed)
         status = self.status()
@@ -205,7 +211,7 @@ class ReconcileTests(ControllerTest):
         self.assertEqual(self.condition(fleet_resource.STALLED)["status"], "False")
         self.assertTrue(status["serving"])
         self.assertEqual(status["engines"], "1/2")
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         self.assertTrue(controller.informer.resync())
         self.assertEqual(self.work(controller), 1)
         self.assertEqual(self.condition(fleet_resource.READY)["reason"], "EngineNodeNotReady")
@@ -214,7 +220,7 @@ class ReconcileTests(ControllerTest):
         node = self.store.get(NODE, None, "gpu-b")
         node["status"]["conditions"] = [{"type": "Ready", "status": "True"}]
         self.store.put(node)
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         self.assertTrue(controller.informer.resync())
         self.work(controller)
         self.assertEqual(self.condition(fleet_resource.READY)["status"], "True", self.status())
@@ -282,7 +288,7 @@ class ReconcileTests(ControllerTest):
     def test_the_status_says_nothing_serves_from_discover_s_stop_until_the_routers_start(self):
         controller = self.ready()
         seen: list[tuple[str, bool, str, tuple[str, ...]]] = []
-        publish = kubernetes_controller.Controller._publish_now
+        publish = controller_publish.Publisher._publish_now
 
         def published(inner, *args, **kwargs):
             publish(inner, *args, **kwargs)
@@ -292,7 +298,7 @@ class ReconcileTests(ControllerTest):
                 seen.append(row)
 
         with (
-            patch.object(kubernetes_controller.Controller, "_publish_now", published),
+            patch.object(controller_publish.Publisher, "_publish_now", published),
             patch.object(kubernetes_target.provenance, "source_digest", return_value="9" * 64),
         ):
             self.resync(controller)
@@ -317,7 +323,7 @@ class ReconcileTests(ControllerTest):
         self.store.put(lease)
 
     def resync(self, controller: Controller) -> None:
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         self.assertTrue(controller.informer.resync())
         self.work(controller)
 
@@ -356,7 +362,7 @@ class ReconcileTests(ControllerTest):
         with self.assertNoLogs("narwhal.kubernetes_controller", "INFO"):
             self.resync(controller)
             self.resync(controller)
-        self.store.clock.advance(kubernetes_controller.HEARTBEAT_SECONDS)
+        self.store.clock.advance(fleet_controller.HEARTBEAT_SECONDS)
         [heartbeat] = self.logged(controller)
         self.assertTrue(heartbeat.startswith("3 passes of generation 1 since the last line"))
         self.assertIn("held, not observed: node gpu-b", heartbeat)
@@ -369,7 +375,7 @@ class ReconcileTests(ControllerTest):
     def test_a_retried_failure_is_logged_when_it_changes_not_on_every_pass(self):
         controller = self.ready()
         with (
-            patch.object(controller, "_reconcile", side_effect=OSError("disk gone")),
+            patch.object(controller.reconciler, "_reconcile", side_effect=OSError("disk gone")),
             self.assertLogs("narwhal.kubernetes_controller", "INFO") as logged,
         ):
             self.resync(controller)
@@ -380,7 +386,7 @@ class ReconcileTests(ControllerTest):
             any(r.getMessage().endswith("retrying: OSError: disk gone") for r in logged.records)
         )
         with (
-            patch.object(controller, "_reconcile", side_effect=OSError("disk gone")),
+            patch.object(controller.reconciler, "_reconcile", side_effect=OSError("disk gone")),
             self.assertNoLogs("narwhal.kubernetes_controller", "INFO"),
         ):
             self.resync(controller)
@@ -411,7 +417,7 @@ class ReconcileTests(ControllerTest):
     def test_a_failed_stage_stalls_the_fleet_until_an_edit_or_a_new_request(self):
         self.rig.fail_kind = "preflight"
         controller = self.leader()
-        with self.assertLogs(kubernetes_controller.log, "WARNING") as logged:
+        with self.assertLogs(log.log, "WARNING") as logged:
             self.work(controller)
         self.assertTrue(
             any("stalled: preflight failed" in line for line in logged.output), logged.output
@@ -425,7 +431,7 @@ class ReconcileTests(ControllerTest):
         self.assertEqual((preflight["status"], preflight["reason"]), ("False", "Failed"))
         self.assertIn("the check rejected the engine", preflight["message"])
         self.assertEqual(self.status()["stage"], "preflight")
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         self.assertTrue(controller.informer.resync())
         jobs = len(self.rig.kinds)
         self.assertEqual(self.work(controller), 1)
@@ -439,7 +445,7 @@ class ReconcileTests(ControllerTest):
         self.work(controller)
         self.assertEqual(self.condition(fleet_resource.READY)["status"], "True", self.status())
         self.assertEqual(self.condition(fleet_resource.STALLED)["status"], "False")
-        self.assertFalse((self.directory() / kubernetes_controller.STALL_FILE).exists())
+        self.assertFalse((self.directory() / reconcile.STALL_FILE).exists())
 
     def test_a_run_up_to_an_earlier_stage_names_that_stage_not_one_an_earlier_pass_failed(self):
         self.rig.fail_kind = "preflight"
@@ -453,7 +459,7 @@ class ReconcileTests(ControllerTest):
         self.assertEqual(
             ready["message"],
             "every stage up to fleet-limits passed; spec.until stops the run there, before "
-            f"{kubernetes_target.LAST_STAGE}",
+            f"{deployment.LAST_STAGE}",
         )
         self.assertEqual(self.status()["stage"], "fleet-limits")
         preflight = self.condition(fleet_resource.stage_condition("preflight"))
@@ -467,7 +473,7 @@ class ReconcileTests(ControllerTest):
         controller = self.ready()
         self.rig.fail_kind = "discovery"
         with patch.object(kubernetes_target.provenance, "source_digest", return_value="9" * 64):
-            self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+            self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
             self.assertTrue(controller.informer.resync())
             self.work(controller)
             for _ in range(2):
@@ -475,16 +481,16 @@ class ReconcileTests(ControllerTest):
                 self.assertEqual((stalled["status"], stalled["reason"]), ("True", "StageFailed"))
                 self.assertIn("discover failed", stalled["message"])
                 self.assertTrue(
-                    stalled["message"].endswith(kubernetes_target.ENGINES_STOPPED),
+                    stalled["message"].endswith(kubernetes_placement.ENGINES_STOPPED),
                     stalled["message"],
                 )
                 ready = self.condition(fleet_resource.READY)
                 self.assertEqual(
                     (ready["status"], ready["reason"]),
-                    ("False", kubernetes_controller.ENGINES_STOPPED),
+                    ("False", fleet_controller.ENGINES_STOPPED),
                 )
                 self.assertFalse(self.status()["serving"])
-                self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+                self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
                 self.assertTrue(controller.informer.resync())
                 self.work(controller)
             self.rig.fail_kind = "preflight"
@@ -508,11 +514,11 @@ class ReconcileTests(ControllerTest):
         crd["spec"]["versions"][0]["additionalPrinterColumns"] = []
         self.store.put(crd)
         self.store.fail("patch", self.fleet_kind, name=fleet_resource.NAME, code=504)
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         controller.informer.resync()
         self.work(controller)
         self.assertEqual(self.condition(fleet_resource.READY)["status"], "True")
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         controller.informer.resync()
         self.work(controller)
         self.assertEqual(self.condition(fleet_resource.STALLED)["reason"], "SchemaStale")
@@ -526,7 +532,7 @@ class ReconcileTests(ControllerTest):
             fresh["metadata"].pop(field, None)
         fresh.pop("status", None)
         made = self.store.create(fresh, field_manager="helm")
-        controller._publish(old, kubernetes_controller._Outcome(stalled=("StageFailed", "old")))
+        controller.publisher.publish(old, passes.Outcome(stalled=("StageFailed", "old")))
         self.assertEqual(self.fleet()["metadata"]["uid"], made["metadata"]["uid"])
         self.assertNotIn("status", self.fleet())
 
@@ -614,24 +620,22 @@ class SettingsTests(unittest.TestCase):
             mountinfo.write_text(
                 "1201 1180 0:60 / /narwhal-state rw - nfs4 nfs.example.com:/exports/state rw\n"
             )
-            exports = kubernetes_controller.read_state_exports(
+            exports = controller_settings.read_state_exports(
                 Path("/narwhal-state"), mountinfo=mountinfo
             )
             self.assertEqual(exports, (("nfs.example.com", "/exports/state"),))
             missing = Path(folder) / "missing"
-            self.assertEqual(kubernetes_controller.read_state_exports(Path("/x"), missing), ())
+            self.assertEqual(controller_settings.read_state_exports(Path("/x"), missing), ())
         settings = Settings.of(good).backed_by(exports)
         self.assertEqual(settings.policy.state_exports, exports)
         source = {"nfs": {"server": "nfs.example.com", "path": "/exports/state/runs"}}
         fleet = {"spec": {"engines": {"modelVolume": source}}}
         with self.assertRaisesRegex(ValueError, "the export behind the state volume"):
-            fleet_resource.check_model_volume(fleet, settings.policy)
+            fleet_env.check_model_volume(fleet, settings.policy)
         with self.assertRaisesRegex(ValueError, "the export behind the state volume"):
-            fleet_resource.check_model_volume(
-                fleet, fleet_resource.VolumePolicy.from_values(settings.values)
-            )
+            fleet_env.check_model_volume(fleet, fleet_env.VolumePolicy.from_values(settings.values))
         source["nfs"]["path"] = "/exports/models"
-        fleet_resource.check_model_volume(fleet, settings.policy)
+        fleet_env.check_model_volume(fleet, settings.policy)
 
     def test_the_settings_file_is_read_as_one_object(self):
         with tempfile.TemporaryDirectory() as folder:

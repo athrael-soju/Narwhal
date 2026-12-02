@@ -21,17 +21,14 @@ from ...runtime.control_token import ROUTER_TOKEN_ENV
 from .. import model_fetch
 from ..capacity import fabric_budget
 from ..launch_engine.plan import API_KEY_ENV
-from . import fleet_resource, release_manifest, router_settings, topology
-from .fleet_resource import (
-    API_VERSION,
-    KIND,
-    LAUNCH_REFUSED,
-    NAME,
-    PORT_FIELDS,
-    stage_timeout_env,
-    structural_problems,
-    with_defaults,
-)
+from . import fleet_env, release_manifest, router_settings, topology
+from .fleet_env import stage_timeout_env, structural_problems
+from .fleet_resource import engines as fleet_resource_engines
+from .fleet_resource import identity as fleet_resource
+from .fleet_resource import patterns
+from .fleet_resource.crd import with_defaults
+from .fleet_resource.engines import PORT_FIELDS
+from .fleet_resource.identity import API_VERSION, KIND, LAUNCH_REFUSED, NAME
 from .inputs import CALIBRATION, MARGIN, PROFILE, SLO, InputError, claimed_by
 
 SECRET_KEYS = {
@@ -492,7 +489,7 @@ def terms(message: str) -> str:
             return match[0]
         return found.split(". ")[0].split(", ")[0]
 
-    return fleet_resource.VARIABLE.sub(one, message)
+    return fleet_env.VARIABLE.sub(one, message)
 
 
 class EnvFileRefused(InputError):
@@ -935,7 +932,7 @@ def ssh_env(
     _put(env, "NARWHAL_RDMA_GID_INDEX", rdma, "gidIndex")
     _put(env, "NARWHAL_RDMA_ROCE_MODE", rdma, "roceMode")
     _put(env, fleet_resource.GPUS_PER_ENGINE_ENV, engines, "gpusPerEngine")
-    problems.extend(fleet_resource.gpu_ids_problems(engines))
+    problems.extend(fleet_env.gpu_ids_problems(engines))
     for n, node in enumerate(nodes, start=1):
         prefix = f"NARWHAL_NODE_{n}_"
         _put(env, prefix + "FABRIC_INTERFACE", node, "fabricInterface")
@@ -943,7 +940,7 @@ def ssh_env(
         _put(env, prefix + "RDMA_GID_INDEX", node_rdma, "gidIndex")
         _put(env, prefix + "RDMA_ROCE_MODE", node_rdma, "roceMode")
         ports = _block(node, "ports")
-        defaults = fleet_resource.default_ports(n)
+        defaults = fleet_resource_engines.default_ports(n)
         for key, name in PORT_FIELDS:
             if key in ports:
                 env[prefix + name] = _text(ports[key])
@@ -998,9 +995,7 @@ def ssh_env(
         elif password:
             env[hosts.variables.get(host, f"NARWHAL_{host}") + "_PASSWORD"] = str(password)
 
-    controlled = sorted(
-        name for name, value in env.items() if re.search(fleet_resource.CONTROL, value)
-    )
+    controlled = sorted(name for name, value in env.items() if re.search(patterns.CONTROL, value))
     if controlled:
         problems.append(f"a control character reaches {', '.join(map(_where, controlled))}")
     if problems:

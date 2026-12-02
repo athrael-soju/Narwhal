@@ -7,7 +7,7 @@ import unittest
 
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes.objects import Fleet
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec import fleet_env
 from tests.deployment import chart_fixtures
 from tests.deployment.fleet_objects import (
     GROUP,
@@ -323,7 +323,7 @@ class GateTests(unittest.TestCase):
             objects.inputs(fleet(), gate(entry("preflight")), files)
 
 
-GOLDEN_VOLUMES = fleet_resource.VolumePolicy(
+GOLDEN_VOLUMES = fleet_env.VolumePolicy(
     ("persistentVolumeClaim", "hostPath"), host_path_prefixes=("/models",)
 )
 
@@ -378,8 +378,8 @@ class PolicyTests(unittest.TestCase):
             d for d in workloads(everything()) if d["metadata"]["name"] == "discover-node-b"
         ]
         refused = {
-            "model volume source": fleet_resource.VolumePolicy(),
-            "model hostPath": fleet_resource.VolumePolicy(
+            "model volume source": fleet_env.VolumePolicy(),
+            "model hostPath": fleet_env.VolumePolicy(
                 ("persistentVolumeClaim", "hostPath"), host_path_prefixes=("/srv",)
             ),
         }

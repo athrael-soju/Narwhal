@@ -21,7 +21,7 @@ from ..launch_engine import engine_set
 from ..launch_engine.kubernetes import MODEL_VOLUME_SOURCES
 from ..pipeline import supervision
 from ..spec import router_settings
-from ..spec.fleet_resource import (
+from ..spec.fleet_resource.identity import (
     API_VERSION,
     CONFIG_SHA256,
     ENGINE_SERVICE,

@@ -9,13 +9,13 @@ from unittest.mock import patch
 
 from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import objects
-from narwhal.deployment.kubernetes import target as kubernetes_target
-from narwhal.deployment.kubernetes_controller import (
-    VALIDATING_ADMISSION_POLICY_BINDING,
-    Controller,
-)
+from narwhal.deployment.kubernetes.controller import controller as fleet_controller
+from narwhal.deployment.kubernetes.controller import fencing, publish, reconcile, router_storage
+from narwhal.deployment.kubernetes.controller.controller import Controller
+from narwhal.deployment.kubernetes.controller.reconcile import VALIDATING_ADMISSION_POLICY_BINDING
+from narwhal.deployment.kubernetes.target import gate_runs
 from narwhal.deployment.pipeline import run_record
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment.controllers import (
     POLICY,
@@ -122,7 +122,7 @@ class StallTests(ControllerTest):
         self.assertIn("router-state-router-0", stalled["message"])
         self.assertEqual(self.rig.kinds[jobs:], [])
         self.assertNotIn(("apply", "apps", "statefulsets"), self.writes(since))
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         controller.informer.resync()
         self.work(controller)
         self.assertEqual(self.rig.kinds[jobs:], [])
@@ -134,8 +134,8 @@ class StallTests(ControllerTest):
         controller = self.ready()
         forged = self.root / "forged.json"
         forged.write_text(json.dumps({"generation": 1, "requested_at": "", "message": "forged"}))
-        (self.directory() / kubernetes_controller.STALL_FILE).symlink_to(forged)
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        (self.directory() / reconcile.STALL_FILE).symlink_to(forged)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         controller.informer.resync()
         self.work(controller)
         self.assertEqual(self.condition(fleet_resource.STALLED)["status"], "False")
@@ -145,7 +145,7 @@ class StallTests(ControllerTest):
         directory = self.directory()
         directory.mkdir(parents=True, mode=0o700)
         stall = {"generation": 1, "requested_at": "", "message": "written by another user"}
-        (directory / kubernetes_controller.STALL_FILE).write_text(json.dumps(stall))
+        (directory / reconcile.STALL_FILE).write_text(json.dumps(stall))
         directory.chmod(0o777)
         self.work(self.leader())
         self.assertEqual(self.condition(fleet_resource.STALLED)["status"], "False")
@@ -168,7 +168,7 @@ class StallTests(ControllerTest):
                 ]
             }
         }
-        change = kubernetes_controller.router_storage_change
+        change = router_storage.router_storage_change
         self.assertIsNone(change(live, {"storageClassName": "local", "size": "1024Mi"}))
         self.assertIn("storageClassName", change(live, {"storageClassName": "fast", "size": "1Gi"}))
         self.assertIn("size", change(live, {"storageClassName": "local", "size": "1G"}))
@@ -187,7 +187,7 @@ class StallTests(ControllerTest):
                 ]
             }
         }
-        change = kubernetes_controller.router_storage_change
+        change = router_storage.router_storage_change
         message = change(claimed, {"size": "1Gi"})
         self.assertIn("spec.routers.storageClassName is unset", message)
         self.assertIn("router-state-router-0, router-state-router-1", message)
@@ -220,7 +220,7 @@ class LeaseTests(ControllerTest):
         self.ready(leader)
         jobs = len(self.rig.kinds)
         since = len(self.rig.requests)
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         other.informer.resync()
         other.pump()
         self.assertFalse(other.elect())
@@ -232,21 +232,21 @@ class LeaseTests(ControllerTest):
 
     def test_a_holder_stops_acting_before_another_can_take_the_lease(self):
         # client-go's timings: a 15 s lease, renewed within 10 s.
-        first = self.controller("controller-a", ttl=kubernetes_controller.LEASE_SECONDS)
-        second = self.controller("controller-b", ttl=kubernetes_controller.LEASE_SECONDS)
+        first = self.controller("controller-a", ttl=fleet_controller.LEASE_SECONDS)
+        second = self.controller("controller-b", ttl=fleet_controller.LEASE_SECONDS)
         first.elect()
         for _ in range(8):
-            self.store.clock.advance(kubernetes_controller.RETRY_SECONDS)
+            self.store.clock.advance(fleet_controller.RETRY_SECONDS)
             first.elect()
         self.assertTrue(first.lease.valid())
         self.assertFalse(second.elect())
-        self.store.clock.advance(kubernetes_controller.RENEW_DEADLINE_SECONDS)
+        self.store.clock.advance(fleet_controller.RENEW_DEADLINE_SECONDS)
         with self.assertRaises(Exited):
             first.fence()
         self.assertEqual(self.exits, [("controller-a", 1)])
         self.assertFalse(second.elect())
         self.store.clock.advance(
-            kubernetes_controller.LEASE_SECONDS - kubernetes_controller.RENEW_DEADLINE_SECONDS
+            fleet_controller.LEASE_SECONDS - fleet_controller.RENEW_DEADLINE_SECONDS
         )
         self.assertTrue(second.elect())
         self.assertFalse(first.work_once())
@@ -266,7 +266,7 @@ class LeaseTests(ControllerTest):
 
         self.rig.on_tick = lose
         controller.pump()
-        with self.assertRaises(kubernetes_controller.LeaseLost):
+        with self.assertRaises(fencing.LeaseLost):
             controller.work_once()
         self.rig.on_tick = None
         self.assertEqual(self.writes(lost[0]), [])
@@ -287,7 +287,7 @@ class LeaseTests(ControllerTest):
         return saved["record"]
 
     def test_a_new_lease_holder_adopts_the_job_a_killed_controller_left_running(self):
-        ttl = kubernetes_controller.LEASE_SECONDS
+        ttl = fleet_controller.LEASE_SECONDS
         first = self.leader("controller-a", ttl=ttl)
         self.rig.hold = {"profile"}
         saved = self.crash_at(first, "profile")
@@ -313,7 +313,7 @@ class LeaseTests(ControllerTest):
         )
 
     def test_a_pass_that_waits_on_a_job_past_the_progress_bound_keeps_the_lease(self):
-        ttl = kubernetes_controller.LEASE_SECONDS
+        ttl = fleet_controller.LEASE_SECONDS
         controller = self.leader("controller-a", ttl=ttl)
         self.rig.hold = {"profile"}
         started: list[float] = []
@@ -323,7 +323,7 @@ class LeaseTests(ControllerTest):
             controller.fence()
             if self.held("profile"):
                 started.append(started[0] if started else self.store.clock())
-                if self.store.clock() - started[0] > 2 * kubernetes_controller.PROGRESS_SECONDS:
+                if self.store.clock() - started[0] > 2 * fleet_controller.PROGRESS_SECONDS:
                     self.rig.hold = set()
 
         self.rig.on_tick = wait
@@ -333,7 +333,7 @@ class LeaseTests(ControllerTest):
         self.assertEqual(self.record()["stages"]["profile"]["status"], "passed")
 
     def test_a_pass_that_shows_no_progress_loses_the_lease_to_the_next_holder(self):
-        ttl = kubernetes_controller.LEASE_SECONDS
+        ttl = fleet_controller.LEASE_SECONDS
         first = self.leader("controller-a", ttl=ttl)
         self.rig.hold = {"profile"}
         saved: dict[str, Any] = {}
@@ -343,8 +343,8 @@ class LeaseTests(ControllerTest):
                 return
             saved["record"] = (self.directory() / "run.json").read_bytes()
             saved["since"] = self.store.clock()
-            for _ in range(int(4 * kubernetes_controller.PROGRESS_SECONDS)):
-                self.store.clock.advance(kubernetes_controller.RETRY_SECONDS)
+            for _ in range(int(4 * fleet_controller.PROGRESS_SECONDS)):
+                self.store.clock.advance(fleet_controller.RETRY_SECONDS)
                 first.renew()
                 try:
                     first.fence()
@@ -353,16 +353,16 @@ class LeaseTests(ControllerTest):
                     raise Crash from None
 
         self.rig.on_tick = wedge
-        with self.assertRaises((Crash, kubernetes_controller.LeaseLost)):
+        with self.assertRaises((Crash, fencing.LeaseLost)):
             self.work(first)
         self.rig.on_tick = None
         silent = saved["exited"] - saved["since"]
-        self.assertGreater(silent, kubernetes_controller.PROGRESS_SECONDS)
+        self.assertGreater(silent, fleet_controller.PROGRESS_SECONDS)
         self.assertLessEqual(
             silent,
-            kubernetes_controller.PROGRESS_SECONDS
-            + kubernetes_controller.RENEW_DEADLINE_SECONDS
-            + 2 * kubernetes_controller.RETRY_SECONDS,
+            fleet_controller.PROGRESS_SECONDS
+            + fleet_controller.RENEW_DEADLINE_SECONDS
+            + 2 * fleet_controller.RETRY_SECONDS,
         )
         self.assertEqual(self.exits[0], ("controller-a", 1))
         self.left_behind(saved["record"])
@@ -378,7 +378,7 @@ class LeaseTests(ControllerTest):
         self.assertEqual(self.rig.kinds.count("profile"), 1)
 
     def test_a_restarted_controller_adopts_the_job_of_the_uid_its_record_names(self):
-        ttl = kubernetes_controller.LEASE_SECONDS
+        ttl = fleet_controller.LEASE_SECONDS
         first = self.leader("controller-a", ttl=ttl)
         self.rig.hold = {"profile"}
         saved = self.crash_at(first, "profile")
@@ -399,7 +399,7 @@ class LeaseTests(ControllerTest):
         self.assertIn((name, uid), self.rig.preconditions)
 
     def test_a_restarted_controller_adopts_every_job_of_a_multi_job_stage(self):
-        ttl = kubernetes_controller.LEASE_SECONDS
+        ttl = fleet_controller.LEASE_SECONDS
         first = self.leader("controller-a", ttl=ttl)
         self.rig.hold = {"fabric-probe"}
         saved = self.crash_at(first, "fabric-probe")
@@ -424,7 +424,7 @@ class LeaseTests(ControllerTest):
                 self.rig.calls["logs refused"] += 1
                 self.rig.hold = set()
                 self.store.fail(
-                    "logs", POD, code=403, message="forbidden", times=kubernetes_target.LOG_TRIES
+                    "logs", POD, code=403, message="forbidden", times=gate_runs.LOG_TRIES
                 )
 
         self.rig.on_tick = refuse_logs
@@ -447,7 +447,7 @@ class LeaseTests(ControllerTest):
     def test_a_signal_ends_the_process_without_touching_any_job(self):
         since = len(self.rig.requests)
         with (
-            patch.object(kubernetes_controller.os, "_exit", side_effect=Exited) as exited,
+            patch.object(fleet_controller.os, "_exit", side_effect=Exited) as exited,
             self.assertRaises(Exited),
         ):
             kubernetes_controller._exit_now(signal.SIGTERM, None)
@@ -474,7 +474,7 @@ class ProgressTests(unittest.TestCase):
                 "engine-start/engine-1": self.entry("engine-start", "engine-1", "running"),
             }
         }
-        found = kubernetes_controller.progress(record, until=None, engines=2)
+        found = publish.progress(record, until=None, engines=2)
         self.assertEqual(found.stages["engine-start"], {"passed": 0, "total": 2})
         self.assertEqual(found.stages["access"]["total"], 1)
 
@@ -485,7 +485,7 @@ class ProgressTests(unittest.TestCase):
                 entry["failure"] = {"message": "the router-check Job failed"}
             return {"stages": {"router-start": entry}}
 
-        progress = kubernetes_controller.progress
+        progress = publish.progress
         self.assertTrue(progress(at(run_record.PASSED), until=None, engines=2).serving)
         self.assertFalse(progress(at(run_record.RUNNING), until=None, engines=2).serving)
         rerun = progress(at(run_record.RUNNING), until=None, engines=2, was_serving=True)
@@ -511,7 +511,7 @@ class ProgressTests(unittest.TestCase):
             }
             return {"stages": entries}
 
-        progress = kubernetes_controller.progress
+        progress = publish.progress
         before = progress(record(run_record.PASSED, 1.0), until=None, engines=2)
         self.assertEqual((before.serving, before.engines), (True, "2/2"))
         down = progress(
@@ -527,14 +527,10 @@ class ProgressTests(unittest.TestCase):
         )
         self.assertTrue(passed.serving)
         self.assertEqual(
-            kubernetes_controller._without(
-                "1/2", record(run_record.PASSED, 1.0), {"engine-2"}, 20.0
-            ),
+            publish._without("1/2", record(run_record.PASSED, 1.0), {"engine-2"}, 20.0),
             "1/2",
         )
         self.assertEqual(
-            kubernetes_controller._without(
-                "1/2", record(run_record.PASSED, 1.0), {"engine-1"}, 20.0
-            ),
+            publish._without("1/2", record(run_record.PASSED, 1.0), {"engine-1"}, 20.0),
             "0/2",
         )

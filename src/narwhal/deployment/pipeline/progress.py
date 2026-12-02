@@ -26,7 +26,7 @@ from ... import logo
 from ..spec import hosts
 from .graph import Stage
 from .run_record import PASSED, key
-from .runner import Decision, Observer
+from .runner.contract import Decision, Observer
 
 REFRESH_PER_SECOND = 12.5
 BAR_WIDTH = 12

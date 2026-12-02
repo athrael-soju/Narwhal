@@ -18,7 +18,8 @@ from narwhal.deployment.kubernetes import cli as kubernetes_cli
 from narwhal.deployment.kubernetes import export as kubernetes_export
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec import fleet_env
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 
 FLEETS = (fleet_resource.GROUP, fleet_resource.PLURAL)
@@ -982,7 +983,7 @@ def allows(policy: Mapping[str, Sequence[str]], source: Mapping[str, Any]) -> bo
     """Whether `check_model_volume` lets a fleet use `source` under the chart's `policy`."""
     fleet = {"spec": {"engines": {"modelVolume": source}}}
     try:
-        fleet_resource.check_model_volume(fleet, fleet_resource.VolumePolicy.from_values(policy))
+        fleet_env.check_model_volume(fleet, fleet_env.VolumePolicy.from_values(policy))
     except ValueError:
         return False
     return True

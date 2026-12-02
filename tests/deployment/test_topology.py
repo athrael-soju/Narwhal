@@ -9,12 +9,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.deployment.capacity import fabric
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes import placement as kubernetes_placement
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.provision import discovery
 from narwhal.deployment.spec import topology
 from narwhal.deployment.spec.role_env import read_environment, write_environment
 from narwhal.deployment.spec.topology import Machine, layout, per_machine, placement
-from narwhal.deployment.ssh import target as deploy
+from narwhal.deployment.ssh.target import deployment as deploy
 from tests.deployment import inspection_fakes
 
 
@@ -626,7 +627,7 @@ class OverrideTests(unittest.TestCase):
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
         (root / "config").mkdir()
-        for name in ("deployment.env", kubernetes_target.TOPOLOGY_ENV):
+        for name in ("deployment.env", kubernetes_placement.TOPOLOGY_ENV):
             write_environment(root / "config" / name, DERIVED)
         fleet = {"NARWHAL_RDMA_GID_INDEX": "3"}
         deployment = kubernetes_target.KubernetesDeployment(root / "run", fleet)

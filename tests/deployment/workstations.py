@@ -21,13 +21,15 @@ from narwhal.deployment.kubernetes import (
 from narwhal.deployment.kubernetes import (
     export as kubernetes_export,
 )
-from narwhal.deployment.kubernetes import (
-    target as kubernetes_target,
-)
+from narwhal.deployment.kubernetes import inputs as kubernetes_inputs
+from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes.cluster import ApiCluster
-from narwhal.deployment.kubernetes.target import FLEET
-from narwhal.deployment.spec import fleet_resource
-from narwhal.deployment.spec.fleet_resource import CLI_MANAGER, VolumePolicy
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.kubernetes.target.deployment import FLEET
+from narwhal.deployment.spec import fleet_env
+from narwhal.deployment.spec.fleet_env import VolumePolicy
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource.identity import CLI_MANAGER
 from narwhal.runtime.kubernetes_api import ApiClient, Connection, Kind
 from tests.deployment import fleet_files
 from tests.deployment.controllers import ControllerTest, Exited
@@ -56,7 +58,7 @@ class ApiWorkstation(ApiCluster):
 
 def workstation_env(fleet: dict) -> dict[str, str]:
     """Return the variables a workstation sets for `fleet`, as `spec_env` gives them."""
-    env = fleet_resource.spec_env(fleet, state_claim=STATE_CLAIM, policy=VolumePolicy())
+    env = fleet_env.spec_env(fleet, state_claim=STATE_CLAIM, policy=VolumePolicy())
     for name in WORKSTATION_ONLY:
         env.pop(name, None)
     return env
@@ -184,12 +186,12 @@ class WorkstationTest(ControllerTest):
 
     def exported(self, index: int = -1) -> set[str]:
         """Return the files one export Job's log carried."""
-        files = kubernetes_target.gate_files(self.exports[index]["log"])
+        files = kubernetes_jobs.gate_files(self.exports[index]["log"])
         return set(files)
 
 
 WORKSTATION_ONLY = (
     kubernetes_target.FLEET_UID,
     kubernetes_target.ENGINE_ACCOUNT,
-    kubernetes_target.SIDECAR_USER,
+    kubernetes_inputs.SIDECAR_USER,
 )

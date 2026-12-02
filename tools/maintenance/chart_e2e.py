@@ -39,9 +39,11 @@ sys.path.insert(1, str(ROOT))
 from narwhal.config.loading import load as load_fleet
 from narwhal.deployment.kubernetes import cli as kubernetes_cli
 from narwhal.deployment.kubernetes import objects
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes import placement as kubernetes_placement
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.provision.direct_engine_set import direct_values, fleet_engines
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec import fleet_env
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.deployment.spec.role_env import read_environment
 from narwhal.observability.metrics import exposition
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
@@ -677,7 +679,7 @@ class Fleet:
         entry = self.stage("discover")
         if entry.get("status") != "passed":
             raise Failure(f"discover has not passed: {entry}")
-        name = kubernetes_target.TOPOLOGY_ENV
+        name = kubernetes_placement.TOPOLOGY_ENV
         path = f"runs/{NAMESPACE}/{self.uid}/{entry['directory']}/config/{name}"
         with tempfile.TemporaryDirectory() as folder:
             env = Path(folder) / name
@@ -1635,7 +1637,7 @@ def serving_objects(cluster: Cluster, fleet: Fleet) -> list[dict]:
         ),
         engine_account=f"{RELEASE}-engine",
         rdma_resource=spec["engines"]["resources"]["rdma"],
-        model_volume=fleet_resource.model_volume(spec["engines"]),
+        model_volume=fleet_env.model_volume(spec["engines"]),
         cluster_domain=spec["haproxy"]["clusterDomain"],
         haproxy_replicas=spec["haproxy"].get("replicas")
         or objects.haproxy_replicas(

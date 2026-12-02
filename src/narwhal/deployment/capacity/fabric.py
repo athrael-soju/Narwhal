@@ -43,7 +43,7 @@ from .fabric_budget import (
 )
 
 if TYPE_CHECKING:
-    from ..pipeline.runner import StageContext
+    from ..pipeline.runner.context import StageContext
 
 TRANSFER_MEASURE = "transfer-measure"
 FABRIC_BUDGET = "fabric-budget"

@@ -24,7 +24,7 @@ from narwhal.deployment.launch_engine.plan import (
     read_env,
 )
 from narwhal.deployment.provision.engine_launch import selected_launch
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.backends.contract import fixtures, launch_record, prepared
 from tests.deployment.fixtures import launch_document, launcher_inputs

@@ -217,7 +217,7 @@ def _json(path: Path) -> Any:
 def run_engines(directory: Path) -> list[dict[str, Any]]:
     """Return the engines of the fleet file that the SSH run's `fleet-limits` stage wrote."""
     from ..deployment.pipeline import run_record
-    from ..deployment.pipeline.runner import check_directory
+    from ..deployment.pipeline.runner.contract import check_directory
 
     check_directory(directory)
     found = run_record.read(directory)
@@ -428,8 +428,9 @@ def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
 def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
     from ..deployment.kubernetes import cli as kubernetes_cli
     from ..deployment.kubernetes import cluster as cluster_client
-    from ..deployment.pipeline.runner import check_directory
-    from ..deployment.spec import fleet_resource, fleet_spec
+    from ..deployment.pipeline.runner.contract import check_directory
+    from ..deployment.spec import fleet_spec
+    from ..deployment.spec.fleet_resource import identity as fleet_resource
 
     env = fleet_spec.workstation(os.environ)
     namespace = _loaded(args).get(cluster_client.NAMESPACE)
@@ -614,7 +615,7 @@ def run(args: argparse.Namespace) -> int:
     timeout = args.timeout or TIMEOUT_SECONDS
     started = datetime.now(UTC).isoformat()
     from ..deployment.kubernetes import cli as kubernetes_cli
-    from ..deployment.kubernetes import target as kubernetes_target
+    from ..deployment.kubernetes.target import deployment as kubernetes_target
     from ..deployment.pipeline.run_record import RunLocked
 
     try:

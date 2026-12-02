@@ -18,19 +18,20 @@ from ..dev.deploy_commands import local_command
 from . import remote
 from .capacity import fabric
 from .kubernetes import cli as kubernetes_cli
-from .kubernetes import target as kubernetes_target
 from .kubernetes.commands import CLUSTER_COMMANDS
 from .kubernetes.graph import KUBERNETES_GRAPH
+from .kubernetes.target import deployment as kubernetes_target
 from .pipeline import action_env, run_record, supervision
 from .pipeline.action_env import ATTACH_ACTIONS
 from .pipeline.command_rows import RUNS, default_run, invalid
 from .pipeline.commands import RemoteError, RemoteTimeout
 from .pipeline.deploy_graph import DEPLOY_GRAPH, TRIAL_STAGE
 from .pipeline.run_record import RunLocked
-from .pipeline.runner import HelpersSurvived, stale_notice
-from .spec import deploy_init, fleet_resource, release_manifest
+from .pipeline.runner.contract import HelpersSurvived
+from .pipeline.runner.run import stale_notice
+from .spec import deploy_init, release_manifest
+from .spec.fleet_resource import identity as fleet_resource
 from .ssh import commands as ssh_commands
-from .ssh import target as stage_run
 from .ssh.commands import (
     STAGE_COMMANDS,
     access_command,
@@ -46,6 +47,7 @@ from .ssh.commands import (
     transfer_measure_command,
     tunnel_command,
 )
+from .ssh.target import deployment as stage_run
 
 # Kubernetes stages share the SSH stages' names; `install` exists only on Kubernetes.
 RUN_STAGES = DEPLOY_GRAPH.order()[: DEPLOY_GRAPH.order().index(TRIAL_STAGE) + 1] + tuple(

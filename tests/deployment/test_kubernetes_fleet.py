@@ -16,7 +16,6 @@ import httpx
 import httpx2
 
 from narwhal import command
-from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.host_http import fleet as host_fleet
 from narwhal.deployment.kubernetes import (
     cli as kubernetes_cli,
@@ -24,12 +23,16 @@ from narwhal.deployment.kubernetes import (
 from narwhal.deployment.kubernetes import (
     fleet as kubernetes_fleet,
 )
-from narwhal.deployment.kubernetes import (
-    target as kubernetes_target,
-)
-from narwhal.deployment.pipeline import runner
-from narwhal.deployment.spec import fleet_resource
-from narwhal.deployment.spec.fleet_resource import CLI_MANAGER
+from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
+from narwhal.deployment.kubernetes.controller import controller as fleet_controller
+from narwhal.deployment.kubernetes.controller import fleet_requests as kubernetes_fleet_requests
+from narwhal.deployment.kubernetes.controller import passes
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.kubernetes.target import routers as kubernetes_routers
+from narwhal.deployment.launch_engine.evidence import write_json
+from narwhal.deployment.pipeline.runner import contract
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource.identity import CLI_MANAGER
 from narwhal.fleet import record
 from narwhal.fleet import routers as fleet_routers
 from narwhal.runtime.kubernetes_api import ApiClient, Connection, WatchEvent
@@ -54,9 +57,9 @@ class FleetRequestTest(ControllerTest):
         super().setUp()
         self.acting = self.ready()
         deployment = kubernetes_target.KubernetesDeployment(
-            self.directory(), kubernetes_target.settings_env(self.fleet(), self.rig.settings)
+            self.directory(), kubernetes_rollout.settings_env(self.fleet(), self.rig.settings)
         )
-        self.urls = deployment.router_urls()
+        self.urls = deployment.routers.router_urls()
         self.engines = [entry("n1", "prefill"), entry("n2")]
         limits = deployment.recorded("fleet-limits") / "fleet.json"
         limits.write_text(json.dumps({"model": "served-model", "engines": self.engines}))
@@ -95,7 +98,7 @@ class FleetRequestTest(ControllerTest):
         with contextlib.suppress(Exception):
             self.acting.elect()
             self.acting.pump()
-            self.acting.fleet_once()
+            self.acting.fleet_requests.fleet_once()
         self.store.settle()
 
     def router_check(self, entry: dict[str, Any]) -> Any:
@@ -228,7 +231,7 @@ class WorkstationTests(FleetRequestTest):
         run = self.root / "workstation-run"
         run.mkdir(mode=0o700)
         live = self.fleet()["metadata"]
-        kubernetes_target._private(
+        write_json(
             run / kubernetes_cli.FLEET_FILE,
             {"namespace": NAMESPACE, "name": live["name"], "uid": live["uid"], "context": ""},
         )
@@ -274,7 +277,7 @@ class WorkstationTests(FleetRequestTest):
         self.assertEqual(nonces, [replaced[0], result["data"]["nonce"]])
 
     def test_no_answer_within_the_timeout_is_a_follow_timeout(self):
-        with patch.object(self.acting, "fleet_once", lambda: 0):
+        with patch.object(self.acting.fleet_requests, "fleet_once", lambda: 0):
             code, result, _ = self.fleet_command("status", "--timeout", "30")
         self.assertEqual((code, result["status"]), (4, "error"))
         self.assertEqual(result["errors"][0]["code"], "follow_timeout")
@@ -284,18 +287,18 @@ class ControllerTests(FleetRequestTest):
     def test_one_request_per_fleet_is_taken_each_interval(self):
         first = self.request("status")
         self.acting.pump()
-        self.assertEqual(self.acting.fleet_once(), 1)
+        self.assertEqual(self.acting.fleet_requests.fleet_once(), 1)
         second = self.request("status")
         self.acting.pump()
-        self.acting.fleet_once()
+        self.acting.fleet_requests.fleet_once()
         self.assertEqual([a["nonce"] for a in self.answers()], [first])
         self.store.clock.advance(kubernetes_fleet.REQUEST_INTERVAL_SECONDS)
-        self.acting.fleet_once()
+        self.acting.fleet_requests.fleet_once()
         self.assertEqual([a["nonce"] for a in self.answers()], [first, second])
 
     def test_a_request_while_another_runs_is_answered_running(self):
         running = uuid.uuid4().hex
-        self.acting._fleet_running = running
+        self.acting.fleet_requests._fleet_running = running
         nonce = self.request("status")
         self.acting.pump()
         [answer] = self.answers()
@@ -306,10 +309,10 @@ class ControllerTests(FleetRequestTest):
 
     def test_a_status_write_and_a_running_answer_take_the_locks_in_one_order(self):
         controller = self.acting
-        controller._fleet_running = uuid.uuid4().hex
+        controller.fleet_requests._fleet_running = uuid.uuid4().hex
         nonce = self.request("status")
         fleet = self.fleet()
-        status_lock = controller._status_lock
+        status_lock = controller.status_lock
         worker = threading.current_thread()
         waiting = threading.Event()
 
@@ -335,9 +338,9 @@ class ControllerTests(FleetRequestTest):
         def publish() -> None:
             nonlocal worker
             worker = threading.current_thread()
-            controller._publish(fleet, kubernetes_controller._Outcome())
+            controller.publisher.publish(fleet, passes.Outcome())
 
-        controller._status_lock = Watched()  # type: ignore[assignment]
+        controller.status_lock = Watched()  # type: ignore[assignment]
         thread = threading.Thread(target=publish, daemon=True)
         thread.start()
         thread.join(5)
@@ -351,20 +354,20 @@ class ControllerTests(FleetRequestTest):
 
     def test_the_workstation_asks_again_after_a_running_answer(self):
         calls = []
-        take = kubernetes_controller.Controller._take_fleet_request
+        take = kubernetes_fleet_requests.FleetRequests.take_fleet_request
 
-        def busy_once(controller: Any, key: str, fleet: dict, *, deleted: bool) -> None:
+        def busy_once(requests: Any, key: str, fleet: dict, *, deleted: bool) -> None:
             calls.append(key)
             if len(calls) == 1:
-                controller._fleet_running = uuid.uuid4().hex
+                requests._fleet_running = uuid.uuid4().hex
                 try:
-                    take(controller, key, fleet, deleted=deleted)
+                    take(requests, key, fleet, deleted=deleted)
                 finally:
-                    controller._fleet_running = None
+                    requests._fleet_running = None
                 return
-            take(controller, key, fleet, deleted=deleted)
+            take(requests, key, fleet, deleted=deleted)
 
-        with patch.object(kubernetes_controller.Controller, "_take_fleet_request", busy_once):
+        with patch.object(kubernetes_fleet_requests.FleetRequests, "take_fleet_request", busy_once):
             code, result, _ = self.fleet_command("status")
         self.assertEqual(code, 0)
         nonces = [a["nonce"] for a in self.answers()]
@@ -382,7 +385,7 @@ class ControllerTests(FleetRequestTest):
             }
         )
         self.acting.pump()
-        self.acting.fleet_once()
+        self.acting.fleet_requests.fleet_once()
         [answer] = self.answers()
         self.assertEqual(answer["nonce"], nonce)
         self.assertNotIn("verb", answer)
@@ -390,14 +393,14 @@ class ControllerTests(FleetRequestTest):
         self.store.clock.advance(kubernetes_fleet.REQUEST_INTERVAL_SECONDS)
         self.annotate({kubernetes_fleet.FLEET_REQUEST: "not json"})
         self.acting.pump()
-        self.acting.fleet_once()
+        self.acting.fleet_requests.fleet_once()
         self.assertEqual(len(self.answers()), 1)
         self.assertEqual(self.commands, [])
 
     def test_a_request_whose_job_is_interrupted_is_answered_with_why(self):
         for verb, engines, error in (
-            ("drain", ["n1"], runner.Interrupted("Job x finished and no pod of it is left")),
-            ("status", [], runner.Cancelled("fleet was cancelled")),
+            ("drain", ["n1"], contract.Interrupted("Job x finished and no pod of it is left")),
+            ("status", [], contract.Cancelled("fleet was cancelled")),
         ):
             with self.subTest(verb=verb):
                 self.store.clock.advance(kubernetes_fleet.REQUEST_INTERVAL_SECONDS)
@@ -409,10 +412,8 @@ class ControllerTests(FleetRequestTest):
                 def interrupted(*args: Any, error: Exception = error) -> Any:
                     raise error
 
-                with patch.object(
-                    kubernetes_target.KubernetesDeployment, "fleet_request", interrupted
-                ):
-                    self.acting.fleet_once()
+                with patch.object(kubernetes_routers.Routers, "fleet_request", interrupted):
+                    self.acting.fleet_requests.fleet_once()
                 [answer] = [a for a in self.answers() if a["nonce"] == nonce]
                 self.assertEqual(answer["verb"], verb)
                 self.assertIn("router-check Job was interrupted", answer["error"])
@@ -424,8 +425,10 @@ class ControllerTests(FleetRequestTest):
             with self.subTest(verb=verb):
                 self.store.clock.advance(kubernetes_fleet.REQUEST_INTERVAL_SECONDS)
                 nonce = uuid.uuid4().hex
-                self.acting._fleet_answer(self.fleet(), {"nonce": nonce, "verb": verb})
-                restarted = kubernetes_controller.Controller(
+                self.acting.fleet_requests._fleet_answer(
+                    self.fleet(), {"nonce": nonce, "verb": verb}
+                )
+                restarted = fleet_controller.Controller(
                     self.acting.client,
                     writer=self.acting.writer,
                     settings=self.acting.settings,
@@ -436,7 +439,7 @@ class ControllerTests(FleetRequestTest):
                 )
                 self.request(verb, engines, nonce=nonce)
                 self.work(restarted)
-                restarted.fleet_once()
+                restarted.fleet_requests.fleet_once()
                 [answer] = [a for a in self.answers() if a["nonce"] == nonce]
                 self.assertEqual(answer["verb"], verb)
                 self.assertIn("the controller restarted while the request ran", answer["error"])
@@ -448,17 +451,17 @@ class ControllerTests(FleetRequestTest):
         node["status"]["conditions"] = [{"type": "Ready", "status": "Unknown"}]
         self.store.put(node)
         self.age_links()
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         self.assertTrue(self.acting.informer.resync())
         self.work(self.acting)
         started = self.store.clock()
         code, result, _ = self.fleet_command("drain", "n2", "--deadline", "60")
         self.assertEqual((code, result["status"]), (0, "success"), result)
-        self.assertLess(self.store.clock() - started, kubernetes_target.CONTROL_SECONDS)
+        self.assertLess(self.store.clock() - started, kubernetes_routers.CONTROL_SECONDS)
         self.assertEqual(self.fleet_state.states["n2"], "drained")
         [answer] = self.answers()
         self.assertEqual((answer["verb"], answer["outcome"]), ("drain", "ok"))
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         self.assertTrue(self.acting.informer.resync())
         self.work(self.acting)
         self.assertEqual(self.condition(fleet_resource.READY)["reason"], "EngineNodeNotReady")
@@ -468,18 +471,18 @@ class ControllerTests(FleetRequestTest):
         other = self.controller("controller-b")
         self.request("status")
         other.pump()
-        self.assertEqual(other.fleet_once(), 0)
+        self.assertEqual(other.fleet_requests.fleet_once(), 0)
         self.assertEqual(self.commands, [])
 
     def test_the_status_keeps_the_latest_answers_and_a_pass_keeps_them(self):
         for _ in range(kubernetes_fleet.KEPT_ANSWERS + 2):
             self.request("status")
             self.acting.pump()
-            self.acting.fleet_once()
+            self.acting.fleet_requests.fleet_once()
             self.store.clock.advance(kubernetes_fleet.REQUEST_INTERVAL_SECONDS)
         kept = self.answers()
         self.assertEqual(len(kept), kubernetes_fleet.KEPT_ANSWERS)
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         self.acting.informer.resync()
         self.work(self.acting)
         self.assertEqual(self.answers(), kept)

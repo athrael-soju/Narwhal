@@ -19,16 +19,17 @@ from narwhal.config import FleetConfig
 from narwhal.deployment.kubernetes import cli as kubernetes_cli
 from narwhal.deployment.provision import discovery
 from narwhal.deployment.spec import (
-    fleet_resource,
+    fleet_env,
     fleet_spec,
     inputs,
     release_manifest,
     router_settings,
     topology,
 )
+from narwhal.deployment.spec.fleet_resource import schema
 from narwhal.deployment.spec.inputs import InputError
 from narwhal.deployment.ssh import inputs as ssh_inputs
-from narwhal.deployment.ssh import target as deploy
+from narwhal.deployment.ssh.target import deployment as deploy
 from narwhal.files import write_private
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
@@ -39,7 +40,7 @@ from tools.maintenance import fake_release, fleet_fixtures
 
 def resolve(field: str) -> dict:
     """Return the schema node of a field the mapping names, such as `spec.engines.nodes[].node`."""
-    node = fleet_resource.SCHEMA
+    node = schema.SCHEMA
     for name in re.findall(r"[A-Za-z0-9]+|\[\]", field):
         node = node["items"] if name == "[]" else node["properties"][name]
     return node
@@ -468,9 +469,7 @@ class Files(unittest.TestCase):
                     "set both spec.slo.ttftS and spec.slo.tpotS, or neither",
                     fleet_spec.check_document(document, target="ssh"),
                 )
-        rule = fleet_resource.SCHEMA["properties"]["spec"]["properties"]["slo"][
-            "x-kubernetes-validations"
-        ]
+        rule = schema.SCHEMA["properties"]["spec"]["properties"]["slo"]["x-kubernetes-validations"]
         self.assertEqual(
             rule,
             [
@@ -703,7 +702,7 @@ class Kubernetes(unittest.TestCase):
     def test_the_cluster_takes_the_file_as_written(self):
         document = fleet_fixtures.fleet()
         document["spec"]["ssh"] = fleet_fixtures.ssh_section()
-        env = fleet_resource.spec_env(
+        env = fleet_env.spec_env(
             document, state_claim="state", policy=kubernetes_cli.permissive([document])
         )
         built = kubernetes_cli.prepare(document, env, until="router-start")
@@ -716,10 +715,9 @@ class Kubernetes(unittest.TestCase):
 
     def test_only_the_api_server_requires_the_cluster_fields(self):
         rules = [
-            rule["rule"]
-            for rule in fleet_resource.SCHEMA["properties"]["spec"]["x-kubernetes-validations"]
+            rule["rule"] for rule in schema.SCHEMA["properties"]["spec"]["x-kubernetes-validations"]
         ]
-        for field in fleet_resource.KUBERNETES_REQUIRED_FIELDS:
+        for field in schema.KUBERNETES_REQUIRED_FIELDS:
             with self.subTest(field):
                 self.assertIn(f"has(self.{field.removeprefix('spec.')})", rules)
                 *parent, name = field.split(".")

@@ -25,13 +25,15 @@ from ..pipeline.command_rows import (
     until,
 )
 from ..pipeline.run_record import RunLocked
-from ..pipeline.runner import check_directory
-from ..spec import fleet_resource
+from ..pipeline.runner.contract import check_directory
+from ..spec import fleet_env as spec_fleet_env
 from ..spec import inputs as deploy_inputs
+from ..spec.fleet_resource import identity as fleet_resource
 from . import cli as kubernetes_cli
 from . import cluster as cluster_client
-from . import target as kubernetes_target
+from . import placement
 from .graph import KUBERNETES_GRAPH
+from .target import deployment as kubernetes_target
 
 
 def _own(managers: list[str]) -> str:
@@ -49,7 +51,7 @@ def _cluster_fleet(args: argparse.Namespace, env: dict[str, str]) -> Any:
             reuse_from=getattr(args, "reuse_from", None),
         )
     except deploy_inputs.InputError as error:
-        invalid(args.action, [fleet_resource.fleet_terms(problem) for problem in error.problems])
+        invalid(args.action, [spec_fleet_env.fleet_terms(problem) for problem in error.problems])
         return None
     if built.dropped:
         print(f"Note: the controller ignores {', '.join(built.dropped)}, which SSH hosts read")
@@ -103,7 +105,7 @@ def _recorded_env(directory: Path, env: Mapping[str, str]) -> tuple[dict[str, st
     """Return the variables the estimate prices on Kubernetes, and which topology they come from."""
     if feasibility.named(env):
         return dict(env), ""
-    recorded = kubernetes_target.recorded_topology(directory) if directory.is_dir() else {}
+    recorded = placement.recorded_topology(directory) if directory.is_dir() else {}
     if not recorded:
         return dict(env), (
             "the estimate prices the fleet's own variables: the controller derives the "

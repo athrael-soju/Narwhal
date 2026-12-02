@@ -30,14 +30,16 @@ from narwhal.deployment.kubernetes import (
     export as kubernetes_export,
 )
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
+from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes import objects
-from narwhal.deployment.kubernetes import (
-    target as kubernetes_target,
-)
-from narwhal.deployment.kubernetes.target import FLEET
+from narwhal.deployment.kubernetes.target import credentials, gate_runs
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.kubernetes.target.deployment import FLEET
 from narwhal.deployment.pipeline import run_record
-from narwhal.deployment.spec import fleet_resource, fleet_spec
-from narwhal.deployment.spec.fleet_resource import CLI_MANAGER, VolumePolicy
+from narwhal.deployment.spec import fleet_env, fleet_spec
+from narwhal.deployment.spec.fleet_env import VolumePolicy
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource.identity import CLI_MANAGER
 from narwhal.deployment.spec.inputs import InputError
 from narwhal.runtime.kubernetes_api import Kind, KubernetesError, Listing
 from tests.deployment import chart_fixtures, env_fleets, fleet_files
@@ -67,7 +69,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(built.fleet["metadata"], {"name": "fleet", "namespace": NAMESPACE})
         self.assertEqual(built.dropped, ())
         stored = {**built.fleet, "metadata": fleet["metadata"]}
-        again = fleet_resource.spec_env(stored, state_claim=STATE_CLAIM, policy=VolumePolicy())
+        again = fleet_env.spec_env(stored, state_claim=STATE_CLAIM, policy=VolumePolicy())
         self.assertEqual({name: again.get(name) for name in env}, env)
 
     def test_an_engine_with_its_own_ports_takes_them_back_as_its_own(self):
@@ -586,9 +588,9 @@ class ExportTests(WorkstationTest):
 
     def test_no_export_reaches_the_salts_or_the_key_checks_hmacs(self):
         controller = self.controller_files()
-        self.assertIn(kubernetes_target.CREDENTIAL_FILE, controller)
-        salt = json.loads(controller[kubernetes_target.CREDENTIAL_FILE])["salt"]
-        self.assertNotIn(kubernetes_target.CREDENTIAL_FILE, self.mirrored())
+        self.assertIn(credentials.CREDENTIAL_FILE, controller)
+        salt = json.loads(controller[credentials.CREDENTIAL_FILE])["salt"]
+        self.assertNotIn(credentials.CREDENTIAL_FILE, self.mirrored())
         self.assertIn(run_record.SALT, controller)
         self.assertNotIn(run_record.SALT, self.mirrored())
         key = controller[run_record.SALT]
@@ -597,7 +599,7 @@ class ExportTests(WorkstationTest):
             self.assertNotIn(salt, export["log"])
             mounts = export["pod"]["spec"]["containers"][0]["volumeMounts"]
             for mount in mounts:
-                for secret in (run_record.SALT, kubernetes_target.CREDENTIAL_FILE):
+                for secret in (run_record.SALT, credentials.CREDENTIAL_FILE):
                     self.assertFalse(mount["subPath"].endswith(secret), mount)
                 self.assertNotRegex(mount["subPath"], r"^runs/[^/]+/[^/]+$")
 
@@ -712,7 +714,7 @@ class ExportTests(WorkstationTest):
         before = self.mirrored()
 
         def forged(log: bytes) -> bytes:
-            files = {**kubernetes_target.gate_files(log.decode()), name: b'{"a": 2}'}
+            files = {**kubernetes_jobs.gate_files(log.decode()), name: b'{"a": 2}'}
             lines = [
                 r for r in log.decode().splitlines() if r.startswith(kubernetes_export.SUMMARY)
             ]
@@ -755,7 +757,7 @@ class ExportTests(WorkstationTest):
             return create(kind, obj)
 
         def forged_log(log: str) -> str:
-            files = {**kubernetes_target.gate_files(log), name: b'{"a": "FORGED"}'}
+            files = {**kubernetes_jobs.gate_files(log), name: b'{"a": "FORGED"}'}
             summary = [r for r in log.splitlines() if r.startswith(kubernetes_export.SUMMARY)]
             body = "".join(
                 f"{kubernetes_gate.FILE}{n} {base64.b64encode(d).decode()}\n"
@@ -861,7 +863,7 @@ class ExportTests(WorkstationTest):
         """Have the next export pods return `extra` too, with a matching manifest."""
 
         def forged(log: str) -> str:
-            files = {**kubernetes_target.gate_files(log), **extra}
+            files = {**kubernetes_jobs.gate_files(log), **extra}
             lines = [row for row in log.splitlines() if row.startswith(kubernetes_export.SUMMARY)]
             body = "".join(
                 f"{kubernetes_gate.FILE}{n} {base64.b64encode(d).decode()}\n"
@@ -952,7 +954,7 @@ class ExportTests(WorkstationTest):
         kubelet = self.store.kubelet
 
         def held(pod: dict) -> Any:
-            if pod["metadata"].get("labels", {}).get(kubernetes_target.JOB_NAME_LABEL) in names:
+            if pod["metadata"].get("labels", {}).get(gate_runs.JOB_NAME_LABEL) in names:
                 return Run()
             return kubelet(pod)
 

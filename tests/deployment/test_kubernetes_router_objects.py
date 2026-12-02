@@ -15,8 +15,9 @@ from unittest.mock import patch
 
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes.objects import Fleet, GateJob, Routers
-from narwhal.deployment.kubernetes.target import ROUTER_HOME, ROUTERS
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.kubernetes.target.measurement import ROUTER_HOME
+from narwhal.deployment.kubernetes.target.routers import ROUTERS
+from narwhal.deployment.spec.fleet_resource import patterns
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import source_tree
 from tests.characterization.golden import assert_golden
@@ -654,7 +655,7 @@ class RouterTests(unittest.TestCase):
         pod = template(statefulset)
         self.assertEqual(pod["securityContext"]["seccompProfile"], {"type": "RuntimeDefault"})
         self.assertNotIn("add", pod["containers"][0]["securityContext"]["capabilities"])
-        self.assertTrue(re.search(fleet_resource._DIGEST, pod["containers"][0]["image"]))
+        self.assertTrue(re.search(patterns.DIGEST, pod["containers"][0]["image"]))
 
     def test_the_engines_may_not_run_as_the_routers_service_account(self):
         with self.assertRaisesRegex(ValueError, "may not be narwhal-router"):

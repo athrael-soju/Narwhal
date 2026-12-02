@@ -47,15 +47,17 @@ from ..pipeline.command_rows import until as until_stage
 from ..pipeline.commands import RemoteError, RemoteTimeout
 from ..pipeline.deploy_graph import DEPLOY_GRAPH, TRIAL_STAGE
 from ..pipeline.run_record import RunLocked
-from ..pipeline.runner import RunCancelled, StageFailed, check_source, stage_result, stale_notice
+from ..pipeline.runner.contract import RunCancelled, StageFailed, check_source, stage_result
+from ..pipeline.runner.run import stale_notice
 from ..provision import discovery
-from ..spec import deploy_init, fleet_resource, fleet_spec, topology
+from ..spec import deploy_init, fleet_env, fleet_spec, topology
 from ..spec import inputs as deploy_inputs
 from ..spec.hosts import SSH, Host, SignalStop, load_hosts
 from . import inputs as ssh_inputs
 from . import listen_ports
-from . import target as stage_run
 from . import trial as capacity
+from .target import deployment as stage_run
+from .target import routers
 
 # On Kubernetes the fleet controller runs the graph, so only the SSH target runs it in this process.
 TARGETS: dict[str, Any] = {"ssh": stage_run}
@@ -410,7 +412,7 @@ def _inputs(args: argparse.Namespace, env: dict[str, str]) -> dict[str, Any] | N
             inputs = TARGETS[args.target].inputs(env)
         return inputs
     except deploy_inputs.InputError as error:
-        terms = fleet_spec.terms if args.target == "ssh" else fleet_resource.fleet_terms
+        terms = fleet_spec.terms if args.target == "ssh" else fleet_env.fleet_terms
         invalid(args.action, [terms(problem) for problem in error.problems])
         return None
 
@@ -944,7 +946,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
             console,
             title=f"narwhal deploy run{'  ' + name if name else ''}",
             concurrency=deployment.concurrency,
-            hidden=(stage_run.GONE,),
+            hidden=(routers.GONE,),
             heading=dataclasses.replace(heading, lines=[*heading.lines, *passed]),
         )
         deployment.reporter = view
@@ -1130,7 +1132,7 @@ def _strays(deployment: Any) -> tuple[list[dict[str, Any]] | None, list[str]]:
     The result is None, with a warning line, when a host does not answer.
     """
     try:
-        found = deployment.strays()
+        found = deployment.teardown.strays()
     except (RemoteError, RemoteTimeout, supervision.SupervisionError, OSError) as error:
         return None, [f"warning: the search for containers the run never recorded failed: {error}"]
     lines = [

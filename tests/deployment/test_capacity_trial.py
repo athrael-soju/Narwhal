@@ -11,7 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.deployment.pipeline import deploy_graph, run_record
-from narwhal.deployment.ssh import target as deploy
+from narwhal.deployment.ssh.target import deployment as deploy
+from narwhal.deployment.ssh.target import trial_run
 from tests.deployment import fleet_files
 from tests.deployment.deploy_hosts import Fleet
 
@@ -277,7 +278,7 @@ class CapacityTrialTests(unittest.TestCase):
         code, result = self.deploy("run", "--trial", str(self.trial))
         self.assertEqual(code, 0, result)
         windows = {int(w) for q in self.fleet.queries for w in re.findall(r"\[(\d+)s\]", q)}
-        self.assertTrue(windows and max(windows) < deploy.SERIES_MARGIN_S, windows)
+        self.assertTrue(windows and max(windows) < trial_run.SERIES_MARGIN_S, windows)
 
     def test_the_trial_waits_for_the_first_scrapes_of_a_prometheus_that_just_started(self):
         waits, started = [], []

@@ -12,7 +12,7 @@ from typing import Any
 
 from .. import kubernetes_gate
 from ..pipeline import run_record
-from ..spec import fleet_resource
+from ..spec.fleet_resource import identity as fleet_resource
 from . import objects as kubernetes_objects
 from .objects import Owner
 

@@ -12,18 +12,18 @@ from unittest.mock import patch
 from narwhal.contracts import ContractVersionError
 from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.pipeline.graph import INPUT, LIVE, Fact, Rerun, Scope, Stage, StageGraph
-from narwhal.deployment.pipeline.runner import (
+from narwhal.deployment.pipeline.runner.context import StageContext
+from narwhal.deployment.pipeline.runner.contract import (
     Adoptable,
     Cancelled,
     Input,
     Outcome,
-    Runner,
-    StageContext,
     StageFailed,
     StaticTopology,
     Stop,
     Unobserved,
 )
+from narwhal.deployment.pipeline.runner.runner import Runner
 from tests.deployment.runner_harness import ran
 from tests.fixtures import ROOT
 

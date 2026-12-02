@@ -11,8 +11,9 @@ from pathlib import Path
 import yaml
 
 from narwhal.deployment.kubernetes import objects
-from narwhal.deployment.kubernetes_controller import Settings
-from narwhal.deployment.spec import fleet_resource, release_manifest
+from narwhal.deployment.kubernetes.controller.settings import Settings
+from narwhal.deployment.spec import release_manifest
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from tests.deployment import chart_fixtures
 from tests.deployment.chart_rendering import (

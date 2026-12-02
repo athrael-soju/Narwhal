@@ -30,19 +30,19 @@ from narwhal.deployment.launch_engine.start import READY_SECONDS
 from narwhal.deployment.pipeline import target_stages
 from narwhal.deployment.pipeline.graph import StageGraph
 from narwhal.deployment.pipeline.run_record import RunLocked, key
-from narwhal.deployment.pipeline.runner import (
+from narwhal.deployment.pipeline.runner.context import StageContext
+from narwhal.deployment.pipeline.runner.contract import (
     HelpersSurvived,
     Input,
     LiveCheck,
     Outcome,
     RunCancelled,
-    Runner,
     RunResult,
-    StageContext,
     StageFailed,
     StaticTopology,
-    stale_notice,
 )
+from narwhal.deployment.pipeline.runner.run import stale_notice
+from narwhal.deployment.pipeline.runner.runner import Runner
 from narwhal.deployment.pipeline.supervision import (
     ProcessGroup,
     ProcessGroups,

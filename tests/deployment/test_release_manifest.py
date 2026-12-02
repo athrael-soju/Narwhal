@@ -9,7 +9,8 @@ from typing import Any
 from unittest.mock import patch
 
 from narwhal import command
-from narwhal.deployment.spec import fleet_resource, release_manifest
+from narwhal.deployment.spec import release_manifest
+from narwhal.deployment.spec.fleet_resource import schema
 from narwhal.deployment.spec.release_manifest import ManifestError
 from tools.maintenance.fake_release import (
     CHART,
@@ -329,12 +330,12 @@ class FetchTests(unittest.TestCase):
 
 class FleetFieldTests(unittest.TestCase):
     def test_spec_release_requires_both_fields(self) -> None:
-        release = fleet_resource.SCHEMA["properties"]["spec"]["properties"]["release"]
+        release = schema.SCHEMA["properties"]["spec"]["properties"]["release"]
         self.assertEqual(set(release["required"]), {"version", "manifestSha256"})
         self.assertEqual(release["properties"]["manifestSha256"]["pattern"], "^[0-9a-f]{64}$")
 
     def test_the_crd_has_no_haproxy_default_of_its_own(self) -> None:
-        images = fleet_resource.SCHEMA["properties"]["spec"]["properties"]["images"]
+        images = schema.SCHEMA["properties"]["spec"]["properties"]["images"]
         self.assertNotIn("default", images["properties"]["haproxy"])
         self.assertEqual(set(images["properties"]), {"haproxy", "host"})
 

@@ -1,7 +1,7 @@
 """Write the narwhal chart's generated files: the NarwhalFleet CRD, templates and dashboard.
 
-Run it after changing `src/narwhal/deployment/spec/fleet_resource.py`, the gate kinds or model
-volume name in `kubernetes_objects.py`, or the dashboard in
+Run it after changing the schema in `src/narwhal/deployment/spec/fleet_resource/`, the gate kinds
+or model volume name in `kubernetes_objects.py`, or the dashboard in
 `src/narwhal/observability/stack/grafana-narwhal.json`. With `--check` it changes nothing and
 exits 1 when a chart file differs from what it renders. The unit suite runs that check.
 """
@@ -18,12 +18,14 @@ from typing import Any
 
 from narwhal.deployment.kubernetes import objects as kubernetes_objects
 from narwhal.deployment.launch_engine.kubernetes import CHECKED_ANNOTATION, MODEL_VOLUME_SOURCES
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import crd as fleet_resource_crd
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource import patterns as fleet_resource_patterns
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 
 ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / "deploy/helm/narwhal"
-SOURCE = "src/narwhal/deployment/spec/fleet_resource.py"
+SOURCE = "src/narwhal/deployment/spec/fleet_resource/schema.py"
 HEADER = (
     f"{{{{- /* Generated from {SOURCE} by tools/maintenance/crd_schema.py. "
     "Edit the schema, then run the tool. */}}"
@@ -85,7 +87,7 @@ def yaml_lines(value: Any, indent: int = 0) -> list[str]:
 
 def crd_template() -> str:
     """Return the chart's `crds/` file: `fleet_resource.crd()` as plain YAML."""
-    return "\n".join([CRD_HEADER, *yaml_lines(fleet_resource.crd())]) + "\n"
+    return "\n".join([CRD_HEADER, *yaml_lines(fleet_resource_crd.crd())]) + "\n"
 
 
 def group_template() -> str:
@@ -105,10 +107,10 @@ def _define(name: str, value: str) -> str:
 def fleet_template() -> str:
     """Return the `narwhal.fleet.*` templates that the chart's RBAC, monitoring and policy share."""
     patterns = {
-        "narwhal.fleet.hostPathRefused": fleet_resource.HOST_PATH_REFUSED,
-        "narwhal.fleet.normalisedPath": fleet_resource._NORMALISED,
-        "narwhal.fleet.dotSegment": fleet_resource._DOT_SEGMENT,
-        "narwhal.fleet.digest": fleet_resource._DIGEST,
+        "narwhal.fleet.hostPathRefused": fleet_resource_patterns.HOST_PATH_REFUSED,
+        "narwhal.fleet.normalisedPath": fleet_resource_patterns.NORMALISED,
+        "narwhal.fleet.dotSegment": fleet_resource_patterns.DOT_SEGMENT,
+        "narwhal.fleet.digest": fleet_resource_patterns.DIGEST,
     }
     for name, pattern in patterns.items():
         if "'" in pattern or "{{" in pattern or "}}" in pattern:

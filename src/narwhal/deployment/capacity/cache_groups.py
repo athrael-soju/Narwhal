@@ -19,7 +19,7 @@ from ..launch_engine.evidence import evidence_directory, write_json
 from .fabric_budget import TRANSFER_SCHEMA
 
 if TYPE_CHECKING:
-    from ..pipeline.runner import StageContext
+    from ..pipeline.runner.context import StageContext
 
 SCHEMA = "narwhal.cache-groups"
 EVIDENCE = "cache-groups.json"

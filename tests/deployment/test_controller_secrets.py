@@ -8,14 +8,17 @@ import time
 from typing import ClassVar
 from unittest.mock import patch
 
-from narwhal.deployment import kubernetes_controller
+from narwhal.deployment.kubernetes import inputs as kubernetes_inputs
 from narwhal.deployment.kubernetes import objects
-from narwhal.deployment.kubernetes import target as kubernetes_target
-from narwhal.deployment.kubernetes_controller import (
-    VALIDATING_ADMISSION_POLICY_BINDING,
-    Settings,
-)
-from narwhal.deployment.spec import fleet_resource, release_manifest
+from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
+from narwhal.deployment.kubernetes.controller import controller as fleet_controller
+from narwhal.deployment.kubernetes.controller import grafana as controller_grafana
+from narwhal.deployment.kubernetes.controller import settings as controller_settings
+from narwhal.deployment.kubernetes.controller.reconcile import VALIDATING_ADMISSION_POLICY_BINDING
+from narwhal.deployment.kubernetes.controller.settings import Settings
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.spec import release_manifest
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import kubernetes_cluster
 from tests.deployment.controllers import (
@@ -118,16 +121,16 @@ class GrafanaAdminTests(ControllerTest):
         self.assertEqual(set(login), {"user", "password"})
         self.assertEqual(login["user"], "admin")
         self.assertGreaterEqual(len(login["password"]), 32)
-        self.assertTrue(controller.make_grafana_admin())
+        self.assertTrue(controller.grafana.make_grafana_admin())
         self.assertEqual(self.login(), login)
 
     def test_two_logins_differ(self):
         self.grafana()
         first = self.leader()
-        self.assertTrue(first.make_grafana_admin())
+        self.assertTrue(first.grafana.make_grafana_admin())
         password = self.login()["password"]
         self.store.delete(SECRET_KIND, NAMESPACE, "grafana-admin")
-        self.assertTrue(first.make_grafana_admin())
+        self.assertTrue(first.grafana.make_grafana_admin())
         self.assertNotEqual(self.login()["password"], password)
 
     def test_a_login_deleted_while_the_fleet_runs_is_made_again_within_a_minute(self):
@@ -136,17 +139,17 @@ class GrafanaAdminTests(ControllerTest):
         self.work(controller)
         password = self.login()["password"]
         self.store.delete(SECRET_KIND, NAMESPACE, "grafana-admin")
-        controller.grafana_admin_once()
+        controller.grafana.grafana_admin_once()
         self.assertIsNone(self.secret())
-        self.store.clock.advance(kubernetes_controller.GRAFANA_ADMIN_SECONDS)
-        controller.grafana_admin_once()
+        self.store.clock.advance(controller_grafana.GRAFANA_ADMIN_SECONDS)
+        controller.grafana.grafana_admin_once()
         self.assertNotEqual(self.login()["password"], password)
         self.store.delete(DEPLOYMENT, NAMESPACE, "grafana")
         self.store.settle()
         self.assertIsNone(self.secret())
         grafana = self.grafana()
-        self.store.clock.advance(kubernetes_controller.GRAFANA_ADMIN_SECONDS)
-        controller.grafana_admin_once()
+        self.store.clock.advance(controller_grafana.GRAFANA_ADMIN_SECONDS)
+        controller.grafana.grafana_admin_once()
         secret = self.secret()
         assert secret is not None
         self.assertEqual(
@@ -168,14 +171,14 @@ class GrafanaAdminTests(ControllerTest):
 
         threads = [t for t in controller.threads(stop) if t.name in ("worker", "grafana-admin")]
         self.assertEqual(len(threads), 2)
-        with patch.object(controller, "reconcile", side_effect=reconcile):
+        with patch.object(controller.reconciler, "reconcile", side_effect=reconcile):
             controller.queue.add(f"{NAMESPACE}/{fleet_resource.NAME}")
             for thread in threads:
                 thread.start()
             try:
                 self.assertTrue(running.wait(10))
                 self.store.delete(SECRET_KIND, NAMESPACE, "grafana-admin")
-                self.store.clock.advance(kubernetes_controller.GRAFANA_ADMIN_SECONDS)
+                self.store.clock.advance(controller_grafana.GRAFANA_ADMIN_SECONDS)
                 deadline = time.monotonic() + 10
                 while self.secret() is None and time.monotonic() < deadline:
                     time.sleep(0.05)
@@ -197,7 +200,7 @@ class GrafanaAdminTests(ControllerTest):
                 "stringData": {"user": "site", "password": "kept"},
             }
         )
-        self.assertTrue(self.leader().make_grafana_admin())
+        self.assertTrue(self.leader().grafana.make_grafana_admin())
         self.assertEqual(self.login(), {"user": "site", "password": "kept"})
 
     def test_without_grafana_the_controller_waits_and_creates_nothing(self):
@@ -205,7 +208,7 @@ class GrafanaAdminTests(ControllerTest):
         self.work(controller)
         self.assertIsNone(self.secret())
         self.grafana()
-        controller.grafana_admin_once()
+        controller.grafana.grafana_admin_once()
         self.assertEqual(self.login()["user"], "admin")
 
     def test_without_the_setting_the_controller_writes_no_secret(self):
@@ -227,7 +230,7 @@ class GrafanaAdminTests(ControllerTest):
                 Settings.of({**self.settings.values, "grafanaAdmin": admin})
 
 
-SECRET_POLICY = POLICY + kubernetes_controller.SECRET_POLICY_SUFFIX
+SECRET_POLICY = POLICY + controller_settings.SECRET_POLICY_SUFFIX
 
 
 class GeneratedSecretTests(ControllerTest):
@@ -368,10 +371,10 @@ class ReleaseImageTests(ControllerTest):
     ENGINE = "registry.example/release-engine@sha256:" + "3" * 64
 
     def manifest(self, **images: str) -> bytes:
-        backend = kubernetes_target.engine_backend_name(self.rig.env)
+        backend = kubernetes_inputs.engine_backend_name(self.rig.env)
         references = {
             "narwhal": "ghcr.io/athrael-soju/narwhal@"
-            + kubernetes_target.image_digest(NARWHAL_IMAGE),
+            + kubernetes_rollout.image_digest(NARWHAL_IMAGE),
             "narwhal-host": self.HOST,
             **release_manifest.UPSTREAM,
             "haproxy": self.HAPROXY,
@@ -390,7 +393,7 @@ class ReleaseImageTests(ControllerTest):
         fleet["spec"]["images"] = {}
         del fleet["spec"]["engines"]["image"]
         found = {**self.rig.settings, "releaseManifest": data.decode(), **(settings or {})}
-        return kubernetes_target.settings_env(fleet, found)
+        return kubernetes_rollout.settings_env(fleet, found)
 
     def test_every_pod_runs_an_image_of_the_pinned_release(self):
         data = self.manifest()
@@ -417,7 +420,7 @@ class ReleaseImageTests(ControllerTest):
         data = self.manifest()
         fleet = copy.deepcopy(self.rig.fleet)
         fleet["spec"]["release"] = fake_release.fleet(data)["spec"]["release"]
-        env = kubernetes_target.settings_env(
+        env = kubernetes_rollout.settings_env(
             fleet, {**self.rig.settings, "releaseManifest": data.decode()}
         )
         images = fleet["spec"]["images"]
@@ -449,7 +452,7 @@ class ReleaseImageTests(ControllerTest):
             ),
         ):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
-                kubernetes_target.settings_env(fleet, {**self.rig.settings, **settings})
+                kubernetes_rollout.settings_env(fleet, {**self.rig.settings, **settings})
 
     def test_a_chart_that_runs_another_releases_images_is_refused(self):
         other = "registry.example/other@sha256:" + "5" * 64
@@ -509,7 +512,7 @@ class KeyCheckTests(ControllerTest):
         self.assertEqual(len(self.key_checks()), 1)
         created = len(self.rig.created)
         for _ in range(3):
-            self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+            self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
             controller.informer.resync()
             self.work(controller)
         self.assertEqual(self.key_checks(created), [])
@@ -532,7 +535,7 @@ class KeyCheckTests(ControllerTest):
         )
         controller = self.ready()
         created = len(self.rig.created)
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         controller.informer.resync()
         self.work(controller)
         self.assertEqual(len(self.key_checks(created)), 1)
@@ -558,7 +561,7 @@ class KeyCheckTests(ControllerTest):
         self.assertEqual(list((self.directory() / "live").rglob("*.log")), [])
 
     def test_a_key_check_a_stopped_controller_left_is_deleted_not_adopted(self):
-        ttl = kubernetes_controller.LEASE_SECONDS
+        ttl = fleet_controller.LEASE_SECONDS
         first = self.ready(self.leader("controller-a", ttl=ttl))
         self.store.clock.advance(self.settings.key_check_period)
         first.informer.resync()
