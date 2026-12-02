@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, NamedTuple, Protocol
+from typing import Any, NamedTuple, Protocol, cast
 
 import httptools
 
@@ -752,8 +752,8 @@ class EngineProtocol(asyncio.Protocol):
         self._keep_alive = True
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
-        assert isinstance(transport, asyncio.Transport)
-        self.transport = transport
+        # A stream server hands over a full transport; uvloop's does not subclass asyncio's.
+        self.transport = cast(asyncio.Transport, transport)
         self.engine.connections.add(transport)
 
     def connection_lost(self, exc: Exception | None) -> None:
