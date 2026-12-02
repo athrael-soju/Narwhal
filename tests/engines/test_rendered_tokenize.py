@@ -136,12 +136,13 @@ class RenderedTokenizeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls[0][1], {"model": "stub", "messages": MESSAGES})
 
     async def test_one_deadline_covers_the_render_and_the_count(self):
-        self.delay = 0.06
-        self.assertIsNone(await self.tokenize(CHAT, timeout_s=0.1))
+        # Each call fits the deadline with 0.4 s to spare under load; the two together do not.
+        self.delay = 0.6
+        self.assertIsNone(await self.tokenize(CHAT, timeout_s=1))
         self.assertEqual(self.paths(), ["/render", "/tokenize"])
-        with self.assertRaisesRegex(EngineError, "exact count exceeded 0.1s"):
-            await self.tokenize(CHAT, strict=True, timeout_s=0.1)
-        self.assertEqual((await self.tokenize(CHAT, timeout_s=1)).count, 3)
+        with self.assertRaisesRegex(EngineError, "exact count exceeded 1s"):
+            await self.tokenize(CHAT, strict=True, timeout_s=1)
+        self.assertEqual((await self.tokenize(CHAT, timeout_s=10)).count, 3)
 
     async def test_a_prompt_only_dialect_counts_prompts_and_leaves_chat_uncounted(self):
         class PromptOnly(Base):  # type: ignore[misc, valid-type]
