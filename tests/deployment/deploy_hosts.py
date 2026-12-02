@@ -27,7 +27,7 @@ from narwhal.deployment.spec import release_manifest
 from narwhal.deployment.spec.hosts import Host, RemoteError, stage_limit
 from narwhal.deployment.spec.role_env import write_environment
 from narwhal.deployment.ssh import commands as ssh_commands
-from narwhal.deployment.ssh import listen_ports
+from narwhal.deployment.ssh import listen_ports, trial_run
 from narwhal.deployment.ssh import target as deploy
 from narwhal.files import write_private
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
@@ -703,7 +703,7 @@ class Fleet:
                 (deploy.Deployment, "supervisor", lambda _, *args: self.supervisor(*args)),
                 (deploy.supervision, "check_docker_host", lambda runner: []),
                 (target_stages.AttestationDocument, "load", fabric_doubles.document),
-                (deploy, "_load_client", self.load_client),
+                (trial_run, "_load_client", self.load_client),
                 (deploy.capacity, "sample_router", self.router_sample),
                 (deploy.capacity, "prometheus_at", self.prometheus),
                 (deploy.capacity, "prometheus_started", self.prometheus_started),

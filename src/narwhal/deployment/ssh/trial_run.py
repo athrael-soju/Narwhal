@@ -10,7 +10,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import urlsplit
 
 from narwhal.files import write_private
@@ -22,21 +22,14 @@ from ...observability.stack.start.services import (
 from ..launch_engine.evidence import CheckFailed
 from ..pipeline import stages
 from ..pipeline.commands import stage_limit
-from ..pipeline.deploy_graph import (
-    ROUTER,
-)
-from ..pipeline.runner import (
-    StageContext,
-)
+from ..pipeline.deploy_graph import ROUTER
+from ..pipeline.runner import StageContext
 from . import target as ssh_target
 from . import trial as capacity
-from .inputs import inputs as inputs
 from .inputs import pair, paired
 from .reconcile import reconcile
 
-if TYPE_CHECKING:
-    from .target import Deployment
-
+# Three Prometheus scrape intervals, in seconds, that the series window also covers.
 SERIES_MARGIN_S = 15
 _LOAD_CLIENT = (sys.executable, "-m", "narwhal.deployment.load_trial")
 _SUMMARY = (
@@ -65,7 +58,7 @@ def _reachable(address: str | None) -> str:
 class TrialRun:
     """One capacity trial of a deployment: offer each rate, reconcile it, check the series."""
 
-    def __init__(self, deployment: Deployment) -> None:
+    def __init__(self, deployment: ssh_target.Deployment) -> None:
         self.deployment = deployment
 
     def trial(self, context: StageContext) -> None:

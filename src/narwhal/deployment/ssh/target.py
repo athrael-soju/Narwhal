@@ -75,7 +75,6 @@ LAST_STAGE = "monitoring"
 CONCURRENCY = 8
 Item = TypeVar("Item")
 Result = TypeVar("Result")
-# Three Prometheus scrape intervals, in seconds, that the series window also covers.
 HEALTH_SECONDS = 60
 # Outside any run, so a restarted witness or a later run keeps the lease and its epoch.
 WITNESS_STATE = "witness/lease.json"
@@ -227,10 +226,12 @@ def host_fingerprints(read: Read) -> dict[str, Any]:
 
 
 def read_json(path: Path) -> Any:
+    """Return the JSON document at `path`."""
     return json.loads(path.read_text())
 
 
 def write_json(path: Path, document: Any) -> None:
+    """Write `document` as indented JSON to a private file."""
     write_private(path, (json.dumps(document, indent=2) + "\n").encode())
 
 
@@ -260,7 +261,7 @@ class Deployment:
         self._gone_lock = threading.Lock()
 
     def pause(self, seconds: float) -> None:
-        """Wait `seconds`; the module's `_pause` does the waiting, so tests can replace it."""
+        """Wait `seconds` through the module's `_pause`."""
         _pause(seconds)
 
     def topology(self) -> Topology:
@@ -2563,6 +2564,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         return [item for found in _at_once(ssh, search, hosts, self.concurrency) for item in found]
 
     def trial(self, context: StageContext) -> None:
+        """Run the capacity trial through the router pair, from the workstation."""
         return trial_run.TrialRun(self).trial(context)
 
 

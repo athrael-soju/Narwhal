@@ -151,6 +151,7 @@ def stage_timeout_env(stage: str) -> str:
 
 
 def normalised(path: str) -> bool:
+    """Return whether `path` is absolute with no empty, `.`, `..` or control-character segment."""
     return bool(re.fullmatch(NORMALISED, path)) and not re.search(DOT_SEGMENT, path)
 
 

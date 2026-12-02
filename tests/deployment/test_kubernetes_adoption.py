@@ -17,9 +17,8 @@ from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
 from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes import objects
-from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
 from narwhal.deployment.kubernetes import target as kubernetes_target
-from narwhal.deployment.pipeline.runner import Stop
+from narwhal.deployment.pipeline.runner import Interrupted, Stop
 from narwhal.deployment.spec import fleet_resource
 from narwhal.deployment.spec.hosts import Host
 from tests.deployment.kubernetes_cluster import (
@@ -53,7 +52,7 @@ class AdoptionTests(KubernetesTest):
             keep="deploy/x/jobs/probe",
             node="gpu-a",
         )
-        job = kubernetes_rollout.stamp(objects.job(deployment.fleet(), gate), None)
+        job = kubernetes_jobs.stamp(objects.job(deployment.fleet(), gate), None)
         self.rig.store.fail("create", JOB, name="probe", code=503)
         copies: list[dict] = []
         read = cluster.get
@@ -487,7 +486,7 @@ class ReviewTests(KubernetesTest):
         self.assertIn(f"deploy/{second}/", made[1]["keep"])
         self.assertIn((held, earlier), self.rig.preconditions)
         job = self.rig.jobs[held]["job"]
-        self.assertIn(kubernetes_rollout.SPEC_ANNOTATION, job["metadata"]["annotations"])
+        self.assertIn(kubernetes_jobs.SPEC_ANNOTATION, job["metadata"]["annotations"])
 
     def test_every_delete_names_the_uid_it_read(self):
         self.assertEqual(self.deploy("run")[0], 0)
@@ -625,7 +624,7 @@ class ReviewTests(KubernetesTest):
         context.resumed = True  # type: ignore[attr-defined]
         shutil.rmtree(context.directory)
         again = self.deployment()
-        with self.assertRaisesRegex(kubernetes_target.Interrupted, "window passed"):
+        with self.assertRaisesRegex(Interrupted, "window passed"):
             kubernetes_target.JobShell(again, context).sample(plan, "e", sample)  # type: ignore[arg-type]
         self.rig.settle()
         self.assertIsNone(self.rig.store._objects[JOB].get((NAMESPACE, server)))

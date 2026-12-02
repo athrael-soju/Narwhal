@@ -1611,5 +1611,6 @@ def with_defaults(value: Any, schema: Mapping[str, Any] = SCHEMA) -> Any:
 
 
 def block(document: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+    """Return the mapping under `name`, or an empty one."""
     value = document.get(name)
     return value if isinstance(value, Mapping) else {}

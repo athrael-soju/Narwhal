@@ -14,21 +14,14 @@ from ..capacity import fabric
 from ..launch_engine.accelerators import HCA_COUNTERS_MISSING
 from ..pipeline import run_record
 from ..pipeline.run_record import PASSED, key
-from ..pipeline.runner import (
-    Interrupted,
-)
+from ..pipeline.runner import Interrupted
 from ..provision import discovery
 from ..spec import topology
 from ..spec.hosts import HOST_CAUSE
 from ..spec.inputs import node_number
-from ..spec.role_env import (
-    read_environment,
-)
+from ..spec.role_env import read_environment
 from ..spec.topology import SERVING_ENGINES, node_not_ready
-from .inputs import (
-    engine_nodes,
-)
-from .inputs import inputs as inputs
+from .inputs import engine_nodes
 
 
 class NodeLost(Interrupted):
@@ -39,14 +32,8 @@ class NodeLost(Interrupted):
 
 
 ENGINES_STOPPED = "engines stopped for discovery; the fleet is not serving"
-
-
 ENGINES_STOPPED_FILE = "engines-stopped.json"
-
-
 STALE_INVENTORY_FILE = "stale-inventory.json"
-
-
 TOPOLOGY_ENV = "topology.env"
 
 
@@ -90,11 +77,7 @@ class EnginesStopped(remote.StepFailed):
 
 # Each listening TCP port in hex, as /proc/net/tcp shows it, then a line that ends the list.
 LISTENING = "narwhal-port-in-use"
-
-
 LISTENING_DONE = "narwhal-ports-read"
-
-
 LISTENING_SCRIPT = (
     "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | while read -r _ local _ state _; do\n"
     f'  if [ "$state" = 0A ]; then echo "{LISTENING} ${{local##*:}}"; fi\n'
@@ -318,6 +301,7 @@ class EngineNodes:
 
 
 def read_json(path: Path) -> Any:
+    """Return the JSON document at `path`."""
     return json.loads(path.read_text())
 
 

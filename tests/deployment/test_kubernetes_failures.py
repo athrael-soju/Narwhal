@@ -17,6 +17,7 @@ from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import placement as kubernetes_placement
 from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
 from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.pipeline.runner import Interrupted
 from tests.deployment import kubernetes_cluster as cluster_kinds
 from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,
@@ -82,7 +83,7 @@ class NodeLossTests(KubernetesTest):
         self.rig.settle()
         [made] = [entry for entry in self.rig.created if entry.get("node") == "gpu-b"][-1:]
         self.assertIsNone(self.rig.store._objects[JOB].get((NAMESPACE, made["name"])))
-        self.assertTrue(issubclass(kubernetes_placement.NodeLost, kubernetes_target.Interrupted))
+        self.assertTrue(issubclass(kubernetes_placement.NodeLost, Interrupted))
 
     def test_a_live_check_in_a_later_pass_replaces_the_log_its_job_name_left(self):
         self.assertEqual(self.deploy("run")[0], 0)
@@ -308,7 +309,7 @@ class ApiFailureTests(KubernetesTest):
             keep="deploy/earlier/jobs/x",
             node="gpu-a",
         )
-        job = kubernetes_rollout.stamp(objects.job(deployment.fleet(), gate), None)
+        job = kubernetes_jobs.stamp(objects.job(deployment.fleet(), gate), None)
         job["metadata"]["finalizers"] = ["example.com/hold"]
         self.rig.store.create(job)
         self.rig.store.delete(JOB, NAMESPACE, name, propagation_policy="Background")

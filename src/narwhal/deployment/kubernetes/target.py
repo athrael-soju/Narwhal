@@ -621,7 +621,7 @@ class KubernetesDeployment:
                 self.remove(cluster, JOB, name)
                 self._gone(cluster, name)
                 self.apply(cluster, inputs)
-                self.create_job(cluster, rollout.stamp(kubernetes_objects.job(fleet, job), inputs))
+                self.create_job(cluster, jobs.stamp(kubernetes_objects.job(fleet, job), inputs))
                 result = self.finish_gate(context, gate, name)
             finally:
                 self.remove(cluster, JOB, name)
@@ -1026,7 +1026,7 @@ class KubernetesDeployment:
         for gate, name in zip(gates, names, strict=True):
             job = self._gate_job(context, gate, name)
             inputs = kubernetes_objects.inputs(fleet, job, gate.files) if gate.files else None
-            built.append((name, inputs, rollout.stamp(kubernetes_objects.job(fleet, job), inputs)))
+            built.append((name, inputs, jobs.stamp(kubernetes_objects.job(fleet, job), inputs)))
         if before is not None:
             before()
         record = getattr(context, "record_jobs", None)

@@ -1,4 +1,4 @@
-"""Gate Jobs: their commands, results, pod failure causes and the limits they run under."""
+"""Gate Jobs: their commands, spec digest, results, pod failure causes and limits."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from narwhal.contracts import canonical_digest
 from narwhal.runtime.kubernetes_api import (
     CONFIG_MAP,
     DEPLOYMENT,
@@ -27,24 +28,13 @@ from .. import kubernetes_gate, remote
 from ..provision.inspection_probe import SHARED
 from ..spec import fleet_env, fleet_resource
 from . import objects as kubernetes_objects
-from .inputs import (
-    STATE,
-)
-from .inputs import inputs as inputs
-from .rollout import SPEC_ANNOTATION
+from .inputs import STATE
 
 RUNTIME_CHECK_CONTAINER = "runtime-check"
-
-
+SPEC_ANNOTATION = fleet_resource.qualified("spec-sha256")
 INPUT = "/narwhal-input"
-
-
 ROUTER_COMPONENT = "router"
-
-
 REMOTE_DIR = "/tmp/narwhal-in"
-
-
 JOB_SECONDS = {
     "discovery": 1800,
     "prepare": 1800,
@@ -71,8 +61,6 @@ POLL_SECONDS = 2.0
 
 # The list omits CreateContainerError, because the runtime also gives it for passing causes.
 NEVER_STARTS = ("CreateContainerConfigError", "InvalidImageName")
-
-
 DISRUPTIONS = ("Evicted", "Terminated", "Shutdown", "NodeShutdown", "Preempting")
 
 
@@ -117,8 +105,6 @@ class Limit:
 
 
 KINDS = {kind.kind: kind for kind in (CONFIG_MAP, SERVICE, STATEFUL_SET, DEPLOYMENT, JOB, POD)}
-
-
 STOP_ORDER = (
     ROUTER_COMPONENT,
     kubernetes_objects.HAPROXY,
@@ -159,6 +145,8 @@ class Gate:
 
 @dataclass(frozen=True)
 class GateResult:
+    """What a finished gate Job left: its log, output, files and pod."""
+
     name: str
     log: Path
     output: str
@@ -236,21 +224,14 @@ def on_state(path: str) -> str:
 
 
 def shell(script: str) -> list[str]:
+    """Return the argv that runs `script` in `sh` with `set -eu`."""
     return ["sh", "-c", "set -eu\n" + script]
 
 
 CAUSE = re.compile(r"narwhal(?:-[a-z]+)*: (.+)")
-
-
 EXITED = re.compile(r"\S+ exited with status [0-9]+")
-
-
 REPORT_FAIL = "  FAIL  "
-
-
 RAISED = re.compile(r"(?:[A-Za-z_][\w.]*\.)?[A-Z]\w*(?:Error|Exception): .+")
-
-
 TOOL_ERROR = re.compile(
     r".*\b(?:cannot|can't|error|failed|denied|not found|no such|refused|invalid|missing|"
     r"unable|fatal|timed out)\b.*",
@@ -259,8 +240,6 @@ TOOL_ERROR = re.compile(
 
 
 PROTOCOL = re.compile(r"narwhal(?:-[a-z]+)* .*|narwhal(?:-[a-z]+)*")
-
-
 TOOL_LINE_CHARS = 300
 
 
@@ -301,6 +280,7 @@ def _tool_line(line: str) -> str:
 
 
 def status_conditions(obj: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """Return an object's status conditions by type."""
     return {c.get("type"): c for c in (obj.get("status") or {}).get("conditions") or []}
 
 
@@ -320,6 +300,7 @@ def disrupted(pod: Mapping[str, Any]) -> str | None:
 
 
 def other_pod(uid: str, pod: Mapping[str, Any]) -> bool:
+    """Return whether `pod` is not the pod with `uid`."""
     return (pod.get("metadata") or {}).get("uid") != uid
 
 
@@ -451,3 +432,17 @@ def name_fields(error: BaseException) -> None:
         named = fleet_env.fleet_terms(error.args[0])
         if named != error.args[0]:
             error.args = (named, *error.args[1:])
+
+
+def stamp(job: dict[str, Any], inputs: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Annotate a gate Job with the digest of everything it runs."""
+    content = (inputs or {}).get("binaryData") or {}, (inputs or {}).get("data") or {}
+    digest = canonical_digest(
+        {
+            "labels": job["metadata"].get("labels") or {},
+            "spec": job["spec"],
+            "inputs": content,
+        }
+    )
+    job["metadata"].setdefault("annotations", {})[SPEC_ANNOTATION] = digest
+    return job

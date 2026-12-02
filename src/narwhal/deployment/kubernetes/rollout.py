@@ -6,14 +6,13 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from narwhal.contracts import canonical_digest
 from narwhal.runtime.lease import holder_router
 
 from ..launch_engine.kubernetes import (
     API_KEY_SECRET_ENV,
     SIDECAR_IMAGE_ENV,
 )
-from ..spec import fleet_resource, release_manifest
+from ..spec import release_manifest
 from ..spec.fleet_env import VolumePolicy, spec_env
 from ..spec.fleet_resource import (
     CONTROL_TOKEN_SECRET_ENV,
@@ -30,12 +29,8 @@ from .inputs import (
     SIDECAR_USER,
     engine_backend_name,
 )
-from .inputs import inputs as inputs
 
 STUCK = "ProgressDeadlineExceeded"
-
-
-SPEC_ANNOTATION = fleet_resource.qualified("spec-sha256")
 
 
 def settings_env(fleet: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[str, str]:
@@ -120,6 +115,7 @@ def release_images(
 
 
 def secret_reference(secret: Mapping[str, str]) -> str:
+    """Return a Secret key as `name/key`."""
     return f"{secret['name']}/{secret['key']}"
 
 
@@ -151,6 +147,7 @@ def generated_secrets(env: Mapping[str, str]) -> list[dict[str, str]]:
 
 
 def container(pod: Mapping[str, Any], name: str) -> dict | None:
+    """Return the status of the pod's container `name`, or None."""
     for status in pod.get("status", {}).get("containerStatuses", []) or []:
         if status.get("name") == name:
             return dict(status)
@@ -171,6 +168,7 @@ def container_identity(pod: Mapping[str, Any], name: str) -> dict | None:
 
 
 def pod_ready(pod: Mapping[str, Any]) -> bool:
+    """Return whether the pod's Ready condition is true."""
     conditions = pod.get("status", {}).get("conditions", []) or []
     return any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions)
 
@@ -260,17 +258,3 @@ def lease_holder(lease: Mapping[str, Any] | None, routers: Mapping[str, Mapping[
     if acquired is None or started is None or acquired < started:
         return f"the Lease holder {holder} took the Lease before pod {pod}'s router started"
     return ""
-
-
-def stamp(job: dict[str, Any], inputs: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Annotate a gate Job with the digest of everything it runs."""
-    content = (inputs or {}).get("binaryData") or {}, (inputs or {}).get("data") or {}
-    digest = canonical_digest(
-        {
-            "labels": job["metadata"].get("labels") or {},
-            "spec": job["spec"],
-            "inputs": content,
-        }
-    )
-    job["metadata"].setdefault("annotations", {})[SPEC_ANNOTATION] = digest
-    return job
