@@ -276,3 +276,10 @@ def representative_layout(context: StageContext, role: str) -> str | None:
     if len(names) != 1:
         return None
     return str(names.pop())
+
+
+def group_of(recorded: Path, role: str) -> dict[str, Any]:
+    """Return the cache group that holds `role`, from the cache-groups stage's `recorded` output."""
+    return next(
+        g for g in json.loads((recorded / EVIDENCE).read_text())["groups"] if role in g["roles"]
+    )
