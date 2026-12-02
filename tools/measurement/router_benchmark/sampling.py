@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import re
 import time
 from pathlib import Path
 
 import httpx
 
 from narwhal.deployment.reconcile import metric_values
+from narwhal.observability.metrics import exposition
 from tools.measurement.simulated_engine import LATE_TICKS_METRIC
 
 from .cpus import Allocation, cpu_times, proc_seconds
@@ -18,10 +18,10 @@ from .processes import Children
 
 def late_ticks(text: str) -> int:
     """Return the late-tick counter from simulated-engine /metrics text."""
-    match = re.search(rf"^{LATE_TICKS_METRIC}\s+(\S+)$", text, re.MULTILINE)
-    if match is None:
+    found = exposition.values(exposition.parse(text), LATE_TICKS_METRIC)
+    if not found:
         raise ValueError(f"simulated engine /metrics lacks {LATE_TICKS_METRIC}")
-    return int(float(match[1]))
+    return int(found[0])
 
 
 async def edge_sample(http: httpx.AsyncClient, base: str, children: Children) -> dict:

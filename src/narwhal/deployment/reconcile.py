@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import re
 from collections import Counter, defaultdict
 from itertools import pairwise
 from typing import Any
+
+from narwhal.observability.metrics import exposition
 
 
 def metric_values(content: str) -> dict[str, float]:
@@ -23,10 +24,9 @@ def metric_values(content: str) -> dict[str, float]:
         "narwhal_event_loop_busy_seconds_total",
     }
     values: defaultdict[str, float] = defaultdict(float)
-    for line in content.splitlines():
-        match = re.match(r"^(narwhal_[a-z_]+)(?:\{[^}]*\})?\s+([0-9.eE+-]+)$", line)
-        if match and match[1] in names:
-            values[match[1]] += float(match[2])
+    for sample in exposition.parse(content):
+        if sample.name in names:
+            values[sample.name] += sample.value
     return dict(values)
 
 

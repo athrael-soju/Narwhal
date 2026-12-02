@@ -19,7 +19,6 @@ import asyncio
 import base64
 import json
 import os
-import re
 import statistics
 import sys
 import time
@@ -28,6 +27,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from narwhal.observability.metrics import exposition
 from narwhal.runtime.control_token import (
     ROUTER_TOKEN_ENV,
     headers,
@@ -167,44 +167,30 @@ def control(seconds: float, bases: list[str]) -> int:
         time.sleep(1)
 
 
-_SAMPLE = re.compile(r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})? (\S+)$")
-
-
-def _metrics(base: str) -> dict[tuple[str, str], float]:
-    """Return the router's samples by name and label set."""
+def _metrics(base: str) -> list[exposition.Sample]:
+    """Return the router's samples."""
     code, content = _request(base + "/metrics")
     if code != 200:
         raise OSError(f"GET /metrics answered HTTP {code}")
-    samples = {}
-    for line in content.decode().splitlines():
-        if match := _SAMPLE.match(line):
-            samples[(match[1], match[2] or "")] = float(match[3])
-    return samples
-
-
-def _total(samples: dict[tuple[str, str], float], name: str, *labels: str) -> float:
-    """Return the sum of `name`'s samples whose label set holds every one of `labels`."""
-    return sum(
-        value
-        for (sample, series), value in samples.items()
-        if sample == name and all(label in series for label in labels)
-    )
+    return exposition.parse(content.decode())
 
 
 def overhead_terms(
-    before: dict[tuple[str, str], float], after: dict[tuple[str, str], float]
+    before: list[exposition.Sample], after: list[exposition.Sample]
 ) -> dict[str, float]:
     """Return the router's own first-token time over a window, from two `/metrics` scrapes."""
 
-    def delta(name: str, *labels: str) -> float:
-        return _total(after, name, *labels) - _total(before, name, *labels)
+    def delta(name: str, **labels: str) -> float:
+        return sum(exposition.values(after, name, labels)) - sum(
+            exposition.values(before, name, labels)
+        )
 
     terms = {
         "requests": delta("narwhal_ttft_seconds_count"),
         "ttft_seconds": delta("narwhal_ttft_seconds_sum"),
-        "prefill_upstream_seconds": delta("narwhal_upstream_seconds_total", 'phase="prefill"'),
-        "admission_wait_seconds": delta("narwhal_queue_wait_seconds_sum", 'stage="admission"'),
-        "prefill_wait_seconds": delta("narwhal_queue_wait_seconds_sum", 'stage="prefill"'),
+        "prefill_upstream_seconds": delta("narwhal_upstream_seconds_total", phase="prefill"),
+        "admission_wait_seconds": delta("narwhal_queue_wait_seconds_sum", stage="admission"),
+        "prefill_wait_seconds": delta("narwhal_queue_wait_seconds_sum", stage="prefill"),
     }
     own = (
         terms["ttft_seconds"]

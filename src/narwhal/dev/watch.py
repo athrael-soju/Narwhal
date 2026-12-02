@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import dataclasses
 import math
-import re
 import sys
 import time
 from collections import deque
@@ -26,6 +25,8 @@ from rich.panel import Panel
 from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
+
+from narwhal.observability.metrics import exposition
 
 from ..logo import SMALL, art
 from . import lifecycle
@@ -45,8 +46,6 @@ TREND_FRAMES = 240
 TICKS = "▁▂▃▄▅▆▇█"
 ROLE_STYLES = {"prefill": "cyan", "decode": "magenta"}
 STATE_STYLES = {"live": "green", "draining": "yellow", "ejected": "red", "quarantined": "red"}
-_SAMPLE = re.compile(r"^(narwhal_[a-z_]+)(?:\{([^}]*)\})?\s+(\S+)$")
-_LABEL = re.compile(r'(\w+)="([^"]*)"')
 Fetch = Callable[[str], tuple[dict[str, Any], str]]
 
 
@@ -62,19 +61,8 @@ class Sample:
 def parse(at: float, state: dict[str, Any], metrics: str, router: str = "") -> Sample:
     buckets: dict[str, dict[float, float]] = {"ttft": {}, "tpot": {}}
     counters: dict[str, float] = {}
-    for line in metrics.splitlines():
-        found = _SAMPLE.match(line)
-        if found is None:
-            continue
-        name, labels, value = (
-            found.group(1),
-            dict(_LABEL.findall(found.group(2) or "")),
-            found.group(3),
-        )
-        try:
-            number = float(value)
-        except ValueError:
-            continue
+    for found in exposition.parse(metrics):
+        name, labels, number = found.name, found.labels, found.value
         for key in buckets:
             if name == f"narwhal_{key}_seconds_bucket" and "le" in labels:
                 bound = math.inf if labels["le"] == "+Inf" else float(labels["le"])
