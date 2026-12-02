@@ -44,6 +44,7 @@ _SENSITIVE_TEXT = re.compile(
     r"authorization|private[_-]?key|credential[s]?|access[_-]?key|engine[_-]?key)[\"']?"
     r"\s*[:=]\s*)"
 )
+_BASIC = re.compile(r"(?i)\b(basic\s+)[^\s\"']+")
 _REQUEST_TEXT = re.compile(
     r"(?i)(?:\b(?:messages|prompt|content|completion|request_body|response_body|text|input|"
     r"output)[\"']?\s*[:=]\s*)"
@@ -57,6 +58,9 @@ def _now() -> str:
 class Redactor(redaction.Redactor):
     """Remove credentials, and request content unless it is included, from exported sources."""
 
+    every_env_reference = True
+    every_field_type = True
+
     def __init__(self, include_request_content: bool) -> None:
         super().__init__()
         self.include_request_content = include_request_content
@@ -67,7 +71,7 @@ class Redactor(redaction.Redactor):
             value = value[: match.start()] + redaction.REDACTED
         if not self.include_request_content and (match := _REQUEST_TEXT.search(value)):
             value = value[: match.start()] + redaction.REDACTED
-        return super().text(value, extra)
+        return _BASIC.sub(r"\1" + redaction.REDACTED, super().text(value, extra))
 
     def value(self, value: Any, keep: Callable[[str, str], bool] | None = None) -> Any:
         """Scrub structured fields and request bodies under the selected inclusion policy."""

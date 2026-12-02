@@ -10,19 +10,20 @@ from typing import Any
 REDACTED = "[REDACTED]"
 
 _CREDENTIAL_NAME = re.compile(r"KEY|TOKEN|PASSWORD|PASSWD|SECRET|CREDENTIAL|AUTHORIZATION", re.I)
-# Field names are matched in snake case, so `engineKey` reads as `engine_key`.
-_CREDENTIAL_FIELD = re.compile(
-    r"(?:^|[_-])(?:password[s]?|passwd|secret|token|api[_-]?key|authorization|"
-    r"private[_-]?key|credential[s]?|access[_-]?key|engine[_-]?key)$",
-    re.I,
+_CREDENTIAL_WORD = (
+    r"(?:password[s]?|passwd|secret|token|api[_-]?key|authorization|private[_-]?key|"
+    r"credential[s]?|access[_-]?key|engine[_-]?key)"
 )
+# Field names are matched in snake case, so `engineKey` reads as `engine_key`.
+_CREDENTIAL_FIELD = re.compile(rf"(?:^|[_-]){_CREDENTIAL_WORD}$", re.I)
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _URL_CREDENTIALS = re.compile(r"(?i)(https?://)[^/@\s]+@")
-_AUTHORIZATION = re.compile(r"(?i)\b((?:bearer|basic)\s+)[^\s\"']+")
+_BEARER = re.compile(r"(?i)\b(bearer\s+)[^\s\"']+")
+_BASIC = re.compile(r"(?i)\b(authorization[\"']?\s*[:=]\s*[\"']?basic\s+)[^\s\"']+")
 _QUERY = re.compile(r"(?i)([?&](?:api[_-]?key|token|password|secret|credential)=)[^&\s\"']+")
+# A name that ends in a credential word, then `=` and a value, quoted or up to whitespace.
 _ASSIGNED = re.compile(
-    r"(?i)\b(\w*(?:KEY|TOKEN|PASSWORD|PASSWD|SECRET|CREDENTIAL|AUTHORIZATION)\w*=)"
-    r"([\"']?)[^\s\"']+"
+    rf"(?i)(?<![\w-])((?:[\w-]*[_-])?{_CREDENTIAL_WORD}=)(?:\"([^\"]*)\"|'([^']*)'|(\S+))"
 )
 # A secret this short also appears inside ordinary words, so only a whole word is one.
 _SHORT = 4
@@ -38,12 +39,22 @@ def credential_field(name: str) -> bool:
     return bool(_CREDENTIAL_FIELD.search(_CAMEL_BOUNDARY.sub("_", name)))
 
 
+def _assigned(match: re.Match[str]) -> str:
+    quote = '"' if match[2] is not None else "'" if match[3] is not None else ""
+    return f"{match[1]}{quote}{REDACTED}{quote}"
+
+
 class Redactor:
     """Replace credentials with `[REDACTED]`.
 
     The credentials are the values of the environment variables whose names say they hold
     one, the values given, and those `references` finds in a document.
     """
+
+    # Whether every `*_env` field names a credential, or only one whose name says so.
+    every_env_reference = False
+    # Whether a credential field holds a credential whatever its type, or only as text.
+    every_field_type = False
 
     def __init__(self, extra: Iterable[str] = ()) -> None:
         self.secrets = {
@@ -56,7 +67,8 @@ class Redactor:
         if isinstance(value, Mapping):
             for key, item in value.items():
                 if str(key).endswith("_env") and isinstance(item, str):
-                    if secret := os.environ.get(item):
+                    named = self.every_env_reference or credential_field(str(key)[:-4])
+                    if named and (secret := os.environ.get(item)):
                         self.secrets.add(secret)
                 elif credential_field(str(key)) and isinstance(item, str) and item:
                     self.secrets.add(item)
@@ -68,8 +80,8 @@ class Redactor:
     def text(self, value: str, extra: Iterable[str] = ()) -> str:
         """Return `value` with its credentials redacted.
 
-        They are the known values, URL credentials, authorization values, credential query
-        parameters and credential assignments.
+        They are the known values, URL credentials, bearer values, basic authorization
+        headers, credential query parameters and the values assigned to credential names.
         """
         secrets = self.secrets | {secret for secret in extra if secret}
         for secret in sorted(secrets, key=len, reverse=True):
@@ -79,9 +91,10 @@ class Redactor:
             else:
                 value = value.replace(secret, REDACTED)
         value = _URL_CREDENTIALS.sub(r"\1" + REDACTED + "@", value)
-        value = _AUTHORIZATION.sub(r"\1" + REDACTED, value)
+        value = _BEARER.sub(r"\1" + REDACTED, value)
+        value = _BASIC.sub(r"\1" + REDACTED, value)
         value = _QUERY.sub(r"\1" + REDACTED, value)
-        return _ASSIGNED.sub(r"\1\2" + REDACTED, value)
+        return _ASSIGNED.sub(_assigned, value)
 
     def value(self, value: Any, keep: Callable[[str, str], bool] | None = None) -> Any:
         """Return the document `value` with its credentials redacted.
@@ -97,7 +110,9 @@ class Redactor:
                     str(key).endswith("_env") or (keep is not None and keep(str(key), item))
                 ):
                     result[key] = item
-                elif credential_field(str(key)):
+                elif credential_field(str(key)) and (
+                    self.every_field_type or isinstance(item, str)
+                ):
                     result[key] = REDACTED
                 else:
                     result[key] = self.value(item, keep)

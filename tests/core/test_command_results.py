@@ -255,6 +255,34 @@ class CommandResultTests(unittest.TestCase):
         self.assertEqual(document["data"]["secret_env"], "ENGINE_SECRET_FILE")
         self.assertEqual(document["data"]["argv"][:2], ["serve", "--api-key"])
 
+    def test_results_keep_values_that_only_resemble_credentials(self):
+        data = {
+            "chars_per_token": 3.8,
+            "max_tokens": 16,
+            "gpu_visibility_env": "CUDA_VISIBLE_DEVICES",
+            "devices": "0,1",
+            "argv": ["serve", "--max-num-batched-tokens=8192", "--max_tokens=1"],
+            "note": "a basic check passed with tokens=12/16",
+        }
+
+        def operation(argv):
+            results.set_data(data)
+            return 0
+
+        with patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": "0"}):
+            document, _ = call(lambda argv: results.invoke("test", argv, operation), [])
+        self.assertEqual(document["data"], data)
+
+    def test_an_assigned_credential_is_redacted_whatever_it_quotes(self):
+        line = "DB_PASSWORD=pa'ss\"word1 next=1"
+
+        def operation(argv):
+            results.set_data({"line": line})
+            return 0
+
+        document, _ = call(lambda argv: results.invoke("test", argv, operation), [])
+        self.assertEqual(document["data"]["line"], "DB_PASSWORD=[REDACTED] next=1")
+
     def test_redaction_preserves_wire_identifiers_and_nested_contracts(self):
         from narwhal.contracts import EFFECTIVE_CONFIG, versioned
 
