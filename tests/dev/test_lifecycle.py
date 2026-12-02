@@ -23,7 +23,7 @@ from narwhal.backends.sglang import plan as sglang_plan
 from narwhal.backends.vllm import dev as vllm_dev
 from narwhal.command import main
 from narwhal.config import FleetConfig
-from narwhal.deployment import run_record, stages, supervision
+from narwhal.deployment import run_record, stages, supervision, target_stages
 from narwhal.deployment.launch_engine.plan import option
 from narwhal.deployment.supervision import ProcessGroup
 from narwhal.dev import ask, launch, lifecycle, template
@@ -75,7 +75,7 @@ def stubbed_launch(stack, command):
         patch.object(lifecycle, "memory_samples", return_value=contextlib.nullcontext()),
         patch.object(launch, "finalize_fleet"),
         patch.object(launch, "published_attempt"),
-        patch.object(launch.AttestationDocument, "load", return_value=document),
+        patch.object(target_stages.AttestationDocument, "load", return_value=document),
         patch.object(launch.SUPERVISOR, "start", return_value=ProcessGroup(1, "synthetic-boot", 0)),
         patch.object(launch, "_wait"),
         patch.object(lifecycle, "_run", command),
