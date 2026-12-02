@@ -1,4 +1,4 @@
-"""Test modules share fixtures through helper modules, never through each other."""
+"""Tests share fixtures through helper modules, and no module under tests/ imports a test module."""
 
 from __future__ import annotations
 
@@ -30,18 +30,24 @@ def imported(path: Path, top: Path = ROOT) -> set[str]:
                 parts = parts[: len(parts) - node.level + 1]
                 base = ".".join(parts + ([base] if base else []))
             found.add(base)
-            found.update(f"{base}.{alias.name}" for alias in node.names)
+            # `from package import name` imports a module only when `name` is one.
+            found.update(
+                f"{base}.{alias.name}"
+                for alias in node.names
+                if (top.joinpath(*base.split("."), alias.name + ".py")).is_file()
+            )
     return found
 
 
 def is_test_module(name: str) -> bool:
+    """Return whether the dotted module `name` is a test module under tests/."""
     return name.startswith("tests.") and name.rsplit(".", 1)[1].startswith("test_")
 
 
 def cross_imports(top: Path = ROOT) -> list[str]:
-    """Return each `test_*` module that imports another, as `importer -> imported`."""
+    """Return each module under tests/ that imports a `test_*` module, as `importer -> imported`."""
     found = []
-    for path in sorted((top / "tests").rglob("test_*.py")):
+    for path in sorted((top / "tests").rglob("*.py")):
         own = module_name(path, top)
         found.extend(
             f"{own} -> {name}"
@@ -55,20 +61,24 @@ class TestLayoutTests(unittest.TestCase):
     def test_no_test_module_imports_another(self) -> None:
         self.assertEqual(cross_imports(), [])
 
-    def test_the_check_finds_an_absolute_and_a_relative_import(self) -> None:
+    def test_the_check_finds_absolute_relative_and_helper_imports(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             top = Path(folder)
             package = top / "tests" / "maintenance"
             package.mkdir(parents=True)
-            (package / "fixtures.py").write_text("VALUE = 1\n")
+            for name in ("test_b", "test_c", "test_d"):
+                (package / f"{name}.py").write_text("")
+            (package / "fixtures.py").write_text("def test_profile(): ...\n")
+            (package / "helper.py").write_text("from . import test_d\n")
             (package / "test_a.py").write_text(
                 "from tests.maintenance import test_b\n"
                 "from .test_c import name\n"
-                "from .fixtures import VALUE\n"
+                "from .fixtures import test_profile\n"
             )
             self.assertEqual(
                 cross_imports(top),
                 [
+                    "tests.maintenance.helper -> tests.maintenance.test_d",
                     "tests.maintenance.test_a -> tests.maintenance.test_b",
                     "tests.maintenance.test_a -> tests.maintenance.test_c",
                 ],
