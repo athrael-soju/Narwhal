@@ -30,6 +30,7 @@ from narwhal.deployment.fleet_resource import (
 )
 from narwhal.deployment.fleet_spec import PASSWORDS, SECRET_KEYS
 from narwhal.deployment.inputs import CALIBRATION, MARGIN, PROFILE, SLO, InputError
+from narwhal.deployment.kubernetes import inputs as k8s_inputs
 from narwhal.deployment.kubernetes import target
 from narwhal.deployment.kubernetes.cli import Built, _derived_problems
 from narwhal.deployment.launch_engine.kubernetes import (
@@ -464,7 +465,7 @@ _PER_ENGINE = re.compile(
     r"NARWHAL_NODE_[1-9][0-9]*_(KUBERNETES_NODE|FABRIC_INTERFACE|RDMA_GID_INDEX|RDMA_ROCE_MODE"
     r"|URL|ATTESTATION_URL|ENGINE_PORT|ATTEST_PORT|KV_SIDE_CHANNEL_PORT|UCX_TCP_PORT_RANGE)"
 )
-_WORKSTATION = (target.NAMESPACE, target.CONTEXT, target.KUBECTL, target.STATE_CLAIM)
+_WORKSTATION = (target.NAMESPACE, k8s_inputs.CONTEXT, k8s_inputs.KUBECTL, target.STATE_CLAIM)
 _SHARED = re.compile(
     r"NARWHAL_NODE_[1-9][0-9]*_(ENGINE_IMAGE|ENGINE_MODEL_NAME|MODEL_TREE_SHA256|MODEL_PATH"
     r"|MODEL_SHA256)"
@@ -482,7 +483,7 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
             check(env)
         except ValueError as error:
             problems.append(str(error))
-    if not target.DNS_LABEL.fullmatch(env.get(target.NAMESPACE, "")):
+    if not k8s_inputs.DNS_LABEL.fullmatch(env.get(target.NAMESPACE, "")):
         problems.append(f"set {target.NAMESPACE} to the namespace the fleet runs in")
     if SIDECAR_IMAGE_ENV in env:
         problems.append(
@@ -610,10 +611,10 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
     launch, dropped = [], []
     consumed = set(_FIELDS) | set(_WORKSTATION) | {stage_timeout_env(stage) for stage in STAGES}
     for name, value in sorted(env.items()):
-        if name in target.SSH_ONLY:
+        if name in k8s_inputs.SSH_ONLY:
             dropped.append(name)
             continue
-        if name in consumed or _PER_ENGINE.fullmatch(name) or target.fact_of(name) is None:
+        if name in consumed or _PER_ENGINE.fullmatch(name) or k8s_inputs.fact_of(name) is None:
             continue
         if name in (API_KEY_ENV, ROUTER_TOKEN_ENV):
             continue

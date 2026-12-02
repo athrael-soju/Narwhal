@@ -76,6 +76,7 @@ from .kubernetes import (
 from .kubernetes import (
     fleet as kubernetes_fleet,
 )
+from .kubernetes import inputs as k8s_inputs
 from .kubernetes import (
     objects as kubernetes_objects,
 )
@@ -216,7 +217,7 @@ class Settings:
             f"{name} must name a Kubernetes object"
             for name in ("stateClaim", "engineServiceAccount", "admissionPolicy")
             if not isinstance(values.get(name), str)
-            or not kubernetes_target.DNS_NAME.fullmatch(values[name])
+            or not k8s_inputs.DNS_NAME.fullmatch(values[name])
         ]
         runtime_classes = values.get("runtimeClassNames") or []
         if not isinstance(runtime_classes, list) or not all(
@@ -337,7 +338,7 @@ def _grafana_admin(value: object) -> bool:
         return False
     names, keys = (value["secretName"], value["owner"]), (value["userKey"], value["passwordKey"])
     return (
-        all(isinstance(n, str) and kubernetes_target.DNS_NAME.fullmatch(n) for n in names)
+        all(isinstance(n, str) and k8s_inputs.DNS_NAME.fullmatch(n) for n in names)
         and all(isinstance(k, str) and _SECRET_KEY.fullmatch(k) for k in keys)
         and keys[0] != keys[1]
     )
@@ -1111,7 +1112,7 @@ class Controller:
         return kubernetes_target.settings_env(fleet, self.settings.values)
 
     def _digests(self, fleet: Mapping[str, Any]) -> dict[str, str]:
-        found = kubernetes_target.inputs(self._env(fleet), policy=self.settings.policy)
+        found = k8s_inputs.inputs(self._env(fleet), policy=self.settings.policy)
         return {name: value.digest for name, value in found.items()}
 
     def work_once(self, timeout_s: float = 0.0) -> bool:
@@ -1736,7 +1737,7 @@ class Controller:
             return POLICY_MISSING, why
         try:
             env = self._env(fleet)
-            kubernetes_target.inputs(env, policy=self.settings.policy)
+            k8s_inputs.inputs(env, policy=self.settings.policy)
         except InputError as exc:
             return INPUT_REFUSED, "; ".join(exc.problems)
         except (ValueError, KeyError) as exc:
@@ -1928,7 +1929,7 @@ class Controller:
     def _run(self, fleet: dict[str, Any], directory: Path, env: dict[str, str]) -> _Outcome:
         uid, generation = _uid(fleet), _generation(fleet)
         spec = _spec(fleet)
-        inputs = kubernetes_target.inputs(env, policy=self.settings.policy)
+        inputs = k8s_inputs.inputs(env, policy=self.settings.policy)
         digests = {name: value.digest for name, value in inputs.items()}
         current = _Pass(kubernetes_api.key(fleet), uid, generation, digests)
         deployment = self._deployment(directory, env)

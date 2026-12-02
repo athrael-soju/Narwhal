@@ -25,6 +25,7 @@ from narwhal.deployment import fabric, fleet_resource, kubernetes_gate, reuse
 from narwhal.deployment.fleet_resource import VolumePolicy
 from narwhal.deployment.hosts import Host
 from narwhal.deployment.kubernetes import cluster as cluster_client
+from narwhal.deployment.kubernetes import inputs as k8s_inputs
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
@@ -1607,7 +1608,7 @@ class AdoptionTests(KubernetesTest):
                 stop.cancel("profile")
 
         self.rig.on_tick = cancel
-        result = runner.run(kubernetes_target.inputs(self.rig.env), stop=stop)
+        result = runner.run(k8s_inputs.inputs(self.rig.env), stop=stop)
         self.assertTrue(result.stopped)
         entry = self.record()["stages"]["profile"]
         self.assertEqual(entry["status"], "cancelled")
@@ -1653,7 +1654,7 @@ class AdoptionTests(KubernetesTest):
                     self.rig.store.patch(POD, NAMESPACE, pod, {"metadata": {"finalizers": None}})
 
         self.rig.on_tick = cancel
-        result = runner.run(kubernetes_target.inputs(self.rig.env), stop=stop)
+        result = runner.run(k8s_inputs.inputs(self.rig.env), stop=stop)
         self.assertTrue(result.stopped)
         self.assertEqual(self.record()["stages"]["profile"]["status"], "cancelled")
         [job] = held
@@ -2563,38 +2564,36 @@ class InputTests(KubernetesTest):
         )
 
     def test_each_variable_takes_the_fact_the_fleet_gives_it(self):
-        found = kubernetes_target.inputs(self.rig.env)
+        found = k8s_inputs.inputs(self.rig.env)
         self.assertEqual(
             set(found), {n for n, f in KUBERNETES_GRAPH.facts.items() if f.kind == "input"}
         )
         for name, value in self.rig.env.items():
-            fact = kubernetes_target.fact_of(name)
+            fact = k8s_inputs.fact_of(name)
             if fact is None or name == kubernetes_target.FLEET_UID:
                 continue
             with self.subTest(name):
-                changed = kubernetes_target.inputs({**self.rig.env, name: value})
+                changed = k8s_inputs.inputs({**self.rig.env, name: value})
                 self.assertEqual(changed[fact].digest, found[fact].digest)
                 moved = {
                     other
-                    for other, digest in kubernetes_target.inputs(
+                    for other, digest in k8s_inputs.inputs(
                         {**self.rig.env, name: edit(name, value)}, policy=WIDE
                     ).items()
                     if digest.digest != found[other].digest
                 }
                 self.assertEqual(moved, {fact})
+        self.assertEqual(k8s_inputs.fact_of("NARWHAL_KUBERNETES_API_KEY_SECRET"), "credential")
         self.assertEqual(
-            kubernetes_target.fact_of("NARWHAL_KUBERNETES_API_KEY_SECRET"), "credential"
-        )
-        self.assertEqual(
-            kubernetes_target.fact_of(fleet_resource.CONTROL_TOKEN_SECRET_ENV),
+            k8s_inputs.fact_of(fleet_resource.CONTROL_TOKEN_SECRET_ENV),
             "control_credential",
         )
-        self.assertEqual(kubernetes_target.fact_of("NARWHAL_KUBERNETES_FLEET_UID"), "cluster")
-        self.assertEqual(kubernetes_target.fact_of("NARWHAL_KUBECTL"), "cluster")
-        self.assertEqual(kubernetes_target.fact_of("NARWHAL_KUBERNETES_ROUTERS"), "router")
-        self.assertEqual(kubernetes_target.fact_of("NARWHAL_ROUTER_URL"), "router")
-        self.assertEqual(kubernetes_target.fact_of("NARWHAL_RDMA_GID_INDEX"), "fabric_test")
-        self.assertIsNone(kubernetes_target.fact_of("NARWHAL_STAGE_PROFILE_TIMEOUT_SECONDS"))
+        self.assertEqual(k8s_inputs.fact_of("NARWHAL_KUBERNETES_FLEET_UID"), "cluster")
+        self.assertEqual(k8s_inputs.fact_of("NARWHAL_KUBECTL"), "cluster")
+        self.assertEqual(k8s_inputs.fact_of("NARWHAL_KUBERNETES_ROUTERS"), "router")
+        self.assertEqual(k8s_inputs.fact_of("NARWHAL_ROUTER_URL"), "router")
+        self.assertEqual(k8s_inputs.fact_of("NARWHAL_RDMA_GID_INDEX"), "fabric_test")
+        self.assertIsNone(k8s_inputs.fact_of("NARWHAL_STAGE_PROFILE_TIMEOUT_SECONDS"))
 
     def test_the_admins_volume_policy_refuses_a_model_volume_it_does_not_allow(self):
         host = {
@@ -2604,12 +2603,12 @@ class InputTests(KubernetesTest):
             ),
         }
         with self.assertRaises(kubernetes_target.InputError) as raised:
-            kubernetes_target.inputs(host)
+            k8s_inputs.inputs(host)
         self.assertTrue(any("modelVolumeSources" in p for p in raised.exception.problems))
         allowed = VolumePolicy(sources=("hostPath",), host_path_prefixes=("/srv/models",))
-        kubernetes_target.inputs(host, policy=allowed)
+        k8s_inputs.inputs(host, policy=allowed)
         with self.assertRaises(kubernetes_target.InputError):
-            kubernetes_target.inputs(
+            k8s_inputs.inputs(
                 {**host, "NARWHAL_KUBERNETES_MODEL_VOLUME": '{"hostPath": {"path": "/etc"}}'},
                 policy=allowed,
             )
@@ -2718,7 +2717,7 @@ class ColocatedTests(KubernetesTest):
             with self.subTest(ports=ports):
                 self.colocate(ports)
                 with self.assertRaisesRegex(kubernetes_target.InputError, overlap):
-                    kubernetes_target.inputs(self.rig.env)
+                    k8s_inputs.inputs(self.rig.env)
 
     def test_a_port_in_the_engines_own_ucx_port_range_is_refused(self):
         for ports, what in (
@@ -2737,14 +2736,14 @@ class ColocatedTests(KubernetesTest):
                     kubernetes_target.InputError,
                     f"engine-2: its {what} lies in its UCX TCP port range",
                 ):
-                    kubernetes_target.inputs(env)
+                    k8s_inputs.inputs(env)
 
     def test_a_port_the_fabric_jobs_listen_on_is_refused(self):
         self.colocate({**OWN_PORTS, "engine": 5201})
         with self.assertRaisesRegex(
             kubernetes_target.InputError, "engine port holds NARWHAL_FABRIC_TEST_PORT 5201"
         ):
-            kubernetes_target.inputs(self.rig.env)
+            k8s_inputs.inputs(self.rig.env)
 
 
 class DerivedTopologyTests(KubernetesTest):
@@ -3614,7 +3613,7 @@ class ModelFetchTests(KubernetesTest):
 
     def test_a_path_source_is_refused_on_a_cluster(self):
         with self.assertRaisesRegex(Exception, "hf:// or s3://"):
-            kubernetes_target.inputs(
+            k8s_inputs.inputs(
                 {
                     **{
                         k: v

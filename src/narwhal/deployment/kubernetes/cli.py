@@ -52,6 +52,7 @@ from ..runner import Decision, check_directory, stage_result
 from . import cluster, target
 from . import export as kubernetes_export
 from . import fleet as kubernetes_fleet
+from . import inputs as k8s_inputs
 from .cluster import Cluster, KubectlCluster
 from .graph import KUBERNETES_GRAPH
 from .target import FLEET, KubernetesDeployment
@@ -376,7 +377,7 @@ def _derived_problems(fleet: Mapping[str, Any], env: Mapping[str, str]) -> list[
                 "it to that"
             )
     try:
-        target.inputs(derived, policy=permissive([fleet]))
+        k8s_inputs.inputs(derived, policy=permissive([fleet]))
     except InputError as error:
         problems.extend(error.problems)
     return problems
@@ -509,7 +510,7 @@ class Session:
         if not path.is_file():
             return None
         found = json.loads(path.read_text())
-        if not isinstance(found, dict) or not target.UID.fullmatch(str(found.get("uid", ""))):
+        if not isinstance(found, dict) or not k8s_inputs.UID.fullmatch(str(found.get("uid", ""))):
             raise ValueError(f"{path} names no fleet; start a new run directory")
         return found
 
@@ -549,7 +550,7 @@ class Session:
             "namespace": metadata["namespace"],
             "name": metadata["name"],
             "uid": metadata["uid"],
-            "context": self.env.get(target.CONTEXT, ""),
+            "context": self.env.get(k8s_inputs.CONTEXT, ""),
         }
         target._private(self.directory / FLEET_FILE, document)
 
@@ -975,7 +976,7 @@ class Session:
         It reads the cluster and starts no Job.
         """
         env = fleet_env(fleet, self.env, permissive([fleet]))
-        for name in (target.CONTEXT, target.KUBECTL):
+        for name in (k8s_inputs.CONTEXT, k8s_inputs.KUBECTL):
             if self.env.get(name):
                 env[name] = self.env[name]
         deployment = KubernetesDeployment(
@@ -1003,10 +1004,10 @@ class Session:
             changed = ["the namespace holds no fleet yet"]
         else:
             try:
-                before = target.inputs(fleet_env(live, self.env, policy), policy=policy)
+                before = k8s_inputs.inputs(fleet_env(live, self.env, policy), policy=policy)
             except (InputError, ValueError):
                 before = {}
-            after = target.inputs(planned, policy=policy)
+            after = k8s_inputs.inputs(planned, policy=policy)
             changed = []
             for name, value in after.items():
                 if name in before and before[name].digest == value.digest:

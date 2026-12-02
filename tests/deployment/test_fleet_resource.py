@@ -16,6 +16,7 @@ from narwhal.deployment.fleet_resource import (
     spec_env,
 )
 from narwhal.deployment.inputs import InputError
+from narwhal.deployment.kubernetes import inputs as k8s_inputs
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.launch_engine.kubernetes import MODEL_VOLUME_SOURCES
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
@@ -794,7 +795,7 @@ class ChartImageTests(unittest.TestCase):
         self.assertEqual(env[fleet_resource.HAPROXY_IMAGE_ENV], release_manifest.HAPROXY_IMAGE)
         self.assertNotIn(fleet_resource.FABRIC_IMAGE_ENV, env)
         with self.assertRaises(InputError) as caught:
-            kubernetes_target.inputs(env, policy=POLICY)
+            k8s_inputs.inputs(env, policy=POLICY)
         self.assertIn(
             f"set {fleet_resource.FABRIC_IMAGE_ENV} to the narwhal-host image by registry digest",
             caught.exception.problems,
@@ -808,7 +809,7 @@ class ControllerDefaultTests(unittest.TestCase):
     def test_a_fleet_without_an_engine_image_runs_the_chart_s_for_its_backend(self) -> None:
         env = self.env(lambda d: d["spec"]["engines"].pop("image"))
         self.assertEqual(env["NARWHAL_ENGINE_IMAGE"], SETTINGS["engineImages"]["vllm"])
-        kubernetes_target.inputs(env, policy=POLICY)
+        k8s_inputs.inputs(env, policy=POLICY)
         env = self.env(lambda d: None)
         self.assertEqual(env["NARWHAL_ENGINE_IMAGE"], fleet_fixtures.IMAGE)
 
@@ -821,7 +822,7 @@ class ControllerDefaultTests(unittest.TestCase):
         env = self.env(change)
         self.assertNotIn("NARWHAL_ENGINE_IMAGE", env)
         with self.assertRaises(InputError) as caught:
-            kubernetes_target.inputs(env, policy=POLICY)
+            k8s_inputs.inputs(env, policy=POLICY)
         self.assertIn(
             "engine-1: set spec.engines.image to an image by registry digest; neither the "
             "release spec.release pins nor the narwhal chart names an engine image for the "
@@ -848,7 +849,7 @@ class ControllerDefaultTests(unittest.TestCase):
         self.assertEqual(
             kubernetes_target.generated_secrets(env), list(fleet_resource.GENERATED_SECRETS)
         )
-        kubernetes_target.inputs(env, policy=POLICY)
+        k8s_inputs.inputs(env, policy=POLICY)
         named = self.env(
             lambda d: d["spec"]["engines"].update(apiKeySecret={"name": "key", "key": "key"})
         )
@@ -857,7 +858,7 @@ class ControllerDefaultTests(unittest.TestCase):
     def test_a_fleet_without_a_tree_leaves_it_to_discover(self) -> None:
         env = self.env(lambda d: d["spec"]["engines"]["model"].pop("treeSha256"))
         self.assertNotIn("NARWHAL_MODEL_TREE_SHA256", env)
-        kubernetes_target.inputs(env, policy=POLICY)
+        k8s_inputs.inputs(env, policy=POLICY)
 
     def test_a_fetch_needs_the_tree_it_checks(self) -> None:
         def change(document: dict) -> None:
@@ -868,7 +869,7 @@ class ControllerDefaultTests(unittest.TestCase):
         rule = "!has(self.fetch) || has(self.treeSha256)"
         self.assertIn(rule, rules(at("spec.engines.model")))
         with self.assertRaises(InputError) as caught:
-            kubernetes_target.inputs(self.env(change), policy=POLICY)
+            k8s_inputs.inputs(self.env(change), policy=POLICY)
         self.assertTrue(any("one treeSha256" in p for p in caught.exception.problems))
 
     def test_node_count_and_selector_reach_the_controller(self) -> None:
@@ -883,7 +884,7 @@ class ControllerDefaultTests(unittest.TestCase):
             kubernetes_target.node_choice(env), (2, {"example.com/zone": "a", "pool": "gpu"})
         )
         for name in (fleet_resource.NODE_COUNT_ENV, fleet_resource.NODE_SELECTOR_ENV):
-            self.assertEqual(kubernetes_target.fact_of(name), "cluster")
+            self.assertEqual(k8s_inputs.fact_of(name), "cluster")
         self.assertEqual(kubernetes_target.node_choice(self.env(lambda d: None)), (None, {}))
 
     def test_nodes_and_a_node_choice_are_refused_together(self) -> None:
@@ -891,7 +892,7 @@ class ControllerDefaultTests(unittest.TestCase):
         self.assertIn(rule, rules(at("spec.engines")))
         env = self.env(lambda d: d["spec"]["engines"].update(nodeCount=1))
         with self.assertRaises(InputError) as caught:
-            kubernetes_target.inputs(env, policy=POLICY)
+            k8s_inputs.inputs(env, policy=POLICY)
         self.assertIn(
             "spec.engines.nodes places every engine itself; leave out nodeCount and nodeSelector",
             caught.exception.problems,
@@ -912,7 +913,7 @@ class ControllerDefaultTests(unittest.TestCase):
         ]
         env = self.env(lambda d: d["spec"]["engines"].update(tolerations=tolerations))
         self.assertEqual(kubernetes_target.tolerations(env), tolerations)
-        self.assertEqual(kubernetes_target.fact_of(fleet_resource.TOLERATIONS_ENV), "cluster")
+        self.assertEqual(k8s_inputs.fact_of(fleet_resource.TOLERATIONS_ENV), "cluster")
         self.assertEqual(kubernetes_target.tolerations(self.env(lambda d: None)), [])
         toleration = at("spec.engines.tolerations")["items"]
         self.assertIn(
@@ -936,7 +937,7 @@ class ControllerDefaultTests(unittest.TestCase):
     def test_gpus_per_engine_reaches_the_controller_as_discovery_input(self) -> None:
         env = self.env(lambda d: d["spec"]["engines"].update(gpusPerEngine=2))
         self.assertEqual(env[fleet_resource.GPUS_PER_ENGINE_ENV], "2")
-        self.assertEqual(kubernetes_target.fact_of(fleet_resource.GPUS_PER_ENGINE_ENV), "discovery")
+        self.assertEqual(k8s_inputs.fact_of(fleet_resource.GPUS_PER_ENGINE_ENV), "discovery")
         self.assertNotIn(fleet_resource.GPUS_PER_ENGINE_ENV, self.env(lambda d: None))
         self.assertIsNotNone(re.fullmatch(LAUNCH_REFUSED, "NARWHAL_GPUS_PER_ENGINE"))
 
@@ -1043,7 +1044,7 @@ def refusals(document):
     """Return what the controller refuses in a fleet: `spec_env`'s and `inputs()`'s problems."""
     try:
         env = kubernetes_target.settings_env(document, SETTINGS)
-        kubernetes_target.inputs(env, policy=POLICY)
+        k8s_inputs.inputs(env, policy=POLICY)
     except InputError as error:
         return list(error.problems)
     except ValueError as error:

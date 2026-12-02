@@ -32,6 +32,7 @@ from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import (
     export as kubernetes_export,
 )
+from narwhal.deployment.kubernetes import inputs as k8s_inputs
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import (
     target as kubernetes_target,
@@ -156,7 +157,7 @@ class BuildTests(unittest.TestCase):
         for value in ssh_only.values():
             self.assertNotIn(value, json.dumps(built.fleet))
         for name in ssh_only:
-            self.assertIsNone(kubernetes_target.fact_of(name), name)
+            self.assertIsNone(k8s_inputs.fact_of(name), name)
 
     def test_reuse_from_names_an_earlier_fleet_in_the_spec(self):
         env = workstation_env(fleet_fixtures.fleet())

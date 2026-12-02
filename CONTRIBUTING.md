@@ -423,6 +423,8 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/fleet_resource.py` | The `NarwhalFleet` names derived from the API group, CRD schema and printer columns, and the variables a fleet's spec gives |
 | `deployment/kubernetes/graph.py` | The Kubernetes stage graph |
 | `deployment/kubernetes/target.py` | The Kubernetes stages' actions, live checks, Job adoption and stop |
+| `deployment/kubernetes/cluster.py` | The cluster client: the API client in the controller, kubectl on a workstation |
+| `deployment/kubernetes/inputs.py` | The Kubernetes target's inputs and their checks |
 | `deployment/kubernetes/objects.py` | The engine, gate Job, router and HAProxy objects the controller derives, and their pruning |
 | `deployment/kubernetes_gate.py` | What a gate Job runs around its command, and the files its log returns |
 | `deployment/kubernetes/export.py` | Export Jobs that copy a fleet's evidence out of the state volume |

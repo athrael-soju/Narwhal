@@ -24,7 +24,6 @@ from narwhal.runtime.kubernetes_api import (
 from .. import (
     fleet_resource,
 )
-from ..inputs import recovery_url as recovery_url
 from ..private_files import write_private
 from . import objects as kubernetes_objects
 
