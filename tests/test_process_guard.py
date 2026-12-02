@@ -12,14 +12,6 @@ from tests import process_guard
 SLEEP = [sys.executable, "-c", "import time; time.sleep(60)"]
 
 
-def alive(pid):
-    try:
-        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-    except OSError:
-        return False
-    return state not in {"Z", "X"}
-
-
 @unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc")
 class ProcessGuardTests(unittest.TestCase):
     def outcome(self, body):
@@ -39,7 +31,7 @@ class ProcessGuardTests(unittest.TestCase):
         result, pids = self.outcome(lambda pids: pids.append(subprocess.Popen(SLEEP).pid))
         self.assertEqual(len(result.failures), 1, result.failures)
         self.assertIn(f"{pids[0]}: {' '.join(SLEEP)}", result.failures[0][1])
-        self.assertFalse(alive(pids[0]))
+        self.assertFalse(process_guard.alive(pids[0]))
 
     def test_an_orphan_whose_parent_exited_is_found_by_the_run_mark(self):
         def body(pids):
@@ -57,9 +49,9 @@ class ProcessGuardTests(unittest.TestCase):
         self.assertEqual(len(result.failures), 1, result.failures)
         self.assertIn(str(pids[0]), result.failures[0][1])
         deadline = time.monotonic() + 5
-        while alive(pids[0]) and time.monotonic() < deadline:
+        while process_guard.alive(pids[0]) and time.monotonic() < deadline:
             time.sleep(0.02)
-        self.assertFalse(alive(pids[0]))
+        self.assertFalse(process_guard.alive(pids[0]))
 
     def test_the_multiprocessing_resource_tracker_is_left_to_the_run(self):
         tracker = resource_tracker.ResourceTracker()
@@ -72,7 +64,7 @@ class ProcessGuardTests(unittest.TestCase):
         with patch.object(resource_tracker, "_resource_tracker", tracker):
             result, pids = self.outcome(body)
         self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
-        self.assertTrue(alive(pids[0]))
+        self.assertTrue(process_guard.alive(pids[0]))
 
     def test_a_test_that_stops_its_children_passes(self):
         def body(pids):

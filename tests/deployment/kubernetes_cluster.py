@@ -34,6 +34,7 @@ from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.role_env import helpers, write_environment
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV, token_problem
 from narwhal.runtime.kubernetes_api import ApiClient, Connection
+from tests.deployment import fabric_doubles
 from tests.fixtures import Clock
 from tools.maintenance.fake_cluster import (
     CONTROL_SECRET_KEY,
@@ -3720,7 +3721,9 @@ class Rig:
             stack.enter_context(patch.object(target.fabric, "budget", self.budget))
             stack.enter_context(patch.object(target.fabric, "qualify_edge", self.qualify_edge))
             stack.enter_context(patch.object(target.fabric, "observe", self.observe))
-            stack.enter_context(patch.object(target.AttestationDocument, "load", _document))
+            stack.enter_context(
+                patch.object(target.AttestationDocument, "load", fabric_doubles.document)
+            )
             stack.enter_context(patch.object(target, "launch_digest", lambda c, launch: "binding"))
             stack.enter_context(patch.object(target, "plan_launcher", lambda plan: _Registration()))
             stack.enter_context(patch.object(target, "CacheRegistration", _Registration))
@@ -3807,9 +3810,13 @@ class Rig:
             }
         ]
 
-    def observe(self, plan, shell, edge) -> list[_Observation]:
+    def observe(self, plan, shell, edge) -> list[fabric_doubles.Observation]:
         self.calls[f"observe[{edge.name}]"] += 1
-        return [_Observation(_Sample("a-to-b"), self.routes.setdefault(edge.name, "route-1"))]
+        return [
+            fabric_doubles.Observation(
+                fabric_doubles.Sample("a-to-b"), self.routes.setdefault(edge.name, "route-1")
+            )
+        ]
 
 
 def _rbac(request: httpx2.Request) -> tuple[str, str, str]:
@@ -3898,67 +3905,22 @@ class _Registration:
 class _Plan:
     def __init__(self, hosts: list[Host], groups: list[dict], launch: Path) -> None:
         self.hosts = hosts
-        self.groups = [_Group(tuple(group["roles"])) for group in groups]
+        self.groups = [fabric_doubles.Group(tuple(group["roles"])) for group in groups]
         self.engines = {role: _Engine(launch) for host in hosts for role in host.roles}
         self.layouts: dict[str, bytes] = {}
         self.transfers: dict[str, dict] = {}
         self.workload = None
 
-    def group(self, role: str) -> _Group:
+    def group(self, role: str) -> fabric_doubles.Group:
         return next(group for group in self.groups if role in group.roles)
 
-    def edges(self) -> tuple[_Edge, ...]:
-        return tuple(_Edge(a, b) for a in self.hosts for b in self.hosts if a != b)
+    def edges(self) -> tuple[fabric_doubles.Edge, ...]:
+        return tuple(fabric_doubles.Edge(a, b) for a in self.hosts for b in self.hosts if a != b)
 
 
 @dataclass(frozen=True)
 class _Engine:
     launch: Path
-
-
-@dataclass(frozen=True)
-class _Group:
-    roles: tuple[str, ...]
-
-    @property
-    def name(self) -> str:
-        return self.roles[0]
-
-
-@dataclass(frozen=True)
-class _Edge:
-    source: Host
-    destination: Host
-
-    @property
-    def name(self) -> str:
-        return f"{self.source.id}-to-{self.destination.id}"
-
-
-@dataclass(frozen=True)
-class _Sample:
-    name: str
-
-
-@dataclass(frozen=True)
-class _Observation:
-    sample: _Sample
-    fingerprint: str
-
-
-@dataclass(frozen=True)
-class _Document:
-    launch: dict
-    contract: Any
-
-
-class _Contract:
-    def fields(self) -> dict:
-        return {"engine": "contract"}
-
-
-def _document(path: Path) -> _Document:
-    return _Document(json.loads(Path(path).read_text())["launch"], _Contract())
 
 
 def unpack(config_map: Mapping[str, Any]) -> dict[str, bytes]:

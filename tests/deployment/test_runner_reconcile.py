@@ -24,6 +24,7 @@ from narwhal.deployment.runner import (
     Stop,
     Unobserved,
 )
+from tests.deployment.runner_harness import ran
 from tests.fixtures import ROOT
 
 # `link` reruns the stage that produces it, as a fabric route does; `identity` does not.
@@ -173,10 +174,6 @@ class Rig:
         )
         if process.returncode != 3:
             raise AssertionError(process.stderr)
-
-
-def ran(result) -> set[str]:
-    return {decision.key for decision in result.decisions if decision.ran}
 
 
 def reasons(result, name: str) -> tuple[str, ...]:
