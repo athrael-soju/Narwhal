@@ -76,7 +76,7 @@ Text mode uses the [text-mode exit codes](CLI-Reference.md#text-mode-exit-codes)
 JSON results and diagnostics redact:
 
 - the values of environment variables whose names hold `KEY`, `TOKEN`, `PASSWORD`, `PASSWD`, `SECRET`, `CREDENTIAL` or `AUTHORIZATION`, matching a value shorter than four characters only as a whole word
-- credential fields in snake case or camel case, such as `engine_key` and `engineKey`, unless they hold a number with a fraction or a boolean
+- credential fields in snake case or camel case, such as `engine_key` and `engineKey`, unless they hold a number with a fraction, a boolean or null
 - the value of the variable that a credential `*_env` field names, such as `api_key_env`
 - the argument after a credential option, such as `--api-key`
 - HTTP URL credentials

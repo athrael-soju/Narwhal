@@ -273,6 +273,7 @@ class CommandResultTests(unittest.TestCase):
             "argv": ["serve", "--max-num-batched-tokens=8192", "--max_tokens=1"],
             "note": "a basic check passed with tokens=12/16 and chars_per_token=3.8",
             "enabled_token": True,
+            "api_key": None,
         }
 
         def operation(argv):

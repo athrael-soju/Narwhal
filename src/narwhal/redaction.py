@@ -21,7 +21,8 @@ _URL_CREDENTIALS = re.compile(r"(?i)(https?://)[^/@\s]+@")
 _BEARER = re.compile(r"(?i)\b(bearer\s+)[^\s\"']+")
 # A basic value follows an authorization label or a capitalised `Basic`, so prose keeps "basic".
 _BASIC = re.compile(
-    r"(?i:(\bauthorization[\"']?\s*[:=,]\s*[\"']?basic\s+))[^\s\"']+|(\b(?:Basic|BASIC)\s+)[^\s\"']+"
+    r"(?i:(\bauthorization[\"']?\s*[:=,]\s*[\"']?basic\s+))[^\s\"']+"
+    r"|(\b(?:Basic|BASIC)[ \t]+)[^\s\"']+"
 )
 _QUERY = re.compile(r"(?i)([?&](?:api[_-]?key|token|password|secret|credential)=)[^&\s\"']+")
 # A name ending in a credential word, in any case and with or without a separator, then `=`
@@ -72,8 +73,8 @@ class Redactor:
 
     # Whether every `*_env` field names a credential, or only one whose name says so.
     every_env_reference = False
-    # Whether a credential field's float or boolean is a credential too, as in a ratio such
-    # as `chars_per_token`.
+    # Whether a credential field's float, boolean or None is redacted too. A command result
+    # keeps them, so `chars_per_token` stays and an unset key reads as unset.
     every_field_type = False
 
     def __init__(self, extra: Iterable[str] = ()) -> None:
@@ -119,10 +120,10 @@ class Redactor:
     def value(self, value: Any, keep: Callable[[str, str], bool] | None = None) -> Any:
         """Return the document `value` with its credentials redacted.
 
-        A credential field, unless it holds a float or a boolean, and the argument after a
-        credential option become `[REDACTED]`, and
-        every other string passes through `text`. A `*_env` field keeps the variable's name,
-        and so does a string field for which `keep(key, text)` is true.
+        A credential field, unless it holds None, a float or a boolean, and the argument after
+        a credential option become `[REDACTED]`, and every other string passes through `text`.
+        A `*_env` field keeps the variable's name, and so does a string field for which
+        `keep(key, text)` is true.
         """
         if isinstance(value, Mapping):
             result = {}
@@ -132,7 +133,7 @@ class Redactor:
                 ):
                     result[key] = item
                 elif credential_field(str(key)) and (
-                    self.every_field_type or not isinstance(item, float | bool)
+                    self.every_field_type or not isinstance(item, float | bool | None)
                 ):
                     result[key] = REDACTED
                 else:
