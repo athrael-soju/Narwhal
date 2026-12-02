@@ -15,8 +15,17 @@ from tests.deployment.test_dev_watch import STATE, metrics
 
 
 class Terminal(io.StringIO):
+    def __init__(self) -> None:
+        super().__init__()
+        self.first_phase = threading.Event()
+
     def isatty(self) -> bool:
         return True
+
+    def write(self, text: str) -> int:
+        if "phase 1 of 2" in text:
+            self.first_phase.set()
+        return super().write(text)
 
 
 class DemoTests(DirectInstance):
@@ -29,12 +38,16 @@ class DemoTests(DirectInstance):
         self.state("launched")
         self.bodies: list[dict] = []
         self.lock = threading.Lock()
+        self.drawn = threading.Event()
+        self.drawn.set()
 
     def state(self, phase: str) -> None:
         document = {"run": str(self.run_directory), "phase": phase, "processes": []}
         lifecycle.write(self.root / "lifecycle.json", document)
 
     def handle(self, request: httpx.Request) -> httpx.Response:
+        # Holding the first request keeps phase 1 running until the view has drawn it.
+        self.drawn.wait(10)
         body = json.loads(request.content)
         with self.lock:
             self.bodies.append(body)
@@ -80,6 +93,7 @@ class DemoTests(DirectInstance):
 
     def test_a_terminal_shows_the_live_view_with_the_load_until_it_settles(self):
         out = Terminal()
+        self.drawn = out.first_phase
         with patch.object(demo, "SETTLE_S", 0.0):
             result = self.run_demo(out)
         drawn = out.getvalue()
