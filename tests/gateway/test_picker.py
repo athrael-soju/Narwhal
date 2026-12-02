@@ -2,12 +2,13 @@ import unittest
 
 from narwhal.gateway import metrics
 from narwhal.gateway import picker as p
-from tests.gateway.picker_fixtures import PODS, Clock, endpoint, lease, pod
+from tests.fixtures import Clock
+from tests.gateway.picker_fixtures import PODS, endpoint, lease, pod
 
 
 class PickerTests(unittest.TestCase):
     def setUp(self):
-        self.clock = Clock()
+        self.clock = Clock(100.0)
         self.picker = p.Picker(PODS, 8000, clock=self.clock)
         for name in PODS:
             self.picker.observe_pod(name, pod(name))

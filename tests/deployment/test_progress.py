@@ -27,18 +27,11 @@ from narwhal.deployment.runner import Decision, Observer, Runner, StageFailed
 from narwhal.deployment.ssh import target as deploy
 from tests.deployment import fleet_files, runner_harness
 from tests.deployment.deploy_hosts import Fleet, one_host
+from tests.fixtures import Clock
 
 ENGINES = tuple(f"engine-{number}" for number in range(1, 9))
 ABSENT = (MODEL_FETCH, ROUTER_PAIR, TRANSFER_MEASUREMENT)
 STAGES = list(DEPLOY_GRAPH.stages.values())[:-1]  # up to `monitoring`, as `run` goes
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.at = 100.0
-
-    def __call__(self) -> float:
-        return self.at
 
 
 def recording(width: int = 80, encoding: str = "utf-8") -> Console:
@@ -75,7 +68,7 @@ def key(stage: str, instance: str) -> str:
 
 class Replay:
     def __init__(self, width: int = 80, encoding: str = "utf-8", record: dict | None = None):
-        self.clock = Clock()
+        self.clock = Clock(100.0)
         self.console = recording(width, encoding)
         self.view = progress.View(
             self.console,
@@ -98,7 +91,7 @@ class Replay:
         for instance in ran:
             self.view.started(stage.name, instance, 1)
         for instance in ran:
-            self.clock.at += 1
+            self.clock.now += 1
             if instance in fail:
                 self.view.ended(stage.name, instance, status)
             else:
@@ -136,7 +129,7 @@ class ViewTests(unittest.TestCase):
             replay.view.decided(Decision(key(start.name, engine), True, ("no attempt yet",)))
             replay.view.started(start.name, engine, 1)
         for engine in ENGINES[:5]:
-            replay.clock.at += 1
+            replay.clock.now += 1
             replay.view.passed(start.name, engine)
         frame = replay.frame()
         self.assert_fits(frame, 80)
@@ -164,7 +157,7 @@ class ViewTests(unittest.TestCase):
         self.assertRegex(lines[2], r"^● 2 Install +0 of 2 stages +0:00$")
         self.assertRegex(lines[3], r"^  ● images +node-1 +0:00$")
         self.assertEqual(sum(line.startswith("● ") for line in lines), 1, lines)
-        replay.clock.at += 1
+        replay.clock.now += 1
         replay.view.passed(images.name, "node-1")
         replay.run(stage("model"))
         discover = stage("discover")
@@ -177,7 +170,7 @@ class ViewTests(unittest.TestCase):
         self.assertRegex(lines[3], r"^  ● discover +0:00$")
         self.assertRegex(lines[4], r"^· 2 Install +1 of 2 stages, waits for discover +0:01$")
         self.assertEqual(sum(line.startswith("● ") for line in lines), 1, lines)
-        replay.clock.at += 1
+        replay.clock.now += 1
         replay.view.passed(discover.name, "")
         replay.run(stage("roles"))
         replay.run(stage("engine-inspect"))

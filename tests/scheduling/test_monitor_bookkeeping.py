@@ -12,15 +12,7 @@ from narwhal.scheduling.control import SLO
 from narwhal.scheduling.costs import decode_load
 from narwhal.scheduling.monitor import InstanceMonitor
 from narwhal.types import Instance, Phase, Request, Role
-from tests.fixtures import profile
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.now = 0.0
-
-    def __call__(self) -> float:
-        return self.now
+from tests.fixtures import Clock, profile
 
 
 class MonitorMathTests(unittest.TestCase):

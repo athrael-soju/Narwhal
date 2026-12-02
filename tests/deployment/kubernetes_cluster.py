@@ -34,6 +34,7 @@ from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.role_env import helpers, write_environment
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV, token_problem
 from narwhal.runtime.kubernetes_api import ApiClient, Connection
+from tests.fixtures import Clock
 from tools.maintenance.fake_cluster import (
     CONTROL_SECRET_KEY,
     CONTROL_SECRET_NAME,
@@ -216,19 +217,6 @@ NODE_READY = {"type": "Ready", "status": "True"}
 
 
 START = datetime(2026, 11, 27, 10, 0, tzinfo=UTC).timestamp()
-
-
-class Clock:
-    """The cluster's time, in seconds since the epoch. Tests move it with `advance`."""
-
-    def __init__(self, start: float = START) -> None:
-        self.now = start
-
-    def __call__(self) -> float:
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        self.now += seconds
 
 
 def _time(seconds: float) -> str:
@@ -1257,7 +1245,7 @@ class ObjectStore:
     def __init__(
         self, clock: Callable[[], float] | None = None, kinds: Sequence[Kind] = KINDS
     ) -> None:
-        self.clock = clock or Clock()
+        self.clock = clock or Clock(START)
         self._lock = threading.RLock()
         self._objects: dict[Kind, dict[tuple[str, str], dict]] = {}
         self._kinds: dict[tuple[str, str], Kind] = {}
