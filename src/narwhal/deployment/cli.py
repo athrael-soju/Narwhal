@@ -47,7 +47,6 @@ from .ssh.commands import (
     tunnel_command,
 )
 from .ssh.target import deployment as stage_run
-from .ssh.target import status
 
 # Kubernetes stages share the SSH stages' names; `install` exists only on Kubernetes.
 RUN_STAGES = DEPLOY_GRAPH.order()[: DEPLOY_GRAPH.order().index(TRIAL_STAGE) + 1] + tuple(
@@ -296,7 +295,7 @@ def add_commands(commands: Any) -> None:
                     "--until",
                     choices=RUN_STAGES,
                     metavar="STAGE",
-                    help=f"stop after this stage (default: {status.LAST_STAGE}, "
+                    help=f"stop after this stage (default: {stage_run.LAST_STAGE}, "
                     f"{TRIAL_STAGE} with --trial, or "
                     f"{graph.LAST_STAGE} with --target kubernetes)",
                 )

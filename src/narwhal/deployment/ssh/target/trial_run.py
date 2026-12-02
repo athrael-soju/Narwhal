@@ -176,11 +176,11 @@ class TrialRun:
             if found:
                 raise CheckFailed("; ".join(found) + "; the queries and samples are in series.json")
         work = shlex.quote(self.deployment.remote(context))
-        limits = self.deployment.measurement.limits_path(context)
+        fleet_file = self.deployment.measurement.limits_path(context)
         self.deployment.routers.router_step(
             context,
             "run the post-load KV ring",
-            f"narwhal-check --fleet {shlex.quote(limits)} --ring --format json > {work}/ring.json",
+            f"narwhal-check --fleet {shlex.quote(fleet_file)} --ring --format json > {work}/ring.json",
             host_id=self.deployment.primary(),
         )
         result.update(ring="passed", passed=True)

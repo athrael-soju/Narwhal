@@ -20,9 +20,6 @@ if TYPE_CHECKING:
     from .deployment import Deployment
 
 
-LAST_STAGE = "monitoring"
-
-
 class Status:
     """The deployment status a run publishes."""
 
@@ -43,7 +40,7 @@ class Status:
         local = self.deployment.directory / deployment_status.LOCAL_NAME
         try:
             previous = ssh_target.read_json(local) if local.is_file() else None
-            last = TRIAL_STAGE if record.get("until") == TRIAL_STAGE else LAST_STAGE
+            last = TRIAL_STAGE if record.get("until") == TRIAL_STAGE else ssh_target.LAST_STAGE
             status = deployment_status.build(
                 record,
                 self.deployment.directory,

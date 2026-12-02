@@ -65,6 +65,9 @@ HEALTH_SECONDS = 60
 READY_SECONDS = 180
 
 
+LAST_STAGE = "monitoring"
+
+
 def or_fail(command: str, message: str) -> str:
     """Run `command`, a shell utility of a host step, and fail through the step's `fail`.
 

@@ -57,7 +57,6 @@ from . import listen_ports
 from . import trial as capacity
 from .target import deployment as stage_run
 from .target import routers
-from .target import status as target_status
 
 # On Kubernetes the fleet controller runs the graph, so only the SSH target runs it in this process.
 TARGETS: dict[str, Any] = {"ssh": stage_run}
@@ -851,7 +850,7 @@ def _served(
     """Print the summary of a run that reached its last stage."""
     name = env.get("NARWHAL_FLEET_NAME") or "The fleet"
     until = _until(args)
-    last = until in (target_status.LAST_STAGE, TRIAL_STAGE)
+    last = until in (stage_run.LAST_STAGE, TRIAL_STAGE)
     balancer = env.get("NARWHAL_LOAD_BALANCER_URL", "")
     facts = [
         ("Load balancer" if balancer else "Router", balancer or env.get("NARWHAL_ROUTER_URL", ""))
@@ -1132,7 +1131,7 @@ def _strays(deployment: Any) -> tuple[list[dict[str, Any]] | None, list[str]]:
     The result is None, with a warning line, when a host does not answer.
     """
     try:
-        found = deployment.strays()
+        found = deployment.teardown.strays()
     except (RemoteError, RemoteTimeout, supervision.SupervisionError, OSError) as error:
         return None, [f"warning: the search for containers the run never recorded failed: {error}"]
     lines = [
@@ -1153,12 +1152,12 @@ def _down(args: argparse.Namespace, env: dict[str, str]) -> int:
     if (console := _console(args)) is not None:
         deployment.reporter = stopping = progress.Stopping(console)
         with stopping.shown():
-            stopped = deployment.down()
+            stopped = deployment.teardown.down()
         for line in progress.stopped_lines(stopped) or ["Nothing of this run was running"]:
             console.print(line, soft_wrap=True, markup=False)
         results.set_data({"run": str(directory), "processes": stopped})
         return 0
-    stopped = deployment.down()
+    stopped = deployment.teardown.down()
     for process in stopped:
         state = "stopped" if process["stopped"] else "not running"
         if process.get("host_left"):
