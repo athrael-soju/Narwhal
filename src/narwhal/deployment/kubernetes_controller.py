@@ -61,6 +61,8 @@ from .kubernetes import inputs as k8s_inputs
 from .kubernetes import (
     objects as kubernetes_objects,
 )
+from .kubernetes import placement as kubernetes_placement
+from .kubernetes import rollout as kubernetes_rollout
 from .kubernetes import (
     target as kubernetes_target,
 )
@@ -69,7 +71,8 @@ from .kubernetes.export import EXPORT_REQUEST
 from .kubernetes.fleet import FLEET_REQUEST
 from .kubernetes.graph import KUBERNETES_GRAPH
 from .kubernetes.objects import Owner, controlled
-from .kubernetes.target import FLEET, EngineNodes, KubernetesDeployment
+from .kubernetes.placement import EngineNodes
+from .kubernetes.target import FLEET, KubernetesDeployment
 from .pipeline import run_record, stages
 from .pipeline.deploy_graph import ENGINE
 from .pipeline.run_record import (
@@ -860,7 +863,7 @@ def _stage_failed(message: str) -> _Outcome:
     A stall whose failure stopped the engines reports it as Ready's reason, since the fleet then
     serves nothing.
     """
-    down = kubernetes_target.ENGINES_STOPPED in message
+    down = kubernetes_placement.ENGINES_STOPPED in message
     return _Outcome(
         stalled=(STAGE_FAILED, message), not_ready=ENGINES_STOPPED if down else "Stalled"
     )
@@ -1110,7 +1113,7 @@ class Controller:
             running.stop.request()
 
     def _env(self, fleet: Mapping[str, Any]) -> dict[str, str]:
-        return kubernetes_target.settings_env(fleet, self.settings.values)
+        return kubernetes_rollout.settings_env(fleet, self.settings.values)
 
     def _digests(self, fleet: Mapping[str, Any]) -> dict[str, str]:
         found = k8s_inputs.inputs(self._env(fleet), policy=self.settings.policy)
@@ -1787,7 +1790,7 @@ class Controller:
 
         Return the outcome that holds the pass, or None once every Secret is the fleet's own.
         """
-        wanted = kubernetes_target.generated_secrets(env)
+        wanted = kubernetes_rollout.generated_secrets(env)
         if not wanted:
             return None
         if why := self._policy_missing(self.settings.secret_policy):
@@ -2059,7 +2062,7 @@ class Controller:
         engines = _engine_count(record, spec)
         stopped = bool(spec.get("stopped"))
         stopped_at = (
-            kubernetes_target.engines_stopped_at(directory) if directory is not None else None
+            kubernetes_placement.engines_stopped_at(directory) if directory is not None else None
         )
         was = live["serving"] if "serving" in live else (cached.get("status") or {}).get("serving")
         found = progress(

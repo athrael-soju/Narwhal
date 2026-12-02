@@ -49,7 +49,7 @@ from ..spec.fleet_resource import (
     stage_condition,
 )
 from ..spec.inputs import InputError
-from . import cluster, target
+from . import cluster, placement, rollout, target
 from . import export as kubernetes_export
 from . import fleet as kubernetes_fleet
 from . import inputs as k8s_inputs
@@ -334,7 +334,7 @@ def fleet_env(
     # The chart's images and generated Secrets stand in for what the fleet leaves out.
     found.setdefault(HAPROXY_IMAGE_ENV, release_manifest.HAPROXY_IMAGE)
     found.setdefault(FABRIC_IMAGE_ENV, _HOST_IMAGE)
-    target.controller_defaults(found, {target.engine_backend_name(found): _ENGINE_IMAGE})
+    rollout.controller_defaults(found, {k8s_inputs.engine_backend_name(found): _ENGINE_IMAGE})
     return found
 
 
@@ -1006,8 +1006,8 @@ class Session:
         engines = ((fleet.get("spec") or {}).get("engines") or {}).get("nodes") or []
         placed = {f"engine-{n}": str(entry.get("node", "")) for n, entry in enumerate(engines, 1)}
         if not placed:
-            placed = target.recorded_engine_nodes(self.directory)
-        if note := target.node_loss_note(placed):
+            placed = placement.recorded_engine_nodes(self.directory)
+        if note := placement.node_loss_note(placed):
             notes.append(note)
         if source := (fleet.get("spec") or {}).get("reuseFrom"):
             notes.append(

@@ -30,6 +30,7 @@ from ..spec import fleet_resource
 from ..spec import inputs as deploy_inputs
 from . import cli as kubernetes_cli
 from . import cluster as cluster_client
+from . import placement
 from . import target as kubernetes_target
 from .graph import KUBERNETES_GRAPH
 
@@ -103,7 +104,7 @@ def _recorded_env(directory: Path, env: Mapping[str, str]) -> tuple[dict[str, st
     """Return the variables the estimate prices on Kubernetes, and which topology they come from."""
     if feasibility.named(env):
         return dict(env), ""
-    recorded = kubernetes_target.recorded_topology(directory) if directory.is_dir() else {}
+    recorded = placement.recorded_topology(directory) if directory.is_dir() else {}
     if not recorded:
         return dict(env), (
             "the estimate prices the fleet's own variables: the controller derives the "

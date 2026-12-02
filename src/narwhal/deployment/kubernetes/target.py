@@ -15,14 +15,12 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
 from narwhal import provenance
-from narwhal.contracts import canonical_digest
 from narwhal.files import digest as file_digest
 from narwhal.files import replace_private, write_private
 from narwhal.runtime.kubernetes_api import (
@@ -41,16 +39,13 @@ from narwhal.runtime.kubernetes_api import (
     OutcomeUnknown,
     Unavailable,
 )
-from narwhal.runtime.lease import holder_router
 
-from ...redaction import redact_secrets
 from ...runtime.control_token import BASE64URL_CHARACTERS, GENERATE, HEX_DIGITS, ROUTER_TOKEN_ENV
 from .. import kubernetes_gate, model_fetch, remote
 from ..attestation_contract.pod_engine import CONTAINERS
 from ..capacity import cache_groups, fabric
 from ..launch_engine import checkpoint as checkpoint_manifest
 from ..launch_engine import engine_set
-from ..launch_engine.accelerators import HCA_COUNTERS_MISSING
 from ..launch_engine.backend import (
     CacheRegistration,
     ModelFormats,
@@ -86,21 +81,15 @@ from ..pipeline.runner import (
 from ..pipeline.stages import StageTimeout
 from ..provision import discovery, reuse
 from ..provision.engine_launch import check_hardware, load_launches, profiling_limits
-from ..provision.inspection_probe import SHARED
 from ..provision.reuse import Read, host_fingerprint
-from ..spec import fleet_resource, release_manifest, topology
+from ..spec import fleet_resource, topology
 from ..spec.fleet_resource import (
-    CONTROL_TOKEN_SECRET_ENV,
-    ENGINE_KEY_SECRET,
     FABRIC_IMAGE_ENV,
     HAPROXY_ENV,
     HAPROXY_IMAGE_ENV,
-    ROUTER_TOKEN_SECRET,
     ROUTERS_ENV,
-    VolumePolicy,
-    spec_env,
 )
-from ..spec.hosts import HOST_CAUSE, Host
+from ..spec.hosts import Host
 from ..spec.inputs import InputError, node_number, settings
 from ..spec.role_env import (
     HELPER_DIRECTORY,
@@ -109,7 +98,7 @@ from ..spec.role_env import (
     select_values,
     write_environment,
 )
-from ..spec.topology import GONE, SERVING_ENGINES, node_not_ready
+from ..spec.topology import GONE, node_not_ready
 from . import objects as kubernetes_objects
 from .cluster import (
     NAMESPACE,
@@ -127,15 +116,11 @@ from .inputs import (
     MODEL_VOLUME,
     POD_INPUTS,
     RDMA_RESOURCE,
-    RUN_AS_GROUP,
-    RUN_AS_USER,
     RUNTIME_CLASS,
-    SIDECAR_USER,
     STATE,
     STATE_CLAIM,
     _object,
     control_token_secret,
-    engine_backend_name,
     engine_nodes,
     model_source,
     model_token_secret,
@@ -148,26 +133,84 @@ from .inputs import (
     transport_problems,
 )
 from .inputs import inputs as inputs
+from .jobs import (
+    INPUT,
+    JOB_SECONDS,
+    KINDS,
+    POD_PROBE,
+    POLL_SECONDS,
+    REMOTE_DIR,
+    STOP_ORDER,
+    Gate,
+    GateFailed,
+    GateOutputError,
+    GateResult,
+    JobReplaced,
+    _conditions,
+    _empty,
+    _finished,
+    _fresh,
+    _gate_command,
+    _Limit,
+    _on_state,
+    _other_pod,
+    _same_gate,
+    _shell,
+    disrupted,
+    failure_cause,
+    gate_files,
+    gate_json,
+    kind_of,
+    name_fields,
+    never_runs,
+    output_tail,
+    refused_check,
+    stage_seconds,
+    transient,
+    unschedulable,
+)
 from .objects import GateJob, Owner, controlled
+from .placement import (
+    _PUBLISHED,
+    ENGINES_STOPPED_FILE,
+    LISTENING,
+    LISTENING_DONE,
+    STALE_INVENTORY_FILE,
+    TOPOLOGY_ENV,
+    EngineNodes,
+    EnginesStopped,
+    NodeLost,
+    _json,
+    _pointer,
+    hca_readings,
+    held_hca,
+    interface_script,
+    stale_inventory,
+)
+from .rollout import (
+    _container,
+    container_identity,
+    deployment_rolled,
+    deployment_stuck,
+    lease_holder,
+    observed,
+    stamp,
+    statefulset_rolled,
+)
 
 TARGET = "kubernetes"
 LAST_STAGE = "router-start"
-
-RUNTIME_CHECK_CONTAINER = "runtime-check"
 
 
 FLEET = Kind(
     fleet_resource.GROUP, fleet_resource.VERSION, fleet_resource.KIND, fleet_resource.PLURAL
 )
 
-INPUT = "/narwhal-input"
 ROUTER_HOME = "/narwhal-router"
 ROUTERS = kubernetes_objects.ROUTER_PODS
 LIMITS_FILES = target_stages.LIMITS_FILES
 # The first three LIMITS_FILES: a router reads no profile sample.
 ROUTER_FILES = LIMITS_FILES[:3]
-ROUTER_COMPONENT = "router"
-REMOTE_DIR = "/tmp/narwhal-in"
 ENGINE_CONTAINER = "engine"
 SIDECAR_CONTAINER = "attestation"
 GATE_CONTAINER = kubernetes_objects.GATE
@@ -176,33 +219,12 @@ ATTESTATION_PORT = fleet_resource.ATTESTATION_PORT
 JOB_NAME_LABEL = "batch.kubernetes.io/job-name"
 CONTROLLER_UID_LABEL = "batch.kubernetes.io/controller-uid"
 
-JOB_SECONDS = {
-    "discovery": 1800,
-    "prepare": 1800,
-    "engine-check": 600,
-    "state": 600,
-    "pod-evidence": 1200,
-    "fabric-probe": 120,
-    "transfer-measure": 900,
-    "fabric-server": 180,
-    "fabric-client": 180,
-    "sidecar-verify": 300,
-    "finalize-fleet": 600,
-    "profile": 7200,
-    "calibrate": 3600,
-    "preflight": 1800,
-    "router-check": 600,
-    "key-check": 300,
-    "model-fetch": 21600,
-}
 GRACE_SECONDS = 120
-POLL_SECONDS = 2.0
 START_SECONDS = 1800
 ROUTER_SECONDS = 600
 CONTROL_SECONDS = 180
 FLEET_REQUEST_SECONDS = 360
 ROUTER_UNSCHEDULABLE_SECONDS = 300
-STUCK = "ProgressDeadlineExceeded"
 GONE_SECONDS = 120
 LOG_TRIES = 5
 BACKOFF_SECONDS = 30.0
@@ -210,10 +232,7 @@ PUBLISH_SECONDS = 900
 # A gate's log is read whole. The kubelet rotates a container log at 10 MiB by default.
 WRITE_TRIES = 3
 
-# The list omits CreateContainerError, because the runtime also gives it for passing causes.
-NEVER_STARTS = ("CreateContainerConfigError", "InvalidImageName")
 IMAGE_FAILURES = ("ErrImagePull", "ImagePullBackOff")
-DISRUPTIONS = ("Evicted", "Terminated", "Shutdown", "NodeShutdown", "Preempting")
 
 _COMPLETION_PROMPT = "Return one sentence about narwhals."
 
@@ -238,7 +257,6 @@ with open('/tmp/narwhal-key.json', 'w') as out:
 KEYED_FACTS = {"hmac_sha256": "credential", "control_hmac_sha256": "control_credential"}
 _RECORDED = {"hmac_sha256": "hmac", "control_hmac_sha256": "control_hmac"}
 
-SPEC_ANNOTATION = fleet_resource.qualified("spec-sha256")
 
 _sleep: Callable[[float], None] = time.sleep
 _clock: Callable[[], float] = time.monotonic
@@ -248,159 +266,15 @@ _wall: Callable[[], float] = time.time
 ClusterError = KubernetesError
 
 
-class GateFailed(remote.StepFailed):
-    """A gate Job failed. Exit status 1 is its check's rejection, as on an SSH host."""
-
-
-class GateOutputError(ValueError):
-    """A gate Job's log holds no complete set of returned files."""
-
-
-class JobReplaced(ValueError):
-    """A Job under a gate's name is not the one its attempt created."""
-
-
 class KeyRefused(InputError):
     """The Secret that spec.engines.apiKeySecret names holds an engine API key too weak to use."""
 
 
-class NodeLost(Interrupted):
-    """Work pinned to a node that is not Ready, which cannot run or report there.
-
-    The attempt is recorded interrupted, so the fleet retries instead of stalling.
-    """
-
-
-ENGINES_STOPPED = "engines stopped for discovery; the fleet is not serving"
-ENGINES_STOPPED_FILE = "engines-stopped.json"
-STALE_INVENTORY_FILE = "stale-inventory.json"
-TOPOLOGY_ENV = "topology.env"
 TREE_PIN_FILE = "model-tree.json"
 PINNED_TREE = "the tree the first discover found on every engine node"
 
 
-def engines_stopped_at(directory: Path) -> float | None:
-    """Return when a `discover` attempt last stopped the fleet's engines, or None.
-
-    The time is in seconds since the epoch, as the run record counts them.
-    """
-    found = []
-    for marker in (directory / "stages" / "discover").glob(f"attempt-*/{ENGINES_STOPPED_FILE}"):
-        try:
-            wall = _json(marker).get("wall")
-            found.append(float(wall) if wall is not None else marker.stat().st_mtime)
-        except (OSError, ValueError, TypeError, AttributeError):
-            continue
-    return max(found, default=None)
-
-
-def stale_inventory(directory: Path) -> dict[str, Any] | None:
-    """Return what `discover` last recorded of a stale node inventory, or None."""
-    try:
-        found = _json(directory / STALE_INVENTORY_FILE)
-    except (OSError, ValueError):
-        return None
-    return found if isinstance(found, dict) else None
-
-
-class EnginesStopped(remote.StepFailed):
-    """`discover` failed after it stopped the fleet's engines.
-
-    They stay stopped until a pass gets past `discover`.
-    """
-
-    def __init__(self, error: BaseException) -> None:
-        if isinstance(error, remote.StepFailed):
-            self.host, self.context = error.host, dict(error.context)
-        else:
-            self.host, self.context = "cluster", {"host": "cluster", "exit_status": 4}
-        RuntimeError.__init__(self, f"{error}; {ENGINES_STOPPED}")
-
-
 DISCOVERY_TRIES = 3
-# Each listening TCP port in hex, as /proc/net/tcp shows it, then a line that ends the list.
-LISTENING = "narwhal-port-in-use"
-LISTENING_DONE = "narwhal-ports-read"
-LISTENING_SCRIPT = (
-    "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | while read -r _ local _ state _; do\n"
-    f'  if [ "$state" = 0A ]; then echo "{LISTENING} ${{local##*:}}"; fi\n'
-    "done\n"
-    f"echo {LISTENING_DONE}\n"
-)
-
-
-PROBE_TOOLS = (("ip", "iproute2"), ("tr", "coreutils"), ("cat", "coreutils"))
-
-
-def interface_script(image: str, hca_ports: Sequence[str] = ()) -> str:
-    """Return the interface probe's script.
-
-    Each `narwhal-hca <hca>:<port> <reading>` line holds the counter, `HCA_COUNTERS_MISSING` for a
-    port without the counter file, or the reason `cat` could not read it.
-    """
-    checks = ""
-    for tool, package in PROBE_TOOLS:
-        missing = shlex.quote(
-            f"{HOST_CAUSE}the narwhal-host image {image or '(unset)'} has no {tool}; build it "
-            f"with the {package} package"
-        )
-        checks += f"command -v {tool} > /dev/null 2>&1 || {{ echo {missing} >&2; exit 1; }}\n"
-    counters = ""
-    for entry in hca_ports:
-        device, _, port = entry.partition(":")
-        folder = f"/sys/class/infiniband/{device}/ports/{port or 1}"
-        path = shlex.quote(f"{folder}/counters/port_xmit_data")
-        name = shlex.quote(entry)
-        counters += (
-            f"if [ -d {shlex.quote(folder)} ] && [ ! -e {path} ]; then "
-            f"reading={HCA_COUNTERS_MISSING}\n"
-            f"elif reading=$(cat {path} 2>&1); then :; fi\n"
-            f"printf 'narwhal-hca %s %s\\n' {name} \"$(printf '%s' \"$reading\" | tr -d '\\n')\"\n"
-        )
-    return checks + topology.NODE_PROBE + counters + LISTENING_SCRIPT
-
-
-def hca_readings(output: str) -> dict[str, str | None]:
-    """Return each HCA port the interface probe read.
-
-    The value is None for a counter that read as a number, otherwise what the probe printed.
-    """
-    found: dict[str, str | None] = {}
-    for line in output.splitlines():
-        if not line.startswith("narwhal-hca "):
-            continue
-        _, port, reading = [*line.split(" ", 2), "", ""][:3]
-        reading = reading.strip()
-        found[port] = None if reading.isdigit() else reading or "the counter read as empty"
-    return found
-
-
-def transient(error: GateFailed) -> bool:
-    """Return whether a gate Job failed for a cause that passes by itself."""
-    status = getattr(error, "context", {}).get("exit_status")
-    return status == 124 or "the Job is gone before it finished" in str(error)
-
-
-def stage_seconds(env: Mapping[str, str], stage: str) -> float | None:
-    """Return the fleet's time limit for `stage` from spec.timeouts, or None when it sets none."""
-    for name in (
-        "NARWHAL_STAGE_" + re.sub(r"[^A-Z0-9]", "_", stage.upper()) + "_TIMEOUT_SECONDS",
-        fleet_resource.TIMEOUT_ENV,
-    ):
-        value = env.get(name, "")
-        if value.isdecimal():
-            return float(value)
-    return None
-
-
-@dataclass(frozen=True)
-class _Limit:
-    """The spec.timeouts limit of the stage attempt a thread runs, and when it ends."""
-
-    where: str
-    seconds: float
-    deadline: float
-    evidence: Path
 
 
 TIMEOUT_RECOVERY = (
@@ -435,117 +309,9 @@ RULES: tuple[dict[str, Any], ...] = (
 CLUSTER_RULES: tuple[dict[str, Any], ...] = (
     {"apiGroups": [""], "resources": ["nodes"], "verbs": ["get"]},
 )
-KINDS = {kind.kind: kind for kind in (CONFIG_MAP, SERVICE, STATEFUL_SET, DEPLOYMENT, JOB, POD)}
 STOP_KINDS = (DEPLOYMENT, STATEFUL_SET, JOB, SERVICE, CONFIG_MAP)
-STOP_ORDER = (
-    ROUTER_COMPONENT,
-    kubernetes_objects.HAPROXY,
-    kubernetes_objects.ENGINE,
-    kubernetes_objects.GATE,
-)
 
 STOP_INVALIDATES = ("install", "engine-start", "sidecar-start", "router-start")
-
-
-def kind_of(document: Mapping[str, Any]) -> Kind:
-    """Return the kind of an object `kubernetes_objects` built."""
-    found = KINDS.get(str(document.get("kind")))
-    if found is None or document.get("apiVersion") != found.api_version:
-        raise ValueError(f"{document.get('apiVersion')} {document.get('kind')} is no fleet object")
-    return found
-
-
-@dataclass(frozen=True)
-class Gate:
-    """One gate Job: its kind and command, where it runs, and the files it receives."""
-
-    kind: str
-    label: str
-    command: Sequence[str]
-    node: str | None = None
-    files: Mapping[str, bytes] = field(default_factory=dict)
-    env: Mapping[str, str] = field(default_factory=dict)
-    resources: Mapping[str, str] = field(default_factory=dict)
-    image: str | None = None
-    runtime_class: str | None = None
-    host_network: bool = False
-    model_volume: Mapping[str, Any] | None = None
-    service_account: bool = False
-    plain: bool = False
-    state: Mapping[str, bool] = field(default_factory=dict)
-    tcp: bool = False
-    model_writes: bool = False
-
-
-@dataclass(frozen=True)
-class GateResult:
-    name: str
-    log: Path
-    output: str
-    files: Mapping[str, bytes]
-    pod: Mapping[str, Any]
-
-
-TAIL_LINES = 5
-
-
-def output_tail(output: str) -> str:
-    """Return a gate log's last lines of the command's own output, without the files it returns."""
-    protocol = (kubernetes_gate.FILE, kubernetes_gate.FILE_GZ, kubernetes_gate.MANIFEST)
-    lines = [line for line in output.splitlines() if line.strip() and not line.startswith(protocol)]
-    return " | ".join(lines[-TAIL_LINES:]) or "the Job printed nothing else"
-
-
-def gate_json(result: GateResult, data: bytes | str, what: str, where: str = "cluster") -> Any:
-    """Return `data`, the JSON a gate returned as `what`, or raise a failure."""
-    try:
-        return json.loads(data)
-    except ValueError as error:
-        raise GateFailed(
-            where,
-            f"Job {result.name}",
-            4,
-            f"its {what} is no JSON ({error}); the Job's last lines: {output_tail(result.output)}",
-            result.log,
-        ) from None
-
-
-def gate_files(output: str) -> dict[str, bytes]:
-    """Return the files a gate's log returns, checked against its last manifest line."""
-    manifests = [line for line in output.splitlines() if line.startswith(kubernetes_gate.MANIFEST)]
-    if not manifests:
-        raise GateOutputError(
-            "the Job's log holds no manifest of its files; the log may have been truncated; "
-            f"its last lines: {output_tail(output)}"
-        )
-    try:
-        manifest = json.loads(manifests[-1][len(kubernetes_gate.MANIFEST) :])
-    except ValueError as error:
-        raise GateOutputError(
-            f"the Job's manifest of its files is no JSON ({error}); the log may have been "
-            f"truncated; its last lines: {output_tail(output)}"
-        ) from None
-    files = remote.files(output)
-    if set(files) != set(manifest):
-        missing = sorted(set(manifest) - set(files))
-        raise GateOutputError(
-            f"the Job's log returns other files than its manifest names: missing {missing}"
-        )
-    for name, data in files.items():
-        entry = manifest[name]
-        if len(data) != entry["size"] or hashlib.sha256(data).hexdigest() != entry["sha256"]:
-            raise GateOutputError(f"the Job's log returns {name} other than its manifest records")
-    return files
-
-
-def _gate_command(*, inputs: bool, returns: Mapping[str, str], command: Sequence[str]) -> list[str]:
-    """Return a Narwhal image's command around `command`: unpack the inputs, return the files."""
-    argv = ["python", "-m", "narwhal.deployment.kubernetes_gate", "run"]
-    if inputs:
-        argv += ["--inputs", f"{INPUT}/{kubernetes_gate.INPUTS}", "--into", "/tmp/narwhal-in"]
-    for name, path in returns.items():
-        argv += ["--return", f"{name}={path}"]
-    return [*argv, "--", *command]
 
 
 KEEP_ENV = kubernetes_gate.KEEP_ENV
@@ -555,631 +321,12 @@ exit "$(cat "${KEEP_ENV}/status")"
 """
 
 
-def _on_state(path: str) -> str:
-    """Return a path in the containers' view of the state volume, as the volume's own path."""
-    if not path.startswith(f"{STATE}/"):
-        raise ValueError(f"{path} is not on the state volume")
-    return path.removeprefix(f"{STATE}/")
-
-
-def _shell(script: str) -> list[str]:
-    return ["sh", "-c", "set -eu\n" + script]
-
-
-CAUSE = re.compile(r"narwhal(?:-[a-z]+)*: (.+)")
-EXITED = re.compile(r"\S+ exited with status [0-9]+")
-REPORT_FAIL = "  FAIL  "
-RAISED = re.compile(r"(?:[A-Za-z_][\w.]*\.)?[A-Z]\w*(?:Error|Exception): .+")
-TOOL_ERROR = re.compile(
-    r".*\b(?:cannot|can't|error|failed|denied|not found|no such|refused|invalid|missing|"
-    r"unable|fatal|timed out)\b.*",
-    re.IGNORECASE,
-)
-PROTOCOL = re.compile(r"narwhal(?:-[a-z]+)* .*|narwhal(?:-[a-z]+)*")
-TOOL_LINE_CHARS = 300
-
-
-def failure_cause(output: str) -> str | None:
-    """Return the failure a gate's log names, or None."""
-    lines = output.splitlines()
-    causes = [found[1] for line in lines if (found := CAUSE.fullmatch(line))]
-    named = [cause for cause in causes if not EXITED.fullmatch(cause)]
-    if named:
-        return named[-1]
-    failed = [line[len(REPORT_FAIL) :].strip() for line in lines if line.startswith(REPORT_FAIL)]
-    if failed:
-        return "; ".join(failed)
-    raised = [line for line in lines if RAISED.fullmatch(line)]
-    if raised:
-        return raised[-1]
-    wrapper = causes[-1] if causes else None
-    printed = [
-        line.strip()
-        for line in lines
-        if not PROTOCOL.fullmatch(line) and TOOL_ERROR.fullmatch(line.strip())
-    ]
-    if wrapper is None or not printed:
-        return wrapper
-    return f"{_tool_line(printed[-1])} ({wrapper})"
-
-
-def _tool_line(line: str) -> str:
-    """Return a tool's error line as a failure message may carry it.
-
-    The line is printable, has credentials redacted and is at most `TOOL_LINE_CHARS` long.
-    """
-    text = "".join(ch if ch.isprintable() else "?" for ch in line)
-    text = redact_secrets(text)
-    if len(text) > TOOL_LINE_CHARS:
-        text = text[: TOOL_LINE_CHARS - 3] + "..."
-    return text
-
-
-def _conditions(obj: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
-    return {c.get("type"): c for c in (obj.get("status") or {}).get("conditions") or []}
-
-
-def disrupted(pod: Mapping[str, Any]) -> str | None:
-    """Return why the cluster ended the pod for its own reasons, or None."""
-    status = pod.get("status") or {}
-    condition = _conditions(pod).get("DisruptionTarget") or {}
-    if condition.get("status") == "True":
-        reason, message = condition.get("reason"), condition.get("message")
-    elif status.get("phase") == "Failed" and status.get("reason") in DISRUPTIONS:
-        reason, message = status["reason"], status.get("message")
-    else:
-        return None
-    node = (pod.get("spec") or {}).get("nodeName") or "its node"
-    name = (pod.get("metadata") or {}).get("name")
-    return f"the cluster ended pod {name} on {node}: {reason}: {message or 'no message'}"
-
-
-def _other_pod(uid: str, pod: Mapping[str, Any]) -> bool:
-    return (pod.get("metadata") or {}).get("uid") != uid
-
-
-def never_runs(pod: Mapping[str, Any], *, scheduled: bool) -> str | None:
-    """Return why a pod will never run by itself, or None."""
-    status = pod.get("status") or {}
-    if status.get("phase") == "Failed" and status.get("reason") and not disrupted(pod):
-        node = (pod.get("spec") or {}).get("nodeName") or "its node"
-        return f"the kubelet on {node} refused the pod: {status['reason']}: " + str(
-            status.get("message") or "no message"
-        )
-    containers = [
-        *(status.get("initContainerStatuses") or []),
-        *(status.get("containerStatuses") or []),
-    ]
-    for container in containers:
-        waiting = (container.get("state") or {}).get("waiting") or {}
-        if waiting.get("reason") in NEVER_STARTS:
-            return f"container {container.get('name')}: {waiting['reason']}: " + str(
-                waiting.get("message") or "no message"
-            )
-    if scheduled and (cause := unschedulable(pod)):
-        return cause
-    return None
-
-
-def refused_check(pod: Mapping[str, Any]) -> str | None:
-    """Return why the engine pod's runtime check refused, or None while it has not."""
-    for container in (pod.get("status") or {}).get("initContainerStatuses") or []:
-        if container.get("name") != RUNTIME_CHECK_CONTAINER:
-            continue
-        for when in ("state", "lastState"):
-            ended = (container.get(when) or {}).get("terminated") or {}
-            if ended.get("exitCode", 0) != 0:
-                message = str(ended.get("message") or "").strip()
-                return "the engine pod's runtime check refused: " + (
-                    message.splitlines()[-1] if message else f"exit {ended['exitCode']}"
-                )
-    return None
-
-
-def unschedulable(pod: Mapping[str, Any]) -> str | None:
-    """Return why the scheduler finds no node for the pod, or None."""
-    placed = _conditions(pod).get("PodScheduled") or {}
-    if placed.get("status") != "False" or placed.get("reason") != "Unschedulable":
-        return None
-    message = str(placed.get("message") or "Unschedulable")
-    if "unbound" in message and "PersistentVolumeClaim" in message:
-        return None
-    return f"no node can schedule the pod: {message}"
-
-
-POD_PROBE = (
-    SHARED
-    + r"""
-import os, re
-from importlib.metadata import distributions
-
-model = model_facts(inputs["model_dir"])
-wanted = re.compile(inputs["packages"])
-packages = {
-    d.metadata["Name"].lower(): d.version
-    for d in distributions()
-    if wanted.fullmatch(d.metadata["Name"].lower())
-}
-runtime, gpus, common_devices = gpu_inventory(command)
-# The Job's own variables are the image's, apart from the ones the runner set.
-environment = image_environment(
-    sorted(os.environ.items()),
-    tuple(inputs["environment_prefixes"]),
-    {*inputs["job_environment"], *inputs["managed_environment"]},
-)
-print(
-    json.dumps(
-        {
-            **model,
-            "packages": packages,
-            "runtime": runtime,
-            "gpus": gpus,
-            "common_devices": common_devices,
-            "drivers": driver_identity(command),
-            "image_environment": environment,
-        }
-    )
-)
-"""
-)
-
-_PUBLISHED = """import shutil, sys
-from pathlib import Path
-from narwhal.deployment.attestation_contract.capture import published_attempt
-shutil.copytree(published_attempt(Path(sys.argv[1])), sys.argv[2])
-"""
 _FETCH = "python -m narwhal.deployment.attestation_contract.cli fetch"
 POD_COPY = "/tmp/narwhal-pod"
 
 
-def node_loss_risks(nodes: Mapping[str, str]) -> list[str]:
-    """Return, for each node whose loss leaves fewer than SERVING_ENGINES engines, what it leaves.
-
-    The engines are the engine roles in `nodes`, counted on the other nodes.
-    """
-    held: dict[str, list[str]] = {}
-    for role, node in nodes.items():
-        held.setdefault(node, []).append(role)
-    risks = []
-    for node, roles in sorted(held.items()):
-        left = len(nodes) - len(roles)
-        if left < SERVING_ENGINES:
-            engines = "engine" if left == 1 else "engines"
-            risks.append(f"losing node {node} ({', '.join(roles)}) leaves {left} {engines}")
-    return risks
-
-
-def placement_roles(nodes: Mapping[str, str]) -> dict[str, str]:
-    """Return the role discovery starts each engine role of `nodes` in."""
-    grouped: dict[str, list[str]] = {}
-    for role, node in nodes.items():
-        grouped.setdefault(node, []).append(f"n{node_number(role)}")
-    started = discovery.start_roles(list(grouped.values()))
-    return {f"engine-{iid[1:]}": role for iid, role in started.items()}
-
-
-def role_loss_risks(nodes: Mapping[str, str], roles: Mapping[str, str] | None = None) -> list[str]:
-    """Return, for each node that holds every engine starting in some role, what losing it leaves.
-
-    The other nodes must keep SERVING_ENGINES engines.
-    """
-    started = dict(roles) if roles else placement_roles(nodes)
-    held: dict[str, list[str]] = {}
-    for role, node in nodes.items():
-        held.setdefault(node, []).append(role)
-    risks = []
-    for node, engines in sorted(held.items()):
-        if len(nodes) - len(engines) < SERVING_ENGINES:
-            continue
-        gone = [
-            kind
-            for kind in sorted(set(started.values()))
-            if all(nodes.get(engine) == node for engine, role in started.items() if role == kind)
-        ]
-        if gone:
-            risks.append(
-                f"losing node {node} ({', '.join(engines)}) leaves no engine that starts as "
-                f"{' or '.join(gone)}"
-            )
-    return risks
-
-
-def node_loss_note(nodes: Mapping[str, str], roles: Mapping[str, str] | None = None) -> str:
-    """Return how a node loss can stop the fleet with its engines on `nodes`, or "" when it cannot.
-
-    `roles` gives the roles the fleet file starts the engines in, or None.
-    """
-    notes = []
-    if risks := node_loss_risks(nodes):
-        notes.append(
-            f"a node loss can stop serving: {'; '.join(risks)}, and the routers need "
-            f"{SERVING_ENGINES}, one prefill and one decode. Keep at least {SERVING_ENGINES} "
-            "engines off any one node"
-        )
-    if gaps := role_loss_risks(nodes, roles):
-        notes.append(
-            f"a node loss can leave a role empty: {'; '.join(gaps)}. The routers serve again "
-            "once engine monitoring moves an engine into that role, which an engine backend "
-            "with fixed roles cannot do"
-        )
-    return "; ".join(notes)
-
-
-def _pointer(key: str) -> str:
-    """`key` as one JSON Pointer reference token."""
-    return key.replace("~", "~0").replace("/", "~1")
-
-
-def recorded_topology(directory: Path) -> dict[str, str]:
-    """Return the variables the last passed `discover` of the run directory derived, or none."""
-    try:
-        entry = run_record.read(directory)["stages"].get(key("discover", ""))
-        if entry is None or entry["status"] != PASSED:
-            return {}
-        return read_environment(directory / entry["directory"] / "config" / TOPOLOGY_ENV)
-    except (OSError, ValueError, KeyError):
-        return {}
-
-
-def recorded_engine_nodes(directory: Path) -> dict[str, str]:
-    """Return each engine role and its node, as the last passed `discover` derived them, or none."""
-    return engine_nodes(recorded_topology(directory))
-
-
-@dataclass(frozen=True)
-class EngineNodes:
-    """Each engine role's node, and why each of those nodes that is not Ready is not."""
-
-    nodes: dict[str, str]
-    lost: dict[str, str]
-    roles: dict[str, str] = field(default_factory=dict)
-
-    @classmethod
-    def read(
-        cls,
-        get: Callable[[str], Mapping[str, Any] | None],
-        env: Mapping[str, str],
-        roles: Mapping[str, str] | None = None,
-    ) -> EngineNodes:
-        """Return the engine nodes of `env`, each read once with `get`."""
-        nodes = engine_nodes(env)
-        lost = {}
-        for name in sorted(set(nodes.values())):
-            if why := node_not_ready(get(name)):
-                lost[name] = why
-        return cls(nodes, lost, dict(roles or {}))
-
-    def rows(self) -> list[dict[str, Any]]:
-        """One entry per engine for the deployment status: its iid, node and readiness."""
-        return [
-            {"iid": f"n{node_number(role)}", "node": node, "ready": node not in self.lost}
-            for role, node in self.nodes.items()
-        ]
-
-    def condition(self) -> tuple[bool, str, str]:
-        """Return the fleet's EngineNodesReady condition: its status, reason and message."""
-        if not self.lost:
-            message = "every engine node is Ready"
-            if note := node_loss_note(self.nodes, self.roles or None):
-                message += f"; {note}"
-            return True, "NodesReady", message
-        parts = []
-        for name, why in self.lost.items():
-            engines = ", ".join(
-                f"{role} ({self.roles[role]})" if role in self.roles else role
-                for role, node in self.nodes.items()
-                if node == name
-            )
-            parts.append(f"node {name} {why}, with {engines}")
-        left = sum(node not in self.lost for node in self.nodes.values())
-        counts = f"{left} of {len(self.nodes)} engines are on Ready nodes"
-        started = [
-            (role, [engine for engine in self.nodes if self.roles.get(engine) == role])
-            for role in sorted(set(self.roles.values()))
-        ]
-        if started:
-            kept = ", ".join(
-                f"{role} {sum(self.nodes[e] not in self.lost for e in engines)} of {len(engines)}"
-                for role, engines in started
-            )
-            counts += f" (in the roles the fleet file starts them in: {kept})"
-        return (
-            False,
-            "NodeNotReady",
-            f"{'; '.join(parts)}. {counts}, and the routers serve while {SERVING_ENGINES} "
-            "remain, one prefill and one decode. An engine pod stays on its node: Kubernetes "
-            "makes no other while the node may still run it, and the engine serves again when "
-            "its node returns",
-        )
-
-
-def settings_env(fleet: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[str, str]:
-    """Return the variables `inputs()` reads, from a NarwhalFleet and the controller's settings."""
-    policy = VolumePolicy.from_values(settings)
-    picker = settings.get("pickerLeaseSafetyMargin")
-    env = spec_env(
-        fleet,
-        state_claim=str(settings["stateClaim"]),
-        policy=policy,
-        picker_margin=None if picker is None else float(picker),
-    )
-    env[ENGINE_ACCOUNT] = str(settings["engineServiceAccount"])
-    if settings.get("image"):
-        env[SIDECAR_IMAGE_ENV] = str(settings["image"])
-    release = release_images(fleet, settings)
-    if release is not None:
-        haproxy, host, engines = release
-        env.setdefault(HAPROXY_IMAGE_ENV, haproxy)
-        env.setdefault(FABRIC_IMAGE_ENV, host)
-        controller_defaults(env, engines)
-    else:
-        env.setdefault(
-            HAPROXY_IMAGE_ENV, str(settings.get("haproxyImage") or release_manifest.HAPROXY_IMAGE)
-        )
-        if settings.get("hostImage"):
-            env.setdefault(FABRIC_IMAGE_ENV, str(settings["hostImage"]))
-        controller_defaults(env, settings.get("engineImages") or {})
-    if "sidecarUser" in settings:
-        env[SIDECAR_USER] = str(settings["sidecarUser"])
-    for name, variable in (("runAsUser", RUN_AS_USER), ("runAsGroup", RUN_AS_GROUP)):
-        if name in settings:
-            env[variable] = str(settings[name])
-    return env
-
-
-CHART_IMAGES = {
-    "image": (release_manifest.NARWHAL, "images.narwhal"),
-    "prometheusImage": ("prometheus", "monitoring.prometheus.image"),
-    "grafanaImage": ("grafana", "monitoring.grafana.image"),
-}
-
-
-def image_digest(reference: str) -> str:
-    """Return the sha256:<hex> digest a `<repository>@sha256:<hex>` reference pins."""
-    return reference.rpartition("@")[2]
-
-
-def release_images(
-    fleet: Mapping[str, Any], settings: Mapping[str, Any]
-) -> tuple[str, str, dict[str, str]] | None:
-    """Return the HAProxy, narwhal-host and per-backend engine images of the pinned release.
-
-    The result is None for a fleet whose `spec.release` pins none.
-    """
-    if release_manifest.pin(fleet) is None:
-        return None
-    data = settings.get("releaseManifest") or ""
-    if not data:
-        version = release_manifest.pin(fleet)[0]  # type: ignore[index]
-        raise ValueError(
-            f"spec.release pins release {version}, and the narwhal chart carries no release "
-            "manifest; install it with --set-file releaseManifest=narwhal-release-manifest.json, "
-            "the manifest whose SHA-256 is spec.release.manifestSha256"
-        )
-    try:
-        manifest = release_manifest.resolve(fleet, fetcher=lambda version: str(data).encode())
-    except release_manifest.ManifestError as error:
-        raise ValueError(f"spec.release: {error}") from None
-    assert manifest is not None
-    for name, (entry, value) in CHART_IMAGES.items():
-        found = settings.get(name)
-        wanted = manifest.images[entry].digest
-        if found and image_digest(str(found)) != wanted:
-            raise ValueError(
-                f"spec.release: release {manifest.version} names the {entry} image {wanted}, "
-                f"but the narwhal chart's {value} is {found}; install the chart with the "
-                "release's images, or a copy of each at the same digest"
-            )
-    engines = {backend: image.reference for backend, image in manifest.engines.items()}
-    return manifest.reference("haproxy"), manifest.reference(release_manifest.HOST), engines
-
-
-def secret_reference(secret: Mapping[str, str]) -> str:
-    return f"{secret['name']}/{secret['key']}"
-
-
-GENERATED = {
-    CONTROL_TOKEN_SECRET_ENV: secret_reference(ROUTER_TOKEN_SECRET),
-    API_KEY_SECRET_ENV: secret_reference(ENGINE_KEY_SECRET),
-}
-
-
-def controller_defaults(env: dict[str, str], engine_images: Mapping[str, Any]) -> None:
-    """Set what the controller gives a fleet that leaves it out."""
-    for name, reference in GENERATED.items():
-        env.setdefault(name, reference)
-    image = engine_images.get(engine_backend_name(env))
-    if not env.get("NARWHAL_ENGINE_IMAGE") and isinstance(image, str) and image:
-        env["NARWHAL_ENGINE_IMAGE"] = image
-
-
-def generated_secrets(env: Mapping[str, str]) -> list[dict[str, str]]:
-    """Return the Secrets the controller generates for this fleet: each one it names by default."""
-    return [
-        secret
-        for name, secret in (
-            (CONTROL_TOKEN_SECRET_ENV, ROUTER_TOKEN_SECRET),
-            (API_KEY_SECRET_ENV, ENGINE_KEY_SECRET),
-        )
-        if env.get(name) == GENERATED[name]
-    ]
-
-
-def _json(path: Path) -> Any:
-    return json.loads(path.read_text())
-
-
 def _private(path: Path, document: Any) -> None:
     write_private(path, (json.dumps(document, indent=2) + "\n").encode())
-
-
-def _container(pod: Mapping[str, Any], name: str) -> dict | None:
-    for status in pod.get("status", {}).get("containerStatuses", []) or []:
-        if status.get("name") == name:
-            return dict(status)
-    return None
-
-
-def container_identity(pod: Mapping[str, Any], name: str) -> dict | None:
-    """Return the running container's ID, image ID and start, or None while it does not run."""
-    status = _container(pod, name)
-    running = (status or {}).get("state", {}).get("running")
-    if status is None or not running or not status.get("containerID"):
-        return None
-    return {
-        "container_id": status["containerID"].partition("://")[2] or status["containerID"],
-        "image_id": status.get("imageID", ""),
-        "started_at": running.get("startedAt", ""),
-    }
-
-
-def pod_ready(pod: Mapping[str, Any]) -> bool:
-    conditions = pod.get("status", {}).get("conditions", []) or []
-    return any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions)
-
-
-def observed(workload: Mapping[str, Any] | None) -> str:
-    """Return '' once the workload's controller has seen its current spec, else what it waits for.
-
-    Until then its status, including its update revision, describes the previous spec.
-    """
-    if workload is None:
-        return "it does not exist"
-    generation = int(workload["metadata"].get("generation") or 0)
-    seen = int((workload.get("status") or {}).get("observedGeneration") or 0)
-    return "" if seen >= generation else f"its controller has not seen generation {generation}"
-
-
-def statefulset_rolled(
-    statefulset: Mapping[str, Any] | None, pods: Mapping[str, Mapping[str, Any] | None]
-) -> str:
-    """Return '' once a RollingUpdate StatefulSet has rolled out its current spec."""
-    if why := observed(statefulset):
-        return why
-    assert statefulset is not None
-    status = statefulset.get("status") or {}
-    revision = status.get("updateRevision") or ""
-    if not revision or status.get("currentRevision") != revision:
-        return f"it is rolling its pods to revision {revision or 'unknown'}"
-    for name, pod in pods.items():
-        if pod is None:
-            return f"pod {name} does not exist"
-        if pod["metadata"].get("deletionTimestamp"):
-            return f"pod {name} is terminating"
-        held = (pod["metadata"].get("labels") or {}).get("controller-revision-hash")
-        if held != revision:
-            return f"pod {name} runs revision {held}, not {revision}"
-        if not pod_ready(pod):
-            return f"pod {name} is not Ready"
-    return ""
-
-
-def deployment_rolled(deployment: Mapping[str, Any] | None) -> str:
-    """Return '' once a Deployment has rolled out its current spec."""
-    if why := observed(deployment):
-        return why
-    assert deployment is not None
-    status = deployment.get("status") or {}
-    wanted = int(deployment.get("spec", {}).get("replicas", 1))
-    updated = int(status.get("updatedReplicas") or 0)
-    if updated < wanted:
-        return f"{updated} of {wanted} pods run its current template"
-    if (old := int(status.get("replicas") or 0) - updated) > 0:
-        return f"{old} old pods are still running"
-    if (available := int(status.get("availableReplicas") or 0)) < updated:
-        return f"{available} of {updated} updated pods are available"
-    return ""
-
-
-def deployment_stuck(deployment: Mapping[str, Any] | None) -> str:
-    """Return the message of a Deployment whose rollout passed its progress deadline, else ''."""
-    for condition in (deployment or {}).get("status", {}).get("conditions", []) or []:
-        if condition.get("type") == "Progressing" and condition.get("reason") == STUCK:
-            return str(condition.get("message") or STUCK)
-    return ""
-
-
-def _instant(stamp: str) -> datetime | None:
-    try:
-        instant = datetime.fromisoformat(stamp)
-    except ValueError:
-        return None
-    return instant if instant.tzinfo else instant.replace(tzinfo=UTC)
-
-
-def lease_holder(lease: Mapping[str, Any] | None, routers: Mapping[str, Mapping[str, Any]]) -> str:
-    """Return '' when the router Lease names a router process of `routers`, else why not."""
-    if lease is None:
-        return f"the Lease {kubernetes_objects.ROUTER_LEASE} does not exist"
-    spec = lease.get("spec") or {}
-    holder = str(spec.get("holderIdentity") or "")
-    if not holder:
-        return f"the Lease {kubernetes_objects.ROUTER_LEASE} names no holder"
-    pod = holder_router(holder)
-    if pod not in routers:
-        return f"the Lease holder {holder} is no router pod"
-    acquired = _instant(str(spec.get("acquireTime") or ""))
-    started = _instant(str(routers[pod].get("started_at") or ""))
-    if acquired is None or started is None or acquired < started:
-        return f"the Lease holder {holder} took the Lease before pod {pod}'s router started"
-    return ""
-
-
-def stamp(job: dict[str, Any], inputs: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Annotate a gate Job with the digest of everything it runs."""
-    content = (inputs or {}).get("binaryData") or {}, (inputs or {}).get("data") or {}
-    digest = canonical_digest(
-        {
-            "labels": job["metadata"].get("labels") or {},
-            "spec": job["spec"],
-            "inputs": content,
-        }
-    )
-    job["metadata"].setdefault("annotations", {})[SPEC_ANNOTATION] = digest
-    return job
-
-
-def _same_gate(live: Mapping[str, Any], desired: Mapping[str, Any]) -> bool:
-    """Return whether a Job found under a name is the one `desired` describes."""
-
-    def digest(job: Mapping[str, Any]) -> str | None:
-        return (job["metadata"].get("annotations") or {}).get(SPEC_ANNOTATION)
-
-    return digest(desired) is not None and digest(live) == digest(desired)
-
-
-def _finished(job: Mapping[str, Any] | None) -> bool:
-    """Whether a Job has completed or failed. A missing Job has finished too."""
-    if job is None:
-        return True
-    return any(
-        _conditions(job).get(kind, {}).get("status") == "True" for kind in ("Complete", "Failed")
-    )
-
-
-def _fresh(work: str, *names: str) -> str:
-    """Return the shell line that removes a gate's outputs from its attempt's work directory first.
-
-    The tools refuse to write over an output.
-    """
-    return "rm -f -- " + " ".join(shlex.quote(f"{work}/{name}") for name in names) + "\n"
-
-
-def _empty(directory: Path) -> None:
-    """Remove what an interrupted attempt wrote in its own directory, without following links."""
-    for path in directory.iterdir():
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path)
-        else:
-            path.unlink()
-
-
-def name_fields(error: BaseException) -> None:
-    """Make a failure that names SSH deployment variables name the NarwhalFleet fields instead."""
-    if error.args and isinstance(error.args[0], str):
-        named = fleet_resource.fleet_terms(error.args[0])
-        if named != error.args[0]:
-            error.args = (named, *error.args[1:])
 
 
 class _Action:
@@ -4083,32 +3230,6 @@ def _model_config(deployment: KubernetesDeployment, role: str) -> bytes:
     return (
         deployment.recorded("discover") / "inspection" / role / "model-config.json"
     ).read_bytes()
-
-
-def held_hca(rdma: fabric.Rdma | None, roles: Sequence[str]) -> str:
-    """Return the lines a fabric sample's Job runs first, on RDMA.
-
-    The HCA the RDMA device plugin allocated to the Job must be the one `ib_write_bw -d` names.
-    """
-    if rdma is None:
-        return ""
-    return (
-        f"want={shlex.quote(rdma.device)}\n"
-        f"roles={shlex.quote(', '.join(roles))}\n"
-        "set -- /dev/infiniband/uverbs*\n"
-        'if [ "$#" -ne 1 ] || [ ! -e "$1" ]; then\n'
-        '  echo "narwhal-host: the Job holds no single RDMA verbs device under '
-        '/dev/infiniband" >&2\n'
-        "  exit 1\n"
-        "fi\n"
-        'held=$(cat "/sys/class/infiniband_verbs/${1##*/}/ibdev")\n'
-        'if [ "$held" != "$want" ]; then\n'
-        '  echo "narwhal-host: the RDMA device plugin allocated HCA $held to this Job, and $roles '
-        "send KV through $want; give the fleet an RDMA resource that holds only $want on this "
-        'node, which the engine pods and the fabric Jobs share" >&2\n'
-        "  exit 1\n"
-        "fi\n"
-    )
 
 
 class JobShell:
