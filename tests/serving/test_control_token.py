@@ -9,7 +9,7 @@ import httpx
 
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV, authorized, token_problem
 from narwhal.serving import app as serving_app
-from narwhal.serving import engines_api
+from narwhal.serving import engines_api, lifecycle_api
 from narwhal.serving.app import create_app
 from narwhal.serving.router.routing import NarwhalRouter
 from tests import CONTROL_HEADERS, CONTROL_TOKEN
@@ -93,8 +93,8 @@ class ControlRouteTests(unittest.IsolatedAsyncioTestCase):
     async def assert_refused(self):
         with (
             patch.object(engines_api, "join_engine", AsyncMock()) as join,
-            patch.object(serving_app, "capture_process_identities", AsyncMock()) as capture,
-            patch.object(serving_app, "validate_readmission", AsyncMock()) as readmit,
+            patch.object(lifecycle_api, "capture_process_identities", AsyncMock()) as capture,
+            patch.object(lifecycle_api, "validate_readmission", AsyncMock()) as readmit,
         ):
             for name, headers in FORGED.items():
                 for path, response in await self.requests(headers):

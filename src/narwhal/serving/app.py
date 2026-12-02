@@ -5,7 +5,6 @@ import contextlib
 import hmac
 import json
 import logging
-import math
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -24,31 +23,24 @@ from ..observability.metrics.deployment import read_status, render_deployment
 from ..observability.metrics.exposition import CONTENT_TYPE
 from ..observability.metrics.render import render
 from ..observability.targets import scrape_targets
-from ..profiling.calibration import verify_calibration
-from ..profiling.membership import engine_set_problem, generation_problems
 from ..runtime import state as handoff_state
+from ..runtime.control import Standby, router_lease, take_control
 from ..runtime.control_token import UNAUTHENTICATED_ERROR, authorized, read_token, token_problem
-from ..runtime.lease import LeaseError, LeaseOptions, RouterLease, new_holder
-from ..runtime.lifecycle.identity import capture_process_identities, check_process_identities
-from ..runtime.lifecycle.readmission import validate_readmission
-from ..runtime.lifecycle.records import LifecycleError, ValidationOutcome
+from ..runtime.lease import LeaseOptions, RouterLease
+from ..runtime.lifecycle.identity import check_process_identities
 from ..runtime.monitoring import monitor_loop, residency_loop
 from ..runtime.standby import (
-    MAX_HANDOFF_AGE_S,
-    PROBE_INTERVAL_S,
-    TAKEOVER_AFTER,
     control_ready,
     controls_fleet,
-    lease_renew_loop,
     lease_role,
     ready,
-    standby_loop,
 )
 from ..runtime.transfer_refresh import refresh_idle_consumers
 from .completion import completion_body_error
 from .engines_api import add_engine_routes
 from .ingress import LIFECYCLE, BodyTooLarge, ServingIngress, bounded_body, serve_connected
 from .lifecycle import RequestLifecycle
+from .lifecycle_api import add_lifecycle_routes
 from .outcomes import error_response
 from .records import (
     CONTROLLED_READ,
@@ -61,7 +53,8 @@ from .records import (
 )
 from .router.routing import NarwhalRouter
 from .saturation import measure_loop_lag
-from .schemas import DrainIn, HealthOut, ModelsOut, ReadmitIn, StateOut
+from .schemas import HealthOut, ModelsOut, StateOut
+from .startup import check_startup
 
 log = logging.getLogger("narwhal.app")
 
@@ -122,8 +115,14 @@ def create_app(
             f"the control token equals the engine API key in {cfg.engine_api_key_env}; "
             "generate a separate token"
         )
-    if claim_first and not standby_of:
-        raise ValueError("claim_first needs standby_of, the peer to shadow after a lost claim")
+    standby = Standby(
+        peer=standby_of,
+        probe_interval_s=standby_probe_interval_s,
+        takeover_after=standby_takeover_after,
+        max_handoff_age_s=standby_max_handoff_age_s,
+        transport=standby_transport,
+        claim_first=claim_first,
+    )
     options = LeaseOptions(
         path=None if lease_path is None else str(lease_path),
         witness=None if lease_witness is None else str(lease_witness),
@@ -133,34 +132,7 @@ def create_app(
         renew_interval_s=lease_renew_interval_s,
         safety_margin_s=lease_safety_margin_s,
     )
-    if lease is not None and options.shared:
-        raise ValueError("give one of lease, lease_path, kubernetes_lease and lease_url")
-    if lease is not None and options.witness is not None:
-        raise ValueError("lease_witness requires lease_path")
-    if standby_of and lease is None and not options.shared:
-        raise ValueError(
-            "automatic standby takeover requires a shared lease_path, a kubernetes_lease or a "
-            "lease_url"
-        )
-    if lease is None:
-        options.check()
-    for name, value in (
-        ("lease_renew_interval_s", lease_renew_interval_s),
-        ("standby_probe_interval_s", standby_probe_interval_s),
-        ("standby_max_handoff_age_s", standby_max_handoff_age_s),
-    ):
-        if value is not None and not math.isfinite(value):
-            raise ValueError(f"{name} must be finite")
-    if lease_renew_interval_s <= 0:
-        raise ValueError("lease_renew_interval_s must be positive")
-    if standby_max_handoff_age_s is not None and standby_max_handoff_age_s <= 0:
-        raise ValueError("standby_max_handoff_age_s must be positive")
-    if standby_probe_interval_s is not None and standby_probe_interval_s <= 0:
-        raise ValueError("standby_probe_interval_s must be positive")
-    if standby_takeover_after is not None and standby_takeover_after < 1:
-        raise ValueError("standby_takeover_after must be at least 1")
-    if lease is None:
-        lease = options.build(new_holder(router_id), control_token)
+    lease = router_lease(lease, options, standby, router_id, control_token)
     journal = RunJournal(
         path=Path(journal_path) if journal_path else cfg.profiles_path.parent / "journal.jsonl"
     )
@@ -179,102 +151,14 @@ def create_app(
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        adopted = False
-        if cfg.resume and not standby_of:
-            saved = handoff_state.load(cfg.state_path)
-            handoff = handoff_state.apply(router, saved)
-            adopted = handoff.membership_adopted
-            if not handoff.applied:
-                log.info("no control-plane handoff applied: %s", handoff.why)
-                if cfg.engine_contract is not None and cfg.state_path.exists():
-                    router.lifecycle.require_restart_wave(f"handoff rejected: {handoff.why}")
-        calibration = await verify_calibration(
-            cfg, engines=router.membership.specs, transport=lifecycle_transport
+        await check_startup(router, standby=bool(standby_of))
+        control = await take_control(
+            router,
+            standby,
+            renew_interval_s=lease_renew_interval_s,
+            token=control_token,
+            on_lost=stop_server,
         )
-        if calibration.status == "uncalibrated":
-            log.warning(
-                "first-token deadline is uncalibrated; run narwhal-check "
-                "--calibrate-first-token and set engine.first_token_calibration_path"
-            )
-        elif calibration.status == "rejected":
-            raise RuntimeError("; ".join(calibration.problems))
-        else:
-            log.info("%s", calibration.summary(cfg.first_token_timeout_s))
-        router.first_token_calibration = calibration
-        # A standby's store may already hold an engine that joined on the primary.
-        exact = not adopted and not standby_of
-        if problem := engine_set_problem(
-            router.profiles, router.membership.ids, "configured", exact=exact
-        ):
-            raise RuntimeError(problem)
-        # The takeover refuses extra profiles unless it adopts a membership that holds them.
-        extra: str | None = None
-        if not exact and not adopted:
-            extra = engine_set_problem(
-                router.profiles, router.membership.ids, "configured", exact=True
-            )
-            if extra:
-                log.warning("standby profile store: %s", extra)
-        router.checked_engines = tuple(router.membership.ids)
-        router.checked_exact = exact or not extra
-        generation_failures = await generation_problems(
-            cfg, router.profiles, router.membership.specs, transport=lifecycle_transport
-        )
-        if generation_failures:
-            raise RuntimeError("; ".join(generation_failures))
-        watch = None
-        lease_watch = None
-        claimed = False
-        if lease is not None:
-            if standby_of and not claim_first:
-                router.standby = True
-            else:
-                try:
-                    claimed = lease.claim()
-                except LeaseError as exc:
-                    if not standby_of:
-                        router.failover_blocked = f"lease unavailable: {exc}"
-                    log.warning("could not claim the lease at start: %s", exc)
-                if claimed:
-                    router.lease_epoch = lease.epoch
-                    router.lease_holder = lease.holder
-                else:
-                    router.standby = True
-                    if not standby_of:
-                        router.failover_blocked = (
-                            router.failover_blocked or "lease held by another router"
-                        )
-                    else:
-                        log.warning(
-                            "another router claimed the lease first; shadowing %s", standby_of
-                        )
-            lease_watch = asyncio.create_task(
-                lease_renew_loop(router, lease_renew_interval_s, on_lost=stop_server)
-            )
-            if claimed and (delay := lease.serving_delay()):
-                # The lease may have had a holder this router never saw; its renewals go on.
-                log.warning(
-                    "claimed epoch %d; waiting %.1fs for any unseen holder's lease to lapse",
-                    lease.epoch,
-                    delay,
-                )
-                await asyncio.sleep(delay)
-        if standby_of and not claimed:
-            if lease is None:
-                raise ValueError("automatic standby takeover requires a shared lease")
-            router.standby = True
-            watch = asyncio.create_task(
-                standby_loop(
-                    router,
-                    standby_of,
-                    lease,
-                    probe_interval_s=standby_probe_interval_s or PROBE_INTERVAL_S,
-                    takeover_after=standby_takeover_after or TAKEOVER_AFTER,
-                    max_handoff_age_s=standby_max_handoff_age_s or MAX_HANDOFF_AGE_S,
-                    transport=standby_transport,
-                    token=control_token,
-                )
-            )
         journal.open()
         if controls_fleet(router):
             await check_process_identities(router)
@@ -306,14 +190,10 @@ def create_app(
                 await lag
             with contextlib.suppress(asyncio.CancelledError):
                 await follow
-            if watch is not None:
-                watch.cancel()
+            for task in control:
+                task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
-                    await watch
-            if lease_watch is not None:
-                lease_watch.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await lease_watch
+                    await task
             probes = [*router.verifier.tasks, *router.peer_release.tasks]
             for probe in probes:
                 probe.cancel()
@@ -483,121 +363,7 @@ def create_app(
 
     add_engine_routes(app, router, controlled, authenticated)
 
-    @app.get("/narwhal/lifecycle", summary="Engine drain and readmission state", **diagnosable)
-    async def lifecycle() -> dict[str, Any]:
-        return router.lifecycle.document()
-
-    @app.post(
-        "/narwhal/lifecycle/drain", summary="Remove engines from new placement", **authenticated
-    )
-    async def drain(action: DrainIn) -> Response:
-        if not controls_fleet(router):
-            return _lifecycle_error(router, 503, "this router does not control the fleet")
-        engines = action.engines or (sorted(router.membership.ids) if action.wave else [])
-        async with router.lifecycle.lock:
-            if not controls_fleet(router):
-                return _lifecycle_error(router, 503, "this router does not control the fleet")
-            if cfg.engine_contract is None or cfg.contract_missing():
-                # Readmission needs the contract, so a drain without one could never end.
-                return _lifecycle_error(
-                    router, 409, "draining an engine requires a complete engine_contract"
-                )
-            try:
-                router.lifecycle.begin(
-                    engines,
-                    wave=action.wave,
-                    deadline_s=action.deadline_s,
-                    restart=action.restart,
-                )
-            except LifecycleError as exc:
-                return _lifecycle_error(router, 409, str(exc))
-            capture = [
-                iid for iid in engines if router.lifecycle.records[iid].old_process_start is None
-            ]
-            starts, failures = await capture_process_identities(
-                cfg,
-                capture,
-                specs=router.membership.by_id(),
-                transport=lifecycle_transport,
-            )
-            failures = router.lifecycle.bind_drain_identities(capture, starts, failures)
-            _persist_handoff(router)
-            if not controls_fleet(router):
-                return _lifecycle_error(router, 503, "router control was fenced during drain")
-            if failures:
-                return _lifecycle_error(
-                    router,
-                    503,
-                    "; ".join(f"{iid}: {detail}" for iid, detail in sorted(failures.items())),
-                )
-            return JSONResponse(content=router.lifecycle.document())
-
-    @app.post(
-        "/narwhal/lifecycle/readmit",
-        summary="Validate and return engines to placement",
-        **authenticated,
-    )
-    async def readmit(action: ReadmitIn) -> Response:
-        if not controls_fleet(router):
-            return _lifecycle_error(router, 503, "this router does not control the fleet")
-        engines = action.engines or (sorted(router.membership.ids) if action.wave else [])
-        async with router.lifecycle.lock:
-            if not controls_fleet(router):
-                return _lifecycle_error(router, 503, "this router does not control the fleet")
-            if action.wave:
-                expected = {
-                    iid
-                    for iid, record in router.lifecycle.records.items()
-                    if record.wave_id == router.lifecycle.wave_id
-                }
-                if not router.lifecycle.wave_id or set(engines) != expected:
-                    return _lifecycle_error(
-                        router,
-                        409,
-                        "whole-wave readmission must name the active wave's complete engine set",
-                    )
-            elif router.lifecycle.wave_id:
-                return _lifecycle_error(
-                    router,
-                    409,
-                    "an active whole wave must be validated and readmitted as one engine set",
-                )
-            elif len(engines) != 1:
-                return _lifecycle_error(router, 409, "readmission must name exactly one engine")
-            try:
-                router.lifecycle.mark_validating(engines)
-            except LifecycleError as exc:
-                return _lifecycle_error(router, 409, str(exc))
-            _persist_handoff(router)
-            try:
-                outcome = await validate_readmission(
-                    router,
-                    engines,
-                    wave=action.wave,
-                    transport=lifecycle_transport,
-                )
-            except Exception as exc:
-                log.exception("engine readmission validation failed")
-                outcome = ValidationOutcome()
-                for iid in engines:
-                    outcome.fail(iid, f"validation raised {type(exc).__name__}: {exc}")
-            if not controls_fleet(router):
-                for iid in engines:
-                    outcome.fail(iid, "router control was fenced during validation")
-                router.lifecycle.validation_failed(outcome)
-                _persist_handoff(router)
-                return _lifecycle_error(
-                    router,
-                    503,
-                    "router control was fenced during validation",
-                )
-            if outcome.passed and set(outcome.starts) == set(engines):
-                router.lifecycle.readmitted(engines, outcome)
-                _persist_handoff(router)
-                return JSONResponse(content=router.lifecycle.document())
-            router.lifecycle.validation_failed(outcome)
-            _persist_handoff(router)
-            return _lifecycle_error(router, 409, "readmission validation failed")
+    add_lifecycle_routes(app, router, authenticated, diagnosable)
 
     @app.post("/v1/completions", summary="Completions, body passed to the engine unchanged")
     async def completions(request: HTTPRequest) -> Response:
@@ -656,17 +422,6 @@ def _invalid_refusal(
     if state is not None:
         state.finish("invalid", error=message, status=400, error_type="invalid_request_error")
     return error_response(400, "invalid_request_error", message, param=param, code=None)
-
-
-def _lifecycle_error(router: NarwhalRouter, status_code: int, message: str) -> Response:
-    return JSONResponse(
-        status_code=status_code,
-        content=router.lifecycle.document(error=message),
-    )
-
-
-def _persist_handoff(router: NarwhalRouter) -> None:
-    handoff_state.persist(router)
 
 
 def _headers(request: HTTPRequest) -> dict[str, str]:

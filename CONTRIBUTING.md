@@ -285,6 +285,8 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `serving/seats.py` | Per-engine prefill and decode seats |
 | `serving/schemas.py` | Pydantic models of the public HTTP responses |
 | `serving/engines_api.py` | The engine membership routes |
+| `serving/lifecycle_api.py` | The engine drain and readmission routes |
+| `serving/startup.py` | Start checks: the saved handoff, first-token calibration and the engine set |
 | `serving/router/routing.py` | `NarwhalRouter` construction, request admission and live state |
 | `serving/router/membership.py` | `Membership` engine membership snapshot and its generation |
 | `serving/router/sizing.py` | `RequestSizer` input counts and prefix-cache evidence |
@@ -313,6 +315,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `runtime/control_token.py` | The router's control token and its signatures, with the standard library only |
 | `runtime/lease.py` | Router failover leases, and the file lease of SSH hosts |
 | `runtime/standby.py` | Lease renewal and the standby loop |
+| `runtime/control.py` | The lease a router starts with, and its claim or standby at start |
 | `runtime/monitoring.py` | The monitoring, liveness, readmission and control loops |
 | `runtime/release.py` | Peer KV release rounds after an engine drains |
 | `runtime/transfer_refresh.py` | Refresh of consumers whose transfer state is stale |
@@ -323,7 +326,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `runtime/witness.py` | `narwhal-witness`: the lease a router pair on SSH hosts elects through |
 | `runtime/witness_lease.py` | The router's lease held at `narwhal-witness` |
 | `runtime/lifecycle/records.py` | Lifecycle errors, drain records and readmission outcomes |
-| `runtime/lifecycle/manager.py` | `LifecycleManager` drain and hold state |
+| `runtime/lifecycle/manager.py` | `LifecycleManager` drain and hold state, and the engine sets a drain or readmission may name |
 | `runtime/lifecycle/identity.py` | Process identity binding, capture and profile recovery checks |
 | `runtime/lifecycle/readmission.py` | Readmission validation |
 | `runtime/lifecycle/join.py` | Join validation and the generation that adds an engine |
