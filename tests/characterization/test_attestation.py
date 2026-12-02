@@ -14,10 +14,10 @@ from narwhal.config.serialization import document as config_document
 from narwhal.engines.attestation import (
     AttestationDocument,
     EngineIdentity,
-    build_app,
     make_attestation,
     verify_attestation,
 )
+from narwhal.engines.attestation_server import build_app
 from narwhal.engines.residency import ResidencyIndex
 from narwhal.observability.journal import RunJournal
 from narwhal.profiling.generation import identity_generation, read_generation

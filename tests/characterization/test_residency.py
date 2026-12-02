@@ -8,7 +8,8 @@ import msgpack
 
 from narwhal.backends import load
 from narwhal.config import EngineSpec, FleetConfig
-from narwhal.engines.attestation import AttestationDocument, EngineIdentity, build_app
+from narwhal.engines.attestation import AttestationDocument, EngineIdentity
+from narwhal.engines.attestation_server import build_app
 from narwhal.engines.prefix import CacheNamespace, block_identities
 from narwhal.engines.residency import ResidencyIndex, cached_prefix_blocks
 from narwhal.runtime.residency import ResidencySubscriptions

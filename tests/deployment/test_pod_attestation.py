@@ -19,7 +19,7 @@ from narwhal.deployment.attestation_contract import capture as capture_module
 from narwhal.deployment.attestation_contract import pod_engine, pod_evidence, sidecar
 from narwhal.deployment.launch_engine import kubernetes
 from narwhal.deployment.launch_engine import pod as pod_steps
-from narwhal.engines import attestation as attest
+from narwhal.engines import attestation_server as attest
 from narwhal.engines import pod_identity
 from narwhal.engines.pod_identity import EngineNotRunning, PodIdentity, PodIdentityError
 
