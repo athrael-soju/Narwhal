@@ -18,7 +18,7 @@ import yaml
 from narwhal.backends import load
 from narwhal.command import main
 from narwhal.deployment.pipeline import run_record
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.deployment.spec.inputs import InputError
 from narwhal.dev import direct, downloads, launch, lifecycle, target
 from narwhal.dev.cli import RETIRED

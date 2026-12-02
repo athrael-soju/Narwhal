@@ -26,7 +26,7 @@ from ...pipeline.run_record import (
     RUNNING,
     TIMEOUT,
 )
-from ...spec.fleet_resource import (
+from ...spec.fleet_resource.identity import (
     ENGINE_NODES_READY,
     READY,
     RECONCILING,

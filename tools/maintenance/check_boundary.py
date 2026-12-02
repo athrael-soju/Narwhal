@@ -77,9 +77,9 @@ RULES = (
             "narwhal.deployment.pipeline.commands",
             "narwhal.deployment.spec.fleet_resource",
             "narwhal.deployment.spec.inputs",
-            "narwhal.deployment.pipeline.runner.runner",
+            "narwhal.deployment.pipeline.runner",
         ),
-        ("narwhal.deployment.spec.hosts", "narwhal.deployment.ssh.target.deployment"),
+        ("narwhal.deployment.spec.hosts", "narwhal.deployment.ssh.target"),
         loads=True,
     ),
     Rule(

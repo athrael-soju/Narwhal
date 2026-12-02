@@ -131,8 +131,8 @@ class BoundaryTests(unittest.TestCase):
             },
             "the stage runner, deploy inputs and CRD schema load no SSH client": {
                 "deployment/spec/hosts.py": "SSH = 1\n",
-                "deployment/capacity/fabric.py": "from .hosts import SSH\n",
-                "deployment/spec/fleet_resource.py": "from . import fabric\n",
+                "deployment/capacity/fabric.py": "from ..spec.hosts import SSH\n",
+                "deployment/spec/fleet_resource/identity.py": "from ...capacity import fabric\n",
             },
             "the router loads no profiling probe": {
                 "profiling/probe/calibrate.py": "x = 1\n",

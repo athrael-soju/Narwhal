@@ -14,7 +14,7 @@ from ..launch_engine.kubernetes import (
 )
 from ..spec import release_manifest
 from ..spec.fleet_env import VolumePolicy, spec_env
-from ..spec.fleet_resource import (
+from ..spec.fleet_resource.identity import (
     CONTROL_TOKEN_SECRET_ENV,
     ENGINE_KEY_SECRET,
     FABRIC_IMAGE_ENV,

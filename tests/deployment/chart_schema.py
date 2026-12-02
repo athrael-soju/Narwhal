@@ -141,10 +141,10 @@ def json_schema(node: Any) -> Any:
 
 def spec_schema() -> dict:
     """Return the JSON schema of a fleet's `spec` on Kubernetes, without the CEL rules."""
-    from narwhal.deployment.spec import fleet_resource
+    from narwhal.deployment.spec.fleet_resource import schema as fleet_resource_schema
 
-    schema = dict(json_schema(copy.deepcopy(fleet_resource.SCHEMA["properties"]["spec"])))
-    for name in fleet_resource.KUBERNETES_REQUIRED_FIELDS:
+    schema = dict(json_schema(copy.deepcopy(fleet_resource_schema.SCHEMA["properties"]["spec"])))
+    for name in fleet_resource_schema.KUBERNETES_REQUIRED_FIELDS:
         node = schema
         for part in name.removeprefix("spec.").split("."):
             node["required"] = sorted({*node.get("required", ()), part})

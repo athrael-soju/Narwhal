@@ -15,7 +15,7 @@ from unittest.mock import patch
 from narwhal.deployment import cli as deploy_cli
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.deployment.ssh import commands as ssh_commands
 from tests.deployment import fleet_files
 from tests.deployment.kubernetes_cluster import (

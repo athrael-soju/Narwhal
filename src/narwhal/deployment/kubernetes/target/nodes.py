@@ -38,8 +38,9 @@ from ...pipeline.runner.context import StageContext
 from ...pipeline.runner.contract import Cancelled, Interrupted, Outcome
 from ...provision import discovery
 from ...provision.engine_launch import check_hardware, load_launches, profiling_limits
-from ...spec import fleet_env, fleet_resource, topology
-from ...spec.fleet_resource import FABRIC_IMAGE_ENV
+from ...spec import fleet_env, topology
+from ...spec.fleet_resource import identity as fleet_resource
+from ...spec.fleet_resource.identity import FABRIC_IMAGE_ENV
 from ...spec.hosts import Host
 from ...spec.inputs import node_number
 from ...spec.role_env import (

@@ -15,7 +15,7 @@ from narwhal.deployment.kubernetes.controller.controller import Controller
 from narwhal.deployment.kubernetes.controller.reconcile import VALIDATING_ADMISSION_POLICY_BINDING
 from narwhal.deployment.kubernetes.target import gate_runs
 from narwhal.deployment.pipeline import run_record
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment.controllers import (
     POLICY,

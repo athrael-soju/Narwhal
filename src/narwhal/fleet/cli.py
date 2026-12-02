@@ -429,7 +429,8 @@ def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
     from ..deployment.kubernetes import cli as kubernetes_cli
     from ..deployment.kubernetes import cluster as cluster_client
     from ..deployment.pipeline.runner.contract import check_directory
-    from ..deployment.spec import fleet_resource, fleet_spec
+    from ..deployment.spec import fleet_spec
+    from ..deployment.spec.fleet_resource import identity as fleet_resource
 
     env = fleet_spec.workstation(os.environ)
     namespace = _loaded(args).get(cluster_client.NAMESPACE)

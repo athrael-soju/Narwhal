@@ -29,7 +29,8 @@ from .pipeline.deploy_graph import DEPLOY_GRAPH, TRIAL_STAGE
 from .pipeline.run_record import RunLocked
 from .pipeline.runner.contract import HelpersSurvived
 from .pipeline.runner.run import stale_notice
-from .spec import deploy_init, fleet_resource, release_manifest
+from .spec import deploy_init, release_manifest
+from .spec.fleet_resource import identity as fleet_resource
 from .ssh import commands as ssh_commands
 from .ssh.commands import (
     STAGE_COMMANDS,

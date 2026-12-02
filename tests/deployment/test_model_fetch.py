@@ -27,8 +27,9 @@ from narwhal.deployment.launch_engine import checkpoint
 from narwhal.deployment.model_fetch import FetchError, Source
 from narwhal.deployment.pipeline.deploy_graph import DEPLOY_GRAPH
 from narwhal.deployment.pipeline.runner import contract
-from narwhal.deployment.spec import fleet_resource, inputs, release_manifest
+from narwhal.deployment.spec import inputs, release_manifest
 from narwhal.deployment.spec import inputs as deploy_inputs
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.deployment.ssh.target import deployment as deploy
 from narwhal.deployment.ssh.target import preparation
 from narwhal.files import write_private

@@ -27,8 +27,8 @@ from ..pipeline.command_rows import (
 from ..pipeline.run_record import RunLocked
 from ..pipeline.runner.contract import check_directory
 from ..spec import fleet_env as spec_fleet_env
-from ..spec import fleet_resource
 from ..spec import inputs as deploy_inputs
+from ..spec.fleet_resource import identity as fleet_resource
 from . import cli as kubernetes_cli
 from . import cluster as cluster_client
 from . import placement

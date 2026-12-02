@@ -15,9 +15,14 @@ from narwhal.deployment.launch_engine import kubernetes
 from narwhal.deployment.launch_engine.kubernetes import MODEL_VOLUME_SOURCES
 from narwhal.deployment.pipeline import stages
 from narwhal.deployment.provision import discovery
-from narwhal.deployment.spec import fleet_env, fleet_resource, release_manifest
+from narwhal.deployment.spec import fleet_env, release_manifest
 from narwhal.deployment.spec.fleet_env import spec_env
-from narwhal.deployment.spec.fleet_resource import GROUP, LAUNCH_REFUSED, SCHEMA, STAGES
+from narwhal.deployment.spec.fleet_resource import crd as fleet_resource_crd
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource import patterns
+from narwhal.deployment.spec.fleet_resource import schema as fleet_resource_schema
+from narwhal.deployment.spec.fleet_resource.identity import GROUP, LAUNCH_REFUSED, STAGES
+from narwhal.deployment.spec.fleet_resource.schema import SCHEMA
 from narwhal.deployment.spec.inputs import InputError
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from narwhal.runtime import kubernetes_lease
@@ -397,7 +402,7 @@ class Rules(unittest.TestCase):
 
     def test_the_host_path_rule_and_the_controller_share_one_expression(self):
         [_, system] = rules(at("spec.engines.modelVolume.hostPath.path"))
-        self.assertEqual(system, f"!self.matches(r'{fleet_resource.HOST_PATH_REFUSED}')")
+        self.assertEqual(system, f"!self.matches(r'{patterns.HOST_PATH_REFUSED}')")
         node = at("spec.engines.modelVolume.hostPath")
         self.assertEqual(node["properties"]["type"]["enum"], ["Directory"])
         self.assertEqual(node["properties"]["type"]["default"], "Directory")
@@ -437,7 +442,7 @@ class Rules(unittest.TestCase):
             "/var/lib",
             "/opt",
         ):
-            self.assertRegex(path, fleet_resource.HOST_PATH_REFUSED)
+            self.assertRegex(path, patterns.HOST_PATH_REFUSED)
         for path in (
             "/process",
             "/etcd/models",
@@ -449,7 +454,7 @@ class Rules(unittest.TestCase):
             "/hosted",
             "/var/lib/models",
         ):
-            self.assertNotRegex(path, fleet_resource.HOST_PATH_REFUSED)
+            self.assertNotRegex(path, patterns.HOST_PATH_REFUSED)
 
     def test_every_string_that_reaches_a_variable_refuses_control_characters(self):
         documents = [fleet_fixtures.full_fleet()] + [
@@ -921,7 +926,9 @@ class ControllerDefaultTests(unittest.TestCase):
             "!has(self.tolerationSeconds) || (has(self.effect) && self.effect == 'NoExecute')",
             rules(toleration),
         )
-        self.assertEqual(fleet_resource.TARGET_ONLY["spec.engines.tolerations"], "Kubernetes")
+        self.assertEqual(
+            fleet_resource_schema.TARGET_ONLY["spec.engines.tolerations"], "Kubernetes"
+        )
 
     def test_ssh_hosts_refuse_tolerations(self) -> None:
         from narwhal.deployment.spec import fleet_spec
@@ -990,8 +997,8 @@ class ControllerDefaultTests(unittest.TestCase):
         for wanted in ("set spec.engines.image", "set spec.engines.model.treeSha256"):
             self.assertIn(wanted, problems)
         self.assertTrue(any(p.startswith("spec.engines.nodeCount chooses") for p in problems))
-        for field in fleet_resource.SSH_REQUIRED_FIELDS:
-            self.assertNotIn(field, fleet_resource.KUBERNETES_REQUIRED_FIELDS)
+        for field in fleet_resource_schema.SSH_REQUIRED_FIELDS:
+            self.assertNotIn(field, fleet_resource_schema.KUBERNETES_REQUIRED_FIELDS)
 
 
 TOGETHER = {
@@ -1016,7 +1023,7 @@ def optional_fields(node, path, document):
         here = f"{path}.{name}"
         ruled = any(
             field == here or field.startswith(here + ".")
-            for field in fleet_resource.KUBERNETES_REQUIRED_FIELDS
+            for field in fleet_resource_schema.KUBERNETES_REQUIRED_FIELDS
         ) or (re.fullmatch(r"spec\.engines\.nodes\[[0-9]+\]\.fabricInterface", here) is not None)
         if name not in required and path not in ONE_OF and not ruled:
             yield here, child
@@ -1034,7 +1041,7 @@ def without(document, field):
         if default is None:
             del holder[last]
         else:
-            holder[last] = fleet_resource.with_defaults(default, node)
+            holder[last] = fleet_resource_crd.with_defaults(default, node)
     return found
 
 
@@ -1215,16 +1222,12 @@ class ModelVolumes(unittest.TestCase):
         self.assertEqual(fleet_env.VolumePolicy.from_values({}), fleet_env.VolumePolicy())
         schema = json.loads((chart / "values.schema.json").read_text())["properties"]
         self.assertEqual(schema["modelVolumeSources"]["items"]["enum"], list(MODEL_VOLUME_SOURCES))
-        self.assertEqual(
-            schema["modelHostPathPrefixes"]["items"]["pattern"], fleet_resource.NORMALISED
-        )
+        self.assertEqual(schema["modelHostPathPrefixes"]["items"]["pattern"], patterns.NORMALISED)
         self.assertEqual(
             schema["modelNfsServers"]["items"]["pattern"],
             at("spec.engines.modelVolume.nfs.server")["pattern"],
         )
-        self.assertEqual(
-            schema["modelNfsPathPrefixes"]["items"]["pattern"], fleet_resource.NORMALISED
-        )
+        self.assertEqual(schema["modelNfsPathPrefixes"]["items"]["pattern"], patterns.NORMALISED)
         self.assertEqual(
             schema["modelCsiDrivers"]["items"]["pattern"],
             at("spec.engines.modelVolume.csi.driver")["pattern"],
@@ -1368,7 +1371,7 @@ class HostPaths(unittest.TestCase):
 
 class Definition(unittest.TestCase):
     def test_the_crd_serves_and_stores_one_namespaced_version_with_status(self):
-        crd = fleet_resource.crd()
+        crd = fleet_resource_crd.crd()
         spec = crd["spec"]
         self.assertEqual(crd["metadata"]["name"], fleet_resource.CRD_NAME)
         self.assertEqual(spec["group"], GROUP)
@@ -1384,40 +1387,40 @@ class Definition(unittest.TestCase):
         )
 
     def test_the_crd_carries_its_schema_digest(self):
-        annotations = fleet_resource.crd()["metadata"]["annotations"]
+        annotations = fleet_resource_crd.crd()["metadata"]["annotations"]
         self.assertEqual(set(annotations), {f"{GROUP}/schema-sha256"})
         self.assertEqual(
             annotations[f"{GROUP}/schema-sha256"],
             hashlib.sha256(
                 json.dumps(
-                    fleet_resource.crd_spec(), sort_keys=True, separators=(",", ":")
+                    fleet_resource_crd.crd_spec(), sort_keys=True, separators=(",", ":")
                 ).encode()
             ).hexdigest(),
         )
 
     def test_the_digest_follows_the_schema(self):
-        before = fleet_resource.schema_digest()
+        before = fleet_resource_crd.schema_digest()
         original = SCHEMA["properties"]["spec"]["properties"]["retainRuns"]["maximum"]
         try:
             SCHEMA["properties"]["spec"]["properties"]["retainRuns"]["maximum"] = original + 1
-            self.assertNotEqual(fleet_resource.schema_digest(), before)
+            self.assertNotEqual(fleet_resource_crd.schema_digest(), before)
         finally:
             SCHEMA["properties"]["spec"]["properties"]["retainRuns"]["maximum"] = original
-        self.assertEqual(fleet_resource.schema_digest(), before)
+        self.assertEqual(fleet_resource_crd.schema_digest(), before)
 
 
 class StoredDefinition(unittest.TestCase):
     def stored(self):
-        document = copy.deepcopy(fleet_resource.crd())
+        document = copy.deepcopy(fleet_resource_crd.crd())
         document["metadata"].update(uid=fleet_fixtures.UID, resourceVersion="1", generation=1)
         document["spec"]["conversion"] = {"strategy": "None"}
         document["status"] = {"storedVersions": ["v1alpha1"], "conditions": []}
         return document
 
     def test_a_stored_crd_with_server_defaults_is_current(self):
-        self.assertTrue(fleet_resource.crd_current(self.stored()))
+        self.assertTrue(fleet_resource_crd.crd_current(self.stored()))
         self.assertEqual(
-            fleet_resource.stored_digest(self.stored()), fleet_resource.schema_digest()
+            fleet_resource_crd.stored_digest(self.stored()), fleet_resource_crd.schema_digest()
         )
 
     def test_a_changed_schema_is_found_whatever_the_annotation_says(self):
@@ -1428,19 +1431,19 @@ class StoredDefinition(unittest.TestCase):
         del engines["properties"]["modelVolume"]["x-kubernetes-validations"]
         self.assertEqual(
             document["metadata"]["annotations"][fleet_resource.SCHEMA_SHA256],
-            fleet_resource.schema_digest(),
+            fleet_resource_crd.schema_digest(),
         )
-        self.assertFalse(fleet_resource.crd_current(document))
+        self.assertFalse(fleet_resource_crd.crd_current(document))
 
     def test_a_wrong_annotation_alone_does_not_stall_the_fleet(self):
         document = self.stored()
         document["metadata"]["annotations"][fleet_resource.SCHEMA_SHA256] = "0" * 64
-        self.assertTrue(fleet_resource.crd_current(document))
+        self.assertTrue(fleet_resource_crd.crd_current(document))
 
     def test_another_crd_is_not_the_fleet_crd(self):
         document = self.stored()
         document["metadata"]["name"] = "other.example.com"
-        self.assertFalse(fleet_resource.crd_current(document))
+        self.assertFalse(fleet_resource_crd.crd_current(document))
 
 
 class Generated(unittest.TestCase):
@@ -1448,14 +1451,14 @@ class Generated(unittest.TestCase):
         self.assertEqual(
             crd_schema.stale(),
             [],
-            "run tools/maintenance/crd_schema.py after changing fleet_resource.py or the dashboard",
+            "run tools/maintenance/crd_schema.py after changing the fleet_resource schema or the dashboard",
         )
 
     def test_the_crd_file_is_plain_yaml_of_the_crd(self):
         text = crd_schema.crd_template()
         self.assertNotIn("{{", text)
         self.assertTrue(text.startswith("# Generated from "))
-        self.assertEqual(yaml.safe_load(text), fleet_resource.crd())
+        self.assertEqual(yaml.safe_load(text), fleet_resource_crd.crd())
 
     def test_the_chart_holds_the_dashboard_make_observe_renders(self):
         path = crd_schema.CHART / "files" / "observability" / "grafana-narwhal.json"

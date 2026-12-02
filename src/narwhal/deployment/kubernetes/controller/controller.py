@@ -25,9 +25,7 @@ from narwhal.runtime.kubernetes_api import (
     WorkQueue,
 )
 
-from ...spec.fleet_resource import (
-    STAGES,
-)
+from ...spec.fleet_resource.identity import STAGES
 from .. import export as kubernetes_export
 from .. import inputs as k8s_inputs
 from .. import rollout as kubernetes_rollout

@@ -45,8 +45,9 @@ from ...pipeline.runner.runner import Runner
 from ...pipeline.stages import StageTimeout
 from ...provision import discovery, reuse
 from ...provision.reuse import Read, host_fingerprint
-from ...spec import fleet_resource, topology
-from ...spec.fleet_resource import FABRIC_IMAGE_ENV, HAPROXY_ENV, HAPROXY_IMAGE_ENV
+from ...spec import topology
+from ...spec.fleet_resource import identity as fleet_resource
+from ...spec.fleet_resource.identity import FABRIC_IMAGE_ENV, HAPROXY_ENV, HAPROXY_IMAGE_ENV
 from ...spec.inputs import node_number
 from ...spec.role_env import (
     read_environment,

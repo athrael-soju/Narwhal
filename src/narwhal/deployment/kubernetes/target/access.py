@@ -14,7 +14,8 @@ from ... import kubernetes_gate, model_fetch
 from ...launch_engine.evidence import write_json
 from ...pipeline.runner.context import StageContext
 from ...provision import discovery
-from ...spec import fleet_resource, topology
+from ...spec import topology
+from ...spec.fleet_resource import identity as fleet_resource
 from .. import jobs
 from ..inputs import (
     FLEET_UID,

@@ -26,7 +26,7 @@ from ...pipeline import deployment_status, run_record, target_stages
 from ...pipeline.run_record import PASSED
 from ...pipeline.runner.context import StageContext
 from ...pipeline.runner.contract import Held, Outcome, Unobserved
-from ...spec.fleet_resource import ROUTERS_ENV
+from ...spec.fleet_resource.identity import ROUTERS_ENV
 from .. import jobs, placement, rollout
 from .. import objects as kubernetes_objects
 from ..cluster import NAMESPACE, Cluster

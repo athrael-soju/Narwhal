@@ -27,7 +27,7 @@ from ...launch_engine.plan import API_KEY_ENV
 from ...pipeline import run_record
 from ...pipeline.runner.context import StageContext
 from ...pipeline.runner.contract import Input
-from ...spec import fleet_resource
+from ...spec.fleet_resource import identity as fleet_resource
 from ...spec.inputs import InputError
 from .. import jobs, placement
 from .. import objects as kubernetes_objects

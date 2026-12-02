@@ -30,9 +30,10 @@ from ..launch_engine.plan import API_KEY_ENV
 from ..pipeline.graph import INPUT as INPUT_FACT
 from ..pipeline.runner.contract import Input
 from ..provision import discovery
-from ..spec import fleet_env, fleet_resource, router_settings
+from ..spec import fleet_env, router_settings
 from ..spec.fleet_env import VolumePolicy, check_model_volume, variable_fact
-from ..spec.fleet_resource import (
+from ..spec.fleet_resource import identity as fleet_resource
+from ..spec.fleet_resource.identity import (
     CONTROL_TOKEN_SECRET_ENV,
     FABRIC_IMAGE_ENV,
     FLEET_UID_ENV,
@@ -44,7 +45,7 @@ from ..spec.fleet_resource import (
     ROUTERS_ENV,
     TOLERATIONS_ENV,
 )
-from ..spec.fleet_resource import MAX_ENGINES as MAX_NODE_COUNT
+from ..spec.fleet_resource.identity import MAX_ENGINES as MAX_NODE_COUNT
 from ..spec.inputs import InputError, node_number, settings
 from . import objects as kubernetes_objects
 from .cluster import (

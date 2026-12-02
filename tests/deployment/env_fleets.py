@@ -23,9 +23,12 @@ from narwhal.deployment.launch_engine.kubernetes import (
 )
 from narwhal.deployment.launch_engine.plan import API_KEY_ENV
 from narwhal.deployment.provision import discovery
-from narwhal.deployment.spec import fleet_env, fleet_resource, fleet_spec
+from narwhal.deployment.spec import fleet_env, fleet_spec
 from narwhal.deployment.spec.fleet_env import stage_timeout_env
-from narwhal.deployment.spec.fleet_resource import (
+from narwhal.deployment.spec.fleet_resource import engines as fleet_resource_engines
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource.engines import PORT_FIELDS
+from narwhal.deployment.spec.fleet_resource.identity import (
     API_VERSION,
     CONTROL_TOKEN_SECRET_ENV,
     FABRIC_IMAGE_ENV,
@@ -36,7 +39,6 @@ from narwhal.deployment.spec.fleet_resource import (
     LAUNCH_REFUSED,
     MODEL_MOUNT,
     NAME,
-    PORT_FIELDS,
     ROUTERS_ENV,
     STAGES,
     TIMEOUT_ENV,
@@ -456,7 +458,7 @@ _FIELDS = (
     inputs.GPU_RESOURCE,
     target.RDMA_RESOURCE,
     inputs.RUNTIME_CLASS,
-    *(f"NARWHAL_{name}" for _, name in fleet_resource.PORT_FIELDS),
+    *(f"NARWHAL_{name}" for _, name in fleet_resource_engines.PORT_FIELDS),
     API_KEY_SECRET_ENV,
     CONTROL_TOKEN_SECRET_ENV,
     "NARWHAL_FABRIC_INTERFACE",
@@ -538,7 +540,7 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
 
     def port_fields(prefix: str) -> dict[str, Any]:
         found: dict[str, Any] = {}
-        for key, name in fleet_resource.PORT_FIELDS:
+        for key, name in fleet_resource_engines.PORT_FIELDS:
             if key == "ucxTcpPortRange":
                 _put(found, key, env.get(prefix + name))
             else:

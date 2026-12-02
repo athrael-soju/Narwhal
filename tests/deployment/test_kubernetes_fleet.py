@@ -31,8 +31,8 @@ from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.kubernetes.target import routers as kubernetes_routers
 from narwhal.deployment.launch_engine.evidence import write_json
 from narwhal.deployment.pipeline.runner import contract
-from narwhal.deployment.spec import fleet_resource
-from narwhal.deployment.spec.fleet_resource import CLI_MANAGER
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource.identity import CLI_MANAGER
 from narwhal.fleet import record
 from narwhal.fleet import routers as fleet_routers
 from narwhal.runtime.kubernetes_api import ApiClient, Connection, WatchEvent

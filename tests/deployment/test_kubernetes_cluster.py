@@ -10,7 +10,7 @@ import httpx2
 
 from narwhal.deployment.kubernetes import objects as kubernetes_objects
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,
     CONFIG_MAP_BYTES,

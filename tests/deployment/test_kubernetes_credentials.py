@@ -20,7 +20,7 @@ from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
 from narwhal.deployment.kubernetes.target import credentials, routers
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment.fleet_objects import unpacked
 from tests.deployment.kubernetes_cluster import (

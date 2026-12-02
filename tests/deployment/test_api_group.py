@@ -31,7 +31,8 @@ from narwhal.deployment.kubernetes import (
 from narwhal.deployment.kubernetes.controller import controller as fleet_controller
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import crd as fleet_resource_crd
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.runtime import kubernetes_lease
 from tests.deployment import chart_fixtures
 from tests.deployment.chart_rendering import CHART, ROOT
@@ -217,7 +218,7 @@ def built() -> dict[str, Any]:
             for path, render in crd_schema.FILES.items()
             if path.suffix in {".yaml", ".tpl"}
         },
-        "crd": fleet_resource.crd(),
+        "crd": fleet_resource_crd.crd(),
         "tables": fleet_reference_doc.tables(),
         "objects": [
             *everything(),

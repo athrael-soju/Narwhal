@@ -32,7 +32,8 @@ from ..launch_engine.plan import (
     unloadable_dtype,
 )
 from ..provision import discovery, images
-from . import fleet_resource, release_manifest, topology
+from . import release_manifest, topology
+from .fleet_resource import identity as fleet_resource
 from .hosts import SSH, Host, parallel
 from .topology import PROBE, RDMA, SERVING_ENGINES, TCP, Engine, Machine, host_machine, layout
 

@@ -12,7 +12,7 @@ import yaml
 from narwhal.deployment import balancer
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.launch_engine import engine_set
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from tests.deployment import chart_fixtures
 from tests.deployment.chart_rendering import (

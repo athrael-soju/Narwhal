@@ -26,7 +26,8 @@ from narwhal.runtime.kubernetes_api import (
 from ...redaction import redact_secrets
 from .. import kubernetes_gate, remote
 from ..provision.inspection_probe import SHARED
-from ..spec import fleet_env, fleet_resource
+from ..spec import fleet_env
+from ..spec.fleet_resource import identity as fleet_resource
 from . import objects as kubernetes_objects
 from .inputs import STATE
 

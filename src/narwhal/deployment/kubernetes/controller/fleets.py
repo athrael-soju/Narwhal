@@ -5,9 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from ...spec.fleet_resource import (
-    REQUESTED_AT,
-)
+from ...spec.fleet_resource.identity import REQUESTED_AT
 
 
 def generation(fleet: Mapping[str, Any]) -> int:

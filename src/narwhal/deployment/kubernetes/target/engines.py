@@ -31,7 +31,7 @@ from ...launch_engine.kubernetes import (
 )
 from ...pipeline.runner.context import StageContext
 from ...pipeline.runner.contract import Outcome
-from ...spec import fleet_resource
+from ...spec.fleet_resource import identity as fleet_resource
 from ...spec.inputs import node_number
 from ...spec.role_env import (
     HELPER_DIRECTORY,

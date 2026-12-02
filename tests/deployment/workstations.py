@@ -26,9 +26,10 @@ from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes.cluster import ApiCluster
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.kubernetes.target.deployment import FLEET
-from narwhal.deployment.spec import fleet_env, fleet_resource
+from narwhal.deployment.spec import fleet_env
 from narwhal.deployment.spec.fleet_env import VolumePolicy
-from narwhal.deployment.spec.fleet_resource import CLI_MANAGER
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource.identity import CLI_MANAGER
 from narwhal.runtime.kubernetes_api import ApiClient, Connection, Kind
 from tests.deployment import fleet_files
 from tests.deployment.controllers import ControllerTest, Exited

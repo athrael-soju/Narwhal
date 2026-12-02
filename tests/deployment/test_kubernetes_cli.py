@@ -36,9 +36,10 @@ from narwhal.deployment.kubernetes.target import credentials, gate_runs
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.kubernetes.target.deployment import FLEET
 from narwhal.deployment.pipeline import run_record
-from narwhal.deployment.spec import fleet_env, fleet_resource, fleet_spec
+from narwhal.deployment.spec import fleet_env, fleet_spec
 from narwhal.deployment.spec.fleet_env import VolumePolicy
-from narwhal.deployment.spec.fleet_resource import CLI_MANAGER
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource.identity import CLI_MANAGER
 from narwhal.deployment.spec.inputs import InputError
 from narwhal.runtime.kubernetes_api import Kind, KubernetesError, Listing
 from tests.deployment import chart_fixtures, env_fleets, fleet_files

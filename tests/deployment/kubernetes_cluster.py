@@ -40,7 +40,8 @@ from narwhal.deployment.launch_engine import engine_set
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.pipeline import target_stages
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import crd as fleet_resource_crd
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.deployment.spec.hosts import Host
 from narwhal.deployment.spec.role_env import helpers, write_environment
 from narwhal.files import write_private
@@ -3303,7 +3304,7 @@ class Rig:
             if name.startswith("gpu-"):
                 document["status"]["allocatable"] = {GPU: "2", RDMA: "2"}
             self.store.put(document)
-        self.store.define_crd(fleet_resource.crd())
+        self.store.define_crd(fleet_resource_crd.crd())
         fleet = fleet_fixtures.fleet()
         fleet["metadata"].pop("uid")
         fleet["spec"]["engines"]["launch"] = [

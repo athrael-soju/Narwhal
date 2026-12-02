@@ -2,9 +2,9 @@
 
 The field tables of docs/deploy/NarwhalFleet.md come from the `NarwhalFleet` schema. The
 mapping table of docs/operate/04-Upgrade-and-Validate.md comes from `fleet_spec.MAPPING`.
-Run it after changing `SCHEMA` in `src/narwhal/deployment/spec/fleet_resource.py` or the mapping in
-`src/narwhal/deployment/spec/fleet_spec.py`. With `--check` it changes nothing and exits 1 when a
-page differs. The unit suite runs that check.
+Run it after changing `SCHEMA` in `src/narwhal/deployment/spec/fleet_resource/schema.py` or the
+mapping in `src/narwhal/deployment/spec/fleet_spec.py`. With `--check` it changes nothing and exits
+1 when a page differs. The unit suite runs that check.
 """
 
 from __future__ import annotations
@@ -16,11 +16,13 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from narwhal.deployment.spec import fleet_resource, fleet_spec
+from narwhal.deployment.spec import fleet_spec
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource import schema as fleet_resource_schema
 
 ROOT = Path(__file__).resolve().parents[2]
 PAGE = ROOT / "docs/deploy/NarwhalFleet.md"
-SOURCE = "SCHEMA in src/narwhal/deployment/spec/fleet_resource.py"
+SOURCE = "SCHEMA in src/narwhal/deployment/spec/fleet_resource/schema.py"
 BEGIN = (
     f"<!-- Generated from {SOURCE} by tools/maintenance/fleet_reference_doc.py. "
     "Edit the schema, then run the tool. -->"
@@ -97,7 +99,7 @@ def _properties(node: Mapping[str, Any]) -> Mapping[str, Any]:
 
 def target(field: str) -> str:
     """Return the target that reads `field`: SSH, Kubernetes, or both."""
-    for path, name in fleet_resource.TARGET_ONLY.items():
+    for path, name in fleet_resource_schema.TARGET_ONLY.items():
         if field == path or field.startswith((path + ".", path + "[")):
             return name
     return "Both"
@@ -107,9 +109,9 @@ def required(field: str, structural: bool) -> str:
     """When `field` is required: always (Yes), or on one target only."""
     if structural:
         return "Yes"
-    if field in fleet_resource.KUBERNETES_REQUIRED_FIELDS:
+    if field in fleet_resource_schema.KUBERNETES_REQUIRED_FIELDS:
         return "Kubernetes"
-    if field == "spec.ssh" or field in fleet_resource.SSH_REQUIRED_FIELDS:
+    if field == "spec.ssh" or field in fleet_resource_schema.SSH_REQUIRED_FIELDS:
         return "SSH"
     return ""
 
@@ -157,12 +159,12 @@ def _rules(node: Mapping[str, Any]) -> str:
 
 def tables() -> str:
     """Return the generated part of the page: the resource's rules, then its fields."""
-    schema = fleet_resource.SCHEMA
+    schema = fleet_resource_schema.SCHEMA
     spec = schema["properties"]["spec"]
     status = schema["properties"]["status"]
     columns = "\n".join(
         f"| {column['name']} | `{column['jsonPath']}` |"
-        for column in fleet_resource.PRINTER_COLUMNS
+        for column in fleet_resource_schema.PRINTER_COLUMNS
     )
     return "\n\n".join(
         [

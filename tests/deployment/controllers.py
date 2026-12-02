@@ -19,7 +19,7 @@ from narwhal.deployment.kubernetes.controller.reconcile import (
 )
 from narwhal.deployment.kubernetes.controller.settings import Settings
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.runtime.kubernetes_api import ApiClient, Connection
 from narwhal.runtime.kubernetes_lease import KubernetesLease
 from tests.deployment.kubernetes_cluster import (

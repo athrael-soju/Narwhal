@@ -18,11 +18,11 @@ from ..launch_engine.kubernetes import (
     RUNTIME_CLASS_ENV,
 )
 from . import router_settings
-from .fleet_resource import (
+from .fleet_resource.crd import block, canonical, with_defaults
+from .fleet_resource.engines import PORT_FIELDS, default_ports
+from .fleet_resource.identity import (
     ATTESTATION_PATH,
-    CONTROL,
     CONTROL_TOKEN_SECRET_ENV,
-    DOT_SEGMENT,
     ENGINE_SERVICE,
     FABRIC_IMAGE_ENV,
     FETCH_FIELDS,
@@ -32,7 +32,6 @@ from .fleet_resource import (
     GPUS_PER_ENGINE_ENV,
     HAPROXY_ENV,
     HAPROXY_IMAGE_ENV,
-    HOST_PATH_REFUSED,
     KIND,
     LAUNCH_REFUSED,
     MODEL_MOUNT,
@@ -41,19 +40,14 @@ from .fleet_resource import (
     NAMESPACE_ENV,
     NODE_COUNT_ENV,
     NODE_SELECTOR_ENV,
-    NORMALISED,
-    PORT_FIELDS,
     ROUTERS_ENV,
-    SCHEMA,
     SHARED_SECRET,
     STATE_CLAIM_ENV,
     TIMEOUT_ENV,
     TOLERATIONS_ENV,
-    block,
-    canonical,
-    default_ports,
-    with_defaults,
 )
+from .fleet_resource.patterns import CONTROL, DOT_SEGMENT, HOST_PATH_REFUSED, NORMALISED
+from .fleet_resource.schema import SCHEMA
 from .inputs import CALIBRATION, MARGIN, PROFILE, SLO
 
 _TYPES: dict[str, tuple[type, ...]] = {

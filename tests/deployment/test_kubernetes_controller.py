@@ -21,7 +21,8 @@ from narwhal.deployment.kubernetes.controller.controller import Controller
 from narwhal.deployment.kubernetes.controller.settings import Settings
 from narwhal.deployment.kubernetes.target import deployment
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
-from narwhal.deployment.spec import fleet_env, fleet_resource
+from narwhal.deployment.spec import fleet_env
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.observability.metrics.deployment import read_status, render_deployment
 from narwhal.runtime import kubernetes_lease
 from tests.deployment.controllers import JOBS, ControllerTest

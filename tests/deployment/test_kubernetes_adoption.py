@@ -26,7 +26,7 @@ from narwhal.deployment.kubernetes.target import (
 )
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.pipeline.runner.contract import Interrupted, Stop
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.deployment.spec.hosts import Host
 from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,

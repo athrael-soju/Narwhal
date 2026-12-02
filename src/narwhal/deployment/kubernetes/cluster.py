@@ -22,7 +22,7 @@ from narwhal.runtime.kubernetes_api import (
     Unavailable,
 )
 
-from ..spec import fleet_resource
+from ..spec.fleet_resource import identity as fleet_resource
 from . import objects as kubernetes_objects
 
 NAMESPACE = fleet_resource.NAMESPACE_ENV

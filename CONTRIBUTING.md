@@ -106,7 +106,7 @@ A fake, fixture or base case that more than one test module uses lives in a help
 Run `make chart-check` after a change to any of these:
 
 - the chart under `deploy/helm/narwhal`
-- `deployment/spec/fleet_resource.py` or `deployment/spec/fleet_env.py`
+- `deployment/spec/fleet_resource/` or `deployment/spec/fleet_env.py`
 - `deploy/ha/haproxy.cfg`
 - the monitoring files in `src/narwhal/observability/stack`
 - the Kubernetes launch backend
@@ -221,7 +221,7 @@ Paths are relative to `src/narwhal/`. Put each change in the package that implem
 - `profiling/` and `diagnostics/` do not import `runtime/`.
 - `runtime/` imports `serving/` at run time only for `Membership`, in `runtime/state.py`. Its other imports from `serving/` are type-only, under `TYPE_CHECKING`.
 - Config models import scheduling definitions from `scheduling/control.py` and serving policy from `serving/policy.py`. Loading either module loads no router construction in `serving/router/` or `serving/app.py`.
-- Loading `deployment/pipeline/runner/runner.py`, `deployment/spec/inputs.py`, `deployment/pipeline/commands.py` or the CRD schema in `deployment/spec/fleet_resource.py` loads neither the SSH client in `deployment/spec/hosts.py` nor the SSH target in `deployment/ssh/target/`.
+- Loading the stage runner in `deployment/pipeline/runner/`, `deployment/spec/inputs.py`, `deployment/pipeline/commands.py` or the CRD schema in `deployment/spec/fleet_resource/` loads neither the SSH client in `deployment/spec/hosts.py` nor the SSH target in `deployment/ssh/target/`.
 - Loading the router (`cli.py` and `serving/`) loads no module of `profiling/probe/`.
 - A standalone module runs where Narwhal is not installed, so it imports only the standard library, also inside its functions. `STANDALONE` in the tool lists them.
 - A name imported from a subpackage module, such as `profiling/probe/engine.py`, comes from the module that defines it.
@@ -396,7 +396,14 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/pipeline/graph.py` | Stage graphs: stages, facts and rerun rules |
 | `deployment/pipeline/deploy_graph.py` | The fleet deployment stage graph |
 | `deployment/pipeline/run_record.py` | Run record contract and the run directory lock |
-| `deployment/pipeline/runner/runner.py` | Stage runner: skips, reruns, attempts and cancellation |
+| `deployment/pipeline/runner/runner.py` | Run a stage graph in a run directory, skipping each stage whose recorded result holds |
+| `deployment/pipeline/runner/contract.py` | The runner's contract types: inputs, outcomes, stops, observers, topologies and results |
+| `deployment/pipeline/runner/context.py` | What a stage's action receives: its instance, inputs, records and the run's controls |
+| `deployment/pipeline/runner/run.py` | One execution of a stage graph: planning, dispatch, settling and the run record |
+| `deployment/pipeline/runner/scheduling.py` | Which stage instances run next, together or alone, and how their ends settle the run |
+| `deployment/pipeline/runner/freshness.py` | Whether a passed stage instance is still fresh, and what an input change invalidates |
+| `deployment/pipeline/runner/records.py` | The run record's stage entries: attempts, ends, passes and the Jobs each attempt made |
+| `deployment/pipeline/runner/reusing.py` | Reuse of an earlier run's passed stages, checked against host fingerprints and evidence |
 | `deployment/pipeline/commands.py` | Time limits, interruption and failures of a stage's commands, on any target |
 | `deployment/pipeline/stages.py` | Bounded helper processes and their output |
 | `deployment/pipeline/stage_worker.py` | The subreaper that holds one helper tree until release |
@@ -414,7 +421,14 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/spec/hosts.py` | Host inventory and SSH commands against pinned host keys |
 | `deployment/spec/topology.py` | Machines, their engines and their fabric values |
 | `deployment/spec/role_env.py` | Role environments and the helper snapshots of each backend |
-| `deployment/spec/fleet_resource.py` | The `NarwhalFleet` names derived from the API group, CRD schema and printer columns |
+| `deployment/spec/fleet_resource/identity.py` | The `NarwhalFleet` names: API group and kind, keys, conditions, environment names and limits |
+| `deployment/spec/fleet_resource/patterns.py` | The regular expressions and lengths the schema's fields share |
+| `deployment/spec/fleet_resource/rules.py` | Builders for the schema's typed fields and the CEL rules its sections share |
+| `deployment/spec/fleet_resource/engines.py` | The schema's engine section: launch, model volume, ports, fetch, nodes and tolerations |
+| `deployment/spec/fleet_resource/serving.py` | The schema's images, release, SLO, profiling, calibration, fabric, router and timeout fields |
+| `deployment/spec/fleet_resource/targets.py` | The schema's SSH and local target sections |
+| `deployment/spec/fleet_resource/schema.py` | The complete fleet spec and status schema and its printer columns |
+| `deployment/spec/fleet_resource/crd.py` | The CustomResourceDefinition built from the schema, its digest and the spec defaults |
 | `deployment/spec/fleet_env.py` | Conversion between a `NarwhalFleet` spec and the deploy variables, with the checks it needs |
 | `deployment/capacity/estimate.py` | The first-token estimate that `plan` prints, from the model's `config.json` |
 | `deployment/capacity/cache_groups.py` | Cache-equivalence groups of the engine roles |
@@ -717,7 +731,7 @@ Edit the Markdown under `docs/` through a pull request. Add each public page to 
 Some pages, chart files and layouts come from source files. After you change a source, run `make generate`, which regenerates all of them:
 
 - The stage tables in `docs/Deploy.md`, `docs/deploy/Kubernetes.md` and `docs/cli/Dev.md` come from `deploy_graph.py`, `kubernetes/graph.py` and `dev/graph.py`, through `tools/maintenance/stage_graph_doc.py`.
-- The chart's CRD, templates and dashboard, and the field tables in `docs/deploy/NarwhalFleet.md`, come from `SCHEMA` in `src/narwhal/deployment/spec/fleet_resource.py`, through `tools/maintenance/crd_schema.py` and `tools/maintenance/fleet_reference_doc.py`.
+- The chart's CRD, templates and dashboard, and the field tables in `docs/deploy/NarwhalFleet.md`, come from `SCHEMA` in `src/narwhal/deployment/spec/fleet_resource/schema.py`, through `tools/maintenance/crd_schema.py` and `tools/maintenance/fleet_reference_doc.py`.
 - The reference layouts in `deploy/layouts` are the fleet that `narwhal deploy init` writes for the SSH getting-started page's faked hosts. For each Kubernetes page, they hold the inputs the controller cannot default, with example values. `tools/maintenance/reference_layouts.py` defines and writes them.
 
 The unit suite fails while a page, chart or layout differs from its source.

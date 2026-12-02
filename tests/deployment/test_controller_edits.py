@@ -11,7 +11,7 @@ from narwhal.deployment.kubernetes.controller import runs as controller_runs
 from narwhal.deployment.kubernetes.controller.controller import Controller
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.pipeline import run_record
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from tests.deployment.controllers import DERIVED, JOBS, TTL, ControllerTest
 from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,

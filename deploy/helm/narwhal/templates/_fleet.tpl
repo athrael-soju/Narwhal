@@ -1,4 +1,4 @@
-{{- /* Generated from src/narwhal/deployment/spec/fleet_resource.py by tools/maintenance/crd_schema.py. Edit the schema, then run the tool. */}}
+{{- /* Generated from src/narwhal/deployment/spec/fleet_resource/schema.py by tools/maintenance/crd_schema.py. Edit the schema, then run the tool. */}}
 {{/* The fleet resource's names, and the rules the admission policy shares with the controller. */}}
 {{- define "narwhal.fleet.apiVersion" -}}narwhal-inference.com/v1alpha1{{- end -}}
 {{- define "narwhal.fleet.kind" -}}NarwhalFleet{{- end -}}

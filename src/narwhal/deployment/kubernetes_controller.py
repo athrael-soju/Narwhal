@@ -28,7 +28,7 @@ from .kubernetes.controller.controller import (
 from .kubernetes.controller.fencing import fenced_client
 from .kubernetes.controller.log import log
 from .kubernetes.controller.settings import Settings, read_state_exports
-from .spec.fleet_resource import CONTROLLER_LEASE
+from .spec.fleet_resource.identity import CONTROLLER_LEASE
 
 SETTINGS = Path("/etc/narwhal/controller.json")
 POD_NAME_ENV = "NARWHAL_POD_NAME"

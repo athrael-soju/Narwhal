@@ -15,7 +15,7 @@ from narwhal.backends import load as load_backend
 from narwhal.deployment.launch_engine import engine_set
 from narwhal.deployment.provision import direct_engine_set
 from narwhal.deployment.provision.direct_start import DirectEngine
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from tests.deployment import chart_fixtures
 from tests.deployment.chart_rendering import (
     CHART,

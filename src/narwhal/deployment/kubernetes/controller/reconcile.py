@@ -25,13 +25,9 @@ from ...pipeline.run_record import (
     RunLocked,
 )
 from ...pipeline.runner.contract import StageFailed, check_directory
-from ...spec import fleet_resource
-from ...spec.fleet_resource import (
-    KIND,
-    NAME,
-    READY,
-    STAGES,
-)
+from ...spec.fleet_resource import crd as fleet_resource_crd
+from ...spec.fleet_resource import identity as fleet_resource
+from ...spec.fleet_resource.identity import KIND, NAME, READY, STAGES
 from ...spec.inputs import InputError
 from .. import cluster as cluster_client
 from .. import inputs as k8s_inputs
@@ -224,11 +220,11 @@ class Reconciler:
         if (fleet.get("metadata") or {}).get("name") != NAME:
             return NAME_REFUSED, f"a namespace holds one {KIND}, and it is named {NAME}"
         crd = self.controller.client.get(CUSTOM_RESOURCE_DEFINITION, fleet_resource.CRD_NAME)
-        if crd is None or not fleet_resource.crd_current(crd):
+        if crd is None or not fleet_resource_crd.crd_current(crd):
             return SCHEMA_STALE, (
                 f"the installed CRD {fleet_resource.CRD_NAME} does not hold this controller's "
-                f"schema ({fleet_resource.schema_digest()[:12]}); apply the CRD of this release's "
-                "narwhal chart with kubectl apply --server-side"
+                f"schema ({fleet_resource_crd.schema_digest()[:12]}); apply the CRD of this "
+                "release's narwhal chart with kubectl apply --server-side"
             )
         if why := self._policy_missing(self.controller.settings.admission_policy):
             return POLICY_MISSING, why

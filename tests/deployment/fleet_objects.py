@@ -12,7 +12,9 @@ from typing import Any
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes.objects import ApiKey, Fleet, GateJob, Owner, Routers
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
-from narwhal.deployment.spec import fleet_env, fleet_resource
+from narwhal.deployment.spec import fleet_env
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource import patterns
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import chart_fixtures
 
@@ -264,7 +266,7 @@ def policy_refusals(
         "RuntimeClass": "runtimeClassName" not in spec
         or spec["runtimeClassName"] in runtime_classes,
         "image digest": all(
-            "image" in c and re.search(fleet_resource._DIGEST, c["image"]) for c in containers
+            "image" in c and re.search(patterns.DIGEST, c["image"]) for c in containers
         ),
         "volume types": all(
             v["name"] == model or any(kind in v for kind in VOLUME_TYPES) for v in volumes

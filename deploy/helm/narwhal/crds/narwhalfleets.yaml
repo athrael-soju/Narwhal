@@ -1,4 +1,4 @@
-# Generated from src/narwhal/deployment/spec/fleet_resource.py by tools/maintenance/crd_schema.py. Edit the schema, then run the tool.
+# Generated from src/narwhal/deployment/spec/fleet_resource/schema.py by tools/maintenance/crd_schema.py. Edit the schema, then run the tool.
 apiVersion: "apiextensions.k8s.io/v1"
 kind: "CustomResourceDefinition"
 metadata:

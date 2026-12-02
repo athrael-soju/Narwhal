@@ -42,7 +42,8 @@ from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import placement as kubernetes_placement
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.provision.direct_engine_set import direct_values, fleet_engines
-from narwhal.deployment.spec import fleet_env, fleet_resource
+from narwhal.deployment.spec import fleet_env
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.deployment.spec.role_env import read_environment
 from narwhal.observability.metrics import exposition
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV

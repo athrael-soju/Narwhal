@@ -28,7 +28,7 @@ from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.kubernetes.target import nodes as kubernetes_nodes
 from narwhal.deployment.launch_engine.accelerators import HCA_COUNTERS_MISSING
 from narwhal.deployment.launch_engine.plan import model_facts
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from tests.deployment import kubernetes_cluster as cluster_kinds
 from tests.deployment.fleet_objects import policy_refusals
 from tests.deployment.kubernetes_cluster import (
