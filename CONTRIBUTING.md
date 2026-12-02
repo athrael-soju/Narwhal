@@ -380,7 +380,19 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/load_trial.py` | Synthetic load client of the capacity trial and the measurement tools, run with `python -m` |
 | `deployment/kubernetes_gate.py` | What a gate Job runs around its command, and the files its log returns |
 | `deployment/kubernetes_controller.py` | The fleet controller's process, run with `python -m` |
-| `deployment/kubernetes/controller/` | The fleet controller. `controller` holds the loop, Lease and event handling; `reconcile` runs a pass; `publish` writes the fleet status; `exports`, `fleet_requests` and `grafana` answer their requests; `settings`, `fencing`, `runs`, `passes`, `fleets` and `router_storage` hold what those share |
+| `deployment/kubernetes/controller/controller.py` | The fleet controller, which runs the Kubernetes stage graph for the namespace's `NarwhalFleet` |
+| `deployment/kubernetes/controller/reconcile.py` | One reconcile pass: nodes, policy, secrets, the stage run and the stop |
+| `deployment/kubernetes/controller/publish.py` | The fleet status the controller publishes: conditions, stages, engines and routers |
+| `deployment/kubernetes/controller/exports.py` | Export requests: the Jobs that copy a fleet's evidence out, and their answers |
+| `deployment/kubernetes/controller/fleet_requests.py` | Fleet requests: the `fleet-request` annotation, the routers' replies and the answers |
+| `deployment/kubernetes/controller/grafana.py` | The Grafana admin Secret the controller makes for the monitoring stack |
+| `deployment/kubernetes/controller/settings.py` | The controller's settings file, checked against the namespace's state volume |
+| `deployment/kubernetes/controller/fencing.py` | The controller Lease and the transport that refuses writes once it is lost |
+| `deployment/kubernetes/controller/runs.py` | The run directories the controller keeps in its state volume |
+| `deployment/kubernetes/controller/passes.py` | One reconcile pass of a fleet: its record, outcome and the notes it logs |
+| `deployment/kubernetes/controller/fleets.py` | The fields of a NarwhalFleet object that the controller reads |
+| `deployment/kubernetes/controller/router_storage.py` | Router storage requests, compared by quantity |
+| `deployment/kubernetes/controller/log.py` | The logger every controller module writes to; operators filter on its name |
 | `deployment/pipeline/graph.py` | Stage graphs: stages, facts and rerun rules |
 | `deployment/pipeline/deploy_graph.py` | The fleet deployment stage graph |
 | `deployment/pipeline/run_record.py` | Run record contract and the run directory lock |
@@ -417,14 +429,32 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/provision/native_engine.py` | Native engine processes: identity, start and stop |
 | `deployment/provision/direct_start.py` | A backend's engines started as plain processes |
 | `deployment/provision/direct_engine_set.py` | The Helm chart's direct engine values, from a backend's direct start |
-| `deployment/ssh/target/` | The SSH target. `deployment` holds the hosts, containers and stage table; `preparation`, `engines`, `measurement`, `routers`, `supervised`, `frontends`, `status`, `teardown` and `trial_run` each hold one concern's stages and checks |
+| `deployment/ssh/target/deployment.py` | The SSH target's core: hosts, containers, the stage table and what `narwhal deploy` calls |
+| `deployment/ssh/target/preparation.py` | Host preparation stages: access, model, discovery and images |
+| `deployment/ssh/target/engines.py` | Engine and attestation sidecar stages on SSH hosts: prepare, start, check and live checks |
+| `deployment/ssh/target/measurement.py` | Measurement stages on SSH hosts: cache, fabric, inventory, attestation, profile, limits |
+| `deployment/ssh/target/routers.py` | Router and witness stages on SSH hosts: preflight, start, readmission and live checks |
+| `deployment/ssh/target/supervised.py` | Supervised router and witness processes: their supervisor, homes and replacement |
+| `deployment/ssh/target/frontends.py` | The load balancer and monitoring stages and their live checks |
+| `deployment/ssh/target/status.py` | The deployment status a run publishes |
+| `deployment/ssh/target/teardown.py` | `down` and the removal of unrecorded and stray resources |
+| `deployment/ssh/target/trial_run.py` | The capacity trial on SSH hosts: offered rates, reconciled with the routers' journals |
 | `deployment/ssh/commands.py` | The `narwhal deploy --target ssh` commands: init, plan, run, status, down and the host tools |
 | `deployment/ssh/inputs.py` | The SSH target's inputs, the router pair they describe, and their checks |
 | `deployment/ssh/listen_ports.py` | The ports a fleet listens on by host, and `plan`'s check of what holds them |
 | `deployment/ssh/trial.py` | The capacity trial's definition, prerequisites and Prometheus series checks |
 | `deployment/ssh/reconcile.py` | Join of client offers to router journals and counters |
 | `deployment/kubernetes/graph.py` | The Kubernetes stage graph |
-| `deployment/kubernetes/target/` | The Kubernetes target. `deployment` holds the cluster, fleet objects and stage table; `credentials`, `gate_runs`, `access`, `nodes`, `engines`, `measurement` and `routers` each hold one concern's stages and checks; `job_shell` and `contexts` serve Jobs outside a stage attempt |
+| `deployment/kubernetes/target/deployment.py` | The Kubernetes target's core: the cluster, fleet objects, the stage table and stop |
+| `deployment/kubernetes/target/credentials.py` | The engine key and router token: their HMACs, the key check and the recorded credential |
+| `deployment/kubernetes/target/gate_runs.py` | Gate Jobs of a stage attempt: create, adopt, wait, read and clean up |
+| `deployment/kubernetes/target/access.py` | The access and model stages: cluster permissions, image pulls and the model volume |
+| `deployment/kubernetes/target/nodes.py` | The discover stage: engine nodes, their inventory, pinned trees, free ports and host records |
+| `deployment/kubernetes/target/engines.py` | Engine and attestation sidecar stages: prepare, install, start, pin and check |
+| `deployment/kubernetes/target/measurement.py` | Measurement stages: cache, transfer, fabric, attestation, profile, calibration and limits |
+| `deployment/kubernetes/target/routers.py` | Router stages and checks: preflight, router start, readmission, status and fleet requests |
+| `deployment/kubernetes/target/job_shell.py` | The SSH runner's `run` over gate Jobs, for the fabric stages' host scripts |
+| `deployment/kubernetes/target/contexts.py` | The parts of a stage context that Jobs outside a stage attempt use |
 | `deployment/kubernetes/jobs.py` | Gate Jobs: their commands, spec digest, results, pod failure causes and limits |
 | `deployment/kubernetes/placement.py` | Engine nodes: where each role runs, the risk of losing a node, and node inspection scripts |
 | `deployment/kubernetes/rollout.py` | Release images, chart values and the rollout state of the fleet's workloads |

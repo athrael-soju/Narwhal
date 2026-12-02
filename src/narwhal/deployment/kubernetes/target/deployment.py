@@ -1,4 +1,4 @@
-"""`narwhal deploy --target kubernetes`: the stage graph on a Kubernetes cluster, for one fleet."""
+"""The Kubernetes target's core: the cluster, fleet objects, the stage table and stop."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""`narwhal deploy plan|run|status|down`: the deployment stage graph on SSH hosts."""
+"""The SSH target's core: hosts, containers, the stage table and what `narwhal deploy` calls."""
 
 from __future__ import annotations
 
