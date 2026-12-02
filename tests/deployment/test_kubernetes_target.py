@@ -37,6 +37,7 @@ from narwhal.deployment.ssh import commands as ssh_commands
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import fleet_files
 from tests.deployment import kubernetes_cluster as cluster_kinds
+from tests.deployment.fleet_objects import policy_refusals, unpacked
 from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,
     CONTROL_SECRET,
@@ -63,7 +64,6 @@ from tests.deployment.kubernetes_cluster import (
     instance_of,
     unpack,
 )
-from tests.deployment.test_kubernetes_objects import policy_refusals, unpacked
 
 # The rig replaces the records that discover writes, so a test calls the method itself.
 WRITE_RECORDS = kubernetes_target.KubernetesDeployment._write_records

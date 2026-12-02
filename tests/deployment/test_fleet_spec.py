@@ -213,7 +213,7 @@ class Conversion(unittest.TestCase):
             self.assertIn(f"{name} left out: {reason}", converted.notes)
 
     def test_a_kubernetes_env_converts_to_the_fleet_it_described(self):
-        from tests.deployment.test_kubernetes_cli import workstation_env
+        from tests.deployment.workstations import workstation_env
 
         fleet = fleet_fixtures.fleet()
         converted = env_fleets.convert(workstation_env(fleet), target="kubernetes")

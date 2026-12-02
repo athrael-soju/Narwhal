@@ -5,9 +5,13 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import io
 import json
+import os
 import re
 import shlex
+import tempfile
+import unittest
 import uuid
 from collections import Counter
 from collections.abc import Iterator
@@ -24,6 +28,7 @@ from narwhal.deployment.ssh import target as deploy
 from narwhal.deployment.supervision import DockerContainer, Observation, Supervisor
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
+from tests.deployment import fleet_files
 
 SHA = "c" * 64
 HAPROXY = "haproxy@sha256:" + "a" * 64
@@ -1147,3 +1152,54 @@ class _Units(Supervisor[DockerContainer]):
             return self.fleet.containers.pop("load-balancer", None) is not None
         self.fleet.units_exited.discard(self.unit(name))
         return self.fleet.units.pop(self.unit(name), None) is not None
+
+
+PAIR_INPUTS = (
+    "NARWHAL_STANDBY_ROUTER_SSH",
+    "NARWHAL_STANDBY_ROUTER_URL",
+    "NARWHAL_LOAD_BALANCER_URL",
+    "NARWHAL_WITNESS_URL",
+    "NARWHAL_HAPROXY_IMAGE",
+)
+
+
+SECOND_ENGINE_PORTS = {
+    "NARWHAL_NODE_2_ENGINE_PORT": "8002",
+    "NARWHAL_NODE_2_ATTEST_PORT": "9002",
+    "NARWHAL_NODE_2_KV_SIDE_CHANNEL_PORT": "5602",
+    "NARWHAL_NODE_2_UCX_TCP_PORT_RANGE": "20100-20199",
+}
+
+
+def one_host(env: dict[str, str]) -> dict[str, str]:
+    single = {name: value for name, value in env.items() if name not in PAIR_INPUTS}
+    return {**single, **SECOND_ENGINE_PORTS, "NARWHAL_NODE_2_SSH": single["NARWHAL_NODE_1_SSH"]}
+
+
+class DeployCase(unittest.TestCase):
+    """Run `narwhal deploy` against stubbed hosts from a fresh fleet in a temporary directory."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.fleet = Fleet(self.root)
+        self.run = self.fleet.run_directory
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(self.fleet.patched())
+        self.env = dict(self.fleet.env)
+        stack.enter_context(patch.dict(os.environ, self.env, clear=True))
+        cwd = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, cwd)
+
+    def deploy(self, action: str, *args: str) -> tuple[int, dict]:
+        out = io.StringIO()
+        self.stderr = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(self.stderr):
+            code = fleet_files.main(
+                ["deploy", action, "--run", str(self.run), *args, "--format", "json"]
+            )
+        return code, json.loads(out.getvalue())
+
+    def ran(self, result: dict) -> set[str]:
+        return set(result["data"]["ran"])

@@ -33,6 +33,7 @@ from narwhal.deployment.hosts import (
 from narwhal.deployment.launch_engine import checkpoint
 from tests.deployment import fleet_files
 from tests.deployment.deploy_hosts import environment
+from tests.deployment.sshd_fixtures import SSHD_LIKE
 
 PASSWORD = "synthetic-management-secret"
 
@@ -47,17 +48,6 @@ def askpass_answer(helper):
     finally:
         os.close(pipe)
 
-
-# bash runs a lone command in place of itself, as sshd's login shells do.
-SSHD_LIKE = """#!/usr/bin/env python3
-import os, subprocess, sys
-helper = os.environ.get("SSH_ASKPASS")
-if helper and subprocess.run([helper, "password:"], capture_output=True).stdout != %r:
-    sys.exit(255)
-shell = subprocess.Popen(["bash", "-c", sys.argv[-1]], start_new_session=True)
-status = shell.wait()
-sys.exit(255 if status < 0 else status)
-"""
 
 # A `timeout` that, like uutils coreutils on Ubuntu 25.10 and later, signals only its child.
 CHILD_ONLY_TIMEOUT = """#!/usr/bin/env python3

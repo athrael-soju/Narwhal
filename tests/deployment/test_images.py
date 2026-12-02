@@ -23,13 +23,9 @@ from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 from tests.deployment.fixtures import cuda_engine, launch_document, runtime
 from tests.deployment.fleet_files import main
+from tests.deployment.hardware_fixtures import SYNTHETIC_HARDWARE
 from tools.maintenance.check_publication import private_path
 
-SYNTHETIC_HARDWARE = {
-    "accelerator": "synthetic-gpu",
-    "accelerators_per_engine": 2,
-    "tensor_parallel": 2,
-}
 REVISION = "d" * 64
 PLATFORM = "linux/amd64"
 IMAGE_ID = "sha256:" + "e" * 64

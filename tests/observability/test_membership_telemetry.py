@@ -14,7 +14,7 @@ from narwhal.runtime.lifecycle import leave
 from narwhal.runtime.lifecycle.records import ValidationOutcome
 from narwhal.types import Request
 from tests import CONTROL_HEADERS
-from tests.runtime.test_join import NEW, JoinHarness
+from tests.runtime.join_harness import NEW, JoinHarness
 
 ROOT = Path(__file__).resolve().parents[2]
 DASHBOARD = ROOT / "src/narwhal/observability/stack/grafana-narwhal.json"

@@ -25,7 +25,7 @@ from narwhal.dev.template import _read_template
 from tests.fixtures import ROOT
 from tools.maintenance import fleet_fixtures
 
-from .test_dev_direct import MODEL_BYTES, Simulated, free_port_base
+from .dev_instances import MODEL_BYTES, Simulated, free_port_base
 
 INSTALLED = "direct-ernie45-03b-v1.json"
 

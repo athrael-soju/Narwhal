@@ -8,8 +8,7 @@ import yaml
 
 from narwhal.observability.stack import artifacts
 from tests.observability import promtool
-from tests.observability.test_engine_state_promql import SHIPPED
-from tests.observability.test_router_pair_promql import samples_test
+from tests.observability.promql_rules import SHIPPED, samples_test, series
 
 ROUTERS = ('instance="a:8000"', 'instance="b:8000"')
 ALERTS = [
@@ -31,10 +30,6 @@ def deployment_panel(title: str, ref: str = "A") -> str:
     ]
     [query] = [q for q in panel["data"]["spec"]["queries"] if q["spec"]["refId"] == ref]
     return str(query["spec"]["query"]["spec"]["expr"]).replace("$fleet", "fleet-a")
-
-
-def series(name: str, labels: str, values: str) -> list[str]:
-    return [f"      - series: {json.dumps(f'{name}{{{labels}}}')}", f"        values: {values!r}"]
 
 
 class DeploymentRowTests(unittest.TestCase):

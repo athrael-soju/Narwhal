@@ -5,7 +5,7 @@ import re
 
 from narwhal.serving.policy import ServingPolicy
 from narwhal.serving.saturation import SATURATED_TTFT_SHARE
-from tests.serving.test_http_accounting import HttpHarness
+from tests.serving.http_harness import HttpHarness
 
 
 def gauge(text, name):

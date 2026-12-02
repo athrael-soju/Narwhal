@@ -4,7 +4,7 @@ import unittest
 from narwhal.gateway import picker as p
 from narwhal.gateway import watch as w
 from narwhal.runtime import kubernetes_api as k
-from tests.gateway.test_picker import PODS, endpoint, lease, pod
+from tests.gateway.picker_fixtures import PODS, endpoint, lease, pod
 
 
 class ScriptedClient:

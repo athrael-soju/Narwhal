@@ -9,7 +9,7 @@ from narwhal.serving.policy import ServingPolicy
 from narwhal.serving.seats import decode_seats
 from narwhal.types import Phase, Request
 from tests.backends.fixtures.vllm import launch, nixl_config
-from tests.serving.test_http_accounting import HttpHarness
+from tests.serving.http_harness import HttpHarness
 
 
 class AttestedLeaseTests(unittest.TestCase):

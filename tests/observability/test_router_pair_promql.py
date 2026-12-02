@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 from narwhal.observability.stack import artifacts
 from tests.observability import promtool
-from tests.observability.test_engine_state_promql import SHIPPED
+from tests.observability.promql_rules import SHIPPED, samples_test
 
 STEP = 5
 LENGTH = 1200
@@ -194,18 +194,6 @@ def expr_test(expr: str, at: int, value: float | None) -> list[str]:
     ]
     if value is not None:
         lines += ["          - labels: '{}'", f"            value: {value}"]
-    return lines
-
-
-def samples_test(expr: str, at: int, expected: dict[str, float]) -> list[str]:
-    """Expect `expr` at `at` seconds to return exactly the `expected` labelled samples."""
-    lines = [
-        f"      - expr: {json.dumps(expr)}",
-        f"        eval_time: {at}s",
-        "        exp_samples:" + ("" if expected else " []"),
-    ]
-    for labels, value in sorted(expected.items()):
-        lines += [f"          - labels: {json.dumps(labels)}", f"            value: {value}"]
     return lines
 
 

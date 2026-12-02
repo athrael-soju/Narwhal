@@ -35,7 +35,7 @@ from narwhal.deployment.kubernetes import (
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.runtime import kubernetes_lease
 from tests.deployment import chart_fixtures
-from tests.deployment.test_helm_chart import CHART, ROOT
+from tests.deployment.chart_rendering import CHART, ROOT
 from tests.tools import HELM, needs_helm
 
 GROUP = contracts.API_GROUP
@@ -207,7 +207,7 @@ print(json.dumps(built()))
 
 
 def built() -> dict[str, Any]:
-    from tests.deployment.test_kubernetes_objects import INPUTS, OWNER, everything, fleet
+    from tests.deployment.fleet_objects import INPUTS, OWNER, everything, fleet
     from tools.maintenance import crd_schema, fleet_reference_doc
 
     placement = {f"engine-{n}": "node-a" for n in range(1, int(INPUTS["engines"]["count"]) + 1)}

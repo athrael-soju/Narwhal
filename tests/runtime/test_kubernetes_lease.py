@@ -20,7 +20,7 @@ from narwhal.runtime.standby import lease_renew_loop, standby_loop
 from narwhal.serving.app import create_app
 from tests import CONTROL_TOKEN, handoff_response
 from tests.deployment.kubernetes_cluster import LEASE, Clock, ObjectStore
-from tests.runtime.test_standby_shutdown import FleetCase
+from tests.runtime.standby_fleets import FleetCase
 
 NS = "fleet-a"
 NAME = "narwhal-router"

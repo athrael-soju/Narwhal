@@ -31,7 +31,7 @@ from narwhal.deployment.runner import (
     StaticTopology,
 )
 from tests.deployment import runner_harness
-from tests.deployment.test_hosts import SSHD_LIKE
+from tests.deployment.sshd_fixtures import SSHD_LIKE
 from tests.fixtures import ROOT
 
 TOPOLOGY = StaticTopology(

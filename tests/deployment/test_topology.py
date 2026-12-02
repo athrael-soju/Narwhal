@@ -13,7 +13,7 @@ from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.role_env import read_environment, write_environment
 from narwhal.deployment.ssh import target as deploy
 from narwhal.deployment.topology import Machine, layout, per_machine, placement
-from tests.deployment import test_discovery
+from tests.deployment import inspection_fakes
 
 
 def machine(name: str, gpus: int, *, hca: bool = False) -> Machine:
@@ -536,16 +536,16 @@ class NodeSelectionTests(unittest.TestCase):
 
 class DiscoveryFixtureTests(unittest.TestCase):
     def discover(self, env: dict, hcas: tuple = ()) -> tuple[dict, dict]:
-        class Inspection(test_discovery.FakeInspectionSSH):
+        class Inspection(inspection_fakes.FakeInspectionSSH):
             def run(self, host, stage, operation, script, payload=None, reason=None):
                 result = super().run(host, stage, operation, script, payload)
                 if operation == "inspect GPUs, interfaces and HCAs":
-                    return json.dumps(test_discovery.topology_observation(host.id, hcas))
+                    return json.dumps(inspection_fakes.topology_observation(host.id, hcas))
                 return result
 
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
-        env = {**test_discovery.environment(root), **env}
+        env = {**inspection_fakes.environment(root), **env}
         out = root / "discovery"
         with patch.object(discovery, "SSH", Inspection):
             derived = discovery.discover(env, out)

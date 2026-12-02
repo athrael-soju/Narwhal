@@ -38,22 +38,13 @@ from narwhal.profiling.store import ProfileStore
 from narwhal.types import Role
 from tests.fixtures import fleet, invalid_token_choices, profile
 from tests.profiling.fixtures import patched_profile_sweeps
+from tests.profiling.probe_stores import measured_store
 from tests.wire import routed
 from tools.measurement.simulated_engine import SimulatedEngine
 
 VLLM_METRICS = load_backend("vllm").metrics
 DIALECT = load_backend("vllm").dialect
 SGLANG_DIALECT = load_backend("sglang").dialect
-
-
-def measured_store(path, rows):
-    store = ProfileStore(path, load=False)
-    for row in rows:
-        store.put(row)
-    path.with_suffix(".samples.json").write_text(
-        json.dumps({"engines": {row.iid: {"profile": asdict(row)} for row in rows}})
-    )
-    return path
 
 
 class MeasuredStream(httpx.AsyncByteStream):

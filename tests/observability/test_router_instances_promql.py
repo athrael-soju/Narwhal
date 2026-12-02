@@ -3,7 +3,7 @@ import unittest
 
 from narwhal.observability.stack import artifacts
 from tests.observability import promtool
-from tests.observability.test_engine_state_promql import SHIPPED
+from tests.observability.promql_rules import SHIPPED
 
 LENGTH = 130
 # The range end and length that stand in for Grafana's end() and $__range.

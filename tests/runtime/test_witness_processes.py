@@ -15,7 +15,7 @@ from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from narwhal.runtime.standby import LEASE_LOST_EXIT
 from narwhal.runtime.witness import StateFile
 from tests import CONTROL_TOKEN
-from tests.serving import test_control_token_processes as harness
+from tests.serving import router_processes as harness
 
 # The pair's timings: a 2 s deadline after each renewal, and a takeover after 3 missed probes.
 TTL_S = 3.0
@@ -151,7 +151,9 @@ class WitnessPairTests(unittest.TestCase):
         cls.root = Path(cls.folder.name)
         cls.engine_processes = harness.Processes(cls.root)
         try:
-            harness.RouterProcessTests.start_engines.__func__(cls)
+            cls.engines, cls.payloads = harness.start_simulated_engines(
+                cls.engine_processes, cls.root, harness.ENGINES
+            )
         except BaseException:
             cls.engine_processes.stop()
             cls.folder.cleanup()
@@ -237,7 +239,10 @@ class WitnessPairTests(unittest.TestCase):
         process = self.processes.start(
             argv,
             name,
-            {harness.KEY_VARIABLE: harness.ENGINE_KEY, ROUTER_TOKEN_ENV: CONTROL_TOKEN},
+            {
+                harness.KEY_VARIABLE: harness.ENGINE_KEY,
+                ROUTER_TOKEN_ENV: CONTROL_TOKEN,
+            },
         )
         self.processes.wait_for(f"{self.urls[name]}/health", process, name)
 

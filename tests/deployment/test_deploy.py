@@ -43,7 +43,13 @@ from narwhal.profiling.calibration import MIN_SAMPLES_PER_GROUP
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 from tests.deployment import deploy_hosts, fleet_files
-from tests.deployment.deploy_hosts import Fleet
+from tests.deployment.deploy_hosts import (
+    PAIR_INPUTS,
+    SECOND_ENGINE_PORTS,
+    DeployCase,
+    Fleet,
+    one_host,
+)
 from tools.maintenance import fake_release
 
 ENGINES = ("engine-1", "engine-2")
@@ -98,32 +104,7 @@ def every_stage() -> set[str]:
     return keys
 
 
-class DeployTests(unittest.TestCase):
-    def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
-        self.fleet = Fleet(self.root)
-        self.run = self.fleet.run_directory
-        stack = contextlib.ExitStack()
-        self.addCleanup(stack.close)
-        stack.enter_context(self.fleet.patched())
-        self.env = dict(self.fleet.env)
-        stack.enter_context(patch.dict(os.environ, self.env, clear=True))
-        cwd = os.getcwd()
-        os.chdir(self.root)
-        self.addCleanup(os.chdir, cwd)
-
-    def deploy(self, action: str, *args: str) -> tuple[int, dict]:
-        out = io.StringIO()
-        self.stderr = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(self.stderr):
-            code = fleet_files.main(
-                ["deploy", action, "--run", str(self.run), *args, "--format", "json"]
-            )
-        return code, json.loads(out.getvalue())
-
-    def ran(self, result: dict) -> set[str]:
-        return set(result["data"]["ran"])
-
+class DeployTests(DeployCase):
     def test_a_fleet_file_sets_up_no_fleet_control(self):
         control = {
             "NARWHAL_CONTROL_METRICS_URL": "http://127.0.0.1:8020",
@@ -2826,28 +2807,6 @@ class LayoutTests(unittest.TestCase):
         for layout, expected in cases:
             with self.subTest(expected=expected):
                 self.assertIn(expected, ssh_inputs.survival(layout))
-
-
-PAIR_INPUTS = (
-    "NARWHAL_STANDBY_ROUTER_SSH",
-    "NARWHAL_STANDBY_ROUTER_URL",
-    "NARWHAL_LOAD_BALANCER_URL",
-    "NARWHAL_WITNESS_URL",
-    "NARWHAL_HAPROXY_IMAGE",
-)
-
-
-SECOND_ENGINE_PORTS = {
-    "NARWHAL_NODE_2_ENGINE_PORT": "8002",
-    "NARWHAL_NODE_2_ATTEST_PORT": "9002",
-    "NARWHAL_NODE_2_KV_SIDE_CHANNEL_PORT": "5602",
-    "NARWHAL_NODE_2_UCX_TCP_PORT_RANGE": "20100-20199",
-}
-
-
-def one_host(env: dict[str, str]) -> dict[str, str]:
-    single = {name: value for name, value in env.items() if name not in PAIR_INPUTS}
-    return {**single, **SECOND_ENGINE_PORTS, "NARWHAL_NODE_2_SSH": single["NARWHAL_NODE_1_SSH"]}
 
 
 class SingleRouterTests(unittest.TestCase):

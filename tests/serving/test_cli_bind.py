@@ -10,7 +10,7 @@ from fastapi import FastAPI
 
 from narwhal.cli import serve
 from narwhal.runtime.standby import LEASE_LOST_EXIT
-from tests.runtime.test_listeners import listener
+from tests.runtime.listeners import listener
 
 
 class RouterBindTests(unittest.TestCase):

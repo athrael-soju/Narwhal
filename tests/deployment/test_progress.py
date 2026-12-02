@@ -26,8 +26,7 @@ from narwhal.deployment.deploy_graph import (
 from narwhal.deployment.runner import Decision, Observer, Runner, StageFailed
 from narwhal.deployment.ssh import target as deploy
 from tests.deployment import fleet_files, runner_harness
-from tests.deployment.deploy_hosts import Fleet
-from tests.deployment.test_deploy import one_host
+from tests.deployment.deploy_hosts import Fleet, one_host
 
 ENGINES = tuple(f"engine-{number}" for number in range(1, 9))
 ABSENT = (MODEL_FETCH, ROUTER_PAIR, TRANSFER_MEASUREMENT)

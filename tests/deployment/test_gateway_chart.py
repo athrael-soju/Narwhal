@@ -6,7 +6,7 @@ from narwhal.deployment import balancer
 from narwhal.deployment.kubernetes import objects
 from tests import source_tree
 from tests.deployment import chart_fixtures
-from tests.deployment.test_helm_chart import CHART, Rendering, pod_templates, rules
+from tests.deployment.chart_rendering import CHART, Rendering, pod_templates, rules
 from tests.tools import needs_helm
 
 PICKER = "fleet-endpoint-picker"

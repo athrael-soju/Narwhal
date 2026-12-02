@@ -18,7 +18,7 @@ from narwhal.profiling.probe import cli as profile_cli
 from narwhal.profiling.store import ProfileStore
 from narwhal.types import Role
 from tests.fixtures import calibration_document, fleet, profile
-from tests.profiling.test_profile_probe import measured_store
+from tests.profiling.probe_stores import measured_store
 
 DIGEST = "sha256:" + "a" * 64
 OTHER = "sha256:" + "b" * 64

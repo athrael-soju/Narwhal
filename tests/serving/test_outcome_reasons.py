@@ -14,7 +14,7 @@ from narwhal.serving.lifecycle import RequestLifecycle
 from narwhal.serving.outcomes import OUTCOME_REASONS, error_response, failure_reason
 from narwhal.serving.policy import ServingPolicy
 from tests.fixtures import fleet
-from tests.serving.test_http_accounting import HttpHarness
+from tests.serving.http_harness import HttpHarness
 
 FAST_RETRY = {"retry_base_s": 0.001, "retry_cap_s": 0.001}
 QUEUED = {

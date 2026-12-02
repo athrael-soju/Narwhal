@@ -18,7 +18,7 @@ from narwhal.serving.app import create_app
 from narwhal.types import Role
 from tests import CONTROL_TOKEN
 from tests.fixtures import calibration_document
-from tests.runtime.test_standby_shutdown import FleetCase
+from tests.runtime.standby_fleets import FleetCase
 
 JOINED = EngineSpec("x", "http://joined", Role.PREFILL)
 DIGEST = "sha256:" + "a" * 64
