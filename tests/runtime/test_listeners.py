@@ -15,7 +15,12 @@ def held(host, *free, v6only=None):
         with listener(host, v6only=v6only) as port:
             try:
                 for address in free:
-                    with listener(address, v6only=1 if ":" in address else None, port=port):
+                    with listener(
+                        address,
+                        v6only=1 if ":" in address else None,
+                        port=port,
+                        allow_wildcard=True,
+                    ):
                         pass
             except OSError as error:
                 if error.errno != errno.EADDRINUSE:
@@ -45,7 +50,7 @@ class ListenerBindTests(unittest.TestCase):
 
     def test_ipv4_wildcard_conflicts_with_specific_listener(self):
         for occupied, requested in (("127.0.0.2", "0.0.0.0"), ("0.0.0.0", "127.0.0.2")):
-            with listener(occupied) as port:
+            with listener(occupied, allow_wildcard=True) as port:
                 for check in (check_http_bind, check_engine_bind):
                     with self.subTest(occupied=occupied, check=check.__name__):
                         with self.assertRaises(OSError) as failure:
