@@ -13,6 +13,7 @@ import sys
 import time
 
 import uvicorn
+from fastapi import FastAPI
 from uvicorn.config import STARTUP_FAILURE
 
 from .cli_support import add_version_argument, failure
@@ -68,6 +69,64 @@ def _first_start(lease: RouterLease, args: argparse.Namespace) -> bool:
 
 def serve(argv: list[str] | None = None) -> int:
     """Run the serving CLI."""
+    ap = _parser()
+    args = ap.parse_args(argv if argv is not None else sys.argv[1:])
+    if not 0 <= args.port <= 65535:
+        ap.error(f"--port must be between 0 and 65535, got {args.port}")
+    if args.max_concurrent is not None and args.max_concurrent < 1:
+        ap.error(f"--max-concurrent must be at least 1, got {args.max_concurrent}")
+    # uvicorn counts this forward from SIGTERM.
+    if args.graceful_timeout is not None and args.graceful_timeout < 0:
+        ap.error(f"--graceful-timeout cannot be negative, got {args.graceful_timeout}")
+    if not (math.isfinite(args.shutdown_drain) and args.shutdown_drain >= 0):
+        ap.error(f"--shutdown-drain must be finite and nonnegative, got {args.shutdown_drain}")
+
+    _configure_logging(args.log_level)
+    if (error := _port_in_use(args.port, args.host)) is not None:
+        return failure("narwhal-serve", f"bind {args.host}:{args.port}", OSError(error), 1)
+
+    try:
+        cfg = FleetConfig.load(args.fleet)
+    except (OSError, ValueError) as exc:
+        return failure("narwhal-serve", f"load fleet {args.fleet}", exc, 2)
+    if args.max_concurrent is not None and args.max_concurrent > cfg.max_connections:
+        ap.error(
+            f"--max-concurrent {args.max_concurrent} exceeds the fleet's "
+            f"max_connections {cfg.max_connections}: admission would outrun the dispatch pool"
+        )
+    if args.resume:
+        cfg.resume = True
+    options = _lease_options(ap, args)
+    router_id = args.router_id or f"{socket.gethostname()}:{args.port}"
+    try:
+        token = read_token()
+        lease = options.build(new_holder(router_id), token)
+    except (OSError, ValueError) as exc:
+        return failure("narwhal-serve", f"configure router from {args.fleet}", exc, 2)
+    # A first start claims the lease; if another router claims it first, this router shadows it.
+    claim_first = bool(args.first_start_primary and lease and _first_start(lease, args))
+    try:
+        app = create_app(
+            cfg,
+            max_concurrent=args.max_concurrent,
+            journal_path=args.journal or None,
+            standby_of=args.standby_of.rstrip("/") or None,
+            claim_first=claim_first,
+            standby_probe_interval_s=args.standby_probe_interval,
+            standby_takeover_after=args.standby_takeover_after,
+            standby_max_handoff_age_s=args.standby_max_handoff_age,
+            router_id=router_id,
+            lease=lease,
+            lease_renew_interval_s=args.lease_renew_interval,
+            control_token=token,
+            deployment_status=args.deployment_status or None,
+        )
+    except (OSError, ValueError) as exc:
+        return failure("narwhal-serve", f"configure router from {args.fleet}", exc, 2)
+    return _run(app, cfg, args)
+
+
+def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Run Narwhal over a disaggregated engine fleet")
     add_version_argument(ap)
     ap.add_argument("--fleet", required=True, help="fleet config JSON")
@@ -204,39 +263,23 @@ def serve(argv: list[str] | None = None) -> int:
         action="store_true",
         help="restore roles, breaker holds, and counters from the last state handoff",
     )
-    args = ap.parse_args(argv if argv is not None else sys.argv[1:])
-    if not 0 <= args.port <= 65535:
-        ap.error(f"--port must be between 0 and 65535, got {args.port}")
-    if args.max_concurrent is not None and args.max_concurrent < 1:
-        ap.error(f"--max-concurrent must be at least 1, got {args.max_concurrent}")
-    # uvicorn counts this forward from SIGTERM.
-    if args.graceful_timeout is not None and args.graceful_timeout < 0:
-        ap.error(f"--graceful-timeout cannot be negative, got {args.graceful_timeout}")
-    if not (math.isfinite(args.shutdown_drain) and args.shutdown_drain >= 0):
-        ap.error(f"--shutdown-drain must be finite and nonnegative, got {args.shutdown_drain}")
+    return ap
 
+
+def _configure_logging(level: str) -> None:
+    """Log at `level`, keeping the per-request httpx lines below DEBUG."""
     logging.basicConfig(
-        level=LOG_LEVELS[args.log_level],
+        level=LOG_LEVELS[level],
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     # httpx logs one INFO line per engine leg, and httpx2 one per Kubernetes Lease request.
-    if LOG_LEVELS[args.log_level] != "DEBUG":
+    if LOG_LEVELS[level] != "DEBUG":
         for name in ("httpx", "httpx2"):
             logging.getLogger(name).setLevel(logging.WARNING)
-    if (error := _port_in_use(args.port, args.host)) is not None:
-        return failure("narwhal-serve", f"bind {args.host}:{args.port}", OSError(error), 1)
 
-    try:
-        cfg = FleetConfig.load(args.fleet)
-    except (OSError, ValueError) as exc:
-        return failure("narwhal-serve", f"load fleet {args.fleet}", exc, 2)
-    if args.max_concurrent is not None and args.max_concurrent > cfg.max_connections:
-        ap.error(
-            f"--max-concurrent {args.max_concurrent} exceeds the fleet's "
-            f"max_connections {cfg.max_connections}: admission would outrun the dispatch pool"
-        )
-    if args.resume:
-        cfg.resume = True
+
+def _lease_options(ap: argparse.ArgumentParser, args: argparse.Namespace) -> LeaseOptions:
+    """Return the lease options, or exit on an invalid standby or lease flag."""
     for name in ("standby_probe_interval", "standby_max_handoff_age"):
         value = getattr(args, name)
         if value is not None and not math.isfinite(value):
@@ -267,32 +310,11 @@ def serve(argv: list[str] | None = None) -> int:
         )
     if args.first_start_primary and not args.standby_of:
         ap.error("--first-start-primary requires --standby-of")
-    router_id = args.router_id or f"{socket.gethostname()}:{args.port}"
-    try:
-        token = read_token()
-        lease = options.build(new_holder(router_id), token)
-    except (OSError, ValueError) as exc:
-        return failure("narwhal-serve", f"configure router from {args.fleet}", exc, 2)
-    # A first start claims the lease; if another router claims it first, this router shadows it.
-    claim_first = bool(args.first_start_primary and lease and _first_start(lease, args))
-    try:
-        app = create_app(
-            cfg,
-            max_concurrent=args.max_concurrent,
-            journal_path=args.journal or None,
-            standby_of=args.standby_of.rstrip("/") or None,
-            claim_first=claim_first,
-            standby_probe_interval_s=args.standby_probe_interval,
-            standby_takeover_after=args.standby_takeover_after,
-            standby_max_handoff_age_s=args.standby_max_handoff_age,
-            router_id=router_id,
-            lease=lease,
-            lease_renew_interval_s=args.lease_renew_interval,
-            control_token=token,
-            deployment_status=args.deployment_status or None,
-        )
-    except (OSError, ValueError) as exc:
-        return failure("narwhal-serve", f"configure router from {args.fleet}", exc, 2)
+    return options
+
+
+def _run(app: FastAPI, cfg: FleetConfig, args: argparse.Namespace) -> int:
+    """Serve `app` until it stops; return the router's exit status."""
     config = uvicorn.Config(
         app,
         host=args.host,

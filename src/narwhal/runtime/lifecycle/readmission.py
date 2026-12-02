@@ -57,166 +57,238 @@ async def validate_readmission(
 
     A `candidate` is an engine outside the snapshot that asks to join; `engines` must name only it.
     """
-    outcome = ValidationOutcome()
-    store = router.profiles if profiles is None else profiles
-    cfg: FleetConfig = router.cfg
-    contract = cfg.engine_contract
-    if cfg.engine_restart_policy == "whole_wave":
-        if not wave or set(engines) != set(router.membership.ids):
-            for iid in engines:
-                outcome.fail(iid, "engine_restart_policy requires whole-wave readmission")
+    gates = _Readmission(router, engines, wave, transport, candidate, profiles)
+    return await gates.run()
+
+
+class _Readmission:
+    """The readmission gates of one request, in order, recording into one outcome."""
+
+    def __init__(
+        self,
+        router: NarwhalRouter,
+        engines: list[str],
+        wave: bool,
+        transport: httpx.AsyncBaseTransport | None,
+        candidate: EngineSpec | None,
+        profiles: ProfileStore | None,
+    ) -> None:
+        self.router = router
+        self.engines = engines
+        self.wave = wave
+        self.transport = transport
+        self.candidate = candidate
+        self.store = router.profiles if profiles is None else profiles
+        self.cfg: FleetConfig = router.cfg
+        self.outcome = ValidationOutcome()
+        self.by_id: dict[str, EngineSpec] = {}
+        self.targets: list[EngineSpec] = []
+        self.participants: list[EngineSpec] = []
+        self.pairs: list[tuple[str, str]] = []
+        self.identities: dict[str, EngineIdentity] = {}
+        self.fingerprint = ""
+
+    async def run(self) -> ValidationOutcome:
+        """Return the outcome; stop at the first gate that fails."""
+        outcome = self.outcome
+        if not self._policy_allows() or not self._plan():
             return outcome
-        if any(
-            not router.lifecycle.records[iid].restart_required
-            or router.lifecycle.records[iid].old_process_start is None
-            for iid in engines
-        ):
-            for iid in engines:
-                outcome.fail(iid, "whole-wave recovery requires recorded pre-restart identities")
+        # A readmitted engine regains the engine credential only once its attestation verifies.
+        for spec in self.targets:
+            self.router.trust.revoke(spec.url)
+        loaded: dict[str, dict[str, Any]] = {}
+        async with httpx.AsyncClient(
+            timeout=self.cfg.health_timeout_s, transport=self.transport
+        ) as client:
+            for spec in self.participants:
+                await self._attest(client, spec, loaded)
+            self._compare_models(loaded)
+            for spec in self.targets:
+                await self._check_target(client, spec)
+        if outcome.failures:
             return outcome
-    if contract is None or cfg.contract_missing():
-        for iid in engines:
-            outcome.fail(iid, "readmission requires a complete engine_contract")
+        body = {
+            "model": self.cfg.model,
+            "prompt": "narwhal lifecycle fabric check",
+            "max_tokens": 2,
+            "temperature": 0.0,
+            **self.router.engines.dialect.decode_probe_extras(2),
+        }
+        if not self._fabric_pairs():
+            return outcome
+        for source, target in self.pairs:
+            if not await self._handoff(source, target, body):
+                return outcome
+        if outcome.failures:
+            return outcome
+        for spec in self.targets:
+            if not await self.router.engines.healthy(spec.url):
+                outcome.fail(spec.iid, "final health failed after fabric validation")
+            else:
+                outcome.ok(spec.iid, "final health")
+        await self._identities_unchanged()
         return outcome
 
-    by_id = router.membership.by_id()
-    if candidate is not None:
-        if wave or engines != [candidate.iid]:
-            raise LifecycleError("a joining engine is validated alone")
-        by_id[candidate.iid] = candidate
-    targets = [by_id[iid] for iid in engines]
-    if wave:
-        participants = list(router.membership)
-        pairs = validation_pairs(participants)
-    else:
-        live = router.scheduler.live_instances(exclude=set(engines))
-        if router.scheduler.availability.roles_bound:
-            role = (
-                candidate.role
-                if candidate is not None
-                else router.monitor.instances[targets[0].iid].role
-            )
-            pairs = role_bound_pairs(targets[0].iid, role, live)
-            if not pairs:
-                for iid in engines:
-                    outcome.fail(iid, "fabric validation requires a peer in the opposite role")
-                return outcome
-        else:
-            try:
-                pairs = _single_pairs(targets[0], [by_id[inst.iid] for inst in live])
-            except LifecycleError as exc:
-                outcome.fail(targets[0].iid, str(exc))
-                return outcome
-        peer_ids = {iid for pair in pairs for iid in pair} - set(engines)
-        participants = targets + [by_id[iid] for iid in sorted(peer_ids)]
+    def _fail_all(self, reason: str) -> bool:
+        for iid in self.engines:
+            self.outcome.fail(iid, reason)
+        return False
 
-    participant_ids = {spec.iid for spec in participants}
-    if len(router.membership) == 1 and candidate is None:
-        outcome.ok(engines[0], "fabric not applicable: single-engine fleet")
-    elif len(participant_ids) < 2 or not pairs:
-        for iid in engines:
-            outcome.fail(iid, "fabric validation requires an eligible peer")
-        return outcome
-
-    timeout = cfg.health_timeout_s
-    identities: dict[str, EngineIdentity] = {}
-    loaded: dict[str, dict[str, Any]] = {}
-    # A readmitted engine regains the engine credential only once its attestation verifies.
-    for spec in targets:
-        router.trust.revoke(spec.url)
-    async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
-        for spec in participants:
-            if not await router.engines.healthy(spec.url):
-                outcome.fail(spec.iid, "health did not answer 200")
-                continue
-            outcome.ok(spec.iid, "health")
-            if not spec.attestation_url:
-                router.trust.revoke(spec.url)
-                outcome.fail(spec.iid, "attestation_url is not configured")
-                continue
-            try:
-                response = await client.get(spec.attestation_url)
-                response.raise_for_status()
-                payload = response.json()
-            except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-                router.trust.revoke(spec.url)
-                outcome.fail(spec.iid, f"attestation unreadable: {type(exc).__name__}")
-                continue
-            try:
-                attested = await attest_member(
-                    router,
-                    spec,
-                    transport=transport,
-                    payload=payload,
-                    identify=fetch_spec_identity,
-                )
-            except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-                router.trust.revoke(spec.url)
-                outcome.fail(spec.iid, f"process identity unreadable: {type(exc).__name__}")
-                continue
-            identity = attested.identity
-            identities[spec.iid] = identity
-            previous = router.lifecycle.process_starts.get(spec.iid)
-            if (
-                spec.iid not in engines
-                and previous is not None
-                and (identity.process_start_time_seconds != previous)
+    def _policy_allows(self) -> bool:
+        """Return whether the restart policy and engine contract permit this readmission."""
+        router, engines = self.router, self.engines
+        if self.cfg.engine_restart_policy == "whole_wave":
+            if not self.wave or set(engines) != set(router.membership.ids):
+                return self._fail_all("engine_restart_policy requires whole-wave readmission")
+            if any(
+                not router.lifecycle.records[iid].restart_required
+                or router.lifecycle.records[iid].old_process_start is None
+                for iid in engines
             ):
-                router.trust.revoke(spec.url)
-                router.scheduler.eject(spec.iid, "process_identity")
-                outcome.fail(spec.iid, "peer process changed before readmission")
-            if attested.failures:
-                # No request with the credential goes to an engine whose attestation failed.
-                outcome.fail(spec.iid, "attestation: " + "; ".join(attested.failures))
-                continue
-            if spec.iid in engines or spec.iid not in router.scheduler.ejected:
-                router.trust.grant(spec.url, identity.process_start_time_seconds)
-            outcome.ok(spec.iid, f"attestation {contract.fingerprint()}")
-            if spec.iid in engines:
-                loaded[spec.iid] = model_identity(attested_launch(payload))
-            router.attested(spec.iid, payload, candidate=spec is candidate)
-            # The fabric check runs in the router's role; a joining engine runs in its spec's role.
-            if spec is candidate:
-                switched = await router.switch_spec_role(spec, spec.role)
-            elif spec.iid in engines:
-                switched = await router.resume_role(spec.iid)
-            else:
-                switched = None
-            if switched:
-                outcome.fail(spec.iid, f"role switch failed: {switched}")
-            problems = profile_generation_problems(
-                store, spec.iid, binding_digest(payload), contract=True
-            )
-            for problem in problems:
-                outcome.fail(spec.iid, problem)
-            if not problems:
-                outcome.ok(spec.iid, "profile generation")
-            if not router.trust.allows(spec.url):
-                outcome.fail(spec.iid, "engine is not attested for its current process")
-                continue
-            try:
-                headers = router.engines._auth(None, spec.url)
-                models = await client.get(
-                    f"{spec.url}/v1/models",
-                    headers=headers,
-                    extensions=router.engines.guard(spec.url, headers),
+                return self._fail_all(
+                    "whole-wave recovery requires recorded pre-restart identities"
                 )
-                models.raise_for_status()
-                names = [entry["id"] for entry in models.json().get("data", [])]
-            except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-                outcome.fail(spec.iid, f"model list unreadable: {type(exc).__name__}")
-            else:
-                if cfg.model not in names:
-                    outcome.fail(spec.iid, f"serves {names}, expected {cfg.model}")
-                else:
-                    outcome.ok(spec.iid, "model")
+        contract = self.cfg.engine_contract
+        if contract is None or self.cfg.contract_missing():
+            return self._fail_all("readmission requires a complete engine_contract")
+        self.fingerprint = contract.fingerprint()
+        return True
 
-        # Each named engine attests the model identity of every live member, or of its named peers.
-        scheduler = router.scheduler
+    def _plan(self) -> bool:
+        """Choose the participants and fabric pairs; return whether validation can proceed."""
+        router, engines, candidate = self.router, self.engines, self.candidate
+        by_id = self.by_id = router.membership.by_id()
+        if candidate is not None:
+            if self.wave or engines != [candidate.iid]:
+                raise LifecycleError("a joining engine is validated alone")
+            by_id[candidate.iid] = candidate
+        targets = self.targets = [by_id[iid] for iid in engines]
+        if self.wave:
+            self.participants = list(router.membership)
+            self.pairs = validation_pairs(self.participants)
+        else:
+            live = router.scheduler.live_instances(exclude=set(engines))
+            if router.scheduler.availability.roles_bound:
+                role = (
+                    candidate.role
+                    if candidate is not None
+                    else router.monitor.instances[targets[0].iid].role
+                )
+                self.pairs = role_bound_pairs(targets[0].iid, role, live)
+                if not self.pairs:
+                    return self._fail_all("fabric validation requires a peer in the opposite role")
+            else:
+                try:
+                    self.pairs = _single_pairs(targets[0], [by_id[inst.iid] for inst in live])
+                except LifecycleError as exc:
+                    self.outcome.fail(targets[0].iid, str(exc))
+                    return False
+            peer_ids = {iid for pair in self.pairs for iid in pair} - set(engines)
+            self.participants = targets + [by_id[iid] for iid in sorted(peer_ids)]
+        participant_ids = {spec.iid for spec in self.participants}
+        if len(router.membership) == 1 and candidate is None:
+            self.outcome.ok(engines[0], "fabric not applicable: single-engine fleet")
+        elif len(participant_ids) < 2 or not self.pairs:
+            return self._fail_all("fabric validation requires an eligible peer")
+        return True
+
+    async def _attest(
+        self, client: httpx.AsyncClient, spec: EngineSpec, loaded: dict[str, dict[str, Any]]
+    ) -> None:
+        """Check a participant's health, attestation, role, profile generation and model."""
+        router, outcome, engines = self.router, self.outcome, self.engines
+        if not await router.engines.healthy(spec.url):
+            outcome.fail(spec.iid, "health did not answer 200")
+            return
+        outcome.ok(spec.iid, "health")
+        if not spec.attestation_url:
+            router.trust.revoke(spec.url)
+            outcome.fail(spec.iid, "attestation_url is not configured")
+            return
+        try:
+            response = await client.get(spec.attestation_url)
+            response.raise_for_status()
+            payload = response.json()
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            router.trust.revoke(spec.url)
+            outcome.fail(spec.iid, f"attestation unreadable: {type(exc).__name__}")
+            return
+        try:
+            attested = await attest_member(
+                router,
+                spec,
+                transport=self.transport,
+                payload=payload,
+                identify=fetch_spec_identity,
+            )
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            router.trust.revoke(spec.url)
+            outcome.fail(spec.iid, f"process identity unreadable: {type(exc).__name__}")
+            return
+        identity = attested.identity
+        self.identities[spec.iid] = identity
+        previous = router.lifecycle.process_starts.get(spec.iid)
+        if (
+            spec.iid not in engines
+            and previous is not None
+            and (identity.process_start_time_seconds != previous)
+        ):
+            router.trust.revoke(spec.url)
+            router.scheduler.eject(spec.iid, "process_identity")
+            outcome.fail(spec.iid, "peer process changed before readmission")
+        if attested.failures:
+            # No request with the credential goes to an engine whose attestation failed.
+            outcome.fail(spec.iid, "attestation: " + "; ".join(attested.failures))
+            return
+        if spec.iid in engines or spec.iid not in router.scheduler.ejected:
+            router.trust.grant(spec.url, identity.process_start_time_seconds)
+        outcome.ok(spec.iid, f"attestation {self.fingerprint}")
+        if spec.iid in engines:
+            loaded[spec.iid] = model_identity(attested_launch(payload))
+        router.attested(spec.iid, payload, candidate=spec is self.candidate)
+        # The fabric check runs in the router's role; a joining engine runs in its spec's role.
+        if spec is self.candidate:
+            switched = await router.switch_spec_role(spec, spec.role)
+        elif spec.iid in engines:
+            switched = await router.resume_role(spec.iid)
+        else:
+            switched = None
+        if switched:
+            outcome.fail(spec.iid, f"role switch failed: {switched}")
+        problems = profile_generation_problems(
+            self.store, spec.iid, binding_digest(payload), contract=True
+        )
+        for problem in problems:
+            outcome.fail(spec.iid, problem)
+        if not problems:
+            outcome.ok(spec.iid, "profile generation")
+        if not router.trust.allows(spec.url):
+            outcome.fail(spec.iid, "engine is not attested for its current process")
+            return
+        try:
+            headers = router.engines._auth(None, spec.url)
+            models = await client.get(
+                f"{spec.url}/v1/models",
+                headers=headers,
+                extensions=router.engines.guard(spec.url, headers),
+            )
+            models.raise_for_status()
+            names = [entry["id"] for entry in models.json().get("data", [])]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            outcome.fail(spec.iid, f"model list unreadable: {type(exc).__name__}")
+        else:
+            if self.cfg.model not in names:
+                outcome.fail(spec.iid, f"serves {names}, expected {self.cfg.model}")
+            else:
+                outcome.ok(spec.iid, "model")
+
+    def _compare_models(self, loaded: dict[str, dict[str, Any]]) -> None:
+        """Check each named engine's model against every live member, or its named peers."""
+        router, scheduler = self.router, self.router.scheduler
         references = {
             iid: model_identity(router.launches[iid])
             for iid in router.membership.ids
-            if iid not in engines
+            if iid not in self.engines
             and iid in router.launches
             and iid not in scheduler.ejected
             and iid not in scheduler.draining
@@ -225,79 +297,82 @@ async def validate_readmission(
             for iid, model in loaded.items():
                 compared = {**references, iid: model} if references else loaded
                 if disagreement := model_disagreement(compared):
-                    outcome.fail(iid, f"model identity: {disagreement}")
+                    self.outcome.fail(iid, f"model identity: {disagreement}")
                 else:
-                    outcome.ok(iid, "model identity")
+                    self.outcome.ok(iid, "model identity")
 
-        for spec in targets:
-            target_identity = identities.get(spec.iid)
-            record = router.lifecycle.records.get(spec.iid)
-            restart_required = record is not None and record.restart_required
-            if target_identity is None:
-                continue
-            if restart_required and target_identity.process_start_time_seconds <= float(
-                (record.old_process_start if record is not None else None) or 0.0
-            ):
-                outcome.fail(spec.iid, "engine process did not restart after drain")
-                continue
-            outcome.starts[spec.iid] = target_identity.process_start_time_seconds
-            outcome.ok(
-                spec.iid,
-                "new process identity" if restart_required else "process identity",
+    async def _check_target(self, client: httpx.AsyncClient, spec: EngineSpec) -> None:
+        """Check that a target restarted when it had to, and that it generates."""
+        router, outcome, cfg = self.router, self.outcome, self.cfg
+        target_identity = self.identities.get(spec.iid)
+        record = router.lifecycle.records.get(spec.iid)
+        restart_required = record is not None and record.restart_required
+        if target_identity is None:
+            return
+        if restart_required and target_identity.process_start_time_seconds <= float(
+            (record.old_process_start if record is not None else None) or 0.0
+        ):
+            outcome.fail(spec.iid, "engine process did not restart after drain")
+            return
+        outcome.starts[spec.iid] = target_identity.process_start_time_seconds
+        outcome.ok(
+            spec.iid,
+            "new process identity" if restart_required else "process identity",
+        )
+        if router.engines.kv.concurrent or not router.trust.allows(spec.url):
+            # An engine with concurrent legs serves only paired legs; the fabric pairs generate.
+            return
+        router.monitor.sent(spec.iid)
+        try:
+            headers = router.engines._auth(None, spec.url)
+            response = await client.post(
+                f"{spec.url}/v1/completions",
+                headers=headers,
+                extensions=router.engines.guard(spec.url, headers),
+                json={
+                    "model": cfg.model,
+                    "prompt": "narwhal lifecycle generation check",
+                    "max_tokens": 1,
+                    "temperature": 0.0,
+                    "stream": False,
+                },
+                timeout=cfg.prefill_timeout_s,
             )
-            if router.engines.kv.concurrent or not router.trust.allows(spec.url):
-                # An engine with concurrent legs serves only paired legs; the fabric pairs generate.
-                continue
-            router.monitor.sent(spec.iid)
-            try:
-                headers = router.engines._auth(None, spec.url)
-                response = await client.post(
-                    f"{spec.url}/v1/completions",
-                    headers=headers,
-                    extensions=router.engines.guard(spec.url, headers),
-                    json={
-                        "model": cfg.model,
-                        "prompt": "narwhal lifecycle generation check",
-                        "max_tokens": 1,
-                        "temperature": 0.0,
-                        "stream": False,
-                    },
-                    timeout=cfg.prefill_timeout_s,
-                )
-                response.raise_for_status()
-                choices = response.json().get("choices")
-                if not isinstance(choices, list) or not choices:
-                    raise ValueError("completion has no choices")
-            except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-                outcome.fail(spec.iid, f"generation failed: {type(exc).__name__}")
-            else:
-                outcome.ok(spec.iid, "generation")
+            response.raise_for_status()
+            choices = response.json().get("choices")
+            if not isinstance(choices, list) or not choices:
+                raise ValueError("completion has no choices")
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            outcome.fail(spec.iid, f"generation failed: {type(exc).__name__}")
+        else:
+            outcome.ok(spec.iid, "generation")
 
-    if outcome.failures:
-        return outcome
-
-    async def identities_unchanged() -> bool:
+    async def _identities_unchanged(self) -> bool:
+        """Return whether every participant still runs the process and attestation it had."""
+        router, outcome, cfg = self.router, self.outcome, self.cfg
         identity_failed = False
-        for spec in participants:
+        for spec in self.participants:
             try:
-                async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
+                async with httpx.AsyncClient(
+                    timeout=cfg.health_timeout_s, transport=self.transport
+                ) as client:
                     response = await client.get(spec.attestation_url)
                     response.raise_for_status()
                 payload = response.json()
                 attested = await attest_member(
                     router,
                     spec,
-                    transport=transport,
+                    transport=self.transport,
                     payload=payload,
                     identify=fetch_spec_identity,
                 )
-                if attested.identity != identities[spec.iid]:
+                if attested.identity != self.identities[spec.iid]:
                     router.trust.revoke(spec.url)
                     raise _Changed("process changed during validation")
                 if attested.failures:
                     raise _Changed("attestation changed during validation")
                 problems = profile_generation_problems(
-                    store, spec.iid, binding_digest(payload), contract=True
+                    self.store, spec.iid, binding_digest(payload), contract=True
                 )
                 for problem in problems:
                     outcome.fail(spec.iid, problem)
@@ -310,7 +385,7 @@ async def validate_readmission(
                     f"identity changed or unavailable during validation: {type(exc).__name__}",
                 )
                 # During a join a peer that only failed to answer stays in service.
-                if candidate is None or spec is candidate or isinstance(exc, _Changed):
+                if self.candidate is None or spec is self.candidate or isinstance(exc, _Changed):
                     router.scheduler.eject(spec.iid, "process_identity")
         if identity_failed and cfg.engine_restart_policy == "whole_wave":
             router.lifecycle.require_restart_wave(
@@ -318,29 +393,28 @@ async def validate_readmission(
             )
         return not outcome.failures
 
-    body = {
-        "model": cfg.model,
-        "prompt": "narwhal lifecycle fabric check",
-        "max_tokens": 2,
-        "temperature": 0.0,
-        **router.engines.dialect.decode_probe_extras(2),
-    }
-    if router.scheduler.availability.roles_bound:
+    def _fabric_pairs(self) -> bool:
+        """Keep the pairs that run prefill to decode in bound roles; return whether any remain."""
+        router = self.router
+        if not router.scheduler.availability.roles_bound:
+            return True
         roles = {iid: inst.role for iid, inst in router.monitor.instances.items()}
-        if candidate is not None:
-            roles[candidate.iid] = candidate.role
-        pairs = [
+        if self.candidate is not None:
+            roles[self.candidate.iid] = self.candidate.role
+        self.pairs = [
             (source, target)
-            for source, target in pairs
+            for source, target in self.pairs
             if roles.get(source) is Role.PREFILL and roles.get(target) is Role.DECODE
         ]
-        if not pairs:
-            for iid in engines:
-                outcome.fail(iid, "fabric validation requires a peer in the opposite role")
-            return outcome
-    for source, target in pairs:
-        if not await identities_unchanged():
-            return outcome
+        if not self.pairs:
+            return self._fail_all("fabric validation requires a peer in the opposite role")
+        return True
+
+    async def _handoff(self, source: str, target: str, body: dict[str, Any]) -> bool:
+        """Run one fabric handoff; return False when a participant's identity changed."""
+        router, cfg, outcome, by_id = self.router, self.cfg, self.outcome, self.by_id
+        if not await self._identities_unchanged():
+            return False
         try:
             router.monitor.sent(source, target)
             handoff = await router.engines.start_handoff(
@@ -350,10 +424,10 @@ async def validate_readmission(
                 {},
                 producer=router.launches.get(source),
             )
-            if not await identities_unchanged():
+            if not await self._identities_unchanged():
                 await handoff.settle(cancel=True)
                 handoff.close()
-                return outcome
+                return False
             tokens = 0
             async for batch in router.engines.decode_handoff(
                 handoff,
@@ -373,13 +447,4 @@ async def validate_readmission(
         else:
             outcome.ok(source, f"fabric produce to {target}")
             outcome.ok(target, f"fabric consume from {source}")
-
-    if outcome.failures:
-        return outcome
-    for spec in targets:
-        if not await router.engines.healthy(spec.url):
-            outcome.fail(spec.iid, "final health failed after fabric validation")
-        else:
-            outcome.ok(spec.iid, "final health")
-    await identities_unchanged()
-    return outcome
+        return True

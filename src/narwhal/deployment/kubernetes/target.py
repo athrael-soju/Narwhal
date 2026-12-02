@@ -1504,7 +1504,8 @@ class KubernetesDeployment:
         count = str(self.inventory()[node][self.gpu_resource()])
         script = (
             "mkdir -p /tmp/narwhal-out\n"
-            f"python3 {jobs.INPUT}/probe.py < {jobs.INPUT}/inputs.json > /tmp/narwhal-out/observed.json\n"
+            f"python3 {jobs.INPUT}/probe.py < {jobs.INPUT}/inputs.json "
+            "> /tmp/narwhal-out/observed.json\n"
             f"python3 {jobs.INPUT}/checkpoint.py < {jobs.INPUT}/inputs.json "
             "> /tmp/narwhal-out/checkpoint.json\n"
         )
