@@ -10,7 +10,6 @@ import os
 import re
 import shlex
 import sys
-import uuid
 from collections.abc import Mapping, Sequence
 from contextlib import nullcontext
 from functools import partial
@@ -43,6 +42,16 @@ from . import (
 )
 from . import inputs as deploy_inputs
 from . import trial as capacity
+from .command_rows import (
+    access_logs,
+    decision_rows,
+    invalid,
+    live_rows,
+    reuse_row,
+    slo_row,
+    stage_rows,
+    stopped_stages,
+)
 from .deploy_graph import DEPLOY_GRAPH
 from .hosts import SSH, Host, RemoteError, RemoteTimeout, SignalStop, load_hosts
 from .kubernetes import cli as kubernetes_cli
@@ -706,7 +715,7 @@ def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
         if getattr(args, option) is not None
     ]
     if local:
-        _invalid(
+        invalid(
             args.action,
             [f"--{option.replace('_', '-')} applies to --target local only" for option in local],
         )
@@ -742,7 +751,7 @@ def _write_fleet(
     if args.skip_signature_check and args.release_manifest is None:
         refused.append(_NEEDS_FILE)
     if refused:
-        _invalid(args.action, refused)
+        invalid(args.action, refused)
         return None
     if args.skip_signature_check:
         print(f"Note: {_unsigned(args)}")
@@ -793,14 +802,14 @@ def _first_run(args: argparse.Namespace) -> int | None:
         return None
     names = ", ".join("--" + option.replace("_", "-") for option in given)
     if args.target != "ssh":
-        _invalid(
+        invalid(
             args.action,
             [f"{names}: these write the fleet file of SSH hosts; use them with --target ssh"],
         )
         return 2
     out = args.fleet or Path(deploy_init.FLEET_FILE)
     if out.exists():
-        _invalid(
+        invalid(
             args.action,
             [
                 f"{names}: {out} exists, and run deploys it as written; leave these options "
@@ -831,10 +840,6 @@ def _ssh(env: dict[str, str], logs: Path) -> SSH:
     ssh = SSH(env, logs)
     print(f"Private command logs: {logs}", flush=True)
     return ssh
-
-
-def _access_logs() -> Path:
-    return Path("runs") / f"access-{uuid.uuid4().hex}"
 
 
 def _discover(args: argparse.Namespace, env: dict[str, str]) -> int:
@@ -880,7 +885,7 @@ def _cache_groups(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 
 def _access(hosts: list[Host], env: dict[str, str]) -> int:
-    logs = _access_logs()
+    logs = access_logs()
     ssh = _ssh(env, logs)
     for host in hosts:
         ssh.run(host, "access", "management access", "hostname")
@@ -946,7 +951,7 @@ def _shell(args: argparse.Namespace, hosts: list[Host], env: dict[str, str]) -> 
         _ssh(env, args.run / "logs").shell(host, script)
     else:
         host = _role_host(hosts, args.role)
-        _ssh(env, _access_logs()).shell(host, "exec bash -l")
+        _ssh(env, access_logs()).shell(host, "exec bash -l")
     return 0
 
 
@@ -958,7 +963,7 @@ def _tunnel(args: argparse.Namespace, hosts: list[Host], env: dict[str, str]) ->
     if args.remote_address.version == 6:
         address = f"[{address}]"
     forwards = [f"127.0.0.1:{local}:{address}:{remote}" for local, remote in args.forward]
-    ssh = _ssh(env, _access_logs())
+    ssh = _ssh(env, access_logs())
     print(
         "Keep this terminal open; Ctrl-C closes its forwards. SSH errors appear here.", flush=True
     )
@@ -1031,62 +1036,8 @@ def _inputs(args: argparse.Namespace, env: dict[str, str]) -> dict[str, Any] | N
         return inputs
     except deploy_inputs.InputError as error:
         terms = fleet_spec.terms if args.target == "ssh" else fleet_resource.fleet_terms
-        _invalid(args.action, [terms(problem) for problem in error.problems])
+        invalid(args.action, [terms(problem) for problem in error.problems])
         return None
-
-
-def _invalid(action: str, problems: Sequence[str]) -> None:
-    """Report each problem of the inputs of `action` as invalid input."""
-    for problem in problems:
-        results.record_error("invalid_input", problem, stage="inputs")
-        print(f"narwhal: deploy {action}: {problem}", file=sys.stderr)
-    results.set_status("invalid_input")
-
-
-def _reuse(check: Any) -> tuple[dict[str, Any], str]:
-    """Return a stage's comparison with the earlier run, as a result row field and a plan line."""
-    row = {
-        "run_id": check.run_id,
-        "reused": check.reusable,
-        "mismatches": list(check.mismatches),
-        "pending": list(check.pending),
-    }
-    if check.reusable:
-        return row, f"reuses run {check.run_id}'s evidence"
-    if check.mismatches:
-        return row, f"reuse of run {check.run_id} blocked: {', '.join(check.mismatches)}"
-    return row, f"reuses run {check.run_id}'s evidence if {', '.join(check.pending)} match"
-
-
-def _decisions(decisions: Any, console: Any = None) -> list[dict[str, Any]]:
-    """Return the result rows of what `plan` decided."""
-    rows = []
-    shown = []
-    for decision in decisions:
-        row = {"stage": decision.key, "runs": decision.ran, "reasons": list(decision.reasons)}
-        if decision.unobserved:
-            row["unobserved"] = list(decision.unobserved)
-        rows.append(row)
-        compared = ""
-        if decision.reuse is not None:
-            row["reuse"], compared = _reuse(decision.reuse)
-            if decision.reuse.reusable:
-                line = f"{decision.key}: {compared}; {'; '.join(decision.reasons)}"
-            else:
-                line = f"{decision.key}: runs; {'; '.join(decision.reasons)}; {compared}"
-        elif decision.ran:
-            line = f"{decision.key}: runs; {'; '.join(decision.reasons)}"
-        elif decision.unobserved:
-            facts = ", ".join(decision.unobserved)
-            line = f"{decision.key}: skipped unless run finds a change; {facts} not observed"
-        else:
-            line = f"{decision.key}: skipped; its recorded result holds"
-        shown.append({**row, "line": compared})
-        if console is None:
-            print(line)
-    if console is not None:
-        progress.print_plan(console, list(DEPLOY_GRAPH.stages.values()), shown)
-    return rows
 
 
 _ESTIMATE_FIELDS = {
@@ -1175,7 +1126,7 @@ def _host_config(env: Mapping[str, str], hosts: Sequence[Host]) -> tuple[dict | 
     if host is None:
         return None, "no first-token budget estimate: the fleet names no engine host's model"
     try:
-        text = SSH(env, _access_logs()).run(
+        text = SSH(env, access_logs()).run(
             host, "access", "read the model's config.json", f"cat -- {shlex.quote(path)}"
         )
         config = json.loads(text)
@@ -1363,7 +1314,7 @@ def _host_checks(
     unchecked = ""
     priced, basis = dict(env), ""
     if args.target == "ssh":
-        ssh = SSH(env, _access_logs())
+        ssh = SSH(env, access_logs())
         hosts = discovery.derive_hosts(env)
         ports = listen_ports.wanted(env, hosts)
         own = listen_ports.recorded_in(args.run.resolve())
@@ -1460,7 +1411,7 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     directory = args.run.resolve()
     deployment = _deployment(args, env, dry=True)
     result = deployment.runner().plan(inputs, until=_until(args), reuse_from=_reuse_from(args))
-    rows = _decisions(result.decisions, _console(args))
+    rows = decision_rows(result.decisions, _console(args))
     notes = [*estimated.notes, *_topology_notes(args, env), *result.notes]
     if unchecked:
         notes.append(unchecked)
@@ -1816,7 +1767,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
     data: dict[str, Any] = {"run": str(directory), "run_id": result.run_id, "ran": ran}
     for decision in result.decisions:
         if decision.reuse is not None:
-            row, line = _reuse(decision.reuse)
+            row, line = reuse_row(decision.reuse)
             data.setdefault("reuse", {})[decision.key] = row
             if view is None:
                 print(f"{decision.key}: {line}")
@@ -1830,68 +1781,6 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
     else:
         _served(args, env, view, directory, ran, len(result.decisions) - len(ran))
     return 0
-
-
-def _stage_rows(
-    record: Mapping[str, Any], directory: Path, target: Any, quiet: bool = False
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Print each stage of the run record, unless `quiet`.
-
-    Return every row and those of stopped stages.
-    """
-    rows = []
-    stopped = []
-    for name, entry in record["stages"].items():
-        row = {
-            "stage": name,
-            "status": entry["status"],
-            "attempt": entry["attempt"],
-            "evidence": str(directory / entry["directory"]),
-        }
-        line = f"{name}: {entry['status']}, attempt {entry['attempt']}, {row['evidence']}"
-        if reused := entry.get("reused"):
-            row["reused_from"] = reused["run_id"]
-            line = (
-                f"{name}: {entry['status']}, reused from run {reused['run_id']} "
-                f"({reused['run']}), attempt {entry['attempt']}, {row['evidence']}"
-            )
-        if entry["failure"]:
-            row["failure"] = entry["failure"]["message"]
-            row["recovery"] = target.recovery_url(entry["failure"]["recovery"])
-            line += f"\n  {row['failure']}\n  Recovery: {row['recovery']}"
-        if entry["status"] in (run_record.FAILED, run_record.TIMEOUT):
-            stopped.append(row)
-        if not quiet:
-            print(line)
-        rows.append(row)
-    return rows, stopped
-
-
-def _slo_row(record: Mapping[str, Any], directory: Path) -> dict[str, Any] | None:
-    """Print the SLO targets the routers' fleet holds, and return them for the result data."""
-    targets = deployment_status.slo(record, directory)
-    if targets is not None:
-        print(f"slo: ttft {targets['ttft_s']}s, tpot {targets['tpot_s']}s, {targets['origin']}")
-    return targets
-
-
-def _live_rows(checks: Any, quiet: bool = False) -> list[dict[str, Any]]:
-    for check in checks:
-        if not quiet:
-            print(f"{check.key}: {check.state}{': ' + check.detail if check.detail else ''}")
-    return [vars(check) for check in checks]
-
-
-def _stopped_stages(stopped: list[dict[str, Any]]) -> None:
-    """Record each stage the run stopped at, which left the fleet incomplete."""
-    for row in stopped:
-        results.record_error(
-            "failed_gate",
-            ": ".join(filter(None, (f"{row['stage']} {row['status']}", row.get("failure")))),
-            stage=row["stage"],
-            context={"recovery": row["recovery"]} if "recovery" in row else None,
-        )
-    results.set_status("failed_gate")
 
 
 def _degraded(checks: Any, *, unobserved: bool = False) -> bool:
@@ -1915,7 +1804,7 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
         deployment.announce = said.append
         checking = progress.Checking(console)
         if (directory / run_record.RECORD).exists():
-            first, _ = _stage_rows(run_record.read(directory), directory, target, quiet=True)
+            first, _ = stage_rows(run_record.read(directory), directory, target, quiet=True)
             progress.print_status(console, list(DEPLOY_GRAPH.stages.values()), first)
 
     def inspect(found: Any, refresh: bool) -> Any:
@@ -1933,11 +1822,11 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
         if console is not None:
             deployment.announce = said.append
         record, checks = inspect(deployment, False)
-    rows, stopped = _stage_rows(record, directory, target, quiet=console is not None)
-    live = _live_rows(checks, quiet=console is not None)
+    rows, stopped = stage_rows(record, directory, target, quiet=console is not None)
+    live = live_rows(checks, quiet=console is not None)
     if checking is not None:
         checking.finish(live, ("holds", "restarted and checked"))
-    slo = _slo_row(record, directory)
+    slo = slo_row(record, directory)
     left = _strays(deployment) if args.target == "ssh" else (None, [])
     if console is not None:
         for line in said:
@@ -1959,7 +1848,7 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
         }
     )
     if stopped:
-        _stopped_stages(stopped)
+        stopped_stages(stopped)
         return 1
     if _degraded(checks):
         results.set_status("degraded")
@@ -2033,7 +1922,7 @@ def _local(args: argparse.Namespace) -> int:
             return _local_status(directory)
         return _local_down(args, directory)
     except deploy_inputs.InputError as error:
-        _invalid(args.action, error.problems)
+        invalid(args.action, error.problems)
         return 2
     except metadata.PackageNotFoundError as error:
         results.record_error("runtime_package_missing", str(error), stage="runtime-package")
@@ -2064,7 +1953,7 @@ def _local_init(args: argparse.Namespace, directory: Path) -> int:
         if getattr(args, option)
     ]
     if refused:
-        _invalid(args.action, refused)
+        invalid(args.action, refused)
         return 2
     fields: dict[str, Any] = {}
     for option, field in (
@@ -2097,7 +1986,7 @@ def _local_plan(args: argparse.Namespace, fleet: Any, directory: Path) -> int:
     planned = local_target.plan(fleet, directory)
     notes: list[str] = []
     if planned.result is not None:
-        rows = _decisions(planned.result.decisions)
+        rows = decision_rows(planned.result.decisions)
         notes.extend(planned.result.notes)
     else:
         reason = (
@@ -2186,10 +2075,10 @@ def _local_status(directory: Path) -> int:
     rows: list[dict[str, Any]] = []
     stopped: list[dict[str, Any]] = []
     if record is not None:
-        rows, stopped = _stage_rows(
+        rows, stopped = stage_rows(
             record, Path(found["run"]) / local_target.launch.RECORD, stage_run
         )
-    live = _live_rows(checks)
+    live = live_rows(checks)
     results.set_data(
         {
             **found,
@@ -2202,7 +2091,7 @@ def _local_status(directory: Path) -> int:
         }
     )
     if stopped and found["status"] != "stopped":
-        _stopped_stages(stopped)
+        stopped_stages(stopped)
         return 1
     if found["status"] == "degraded":
         results.set_status("degraded")
@@ -2214,7 +2103,7 @@ def _local_down(args: argparse.Namespace, directory: Path) -> int:
     try:
         found = local_target.down(directory, delete=args.delete)
     except local_target.NotDeletable as error:
-        _invalid(args.action, [str(error)])
+        invalid(args.action, [str(error)])
         results.set_data({"run": str(directory)})
         return 2
     except ValueError as error:
@@ -2240,7 +2129,7 @@ def _cluster_fleet(args: argparse.Namespace, env: dict[str, str]) -> Any:
             reuse_from=getattr(args, "reuse_from", None),
         )
     except deploy_inputs.InputError as error:
-        _invalid(args.action, [fleet_resource.fleet_terms(problem) for problem in error.problems])
+        invalid(args.action, [fleet_resource.fleet_terms(problem) for problem in error.problems])
         return None
     if built.dropped:
         print(f"Note: the controller ignores {', '.join(built.dropped)}, which SSH hosts read")
@@ -2320,7 +2209,7 @@ def _cluster_plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     estimated = _estimate(args, priced, config, missing, _estimate_field, basis, source=source)
     if estimated.code is not None:
         return estimated.code
-    logs = None if directory.is_dir() else _access_logs() / kubernetes_cli.KUBECTL_LOGS
+    logs = None if directory.is_dir() else access_logs() / kubernetes_cli.KUBECTL_LOGS
     session = kubernetes_cli.Session(directory, env, logs=logs)
     if directory.is_dir():
         session.check_target()
@@ -2347,7 +2236,7 @@ def _cluster_plan(args: argparse.Namespace, env: dict[str, str]) -> int:
                 return refused
             raise
     decisions, more = session.plan(fleet, live, until=_until(args))
-    rows = _decisions(decisions)
+    rows = decision_rows(decisions)
     notes = [*estimated.notes, *notes, *more]
     for note in notes:
         print(f"Note: {note}")
@@ -2560,7 +2449,7 @@ def _fleet_status(directory: Path, env: dict[str, str]) -> int:
     It only reads the fleet: nothing is written to the cluster or the run directory.
     """
     namespace = env.get(cluster_client.NAMESPACE)
-    logs = _access_logs() / kubernetes_cli.KUBECTL_LOGS
+    logs = access_logs() / kubernetes_cli.KUBECTL_LOGS
     live = kubernetes_cli.Session(directory, env, logs=logs).live()
     if live is None:
         raise ValueError(
@@ -2590,7 +2479,7 @@ def _fleet_status(directory: Path, env: dict[str, str]) -> int:
     stalled = stall.get("status") == "True"
     # A refused input stops the controller before any pass, so the live stall is the fleet's state.
     if stopped and not (stalled and kubernetes_cli.input_stall(stall)):
-        _stopped_stages(stopped)
+        stopped_stages(stopped)
         return 1
     if stalled:
         status, code, exit_code = kubernetes_cli.stall_result(stall, None)
@@ -2629,9 +2518,9 @@ def _cluster_status(args: argparse.Namespace, env: dict[str, str]) -> int:
     if (directory / run_record.RECORD).is_file():
         record, checks = session.deployment(live).runner().inspect(refresh=False)
         run_id = record["run_id"]
-        rows, stopped = _stage_rows(record, directory, kubernetes_target)
-        slo = _slo_row(record, directory)
-    live_rows = _live_rows(checks)
+        rows, stopped = stage_rows(record, directory, kubernetes_target)
+        slo = slo_row(record, directory)
+    live_checks = live_rows(checks)
     results.set_data(
         {
             "run": str(directory),
@@ -2639,7 +2528,7 @@ def _cluster_status(args: argparse.Namespace, env: dict[str, str]) -> int:
             "locked": locked,
             "stages": rows,
             "slo": slo,
-            "live": live_rows,
+            "live": live_checks,
             "fleet": kubernetes_cli.summary(live),
             "evidence": evidence,
         }
@@ -2647,7 +2536,7 @@ def _cluster_status(args: argparse.Namespace, env: dict[str, str]) -> int:
     stall = kubernetes_cli.conditions(live).get(fleet_resource.STALLED) or {}
     stalled = stall.get("status") == "True"
     if stopped and not (stalled and kubernetes_cli.input_stall(stall)):
-        _stopped_stages(stopped)
+        stopped_stages(stopped)
         return 1
     if stalled:
         status, code, exit_code = kubernetes_cli.stall_result(
@@ -2874,7 +2763,7 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
     """
     env = fleet_spec.workstation(environ)
     if args.action in ("plan", "run") and (problems := fleet_spec.retired(environ)):
-        _invalid(
+        invalid(
             args.action,
             [
                 "the environment sets deployment variables, which narwhal deploy no longer "
@@ -2886,14 +2775,14 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
     target = getattr(args, "target", "ssh")
     if args.action in ATTACH_ACTIONS and args.fleet is None:
         if target != "kubernetes":
-            _invalid(
+            invalid(
                 args.action,
                 [f"--fleet: on SSH hosts, {args.action} reads the hosts from the fleet file"],
             )
             return None
         namespace = args.namespace or _followed_namespace(args.run)
         if not namespace:
-            _invalid(
+            invalid(
                 args.action,
                 [
                     f"--namespace: name the namespace whose fleet {args.action} follows, or "
@@ -2909,7 +2798,7 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
         if args.fleet is None:
             args.fleet = Path(deploy_init.FLEET_FILE)
             if not args.fleet.is_file():
-                _invalid(
+                invalid(
                     args.action,
                     [
                         f"--fleet: {args.action} reads the fleet from {args.fleet}, which does "
@@ -2936,15 +2825,15 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
             if skipped and not written:
                 print(f"Note: {_unsigned(args)}")
         except fleet_spec.EnvFileRefused as error:
-            _invalid(args.action, error.problems)
+            invalid(args.action, error.problems)
             return None
         except (deploy_inputs.InputError, ValueError) as error:
             problems = getattr(error, "problems", None) or [str(error)]
-            _invalid(args.action, [fleet_spec.terms(problem) for problem in problems])
+            invalid(args.action, [fleet_spec.terms(problem) for problem in problems])
             return None
     attached = args.action in ATTACH_ACTIONS and args.namespace
     if attached and args.namespace != env.get(cluster_client.NAMESPACE):
-        _invalid(
+        invalid(
             args.action,
             [
                 f"--namespace {args.namespace} differs from the fleet file's "
@@ -2967,7 +2856,7 @@ def _dispatch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
         try:
             _check_options(args)
         except ValueError as error:
-            _invalid(args.action, [str(error)])
+            invalid(args.action, [str(error)])
             return 2
     if getattr(args, "target", None) == "local" and args.action in (*STAGE_COMMANDS, "init"):
         return _local(args)
