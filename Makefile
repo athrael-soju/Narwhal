@@ -45,7 +45,7 @@ help:
 	  '  types        Check package types with mypy' \
 	  '  links        Check documentation paths and heading anchors' \
 	  '  publication  Check tracked files for private data' \
-	  '  boundary     Check that engine-specific code stays in backend packages' \
+	  '  boundary     Check engine terms and the import rules of CONTRIBUTING.md' \
 	  '  versions     Check publication version metadata' \
 	  '  coverage     Run unit tests and write coverage reports under runs/' \
 	  '  docs-setup   Install constrained documentation dependencies' \
@@ -108,7 +108,7 @@ versions:
 	$(PYTHON) tools/maintenance/release.py check
 
 boundary:
-	$(PYTHON) tools/maintenance/check_backend_boundary.py
+	$(PYTHON) tools/maintenance/check_boundary.py
 
 # The `checks` job of `.github/workflows/ci.yml` runs this target and no other.
 check: REQUIRE_TOOLS = helm
