@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 
 from narwhal.deployment.reconcile import reconcile
+from narwhal.files import digest as file_digest
 from tools.measurement.rows import client_row
 
 
@@ -150,7 +151,7 @@ class EvidenceCollector:
     def start(self) -> None:
         self.start_cursor = cursor(self.journal)
         self.start_digests = {
-            name: hashlib.sha256(Path(self.config[field]).read_bytes()).hexdigest()
+            name: file_digest(Path(self.config[field]))
             for name, field in (("fleet", "fleet_path"), ("profiles", "profiles_path"))
         }
         self.sample()
@@ -214,7 +215,7 @@ class EvidenceCollector:
         }
         result["identity"] = self.config["identity"]
         end_digests = {
-            name: hashlib.sha256(Path(self.config[field]).read_bytes()).hexdigest()
+            name: file_digest(Path(self.config[field]))
             for name, field in (("fleet", "fleet_path"), ("profiles", "profiles_path"))
         }
         result["file_digests"] = self.start_digests | {

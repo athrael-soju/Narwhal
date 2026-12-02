@@ -1,5 +1,8 @@
 """Keep one helper tree attached to an isolated Linux subreaper until release."""
 
+# Every stage command starts this worker, so it imports only the standard library: importing
+# narwhal, which reads the installed version, adds about 70 ms to each command.
+
 from __future__ import annotations
 
 import contextlib

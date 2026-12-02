@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from narwhal.files import digest as file_digest
+
 from .checkpoint import json_digest
 from .kubernetes import LAUNCH_VOLUME, MANIFESTS, SIDECAR
 
@@ -62,7 +64,7 @@ def _load(run: Path) -> tuple[str, dict, dict]:
     plan = json.loads((run / "launch.json").read_text())
     if plan.get("backend") != "kubernetes":
         raise ValueError(f"{run} holds no Kubernetes launch plan")
-    plan_sha256 = hashlib.sha256((run / "launch.json").read_bytes()).hexdigest()
+    plan_sha256 = file_digest(run / "launch.json")
     if manifests.get("plan_sha256") != plan_sha256:
         raise ValueError(f"{run / MANIFESTS} was rendered from another launch.json")
     return plan["role"], plan, manifests

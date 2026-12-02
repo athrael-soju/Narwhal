@@ -14,8 +14,10 @@ from urllib.request import urlopen
 
 import httpx
 
+from narwhal import processes
 from narwhal.engines.attestation import EngineIdentity, fetch_engine_identity
 from narwhal.engines.host_process import process_clock
+from narwhal.files import digest, write_private
 from narwhal.redaction import redact_secrets
 from narwhal.runtime.listeners import check_http_bind
 
@@ -33,7 +35,6 @@ from .launch_engine.plan import (
     read_env,
     remove_kv_events_directory,
 )
-from .launch_engine.runtime import digest, write_private
 from .launch_engine.start import (
     READY_SECONDS,
     distinct_roles_and_ports,
@@ -44,12 +45,11 @@ from .launch_engine.start import (
 
 def process_identity(pid: int) -> dict[str, int | str]:
     """Return the pid, boot ID and start ticks of a live process group leader."""
-    boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-    stat = Path(f"/proc/{pid}/stat").read_text()
-    fields = stat.rsplit(")", 1)[1].split()
-    if len(fields) < 20 or fields[0] in {"Z", "X"} or os.getpgid(pid) != pid:
+    boot_id = processes.boot_id()
+    found = processes.stat(pid)
+    if not found.running or os.getpgid(pid) != pid:
         raise ValueError(f"process {pid} is not an owned process group leader")
-    return {"pid": pid, "boot_id": boot_id, "start_ticks": int(fields[19])}
+    return {"pid": pid, "boot_id": boot_id, "start_ticks": found.start_ticks}
 
 
 def native_identity(run: Path, plan: dict, pid: int | str) -> EngineIdentity:
@@ -73,35 +73,27 @@ def owns_process(identity: dict) -> bool:
         return False
 
 
-def _process_stat(pid: int) -> tuple[str, int, int, int]:
-    fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-    return fields[0], int(fields[2]), int(fields[3]), int(fields[19])
-
-
 def group_members(identity: dict) -> dict[int, int]:
     """Return the live members of the recorded leader's session, by pid and start ticks."""
-    if Path("/proc/sys/kernel/random/boot_id").read_text().strip() != identity["boot_id"]:
+    if processes.boot_id() != identity["boot_id"]:
         return {}
     leader = identity["pid"]
     try:
-        _, group, session, started = _process_stat(leader)
-    except (FileNotFoundError, ProcessLookupError):
+        found = processes.stat(leader)
+    except (OSError, ValueError):
         pass
     else:
-        if (group, session, started) != (leader, leader, identity["start_ticks"]):
+        if (found.group, found.session, found.start_ticks) != (
+            leader,
+            leader,
+            identity["start_ticks"],
+        ):
             return {}
-    members = {}
-    for path in Path("/proc").iterdir():
-        if not path.name.isdecimal():
-            continue
-        pid = int(path.name)
-        try:
-            state, group, session, started = _process_stat(pid)
-        except (FileNotFoundError, ProcessLookupError):
-            continue
-        if state not in {"Z", "X"} and group == session == leader:
-            members[pid] = started
-    return members
+    return {
+        pid: row.start_ticks
+        for pid, row in processes.table().items()
+        if row.running and row.group == row.session == leader
+    }
 
 
 def _signal_members(members: dict[int, int], sig: signal.Signals) -> None:
@@ -112,7 +104,7 @@ def _signal_members(members: dict[int, int], sig: signal.Signals) -> None:
             continue
         try:
             # A pidfd targets this process even if its numeric PID is reused later.
-            if _process_stat(pid)[3] == started:
+            if processes.stat(pid).start_ticks == started:
                 signal.pidfd_send_signal(descriptor, sig)
         except (FileNotFoundError, ProcessLookupError):
             pass

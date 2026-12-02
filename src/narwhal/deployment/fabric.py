@@ -18,8 +18,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from narwhal.contracts import canonical_digest
+from narwhal.files import digest as file_digest
+from narwhal.files import write_private
 
-from . import deployment_status, private_files
+from . import deployment_status
 from .cache_groups import SCHEMA as CACHE_GROUPS_SCHEMA
 from .commands import Shell
 from .fabric_budget import TEST_PORT as TEST_PORT
@@ -33,7 +35,7 @@ from .fabric_budget import (
     reuse_edge,
     sample_gbps,
     transfer_record,
-    write_private,
+    write_json,
 )
 from .hosts import HOST_CAUSE, PID_PATTERN, Host
 from .inputs import node_number
@@ -355,7 +357,7 @@ def read_groups(path: Path, engines: Mapping[str, Engine]) -> tuple[tuple[Group,
             + ", ".join(sorted(engines))
         )
     for role, engine in engines.items():
-        if roles[role]["launch_sha256"] != hashlib.sha256(engine.launch.read_bytes()).hexdigest():
+        if roles[role]["launch_sha256"] != file_digest(engine.launch):
             raise ValueError(
                 f"{role}: --groups {path} was derived from another launch record; derive the "
                 "groups again from this package"
@@ -533,7 +535,7 @@ for name in before.prom after.prom transfer.json; do emit "$name" "{scratch}/$na
             )
     directory.mkdir(mode=0o700, parents=True)
     for name in TRANSFER_FILES:
-        _write(directory / name, files[name])
+        write_private(directory / name, files[name])
     return hashlib.sha256(files["transfer.json"]).hexdigest()
 
 
@@ -590,7 +592,7 @@ def measure(
                 flush=True,
             )
     finally:
-        write_private(out / "transfer-measure.json", summary)
+        write_json(out / "transfer-measure.json", summary)
     return summary
 
 
@@ -644,15 +646,9 @@ def write_budget(
     if layout is not None:
         copies["cache-layout.json"] = layout
     for name, data in {**copies, **transfer}.items():
-        _write(directory / name, data)
-    write_private(directory / "budget.json", result)
+        write_private(directory / name, data)
+    write_json(directory / "budget.json", result)
     return result
-
-
-def _write(path: Path, data: bytes) -> None:
-    with path.open("xb") as stream:
-        stream.write(data)
-    path.chmod(0o600)
 
 
 def _probe_script(fabric: Fabric, local: Endpoint, peer: Endpoint) -> str:
@@ -1117,9 +1113,9 @@ def qualify_edge(
         where = f"{edge.name} {sample.name}"
         folder = directory / sample.name
         folder.mkdir(mode=0o700)
-        write_private(folder / "source.json", observation.probes[0])
-        write_private(folder / "destination.json", observation.probes[1])
-        write_private(folder / "link.json", observation.link)
+        write_json(folder / "source.json", observation.probes[0])
+        write_json(folder / "destination.json", observation.probes[1])
+        write_json(folder / "link.json", observation.link)
         fingerprint = observation.fingerprint
         name = _sample_name(sample)
         found = _retained(retained / sample.name if retained else None, name, fingerprint)
@@ -1150,7 +1146,7 @@ def qualify_edge(
             data = (
                 sampler(fabric, where, sample) if sampler else _sample(fabric, ssh, where, sample)
             )
-            _write(folder / name, data)
+            write_private(folder / name, data)
             _check_sample(fabric, where, sample, data)
             for role in sample.source_roles:
                 records[role] = record_edge(
@@ -1239,7 +1235,7 @@ def qualify(fabric: Fabric, ssh: Shell, out: Path, retained: Path | None = None)
                     flush=True,
                 )
     finally:
-        write_private(out / "fabric.json", summary)
+        write_json(out / "fabric.json", summary)
     return summary
 
 
@@ -1260,7 +1256,7 @@ def edge_stage(
         earlier = run_directory / context.previous["directory"] / "edge"
         retained = earlier if earlier.is_dir() else None
     results = qualify_edge(fabric, shell, edge, budgets, context.directory / "edge", retained)
-    private_files.write_private(
+    write_private(
         context.directory / deployment_status.EDGE_RESULTS,
         (json.dumps(results, indent=2) + "\n").encode(),
     )

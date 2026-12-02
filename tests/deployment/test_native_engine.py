@@ -14,7 +14,6 @@ from unittest.mock import AsyncMock, Mock, patch
 from narwhal.deployment import native_engine
 from narwhal.deployment.attestation_contract.evidence import read_native_start
 from narwhal.deployment.launch_engine import cli as engine_cli
-from narwhal.deployment.launch_engine.runtime import digest
 from narwhal.deployment.native_engine import (
     _environment,
     _ports_free,
@@ -26,6 +25,7 @@ from narwhal.deployment.native_engine import (
     terminate,
     validate_native_runs,
 )
+from narwhal.files import digest
 from tests.runtime.listeners import listener
 
 from .fixtures import process_group_with_worker

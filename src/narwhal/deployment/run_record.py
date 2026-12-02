@@ -14,6 +14,7 @@ from collections.abc import Container, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from narwhal import processes
 from narwhal.contracts import (
     DEPLOYMENT_RUN,
     ContractVersionError,
@@ -111,8 +112,8 @@ def owner() -> dict[str, Any]:
     pid = os.getpid()
     return {
         "pid": pid,
-        "boot_id": _boot_id(),
-        "start_ticks": _start_ticks(pid),
+        "boot_id": processes.boot_id(),
+        "start_ticks": processes.stat(pid).start_ticks,
         "hostname": socket.gethostname(),
         "user": getpass.getuser(),
         "argv": list(sys.argv),
@@ -121,13 +122,13 @@ def owner() -> dict[str, Any]:
 
 def owner_running(recorded: Mapping[str, Any]) -> bool:
     """Return whether the recorded owner is a live process on this host, by boot and start ticks."""
-    if recorded["hostname"] != socket.gethostname() or recorded["boot_id"] != _boot_id():
+    if recorded["hostname"] != socket.gethostname() or recorded["boot_id"] != processes.boot_id():
         return False
     try:
-        fields = Path(f"/proc/{recorded['pid']}/stat").read_text().rsplit(")", 1)[1].split()
-    except (FileNotFoundError, ProcessLookupError):
+        found = processes.stat(recorded["pid"])
+    except (OSError, ValueError):
         return False
-    return fields[0] not in {"Z", "X"} and int(fields[19]) == recorded["start_ticks"]
+    return found.running and found.start_ticks == recorded["start_ticks"]
 
 
 def describe(recorded: Mapping[str, Any]) -> str:
@@ -482,14 +483,6 @@ def _relative(value: Any) -> bool:
         return False
     path = PurePosixPath(value)
     return not path.is_absolute() and ".." not in path.parts
-
-
-def _boot_id() -> str:
-    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-
-
-def _start_ticks(pid: int) -> int:
-    return int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19])
 
 
 def _text(value: Any) -> bool:

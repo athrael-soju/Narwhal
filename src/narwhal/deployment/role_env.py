@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import os
 import re
 import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+
+from narwhal.files import write_private
 
 from ..runtime.control_token import ROUTER_TOKEN_ENV
 from .launch_engine.backend import EngineLauncher, cache_capture, launcher, transfer_measurement
@@ -164,6 +165,4 @@ def write_environment(path: Path, values: Mapping[str, str]) -> None:
     content = "".join(
         f"export {name}={shlex.quote(value)}\n" for name, value in sorted(values.items())
     )
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as stream:
-        stream.write(content)
+    write_private(path, content)

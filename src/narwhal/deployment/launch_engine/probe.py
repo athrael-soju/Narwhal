@@ -11,12 +11,13 @@ from typing import Any
 
 import httpx
 
+from narwhal.files import digest, write_private
+
 from ..attestation_contract.evidence import LiveEngine, live_identity, require_process_start
 from .backend import LiveProbe, engine_backend
 from .check import read_checked, require_checked
-from .evidence import CheckFailed, evidence_directory, write_bytes, write_json
+from .evidence import CheckFailed, evidence_directory, write_json
 from .plan import launch_headers
-from .runtime import digest
 
 SCHEMA = "narwhal.engine-probe"
 RECORD = "probe.json"
@@ -114,7 +115,7 @@ async def _requests(
         timeout=REQUEST_TIMEOUT_S, headers=dict(headers), transport=transport
     ) as client:
         health = _ok(await client.get(f"{base}/health"))
-        write_bytes(out / "health.txt", health.content)
+        write_private(out / "health.txt", health.content)
         # The reader returns only the version: a route such as /server_info carries API keys too.
         try:
             version = await identity.version(client, base)
@@ -131,7 +132,7 @@ async def _requests(
                 f"{checked['engine_version']!r}"
             )
         models = _ok(await client.get(f"{base}/v1/models"))
-        write_bytes(out / "models.json", models.content)
+        write_private(out / "models.json", models.content)
         document = _json(models)
         listed = document.get("data") if isinstance(document, dict) else None
         served = {entry.get("id") for entry in listed or [] if isinstance(entry, dict)}
@@ -139,7 +140,7 @@ async def _requests(
             raise CheckFailed(f"/v1/models lists {sorted(map(str, served))}, not {model!r}")
         if live.process_start is not None:
             metrics = _ok(await client.get(f"{base}/metrics"))
-            write_bytes(out / "metrics.txt", metrics.content)
+            write_private(out / "metrics.txt", metrics.content)
             try:
                 start = live.process_start(metrics.text)
                 require_process_start(run, plan, engine, start)
@@ -150,7 +151,7 @@ async def _requests(
             completion = _ok(
                 await client.post(f"{base}/v1/completions", json={"model": model, **COMPLETION})
             )
-            write_bytes(out / "completion.json", completion.content)
+            write_private(out / "completion.json", completion.content)
             document = _json(completion)
             choices = document.get("choices") if isinstance(document, dict) else None
             first = choices[0] if isinstance(choices, list) and choices else None

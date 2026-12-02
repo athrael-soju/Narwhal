@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
+from narwhal.files import write_private
 from narwhal.observability.stack.artifacts import MOUNTS, STATE
 from narwhal.observability.stack.make_targets import DEFAULT_FLEET
 
@@ -277,9 +278,7 @@ def renderer_token(path: Path) -> str:
     """Return the Grafana-to-renderer token, creating a private one on first use."""
     if not path.exists():
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as output:
-            output.write(secrets.token_hex(32))
+        write_private(path, secrets.token_hex(32))
     return path.read_text().strip()
 
 

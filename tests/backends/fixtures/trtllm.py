@@ -3,7 +3,7 @@ from pathlib import Path
 
 from narwhal.backends.trtllm.runtime import SETTINGS_TAG
 from narwhal.deployment.attestation_contract.evidence import config_model_dimensions
-from narwhal.deployment.launch_engine.runtime import digest
+from narwhal.files import digest
 from tests.backends.contract import CONTAINER_STARTED_S, ContractFixtures, EngineAnswers
 
 

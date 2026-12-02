@@ -16,6 +16,7 @@ from pathlib import Path
 import httpx
 
 from narwhal.deployment import load_trial as trial
+from narwhal.files import digest as file_digest
 from tools.measurement.simulated_engine import SIMULATED_VERSION
 
 from .client import client_argv, sleep_until
@@ -34,7 +35,7 @@ SIMULATED_ENGINE = ROOT / "tools" / "measurement" / "simulated_engine.py"
 def package_digest(directory: Path) -> str:
     """Return the SHA-256 of the `sha256sum` listing of `directory`'s .py files in name order."""
     listing = "".join(
-        f"{trial.digest(path)}  {path.name}\n" for path in sorted(directory.glob("*.py"))
+        f"{file_digest(path)}  {path.name}\n" for path in sorted(directory.glob("*.py"))
     )
     return hashlib.sha256(listing.encode()).hexdigest()
 
@@ -105,7 +106,7 @@ class Run:
             raise RuntimeError(f"narwhal imports from {router_import}, outside {self.router_src}")
         tools = {
             "router_benchmark_sha256": package_digest(PACKAGE),
-            "simulated_engine_sha256": trial.digest(SIMULATED_ENGINE),
+            "simulated_engine_sha256": file_digest(SIMULATED_ENGINE),
         }
         manifest = {
             "label": self.label,

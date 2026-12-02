@@ -1615,19 +1615,19 @@ class RunRecordTests(unittest.TestCase):
         record = run_record.read(self.directory)
         events = []
         fsync = os.fsync
-        replace = Path.replace
+        replace = os.replace
 
         def recording_fsync(descriptor):
             events.append("directory" if stat.S_ISDIR(os.fstat(descriptor).st_mode) else "file")
             fsync(descriptor)
 
-        def recording_replace(path, target):
+        def recording_replace(source, target):
             events.append("rename")
-            return replace(path, target)
+            return replace(source, target)
 
         with (
-            patch("narwhal.deployment.stages.os.fsync", side_effect=recording_fsync),
-            patch.object(Path, "replace", autospec=True, side_effect=recording_replace),
+            patch("narwhal.files.os.fsync", side_effect=recording_fsync),
+            patch("narwhal.files.os.replace", side_effect=recording_replace),
         ):
             run_record.write(self.directory, record)
         self.assertEqual(events, ["file", "rename", "directory"])

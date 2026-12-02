@@ -25,6 +25,8 @@ from urllib.parse import urlsplit
 from narwhal import provenance
 from narwhal.contracts import canonical_digest
 from narwhal.engines.attestation import AttestationDocument, launch_digest
+from narwhal.files import digest as file_digest
+from narwhal.files import replace_private, write_private
 from narwhal.runtime.kubernetes_api import (
     CONFIG_MAP,
     DEPLOYMENT,
@@ -99,7 +101,6 @@ from ..launch_engine.kubernetes import (
     run_as,
 )
 from ..launch_engine.plan import API_KEY_ENV, gpu_transport
-from ..private_files import replace_private, write_private
 from ..reuse import Read, host_fingerprint
 from ..role_env import HELPER_DIRECTORY, helpers, read_environment, select_values, write_environment
 from ..run_record import PASSED, key
@@ -1016,10 +1017,6 @@ def generated_secrets(env: Mapping[str, str]) -> list[dict[str, str]]:
         )
         if env.get(name) == GENERATED[name]
     ]
-
-
-def _digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _json(path: Path) -> Any:
@@ -3078,8 +3075,8 @@ class KubernetesDeployment:
         return Outcome(
             {
                 "launch": {
-                    "plan_sha256": _digest(launch / "launch.json"),
-                    "manifests_sha256": _digest(launch / "kubernetes.json"),
+                    "plan_sha256": file_digest(launch / "launch.json"),
+                    "manifests_sha256": file_digest(launch / "kubernetes.json"),
                 }
             }
         )
@@ -3448,7 +3445,7 @@ class KubernetesDeployment:
 
     def fabric_plan(self) -> fabric.Fabric:
         groups = self.recorded("cache-groups") / cache_groups.EVIDENCE
-        cache = _digest(groups)
+        cache = file_digest(groups)
         if self._fabric is None or self._fabric[0] != cache:
             env = self.stage_env()
             plan = fabric.load(self.hosts(), {"remote_dir": "/tmp"}, self.package(), env, groups)
@@ -3782,7 +3779,7 @@ class KubernetesDeployment:
         files = {name: (limits / name).read_bytes() for name in ROUTER_FILES}
         objects = self.router_objects(fleet_path, files)
         state = {
-            "fleet_sha256": _digest(fleet),
+            "fleet_sha256": file_digest(fleet),
             "fleet": fleet_path,
             "engines": engines,
             "objects_sha256": hashlib.sha256(

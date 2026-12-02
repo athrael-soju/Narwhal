@@ -35,8 +35,8 @@ from narwhal.deployment.launch_engine.plan import (
     prepare,
     validate_runtime,
 )
-from narwhal.deployment.launch_engine.runtime import digest, regular_file_digest
 from narwhal.engines.attestation import launch_digest
+from narwhal.files import digest, regular_file_digest
 from tests.deployment.fixtures import (
     cuda_engine,
     engine_config_modules,

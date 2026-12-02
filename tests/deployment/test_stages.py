@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from narwhal import processes
 from narwhal.deployment import stages
 from narwhal.deployment.launch_engine import docker as launch_docker
 from tests.process_guard import alive
@@ -35,7 +36,7 @@ class StageTests(unittest.TestCase):
         reaper = stages._reaper()
         reaper.__enter__()
         self.addCleanup(reaper.__exit__, None, None, None)
-        self.process_ticks = stages._processes()[os.getpid()][3]
+        self.process_ticks = processes.stat(os.getpid()).start_ticks
         self.baseline = set(stages._discover({os.getpid(): self.process_ticks}, os.getpid()))
         self.addCleanup(StageTests.cleanup_processes, self)
 
@@ -43,7 +44,9 @@ class StageTests(unittest.TestCase):
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             owned = stages._discover({os.getpid(): self.process_ticks}, os.getpid())
-            remaining = {pid: row[3] for pid, row in owned.items() if pid not in self.baseline}
+            remaining = {
+                pid: row.start_ticks for pid, row in owned.items() if pid not in self.baseline
+            }
             stages._signal(remaining, signal.SIGKILL)
             for pid in remaining:
                 with contextlib.suppress(ChildProcessError):
@@ -163,7 +166,7 @@ class StageTests(unittest.TestCase):
             retain_descendants=True,
         )
         self.assertEqual(result.returncode, 0)
-        self.assertIn(int(result.stdout), stages._processes())
+        self.assertIn(int(result.stdout), processes.table())
         record = json.loads(next(self.root.glob("retain.log.*.stage.json")).read_text())
         self.assertEqual(record["status"], "completed")
         self.assertFalse(Path(f"/proc/{record['pid']}").exists())
@@ -449,8 +452,8 @@ stages.run([sys.executable, "-c", helper], stage="orphan", log=folder / "orphan.
             self.addCleanup(stop)
 
             def running():
-                state = stages._processes().get(worker)
-                return state is not None and state[0] not in {"Z", "X"}
+                state = processes.table().get(worker)
+                return state is not None and state.running
 
             deadline = time.monotonic() + 5
             while running() and time.monotonic() < deadline:

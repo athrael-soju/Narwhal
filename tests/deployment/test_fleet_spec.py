@@ -25,11 +25,11 @@ from narwhal.deployment import (
     router_settings,
     topology,
 )
-from narwhal.deployment.hosts import write_private
 from narwhal.deployment.inputs import InputError
 from narwhal.deployment.kubernetes import cli as kubernetes_cli
 from narwhal.deployment.ssh import inputs as ssh_inputs
 from narwhal.deployment.ssh import target as deploy
+from narwhal.files import write_private
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 from tests.deployment import env_fleets, fleet_files

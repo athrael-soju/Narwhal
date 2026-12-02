@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
 import re
 import shlex
 import subprocess
@@ -16,7 +15,10 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
 
-from .hosts import HOST_CAUSE, SSH, Host, write_private
+from narwhal.files import digest as file_digest
+from narwhal.files import write_private
+
+from .hosts import HOST_CAUSE, SSH, Host
 
 FILE = "narwhal-file "
 FILE_GZ = "narwhal-file-gz "
@@ -334,7 +336,7 @@ printf '{LAST}%s\\n' "$cause"
 
 def upload(ssh: SSH, host: Host, stage: str, source: Path, target: str) -> None:
     """Copy `source` to `target` on `host`, a new file checked against the source's SHA-256."""
-    expected = hashlib.sha256(source.read_bytes()).hexdigest()
+    expected = file_digest(source)
     path = shlex.quote(target)
     temporary = shlex.quote(f"{target}.part-{expected[:16]}")
     script = f"""set -eu
@@ -353,7 +355,7 @@ ln "$temporary" {path} || fail {shlex.quote(f"{target} already exists")}
 
 def replace(ssh: SSH, host: Host, stage: str, source: Path, target: str) -> None:
     """Copy `source` over `target` on `host`, checked against its SHA-256."""
-    expected = hashlib.sha256(source.read_bytes()).hexdigest()
+    expected = file_digest(source)
     path = shlex.quote(target)
     temporary = shlex.quote(f"{target}.part-{expected[:16]}")
     script = f"""set -eu

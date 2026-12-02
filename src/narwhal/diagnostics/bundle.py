@@ -22,6 +22,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from narwhal.files import write_private
+
 from .. import redaction
 from ..contracts import DIAGNOSTIC_BUNDLE, versioned
 from ..provenance import source_digest, version
@@ -106,19 +108,6 @@ class Redactor(redaction.Redactor):
             return ("\n".join(rows) + ("\n" if text.endswith("\n") else "")).encode()
         self.references(value)
         return (json.dumps(self.value(value), indent=2, ensure_ascii=False) + "\n").encode()
-
-
-def _write(path: Path, data: bytes) -> None:
-    created = False
-    try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        created = True
-        with os.fdopen(descriptor, "wb") as output:
-            output.write(data)
-    except BaseException:
-        if created:
-            path.unlink(missing_ok=True)
-        raise
 
 
 def _credential_file(path: Path) -> bool:
@@ -299,7 +288,7 @@ async def collect(
         name = f"{len(manifest['sources']):04d}-{suffix}"
         exported = redactor.body(body)
         try:
-            _write(output / name, exported)
+            write_private(output / name, exported)
         except OSError as exc:
             row.update(status="write_error", error=redactor.text(str(exc)))
         else:
@@ -389,7 +378,7 @@ async def collect(
         for key in ("source", "error", "content_type"):
             if key in row:
                 row[key] = redactor.text(row[key])
-    _write(output / "manifest.json", (json.dumps(manifest, indent=2) + "\n").encode())
+    write_private(output / "manifest.json", (json.dumps(manifest, indent=2) + "\n").encode())
     return manifest
 
 

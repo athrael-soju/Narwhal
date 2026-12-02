@@ -12,13 +12,14 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import ClassVar, Generic, Literal, Protocol, TypeVar
 
+from narwhal import processes
+
 from ..observability.restarts import CONTAINER_ENV
 from . import native_engine, stages
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 RUN_ID = re.compile(r"[0-9a-f]{32}")
 ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-BOOT_ID = "/proc/sys/kernel/random/boot_id"
 # Both targets send SIGKILL this long after SIGTERM; a longer drain adds `stop_timeout`.
 STOP_GRACE_SECONDS = 10
 COMMAND_TIMEOUT_SECONDS = 60.0
@@ -261,7 +262,7 @@ class ProcessGroups(Supervisor[ProcessGroup]):
                     "stage": spec.name,
                     "pid": child.pid,
                     "processes": owned,
-                    "boot_id": Path(BOOT_ID).read_text().strip(),
+                    "boot_id": processes.boot_id(),
                     "status": "cancelled",
                     "cleanup": cleanup,
                 },

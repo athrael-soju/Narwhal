@@ -13,7 +13,7 @@ from narwhal.backends.vllm.captures import handshake_policy
 from narwhal.deployment import stages
 from narwhal.deployment.launch_engine import cli as engine_cli
 from narwhal.deployment.launch_engine.plan import append_private, load
-from narwhal.deployment.launch_engine.runtime import digest
+from narwhal.files import digest
 from tests.deployment.fixtures import launcher_inputs, vllm_check_output
 
 

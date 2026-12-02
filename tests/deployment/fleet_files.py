@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from narwhal import command
 from narwhal.deployment import fleet_spec
-from narwhal.deployment.hosts import write_private
+from narwhal.files import write_private
 from tests.deployment import env_fleets
 
 _NO_FILE = ("init", "cache-groups")

@@ -5,11 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+
+from narwhal import files
 
 TRANSFER_SCHEMA = "narwhal.kv-transfer-measurement"
 EVIDENCE_SCHEMA = "narwhal.fabric-edge-evidence"
@@ -288,7 +289,7 @@ def record_edge(
         "required_gbps": required,
         "passed": measured >= required,
     }
-    write_private(out, evidence)
+    write_json(out, evidence)
     return evidence
 
 
@@ -331,12 +332,10 @@ def reuse_edge(
         "required_gbps": required,
         "passed": measured >= required,
     }
-    write_private(out, comparison)
+    write_json(out, comparison)
     return comparison
 
 
-def write_private(path: Path, value: dict) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as stream:
-        json.dump(value, stream, indent=2)
-        stream.write("\n")
+def write_json(path: Path, value: dict) -> None:
+    """Write `value` as indented JSON to a new owner-only file."""
+    files.write_private(path, json.dumps(value, indent=2) + "\n")

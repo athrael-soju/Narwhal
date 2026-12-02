@@ -18,11 +18,11 @@ import httpx
 
 from narwhal.backends import load as load_backend
 from narwhal.backends import names as backend_names
+from narwhal.files import regular_file_digest
 
 from ..contracts import TRIAL, ContractVersionError, validate_document
 from ..diagnostics.bundle import DIAGNOSTIC_HEADERS
 from ..engines.host_process import started_at_seconds
-from .launch_engine.runtime import regular_file_digest
 
 DEFAULTS = {"max_inflight": 64, "max_lag_s": 0.05, "timeout_s": 120.0}
 _REQUIRED = (

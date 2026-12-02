@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import inspect
 import ipaddress
 import json
@@ -16,11 +15,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from narwhal.files import digest as file_digest
+from narwhal.files import write_private
+
 from ..types import RoleModel
 from . import topology
 from .commands import Shell
 from .engine_launch import load_launches
-from .hosts import SSH, Host, load_hosts, parallel, write_private
+from .hosts import SSH, Host, load_hosts, parallel
 from .inputs import node_number
 from .inspection_probe import SHARED
 from .launch_engine import checkpoint as checkpoint_manifest
@@ -722,7 +724,7 @@ def discover(env: Mapping[str, str], out: Path, shell: Callable[[SSH], Any] | No
         write_private(path, (json.dumps(document, indent=2) + "\n").encode())
     write_environment(derived_path, {**found.written(), **derived})
     manifest = {
-        "files": {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in [*outputs, trust]},
+        "files": {str(p): file_digest(p) for p in [*outputs, trust]},
         "roles": list(launches["engines"]),
         "model_tree_sha256": baseline["model_tree_sha256"],
         "model_file_count": baseline["file_count"],

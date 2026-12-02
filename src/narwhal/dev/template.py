@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import copy
 import ctypes
-import hashlib
 import json
 import os
 import shutil
@@ -19,8 +18,8 @@ from narwhal import provenance
 from narwhal.config.loading import load as load_fleet
 from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.launch_engine.backend import launcher
-from narwhal.deployment.launch_engine.runtime import write_private
 from narwhal.deployment.launch_engine.start import gpu_memory
+from narwhal.files import digest, write_private
 from narwhal.runtime.listeners import check_engine_bind
 
 _PORT_RANGE_OFFSETS = {"engine_first": 1, "attestation_first": 101, "side_channel_first": 201}
@@ -160,14 +159,6 @@ def _check_free_ports(ports: set[int], address: str) -> None:
             check_engine_bind(address, port)
         except OSError as exc:
             raise ValueError(f"port {port} is unavailable on {address}") from exc
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 _FRACTIONS = ("gpu_memory_utilization", "device_allowance")
@@ -353,19 +344,19 @@ def materialize(
         if not model_path.is_dir():
             raise ValueError("model path must name a checkpoint directory")
         for path, expected in model_files(model, model_path).items():
-            if _sha256(path) != expected:
+            if digest(path) != expected:
                 raise ValueError(f"model file {path.name} differs from the pinned revision")
     elif not model_path.is_file():
         raise ValueError("GGUF model path must name a file")
     elif model_path.name != model["filename"]:
         raise ValueError(f"template requires {model['filename']}")
-    elif _sha256(model_path) != model["sha256"]:
+    elif digest(model_path) != model["sha256"]:
         raise ValueError("GGUF file SHA-256 differs from the pinned model revision")
     config_path = model_dir / "config.json"
     if not config_path.is_file():
         raise ValueError("model directory requires config.json")
     for name, expected in spec["model"].get("tokenizer_sha256", {}).items():
-        if _sha256(model_dir / name) != expected:
+        if digest(model_dir / name) != expected:
             raise ValueError(f"tokenizer file {name} differs from the pinned revision")
     count = spec["allocation"]["engine_count"]
     ports, used_ports = _port_layout(spec, count)
@@ -542,7 +533,7 @@ def materialize(
                     "model_dir": str(model_dir),
                     "model_path": str(model_path),
                     "model_revision": spec["model"]["revision"],
-                    "model_config_sha256": _sha256(config_path),
+                    "model_config_sha256": digest(config_path),
                     **(
                         {"gpu_uuid": gpus[0]["uuid"]}
                         if shared is not None

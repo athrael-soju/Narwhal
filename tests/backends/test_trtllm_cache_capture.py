@@ -13,7 +13,7 @@ from unittest.mock import patch
 from narwhal.backends import load
 from narwhal.backends.trtllm import captures
 from narwhal.deployment.fabric_budget import runtime_payload
-from narwhal.deployment.launch_engine.runtime import digest
+from narwhal.files import digest
 from tests.backends.contract import fixtures, prepared
 
 HOOK = load("trtllm").launcher().cache_hook

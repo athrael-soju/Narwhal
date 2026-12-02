@@ -16,6 +16,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from urllib.parse import quote
 
+from narwhal import processes
+
 from .host_process import boot_time, started_at_seconds
 
 PROC = Path("/proc")
@@ -148,12 +150,6 @@ def container_status(pod: dict, container: str) -> dict:
     }
 
 
-def process_stat(pid: int) -> tuple[str, int, int]:
-    """Return a process's state, parent process ID and start ticks from its stat file."""
-    fields = (PROC / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()
-    return fields[0], int(fields[1]), int(fields[19])
-
-
 def cgroup_container(pid: int) -> str | None:
     """Return the container ID that a process's cgroup path names, if it names one."""
     found = set()
@@ -175,12 +171,12 @@ def container_process(container_id: str) -> tuple[int, int]:
         try:
             if cgroup_container(pid) != container_id:
                 continue
-            state, parent, ticks = process_stat(pid)
-        except (OSError, IndexError, ValueError):
+            found = processes.stat(pid, PROC)
+        except (OSError, ValueError):
             continue
         seen = True
-        if parent == 0 and state not in ("Z", "X"):
-            first.append((pid, ticks))
+        if found.parent == 0 and found.running:
+            first.append((pid, found.start_ticks))
     if not seen:
         raise EngineNotRunning(
             f"no process of container {container_id} runs in this pod's process namespace"
@@ -265,11 +261,11 @@ def read_identity(
 def live_process(container_id: str, pid: int, ticks: int) -> float:
     """Return the start of process `pid` while it runs as the first process of the container."""
     try:
-        state, parent, observed = process_stat(pid)
+        found = processes.stat(pid, PROC)
         bound = cgroup_container(pid) == container_id
-    except (OSError, IndexError, ValueError) as error:
+    except (OSError, ValueError) as error:
         raise PodIdentityError(f"engine process {pid} has ended") from error
-    if not bound or parent != 0 or observed != ticks or state in ("Z", "X"):
+    if not bound or found.parent != 0 or found.start_ticks != ticks or not found.running:
         raise PodIdentityError(f"engine process {pid} of container {container_id} has ended")
     return process_start(ticks)
 

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import errno
 import json
-import os
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
+
+from narwhal.files import write_private
 
 
 class CheckFailed(ValueError):
@@ -24,12 +25,5 @@ def evidence_directory(out: Path, names: Iterable[str]) -> Path:
     return out.resolve()
 
 
-def write_bytes(path: Path, data: bytes) -> None:
-    """Create `path` at mode 0600 with `data`, refusing an existing file."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "wb") as stream:
-        stream.write(data)
-
-
 def write_json(path: Path, document: Any) -> None:
-    write_bytes(path, (json.dumps(document, indent=2) + "\n").encode())
+    write_private(path, json.dumps(document, indent=2) + "\n")

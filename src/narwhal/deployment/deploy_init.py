@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import narwhal
+from narwhal.files import write_private
 
 from ..backends import DEFAULT_BACKEND
 from ..profiling.calibration import MIN_OUTPUT_TOKENS
@@ -30,7 +31,7 @@ from . import (
     remote,
     topology,
 )
-from .hosts import SSH, Host, parallel, write_private
+from .hosts import SSH, Host, parallel
 from .launch_engine import checkpoint
 from .launch_engine.backend import engine_backend
 from .launch_engine.plan import (

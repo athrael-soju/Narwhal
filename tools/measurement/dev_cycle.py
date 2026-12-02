@@ -19,6 +19,7 @@ from narwhal.config import FleetConfig
 from narwhal.config.serialization import document
 from narwhal.deployment import load_trial as trial
 from narwhal.dev import lifecycle
+from narwhal.files import digest as file_digest
 from narwhal.provenance import stamp
 
 
@@ -208,10 +209,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "httpx": httpx.__version__,
                 "command": sys.argv,
                 "started_at": time.time(),
-                "load_helper_sha256": trial.digest(Path(trial.__file__)),
-                "cycle_helper_sha256": trial.digest(Path(__file__)),
+                "load_helper_sha256": file_digest(Path(trial.__file__)),
+                "cycle_helper_sha256": file_digest(Path(__file__)),
                 "run": str(run),
-                "template_sha256": trial.digest(root / "template.json"),
+                "template_sha256": file_digest(root / "template.json"),
             },
         )
 

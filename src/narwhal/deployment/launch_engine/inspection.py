@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
+from narwhal.files import digest
+
 from ...runtime.listeners import check_engine_bind, check_http_bind
 from .. import stages
 from .accelerators import gpu_inventory
@@ -20,7 +22,6 @@ from .backend import engine_backend, plan_launcher
 from .docker import docker
 from .evidence import CheckFailed, write_json
 from .plan import build, verify_model
-from .runtime import digest
 
 SCHEMA = "narwhal.host-inspection"
 EVIDENCE = "host-inspection.json"

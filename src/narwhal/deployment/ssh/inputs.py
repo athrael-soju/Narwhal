@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import ipaddress
 import re
 from collections.abc import Mapping, Sequence
@@ -10,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
+from narwhal.files import digest as file_digest
 
 from ...observability.stack.make_targets import (
     FLEET_NAME,
@@ -394,7 +395,7 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
     access = {
         "passwords": sorted(h.password_env for h in hosts if h.password_env),
         "jump": env.get("NARWHAL_SSH_JUMP", ""),
-        "known_hosts_sha256": hashlib.sha256(known.read_bytes()).hexdigest(),
+        "known_hosts_sha256": file_digest(known),
     }
     destinations = placed(env, hosts, engines=True)
     router_hosts = placed(env, hosts, engines=False)

@@ -13,12 +13,12 @@ from types import ModuleType
 from unittest.mock import Mock, patch
 
 from narwhal.deployment.launch_engine import start as launch_start
-from narwhal.deployment.launch_engine.runtime import digest
 from narwhal.deployment.launch_engine.start import (
     start_shared,
     validate_shared_gpu,
     validate_shared_runs,
 )
+from narwhal.files import digest
 from tests.deployment.fixtures import (
     patched_docker,
 )

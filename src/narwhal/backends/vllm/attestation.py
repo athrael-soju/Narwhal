@@ -9,6 +9,8 @@ from pathlib import Path
 
 import httpx
 
+from narwhal.files import digest, write_private
+
 from ...deployment.attestation_contract.capture import Capture, CaptureContext
 from ...deployment.attestation_contract.document import (
     STARTUP_LOG,
@@ -31,7 +33,6 @@ from ...deployment.attestation_contract.evidence import (
 from ...deployment.attestation_contract.pod_engine import PodEngine, recorded_inspection
 from ...deployment.launch_engine.kubernetes import POD_RECORDS
 from ...deployment.launch_engine.plan import launch_headers, read_env
-from ...deployment.launch_engine.runtime import digest, write_private
 from .captures import cache_layout_capture, handshake_policy, layout_record, registration_layout
 from .identity import parse_process_start
 from .inspections import (
