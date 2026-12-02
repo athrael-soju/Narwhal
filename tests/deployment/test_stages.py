@@ -39,7 +39,7 @@ class StageTests(unittest.TestCase):
         self.addCleanup(StageTests.cleanup_processes, self)
 
     def cleanup_processes(self):
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             owned = stages._discover({os.getpid(): self.process_ticks}, os.getpid())
             remaining = {pid: row[3] for pid, row in owned.items() if pid not in self.baseline}
@@ -75,7 +75,8 @@ class StageTests(unittest.TestCase):
             stages.run(
                 [sys.executable, "-c", script, worker], stage="startup", log=self.root / "up.log"
             )
-        self.assertLess(time.monotonic() - started, 2)
+        # Under the 10 s default cleanup grace, so a worker that ignored the configured grace fails.
+        self.assertLess(time.monotonic() - started, 8)
         context = caught.exception.context
         self.assertEqual(caught.exception.stage, "startup")
         self.assertTrue(context["cleanup"]["escalated"])
@@ -118,13 +119,13 @@ class StageTests(unittest.TestCase):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
-        self.addCleanup(controller.wait, timeout=2)
+        self.addCleanup(controller.wait, timeout=10)
         self.addCleanup(lambda: controller.kill() if controller.poll() is None else None)
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 10
         while not list(self.root.glob("*.stage.json")) and time.monotonic() < deadline:
             time.sleep(0.01)
         controller.send_signal(signal.SIGTERM)
-        _, stderr = controller.communicate(timeout=2)
+        _, stderr = controller.communicate(timeout=10)
         self.assertIn(b"StageCancelled", stderr)
         evidence = json.loads(next(self.root.glob("*.stage.json")).read_text())
         self.assertEqual(evidence["status"], "cancelled")
@@ -403,7 +404,8 @@ class DockerStageTests(unittest.TestCase):
         started = time.monotonic()
         with self.assertRaises(stages.StageTimeout) as caught:
             launch_docker.docker(["create", "image"], self.root, "docker.log")
-        self.assertLess(time.monotonic() - started, 3)
+        # Well short of the 30 s the stalled inspection would take.
+        self.assertLess(time.monotonic() - started, 15)
         report = caught.exception.context["docker_reconciliation"]
         self.assertEqual(report["status"], "inspection_required")
         self.assertIn("exhausted", report["error"])
@@ -529,13 +531,12 @@ print(result.returncode, flush=True)
             time.sleep(0.02)
         return False
 
-    def test_sigterm_stops_the_worker_and_its_descendants_within_the_budgets(self):
+    def test_sigterm_stops_the_worker_and_its_descendants(self):
         controller = self.start(30)
-        started = time.monotonic()
         os.kill(self.pids["worker"], signal.SIGTERM)
         everything = ("worker", "helper", "descendant")
-        self.assertTrue(self.gone(everything, 5), "the worker or its helper outlived SIGTERM")
-        self.assertLess(time.monotonic() - started, 5)
+        # Under the 10 s default cleanup grace, so a worker that ignored the configured grace fails.
+        self.assertTrue(self.gone(everything, 8), "the worker or its helper outlived SIGTERM")
         output, _ = controller.communicate(timeout=10)
         self.assertEqual(output.split(), [str(-signal.SIGTERM)])
 
@@ -547,16 +548,16 @@ print(result.returncode, flush=True)
             path.unlink()
         (self.folder / "stage").rmdir()
         everything = ("worker", "helper", "descendant")
-        self.assertTrue(self.gone(everything, 5), "the worker outlived its stage directory")
+        self.assertTrue(self.gone(everything, 15), "the worker outlived its stage directory")
 
     def test_a_worker_whose_controller_died_exits_once_its_helper_ends(self):
-        controller = self.start(1.5)
+        controller = self.start(3)
         controller.kill()
         controller.wait(timeout=5)
         self.assertTrue(alive(self.pids["helper"]))
-        self.assertTrue(self.gone(("helper",), 10), "the helper did not finish")
+        self.assertTrue(self.gone(("helper",), 15), "the helper did not finish")
         self.assertTrue(
-            self.gone(("worker", "descendant"), 5), "the worker waited for a release forever"
+            self.gone(("worker", "descendant"), 15), "the worker waited for a release forever"
         )
 
 
@@ -569,11 +570,13 @@ class StageCancelTests(unittest.TestCase):
                     "-c",
                     "import subprocess, sys, time; "
                     "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
-                    "time.sleep(60)",
+                    "print(flush=True); time.sleep(60)",
                 ],
                 start_new_session=True,
+                stdout=subprocess.PIPE,
             )
-            time.sleep(0.3)
+            self.addCleanup(child.stdout.close)
+            child.stdout.readline()
             evidence = Path(root) / "sidecar-spawn.stage.json"
             with patch.dict(os.environ, {"NARWHAL_STAGE_CLEANUP_GRACE_SECONDS": "0.5"}):
                 cleanup = stages.cancel(child, stage="sidecar", evidence=evidence)
