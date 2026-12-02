@@ -22,7 +22,7 @@ repos:
         pass_filenames: false
         files: \.md$
       - id: mypy
-        name: mypy (src)
+        name: mypy (src, tools)
         entry: make types
         language: system
         pass_filenames: false

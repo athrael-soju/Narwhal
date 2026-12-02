@@ -46,9 +46,7 @@ The fleet has no finalizer. One added later takes the name `<group>/<name>`. The
 2. Regenerate the files that hold the group:
 
     ```bash
-    .venv/bin/python tools/maintenance/crd_schema.py
-    .venv/bin/python tools/maintenance/fleet_reference_doc.py
-    .venv/bin/python -m tests.deployment.layouts
+    make generate
     ```
 
 3. Replace the group where a page or example file states it for a reader to type. Escape each `.` of the old group in the expression:

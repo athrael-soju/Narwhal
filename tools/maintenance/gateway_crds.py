@@ -23,9 +23,10 @@ from pathlib import Path
 
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import operator_schemas
+from tools.maintenance import operator_schemas
 
 GATEWAY_API_VERSION = "v1.7.0"
 INFERENCE_EXTENSION_VERSION = "v1.6.2"

@@ -15,6 +15,7 @@ import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -44,7 +45,12 @@ def write_json(path: Path, value: object) -> None:
 
 
 def positive(value: object, name: str) -> float:
-    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value <= 0
+    ):
         raise ValueError(f"{name} must be finite and positive")
     return float(value)
 
@@ -92,7 +98,7 @@ def load_plan(path: Path) -> dict:
                 f"{name}: trace requires a name of letters, digits, hyphens, "
                 "or underscores, and a file"
             )
-        if "trace" in point and trace["file"] not in point["client_argv"]:
+        if isinstance(trace, dict) and trace["file"] not in point["client_argv"]:
             raise ValueError(f"{name}: client_argv must pass trace.file to the client")
     attainment = plan.get("attainment")
     if attainment is not None or any("trace" in point for point in points):
@@ -175,7 +181,7 @@ def command_for(point: dict, base: str, model: str, directory: Path) -> list[str
 
 
 def probe(client: httpx.Client, base: str, model: str) -> dict:
-    result = {"at": now()}
+    result: dict[str, Any] = {"at": now()}
     try:
         ready = client.get(base + "/ready")
         result["ready"] = {"status": ready.status_code, "body": ready.json()}
@@ -214,7 +220,7 @@ def wait_for_drain(client: httpx.Client, base: str, timeout: float, poll_s: floa
 
 
 def run_client(command: list[str], directory: Path, timeout: float) -> dict:
-    result = {"started_at": now(), "argv": command, "exit_status": None}
+    result: dict[str, Any] = {"started_at": now(), "argv": command, "exit_status": None}
     with (
         open(
             directory / "client.stdout", "x", opener=lambda p, flags: os.open(p, flags, 0o600)

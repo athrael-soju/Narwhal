@@ -9,7 +9,9 @@ import platform
 import sys
 import time
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -20,7 +22,7 @@ from narwhal.dev import lifecycle
 from narwhal.provenance import stamp
 
 
-def plan(root):
+def plan(root: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     instance = lifecycle.instance(root)
     template = lifecycle.read(root / "template.json")
     recipe = template["role_cycle"]
@@ -32,7 +34,7 @@ def plan(root):
     return instance, template
 
 
-def check_config(path, template):
+def check_config(path: Path, template: dict[str, Any]) -> dict[str, Any]:
     effective = document(FleetConfig.load(path))
     for key in ("controller", "slo"):
         if effective[key] != template[key]:
@@ -42,7 +44,12 @@ def check_config(path, template):
     return effective
 
 
-def assess(before, after, reports, recipe):
+def assess(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    reports: list[dict[str, Any]],
+    recipe: dict[str, Any],
+) -> dict[str, Any]:
     roles = {iid: role for role, ids in before["pools"].items() for iid in ids}
     splits = [[len(before["pools"]["prefill"]), len(before["pools"]["decode"])]]
     previous = before["flips"]
@@ -73,7 +80,7 @@ def assess(before, after, reports, recipe):
     }
 
 
-def phase_report(directory, phase):
+def phase_report(directory: Path, phase: dict[str, Any]) -> dict[str, Any]:
     report = lifecycle.read(directory / "summary.json")
     rows = [json.loads(line) for line in (directory / "requests.jsonl").read_text().splitlines()]
     # HTTP 429 TTFT admission rejections count as valid outcomes.
@@ -98,7 +105,9 @@ def phase_report(directory, phase):
     }
 
 
-async def replay(client, out, instance, template):
+async def replay(
+    client: httpx.AsyncClient, out: Path, instance: dict[str, Any], template: dict[str, Any]
+) -> dict[str, Any]:
     recipe = template["role_cycle"]
     timeout = recipe["timeout_s"]
     base = instance["router_url"]
@@ -157,7 +166,7 @@ async def replay(client, out, instance, template):
     return result
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--run", type=Path, default=Path("runs/dev"), help="the fleet's run directory"
@@ -206,7 +215,7 @@ def main(argv=None):
             },
         )
 
-        async def execute():
+        async def execute() -> dict[str, Any]:
             async with httpx.AsyncClient(
                 timeout=template["role_cycle"]["timeout_s"], trust_env=False
             ) as client:

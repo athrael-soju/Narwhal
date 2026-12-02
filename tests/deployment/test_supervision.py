@@ -420,7 +420,8 @@ class ProcessGroupTests(unittest.TestCase):
             time.sleep(0.01)
         self.assertEqual(log.read_text(), f"{self.directory} value\n")
         self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
-        self.reap(identity)
+        # The script exits by itself, so its group can empty while a signal is on the way.
+        os.waitpid(identity.pid, 0)
         self.assertEqual(self.supervisor.check(identity).state, "stopped")
 
     def test_start_raises_the_error_of_a_missing_executable(self):

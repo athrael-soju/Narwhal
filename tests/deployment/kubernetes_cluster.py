@@ -34,6 +34,15 @@ from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.role_env import helpers, write_environment
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV, token_problem
 from narwhal.runtime.kubernetes_api import ApiClient, Connection
+from tools.maintenance.fake_cluster import (
+    CONTROL_SECRET_KEY,
+    CONTROL_SECRET_NAME,
+    IMAGE,
+    NAMESPACE,
+    NODES,
+    RDMA,
+    TREE,
+)
 
 
 def _clone(value: Any) -> Any:
@@ -3075,23 +3084,15 @@ def _pod_ready(pod: Mapping[str, Any]) -> bool:
     return any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions)
 
 
-NAMESPACE = "fleet"
-NODES = {"engine-1": "gpu-a", "engine-2": "gpu-b"}
-IMAGE = "registry.example/engine@sha256:" + "e" * 64
 NARWHAL_IMAGE = "registry.example/narwhal@sha256:" + "a" * 64
-FABRIC_IMAGE = "registry.example/fabric@sha256:" + "b" * 64
 HAPROXY_IMAGE = "registry.example/haproxy@sha256:" + "c" * 64
-TREE = "f" * 64
 # The engine API key, which only the Secret holds: 47 base64url characters.
 SECRET = "engine-key-value-" + "k" * 30
 CHART = Path(__file__).resolve().parents[2] / "deploy/helm/narwhal"
 SECRET_NAME = "engine-key-v1"
 SECRET_KEY = "api-key"
 CONTROL_SECRET = "c7" * 32
-CONTROL_SECRET_NAME = "router-token-v1"
-CONTROL_SECRET_KEY = "token"
 GPU = "gpu.example.com/gpu"
-RDMA = "rdma.example.com/hca"
 STATE_CLAIM = "narwhal-state"
 ENGINE_ACCOUNT = "narwhal-engine"
 SIDECAR_USER = 10002
@@ -3295,7 +3296,7 @@ def _ignored(spec: Mapping[str, Any], pod: Mapping[str, Any]) -> bool:
 
 class Rig:
     def __init__(self, root: Path) -> None:
-        from tests.deployment import fleet_fixtures
+        from tools.maintenance import fleet_fixtures
 
         self.root = root
         self.store = ObjectStore()

@@ -53,13 +53,15 @@ These targets run the checks:
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `make check`               | Runs what CI's `checks` job runs: publication, version metadata and boundary checks, Ruff lint and formatting, mypy, `make chart-check`, unit tests, the documentation link checker and `make docs-build` |
 | `make lint`, `make format` | Runs Ruff in check mode and reports lint and formatting errors                                                                                 |
-| `make types`               | Runs mypy on the `narwhal` package in `src/` with the settings in `pyproject.toml`, and fails on untyped function definitions                  |
+| `make types`               | Runs mypy on the `narwhal` package in `src/` and on `tools/`, with the settings in `pyproject.toml`, and fails on untyped function definitions |
 | `make publication`         | Scans the Git index for private files, files that `.gitignore` ignores, and private key material                                               |
 | `make versions`            | Checks that the `pyproject.toml` version has the form `MAJOR.MINOR.PATCH` and equals the `CITATION.cff` version                                |
 | `make boundary`            | Fails when a module in `src/narwhal/` outside `backends/` imports a backend package or names an engine-specific term, or an import breaks a rule of [Source responsibilities](#source-responsibilities) |
 | `make links`               | Checks links and HTML targets in unfenced Markdown, heading anchors, and canonical Narwhal URLs                                                |
 | `make docs-build`          | Builds the public site in strict mode and reports navigation, asset, and rendering errors                                                      |
 | `make test`                | Runs the unit suite                                                                                                                            |
+| `make coverage`            | Runs the unit shards under coverage and writes the combined reports under `runs/coverage/`                                                     |
+| `make generate`            | Regenerates the chart files, doc tables and reference layouts from their sources                                                              |
 | `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin`, then lints the Helm chart, validates its manifests and runs the chart tests          |
 | `make chart-e2e`           | Installs the pinned kind and kubectl too, then runs the chart and the fleet controller on kind and fails over its router pair                   |
 
@@ -667,11 +669,11 @@ To check the images on another host, run `python3 tools/maintenance/release_dry_
 
 Edit the Markdown under `docs/` through a pull request. Add each public page to `nav` in `mkdocs.yml`.
 
-Some pages come from source files. After you change the source, run the command that regenerates the page:
+Some pages, chart files and layouts come from source files. After you change a source, run `make generate`, which regenerates all of them:
 
-- The stage tables in `docs/Deploy.md` come from `src/narwhal/deployment/deploy_graph.py`. Those in `docs/deploy/Kubernetes.md` come from `kubernetes_graph.py`. Those in `docs/cli/Dev.md` come from `dev_graph.py`. After you change a graph, run `.venv/bin/python tools/maintenance/stage_graph_doc.py`.
-- The field tables in `docs/deploy/NarwhalFleet.md` come from `SCHEMA` in `src/narwhal/deployment/fleet_resource.py`. After you change it, run `.venv/bin/python tools/maintenance/crd_schema.py` for the charts and `.venv/bin/python tools/maintenance/fleet_reference_doc.py` for the page.
-- The reference layouts in `deploy/layouts` are the fleet that `narwhal deploy init` writes for the SSH getting-started page's faked hosts. For each Kubernetes page, they hold the inputs the controller cannot default, with example values. After you change `init` or a layout in `tests/deployment/layouts.py`, run `.venv/bin/python -m tests.deployment.layouts`.
+- The stage tables in `docs/Deploy.md`, `docs/deploy/Kubernetes.md` and `docs/cli/Dev.md` come from `deploy_graph.py`, `kubernetes/graph.py` and `dev_graph.py`, through `tools/maintenance/stage_graph_doc.py`.
+- The chart's CRD, templates and dashboard, and the field tables in `docs/deploy/NarwhalFleet.md`, come from `SCHEMA` in `src/narwhal/deployment/fleet_resource.py`, through `tools/maintenance/crd_schema.py` and `tools/maintenance/fleet_reference_doc.py`.
+- The reference layouts in `deploy/layouts` are the fleet that `narwhal deploy init` writes for the SSH getting-started page's faked hosts. For each Kubernetes page, they hold the inputs the controller cannot default, with example values. `tools/maintenance/reference_layouts.py` defines and writes them.
 
 The unit suite fails while a page, chart or layout differs from its source.
 

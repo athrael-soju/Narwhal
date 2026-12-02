@@ -193,10 +193,10 @@ def verify(directory: Path, manifest: Manifest) -> None:
                 ):
                     raise ValueError(f"{archive.name} holds another {path} than the chart's")
             values = member(archive, "narwhal/values.yaml")
-            for path, image in stamps(manifest).items():
-                found = stamped_image(values, path)
+            for key, image in stamps(manifest).items():
+                found = stamped_image(values, key)
                 if found != image:
-                    where = ".".join(path)
+                    where = ".".join(key)
                     raise ValueError(f"{archive.name} names {where} {found!r}, not {image}")
 
 

@@ -1,4 +1,4 @@
-"""A `NarwhalFleet` for tests, and the fleets the CRD's CEL rules refuse."""
+"""A `NarwhalFleet` for tests and the chart end-to-end run, and the fleets the CRD refuses."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from narwhal.deployment import fleet_resource, router_settings
-from tests.deployment.kubernetes_cluster import (
+from tools.maintenance.fake_cluster import (
     CONTROL_SECRET_KEY,
     CONTROL_SECRET_NAME,
     FABRIC_IMAGE,

@@ -396,6 +396,7 @@ class ScaleRun:
         start = await self.router_edge(http)
         start_at = time.monotonic() + 1.0
         for process in self.children.clients.values():
+            assert process.stdin is not None, "clients run with stdin=PIPE"
             process.stdin.write((json.dumps({"start_at": start_at}) + "\n").encode())
             process.stdin.close()
         ramp = args.output_tokens * args.token_interval

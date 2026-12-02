@@ -188,7 +188,7 @@ def _loaded(module: str, graph: dict[str, list[Import]]) -> dict[str, str]:
 
 def rule_violations(rule: Rule, graph: dict[str, list[Import]]) -> list[str]:
     """Return a line for each import that breaks `rule`."""
-    failures = []
+    failures: list[str] = []
     for module in sorted(name for name in graph if _under(name, rule.sources)):
         if rule.loads:
             for target, importer in sorted(_loaded(module, graph).items()):
@@ -211,7 +211,7 @@ def rule_violations(rule: Rule, graph: dict[str, list[Import]]) -> list[str]:
 
 def standalone_violations(path: Path) -> list[str]:
     """Return each import of `path` that the standard library does not provide."""
-    failures = []
+    failures: list[str] = []
     for node in ast.walk(ast.parse(path.read_text(), str(path))):
         if isinstance(node, ast.Import):
             names = [alias.name for alias in node.names]
@@ -230,7 +230,7 @@ def standalone_violations(path: Path) -> list[str]:
 def subpackage_violations(graph: dict[str, list[Import]], known: dict[str, Path]) -> list[str]:
     """Return each name imported from a subpackage module that does not define it."""
     defined: dict[str, set[str]] = {}
-    failures = []
+    failures: list[str] = []
     for module, items in sorted(graph.items()):
         for item in items:
             target = item.module

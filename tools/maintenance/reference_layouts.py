@@ -1,3 +1,5 @@
+"""Write the reference fleets in `deploy/layouts` that the deploy pages link to."""
+
 from __future__ import annotations
 
 import argparse
@@ -7,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import sys
 import tempfile
 import textwrap
 from collections.abc import Mapping, Sequence
@@ -17,10 +20,13 @@ from unittest.mock import patch
 
 import yaml
 
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 import narwhal
 from narwhal import command
 from narwhal.deployment import deploy_init, release_manifest, topology
-from tests.deployment import test_release_manifest
+from tools.maintenance import fake_cluster, fake_release
 
 ROOT = Path(__file__).resolve().parents[2]
 DIRECTORY = ROOT / "deploy" / "layouts"
@@ -150,10 +156,10 @@ KUBERNETES = tuple(layout for layout in LAYOUTS if layout.kubernetes)
 
 
 def release() -> deploy_init.Release:
-    document = test_release_manifest.document(VERSION)
-    tested = test_release_manifest.entry(ENGINE)
+    document = fake_release.document(VERSION)
+    tested = fake_release.entry(ENGINE)
     document["engines"] = {"vllm": tested, "sglang": tested}
-    data = test_release_manifest.encode(document)
+    data = fake_release.encode(document)
     found = release_manifest.parse(data)
     return deploy_init.Release(found, release_manifest.sha256(data), "the release manifest")
 
@@ -284,15 +290,13 @@ def replace(item: dict[str, Any], settings: Mapping[str, Any]) -> dict[str, Any]
 
 
 def synthetic(layout: Layout) -> dict[str, Any]:
-    from tests.deployment import kubernetes_cluster as stub
-
     values = {
-        "metadata.namespace": stub.NAMESPACE,
-        "spec.engines.image": stub.IMAGE,
+        "metadata.namespace": fake_cluster.NAMESPACE,
+        "spec.engines.image": fake_cluster.IMAGE,
         "spec.engines.modelVolume.persistentVolumeClaim.claimName": "model",
     }
     if any(example.path == ("engines", "resources", "rdma") for example in layout.examples):
-        values["spec.engines.resources.rdma"] = stub.RDMA
+        values["spec.engines.resources.rdma"] = fake_cluster.RDMA
     return values
 
 

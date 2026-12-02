@@ -11,6 +11,7 @@ import socket
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 from .cpus import pinned
 from .files import write_private
@@ -38,6 +39,7 @@ def router_env(pythonpath: str | None) -> dict[str, str]:
 
 async def ready_line(process: subprocess.Popen, deadline: float) -> dict:
     """Read one JSON line from a child's stdout before `deadline`."""
+    assert process.stdout is not None, "the child runs with stdout=PIPE"
     fd = process.stdout.fileno()
     os.set_blocking(fd, False)
     buffer = b""
@@ -81,7 +83,7 @@ class Children:
             },
         )
 
-    def spawn(self, argv: list[str], cpu: int, **options) -> subprocess.Popen:
+    def spawn(self, argv: list[str], cpu: int, **options: Any) -> subprocess.Popen:
         return subprocess.Popen(argv, preexec_fn=pinned(cpu), **options)
 
     def stop(self, processes: list[subprocess.Popen]) -> None:

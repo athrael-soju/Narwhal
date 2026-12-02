@@ -42,8 +42,9 @@ from narwhal.observability.stack.start import cli as stack_cli
 from narwhal.profiling.calibration import MIN_SAMPLES_PER_GROUP
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
-from tests.deployment import deploy_hosts, fleet_files, test_release_manifest
+from tests.deployment import deploy_hosts, fleet_files
 from tests.deployment.deploy_hosts import Fleet
+from tools.maintenance import fake_release
 
 ENGINES = ("engine-1", "engine-2")
 RESOLVE = release_manifest.resolve
@@ -1231,12 +1232,12 @@ class DeployTests(unittest.TestCase):
                 self.assertEqual(caught.exception.context["exit_status"], 4)
 
     def signed_release(self, status: int) -> Path:
-        data = test_release_manifest.encode(test_release_manifest.document())
+        data = fake_release.encode(fake_release.document())
         manifest = self.root / "release" / release_manifest.FILE_NAME
         manifest.parent.mkdir()
         manifest.write_bytes(data)
         manifest.with_name(release_manifest.BUNDLE_NAME).write_text("{}")
-        cosign = test_release_manifest.fake_cosign(
+        cosign = fake_release.fake_cosign(
             self.root / "bin", status, "Error: none of the expected identities matched\n"
         )
         stack = contextlib.ExitStack()
@@ -1261,7 +1262,7 @@ class DeployTests(unittest.TestCase):
             ),
             error,
         )
-        self.assertEqual(len(test_release_manifest.cosign_calls(self.root / "bin")), 1)
+        self.assertEqual(len(fake_release.cosign_calls(self.root / "bin")), 1)
         self.assertEqual(sum(self.fleet.calls.values()), 0)
         self.assertFalse(self.run.exists())
 

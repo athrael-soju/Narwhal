@@ -40,7 +40,7 @@ from narwhal.deployment.kubernetes import (
 from narwhal.deployment.kubernetes.cluster import ApiCluster
 from narwhal.deployment.kubernetes.target import FLEET
 from narwhal.runtime.kubernetes_api import ApiClient, Connection, Kind, KubernetesError, Listing
-from tests.deployment import chart_fixtures, env_fleets, fleet_files, fleet_fixtures
+from tests.deployment import chart_fixtures, env_fleets, fleet_files
 from tests.deployment.kubernetes_cluster import (
     JOB,
     NAMESPACE,
@@ -58,6 +58,7 @@ from tests.deployment.test_helm_chart import CHART, rules
 from tests.deployment.test_kubernetes_controller import ControllerTest, Exited
 from tests.deployment.test_kubernetes_objects import policy_refusals
 from tests.tools import HELM, needs_helm
+from tools.maintenance import fleet_fixtures
 
 WORKSTATION_ONLY = (
     kubernetes_target.FLEET_UID,

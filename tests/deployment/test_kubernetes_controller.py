@@ -31,7 +31,7 @@ from narwhal.runtime import kubernetes_lease
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from narwhal.runtime.kubernetes_api import ApiClient, Connection
 from narwhal.runtime.kubernetes_lease import KubernetesLease
-from tests.deployment import chart_live, kubernetes_cluster, test_release_manifest
+from tests.deployment import kubernetes_cluster
 from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,
     CRD,
@@ -53,6 +53,7 @@ from tests.deployment.kubernetes_cluster import (
     Rig,
     entry_of,
 )
+from tools.maintenance import chart_live, fake_cluster, fake_release
 
 POLICY = f"{NAMESPACE}-narwhal"
 # Test Leases last an hour, so a pass on the rig's clock never outlasts one. The controller's own
@@ -1607,8 +1608,8 @@ class GeneratedSecretTests(ControllerTest):
     def test_a_fleet_that_names_its_secrets_needs_no_secret_policy(self):
         self.store.remove(store_kind(VALIDATING_ADMISSION_POLICY_BINDING), None, SECRET_POLICY)
         self.rig.control_secret = {
-            "name": kubernetes_cluster.CONTROL_SECRET_NAME,
-            "key": kubernetes_cluster.CONTROL_SECRET_KEY,
+            "name": fake_cluster.CONTROL_SECRET_NAME,
+            "key": fake_cluster.CONTROL_SECRET_KEY,
         }
         self.rig.secret = {
             "name": kubernetes_cluster.SECRET_NAME,
@@ -1640,9 +1641,9 @@ class PinnedTreeTests(ControllerTest):
             }
         )
         self.ready()
-        self.assertEqual(self.status()["model"], {"treeSha256": kubernetes_cluster.TREE})
+        self.assertEqual(self.status()["model"], {"treeSha256": fake_cluster.TREE})
         self.assertEqual(self.status()["engines"], "0/4")
-        self.edit({"engines": {"model": {"treeSha256": kubernetes_cluster.TREE}}})
+        self.edit({"engines": {"model": {"treeSha256": fake_cluster.TREE}}})
         self.work(self.leader("controller-b"))
         self.assertNotIn("model", self.status())
 
@@ -1662,16 +1663,16 @@ class ReleaseImageTests(ControllerTest):
             "haproxy": self.HAPROXY,
             **images,
         }
-        document = test_release_manifest.document("1.2.3")
+        document = fake_release.document("1.2.3")
         document["images"] = {
-            name: test_release_manifest.entry(reference) for name, reference in references.items()
+            name: fake_release.entry(reference) for name, reference in references.items()
         }
-        document["engines"] = {backend: test_release_manifest.entry(self.ENGINE)}
-        return test_release_manifest.encode(document)
+        document["engines"] = {backend: fake_release.entry(self.ENGINE)}
+        return fake_release.encode(document)
 
     def pinned(self, data: bytes, settings: dict | None = None) -> dict:
         fleet = copy.deepcopy(self.rig.fleet)
-        fleet["spec"]["release"] = test_release_manifest.fleet(data)["spec"]["release"]
+        fleet["spec"]["release"] = fake_release.fleet(data)["spec"]["release"]
         fleet["spec"]["images"] = {}
         del fleet["spec"]["engines"]["image"]
         found = {**self.rig.settings, "releaseManifest": data.decode(), **(settings or {})}
@@ -1682,7 +1683,7 @@ class ReleaseImageTests(ControllerTest):
         self.settings = Settings.of(
             {**self.rig.settings, "admissionPolicy": POLICY, "releaseManifest": data.decode()}
         )
-        release = test_release_manifest.fleet(data)["spec"]["release"]
+        release = fake_release.fleet(data)["spec"]["release"]
         self.edit({"release": release, "images": None, "engines": {"image": None}})
         self.ready()
         templates = [
@@ -1701,7 +1702,7 @@ class ReleaseImageTests(ControllerTest):
     def test_an_image_the_fleet_names_overrides_the_release(self):
         data = self.manifest()
         fleet = copy.deepcopy(self.rig.fleet)
-        fleet["spec"]["release"] = test_release_manifest.fleet(data)["spec"]["release"]
+        fleet["spec"]["release"] = fake_release.fleet(data)["spec"]["release"]
         env = kubernetes_target.settings_env(
             fleet, {**self.rig.settings, "releaseManifest": data.decode()}
         )
@@ -1725,7 +1726,7 @@ class ReleaseImageTests(ControllerTest):
     def test_a_release_the_chart_does_not_carry_is_refused(self):
         data = self.manifest()
         fleet = copy.deepcopy(self.rig.fleet)
-        fleet["spec"]["release"] = test_release_manifest.fleet(data)["spec"]["release"]
+        fleet["spec"]["release"] = fake_release.fleet(data)["spec"]["release"]
         for settings, message in (
             ({}, "carries no release manifest; install it with --set-file releaseManifest="),
             (
@@ -1766,7 +1767,7 @@ class ReleaseImageTests(ControllerTest):
         self.assertIn("releaseManifest: the release manifest is not", line)
         self.assertIn("a fleet that sets spec.release is refused", line)
         controller = self.ready()
-        release = test_release_manifest.fleet(self.manifest())["spec"]["release"]
+        release = fake_release.fleet(self.manifest())["spec"]["release"]
         self.edit({"release": release})
         self.work(controller)
         stalled = self.condition(fleet_resource.STALLED)
@@ -1776,7 +1777,7 @@ class ReleaseImageTests(ControllerTest):
             Settings.of({**values, "releaseManifest": 3})
 
     def test_a_fleet_with_a_release_the_chart_does_not_carry_stalls(self):
-        release = test_release_manifest.fleet(self.manifest())["spec"]["release"]
+        release = fake_release.fleet(self.manifest())["spec"]["release"]
         self.edit({"release": release})
         self.work(self.leader())
         self.assertEqual(self.condition(fleet_resource.STALLED).get("reason"), "InputRefused")

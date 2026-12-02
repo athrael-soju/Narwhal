@@ -9,6 +9,7 @@ import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -69,9 +70,9 @@ def read_journal(path: Path, start: dict, end: dict) -> tuple[list[dict], list[d
 
 
 def anonymize_timeline(timeline: list[dict]) -> list[dict]:
-    identities = {}
+    identities: dict[str, str] = {}
 
-    def label(iid):
+    def label(iid: str) -> str:
         if iid not in identities:
             identities[iid] = f"engine-{len(identities) + 1}"
         return identities[iid]
@@ -117,7 +118,7 @@ class EvidenceCollector:
         self.thread: threading.Thread | None = None
 
     def sample(self) -> None:
-        item = {"at": stamp(), "monotonic": time.monotonic(), "errors": {}}
+        item: dict[str, Any] = {"at": stamp(), "monotonic": time.monotonic(), "errors": {}}
         with httpx.Client(timeout=5, trust_env=False) as client:
             for name, url, json_body in [
                 ("state", self.base + "/narwhal/state", True),
@@ -154,7 +155,7 @@ class EvidenceCollector:
         }
         self.sample()
 
-        def loop():
+        def loop() -> None:
             while not self.stop_event.wait(self.interval):
                 self.sample()
 
