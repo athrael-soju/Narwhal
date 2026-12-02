@@ -9,6 +9,7 @@ import httpx
 
 from narwhal.runtime.lifecycle.records import ValidationOutcome
 from narwhal.serving import app as serving_app
+from narwhal.serving import lifecycle_api
 from tests import CONTROL_HEADERS
 from tests.fixtures import ROOT, fleet
 
@@ -33,7 +34,7 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
     async def drain(self, *, wave=False):
         names = ["e0", "e3"] if wave else ["e0"]
         with patch.object(
-            serving_app,
+            lifecycle_api,
             "capture_process_identities",
             new=AsyncMock(return_value=(dict.fromkeys(names, 100), {})),
         ) as capture:
@@ -52,7 +53,7 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_standby_rejects_both_mutations_before_engine_calls(self):
         self.router.standby = True
-        with patch.object(serving_app, "capture_process_identities", new=AsyncMock()) as capture:
+        with patch.object(lifecycle_api, "capture_process_identities", new=AsyncMock()) as capture:
             for action in ("drain", "readmit"):
                 response = await self.client.post(
                     f"/narwhal/lifecycle/{action}", json={"engines": ["e0"]}
@@ -82,7 +83,7 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
     ):
         with (
             patch.object(self.router.cfg, "contract_missing", return_value=["kv_connector"]),
-            patch.object(serving_app, "capture_process_identities", new=AsyncMock()) as capture,
+            patch.object(lifecycle_api, "capture_process_identities", new=AsyncMock()) as capture,
         ):
             response = await self.client.post("/narwhal/lifecycle/drain", json={"engines": ["e0"]})
         self.assertEqual(response.status_code, 409, response.text)
@@ -93,7 +94,7 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_capture_failure_retains_drain_and_reports_engine_error(self):
         with patch.object(
-            serving_app,
+            lifecycle_api,
             "capture_process_identities",
             new=AsyncMock(return_value=({}, {"e0": "metrics unavailable"})),
         ):
@@ -107,7 +108,7 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
         self.router.lifecycle.process_starts["e3"] = 90
         self.router.scheduler.eject("e3", "liveness")
         with patch.object(
-            serving_app,
+            lifecycle_api,
             "capture_process_identities",
             new=AsyncMock(
                 return_value=({"e0": 100}, {"e3": "process identity unreadable: ConnectError"})
@@ -118,7 +119,7 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.router.lifecycle.records["e3"].old_process_start, 90)
         self.assertEqual(self.router.lifecycle.records["e0"].old_process_start, 100)
         with patch.object(
-            serving_app,
+            lifecycle_api,
             "validate_readmission",
             new=AsyncMock(return_value=ValidationOutcome(starts={"e0": 101, "e3": 102})),
         ):
@@ -129,7 +130,7 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_unverified_stopped_member_still_blocks_the_drain(self):
         self.router.scheduler.eject("e0", "liveness")
         with patch.object(
-            serving_app,
+            lifecycle_api,
             "capture_process_identities",
             new=AsyncMock(return_value=({}, {"e0": "process identity unreadable: ConnectError"})),
         ):
@@ -142,7 +143,7 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
             self.router.standby = True
             return {"e0": 100}, {}
 
-        with patch.object(serving_app, "capture_process_identities", side_effect=capture):
+        with patch.object(lifecycle_api, "capture_process_identities", side_effect=capture):
             response = await self.client.post("/narwhal/lifecycle/drain", json={"engines": ["e0"]})
         self.assertEqual(response.status_code, 503)
         self.assertEqual(self.router.lifecycle.records["e0"].old_process_start, 100)
@@ -151,7 +152,7 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_validated_restart_releases_single_engine(self):
         await self.drain()
         with patch.object(
-            serving_app,
+            lifecycle_api,
             "validate_readmission",
             new=AsyncMock(return_value=ValidationOutcome(starts={"e0": 101})),
         ) as validate:
@@ -170,7 +171,7 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 409)
             self.assertEqual(self.router.scheduler.draining, {"e0", "e3"})
         with patch.object(
-            serving_app,
+            lifecycle_api,
             "validate_readmission",
             new=AsyncMock(return_value=ValidationOutcome(starts={"e0": 101, "e3": 102})),
         ) as validate:
@@ -187,7 +188,7 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
             ValidationOutcome(),
         ):
             with patch.object(
-                serving_app, "validate_readmission", new=AsyncMock(return_value=outcome)
+                lifecycle_api, "validate_readmission", new=AsyncMock(return_value=outcome)
             ):
                 response = await self.client.post(
                     "/narwhal/lifecycle/readmit", json={"engines": ["e0"]}
@@ -200,7 +201,9 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
         await self.drain()
         with (
             patch.object(
-                serving_app, "validate_readmission", new=AsyncMock(side_effect=ValueError("probe"))
+                lifecycle_api,
+                "validate_readmission",
+                new=AsyncMock(side_effect=ValueError("probe")),
             ),
             self.assertLogs("narwhal", level="ERROR"),
         ):
@@ -218,7 +221,7 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
             self.router.standby = True
             return ValidationOutcome(starts={"e0": 101})
 
-        with patch.object(serving_app, "validate_readmission", side_effect=validate):
+        with patch.object(lifecycle_api, "validate_readmission", side_effect=validate):
             response = await self.client.post(
                 "/narwhal/lifecycle/readmit", json={"engines": ["e0"]}
             )
@@ -230,12 +233,12 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
         await self.drain()
         with (
             patch.object(
-                serving_app,
+                lifecycle_api,
                 "capture_process_identities",
                 new=AsyncMock(return_value=({"e3": 100}, {})),
             ) as capture,
             patch.object(
-                serving_app,
+                lifecycle_api,
                 "validate_readmission",
                 new=AsyncMock(return_value=ValidationOutcome(starts={"e0": 101})),
             ) as validate,

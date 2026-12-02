@@ -6,8 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 
 from narwhal.runtime.lease import FileLease
-from narwhal.serving import app as serving_app
-from narwhal.serving import engines_api
+from narwhal.serving import engines_api, lifecycle_api
 from narwhal.serving.app import create_app
 from tests import CONTROL_HEADERS
 from tests.fixtures import fleet
@@ -176,7 +175,7 @@ class FleetReadTests(unittest.IsolatedAsyncioTestCase):
         self.router.standby = True
         with (
             patch.object(engines_api, "join_engine", AsyncMock()) as join,
-            patch.object(serving_app, "capture_process_identities", AsyncMock()) as capture,
+            patch.object(lifecycle_api, "capture_process_identities", AsyncMock()) as capture,
         ):
             for method, path, kwargs in WRITES:
                 with self.subTest(path=path, method=method):

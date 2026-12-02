@@ -24,6 +24,7 @@ from narwhal.runtime.release import PeerRelease
 from narwhal.scheduling.control import Flip
 from narwhal.scheduling.monitor import Instance
 from narwhal.serving import app as serving_app
+from narwhal.serving import lifecycle_api
 from narwhal.serving.router.membership import Membership
 from narwhal.types import Phase, Request, Role
 from tests import CONTROL_HEADERS
@@ -417,7 +418,7 @@ class MembershipRouteTests(unittest.IsolatedAsyncioTestCase):
             response = await client.get("/health")
             self.assertEqual(response.json()["instances"], 2)
             with patch.object(
-                serving_app,
+                lifecycle_api,
                 "capture_process_identities",
                 new=AsyncMock(return_value=({"e0": 100, "e3": 100}, {})),
             ) as capture:

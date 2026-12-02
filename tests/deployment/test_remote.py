@@ -26,6 +26,7 @@ from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from narwhal.runtime.lifecycle.records import ValidationOutcome
 from narwhal.runtime.witness import SIGNATURE_HEADER
 from narwhal.serving import app as serving_app
+from narwhal.serving import lifecycle_api
 from tests import CONTROL_HEADERS
 from tests.fixtures import fleet
 
@@ -357,7 +358,7 @@ class RealRouter:
 
     def drain(self, engines):
         with patch.object(
-            serving_app,
+            lifecycle_api,
             "capture_process_identities",
             new=AsyncMock(return_value=(dict.fromkeys(engines, 100.0), {})),
         ):
@@ -372,7 +373,7 @@ class RealRouter:
     def drain_wave(self):
         engines = sorted(httpx.get(self.base + "/narwhal/lifecycle", timeout=10).json()["engines"])
         with patch.object(
-            serving_app,
+            lifecycle_api,
             "capture_process_identities",
             new=AsyncMock(return_value=(dict.fromkeys(engines, 100.0), {})),
         ):
@@ -394,7 +395,7 @@ class ReadmissionTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         validate = AsyncMock(side_effect=validation or self.passing)
         with (
-            patch.object(serving_app, "validate_readmission", validate),
+            patch.object(lifecycle_api, "validate_readmission", validate),
             redirect_stdout(out),
             redirect_stderr(err),
         ):
