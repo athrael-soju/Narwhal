@@ -151,6 +151,8 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                     concurrency=(1,),
                     input_lens=(10,),
                     tokens=2,
+                    # Room for the 2 tokens only, so the probe cannot retry with more.
+                    max_model_len=12,
                 )
 
     def test_decode_cells_fit_each_cohort_in_the_kv_cache(self):
@@ -636,7 +638,8 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(decode_probe._overlapping_tokens(lagged, 64, None), 64 + 128)
         self.assertIsNone(decode_probe._overlapping_tokens(lagged, 64, 150))
         overlapped = {"cohort": 4, "first_at": 0.0, "last_join_at": 2.0, "left_at": 5.0}
-        self.assertIsNone(decode_probe._overlapping_tokens(overlapped, 64, None))
+        self.assertEqual(decode_probe._overlapping_tokens(overlapped, 64, None), 128)
+        self.assertIsNone(decode_probe._overlapping_tokens(overlapped, 64, 100))
         self.assertIsNone(decode_probe._overlapping_tokens({"cohort": 4}, 64, None))
 
     async def test_decode_sweep_retries_a_lagged_cohort_with_overlapping_tokens(self):
@@ -686,6 +689,37 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                 max_model_len=250,
             )
         self.assertEqual(calls, [64] * 4 + [64] * 4)
+
+    async def test_decode_sweep_retries_a_briefly_overlapping_cohort_with_twice_the_tokens(self):
+        calls: list[int] = []
+
+        async def brief(client, url, model, prompt, input_len, state, observed, dialect, tokens):
+            calls.append(tokens)
+            state.setdefault("first_at", 0.0)
+            if tokens < 128:
+                state["last_join_at"] = 4.9
+                state.setdefault("left_at", 5.0)
+                return
+            observed.extend((4.0, float(input_len), 0.01) for _ in range(2))
+
+        evidence: list[dict[str, object]] = []
+        with (
+            patch.object(decode_probe, "make_prompt", AsyncMock(return_value=("p", 100))),
+            patch.object(decode_probe, "_one_decode_stream", side_effect=brief),
+        ):
+            await probe_decode(
+                None,
+                "http://e",
+                "stub",
+                DIALECT,
+                concurrency=(4,),
+                input_lens=(100,),
+                tokens=64,
+                evidence=evidence,
+                max_model_len=4096,
+            )
+        self.assertEqual(calls, [64] * 4 + [64] * 4 + [128] * 4)
+        self.assertEqual([row["tokens"] for row in evidence], [128])
 
     async def test_decode_sweep_retries_until_the_cohort_overlaps(self):
         calls: list[int] = []
