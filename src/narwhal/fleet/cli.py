@@ -262,7 +262,7 @@ def run_variables(directory: Path) -> dict[str, str]:
 def _loaded(args: argparse.Namespace) -> dict[str, str]:
     """Return the variables the fleet file gives its target, or {} without one."""
     from ..deployment import fleet_spec
-    from ..deployment.deploy import InputError
+    from ..deployment.inputs import InputError
 
     if args.fleet is None:
         return {}

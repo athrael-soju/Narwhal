@@ -18,6 +18,15 @@ EVIDENCE_VERSION = 2
 TRANSPORTS = ("ucx_tcp", "ucx_rdma")
 # The column of a perftest report, run with --report_gbits, that holds the average rate.
 RDMA_AVERAGE = "BW average[Gb/sec]"
+# The workload variables: Workload field, variable name and type.
+WORKLOAD = (
+    ("prompt_tokens", "NARWHAL_FABRIC_PROMPT_TOKENS", int),
+    ("handoffs_per_s", "NARWHAL_FABRIC_HANDOFFS_PER_S", float),
+    ("burst", "NARWHAL_FABRIC_BURST", int),
+    ("transfer_budget_s", "NARWHAL_FABRIC_TRANSFER_BUDGET_S", float),
+    ("headroom", "NARWHAL_FABRIC_HEADROOM", float),
+)
+TEST_PORT = "NARWHAL_FABRIC_TEST_PORT"
 
 
 def positive(value: float, name: str) -> float:

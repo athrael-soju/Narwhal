@@ -60,7 +60,6 @@ from . import (
     run_record,
     stages,
 )
-from .deploy import InputError
 from .deploy_graph import ENGINE
 from .fleet_resource import (
     CONTROLLER_LEASE,
@@ -78,6 +77,7 @@ from .fleet_resource import (
     stage_condition,
     state_exports,
 )
+from .inputs import InputError
 from .kubernetes_export import EXPORT_REQUEST
 from .kubernetes_fleet import FLEET_REQUEST
 from .kubernetes_graph import KUBERNETES_GRAPH

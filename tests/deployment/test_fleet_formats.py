@@ -9,7 +9,7 @@ from typing import Any
 import yaml
 
 from narwhal.deployment import deploy, fleet_resource, fleet_spec
-from narwhal.deployment.deploy import InputError
+from narwhal.deployment.inputs import InputError
 from tests.deployment import fleet_files
 from tests.deployment.deploy_hosts import environment
 

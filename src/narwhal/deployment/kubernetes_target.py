@@ -66,8 +66,6 @@ from . import (
     topology,
 )
 from .attestation_contract.pod_engine import CONTAINERS
-from .deploy import InputError, limits_slo, settings
-from .deploy import recovery_url as recovery_url
 from .deploy_graph import CACHE_CAPTURE, EDGE, ENGINE, GROUP, MODEL_FETCH, TRANSFER_MEASUREMENT
 from .engine_launch import check_hardware, load_launches, profiling_limits
 from .fleet_resource import (
@@ -91,6 +89,8 @@ from .fleet_resource import (
 from .fleet_resource import MAX_ENGINES as MAX_NODE_COUNT
 from .graph import INPUT as INPUT_FACT
 from .hosts import HOST_CAUSE, SSH, Host, replace_private, write_private
+from .inputs import InputError, limits_slo, settings
+from .inputs import recovery_url as recovery_url
 from .inspection_probe import SHARED
 from .kubernetes_graph import KUBERNETES_GRAPH
 from .kubernetes_objects import GateJob, Owner, controlled

@@ -20,6 +20,8 @@ from typing import Any
 from narwhal.contracts import canonical_digest
 
 from .cache_groups import SCHEMA as CACHE_GROUPS_SCHEMA
+from .fabric_budget import TEST_PORT as TEST_PORT
+from .fabric_budget import WORKLOAD as WORKLOAD
 from .fabric_budget import (
     Workload,
     budget,
@@ -58,14 +60,6 @@ ROCE_MODES = {
 REPORT_LINK = {"Ethernet": "Ethernet", "InfiniBand": "IB"}
 # The route fields that identify a route. Cache fields such as `expires` change by themselves.
 ROUTE_FIELDS = ("dst", "from", "gateway", "via", "dev", "prefsrc", "table")
-WORKLOAD = (
-    ("prompt_tokens", "NARWHAL_FABRIC_PROMPT_TOKENS", int),
-    ("handoffs_per_s", "NARWHAL_FABRIC_HANDOFFS_PER_S", float),
-    ("burst", "NARWHAL_FABRIC_BURST", int),
-    ("transfer_budget_s", "NARWHAL_FABRIC_TRANSFER_BUDGET_S", float),
-    ("headroom", "NARWHAL_FABRIC_HEADROOM", float),
-)
-TEST_PORT = "NARWHAL_FABRIC_TEST_PORT"
 PROMPT_TOKENS = WORKLOAD[0][1]
 TRANSFER_FILES = ("before.prom", "after.prom", "transfer.json")
 # The launch inputs that decide an engine's KV cache. A measured engine's decode peer has the

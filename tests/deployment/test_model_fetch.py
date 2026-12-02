@@ -23,6 +23,7 @@ from xml.sax.saxutils import escape
 from narwhal.deployment import (
     deploy,
     fleet_resource,
+    inputs,
     kubernetes_objects,
     model_fetch,
     model_host,
@@ -964,8 +965,8 @@ class GraphTests(unittest.TestCase):
 
     def test_the_token_is_no_input(self):
         self.assertNotIn(model_fetch.TOKEN_ENV, model_fetch.INPUTS)
-        self.assertTrue(deploy._NOT_INPUTS.fullmatch(model_fetch.TOKEN_ENV))
-        self.assertTrue(deploy._NOT_INPUTS.fullmatch(model_fetch.CACHE_ENV))
+        self.assertTrue(inputs._NOT_INPUTS.fullmatch(model_fetch.TOKEN_ENV))
+        self.assertTrue(inputs._NOT_INPUTS.fullmatch(model_fetch.CACHE_ENV))
 
 
 if __name__ == "__main__":

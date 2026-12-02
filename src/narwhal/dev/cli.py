@@ -13,7 +13,7 @@ import httpx
 from .. import command_results as results
 from ..cli_errors import failure
 from ..cli_support import add_version_argument
-from ..deployment.deploy import InputError
+from ..deployment.inputs import InputError
 from . import ask, demo, lifecycle, watch
 from . import target as local_target
 

@@ -17,7 +17,7 @@ import yaml
 
 from narwhal.backends import load
 from narwhal.deployment import fleet_resource, run_record
-from narwhal.deployment.deploy import InputError
+from narwhal.deployment.inputs import InputError
 from narwhal.dev import direct, downloads, launch, lifecycle, target
 from narwhal.dev.cli import RETIRED, main
 from narwhal.dev.template import _read_template

@@ -31,8 +31,8 @@ from narwhal.deployment import (
     run_record,
 )
 from narwhal.deployment import kubernetes_objects as objects
-from narwhal.deployment.deploy import InputError
 from narwhal.deployment.fleet_resource import CLI_MANAGER, VolumePolicy
+from narwhal.deployment.inputs import InputError
 from narwhal.deployment.kubernetes_target import FLEET, ApiCluster
 from narwhal.dev import cli
 from narwhal.runtime.kubernetes_api import ApiClient, Connection, Kind, KubernetesError, Listing
