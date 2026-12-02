@@ -281,7 +281,7 @@ def _followed(
         if stall.get("reason") == kubernetes_cli.STAGE_FAILED and failed is not None:
             name, entry = failed
             failure = entry["failure"]
-            recovery = kubernetes_target.recovery_url(failure["recovery"])
+            recovery = deploy_inputs.recovery_url(failure["recovery"])
             data["failed_stage"] = name
             results.record_error(
                 code,
@@ -365,7 +365,7 @@ def _condition_rows(
         if row["status"] in (run_record.FAILED, run_record.TIMEOUT):
             row["failure"] = row["message"]
             page = KUBERNETES_GRAPH.stages[stage].page
-            row["recovery"] = kubernetes_target.recovery_url(page)
+            row["recovery"] = deploy_inputs.recovery_url(page)
             line += f"\n  {row['failure']}\n  Recovery: {row['recovery']}"
             stopped.append(row)
         print(line)
@@ -448,7 +448,7 @@ def _cluster_status(args: argparse.Namespace, env: dict[str, str]) -> int:
     if (directory / run_record.RECORD).is_file():
         record, checks = session.deployment(live).runner().inspect(refresh=False)
         run_id = record["run_id"]
-        rows, stopped = stage_rows(record, directory, kubernetes_target)
+        rows, stopped = stage_rows(record, directory)
         slo = slo_row(record, directory)
     live_checks = live_rows(checks)
     results.set_data(

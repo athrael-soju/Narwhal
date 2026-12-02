@@ -31,7 +31,7 @@ from .command_rows import (
     default_run,
     invalid,
 )
-from .deploy_graph import DEPLOY_GRAPH
+from .deploy_graph import DEPLOY_GRAPH, TRIAL_STAGE
 from .hosts import RemoteError, RemoteTimeout
 from .kubernetes import cli as kubernetes_cli
 from .kubernetes import target as kubernetes_target
@@ -61,7 +61,7 @@ from .ssh.commands import (
 )
 
 # Kubernetes stages share the SSH stages' names; `install` exists only on Kubernetes.
-RUN_STAGES = DEPLOY_GRAPH.order()[: DEPLOY_GRAPH.order().index(stage_run.TRIAL_STAGE) + 1] + tuple(
+RUN_STAGES = DEPLOY_GRAPH.order()[: DEPLOY_GRAPH.order().index(TRIAL_STAGE) + 1] + tuple(
     stage for stage in KUBERNETES_GRAPH.order() if stage not in DEPLOY_GRAPH.stages
 )
 
@@ -308,7 +308,7 @@ def add_commands(commands: Any) -> None:
                     choices=RUN_STAGES,
                     metavar="STAGE",
                     help=f"stop after this stage (default: {stage_run.LAST_STAGE}, "
-                    f"{stage_run.TRIAL_STAGE} with --trial, or "
+                    f"{TRIAL_STAGE} with --trial, or "
                     f"{kubernetes_target.LAST_STAGE} with --target kubernetes)",
                 )
                 action.add_argument(

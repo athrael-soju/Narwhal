@@ -76,7 +76,6 @@ from ..fleet_resource import (
 )
 from ..hosts import HOST_CAUSE, Host
 from ..inputs import InputError, node_number, settings
-from ..inputs import recovery_url as recovery_url
 from ..inspection_probe import SHARED
 from ..launch_engine import checkpoint as checkpoint_manifest
 from ..launch_engine import engine_set
