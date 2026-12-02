@@ -40,6 +40,41 @@ def rejection_reason(row: dict) -> str:
     return REASON_END.split(message, maxsplit=1)[0].strip()
 
 
+def client_totals(rate: float, offered: int, rows: list[dict]) -> dict:
+    """Return the rate's completions and relayed frames, and their rates over the clients' span."""
+    completed = sum(row["outcome"] == "completed" for row in rows)
+    relayed = sum(row["token_events"] for row in rows)
+    starts = [row["scheduled_mono"] + row["schedule_lag_s"] for row in rows]
+    ends = [start + row["elapsed_s"] for start, row in zip(starts, rows, strict=True)]
+    span = max(ends) - min(starts) if rows else 0.0
+    return {
+        "offered_rps": rate,
+        "offered": offered,
+        "completed": completed,
+        "outcomes": dict(Counter(row["outcome"] for row in rows)),
+        "relayed_frames": relayed,
+        "span_s": span,
+        "relayed_frames_per_s": per(relayed, span),
+        "requests_per_s": per(completed, span),
+    }
+
+
+def loop_busy_share(first: dict, last: dict, window_s: float) -> float | None:
+    """Return the router's event-loop busy share between two metric samples, when it reports it."""
+    if BUSY_METRIC in first and BUSY_METRIC in last:
+        return (last[BUSY_METRIC] - first[BUSY_METRIC]) / window_s
+    return None
+
+
+def highest_clean(rows: list[dict], fields: tuple[str, ...]) -> dict | None:
+    """Return `fields` of the highest offered rate without saturation rejections."""
+    clean = [row for row in rows if row["saturation_rejections"] == 0]
+    if not clean:
+        return None
+    best = max(clean, key=lambda row: row["offered_rps"])
+    return {key: best[key] for key in fields}
+
+
 def rate_row(
     rate: float,
     offered: int,
@@ -50,17 +85,13 @@ def rate_row(
 ) -> dict:
     """Compute one report row from client rows and the rate's samples."""
     before, t0, t1, after = (samples[key] for key in ("before", "t0", "t1", "after"))
+    totals = client_totals(rate, offered, rows)
     completed = [row for row in rows if row["outcome"] == "completed"]
-    relayed = sum(row["token_events"] for row in rows)
-    starts = [row["scheduled_mono"] + row["schedule_lag_s"] for row in rows]
-    ends = [start + row["elapsed_s"] for start, row in zip(starts, rows, strict=True)]
-    span = max(ends) - min(starts) if rows else 0.0
+    relayed, span = totals["relayed_frames"], totals["span_s"]
     router_cpu = after["router_cpu_s"] - before["router_cpu_s"]
     window = t1["mono"] - t0["mono"]
     router_share = (t1["router_cpu_s"] - t0["router_cpu_s"]) / window
-    busy = None
-    if BUSY_METRIC in t0["router_metrics"] and BUSY_METRIC in t1["router_metrics"]:
-        busy = (t1["router_metrics"][BUSY_METRIC] - t0["router_metrics"][BUSY_METRIC]) / window
+    busy = loop_busy_share(t0["router_metrics"], t1["router_metrics"], window)
 
     def core(cpu: int) -> dict[str, int]:
         first, last = t0["cores"][str(cpu)], t1["cores"][str(cpu)]
@@ -128,14 +159,7 @@ def rate_row(
         "drain_timeout": drain != "idle",
     }
     return {
-        "offered_rps": rate,
-        "offered": offered,
-        "completed": len(completed),
-        "outcomes": dict(Counter(row["outcome"] for row in rows)),
-        "relayed_frames": relayed,
-        "span_s": span,
-        "relayed_frames_per_s": per(relayed, span),
-        "requests_per_s": per(len(completed), span),
+        **totals,
         "router_cpu_s": router_cpu,
         "router_cpu_s_per_request": per(router_cpu, len(completed)),
         "relayed_frames_per_router_cpu_s": per(relayed, router_cpu),
@@ -179,8 +203,4 @@ def stop_reason(row: dict, client_failed: bool) -> str | None:
 
 def select_point(rows: list[dict]) -> dict | None:
     """Return the highest offered rate without saturation rejections."""
-    clean = [row for row in rows if row["saturation_rejections"] == 0]
-    if not clean:
-        return None
-    best = max(clean, key=lambda row: row["offered_rps"])
-    return {key: best[key] for key in POINT_FIELDS}
+    return highest_clean(rows, POINT_FIELDS)

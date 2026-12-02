@@ -75,8 +75,8 @@ class SlotFileConnector(KvConnector):
         url: str,
         endpoint: str,
     ) -> dict[str, Any]:
-        if result is not None and (result.connector != self.name or result.endpoint != endpoint):
-            raise ValueError("handoff connector or endpoint does not match decode")
+        if result is not None:
+            self.check_handoff(result, endpoint)
         leg = {**body, "stream": True, "cache_prompt": True}
         leg.pop(self.param_key, None)
         return leg

@@ -5,8 +5,6 @@ from pathlib import Path
 from types import ModuleType
 from typing import ClassVar
 
-from ...deployment.attestation_contract.capture import Capture, CaptureContext
-from ...deployment.attestation_contract.document import AttestationContext, AttestationEvidence
 from ...deployment.launch_engine.backend import (
     CacheCapture,
     CacheMeasurement,
@@ -46,6 +44,8 @@ class VllmLauncher(
     launch_varying_flags = attestation.LAUNCH_VARYING_FLAGS
     fleet_settings = discovery.FLEET_SETTINGS
     probe_reader: ClassVar[ModuleType] = probe_reader
+    attestation: ClassVar[ModuleType] = attestation
+    dev: ClassVar[ModuleType] = dev
     live_probe = LiveProbe(parse_process_start, completion=True)
     pod_inspections: ClassVar[ModuleType] = inspections
 
@@ -127,20 +127,8 @@ class VllmLauncher(
     def capture_model_dimensions(self, run: Path, out: Path) -> Path:
         return attestation.capture_model_dimensions(run, out)
 
-    def attestation_captures(self, context: CaptureContext) -> list[Capture]:
-        return attestation.attestation_captures(context)
-
     def transfer_package(self, plan: dict) -> str | None:
         return attestation.nixl_package(plan)
-
-    def attestation_evidence(self, context: AttestationContext) -> AttestationEvidence:
-        return attestation.attestation_evidence(context)
-
-    def dev_runtime(self, template: dict, model_dir: Path, memory_fraction: float) -> dict:
-        return dev.runtime(template, model_dir, memory_fraction)
-
-    def check_dev_imports(self, runtime: dict) -> None:
-        dev.check_imports()
 
     def check_dev_files(self, runtime: dict) -> None:
         dev.check_plugin(runtime)

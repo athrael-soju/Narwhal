@@ -159,7 +159,10 @@ class KubectlCluster:
         self.log_dir = logs
         self._count = 0
 
-    def _run(self, argv: list[str], data: str | None, timeout: float, *, write: bool) -> str:
+    def _call(
+        self, argv: list[str], data: bytes | None, timeout: float, *, write: bool
+    ) -> tuple[subprocess.CompletedProcess[bytes], Path]:
+        """Run kubectl, keeping the command and its standard error in a log of its own."""
         self.log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._count += 1
         log = self.log_dir / f"{self._count:03d}-kubectl-{argv[1]}.log"
@@ -169,7 +172,6 @@ class KubectlCluster:
                 input=data,
                 stdin=None if data is not None else subprocess.DEVNULL,
                 capture_output=True,
-                text=True,
                 timeout=timeout,
                 check=False,
             )
@@ -177,13 +179,19 @@ class KubectlCluster:
             write_private(log, f"$ {shlex.join(argv)}\ntimed out after {timeout:g}s\n".encode())
             raise kubectl_error(argv, 124, "timed out", log, write=write) from None
         write_private(
-            log, f"$ {shlex.join(argv)}\nexit {result.returncode}\n{result.stderr}".encode()
+            log, f"$ {shlex.join(argv)}\nexit {result.returncode}\n".encode() + result.stderr
         )
+        return result, log
+
+    def _run(self, argv: list[str], data: str | None, timeout: float, *, write: bool) -> str:
+        result, log = self._call(
+            argv, None if data is None else data.encode(), timeout, write=write
+        )
+        stdout = result.stdout.decode(errors="replace")
         if result.returncode:
-            raise kubectl_error(
-                argv, result.returncode, result.stderr or result.stdout, log, write=write
-            )
-        return result.stdout
+            cause = result.stderr.decode(errors="replace") or stdout
+            raise kubectl_error(argv, result.returncode, cause, log, write=write)
+        return stdout
 
     def kubectl(
         self, *args: str, data: str | None = None, timeout: float = 120, write: bool = False

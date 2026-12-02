@@ -5,8 +5,6 @@ from pathlib import Path
 from types import ModuleType
 from typing import ClassVar
 
-from ...deployment.attestation_contract.capture import Capture, CaptureContext
-from ...deployment.attestation_contract.document import AttestationContext, AttestationEvidence
 from ...deployment.launch_engine.backend import (
     EngineLauncher,
     LiveProbe,
@@ -33,6 +31,8 @@ class SglangLauncher(EngineLauncher, TransferMeasurement):
     prefix_cache_name = "The radix cache"
     launch_varying_flags = attestation.LAUNCH_VARYING_FLAGS
     probe_reader: ClassVar[ModuleType] = probe_reader
+    attestation: ClassVar[ModuleType] = attestation
+    dev: ClassVar[ModuleType] = dev
     # SGLang publishes no process start over HTTP and serves a completion only with a peer engine.
     live_probe = LiveProbe(None, completion=False)
 
@@ -84,22 +84,7 @@ class SglangLauncher(EngineLauncher, TransferMeasurement):
     def runtime_probe(self, context: CheckContext) -> list[str]:
         return launcher_probe(context)
 
-    def attestation_captures(self, context: CaptureContext) -> list[Capture]:
-        return attestation.attestation_captures(context)
-
     def transfer_package(self, plan: dict) -> str | None:
         return policy.transfer_package(
             plan["connector"]["transfer_backend"], plan["expected_packages"]
         )
-
-    def attestation_evidence(self, context: AttestationContext) -> AttestationEvidence:
-        return attestation.attestation_evidence(context)
-
-    def dev_runtime(self, template: dict, model_dir: Path, memory_fraction: float) -> dict:
-        return dev.runtime(template, model_dir, memory_fraction)
-
-    def check_dev_imports(self, runtime: dict) -> None:
-        dev.check_imports()
-
-    def check_dev_files(self, runtime: dict) -> None:
-        return None
