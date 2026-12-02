@@ -88,7 +88,7 @@ from .fleet_resource import (
 )
 from .fleet_resource import MAX_ENGINES as MAX_NODE_COUNT
 from .graph import INPUT as INPUT_FACT
-from .hosts import HOST_CAUSE, SSH, Host, replace_private, write_private
+from .hosts import HOST_CAUSE, SSH, Host
 from .inputs import InputError, limits_slo, settings
 from .inputs import recovery_url as recovery_url
 from .inspection_probe import SHARED
@@ -120,6 +120,7 @@ from .launch_engine.kubernetes import (
     sidecar_user,
 )
 from .launch_engine.plan import API_KEY_ENV, gpu_transport
+from .private_files import replace_private, write_private
 from .reuse import Read, host_fingerprint
 from .role_env import HELPER_DIRECTORY, helpers, read_environment, select_values, write_environment
 from .run_record import PASSED, key

@@ -23,6 +23,7 @@ STANDALONE = (
     "backends/sglang/probe_reader.py",
     "backends/sglang/transfer_measure.py",
     "backends/trtllm/probe_reader.py",
+    "backends/vllm/inspections.py",
     "backends/vllm/probe_reader.py",
     "deployment/kubernetes_gate.py",
     "deployment/launch_engine/accelerators.py",
