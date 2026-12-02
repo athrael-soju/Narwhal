@@ -17,8 +17,8 @@ from pathlib import Path
 import httpx
 
 from narwhal.profiling.store import ProfileStore
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from narwhal.runtime.state import SIGNATURE_HEADER, sign
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from narwhal.serving.ingress import CONTROL_BODY_LIMIT
 from tests import CONTROL_HEADERS, CONTROL_TOKEN
 from tests.fixtures import ROOT, profile

@@ -9,12 +9,12 @@ from unittest.mock import ANY, AsyncMock, Mock, patch
 import httpx
 
 from narwhal.engines.attestation import AttestationDocument, EngineIdentity, make_attestation
+from narwhal.engines.role_switch import RoleSwitcher
 from narwhal.engines.stream import parse_event
 from narwhal.engines.validation import validation_pairs
 from narwhal.runtime.lifecycle import identity, readmission
 from narwhal.runtime.lifecycle.records import DrainRecord, LifecycleError, ValidationOutcome
 from narwhal.runtime.monitoring import readmit
-from narwhal.runtime.role_switch import RoleSwitcher
 from narwhal.serving.app import create_app
 from narwhal.serving.router.membership import Membership
 from narwhal.types import Role

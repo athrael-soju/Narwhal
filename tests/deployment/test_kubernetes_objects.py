@@ -27,7 +27,7 @@ from narwhal.deployment.kubernetes_objects import (
 from narwhal.deployment.kubernetes_target import ROUTER_HOME, ROUTERS
 from narwhal.deployment.launch_engine import engine_set
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import source_tree
 from tests.deployment import chart_fixtures
 from tests.deployment.pod_fixtures import POD_IP, SECRET_VALUE, expand

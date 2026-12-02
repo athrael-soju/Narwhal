@@ -22,9 +22,9 @@ from ...backends import load as load_backend
 from ...config import EngineSpec, FleetConfig
 from ...engines.dialect import EngineDialect
 from ...engines.engine_key import EngineKey
+from ...engines.role_switch import RoleSwitcher, current_roles, restore_roles
 from ...observability.tools import ToolActivity
 from ...provenance import stamp
-from ...runtime.role_switch import RoleSwitcher, current_roles, restore_roles
 from ...types import Role
 from ..generation import read_generation
 from ..model import Profile, decode_evidence_problems

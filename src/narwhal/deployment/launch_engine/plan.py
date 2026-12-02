@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
-from ...serving.control_token import ROUTER_TOKEN_ENV
+from ...runtime.control_token import ROUTER_TOKEN_ENV
 from .backend import (
     EngineLauncher,
     ModelFormats,

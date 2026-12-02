@@ -8,7 +8,7 @@ from narwhal.deployment import deploy, images, inputs
 from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
 from narwhal.deployment.hosts import Host
 from narwhal.deployment.role_env import ROUTER_OPTIONAL, helpers, read_environment
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment.deploy_hosts import Fleet
 from tests.deployment.fixtures import launch_document, runtime
 from tests.deployment.test_images import SYNTHETIC_HARDWARE

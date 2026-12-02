@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from . import listeners
+from ..runtime import listeners
 
 
 class FabricLifecycle:

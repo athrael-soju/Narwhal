@@ -15,8 +15,8 @@ from narwhal.deployment import balancer, remote, role_env
 from narwhal.deployment.attestation_contract import cli as attestation_cli
 from narwhal.deployment.launch_engine.cli import ACTIONS as ENGINE_ACTIONS
 from narwhal.profiling.probe.sweep import DECODE_REPEATS
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from narwhal.serving import app as serving_app
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_HEADERS
 from tests.fixtures import ROOT, fleet
 

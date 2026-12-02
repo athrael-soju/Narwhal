@@ -38,7 +38,7 @@ from narwhal.deployment.launch_engine.kubernetes import (
     api_key_secret,
 )
 from narwhal.deployment.launch_engine.plan import API_KEY_ENV
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 
 DEFAULT_SECRETS = "config/fleet-secrets.yaml"
 _NODE = re.compile(r"NARWHAL_NODE_([1-9][0-9]*)_(.+)")

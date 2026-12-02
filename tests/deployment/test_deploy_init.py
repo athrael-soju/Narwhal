@@ -20,7 +20,7 @@ from narwhal.deployment import deploy_init, fleet_resource, release_manifest, ru
 from narwhal.deployment.deploy_init import Model
 from narwhal.deployment.hosts import Host, RemoteError
 from narwhal.dev import cli
-from narwhal.serving.control_token import token_problem
+from narwhal.runtime.control_token import token_problem
 from tests.deployment import deploy_hosts, fleet_files, test_deploy, test_release_manifest
 from tests.deployment.kubernetes_cluster import GPU, RDMA
 from tests.deployment.test_release_manifest import document as test_manifest

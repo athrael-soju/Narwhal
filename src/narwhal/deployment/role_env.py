@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..serving.control_token import ROUTER_TOKEN_ENV
+from ..runtime.control_token import ROUTER_TOKEN_ENV
 from .launch_engine.backend import EngineLauncher, cache_capture, launcher, transfer_measurement
 from .launch_engine.settings import KV_SIDE_CHANNEL_PORT_ENV
 

@@ -27,6 +27,7 @@ from ..observability.targets import scrape_targets
 from ..profiling.calibration import verify_calibration
 from ..profiling.membership import engine_set_problem, generation_problems
 from ..runtime import state as handoff_state
+from ..runtime.control_token import UNAUTHENTICATED_ERROR, authorized, read_token, token_problem
 from ..runtime.lease import LeaseError, LeaseOptions, RouterLease, new_holder
 from ..runtime.lifecycle.identity import capture_process_identities, check_process_identities
 from ..runtime.lifecycle.readmission import validate_readmission
@@ -45,7 +46,6 @@ from ..runtime.standby import (
 )
 from ..runtime.transfer_refresh import refresh_idle_consumers
 from .completion import completion_body_error
-from .control_token import UNAUTHENTICATED_ERROR, authorized, read_token, token_problem
 from .engines_api import add_engine_routes
 from .ingress import LIFECYCLE, BodyTooLarge, ServingIngress, bounded_body, serve_connected
 from .lifecycle import RequestLifecycle

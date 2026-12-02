@@ -23,7 +23,7 @@ import httpx
 from .. import command_results as results
 from ..cli_errors import failure
 from ..deployment.kubernetes_fleet import MAX_DEADLINE_SECONDS
-from ..serving.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
+from ..runtime.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
 from . import actions, record
 from .routers import NoController, RouterClient
 from .watch import READ_SECONDS, Reader

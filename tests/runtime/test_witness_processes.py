@@ -11,9 +11,9 @@ from pathlib import Path
 
 import httpx
 
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from narwhal.runtime.standby import LEASE_LOST_EXIT
 from narwhal.runtime.witness import StateFile
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 from tests.serving import test_control_token_processes as harness
 

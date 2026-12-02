@@ -21,10 +21,10 @@ from ..engines.client import EngineClient, EngineError, client_options, first_ou
 from ..engines.dialect import EngineDialect
 from ..engines.engine_key import EngineKey
 from ..engines.handoff import HandoffLegs
+from ..engines.role_switch import RoleSwitcher, current_roles, restore_roles
 from ..engines.stream import sse_token_bearing
 from ..engines.validation import validation_pairs
 from ..observability.tools import ToolActivity
-from ..runtime.role_switch import RoleSwitcher, current_roles, restore_roles
 from ..types import Role
 from .generation import read_generation
 from .probe.drain import refuse_undrained

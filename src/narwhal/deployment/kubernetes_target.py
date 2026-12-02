@@ -48,7 +48,7 @@ from narwhal.runtime.kubernetes_api import (
 from narwhal.runtime.lease import holder_router
 
 from ..redaction import redact_secrets
-from ..serving.control_token import BASE64URL_CHARACTERS, GENERATE, HEX_DIGITS, ROUTER_TOKEN_ENV
+from ..runtime.control_token import BASE64URL_CHARACTERS, GENERATE, HEX_DIGITS, ROUTER_TOKEN_ENV
 from . import (
     cache_groups,
     deployment_status,
@@ -275,7 +275,7 @@ CREDENTIAL_FILE = "credential.json"
 HEX64 = re.compile(r"[0-9a-f]{64}")
 ENGINE_KEY_WEAK = "engine_key_weak"
 _KEY_HMAC = f"""import hashlib, hmac, json, os
-from narwhal.serving.control_token import token_problem
+from narwhal.runtime.control_token import token_problem
 salt = bytes.fromhex(open('/tmp/narwhal-in/salt').read().strip())
 names = {{"hmac_sha256": {API_KEY_ENV!r}, "control_hmac_sha256": {ROUTER_TOKEN_ENV!r}}}
 digests = {{

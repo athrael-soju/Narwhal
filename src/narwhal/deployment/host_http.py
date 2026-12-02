@@ -28,14 +28,14 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from narwhal.runtime.witness import NONCE_HEADER, SIGNATURE_HEADER, answer_signature, signed_headers
-from narwhal.serving.control_token import (
+from narwhal.runtime.control_token import (
     ROUTER_TOKEN_ENV,
     headers,
     read_token,
     signature_matches,
     token_problem,
 )
+from narwhal.runtime.witness import NONCE_HEADER, SIGNATURE_HEADER, answer_signature, signed_headers
 
 CAUSE = "narwhal-host: "
 ROUTES = (

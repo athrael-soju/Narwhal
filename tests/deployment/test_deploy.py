@@ -38,7 +38,7 @@ from narwhal.deployment.launch_engine.runtime import digest
 from narwhal.dev import cli
 from narwhal.observability.stack.start import cli as stack_cli
 from narwhal.profiling.calibration import MIN_SAMPLES_PER_GROUP
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 from tests.deployment import deploy_hosts, fleet_files, test_release_manifest
 from tests.deployment.deploy_hosts import Fleet

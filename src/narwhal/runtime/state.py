@@ -21,8 +21,8 @@ from ..config.serialization import engine_row
 from ..contracts import CONTRACTS, HANDOFF, current, validate_document, versioned
 from ..profiling.membership import engine_set_problem
 from ..profiling.store import ProfileStore
-from ..serving.control_token import signature_matches
 from ..types import Role
+from .control_token import signature_matches
 
 if TYPE_CHECKING:
     from ..serving.router.membership import Membership

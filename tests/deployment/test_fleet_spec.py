@@ -29,7 +29,7 @@ from narwhal.deployment import (
 from narwhal.deployment.hosts import write_private
 from narwhal.deployment.inputs import InputError
 from narwhal.dev import cli
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 from tests.deployment import env_fleets, fleet_files, fleet_fixtures, test_release_manifest
 from tests.deployment.deploy_hosts import environment

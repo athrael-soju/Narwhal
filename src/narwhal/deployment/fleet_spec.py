@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from ..backends import RETIRED_SIDE_CHANNEL_PORTS
-from ..serving.control_token import ROUTER_TOKEN_ENV
+from ..runtime.control_token import ROUTER_TOKEN_ENV
 from . import (
     fabric,
     fleet_resource,

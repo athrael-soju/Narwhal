@@ -35,16 +35,16 @@ from ..observability.stack.start.services import (
     grafana_bind_host,
     parse_prometheus_listener,
 )
-from ..runtime.lease import DEFAULT_SAFETY_MARGIN_S, holder_router
-from ..runtime.standby import MAX_HANDOFF_AGE_S
-from ..runtime.witness import DEFAULT_MAX_TTL_S
-from ..serving.control_token import (
+from ..runtime.control_token import (
     BASE64URL_CHARACTERS,
     GENERATE,
     HEX_DIGITS,
     ROUTER_TOKEN_ENV,
     token_problem,
 )
+from ..runtime.lease import DEFAULT_SAFETY_MARGIN_S, holder_router
+from ..runtime.standby import MAX_HANDOFF_AGE_S
+from ..runtime.witness import DEFAULT_MAX_TTL_S
 from . import (
     balancer,
     cache_groups,

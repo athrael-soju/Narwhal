@@ -10,10 +10,10 @@ from narwhal.deployment.launch_engine.backend import EngineLauncher
 from narwhal.engines.attestation import EngineIdentityReader
 from narwhal.engines.connector import KvHandoff
 from narwhal.engines.dialect import EngineDialect
+from narwhal.engines.fabric import FabricLifecycle
 from narwhal.engines.kv_events import KvEventDecoder
 from narwhal.engines.metrics import EngineMetrics
-from narwhal.runtime.fabric import FabricLifecycle
-from narwhal.runtime.role_switch import RoleSwitcher
+from narwhal.engines.role_switch import RoleSwitcher
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/maintenance"))
