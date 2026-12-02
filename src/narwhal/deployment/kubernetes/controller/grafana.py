@@ -109,14 +109,12 @@ class GrafanaAdmin:
             )
         except Conflict:
             if self._grafana_admin_said != _EXISTS:
-                log.log.info(
-                    "the Grafana admin Secret %s exists; leaving it as it is", admin["secretName"]
-                )
+                log.log.info("the Grafana admin Secret exists; leaving it as it is")
                 self._grafana_admin_said = _EXISTS
             return True
         except KubernetesError as exc:
             return self._grafana_admin_waits(str(exc))
-        log.log.info("created the Grafana admin Secret %s", admin["secretName"])
+        log.log.info("created the Grafana admin Secret")
         self._grafana_admin_said = _EXISTS
         return True
 
