@@ -299,7 +299,7 @@ class Reconciler:
                     self.controller.writer.create(controller_module.SECRET, document)
                 except Conflict:
                     return passes.Outcome(retrying=f"the Secret {name} was made meanwhile")
-                log.log.info("generated the Secret %s, which the fleet owns", name)
+                log.log.info("generated a Secret owned by the fleet")
                 continue
             metadata = {"metadata": dict(found.get("metadata") or {})}
             usable = found.get("type") == "Opaque" and key in (found.get("data") or {})
