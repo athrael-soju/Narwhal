@@ -75,8 +75,8 @@ class StageTests(unittest.TestCase):
             stages.run(
                 [sys.executable, "-c", script, worker], stage="startup", log=self.root / "up.log"
             )
-        # Well short of the 30 s the leader and its worker would sleep.
-        self.assertLess(time.monotonic() - started, 15)
+        # Under the 10 s default cleanup grace, so a worker that ignored the configured grace fails.
+        self.assertLess(time.monotonic() - started, 8)
         context = caught.exception.context
         self.assertEqual(caught.exception.stage, "startup")
         self.assertTrue(context["cleanup"]["escalated"])
@@ -535,8 +535,8 @@ print(result.returncode, flush=True)
         controller = self.start(30)
         os.kill(self.pids["worker"], signal.SIGTERM)
         everything = ("worker", "helper", "descendant")
-        # Well short of the 30 s the helper would run.
-        self.assertTrue(self.gone(everything, 15), "the worker or its helper outlived SIGTERM")
+        # Under the 10 s default cleanup grace, so a worker that ignored the configured grace fails.
+        self.assertTrue(self.gone(everything, 8), "the worker or its helper outlived SIGTERM")
         output, _ = controller.communicate(timeout=10)
         self.assertEqual(output.split(), [str(-signal.SIGTERM)])
 

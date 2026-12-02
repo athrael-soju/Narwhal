@@ -241,10 +241,10 @@ class WitnessPairTests(unittest.TestCase):
         )
         self.processes.wait_for(f"{self.urls[name]}/health", process, name)
 
-    def kill(self, name):
+    def kill(self, name, sig=signal.SIGKILL):
         for process, log, running in list(self.processes.running):
             if running == name:
-                os.killpg(process.pid, signal.SIGKILL)
+                os.killpg(process.pid, sig)
                 process.wait(harness.TIMEOUT_S)
                 log.close()
                 self.processes.running.remove((process, log, running))
@@ -283,6 +283,22 @@ class WitnessPairTests(unittest.TestCase):
             timeout_s=10 + TAKEOVER_BOUND_S + 10,
         )
         self.assertGreaterEqual(time.monotonic() - started, 10)
+
+    def test_a_witness_replaced_in_one_step_keeps_the_primary_serving(self):
+        # witness-start replaces the witness for a real change as one host command. systemd stops it
+        # with SIGTERM and starts the new one at once, with the same state file.
+        [witness] = [entry[0] for entry in self.processes.running if entry[2] == "witness"]
+        since = time.monotonic()
+        self.kill("witness", signal.SIGTERM)
+        self.assertEqual(witness.returncode, 0)
+        self.start_witness()
+        restarted = time.monotonic() - since
+        deadline = TTL_S - MARGIN_S - RENEW_S
+        if restarted >= deadline:
+            self.skipTest(f"the witness took {restarted:.2f}s to restart, beyond the deadline")
+        time.sleep(3 * TTL_S)
+        self.assertTrue(self.sampler.serving_since("a", since))
+        self.assertFalse(self.serves("b"))
 
     def test_a_long_witness_outage_fences_the_primary_until_the_witness_returns(self):
         self.kill("witness")

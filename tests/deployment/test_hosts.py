@@ -877,7 +877,7 @@ class SshTests(unittest.TestCase):
         # Each host waits 3 s before it kills a command that ignores SIGTERM. One host after the
         # other would take 6 s.
         self.assertGreater(stopped, 2.5)
-        self.assertLess(stopped, 6)
+        self.assertLess(stopped, 5)
 
     def test_a_command_that_cannot_be_recorded_does_not_run(self):
         ran = self.root / "ran"
