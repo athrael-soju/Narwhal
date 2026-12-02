@@ -10,6 +10,8 @@ from tests.fixtures import fleet
 
 
 class PreflightCase(unittest.IsolatedAsyncioTestCase):
+    """Runs each test against a synthetic fleet in a temporary folder, with stdout captured."""
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

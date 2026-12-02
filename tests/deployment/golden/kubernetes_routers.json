@@ -2,8 +2,8 @@
   {
     "apiVersion": "v1",
     "binaryData": {
-      "fleet.json.gz.0": "H4sIAAAAAAACA6tWys1PSc1RslJQylXSUVAqKMpPy8xJLQYKVCsVJJZkgGRggnpZxfl5SrW1XACBXF3ONgAAAA==",
-      "profiles.json.gz.0": "H4sIAAAAAAACA6tWKijKT8vMSS1WslKIjq3lAgBJ+LiBEQAAAA=="
+      "fleet.json": "{\"model\": \"m\", \"profiles\": {\"path\": \"profiles.json\"}}\n",
+      "profiles.json": "{\"profiles\": []}\n"
     },
     "immutable": true,
     "kind": "ConfigMap",
@@ -12,7 +12,7 @@
         "app.kubernetes.io/component": "router",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0"
+        "app.kubernetes.io/version": "<version>"
       },
       "name": "router-fleet-662803c99fb1-0",
       "namespace": "example",
@@ -35,7 +35,7 @@
         "app.kubernetes.io/component": "router",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0"
+        "app.kubernetes.io/version": "<version>"
       },
       "name": "routers",
       "namespace": "example",
@@ -72,7 +72,7 @@
         "app.kubernetes.io/component": "router",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0"
+        "app.kubernetes.io/version": "<version>"
       },
       "name": "router",
       "namespace": "example",

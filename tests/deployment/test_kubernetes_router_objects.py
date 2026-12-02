@@ -34,6 +34,7 @@ from tests.deployment.fleet_objects import (
     fleet,
     named,
     policy_refusals,
+    recorded,
     router_fleet,
     router_settings,
     template,
@@ -143,7 +144,7 @@ class RouterTests(unittest.TestCase):
                 ("StatefulSet", "router"),
             ],
         )
-        assert_golden(self, "kubernetes_routers", built, folder=GOLDEN)
+        assert_golden(self, "kubernetes_routers", recorded(built), folder=GOLDEN)
 
     def test_a_router_pod_outlasts_its_graceful_timeout(self):
         def grace(fleet: bytes, *args: str) -> int:

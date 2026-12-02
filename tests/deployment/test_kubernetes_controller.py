@@ -29,9 +29,6 @@ from tests.deployment.kubernetes_cluster import (
 )
 from tools.maintenance import chart_live
 
-WRITES = ("POST", "PUT", "PATCH", "DELETE")
-
-
 EDGES = ("gpu-a-to-gpu-b", "gpu-b-to-gpu-a")
 
 

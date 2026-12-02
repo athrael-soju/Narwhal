@@ -7,7 +7,7 @@
         "app.kubernetes.io/component": "gate",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0",
+        "app.kubernetes.io/version": "<version>",
         "narwhal-inference.com/gate": "discovery"
       },
       "name": "discover-node-a",
@@ -103,7 +103,7 @@
         "app.kubernetes.io/component": "gate",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0",
+        "app.kubernetes.io/version": "<version>",
         "narwhal-inference.com/gate": "discovery"
       },
       "name": "discover-node-b",
@@ -224,7 +224,7 @@
         "app.kubernetes.io/component": "gate",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0",
+        "app.kubernetes.io/version": "<version>",
         "narwhal-inference.com/gate": "fabric-probe"
       },
       "name": "probe-node-a",
@@ -325,7 +325,7 @@
         "app.kubernetes.io/component": "gate",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0",
+        "app.kubernetes.io/version": "<version>",
         "narwhal-inference.com/gate": "preflight"
       },
       "name": "preflight",

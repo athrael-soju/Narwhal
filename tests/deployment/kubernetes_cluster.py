@@ -3101,10 +3101,6 @@ CLUSTER_NODES = (*NODES.values(), "gpu-c", "cpu-a")
 SERVER = "https://kubernetes.stub"
 
 
-def keyed_kinds() -> set[str]:
-    return set(kubernetes_objects.CREDENTIAL_KINDS)
-
-
 def environment() -> dict[str, str]:
     return {
         "NARWHAL_KUBERNETES_NAMESPACE": NAMESPACE,

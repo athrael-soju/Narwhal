@@ -30,6 +30,7 @@ from tests.deployment.fleet_objects import (
     metadata_blocks,
     named,
     policy_refusals,
+    recorded,
     template,
 )
 
@@ -41,7 +42,7 @@ class GoldenTests(unittest.TestCase):
             + [objects.job(fleet(), gate(item)) for item in INPUTS["gates"]]
             + objects.haproxy(fleet())
         )
-        assert_golden(self, "kubernetes_objects", built, folder=GOLDEN)
+        assert_golden(self, "kubernetes_objects", recorded(built), folder=GOLDEN)
 
     def test_a_placed_engine_set_matches_its_record(self):
         [statefulset] = [
@@ -49,14 +50,14 @@ class GoldenTests(unittest.TestCase):
             for d in objects.engines(fleet(), INPUTS["engines"], PLACEMENT)
             if d["kind"] == "StatefulSet"
         ]
-        assert_golden(self, "kubernetes_placed", statefulset, folder=GOLDEN)
+        assert_golden(self, "kubernetes_placed", recorded([statefulset]), folder=GOLDEN)
         self.assertEqual(template(statefulset)["schedulingGates"], [{"name": f"{GROUP}/placement"}])
 
     def test_gates_before_any_engine_match_their_record(self):
         bare = fleet(engine_account=None, rdma_resource=None, model_volume=None)
         kinds = ("discovery", "fabric-probe", "preflight")
         built = [objects.job(bare, gate(item)) for item in INPUTS["gates"] if item["kind"] in kinds]
-        assert_golden(self, "kubernetes_gates_without_engines", built, folder=GOLDEN)
+        assert_golden(self, "kubernetes_gates_without_engines", recorded(built), folder=GOLDEN)
 
     def test_selectors_match_only_the_name_and_component_labels(self):
         for key, document in by_name(everything()).items():

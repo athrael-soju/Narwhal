@@ -23,7 +23,6 @@ from tests.deployment.kubernetes_cluster import (
     STATEFUL_SET,
     TRACKING,
     ApiError,
-    Clock,
     Deletion,
     Exit,
     ObjectStore,
@@ -35,6 +34,7 @@ from tests.deployment.kubernetes_cluster import (
     managers_of,
     node,
 )
+from tests.fixtures import Clock
 
 NS = "team"
 FLEET = custom_kind(

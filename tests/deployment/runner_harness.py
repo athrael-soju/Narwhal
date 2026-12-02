@@ -71,10 +71,10 @@ def crash(directory: Path) -> None:
     runner(directory, second=second).run(INPUTS)
 
 
-if __name__ == "__main__":
-    {"hold": hold, "crash": crash}[sys.argv[1]](Path(sys.argv[2]))
-
-
 def ran(result) -> set[str]:
     """Return the keys of the stages a run result ran."""
     return {decision.key for decision in result.decisions if decision.ran}
+
+
+if __name__ == "__main__":
+    {"hold": hold, "crash": crash}[sys.argv[1]](Path(sys.argv[2]))

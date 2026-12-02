@@ -13,7 +13,7 @@
         "app.kubernetes.io/component": "engine",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0"
+        "app.kubernetes.io/version": "<version>"
       },
       "name": "narwhal-engine-1-404ee717ee6f-hooks",
       "namespace": "example",
@@ -41,7 +41,7 @@
         "app.kubernetes.io/component": "engine",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0"
+        "app.kubernetes.io/version": "<version>"
       },
       "name": "narwhal-engine-1-404ee717ee6f-launch",
       "namespace": "example",
@@ -70,7 +70,7 @@
         "app.kubernetes.io/component": "engine",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0"
+        "app.kubernetes.io/version": "<version>"
       },
       "name": "narwhal-engine-2-6606f75ecc84-hooks",
       "namespace": "example",
@@ -98,7 +98,7 @@
         "app.kubernetes.io/component": "engine",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0"
+        "app.kubernetes.io/version": "<version>"
       },
       "name": "narwhal-engine-2-6606f75ecc84-launch",
       "namespace": "example",
@@ -129,7 +129,7 @@
         "app.kubernetes.io/component": "engine",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0"
+        "app.kubernetes.io/version": "<version>"
       },
       "name": "narwhal-pod-018c868728e1",
       "namespace": "example",
@@ -158,7 +158,7 @@
         "app.kubernetes.io/component": "engine",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0"
+        "app.kubernetes.io/version": "<version>"
       },
       "name": "narwhal-spec-engine-1-e036b109e4b6",
       "namespace": "example",
@@ -187,7 +187,7 @@
         "app.kubernetes.io/component": "engine",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0"
+        "app.kubernetes.io/version": "<version>"
       },
       "name": "narwhal-spec-engine-2-26e285ffae50",
       "namespace": "example",
@@ -210,7 +210,7 @@
         "app.kubernetes.io/component": "engine",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0"
+        "app.kubernetes.io/version": "<version>"
       },
       "name": "engines",
       "namespace": "example",
@@ -241,7 +241,7 @@
         "app.kubernetes.io/component": "engine",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0"
+        "app.kubernetes.io/version": "<version>"
       },
       "name": "engine",
       "namespace": "example",
@@ -968,7 +968,7 @@
         "app.kubernetes.io/component": "gate",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0",
+        "app.kubernetes.io/version": "<version>",
         "narwhal-inference.com/gate": "discovery"
       },
       "name": "discover-node-a",
@@ -1076,7 +1076,7 @@
         "app.kubernetes.io/component": "gate",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0",
+        "app.kubernetes.io/version": "<version>",
         "narwhal-inference.com/gate": "discovery"
       },
       "name": "discover-node-b",
@@ -1197,7 +1197,7 @@
         "app.kubernetes.io/component": "gate",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0",
+        "app.kubernetes.io/version": "<version>",
         "narwhal-inference.com/gate": "fabric-server"
       },
       "name": "fabric-node-a-node-b-server",
@@ -1305,7 +1305,7 @@
         "app.kubernetes.io/component": "gate",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0",
+        "app.kubernetes.io/version": "<version>",
         "narwhal-inference.com/gate": "fabric-client"
       },
       "name": "fabric-node-a-node-b-client",
@@ -1422,7 +1422,7 @@
         "app.kubernetes.io/component": "gate",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0",
+        "app.kubernetes.io/version": "<version>",
         "narwhal-inference.com/gate": "fabric-probe"
       },
       "name": "probe-node-a",
@@ -1528,7 +1528,7 @@
         "app.kubernetes.io/component": "gate",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0",
+        "app.kubernetes.io/version": "<version>",
         "narwhal-inference.com/gate": "prepare"
       },
       "name": "prepare-engine-1",
@@ -1649,7 +1649,7 @@
         "app.kubernetes.io/component": "gate",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0",
+        "app.kubernetes.io/version": "<version>",
         "narwhal-inference.com/gate": "transfer-measure"
       },
       "name": "measure-node-a",
@@ -1766,7 +1766,7 @@
         "app.kubernetes.io/component": "gate",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0",
+        "app.kubernetes.io/version": "<version>",
         "narwhal-inference.com/gate": "sidecar-verify"
       },
       "name": "verify-engine-1",
@@ -1870,7 +1870,7 @@
         "app.kubernetes.io/component": "gate",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0",
+        "app.kubernetes.io/version": "<version>",
         "narwhal-inference.com/gate": "state"
       },
       "name": "state-1",
@@ -1962,7 +1962,7 @@
         "app.kubernetes.io/component": "gate",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0",
+        "app.kubernetes.io/version": "<version>",
         "narwhal-inference.com/gate": "preflight"
       },
       "name": "preflight",
@@ -2068,7 +2068,7 @@
         "app.kubernetes.io/component": "haproxy",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0"
+        "app.kubernetes.io/version": "<version>"
       },
       "name": "haproxy",
       "namespace": "example",
@@ -2091,7 +2091,7 @@
         "app.kubernetes.io/component": "haproxy",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0"
+        "app.kubernetes.io/version": "<version>"
       },
       "name": "haproxy",
       "namespace": "example",
@@ -2198,7 +2198,7 @@
         "app.kubernetes.io/component": "haproxy",
         "app.kubernetes.io/managed-by": "narwhal-controller",
         "app.kubernetes.io/name": "narwhal",
-        "app.kubernetes.io/version": "0.50.0"
+        "app.kubernetes.io/version": "<version>"
       },
       "name": "haproxy",
       "namespace": "example",

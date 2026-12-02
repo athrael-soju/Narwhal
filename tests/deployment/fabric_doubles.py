@@ -10,6 +10,8 @@ from narwhal.deployment.hosts import Host
 
 @dataclass(frozen=True)
 class Group:
+    """A fabric group, named by its first role."""
+
     roles: tuple[str, ...]
 
     @property
@@ -19,6 +21,8 @@ class Group:
 
 @dataclass(frozen=True)
 class Edge:
+    """A directed edge between two hosts of the fabric plan."""
+
     source: Host
     destination: Host
 
@@ -29,22 +33,30 @@ class Edge:
 
 @dataclass(frozen=True)
 class Sample:
+    """A named fabric sample."""
+
     name: str
 
 
 @dataclass(frozen=True)
 class Observation:
+    """A sample and the route fingerprint observed for it."""
+
     sample: Sample
     fingerprint: str
 
 
 @dataclass(frozen=True)
 class Document:
+    """The launch and contract of an attestation document."""
+
     launch: dict
     contract: Any
 
 
 class Contract:
+    """An engine contract with fixed fields."""
+
     def fields(self) -> dict:
         return {"engine": "contract"}
 

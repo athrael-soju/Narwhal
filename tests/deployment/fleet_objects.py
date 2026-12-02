@@ -394,9 +394,6 @@ GROUP = objects.GROUP
 OTHER = Owner("fleet", "6a3c2b9d-1e8f-4f70-8b2a-5c4d3e2f1a00", chart_fixtures.NAMESPACE)
 
 
-CHART_PLACEMENT = "narwhal.io/placement"
-
-
 def metadata_blocks(document: Any) -> list[dict]:
     found = []
     if isinstance(document, dict):
@@ -409,24 +406,6 @@ def metadata_blocks(document: Any) -> list[dict]:
         for value in document:
             found += metadata_blocks(value)
     return found
-
-
-def spec_only(document: dict) -> dict:
-    document = copy.deepcopy(document)
-    if document.get("kind") == "Job":
-        document["spec"].pop("podFailurePolicy", None)
-    for block in metadata_blocks(document):
-        for key in ("labels", "annotations", "ownerReferences", "namespace"):
-            block.pop(key, None)
-    selector = document.get("spec", {}).get("selector", {})
-    for labels in (selector, selector.get("matchLabels", {})):
-        labels.pop("app.kubernetes.io/instance", None)
-    for gate_ in (document.get("spec", {}).get("template", {}).get("spec", {})).get(
-        "schedulingGates", []
-    ):
-        if gate_["name"] == CHART_PLACEMENT:
-            gate_["name"] = objects.PLACEMENT_GATE
-    return document
 
 
 def by_name(documents: list[dict]) -> dict[tuple[str, str], dict]:
@@ -470,3 +449,28 @@ def named(
         owner=owner,
         **meta,
     )
+
+
+def recorded(documents: list[dict]) -> list[dict]:
+    """Return `documents` as a golden records them: packed files unpacked, the version label masked.
+
+    The gzip bytes differ between zlib builds, and the version label changes with each release.
+    """
+    found = copy.deepcopy(documents)
+
+    def mask(value: Any) -> None:
+        if isinstance(value, dict):
+            if objects.VERSION_LABEL in value:
+                value[objects.VERSION_LABEL] = "<version>"
+            for item in value.values():
+                mask(item)
+        elif isinstance(value, list):
+            for item in value:
+                mask(item)
+
+    mask(found)
+    for document in found:
+        if document["kind"] == "ConfigMap" and "binaryData" in document:
+            files = unpacked([document])
+            document["binaryData"] = {name: data.decode() for name, data in files.items()}
+    return found
