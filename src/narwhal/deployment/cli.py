@@ -53,6 +53,15 @@ from .command_rows import (
     stopped_stages,
 )
 from .deploy_graph import DEPLOY_GRAPH
+from .estimate import (
+    UNDERIVED,
+    Estimated,
+    config_path,
+    estimate,
+    estimate_field,
+    workstation_config,
+)
+from .estimate import priced as price_env
 from .hosts import SSH, Host, RemoteError, RemoteTimeout, SignalStop, load_hosts
 from .kubernetes import cli as kubernetes_cli
 from .kubernetes import cluster as cluster_client
@@ -1040,46 +1049,6 @@ def _inputs(args: argparse.Namespace, env: dict[str, str]) -> dict[str, Any] | N
         return None
 
 
-_ESTIMATE_FIELDS = {
-    "NARWHAL_TTFT_S": "spec.slo.ttftS",
-    "NARWHAL_CALIBRATION_INPUT_TOKENS": "spec.calibration.inputTokens",
-}
-
-
-def _estimate_field(name: str) -> str:
-    """Return the fleet field of a variable the first-token estimate names."""
-    return _ESTIMATE_FIELDS.get(name, name)
-
-
-@dataclasses.dataclass
-class _Estimated:
-    """The first-token estimate's result data, notes, and exit code when it failed."""
-
-    data: dict[str, Any] | None
-    notes: list[str]
-    code: int | None = None
-
-
-def _config_path(argument: str) -> Path:
-    """Return the file `--model` names: a directory's config.json, or the file itself."""
-    path = Path(argument)
-    return path if path.suffix == ".json" else path / "config.json"
-
-
-def _workstation_config(argument: str) -> dict[str, Any]:
-    """Return the model configuration `--model` names on this workstation."""
-    config_path = _config_path(argument)
-    try:
-        config = json.loads(config_path.read_text())
-    except FileNotFoundError:
-        raise ValueError(f"--model {argument}: no config.json there") from None
-    except (OSError, ValueError) as error:
-        raise ValueError(f"--model {argument}: {config_path} is not JSON: {error}") from None
-    if not isinstance(config, dict):
-        raise ValueError(f"--model {argument}: {config_path} holds no model configuration")
-    return config
-
-
 def _fetched_config(env: Mapping[str, str]) -> tuple[dict[str, Any] | None, str]:
     """Return the config.json of the checkpoint tree the fleet's model source fetched here.
 
@@ -1140,42 +1109,6 @@ def _host_config(env: Mapping[str, str], hosts: Sequence[Host]) -> tuple[dict | 
     return config, ""
 
 
-def _estimate(
-    args: argparse.Namespace,
-    env: Mapping[str, str],
-    config: Mapping[str, Any] | None,
-    missing: str,
-    name: Any = lambda n: n,
-    basis: str = "",
-    action: str = "plan",
-    source: str = "the model's config.json",
-) -> _Estimated:
-    """Estimate the first-token budget from the model's configuration and the variables `env`.
-
-    Report a budget that cannot fit as a failed gate and a close budget as a warning.
-    """
-    if config is None:
-        return _Estimated(None, [missing])
-    try:
-        shape = feasibility.ModelShape.of(dict(config))
-    except feasibility.MissingField as error:
-        return _Estimated(None, [f"no first-token budget estimate: {source} has no {error.field}"])
-    found = feasibility.estimate(shape, feasibility.settings(env), name)
-    basis_notes = [basis] if basis else []
-    if found.verdict == "exceeds":
-        results.record_error("gate_failed", found.message, stage="plan", context=found.data())
-        results.set_status("failed_gate")
-        results.set_data({"run": str(args.run.resolve()), "estimate": found.data()})
-        print(f"narwhal: deploy {action}: {found.message}", file=sys.stderr)
-        for note in basis_notes:
-            print(f"Note: {note}")
-        return _Estimated(found.data(), basis_notes, 1)
-    if found.verdict == "close":
-        print(f"narwhal: deploy {action}: warning: {found.message}", file=sys.stderr)
-        return _Estimated(found.data(), [f"warning: {found.message}", *basis_notes])
-    return _Estimated(found.data(), [found.message, *basis_notes])
-
-
 def _dtype_refusal(env: Mapping[str, str], config: Mapping[str, Any] | None) -> str:
     """Return the refusal `discover` would make of the model's dtype, or nothing."""
     found = None if config is None else unloadable_dtype(config)
@@ -1190,21 +1123,6 @@ def _dtype_refusal(env: Mapping[str, str], config: Mapping[str, Any] | None) -> 
                 f"load: {error}"
             )
     return ""
-
-
-_UNDERIVED = (
-    "it counts one GPU for each engine whose GPUs the fleet does not name, so it can lean high"
-)
-
-
-def _priced(env: Mapping[str, str], source: str) -> str:
-    """Return the note that names the topology the estimate prices from `env`, and its source."""
-    found = feasibility.settings(env)
-    gpus = f"{found.gpus} {'GPU' if found.gpus == 1 else 'GPUs'}"
-    return (
-        f"the estimate prices the topology {source}: {gpus} on the engine with the fewest, "
-        f"and KV over {found.transport}"
-    )
 
 
 @dataclasses.dataclass
@@ -1258,10 +1176,10 @@ def _derived_env(
         why = inspected.why if inspected else "an engine host's Docker daemon gave no answer"
         return dict(env), (
             f"the estimate prices the fleet's own variables, not the topology discover derives: "
-            f"{why}; {_UNDERIVED}"
+            f"{why}; {UNDERIVED}"
         )
     priced = topology.overlay(env, inspected.derived.values)
-    return priced, _priced(priced, "discover derives from the engine hosts")
+    return priced, price_env(priced, "discover derives from the engine hosts")
 
 
 def _tcp_engines(env: Mapping[str, str], hosts: Sequence[Host]) -> list[str]:
@@ -1286,7 +1204,7 @@ class _Checked:
     """
 
     problems: dict[str, list[str]]
-    estimated: _Estimated
+    estimated: Estimated
     refused: list[str] = dataclasses.field(default_factory=list)
     unchecked: str = ""
 
@@ -1296,16 +1214,16 @@ def _host_checks(
 ) -> _Checked:
     """Check each host's Docker daemon and ports, and estimate the first-token budget."""
     missing = "no first-token budget estimate: give --model with the model's config.json"
-    estimated: _Estimated | None = None
+    estimated: Estimated | None = None
     derives = args.target == "ssh" and not feasibility.named(env)
     config: dict[str, Any] | None
     if model is not None:
-        config, source = _workstation_config(model), str(_config_path(model))
+        config, source = workstation_config(model), str(config_path(model))
     else:
         config, source = _fetched_config(env)
     if config is not None and not derives:
-        estimated = _estimate(
-            args, env, config, missing, _estimate_field, action=action, source=source
+        estimated = estimate(
+            args, env, config, missing, estimate_field, action=action, source=source
         )
         if estimated.code is not None:
             return _Checked({}, estimated)
@@ -1377,7 +1295,7 @@ def _host_checks(
     if refusal := _dtype_refusal(env, config):
         refused.append(refusal)
     if estimated is None:
-        estimated = _estimate(args, priced, config, missing, _estimate_field, basis, action, source)
+        estimated = estimate(args, priced, config, missing, estimate_field, basis, action, source)
     return _Checked(problems, estimated, refused, unchecked)
 
 
@@ -2188,10 +2106,10 @@ def _recorded_env(directory: Path, env: Mapping[str, str]) -> tuple[dict[str, st
         return dict(env), (
             "the estimate prices the fleet's own variables: the controller derives the "
             "engines' GPUs and transport from the nodes, which the workstation does not read, "
-            f"and the run directory holds no passed discover yet; {_UNDERIVED}"
+            f"and the run directory holds no passed discover yet; {UNDERIVED}"
         )
     priced = {**recorded, **env}
-    return priced, _priced(priced, "the run's last discover derived")
+    return priced, price_env(priced, "the run's last discover derived")
 
 
 def _cluster_plan(args: argparse.Namespace, env: dict[str, str]) -> int:
@@ -2202,11 +2120,11 @@ def _cluster_plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     if directory.exists():
         check_directory(directory)
     fleet_env = kubernetes_cli.fleet_env(built.fleet, env, kubernetes_cli.permissive([built.fleet]))
-    config = _workstation_config(args.model) if args.model is not None else None
+    config = workstation_config(args.model) if args.model is not None else None
     missing = "no first-token budget estimate: give --model with the model's config.json"
     priced, basis = _recorded_env(directory, fleet_env)
-    source = str(_config_path(args.model)) if args.model is not None else ""
-    estimated = _estimate(args, priced, config, missing, _estimate_field, basis, source=source)
+    source = str(config_path(args.model)) if args.model is not None else ""
+    estimated = estimate(args, priced, config, missing, estimate_field, basis, source=source)
     if estimated.code is not None:
         return estimated.code
     logs = None if directory.is_dir() else access_logs() / kubernetes_cli.KUBECTL_LOGS

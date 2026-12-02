@@ -379,6 +379,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/remote.py` | Host steps that run in the release's `narwhal-host` image |
 | `deployment/host_image.py` | The `narwhal-host` image's entry point, run with `python -m` |
 | `deployment/host_http.py` | The HTTP checks a deploy makes from a host, run with `python -m` |
+| `deployment/estimate.py` | The first-token estimate that `plan` prints, from the model's `config.json` |
 | `deployment/command_rows.py` | The result rows and refusals that every target's deploy commands report |
 | `deployment/ssh/target.py` | The SSH target: its stage actions, live checks and topology |
 | `deployment/ssh/inputs.py` | The SSH target's inputs, the router pair they describe, and their checks |
