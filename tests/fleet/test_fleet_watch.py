@@ -16,7 +16,7 @@ from narwhal.fleet.watch import Reader
 from narwhal.serving import app as serving_app
 from tests.fixtures import fleet as fixture_fleet
 from tests.fleet.fakes import ROUTER_A, ROUTER_B, Fleet, Pair, entry
-from tests.fleet.test_fleet_commands import FleetCommandTest, ForwardedFleetTest
+from tests.fleet.fleet_commands import FleetCommandTest, ForwardedFleetTest
 
 
 def metrics(served: int, tokens: int, fast: int) -> str:

@@ -25,7 +25,7 @@ from narwhal.runtime.lifecycle.join import join_refusal
 from narwhal.runtime.lifecycle.leave import begin_leave, leave_refusal
 from narwhal.serving.app import create_app
 from tests import CONTROL_HEADERS, CONTROL_TOKEN
-from tests.runtime import test_join
+from tests.runtime import join_harness
 
 ROOT = Path(__file__).resolve().parents[2]
 GPUS = ["GPU-aaaa", "GPU-bbbb", "GPU-cccc", "GPU-dddd"]
@@ -311,7 +311,7 @@ class MembershipPreconditionTests(Instance, unittest.IsolatedAsyncioTestCase):
         self.assertIn("shared-device group cannot join", join_refusal(router, candidate))
 
 
-class DevFleetRejoinTests(test_join.JoinHarness):
+class DevFleetRejoinTests(join_harness.JoinHarness):
     def setUp(self):
         instance = Instance()
         instance.setUp()
@@ -320,8 +320,8 @@ class DevFleetRejoinTests(test_join.JoinHarness):
         self.fleet_path = instance.root / "fleet.json"
         cfg = attested(FleetConfig.load(self.fleet_path), instance.parent)
         with (
-            patch.object(test_join, "fleet", return_value=cfg),
-            patch.object(test_join.JoinHarness, "bind_profile"),
+            patch.object(join_harness, "fleet", return_value=cfg),
+            patch.object(join_harness.JoinHarness, "bind_profile"),
         ):
             super().setUp()
         self.starts = {"n1": 100.0, "n2": 100.0, "n3": 100.0}
@@ -330,7 +330,7 @@ class DevFleetRejoinTests(test_join.JoinHarness):
             self.bind_profile(iid)
 
     def http(self, request):
-        with patch.object(test_join, "NEW", self.cfg.engines[0]):
+        with patch.object(join_harness, "NEW", self.cfg.engines[0]):
             return super().http(request)
 
     async def test_the_documented_requests_remove_and_rejoin_an_engine(self):

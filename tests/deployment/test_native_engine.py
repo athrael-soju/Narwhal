@@ -26,7 +26,7 @@ from narwhal.deployment.native_engine import (
     terminate,
     validate_native_runs,
 )
-from tests.runtime.test_listeners import listener
+from tests.runtime.listeners import listener
 
 from .fixtures import process_group_with_worker
 

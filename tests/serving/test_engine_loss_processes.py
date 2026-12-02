@@ -10,7 +10,7 @@ import httpx
 
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
-from tests.serving import test_control_token_processes as harness
+from tests.serving import router_processes as harness
 
 # Consecutive connection failures that eject an engine, the router's default.
 EJECT_AFTER = 3
@@ -49,7 +49,10 @@ class EngineLossTests(unittest.TestCase):
                 *("--journal", str(self.root / "journal.jsonl")),
             ],
             "router",
-            {harness.KEY_VARIABLE: harness.ENGINE_KEY, ROUTER_TOKEN_ENV: CONTROL_TOKEN},
+            {
+                harness.KEY_VARIABLE: harness.ENGINE_KEY,
+                ROUTER_TOKEN_ENV: CONTROL_TOKEN,
+            },
         )
         self.router = f"http://127.0.0.1:{port}"
         self.processes.wait_for(f"{self.router}/health", router, "router")

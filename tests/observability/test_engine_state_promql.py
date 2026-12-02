@@ -7,8 +7,8 @@ from unittest import mock
 from narwhal.observability.stack import artifacts
 from narwhal.observability.stack.start.services import PROMETHEUS_IMAGE
 from tests.observability import promtool
+from tests.observability.promql_rules import SHIPPED
 
-SHIPPED = json.loads((artifacts.BASE / "grafana-narwhal.json").read_text())
 LENGTH = 130
 
 ENGINE = {"job": "engines", "instance": "e0:9000", "iid": "p0"}

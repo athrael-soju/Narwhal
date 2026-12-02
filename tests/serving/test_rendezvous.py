@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from narwhal.serving import execution
 from narwhal.types import Instance, Phase, Request, Role
 from tests.fixtures import fleet, profile, role_scheduler
-from tests.serving.test_http_accounting import HttpHarness
+from tests.serving.http_harness import HttpHarness
 from tests.wire import FakeRendezvous, RendezvousLegs, engine_transports
 
 

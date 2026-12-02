@@ -11,7 +11,7 @@ import httpx
 from narwhal.config import EngineSpec
 from narwhal.scheduling.reactive import Departure, SwitchDrain
 from narwhal.types import Role
-from tests.scheduling.test_reactive import Fleet
+from tests.scheduling.reactive_fleets import Fleet
 
 
 class MembershipControllerTests(unittest.TestCase):

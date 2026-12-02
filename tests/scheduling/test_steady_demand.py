@@ -13,8 +13,8 @@ from narwhal.scheduling.reactive import Departure
 from narwhal.scheduling.scheduler.occupancy import decode_admits
 from narwhal.serving.schemas import ControllerDecisionOut
 from narwhal.types import Phase, Request, Role
-from tests.scheduling.test_departure import Sim
-from tests.scheduling.test_reactive import Fleet
+from tests.scheduling.departure_sim import Sim
+from tests.scheduling.reactive_fleets import Fleet
 
 # Full-slot token interval of the Sim decode profile at 16 requests.
 TOKEN_S = 0.008 + 0.0003 * 16

@@ -12,7 +12,7 @@ from grpc_health.v1 import health_pb2, health_pb2_grpc
 
 from narwhal.gateway import ext_proc, metrics
 from narwhal.gateway import picker as p
-from tests.gateway.test_picker import PODS, Clock, endpoint, lease, pod
+from tests.gateway.picker_fixtures import PODS, Clock, endpoint, lease, pod
 
 FULL_DUPLEX = processing_mode_pb2.ProcessingMode.FULL_DUPLEX_STREAMED
 BUFFERED = processing_mode_pb2.ProcessingMode.BUFFERED

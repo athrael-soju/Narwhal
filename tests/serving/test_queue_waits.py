@@ -10,7 +10,7 @@ from narwhal.serving import dispatch, execution
 from narwhal.serving.policy import ServingPolicy
 from narwhal.serving.seats import decode_seats
 from narwhal.types import Phase, Request, Role
-from tests.serving.test_http_accounting import HttpHarness
+from tests.serving.http_harness import HttpHarness
 
 
 class QueueWaitHarness(HttpHarness):

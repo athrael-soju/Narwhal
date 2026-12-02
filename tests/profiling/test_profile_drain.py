@@ -21,7 +21,7 @@ from narwhal.serving import app as serving_app
 from narwhal.types import Role
 from tests import CONTROL_HEADERS
 from tests.fixtures import fleet, profile
-from tests.profiling.test_colocated_pairs import WORKLOAD, SglangGroup, sglang_engines, split_fleet
+from tests.profiling.colocated_fleets import WORKLOAD, SglangGroup, sglang_engines, split_fleet
 from tests.wire import routed
 
 ROUTER = "http://router.invalid:8000"

@@ -21,8 +21,8 @@ from narwhal.serving.app import create_app
 from narwhal.serving.policy import ServingPolicy
 from narwhal.types import Instance, Phase, Request, Role
 from tests.fixtures import fleet, profile, warm
-from tests.scheduling.test_reactive import Fleet
-from tests.serving.test_http_accounting import HttpHarness
+from tests.scheduling.reactive_fleets import Fleet
+from tests.serving.http_harness import HttpHarness
 
 # Prefill takes 0.001 s per prompt token plus 0.01 s; one resident of 1,100 tokens decodes at
 # 3.1 ms per token.

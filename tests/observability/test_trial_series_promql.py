@@ -6,8 +6,7 @@ import unittest
 
 from narwhal.deployment import trial
 from tests.observability import promtool
-from tests.observability.test_deployment_row_promql import series
-from tests.observability.test_router_pair_promql import samples_test
+from tests.observability.promql_rules import samples_test, series
 
 # A ten-minute trial, evaluated at its end over its whole length.
 EVAL_S = 600
