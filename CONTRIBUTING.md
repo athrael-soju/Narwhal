@@ -106,7 +106,7 @@ A fake, fixture or base case that more than one test module uses lives in a help
 Run `make chart-check` after a change to any of these:
 
 - the chart under `deploy/helm/narwhal`
-- `deployment/spec/fleet_resource.py`
+- `deployment/spec/fleet_resource.py` or `deployment/spec/fleet_env.py`
 - `deploy/ha/haproxy.cfg`
 - the monitoring files in `src/narwhal/observability/stack`
 - the Kubernetes launch backend
@@ -401,7 +401,8 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/spec/hosts.py` | Host inventory and SSH commands against pinned host keys |
 | `deployment/spec/topology.py` | Machines, their engines and their fabric values |
 | `deployment/spec/role_env.py` | Role environments and the helper snapshots of each backend |
-| `deployment/spec/fleet_resource.py` | The `NarwhalFleet` names derived from the API group, CRD schema and printer columns, and the variables a fleet's spec gives |
+| `deployment/spec/fleet_resource.py` | The `NarwhalFleet` names derived from the API group, CRD schema and printer columns |
+| `deployment/spec/fleet_env.py` | Conversion between a `NarwhalFleet` spec and the deploy variables, with the checks it needs |
 | `deployment/capacity/estimate.py` | The first-token estimate that `plan` prints, from the model's `config.json` |
 | `deployment/capacity/cache_groups.py` | Cache-equivalence groups of the engine roles |
 | `deployment/capacity/fabric_budget.py` | Fabric workload variables and budgets, link records and edge evidence |
@@ -420,9 +421,13 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/ssh/inputs.py` | The SSH target's inputs, the router pair they describe, and their checks |
 | `deployment/ssh/listen_ports.py` | The ports a fleet listens on by host, and `plan`'s check of what holds them |
 | `deployment/ssh/trial.py` | The capacity trial's definition, prerequisites and Prometheus series checks |
+| `deployment/ssh/trial_run.py` | The capacity trial on SSH hosts: offered rates, reconciled with the routers' journals |
 | `deployment/ssh/reconcile.py` | Join of client offers to router journals and counters |
 | `deployment/kubernetes/graph.py` | The Kubernetes stage graph |
-| `deployment/kubernetes/target.py` | The Kubernetes stages' actions, live checks, Job adoption and stop |
+| `deployment/kubernetes/target.py` | The Kubernetes stages' actions, live checks and stop |
+| `deployment/kubernetes/jobs.py` | Gate Jobs: their commands, results, pod failure causes and the limits they run under |
+| `deployment/kubernetes/placement.py` | Engine nodes: where each role runs, the risk of losing a node, and node inspection scripts |
+| `deployment/kubernetes/rollout.py` | Release images, chart values and the rollout state of the fleet's workloads |
 | `deployment/kubernetes/cluster.py` | The cluster client: the API client in the controller, kubectl on a workstation |
 | `deployment/kubernetes/inputs.py` | The Kubernetes target's inputs and their checks |
 | `deployment/kubernetes/objects.py` | The engine, gate Job, router and HAProxy objects the controller derives, and their pruning |
