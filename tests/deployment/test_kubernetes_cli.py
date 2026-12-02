@@ -37,8 +37,9 @@ from narwhal.deployment.kubernetes import (
 )
 from narwhal.deployment.kubernetes.target import FLEET
 from narwhal.deployment.pipeline import run_record
-from narwhal.deployment.spec import fleet_resource, fleet_spec
-from narwhal.deployment.spec.fleet_resource import CLI_MANAGER, VolumePolicy
+from narwhal.deployment.spec import fleet_env, fleet_resource, fleet_spec
+from narwhal.deployment.spec.fleet_env import VolumePolicy
+from narwhal.deployment.spec.fleet_resource import CLI_MANAGER
 from narwhal.deployment.spec.inputs import InputError
 from narwhal.runtime.kubernetes_api import Kind, KubernetesError, Listing
 from tests.deployment import chart_fixtures, env_fleets, fleet_files
@@ -68,7 +69,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(built.fleet["metadata"], {"name": "fleet", "namespace": NAMESPACE})
         self.assertEqual(built.dropped, ())
         stored = {**built.fleet, "metadata": fleet["metadata"]}
-        again = fleet_resource.spec_env(stored, state_claim=STATE_CLAIM, policy=VolumePolicy())
+        again = fleet_env.spec_env(stored, state_claim=STATE_CLAIM, policy=VolumePolicy())
         self.assertEqual({name: again.get(name) for name in env}, env)
 
     def test_an_engine_with_its_own_ports_takes_them_back_as_its_own(self):

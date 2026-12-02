@@ -12,7 +12,7 @@ from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes_controller import Settings
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.spec import fleet_resource, release_manifest
-from narwhal.deployment.spec.fleet_resource import VolumePolicy
+from narwhal.deployment.spec.fleet_env import VolumePolicy
 from narwhal.observability.stack.artifacts import stage_artifacts
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from narwhal.observability.stack.make_targets import load_contract
@@ -516,12 +516,12 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertEqual(json.loads(variables["nfsServers"]), values["modelNfsServers"])
         self.assertEqual(json.loads(variables["nfsPathPrefixes"]), values["modelNfsPathPrefixes"])
         self.assertIn("variables.nfsPathPrefixes.exists(p,", validations)
-        self.assertIn(f"v.nfs.path.matches(r'{fleet_resource._NORMALISED}')", validations)
+        self.assertIn(f"v.nfs.path.matches(r'{fleet_resource.NORMALISED}')", validations)
         self.assertEqual(json.loads(variables["csiDrivers"]), values["modelCsiDrivers"])
         for pattern in (
             fleet_resource.HOST_PATH_REFUSED,
-            fleet_resource._NORMALISED,
-            fleet_resource._DOT_SEGMENT,
+            fleet_resource.NORMALISED,
+            fleet_resource.DOT_SEGMENT,
             fleet_resource._DIGEST,
         ):
             self.assertIn(f"matches(r'{pattern}')", validations)

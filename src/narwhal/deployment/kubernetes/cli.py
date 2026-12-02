@@ -32,7 +32,9 @@ from narwhal.runtime.kubernetes_api import (
 from ..launch_engine.kubernetes import MODEL_VOLUME_SOURCES, SIDECAR_IMAGE_ENV
 from ..pipeline import run_record
 from ..pipeline.runner import Decision, check_directory, stage_result
+from ..spec import fleet_env as spec_fleet_env
 from ..spec import fleet_resource, release_manifest
+from ..spec.fleet_env import VolumePolicy
 from ..spec.fleet_resource import (
     API_VERSION,
     CLI_MANAGER,
@@ -45,7 +47,6 @@ from ..spec.fleet_resource import (
     STAGES,
     STALLED,
     STOPPED,
-    VolumePolicy,
     stage_condition,
 )
 from ..spec.inputs import InputError
@@ -303,11 +304,11 @@ def permissive(fleets: Sequence[Mapping[str, Any]]) -> VolumePolicy:
             continue
         for kind, settings in source.items():
             settings = settings if isinstance(settings, Mapping) else {}
-            if kind == "hostPath" and fleet_resource._normalised(str(settings.get("path", ""))):
+            if kind == "hostPath" and spec_fleet_env.normalised(str(settings.get("path", ""))):
                 prefixes.append(str(settings["path"]))
             elif kind == "nfs":
                 servers.append(str(settings.get("server", "")))
-                if fleet_resource._normalised(str(settings.get("path", ""))):
+                if spec_fleet_env.normalised(str(settings.get("path", ""))):
                     exports.append(str(settings["path"]))
             elif kind == "csi":
                 drivers.append(str(settings.get("driver", "")))
@@ -328,7 +329,7 @@ def fleet_env(
         },
     }
     claim = env.get(target.STATE_CLAIM) or DEFAULT_STATE_CLAIM
-    found = fleet_resource.spec_env(stored, state_claim=claim, policy=policy)
+    found = spec_fleet_env.spec_env(stored, state_claim=claim, policy=policy)
     found[target.ENGINE_ACCOUNT] = _ENGINE_ACCOUNT
     found[SIDECAR_IMAGE_ENV] = _NARWHAL_IMAGE
     # The chart's images and generated Secrets stand in for what the fleet leaves out.

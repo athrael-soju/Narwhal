@@ -82,7 +82,7 @@ from ..pipeline.stages import StageTimeout
 from ..provision import discovery, reuse
 from ..provision.engine_launch import check_hardware, load_launches, profiling_limits
 from ..provision.reuse import Read, host_fingerprint
-from ..spec import fleet_resource, topology
+from ..spec import fleet_env, fleet_resource, topology
 from ..spec.fleet_resource import (
     FABRIC_IMAGE_ENV,
     HAPROXY_ENV,
@@ -1752,7 +1752,7 @@ class KubernetesDeployment:
             *transport_problems(merged, nodes),
         ]
         if problems:
-            raise ValueError("; ".join(fleet_resource.fleet_terms(p) for p in problems))
+            raise ValueError("; ".join(fleet_env.fleet_terms(p) for p in problems))
         return derived, f"the engines send KV over {chosen}: {reason}"
 
     def _discover(self, context: StageContext, cluster: Cluster) -> Outcome:

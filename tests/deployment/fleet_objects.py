@@ -12,7 +12,7 @@ from typing import Any
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes.objects import ApiKey, Fleet, GateJob, Owner, Routers
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec import fleet_env, fleet_resource
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import chart_fixtures
 
@@ -144,12 +144,12 @@ def policy_refusals(
     document: dict,
     requester: str = CONTROLLER_USER,
     *,
-    volumes: fleet_resource.VolumePolicy | None = None,
+    volumes: fleet_env.VolumePolicy | None = None,
     runtime_classes: tuple[str, ...] = (),
     state_claim: str = "narwhal-state",
     sidecar: tuple[int, int] = (10002, 10001),
 ) -> list[str]:
-    allowed = volumes or fleet_resource.VolumePolicy()
+    allowed = volumes or fleet_env.VolumePolicy()
     pod = document["spec"]["template"]
     spec = pod["spec"]
     labels = (pod.get("metadata") or {}).get("labels") or {}
@@ -362,9 +362,9 @@ VOLUME_TYPES = (
 )
 
 
-def model_volume_allowed(volume: dict, policy: fleet_resource.VolumePolicy) -> bool:
+def model_volume_allowed(volume: dict, policy: fleet_env.VolumePolicy) -> bool:
     [(kind, settings)] = [(k, v) for k, v in volume.items() if k != "name"]
-    source = fleet_resource.VolumePolicy(
+    source = fleet_env.VolumePolicy(
         (*policy.sources, kind),
         policy.host_path_prefixes,
         policy.nfs_servers,
@@ -372,7 +372,7 @@ def model_volume_allowed(volume: dict, policy: fleet_resource.VolumePolicy) -> b
         policy.nfs_path_prefixes,
     )
     try:
-        fleet_resource.check_model_volume(
+        fleet_env.check_model_volume(
             {"spec": {"engines": {"modelVolume": {kind: settings}}}}, source
         )
     except ValueError:

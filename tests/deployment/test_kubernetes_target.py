@@ -28,7 +28,7 @@ from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.pipeline import target_stages
 from narwhal.deployment.provision import reuse
 from narwhal.deployment.spec import fleet_resource
-from narwhal.deployment.spec.fleet_resource import VolumePolicy
+from narwhal.deployment.spec.fleet_env import VolumePolicy
 from narwhal.deployment.spec.hosts import Host
 from tests.deployment import fleet_files
 from tests.deployment.fleet_objects import policy_refusals

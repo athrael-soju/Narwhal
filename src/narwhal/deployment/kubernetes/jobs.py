@@ -25,7 +25,7 @@ from narwhal.runtime.kubernetes_api import (
 from ...redaction import redact_secrets
 from .. import kubernetes_gate, remote
 from ..provision.inspection_probe import SHARED
-from ..spec import fleet_resource
+from ..spec import fleet_env, fleet_resource
 from . import objects as kubernetes_objects
 from .inputs import (
     STATE,
@@ -448,6 +448,6 @@ def empty(directory: Path) -> None:
 def name_fields(error: BaseException) -> None:
     """Make a failure that names SSH deployment variables name the NarwhalFleet fields instead."""
     if error.args and isinstance(error.args[0], str):
-        named = fleet_resource.fleet_terms(error.args[0])
+        named = fleet_env.fleet_terms(error.args[0])
         if named != error.args[0]:
             error.args = (named, *error.args[1:])

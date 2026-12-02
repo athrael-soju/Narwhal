@@ -89,6 +89,7 @@ from .pipeline.run_record import (
 from .pipeline.runner import Cancelled, Interrupted, StageFailed, Stop, check_directory
 from .remote import StepFailed
 from .spec import fleet_resource, release_manifest
+from .spec.fleet_env import STATE_EXPORTS, VolumePolicy, state_exports
 from .spec.fleet_resource import (
     CONTROLLER_LEASE,
     ENGINE_NODES_READY,
@@ -99,11 +100,8 @@ from .spec.fleet_resource import (
     REQUESTED_AT,
     STAGES,
     STALLED,
-    STATE_EXPORTS,
     STOPPED,
-    VolumePolicy,
     stage_condition,
-    state_exports,
 )
 from .spec.inputs import InputError
 

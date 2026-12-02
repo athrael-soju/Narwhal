@@ -18,7 +18,7 @@ from narwhal.deployment.kubernetes_controller import (
     Controller,
     Settings,
 )
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec import fleet_env, fleet_resource
 from narwhal.observability.metrics.deployment import read_status, render_deployment
 from narwhal.runtime import kubernetes_lease
 from tests.deployment.controllers import JOBS, ControllerTest
@@ -627,13 +627,11 @@ class SettingsTests(unittest.TestCase):
         source = {"nfs": {"server": "nfs.example.com", "path": "/exports/state/runs"}}
         fleet = {"spec": {"engines": {"modelVolume": source}}}
         with self.assertRaisesRegex(ValueError, "the export behind the state volume"):
-            fleet_resource.check_model_volume(fleet, settings.policy)
+            fleet_env.check_model_volume(fleet, settings.policy)
         with self.assertRaisesRegex(ValueError, "the export behind the state volume"):
-            fleet_resource.check_model_volume(
-                fleet, fleet_resource.VolumePolicy.from_values(settings.values)
-            )
+            fleet_env.check_model_volume(fleet, fleet_env.VolumePolicy.from_values(settings.values))
         source["nfs"]["path"] = "/exports/models"
-        fleet_resource.check_model_volume(fleet, settings.policy)
+        fleet_env.check_model_volume(fleet, settings.policy)
 
     def test_the_settings_file_is_read_as_one_object(self):
         with tempfile.TemporaryDirectory() as folder:

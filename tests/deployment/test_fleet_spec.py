@@ -19,6 +19,7 @@ from narwhal.config import FleetConfig
 from narwhal.deployment.kubernetes import cli as kubernetes_cli
 from narwhal.deployment.provision import discovery
 from narwhal.deployment.spec import (
+    fleet_env,
     fleet_resource,
     fleet_spec,
     inputs,
@@ -703,7 +704,7 @@ class Kubernetes(unittest.TestCase):
     def test_the_cluster_takes_the_file_as_written(self):
         document = fleet_fixtures.fleet()
         document["spec"]["ssh"] = fleet_fixtures.ssh_section()
-        env = fleet_resource.spec_env(
+        env = fleet_env.spec_env(
             document, state_claim="state", policy=kubernetes_cli.permissive([document])
         )
         built = kubernetes_cli.prepare(document, env, until="router-start")

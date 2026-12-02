@@ -14,14 +14,13 @@ from ..launch_engine.kubernetes import (
     SIDECAR_IMAGE_ENV,
 )
 from ..spec import fleet_resource, release_manifest
+from ..spec.fleet_env import VolumePolicy, spec_env
 from ..spec.fleet_resource import (
     CONTROL_TOKEN_SECRET_ENV,
     ENGINE_KEY_SECRET,
     FABRIC_IMAGE_ENV,
     HAPROXY_IMAGE_ENV,
     ROUTER_TOKEN_SECRET,
-    VolumePolicy,
-    spec_env,
 )
 from . import objects as kubernetes_objects
 from .inputs import (

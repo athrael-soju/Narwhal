@@ -106,8 +106,8 @@ def fleet_template() -> str:
     """Return the `narwhal.fleet.*` templates that the chart's RBAC, monitoring and policy share."""
     patterns = {
         "narwhal.fleet.hostPathRefused": fleet_resource.HOST_PATH_REFUSED,
-        "narwhal.fleet.normalisedPath": fleet_resource._NORMALISED,
-        "narwhal.fleet.dotSegment": fleet_resource._DOT_SEGMENT,
+        "narwhal.fleet.normalisedPath": fleet_resource.NORMALISED,
+        "narwhal.fleet.dotSegment": fleet_resource.DOT_SEGMENT,
         "narwhal.fleet.digest": fleet_resource._DIGEST,
     }
     for name, pattern in patterns.items():

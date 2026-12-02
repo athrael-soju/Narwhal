@@ -13,8 +13,9 @@ from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.launch_engine.kubernetes import MODEL_VOLUME_SOURCES
 from narwhal.deployment.pipeline import stages
 from narwhal.deployment.provision import discovery
-from narwhal.deployment.spec import fleet_resource, release_manifest
-from narwhal.deployment.spec.fleet_resource import GROUP, LAUNCH_REFUSED, SCHEMA, STAGES, spec_env
+from narwhal.deployment.spec import fleet_env, fleet_resource, release_manifest
+from narwhal.deployment.spec.fleet_env import spec_env
+from narwhal.deployment.spec.fleet_resource import GROUP, LAUNCH_REFUSED, SCHEMA, STAGES
 from narwhal.deployment.spec.inputs import InputError
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from narwhal.runtime import kubernetes_lease
@@ -80,7 +81,7 @@ CREDENTIALS = (
     "NARWHAL_CONTROL_TOKEN",
 )
 CLAIM = "narwhal-state"
-POLICY = fleet_resource.VolumePolicy()
+POLICY = fleet_env.VolumePolicy()
 
 
 def nodes(node, path=""):
@@ -205,7 +206,7 @@ class Names(unittest.TestCase):
         self.assertEqual(timed[: len(STAGES)], list(STAGES))
         self.assertEqual(list(at("status.stages")["properties"]), list(STAGES))
         self.assertEqual(
-            fleet_resource.stage_timeout_env("engine-prepare"),
+            fleet_env.stage_timeout_env("engine-prepare"),
             "NARWHAL_STAGE_ENGINE_PREPARE_TIMEOUT_SECONDS",
         )
         self.assertIn(
@@ -217,19 +218,19 @@ class Names(unittest.TestCase):
 class FleetTerms(unittest.TestCase):
     def test_a_variable_becomes_its_field_once(self):
         self.assertEqual(
-            fleet_resource.fleet_terms("set NARWHAL_TRANSFER_DEVICES"),
+            fleet_env.fleet_terms("set NARWHAL_TRANSFER_DEVICES"),
             "set the spec.engines.launch entry NARWHAL_TRANSFER_DEVICES",
         )
         named = "spec.engines.launch entry NARWHAL_TRANSFER_DEVICES still holds CHANGE-ME"
-        self.assertEqual(fleet_resource.fleet_terms(named), named)
+        self.assertEqual(fleet_env.fleet_terms(named), named)
 
 
 class Bounds(unittest.TestCase):
     def test_a_pattern_ends_at_the_end_of_the_text(self):
         schema = {"type": "string", "maxLength": 63, "pattern": "^[a-z0-9-]+$"}
-        self.assertEqual(fleet_resource.structural_problems("node-1", schema, "name"), [])
+        self.assertEqual(fleet_env.structural_problems("node-1", schema, "name"), [])
         self.assertEqual(
-            fleet_resource.structural_problems("node-1\n", schema, "name"),
+            fleet_env.structural_problems("node-1\n", schema, "name"),
             ["name: 'node-1\\n' is not of the form the field takes"],
         )
 
@@ -529,7 +530,7 @@ class Variables(unittest.TestCase):
                 self.assertEqual(env[name], today[name])
         self.assertEqual(set(today) - set(env), set())
         self.assertEqual(
-            {name: fleet_resource.variable_fact(name) for name in set(env) - set(today)},
+            {name: fleet_env.variable_fact(name) for name in set(env) - set(today)},
             NEW_VARIABLES,
         )
         for n in (1, 2):
@@ -582,7 +583,7 @@ class Variables(unittest.TestCase):
 
     def test_each_variable_has_the_fact_the_design_gives_it(self):
         env = spec_env(fleet_fixtures.full_fleet(), state_claim=CLAIM, policy=POLICY)
-        facts = {name: fleet_resource.variable_fact(name) for name in env}
+        facts = {name: fleet_env.variable_fact(name) for name in env}
         expected = {
             "NARWHAL_KUBERNETES_NAMESPACE": "cluster",
             "NARWHAL_ENGINE_IMAGE": "discovery",
@@ -602,7 +603,7 @@ class Variables(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(facts[name], fact)
         with self.assertRaisesRegex(ValueError, "no variable of a fleet"):
-            fleet_resource.variable_fact("PATH")
+            fleet_env.variable_fact("PATH")
 
     def test_each_engine_takes_its_node_urls_and_rdma_port(self):
         document = fleet_fixtures.changed(
@@ -947,13 +948,13 @@ class ControllerDefaultTests(unittest.TestCase):
             ],
         }
         self.assertEqual(
-            fleet_resource.gpu_ids_problems(engines),
+            fleet_env.gpu_ids_problems(engines),
             [
                 "the spec.engines.launch entry NARWHAL_NODE_2_GPU_IDS names 3 GPUs and "
                 "spec.engines.gpusPerEngine is 2: give the entry 2 GPU IDs, or leave it out"
             ],
         )
-        self.assertEqual(fleet_resource.gpu_ids_problems({"launch": engines["launch"]}), [])
+        self.assertEqual(fleet_env.gpu_ids_problems({"launch": engines["launch"]}), [])
         with self.assertRaisesRegex(ValueError, "spec.engines.gpusPerEngine is 2"):
             self.env(lambda d: d["spec"]["engines"].update(engines))
 
@@ -1091,7 +1092,7 @@ class SchemaAgreesWithController(unittest.TestCase):
         for field in ("spec.engines.ports.sideChannel", "spec.engines.ports.ucxTcpPortRange"):
             with self.subTest(field):
                 self.assertEqual(refusals(without(fleet_fixtures.fleet(), field)), [])
-        env = fleet_resource.spec_env(
+        env = fleet_env.spec_env(
             without(fleet_fixtures.fleet(), "spec.engines.ports.sideChannel"),
             state_claim="state",
             policy=POLICY,
@@ -1119,13 +1120,13 @@ def volume(source):
 
 
 def policy(*sources, **lists):
-    return fleet_resource.VolumePolicy(sources, **lists)
+    return fleet_env.VolumePolicy(sources, **lists)
 
 
 HOST = {"hostPath": {"path": "/srv/models", "type": "Directory"}}
 NFS = {"nfs": {"server": "nfs.example.com", "path": "/exports/models", "readOnly": True}}
 CSI = {"csi": {"driver": "csi.example.com", "readOnly": True}}
-NFS_POLICY = fleet_resource.VolumePolicy(
+NFS_POLICY = fleet_env.VolumePolicy(
     ("nfs",), nfs_servers=("nfs.example.com",), nfs_path_prefixes=("/exports/models",)
 )
 # /proc/self/mountinfo of a controller pod whose state claim is an NFS subdir export.
@@ -1140,7 +1141,7 @@ MOUNTINFO = (
 
 class ModelVolumes(unittest.TestCase):
     def check(self, source, allowed):
-        fleet_resource.check_model_volume(volume(source), allowed)
+        fleet_env.check_model_volume(volume(source), allowed)
 
     def refused(self, source, allowed, message):
         with self.assertRaisesRegex(ValueError, message):
@@ -1210,19 +1211,19 @@ class ModelVolumes(unittest.TestCase):
     def test_the_chart_allows_a_claim_only_by_default(self):
         chart = kubernetes_cluster.CHART
         values = yaml.safe_load((chart / "values.yaml").read_text())
-        self.assertEqual(fleet_resource.VolumePolicy.from_values(values), POLICY)
-        self.assertEqual(fleet_resource.VolumePolicy.from_values({}), fleet_resource.VolumePolicy())
+        self.assertEqual(fleet_env.VolumePolicy.from_values(values), POLICY)
+        self.assertEqual(fleet_env.VolumePolicy.from_values({}), fleet_env.VolumePolicy())
         schema = json.loads((chart / "values.schema.json").read_text())["properties"]
         self.assertEqual(schema["modelVolumeSources"]["items"]["enum"], list(MODEL_VOLUME_SOURCES))
         self.assertEqual(
-            schema["modelHostPathPrefixes"]["items"]["pattern"], fleet_resource._NORMALISED
+            schema["modelHostPathPrefixes"]["items"]["pattern"], fleet_resource.NORMALISED
         )
         self.assertEqual(
             schema["modelNfsServers"]["items"]["pattern"],
             at("spec.engines.modelVolume.nfs.server")["pattern"],
         )
         self.assertEqual(
-            schema["modelNfsPathPrefixes"]["items"]["pattern"], fleet_resource._NORMALISED
+            schema["modelNfsPathPrefixes"]["items"]["pattern"], fleet_resource.NORMALISED
         )
         self.assertEqual(
             schema["modelCsiDrivers"]["items"]["pattern"],
@@ -1232,7 +1233,7 @@ class ModelVolumes(unittest.TestCase):
 
 class NfsPaths(unittest.TestCase):
     def nfs(self, path, allowed=NFS_POLICY, server="nfs.example.com"):
-        fleet_resource.check_model_volume(
+        fleet_env.check_model_volume(
             volume({"nfs": {"server": server, "path": path, "readOnly": True}}), allowed
         )
 
@@ -1251,7 +1252,7 @@ class NfsPaths(unittest.TestCase):
             policy("nfs", nfs_path_prefixes=("/exports/",))
 
     def test_the_controller_reads_the_state_volumes_export_from_its_mount(self):
-        exports = fleet_resource.state_exports(MOUNTINFO, "/narwhal-state")
+        exports = fleet_env.state_exports(MOUNTINFO, "/narwhal-state")
         self.assertEqual(
             exports,
             (
@@ -1262,21 +1263,21 @@ class NfsPaths(unittest.TestCase):
         bound = MOUNTINFO.replace(" / /narwhal-state ", " /sub\\040dir /narwhal-state ")
         self.assertIn(
             ("nfs.example.com", "/exports/example-narwhal-state-pvc-0/sub dir"),
-            fleet_resource.state_exports(bound, "/narwhal-state"),
+            fleet_env.state_exports(bound, "/narwhal-state"),
         )
         local = MOUNTINFO.replace("nfs4 nfs.example.com:", "ext4 /dev/sda1:")
-        self.assertEqual(fleet_resource.state_exports(local, "/narwhal-state"), ())
-        self.assertEqual(fleet_resource.state_exports(MOUNTINFO, "/elsewhere"), ())
+        self.assertEqual(fleet_env.state_exports(local, "/narwhal-state"), ())
+        self.assertEqual(fleet_env.state_exports(MOUNTINFO, "/elsewhere"), ())
         values = {
             "modelVolumeSources": ["nfs"],
             "modelNfsServers": ["nfs.example.com"],
-            fleet_resource.STATE_EXPORTS: [list(e) for e in exports],
+            fleet_env.STATE_EXPORTS: [list(e) for e in exports],
         }
-        self.assertEqual(fleet_resource.VolumePolicy.from_values(values).state_exports, exports)
+        self.assertEqual(fleet_env.VolumePolicy.from_values(values).state_exports, exports)
 
     def test_no_model_volume_reaches_the_state_volumes_export(self):
-        exports = fleet_resource.state_exports(MOUNTINFO, "/narwhal-state")
-        wide = fleet_resource.VolumePolicy(
+        exports = fleet_env.state_exports(MOUNTINFO, "/narwhal-state")
+        wide = fleet_env.VolumePolicy(
             ("nfs", "csi"),
             nfs_servers=("nfs.example.com", "192.0.2.10"),
             nfs_path_prefixes=("/exports",),
@@ -1299,7 +1300,7 @@ class NfsPaths(unittest.TestCase):
 
         def csi(attributes):
             source = {"driver": "nfs.csi.k8s.io", "readOnly": True, "volumeAttributes": attributes}
-            fleet_resource.check_model_volume(volume({"csi": source}), wide)
+            fleet_env.check_model_volume(volume({"csi": source}), wide)
 
         csi({"server": "nfs.example.com", "share": "/exports", "subDir": "models"})
         for attributes in (
@@ -1319,7 +1320,7 @@ class NfsPaths(unittest.TestCase):
 
 class HostPaths(unittest.TestCase):
     def host(self, path, prefixes):
-        fleet_resource.check_model_volume(
+        fleet_env.check_model_volume(
             volume({"hostPath": {"path": path, "type": "Directory"}}),
             policy("hostPath", host_path_prefixes=prefixes),
         )

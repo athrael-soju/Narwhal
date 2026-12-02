@@ -26,6 +26,7 @@ from ..pipeline.command_rows import (
 )
 from ..pipeline.run_record import RunLocked
 from ..pipeline.runner import check_directory
+from ..spec import fleet_env as spec_fleet_env
 from ..spec import fleet_resource
 from ..spec import inputs as deploy_inputs
 from . import cli as kubernetes_cli
@@ -50,7 +51,7 @@ def _cluster_fleet(args: argparse.Namespace, env: dict[str, str]) -> Any:
             reuse_from=getattr(args, "reuse_from", None),
         )
     except deploy_inputs.InputError as error:
-        invalid(args.action, [fleet_resource.fleet_terms(problem) for problem in error.problems])
+        invalid(args.action, [spec_fleet_env.fleet_terms(problem) for problem in error.problems])
         return None
     if built.dropped:
         print(f"Note: the controller ignores {', '.join(built.dropped)}, which SSH hosts read")

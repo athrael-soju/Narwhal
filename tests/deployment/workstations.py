@@ -28,8 +28,9 @@ from narwhal.deployment.kubernetes import (
 )
 from narwhal.deployment.kubernetes.cluster import ApiCluster
 from narwhal.deployment.kubernetes.target import FLEET
-from narwhal.deployment.spec import fleet_resource
-from narwhal.deployment.spec.fleet_resource import CLI_MANAGER, VolumePolicy
+from narwhal.deployment.spec import fleet_env, fleet_resource
+from narwhal.deployment.spec.fleet_env import VolumePolicy
+from narwhal.deployment.spec.fleet_resource import CLI_MANAGER
 from narwhal.runtime.kubernetes_api import ApiClient, Connection, Kind
 from tests.deployment import fleet_files
 from tests.deployment.controllers import ControllerTest, Exited
@@ -58,7 +59,7 @@ class ApiWorkstation(ApiCluster):
 
 def workstation_env(fleet: dict) -> dict[str, str]:
     """Return the variables a workstation sets for `fleet`, as `spec_env` gives them."""
-    env = fleet_resource.spec_env(fleet, state_claim=STATE_CLAIM, policy=VolumePolicy())
+    env = fleet_env.spec_env(fleet, state_claim=STATE_CLAIM, policy=VolumePolicy())
     for name in WORKSTATION_ONLY:
         env.pop(name, None)
     return env

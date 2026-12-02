@@ -49,7 +49,7 @@ from ..pipeline.deploy_graph import DEPLOY_GRAPH, TRIAL_STAGE
 from ..pipeline.run_record import RunLocked
 from ..pipeline.runner import RunCancelled, StageFailed, check_source, stage_result, stale_notice
 from ..provision import discovery
-from ..spec import deploy_init, fleet_resource, fleet_spec, topology
+from ..spec import deploy_init, fleet_env, fleet_spec, topology
 from ..spec import inputs as deploy_inputs
 from ..spec.hosts import SSH, Host, SignalStop, load_hosts
 from . import inputs as ssh_inputs
@@ -410,7 +410,7 @@ def _inputs(args: argparse.Namespace, env: dict[str, str]) -> dict[str, Any] | N
             inputs = TARGETS[args.target].inputs(env)
         return inputs
     except deploy_inputs.InputError as error:
-        terms = fleet_spec.terms if args.target == "ssh" else fleet_resource.fleet_terms
+        terms = fleet_spec.terms if args.target == "ssh" else fleet_env.fleet_terms
         invalid(args.action, [terms(problem) for problem in error.problems])
         return None
 

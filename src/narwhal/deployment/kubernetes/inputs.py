@@ -30,7 +30,8 @@ from ..launch_engine.plan import API_KEY_ENV
 from ..pipeline.graph import INPUT as INPUT_FACT
 from ..pipeline.runner import Input
 from ..provision import discovery
-from ..spec import fleet_resource, router_settings
+from ..spec import fleet_env, fleet_resource, router_settings
+from ..spec.fleet_env import VolumePolicy, check_model_volume, variable_fact
 from ..spec.fleet_resource import (
     CONTROL_TOKEN_SECRET_ENV,
     FABRIC_IMAGE_ENV,
@@ -42,9 +43,6 @@ from ..spec.fleet_resource import (
     NODE_SELECTOR_ENV,
     ROUTERS_ENV,
     TOLERATIONS_ENV,
-    VolumePolicy,
-    check_model_volume,
-    variable_fact,
 )
 from ..spec.fleet_resource import MAX_ENGINES as MAX_NODE_COUNT
 from ..spec.inputs import InputError, node_number, settings
@@ -487,7 +485,7 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
     try:
         fetched = model_source(env)
     except ValueError as error:
-        problems.append(fleet_resource.fleet_terms(str(error)))
+        problems.append(fleet_env.fleet_terms(str(error)))
     if (
         fetched is not None
         and len(

@@ -37,7 +37,7 @@ from narwhal.deployment.provision.discovery import (
 )
 from narwhal.deployment.provision.engine_launch import load_launches
 from narwhal.deployment.provision.images import write_roles
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec import fleet_env
 from narwhal.deployment.spec.hosts import load_hosts
 from narwhal.deployment.spec.role_env import select_values
 from tests.deployment.inspection_fakes import (
@@ -314,7 +314,7 @@ class DiscoveryTests(unittest.TestCase):
         ) as raised:
             records()
         refusal = str(raised.exception)
-        self.assertEqual(fleet_resource.fleet_terms(refusal), refusal)
+        self.assertEqual(fleet_env.fleet_terms(refusal), refusal)
         gguf_environment(env)
         env["NARWHAL_MODEL_SHA256"] = "7" * 64
         with self.assertRaisesRegex(ValueError, "engine-1: model-file hash differs"):

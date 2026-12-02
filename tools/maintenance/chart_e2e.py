@@ -42,7 +42,7 @@ from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import placement as kubernetes_placement
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.provision.direct_engine_set import direct_values, fleet_engines
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec import fleet_env, fleet_resource
 from narwhal.deployment.spec.role_env import read_environment
 from narwhal.observability.metrics import exposition
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
@@ -1636,7 +1636,7 @@ def serving_objects(cluster: Cluster, fleet: Fleet) -> list[dict]:
         ),
         engine_account=f"{RELEASE}-engine",
         rdma_resource=spec["engines"]["resources"]["rdma"],
-        model_volume=fleet_resource.model_volume(spec["engines"]),
+        model_volume=fleet_env.model_volume(spec["engines"]),
         cluster_domain=spec["haproxy"]["clusterDomain"],
         haproxy_replicas=spec["haproxy"].get("replicas")
         or objects.haproxy_replicas(

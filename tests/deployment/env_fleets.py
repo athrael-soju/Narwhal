@@ -22,7 +22,8 @@ from narwhal.deployment.launch_engine.kubernetes import (
 )
 from narwhal.deployment.launch_engine.plan import API_KEY_ENV
 from narwhal.deployment.provision import discovery
-from narwhal.deployment.spec import fleet_resource, fleet_spec
+from narwhal.deployment.spec import fleet_env, fleet_resource, fleet_spec
+from narwhal.deployment.spec.fleet_env import stage_timeout_env
 from narwhal.deployment.spec.fleet_resource import (
     API_VERSION,
     CONTROL_TOKEN_SECRET_ENV,
@@ -38,7 +39,6 @@ from narwhal.deployment.spec.fleet_resource import (
     ROUTERS_ENV,
     STAGES,
     TIMEOUT_ENV,
-    stage_timeout_env,
 )
 from narwhal.deployment.spec.fleet_spec import PASSWORDS, SECRET_KEYS
 from narwhal.deployment.spec.inputs import (
@@ -340,7 +340,7 @@ def _shared(env: Mapping[str, str], take: Any, problems: list[str]) -> dict[str,
         timeouts["defaultSeconds"] = _number(value, fleet_resource.TIMEOUT_ENV, problems)
     stages = {}
     for stage in fleet_resource.TIMEOUT_STAGES:
-        name = fleet_resource.stage_timeout_env(stage)
+        name = fleet_env.stage_timeout_env(stage)
         if (value := take(name)) is not None:
             stages[stage] = _number(value, name, problems)
     _put(timeouts, "stages", stages)
