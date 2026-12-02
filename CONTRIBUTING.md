@@ -443,6 +443,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/attestation_contract/pod_evidence.py` | The evidence a Kubernetes engine pod keeps, served and fetched |
 | `deployment/attestation_contract/fleet.py` | Router engine contract finalization |
 | `deployment/attestation_contract/cli.py` | Contract tool command, run with `python -m` |
+| `dev/deploy_commands.py` | The `narwhal deploy --target local` commands: init, plan, run, status and down |
 | `dev/cli.py` | `narwhal dev` |
 | `dev/target.py` | The `narwhal deploy --target local` fleet on one workstation |
 | `dev/launch.py` | The local target's stages |
