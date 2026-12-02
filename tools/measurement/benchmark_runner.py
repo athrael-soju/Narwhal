@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import hashlib
 import json
 import math
 import os
@@ -22,6 +21,7 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from narwhal.deployment.load_trial import poll_drain
+from narwhal.files import digest as file_digest
 from tools.measurement.attainment import (
     DEFAULT_RECORDS,
     DEFAULT_SHARE,
@@ -431,8 +431,8 @@ def main(argv: list[str] | None = None) -> int:
                 "state_base": state_base,
                 "expected_model": args.model,
                 "api_key_env": args.api_key_env,
-                "plan_sha256": hashlib.sha256(args.plan.read_bytes()).hexdigest(),
-                "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                "plan_sha256": file_digest(args.plan),
+                "runner_sha256": file_digest(Path(__file__)),
                 "command": sys.argv if argv is None else [sys.argv[0], *argv],
                 "plan": plan,
             },

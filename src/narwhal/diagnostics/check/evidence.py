@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import time
 from hashlib import sha256
 from pathlib import Path
 
 import httpx
+
+from narwhal.files import write_private
 
 from ...backends import load as load_backend
 from ...config import FleetConfig
@@ -252,8 +253,5 @@ def write_directed_evidence(
         "status": "passed" if not rep.failed and not rep.skipped else "failed",
     }
     evidence_out.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    descriptor = os.open(evidence_out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, "w") as output:
-        json.dump(document, output, indent=2)
-        output.write("\n")
+    write_private(evidence_out, json.dumps(document, indent=2) + "\n")
     print(f"directed KV evidence: {evidence_out}")

@@ -49,7 +49,7 @@ from narwhal.deployment.runner import (
 )
 from narwhal.deployment.supervision import ProcessGroup, ProcessGroups, ProcessSpec, stop_timeout
 from narwhal.engines.attestation import AttestationDocument, launch_digest
-from narwhal.files import digest
+from narwhal.files import digest, write_private
 from narwhal.profiling.model import nominal_profile
 from narwhal.profiling.store import ProfileStore
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV, token_problem
@@ -120,9 +120,7 @@ def router_token(root: Path) -> str:
         return exported
     path = root / ROUTER_TOKEN_FILE
     if not path.is_file():
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as stream:
-            stream.write(secrets.token_hex(32) + "\n")
+        write_private(path, secrets.token_hex(32) + "\n")
     token = path.read_text().strip()
     if problem := token_problem(token, str(path)):
         raise ValueError(problem)

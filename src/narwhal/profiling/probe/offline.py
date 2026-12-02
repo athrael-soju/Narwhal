@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from narwhal.files import digest as file_digest
+from narwhal.files import write_private
 
 from ...backends import load as load_backend
 from ...config import FleetConfig
@@ -123,9 +124,7 @@ def refit_saved_prefill(samples_path: Path, output_path: Path, engine_ids: set[s
     profile_document = versioned(PROFILES, {"meta": stamp()["meta"], "profiles": profiles})
     output_path.parent.mkdir(parents=True, exist_ok=True)
     for path, document in ((output_path, profile_document), (sidecar_path, record)):
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-            output.write(json.dumps(document, indent=2) + "\n")
+        write_private(path, json.dumps(document, indent=2) + "\n")
     print(f"refitted {len(profiles)} profile(s) to {output_path}")
     return 0
 
@@ -301,9 +300,7 @@ async def copy_profile(
     for row in copied:
         out.put(row)
     record = {"method_version": 2, "engines": engines}
-    descriptor = os.open(sidecar_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-        output.write(json.dumps(record, indent=2) + "\n")
+    write_private(sidecar_path, json.dumps(record, indent=2) + "\n")
     print(f"copied the {source} profile to {target} in {output_path}")
     return 0
 

@@ -30,7 +30,7 @@ def write_private(path: Path, data: bytes | str) -> None:
         raise
 
 
-def write_once(path: Path, data: str, mismatch: str) -> None:
+def write_once(path: Path, data: bytes | str, mismatch: str) -> None:
     """Write `data` as `write_private` does; an existing file must already hold `data`.
 
     A file with other contents raises ValueError(`mismatch`).
@@ -38,7 +38,7 @@ def write_once(path: Path, data: str, mismatch: str) -> None:
     try:
         write_private(path, data)
     except FileExistsError:
-        if path.read_text() != data:
+        if path.read_bytes() != _encoded(data):
             raise ValueError(mismatch) from None
 
 

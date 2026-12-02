@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import time
 from collections.abc import Coroutine, Mapping
 from dataclasses import dataclass, field
@@ -13,6 +12,8 @@ from typing import Any, TypeVar
 from uuid import uuid4
 
 import httpx
+
+from narwhal.files import write_private
 
 from ...backends import load as load_backend
 from ...config import FleetConfig
@@ -617,10 +618,7 @@ async def calibrate(
         "attempts": rows,
     }
     out.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    descriptor = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, "w") as output:
-        json.dump(document, output, indent=2)
-        output.write("\n")
+    write_private(out, json.dumps(document, indent=2) + "\n")
     print(f"first-token calibration: {out}")
     if candidates:
         print(f"candidate deadline: above {max(candidates):.3f}s")

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import httpx
 
-from narwhal.files import digest
+from narwhal.files import digest, write_private
 
 from ...redaction import redact_secrets
 from ..launch_engine import pod as pod_steps
@@ -109,9 +109,7 @@ def save_startup_log(run: Path, attempt: Path) -> Path:
     text = data.decode("utf-8", errors="surrogateescape")
     data = redact_secrets(text, credentials(run, plan)).encode("utf-8", errors="surrogateescape")
     destination = attempt / STARTUP_LOG
-    descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, "wb") as stream:
-        stream.write(data)
+    write_private(destination, data)
     return destination
 
 

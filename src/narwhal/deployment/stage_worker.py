@@ -1,5 +1,8 @@
 """Keep one helper tree attached to an isolated Linux subreaper until release."""
 
+# Every stage command starts this worker, so it imports only the standard library: importing
+# narwhal, which reads the installed version, adds about 70 ms to each command.
+
 from __future__ import annotations
 
 import contextlib
@@ -12,19 +15,24 @@ import sys
 import time
 from pathlib import Path
 
-from narwhal import processes
-
 
 def _descendants() -> dict[int, int]:
     """Return this worker's live descendants by start tick."""
-    rows = processes.table()
+    rows = {}
+    for path in Path("/proc").iterdir():
+        if path.name.isdecimal():
+            try:
+                fields = (path / "stat").read_text().rsplit(")", 1)[1].split()
+            except OSError:
+                continue
+            rows[int(path.name)] = (fields[0], int(fields[1]), int(fields[19]))
     found: dict[int, int] = {}
     parents = [os.getpid()]
     while parents:
         parent = parents.pop()
-        for pid, row in rows.items():
-            if row.parent == parent and pid not in found and row.running:
-                found[pid] = row.start_ticks
+        for pid, (state, ppid, ticks) in rows.items():
+            if ppid == parent and pid not in found and state not in {"Z", "X"}:
+                found[pid] = ticks
                 parents.append(pid)
     return found
 
@@ -35,16 +43,17 @@ def _reap() -> None:
             pass
 
 
-def _signal(owned: dict[int, int], sig: signal.Signals) -> None:
-    for pid, ticks in owned.items():
+def _signal(processes: dict[int, int], sig: signal.Signals) -> None:
+    for pid, ticks in processes.items():
         try:
             descriptor = os.pidfd_open(pid)
         except OSError:
             continue
         try:
-            if processes.stat(pid).start_ticks == ticks:
+            fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+            if int(fields[19]) == ticks:
                 signal.pidfd_send_signal(descriptor, sig)
-        except (OSError, ValueError):
+        except OSError:
             pass
         finally:
             os.close(descriptor)

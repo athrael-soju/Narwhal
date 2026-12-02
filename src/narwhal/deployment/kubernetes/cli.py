@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+from narwhal.files import replace_private
 from narwhal.runtime.kubernetes_api import (
     POD,
     Conflict,
@@ -764,13 +765,9 @@ class Session:
         path = self.directory / EXPORT_FILE
         if path.is_symlink():
             raise ExportError(f"{path} is not a regular file of the run")
-        pending = path.with_name(f".{path.name}.{os.getpid()}.export")
-        with contextlib.suppress(FileNotFoundError):
-            pending.unlink()
-        descriptor = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(descriptor, "w") as stream:
-            json.dump({"uid": uid, "held": {k: sorted(v) for k, v in held.items()}}, stream)
-        os.replace(pending, path)
+        replace_private(
+            path, json.dumps({"uid": uid, "held": {k: sorted(v) for k, v in held.items()}})
+        )
 
     def export(self) -> Exported:
         """Bring the controller's run record and every finished attempt the run directory lacks."""
@@ -960,15 +957,7 @@ class Session:
                 if path.read_bytes() == files[name]:
                     continue
                 raise ExportError(f"{path} holds other evidence; an export never replaces it")
-            pending = path.with_name(f".{path.name}.{os.getpid()}.export")
-            with contextlib.suppress(FileNotFoundError):
-                pending.unlink()
-            descriptor = os.open(
-                pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
-            )
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(files[name])
-            os.replace(pending, path)
+            replace_private(path, files[name])
 
     def deployment(self, fleet: Mapping[str, Any]) -> KubernetesDeployment:
         """Return a dry deployment of the mirrored record, for the live checks.

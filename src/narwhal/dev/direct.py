@@ -15,9 +15,9 @@ from narwhal import provenance
 from narwhal.backends import load as load_backend
 from narwhal.config.loading import load as load_fleet
 from narwhal.deployment.direct_start import DirectStart
-from narwhal.files import write_private
+from narwhal.files import digest, write_private
 
-from .template import _check_free_ports, _sha256
+from .template import _check_free_ports
 
 HOST = "127.0.0.1"
 MAX_THREADS = 8
@@ -117,7 +117,7 @@ def _model(spec: dict, model_path: Path) -> Path:
     path = model_path.expanduser().absolute()
     if not path.is_file():
         raise ValueError(f"model path must name a copy of {model['filename']}")
-    if _sha256(path) != model["sha256"]:
+    if digest(path) != model["sha256"]:
         raise ValueError("model file SHA-256 differs from the pinned model revision")
     return path
 

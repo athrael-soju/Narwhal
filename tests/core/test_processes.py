@@ -5,9 +5,9 @@ from pathlib import Path
 
 from narwhal import processes
 
-# Fields 3 to 22 of /proc/<pid>/stat: state, parent, group, session, then 15 fields, then the
-# start time in clock ticks.
-REST = "S 1 40 40 " + "0 " * 15 + "9876 0"
+# Fields 3 to 23 of /proc/<pid>/stat: state, parent, group, session, 15 more fields, the start
+# time in clock ticks and the virtual memory size.
+REST = "S 1 40 41 " + "0 " * 15 + "9876 0"
 
 
 class ProcessStatTests(unittest.TestCase):
@@ -22,7 +22,7 @@ class ProcessStatTests(unittest.TestCase):
 
     def test_a_command_name_with_spaces_and_parentheses_keeps_the_fields_after_it(self):
         root = self.proc({"40": f"40 (a) b (c) {REST}"})
-        self.assertEqual(processes.stat(40, root), processes.Stat("S", 1, 40, 40, 9876))
+        self.assertEqual(processes.stat(40, root), processes.Stat("S", 1, 40, 41, 9876))
         self.assertTrue(processes.stat(40, root).running)
 
     def test_a_zombie_is_not_running(self):
@@ -43,5 +43,6 @@ class ProcessStatTests(unittest.TestCase):
         found = processes.stat(os.getpid())
         self.assertTrue(found.running)
         self.assertEqual(found.parent, os.getppid())
-        self.assertEqual(found.start_ticks, processes.stat(os.getpid()).start_ticks)
+        self.assertEqual(found.group, os.getpgid(0))
+        self.assertEqual(found.session, os.getsid(0))
         self.assertRegex(processes.boot_id(), r"^[0-9a-f-]{36}$")
