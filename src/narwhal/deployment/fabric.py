@@ -20,6 +20,7 @@ from typing import Any
 from narwhal.contracts import canonical_digest
 
 from .cache_groups import SCHEMA as CACHE_GROUPS_SCHEMA
+from .commands import Shell
 from .fabric_budget import TEST_PORT as TEST_PORT
 from .fabric_budget import WORKLOAD as WORKLOAD
 from .fabric_budget import (
@@ -33,7 +34,7 @@ from .fabric_budget import (
     transfer_record,
     write_private,
 )
-from .hosts import HOST_CAUSE, PID_PATTERN, SSH, Host
+from .hosts import HOST_CAUSE, PID_PATTERN, Host
 from .launch_engine.backend import cache_capture, launcher, transfer_measurement
 from .role_env import read_environment
 
@@ -466,7 +467,7 @@ def _files(output: str) -> dict[str, bytes]:
 
 
 def _fetch(
-    ssh: SSH, host: Host, stage: str, operation: str, script: str, names: Sequence[str]
+    ssh: Shell, host: Host, stage: str, operation: str, script: str, names: Sequence[str]
 ) -> dict[str, bytes]:
     files = _files(ssh.run(host, stage, operation, script))
     if missing := [name for name in names if name not in files]:
@@ -475,7 +476,7 @@ def _fetch(
 
 
 def measure_transfer(
-    engine: Engine, peer: Engine, ssh: SSH, remote_dir: str, prompt_tokens: int, directory: Path
+    engine: Engine, peer: Engine, ssh: Shell, remote_dir: str, prompt_tokens: int, directory: Path
 ) -> str:
     """Run `transfer-measure` for one engine, with `peer` switched to decode.
 
@@ -560,7 +561,7 @@ def measure(
     peers: Mapping[str, str],
     prompt_tokens: int,
     remote_dir: str,
-    ssh: SSH,
+    ssh: Shell,
     out: Path,
 ) -> dict[str, Any]:
     """Run `transfer-measure` for every measuring engine, writing each to `<out>/<role>/`."""
@@ -592,7 +593,7 @@ def measure(
     return summary
 
 
-def group_budget(fabric: Fabric, ssh: SSH, group: Group, directory: Path) -> dict:
+def group_budget(fabric: Fabric, ssh: Shell, group: Group, directory: Path) -> dict:
     """Run `fabric-budget` for one cache group and return its budget."""
     engine = fabric.engines[group.name]
     names = ["model-config.json", "engine-launch.json"]
@@ -817,7 +818,7 @@ class Observation:
         return link_fingerprint(self.link)
 
 
-def observe(fabric: Fabric, ssh: SSH, edge: Edge) -> tuple[Observation, ...]:
+def observe(fabric: Fabric, ssh: Shell, edge: Edge) -> tuple[Observation, ...]:
     """Check the tools, routes and GID tables behind each sample of `edge`, without sampling.
 
     Returns each sample's current link record.
@@ -910,7 +911,7 @@ def _client_argv(fabric: Fabric, sample: Sample) -> tuple[list[str], list[str]]:
     ]
 
 
-def _listeners(fabric: Fabric, ssh: SSH, where: str, host: Host) -> None:
+def _listeners(fabric: Fabric, ssh: Shell, where: str, host: Host) -> None:
     port = fabric.test_port
     ssh.run(
         host,
@@ -923,7 +924,7 @@ test -z "$busy" || fail "test port {port} is in use: $(printf '%s' "$busy" | hea
     )
 
 
-def _sample(fabric: Fabric, ssh: SSH, where: str, sample: Sample) -> bytes:
+def _sample(fabric: Fabric, ssh: Shell, where: str, sample: Sample) -> bytes:
     """Run the server on the destination and the client on the source; return the report."""
     for host in (sample.source.host, sample.destination.host):
         _listeners(fabric, ssh, where, host)
@@ -1084,7 +1085,7 @@ def _retained(folder: Path | None, name: str, fingerprint: str) -> tuple[Path, P
 
 def qualify_edge(
     fabric: Fabric,
-    ssh: SSH,
+    ssh: Shell,
     edge: Edge,
     budgets: Mapping[str, Path],
     directory: Path,
@@ -1175,7 +1176,7 @@ def qualify_edge(
     return results
 
 
-def qualify(fabric: Fabric, ssh: SSH, out: Path, retained: Path | None = None) -> dict[str, Any]:
+def qualify(fabric: Fabric, ssh: Shell, out: Path, retained: Path | None = None) -> dict[str, Any]:
     """Run every fabric stage in order, writing each instance to `<out>/<stage>/<instance>/`."""
     summary: dict[str, Any] = {
         "schema": "narwhal.fabric-qualification",

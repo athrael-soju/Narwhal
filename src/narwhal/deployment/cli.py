@@ -16,7 +16,7 @@ from contextlib import nullcontext
 from functools import partial
 from importlib import metadata
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from urllib.parse import urlsplit
 
 from .. import command_results as results
@@ -903,7 +903,7 @@ def _transfer_measure(args: argparse.Namespace, hosts: list[Host], env: dict[str
     args.out.mkdir(mode=0o700, parents=True)
     results.add_artifact("transfer-measure", args.out / "transfer-measure.json")
     shell = remote.ImageShell(_ssh(stage_env, args.out / "logs"), deployment.live_container)
-    summary = fabric.measure(engines, peers, prompt_tokens, remote_dir, cast(SSH, shell), args.out)
+    summary = fabric.measure(engines, peers, prompt_tokens, remote_dir, shell, args.out)
     results.set_data({"out": str(args.out), **summary})
     print(f"Measured the handoffs of {len(peers)} engines; records in {args.out}")
     return 0
@@ -922,7 +922,7 @@ def _fabric(args: argparse.Namespace, hosts: list[Host], env: dict[str, str]) ->
         lambda host: deployment.live_container(host, rdma=True),
     )
     try:
-        summary = fabric.qualify(plan, cast(SSH, shell), args.out, args.retained)
+        summary = fabric.qualify(plan, shell, args.out, args.retained)
     except fabric.BelowBudget as exc:
         results.set_data({"out": str(args.out)})
         results.set_status("failed_gate")

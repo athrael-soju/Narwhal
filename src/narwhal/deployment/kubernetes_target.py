@@ -88,7 +88,7 @@ from .fleet_resource import (
 )
 from .fleet_resource import MAX_ENGINES as MAX_NODE_COUNT
 from .graph import INPUT as INPUT_FACT
-from .hosts import HOST_CAUSE, SSH, Host
+from .hosts import HOST_CAUSE, Host
 from .inputs import InputError, limits_slo, settings
 from .inputs import recovery_url as recovery_url
 from .inspection_probe import SHARED
@@ -4165,7 +4165,7 @@ class KubernetesDeployment:
         digest = fabric.measure_transfer(
             engine,
             engines[peers[role]],
-            cast(SSH, shell),
+            shell,
             REMOTE_DIR,
             prompt,
             context.directory / "transfer",
@@ -4242,7 +4242,7 @@ class KubernetesDeployment:
         if context.previous is not None:
             earlier = self.directory / context.previous["directory"] / "edge"
             retained = earlier if earlier.is_dir() else None
-        shell = cast(SSH, JobShell(self, context))
+        shell = JobShell(self, context)
         results = fabric.qualify_edge(
             plan, shell, edge, budgets, context.directory / "edge", retained
         )
@@ -4834,7 +4834,7 @@ class KubernetesDeployment:
         shell = JobShell(self, None)
         return {
             observation.sample.name: observation.fingerprint
-            for observation in fabric.observe(plan, cast(SSH, shell), edge)
+            for observation in fabric.observe(plan, shell, edge)
         }
 
     def stop(self, cluster: Cluster) -> list[kubernetes_objects.Deletion]:
@@ -5025,7 +5025,7 @@ class JobShell:
         context = self._context()
         deployment = self.deployment
         for host in (sample.source.host, sample.destination.host):
-            fabric._listeners(plan, cast(SSH, self), where, host)
+            fabric._listeners(plan, self, where, host)
         server, client = fabric._client_argv(plan, sample)
         port = plan.test_port
         window = (

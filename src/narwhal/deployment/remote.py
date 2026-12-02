@@ -450,7 +450,7 @@ class ImageShell:
         from . import fabric
 
         for host in (sample.source.host, sample.destination.host):
-            fabric._listeners(plan, self, where, host)  # type: ignore[arg-type]
+            fabric._listeners(plan, self, where, host)
         server, client = fabric._client_argv(plan, sample)
         window = fabric.SERVER_WINDOW_S + fabric.TCP_OMIT_S
         window += max(fabric.TCP_DURATION_S, fabric.RDMA_DURATION_S)

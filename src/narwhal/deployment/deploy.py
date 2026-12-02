@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Any, TypeVar, cast
+from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
 from narwhal import provenance
@@ -186,7 +186,7 @@ def planned_topology(
 
     ids = {host.id: found for host, found in parallel(ssh, held, engine_hosts, 6)}
     shell = ImageShell(ssh, lambda host: Container(ids[host.id], images.DEPLOY_ROOT, gpus="auto"))
-    return discovery.derive_topology(env, hosts, cast(SSH, shell))
+    return discovery.derive_topology(env, hosts, shell)
 
 
 def refused_images(
@@ -1403,7 +1403,7 @@ class Deployment:
         digest = fabric.measure_transfer(
             engines[role],
             engines[peers[role]],
-            cast(SSH, self.image_ssh(context, env)),
+            self.image_ssh(context, env),
             remote_dir,
             prompt,
             context.directory / "transfer",
@@ -1434,7 +1434,7 @@ class Deployment:
         plan, env = self._fabric_of(context)
         group = next(group for group in plan.groups if group.name == context.instance)
         shell = self.image_ssh(context, env)
-        fabric.group_budget(plan, cast(SSH, shell), group, context.directory / "budget")
+        fabric.group_budget(plan, shell, group, context.directory / "budget")
 
     def fabric_edge(self, context: StageContext) -> Outcome:
         plan, env = self._fabric_of(context)
@@ -1449,7 +1449,7 @@ class Deployment:
             retained = earlier if earlier.is_dir() else None
         shell = self.image_ssh(context, env, rdma=True)
         results = fabric.qualify_edge(
-            plan, cast(SSH, shell), edge, budgets, context.directory / "edge", retained
+            plan, shell, edge, budgets, context.directory / "edge", retained
         )
         _private(context.directory / deployment_status.EDGE_RESULTS, results)
         return Outcome({"link": {result["sample"]: result["link_sha256"] for result in results}})
@@ -2903,7 +2903,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         edge = next(edge for edge in plan.edges() if edge.name == instance)
         return {
             observation.sample.name: observation.fingerprint
-            for observation in fabric.observe(plan, cast(SSH, self.live_image_ssh(rdma=True)), edge)
+            for observation in fabric.observe(plan, self.live_image_ssh(rdma=True), edge)
         }
 
     def _confirmed(

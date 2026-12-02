@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from ..types import RoleModel
 from . import topology
+from .commands import Shell
 from .engine_launch import load_launches
 from .hosts import SSH, Host, load_hosts, parallel, write_private
 from .inspection_probe import SHARED
@@ -462,7 +463,7 @@ def expected_tree(env: Mapping[str, str], node: int) -> str:
     return expected
 
 
-def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: SSH) -> topology.Derived:
+def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: Shell) -> topology.Derived:
     """Return the topology of the engine hosts, from a read-only inspection of each."""
     engine_hosts = [host for host in hosts if any(r.startswith("engine-") for r in host.roles)]
     script = "python3 -c " + shlex.quote(TOPOLOGY_PROBE) + " " + shlex.quote('{"model_dir": ""}')
