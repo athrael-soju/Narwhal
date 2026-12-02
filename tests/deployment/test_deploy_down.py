@@ -12,10 +12,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from narwhal.deployment import (
-    hosts,
-    run_record,
-)
+from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.spec import hosts
 from narwhal.deployment.ssh import listen_ports
 from narwhal.deployment.ssh import target as deploy
 from tests.deployment import deploy_hosts, fleet_files

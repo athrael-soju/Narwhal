@@ -20,7 +20,7 @@ from narwhal.deployment.launch_engine import plan as launch_plan
 from narwhal.deployment.launch_engine.check import check
 from narwhal.deployment.launch_engine.plan import build, load, prepare
 from narwhal.deployment.launch_engine.start import start
-from narwhal.deployment.native_engine import start_shared
+from narwhal.deployment.provision.native_engine import start_shared
 from narwhal.dev import template
 from tests.backends.contract import CONTAINER_STARTED_AT, capture_attempt
 from tests.backends.fixtures import vllm as vllm_fixtures
@@ -248,7 +248,7 @@ class RuntimeCheckAndStartTests(unittest.TestCase):
             root = Path(folder)
             run, plan = prepared(root, backend="native")
             with (
-                patch("narwhal.deployment.stages.run") as invoke,
+                patch("narwhal.deployment.pipeline.stages.run") as invoke,
                 contextlib.redirect_stdout(io.StringIO()) as printed,
             ):
                 invoke.return_value = subprocess.CompletedProcess([], 0, runtime_output(plan), "")
@@ -274,14 +274,14 @@ class RuntimeCheckAndStartTests(unittest.TestCase):
             root = Path(folder)
             run, plan = prepared(root, backend="native", record_changes=shared_native)
             with (
-                patch("narwhal.deployment.stages.run") as invoke,
+                patch("narwhal.deployment.pipeline.stages.run") as invoke,
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 invoke.return_value = subprocess.CompletedProcess([], 0, runtime_output(plan), "")
                 check(run, plan)
             readings = iter((1000, 6100))
             live = SimpleNamespace(version="0.29.0", process_start_time_seconds=1234.5)
-            prefix = "narwhal.deployment.native_engine."
+            prefix = "narwhal.deployment.provision.native_engine."
             with (
                 patch(prefix + "validate_shared_runs", return_value=[(run, load(run))]),
                 patch(prefix + "_ports_free"),

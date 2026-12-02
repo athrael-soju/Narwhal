@@ -3,7 +3,7 @@ import unittest
 
 import yaml
 
-from narwhal.deployment import fleet_resource
+from narwhal.deployment.spec import fleet_resource
 from tests.deployment.chart_fixtures import defaults
 from tests.deployment.chart_rendering import CHART, ROOT
 from tests.tools import HELM, needs_helm

@@ -11,10 +11,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from narwhal.deployment import native_engine
 from narwhal.deployment.attestation_contract.evidence import read_native_start
 from narwhal.deployment.launch_engine import cli as engine_cli
-from narwhal.deployment.native_engine import (
+from narwhal.deployment.provision import native_engine
+from narwhal.deployment.provision.native_engine import (
     _environment,
     _ports_free,
     group_members,
@@ -104,10 +104,11 @@ class NativeEngineOwnershipTests(unittest.TestCase):
             ]
             with (
                 patch(
-                    "narwhal.deployment.native_engine.validate_shared_runs", return_value=selected
+                    "narwhal.deployment.provision.native_engine.validate_shared_runs",
+                    return_value=selected,
                 ),
-                patch("narwhal.deployment.native_engine.gpu_memory") as memory,
-                patch("narwhal.deployment.native_engine.subprocess.Popen") as popen,
+                patch("narwhal.deployment.provision.native_engine.gpu_memory") as memory,
+                patch("narwhal.deployment.provision.native_engine.subprocess.Popen") as popen,
                 self.assertRaisesRegex(ValueError, f"engine port {port}.*127.0.0.2"),
             ):
                 start_shared([Path("unused")])
@@ -186,19 +187,20 @@ class NativeEngineOwnershipTests(unittest.TestCase):
             live = SimpleNamespace(version="0.29.0", process_start_time_seconds=1234.5)
             with (
                 patch(
-                    "narwhal.deployment.native_engine.validate_shared_runs", return_value=selected
+                    "narwhal.deployment.provision.native_engine.validate_shared_runs",
+                    return_value=selected,
                 ),
-                patch("narwhal.deployment.native_engine._ports_free"),
+                patch("narwhal.deployment.provision.native_engine._ports_free"),
                 patch(
-                    "narwhal.deployment.native_engine._checked_plan",
+                    "narwhal.deployment.provision.native_engine._checked_plan",
                     return_value={"engine_version": "0.29.0"},
                 ),
-                patch("narwhal.deployment.native_engine.gpu_memory") as memory,
-                patch("narwhal.deployment.native_engine.subprocess.Popen") as popen,
-                patch("narwhal.deployment.native_engine.process_identity") as identity,
-                patch("narwhal.deployment.native_engine._wait_ready"),
+                patch("narwhal.deployment.provision.native_engine.gpu_memory") as memory,
+                patch("narwhal.deployment.provision.native_engine.subprocess.Popen") as popen,
+                patch("narwhal.deployment.provision.native_engine.process_identity") as identity,
+                patch("narwhal.deployment.provision.native_engine._wait_ready"),
                 patch(
-                    "narwhal.deployment.native_engine.fetch_engine_identity",
+                    "narwhal.deployment.provision.native_engine.fetch_engine_identity",
                     new_callable=AsyncMock,
                     return_value=live,
                 ) as fetch,
@@ -294,39 +296,43 @@ class NativeEngineOwnershipTests(unittest.TestCase):
             readings = iter((1000, 6100, 6100, 12000, 6500))
             with (
                 patch(
-                    "narwhal.deployment.native_engine.validate_shared_runs", return_value=selected
+                    "narwhal.deployment.provision.native_engine.validate_shared_runs",
+                    return_value=selected,
                 ),
-                patch("narwhal.deployment.native_engine._ports_free"),
+                patch("narwhal.deployment.provision.native_engine._ports_free"),
                 patch(
-                    "narwhal.deployment.native_engine._checked_plan",
+                    "narwhal.deployment.provision.native_engine._checked_plan",
                     return_value={"engine_version": "0.29.0"},
                 ),
                 patch(
-                    "narwhal.deployment.native_engine.gpu_memory",
+                    "narwhal.deployment.provision.native_engine.gpu_memory",
                     side_effect=lambda _: {"used_mib": next(readings), "total_mib": 30000},
                 ),
                 patch(
-                    "narwhal.deployment.native_engine.subprocess.Popen",
+                    "narwhal.deployment.provision.native_engine.subprocess.Popen",
                     side_effect=[Mock(pid=101), Mock(pid=102)],
                 ),
                 patch(
-                    "narwhal.deployment.native_engine.process_identity",
+                    "narwhal.deployment.provision.native_engine.process_identity",
                     side_effect=[
                         {"pid": 101, "boot_id": "boot", "start_ticks": 10},
                         {"pid": 102, "boot_id": "boot", "start_ticks": 20},
                     ],
                 ),
-                patch("narwhal.deployment.native_engine._wait_ready"),
+                patch("narwhal.deployment.provision.native_engine._wait_ready"),
                 patch(
-                    "narwhal.deployment.native_engine.fetch_engine_identity",
+                    "narwhal.deployment.provision.native_engine.fetch_engine_identity",
                     new_callable=AsyncMock,
                     return_value=SimpleNamespace(
                         version="0.29.0", process_start_time_seconds=1234.5
                     ),
                 ),
-                patch("narwhal.deployment.native_engine.group_members", return_value={102: 20}),
-                patch("narwhal.deployment.native_engine.terminate") as terminate,
-                patch("narwhal.deployment.native_engine.stop") as stop_first,
+                patch(
+                    "narwhal.deployment.provision.native_engine.group_members",
+                    return_value={102: 20},
+                ),
+                patch("narwhal.deployment.provision.native_engine.terminate") as terminate,
+                patch("narwhal.deployment.provision.native_engine.stop") as stop_first,
                 self.assertRaisesRegex(
                     ValueError, "engine-2: native launch failed with 6100 MiB used before start"
                 ) as failure,
@@ -349,7 +355,9 @@ class NativeEngineOwnershipTests(unittest.TestCase):
             (run / "startup.log").write_text(f"args: --api-key {key}\nRuntimeError: no GPU\n")
             plan = json.loads((run / "launch.json").read_text())
             with (
-                patch("narwhal.deployment.native_engine.owns_process", return_value=False),
+                patch(
+                    "narwhal.deployment.provision.native_engine.owns_process", return_value=False
+                ),
                 self.assertRaises(ValueError) as failed,
             ):
                 native_engine._wait_ready(run, plan, {}, 5)
@@ -423,17 +431,17 @@ class OwnGpuStartTests(unittest.TestCase):
     def start(self, runs, readings):
         live = SimpleNamespace(version="0.29.0", process_start_time_seconds=1234.5)
         with (
-            patch("narwhal.deployment.native_engine._ports_free"),
+            patch("narwhal.deployment.provision.native_engine._ports_free"),
             patch(
-                "narwhal.deployment.native_engine._checked_plan",
+                "narwhal.deployment.provision.native_engine._checked_plan",
                 return_value={"engine_version": "0.29.0"},
             ),
-            patch("narwhal.deployment.native_engine.gpu_memory") as memory,
-            patch("narwhal.deployment.native_engine.subprocess.Popen") as popen,
-            patch("narwhal.deployment.native_engine.process_identity") as identity,
-            patch("narwhal.deployment.native_engine._wait_ready"),
+            patch("narwhal.deployment.provision.native_engine.gpu_memory") as memory,
+            patch("narwhal.deployment.provision.native_engine.subprocess.Popen") as popen,
+            patch("narwhal.deployment.provision.native_engine.process_identity") as identity,
+            patch("narwhal.deployment.provision.native_engine._wait_ready"),
             patch(
-                "narwhal.deployment.native_engine.fetch_engine_identity",
+                "narwhal.deployment.provision.native_engine.fetch_engine_identity",
                 new_callable=AsyncMock,
                 return_value=live,
             ),
@@ -470,7 +478,7 @@ class OwnGpuStartTests(unittest.TestCase):
     def test_an_engine_starts_only_when_its_gpu_has_room_for_its_fraction(self):
         runs = [own_gpu_run(self.folder, n, f"GPU-{n}") for n in (1, 2)]
         with (
-            patch("narwhal.deployment.native_engine.stop") as stop_first,
+            patch("narwhal.deployment.provision.native_engine.stop") as stop_first,
             self.assertRaisesRegex(
                 ValueError, "engine-2: native launch failed with 25000 MiB used before start"
             ),

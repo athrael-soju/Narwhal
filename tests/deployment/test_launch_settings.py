@@ -6,7 +6,7 @@ from pathlib import Path
 from narwhal.backends import load
 from narwhal.deployment.launch_engine.plan import build, option, side_channel_port
 from narwhal.deployment.launch_engine.settings import KV_SIDE_CHANNEL_PORT_ENV, NAMES
-from narwhal.deployment.role_env import ENGINE_FIELDS, select_values
+from narwhal.deployment.spec.role_env import ENGINE_FIELDS, select_values
 from tests.backends.contract import fixtures, launch_record, with_launcher
 from tests.deployment.fixtures import launcher_inputs
 

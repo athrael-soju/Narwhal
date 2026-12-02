@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from narwhal.deployment.reconcile import reconcile
+from narwhal.deployment.ssh.reconcile import reconcile
 from narwhal.files import digest as file_digest
 from tools.measurement.rows import client_row
 

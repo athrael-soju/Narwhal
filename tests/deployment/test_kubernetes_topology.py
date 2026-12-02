@@ -16,13 +16,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from narwhal.deployment import fabric, fleet_resource
+from narwhal.deployment.capacity import fabric
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine.accelerators import HCA_COUNTERS_MISSING
 from narwhal.deployment.launch_engine.plan import model_facts
+from narwhal.deployment.spec import fleet_resource
 from tests.deployment import kubernetes_cluster as cluster_kinds
 from tests.deployment.fleet_objects import policy_refusals
 from tests.deployment.kubernetes_cluster import (
@@ -694,7 +695,7 @@ class ModelFetchTests(KubernetesTest):
 
 class GraphTests(unittest.TestCase):
     def test_every_stage_is_named_as_its_ssh_counterpart(self):
-        from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
+        from narwhal.deployment.pipeline.deploy_graph import DEPLOY_GRAPH
 
         self.assertEqual(set(KUBERNETES_GRAPH.stages) - set(DEPLOY_GRAPH.stages), {"install"})
 

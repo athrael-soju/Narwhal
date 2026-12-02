@@ -50,25 +50,6 @@ from narwhal.runtime.kubernetes_api import (
 from narwhal.runtime.kubernetes_lease import KubernetesLease
 
 from ..fleet import record as fleet_record
-from . import fleet_resource, release_manifest, run_record, stages
-from .deploy_graph import ENGINE
-from .fleet_resource import (
-    CONTROLLER_LEASE,
-    ENGINE_NODES_READY,
-    KIND,
-    NAME,
-    READY,
-    RECONCILING,
-    REQUESTED_AT,
-    STAGES,
-    STALLED,
-    STATE_EXPORTS,
-    STOPPED,
-    VolumePolicy,
-    stage_condition,
-    state_exports,
-)
-from .inputs import InputError
 from .kubernetes import cluster as cluster_client
 from .kubernetes import (
     export as kubernetes_export,
@@ -89,8 +70,9 @@ from .kubernetes.fleet import FLEET_REQUEST
 from .kubernetes.graph import KUBERNETES_GRAPH
 from .kubernetes.objects import Owner, controlled
 from .kubernetes.target import FLEET, EngineNodes, KubernetesDeployment
-from .remote import StepFailed
-from .run_record import (
+from .pipeline import run_record, stages
+from .pipeline.deploy_graph import ENGINE
+from .pipeline.run_record import (
     CANCELLED,
     FAILED,
     INTERRUPTED,
@@ -100,7 +82,26 @@ from .run_record import (
     TIMEOUT,
     RunLocked,
 )
-from .runner import Cancelled, Interrupted, StageFailed, Stop, check_directory
+from .pipeline.runner import Cancelled, Interrupted, StageFailed, Stop, check_directory
+from .remote import StepFailed
+from .spec import fleet_resource, release_manifest
+from .spec.fleet_resource import (
+    CONTROLLER_LEASE,
+    ENGINE_NODES_READY,
+    KIND,
+    NAME,
+    READY,
+    RECONCILING,
+    REQUESTED_AT,
+    STAGES,
+    STALLED,
+    STATE_EXPORTS,
+    STOPPED,
+    VolumePolicy,
+    stage_condition,
+    state_exports,
+)
+from .spec.inputs import InputError
 
 log = logging.getLogger("narwhal.kubernetes_controller")
 

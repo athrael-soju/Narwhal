@@ -16,11 +16,11 @@ import httpx
 
 from narwhal.backends import load as load_backend
 from narwhal.backends import names
-from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.launch_engine.backend import EngineLauncher, cache_capture
 from narwhal.deployment.launch_engine.check import check
 from narwhal.deployment.launch_engine.plan import load, prepare
 from narwhal.deployment.launch_engine.start import start
+from narwhal.deployment.provision.engine_launch import selected_launch
 from narwhal.engines.host_process import started_at_seconds
 from narwhal.engines.kv_events import CacheEvent
 from narwhal.files import digest
@@ -246,7 +246,7 @@ def started_container(root: Path, name: str) -> tuple[Path, Path]:
     run, plan, _ = prepared(root, launcher(), fixture, native=False)
     stages = Stages(plan, fixture.check_output(plan))
     with (
-        patch("narwhal.deployment.stages.run", side_effect=stages),
+        patch("narwhal.deployment.pipeline.stages.run", side_effect=stages),
         contextlib.redirect_stdout(io.StringIO()),
     ):
         check(run, plan)
@@ -344,7 +344,7 @@ class LiveContainer:
 
         with (
             patch("subprocess.run", side_effect=self.run),
-            patch("narwhal.deployment.stages.run", side_effect=self.stage),
+            patch("narwhal.deployment.pipeline.stages.run", side_effect=self.stage),
             patch("httpx.Client", connect),
             patch("httpx.AsyncClient", connect_async),
         ):

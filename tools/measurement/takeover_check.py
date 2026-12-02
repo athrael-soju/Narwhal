@@ -37,7 +37,7 @@ sys.path.insert(0, str(ROOT))
 
 from narwhal.deployment import balancer
 from narwhal.deployment import load_trial as trial
-from narwhal.deployment.release_manifest import HAPROXY_IMAGE
+from narwhal.deployment.spec.release_manifest import HAPROXY_IMAGE
 from tools.measurement.router_benchmark.client import client_bodies
 from tools.measurement.router_benchmark.fleet import Shape, write_fleet
 from tools.measurement.router_benchmark.processes import (

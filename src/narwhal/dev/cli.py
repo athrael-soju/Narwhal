@@ -15,7 +15,7 @@ import httpx
 
 from .. import command_results as results
 from ..cli_support import failure
-from ..deployment.inputs import InputError
+from ..deployment.spec.inputs import InputError
 from . import ask, demo, lifecycle, watch
 from . import target as local_target
 

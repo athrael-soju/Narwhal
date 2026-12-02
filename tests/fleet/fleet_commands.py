@@ -17,8 +17,8 @@ import httpx
 import yaml
 
 from narwhal import command
-from narwhal.deployment import run_record
-from narwhal.deployment.role_env import write_environment
+from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.spec.role_env import write_environment
 from narwhal.files import write_private
 from narwhal.fleet import cli as fleet_cli
 from narwhal.fleet import record
@@ -102,7 +102,7 @@ class ForwardedFleetTest(FleetCommandTest):
         stack.enter_context(
             patch.object(fleet_cli, "RouterClient", functools.partial(RouterClient, retry_s=0.01))
         )
-        stack.enter_context(patch("narwhal.deployment.hosts.SSH", self.ssh))
+        stack.enter_context(patch("narwhal.deployment.spec.hosts.SSH", self.ssh))
         self.tcp = stack.enter_context(
             patch("httpcore._backends.auto.AutoBackend.connect_tcp", new_callable=AsyncMock)
         )

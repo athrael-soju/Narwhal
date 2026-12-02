@@ -6,7 +6,7 @@ import unittest
 from typing import Any
 
 from narwhal.deployment import remote
-from narwhal.deployment.hosts import Host
+from narwhal.deployment.spec.hosts import Host
 from narwhal.deployment.ssh import listen_ports
 from narwhal.deployment.ssh.listen_ports import Listener
 

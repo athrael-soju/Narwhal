@@ -1,6 +1,6 @@
 import unittest
 
-from narwhal.deployment import fleet_resource, fleet_spec
+from narwhal.deployment.spec import fleet_resource, fleet_spec
 from tools.maintenance import fleet_reference_doc
 
 

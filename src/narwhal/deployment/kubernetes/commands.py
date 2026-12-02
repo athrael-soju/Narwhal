@@ -9,13 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from ... import command_results as results
-from .. import (
-    feasibility,
-    fleet_resource,
-    run_record,
-)
-from .. import inputs as deploy_inputs
-from ..command_rows import (
+from ..capacity import feasibility
+from ..capacity.estimate import UNDERIVED, config_path, estimate, estimate_field, workstation_config
+from ..capacity.estimate import priced as price_env
+from ..pipeline import run_record
+from ..pipeline.command_rows import (
     access_logs,
     decision_rows,
     degraded,
@@ -26,18 +24,10 @@ from ..command_rows import (
     stopped_stages,
     until,
 )
-from ..estimate import (
-    UNDERIVED,
-    config_path,
-    estimate,
-    estimate_field,
-    workstation_config,
-)
-from ..estimate import priced as price_env
-from ..runner import (
-    RunLocked,
-    check_directory,
-)
+from ..pipeline.run_record import RunLocked
+from ..pipeline.runner import check_directory
+from ..spec import fleet_resource
+from ..spec import inputs as deploy_inputs
 from . import cli as kubernetes_cli
 from . import cluster as cluster_client
 from . import target as kubernetes_target

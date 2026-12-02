@@ -13,10 +13,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from narwhal.deployment import fleet_resource
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes.objects import Fleet, GateJob, Routers
 from narwhal.deployment.kubernetes.target import ROUTER_HOME, ROUTERS
+from narwhal.deployment.spec import fleet_resource
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import source_tree
 from tests.characterization.golden import assert_golden

@@ -106,7 +106,7 @@ A fake, fixture or base case that more than one test module uses lives in a help
 Run `make chart-check` after a change to any of these:
 
 - the chart under `deploy/helm/narwhal`
-- `deployment/fleet_resource.py`
+- `deployment/spec/fleet_resource.py`
 - `deploy/ha/haproxy.cfg`
 - the monitoring files in `src/narwhal/observability/stack`
 - the Kubernetes launch backend
@@ -213,13 +213,15 @@ Paths are relative to `src/narwhal/`. Put each change in the package that implem
 
 `serving/lifecycle.py` manages individual requests. `runtime/lifecycle/` handles engine drains and replacement.
 
+`deployment/` splits by concern. `pipeline/` runs stages and records runs, `spec/` reads the fleet inputs and resources, `capacity/` budgets the fabric and estimates fit, and `provision/` builds launch records, discovers hosts and starts engines. Each deploy target has its own package, `ssh/` and `kubernetes/`. A module that an image, the chart or a deploy stage starts with `python -m` stays directly under `deployment/`, since released images name its path; `tests/maintenance/test_module_entrypoints.py` holds that list.
+
 `make boundary` checks these import rules with `tools/maintenance/check_boundary.py`:
 
 - Outside `backends/`, code loads a backend with `narwhal.backends.load` and names no engine-specific term.
 - `profiling/` and `diagnostics/` do not import `runtime/`.
 - `runtime/` imports `serving/` at run time only for `Membership`, in `runtime/state.py`. Its other imports from `serving/` are type-only, under `TYPE_CHECKING`.
 - Config models import scheduling definitions from `scheduling/control.py` and serving policy from `serving/policy.py`. Loading either module loads no router construction in `serving/router/` or `serving/app.py`.
-- Loading `deployment/runner.py`, `deployment/inputs.py`, `deployment/commands.py` or the CRD schema in `deployment/fleet_resource.py` loads neither the SSH client in `deployment/hosts.py` nor the SSH target in `deployment/ssh/target.py`.
+- Loading `deployment/pipeline/runner.py`, `deployment/spec/inputs.py`, `deployment/pipeline/commands.py` or the CRD schema in `deployment/spec/fleet_resource.py` loads neither the SSH client in `deployment/spec/hosts.py` nor the SSH target in `deployment/ssh/target.py`.
 - Loading the router (`cli.py` and `serving/`) loads no module of `profiling/probe/`.
 - A standalone module runs where Narwhal is not installed, so it imports only the standard library, also inside its functions. `STANDALONE` in the tool lists them.
 - A name imported from a subpackage module, such as `profiling/probe/engine.py`, comes from the module that defines it.
@@ -368,54 +370,66 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `observability/metrics/render.py` | Section order of the metrics document |
 | `observability/stack/artifacts.py` | Monitoring mounts staged in a private deployment directory |
 | `observability/stack/chart_dashboard.py` | The Helm chart's Grafana dashboard |
-| `deployment/graph.py` | Stage graphs: stages, facts and rerun rules |
-| `deployment/deploy_graph.py` | The fleet deployment stage graph |
-| `deployment/run_record.py` | Run record contract and the run directory lock |
-| `deployment/runner.py` | Stage runner: skips, reruns, attempts and cancellation |
-| `deployment/commands.py` | Time limits, interruption and failures of a stage's commands, on any target |
-| `deployment/inputs.py` | `InputError`, the input variables, settings and SLO limits that every target reads |
-| `deployment/stages.py` | Bounded helper processes and their output |
-| `deployment/stage_worker.py` | The subreaper that holds one helper tree until release |
-| `deployment/reuse.py` | Evidence of an earlier run directory that a new run reuses |
-| `deployment/progress.py` | What `narwhal deploy` shows: plain lines or a live terminal view |
-| `deployment/deployment_status.py` | The deployment status document each router exports |
-| `deployment/release_manifest.py` | The release manifest: every image and chart of a release, by digest |
-| `deployment/fleet_spec.py` | The fleet file, on SSH hosts and on Kubernetes |
-| `deployment/router_settings.py` | The router sections of a `NarwhalFleet` |
-| `deployment/target_stages.py` | Stage computations that the deploy targets share: the profile, calibrate and fleet-limits files, the attestation outcome and the engines a router readmits |
-| `deployment/deploy_init.py` | `narwhal deploy init` for SSH hosts |
-| `deployment/hosts.py` | Host inventory and SSH commands against pinned host keys |
 | `deployment/remote.py` | Host steps that run in the release's `narwhal-host` image |
 | `deployment/host_image.py` | The `narwhal-host` image's entry point, run with `python -m` |
 | `deployment/host_http.py` | The HTTP checks a deploy makes from a host, run with `python -m` |
-| `deployment/estimate.py` | The first-token estimate that `plan` prints, from the model's `config.json` |
-| `deployment/action_env.py` | The variables each deploy action reads from the workstation and the fleet file |
-| `deployment/command_rows.py` | The result rows and refusals that every target's deploy commands report |
+| `deployment/balancer.py` | The SSH router pair's load balancer |
+| `deployment/model_fetch.py` | The `model` stage's checkpoint fetch, run with `python -m` |
+| `deployment/model_host.py` | Checkpoint staging in a model directory, run on hosts before Narwhal is installed |
+| `deployment/cli.py` | `narwhal deploy` |
+| `deployment/load_trial.py` | Synthetic load client of the capacity trial and the measurement tools, run with `python -m` |
+| `deployment/kubernetes_gate.py` | What a gate Job runs around its command, and the files its log returns |
+| `deployment/kubernetes_controller.py` | The fleet controller: its loop, Lease, status and stop, run with `python -m` |
+| `deployment/pipeline/graph.py` | Stage graphs: stages, facts and rerun rules |
+| `deployment/pipeline/deploy_graph.py` | The fleet deployment stage graph |
+| `deployment/pipeline/run_record.py` | Run record contract and the run directory lock |
+| `deployment/pipeline/runner.py` | Stage runner: skips, reruns, attempts and cancellation |
+| `deployment/pipeline/commands.py` | Time limits, interruption and failures of a stage's commands, on any target |
+| `deployment/pipeline/stages.py` | Bounded helper processes and their output |
+| `deployment/pipeline/stage_worker.py` | The subreaper that holds one helper tree until release |
+| `deployment/pipeline/progress.py` | What `narwhal deploy` shows: plain lines or a live terminal view |
+| `deployment/pipeline/deployment_status.py` | The deployment status document each router exports |
+| `deployment/pipeline/target_stages.py` | Stage computations that the deploy targets share: the profile, calibrate and fleet-limits files, the attestation outcome and the engines a router readmits |
+| `deployment/pipeline/action_env.py` | The variables each deploy action reads from the workstation and the fleet file |
+| `deployment/pipeline/command_rows.py` | The result rows and refusals that every target's deploy commands report |
+| `deployment/pipeline/supervision.py` | Long-lived processes a deployment leaves running |
+| `deployment/spec/inputs.py` | `InputError`, the input variables, settings and SLO limits that every target reads |
+| `deployment/spec/release_manifest.py` | The release manifest: every image and chart of a release, by digest |
+| `deployment/spec/fleet_spec.py` | The fleet file, on SSH hosts and on Kubernetes |
+| `deployment/spec/router_settings.py` | The router sections of a `NarwhalFleet` |
+| `deployment/spec/deploy_init.py` | `narwhal deploy init` for SSH hosts |
+| `deployment/spec/hosts.py` | Host inventory and SSH commands against pinned host keys |
+| `deployment/spec/topology.py` | Machines, their engines and their fabric values |
+| `deployment/spec/role_env.py` | Role environments and the helper snapshots of each backend |
+| `deployment/spec/fleet_resource.py` | The `NarwhalFleet` names derived from the API group, CRD schema and printer columns, and the variables a fleet's spec gives |
+| `deployment/capacity/estimate.py` | The first-token estimate that `plan` prints, from the model's `config.json` |
+| `deployment/capacity/cache_groups.py` | Cache-equivalence groups of the engine roles |
+| `deployment/capacity/fabric_budget.py` | Fabric workload variables and budgets, link records and edge evidence |
+| `deployment/capacity/fabric.py` | Fabric qualification: transfer measurement, budgets and directed edges |
+| `deployment/capacity/feasibility.py` | The estimate of whether the first-token budget fits `slo.ttft_s` |
+| `deployment/provision/reuse.py` | Evidence of an earlier run directory that a new run reuses |
+| `deployment/provision/discovery.py` | Host discovery and the generated deployment configuration |
+| `deployment/provision/inspection_probe.py` | The probe source that SSH discovery and the Kubernetes discovery pod share |
+| `deployment/provision/images.py` | The `images` stage: release images and role files on SSH hosts |
+| `deployment/provision/engine_launch.py` | Launch selection, GPU exposure and profiling limits of the engines |
+| `deployment/provision/native_engine.py` | Native engine processes: identity, start and stop |
+| `deployment/provision/direct_start.py` | A backend's engines started as plain processes |
+| `deployment/provision/direct_engine_set.py` | The Helm chart's direct engine values, from a backend's direct start |
 | `deployment/ssh/target.py` | The SSH target: its stage actions, live checks and topology |
 | `deployment/ssh/commands.py` | The `narwhal deploy --target ssh` commands: init, plan, run, status, down and the host tools |
 | `deployment/ssh/inputs.py` | The SSH target's inputs, the router pair they describe, and their checks |
-| `deployment/supervision.py` | Long-lived processes a deployment leaves running |
-| `deployment/balancer.py` | The SSH router pair's load balancer |
-| `deployment/topology.py` | Machines, their engines and their fabric values |
 | `deployment/ssh/listen_ports.py` | The ports a fleet listens on by host, and `plan`'s check of what holds them |
-| `deployment/discovery.py` | Host discovery and the generated deployment configuration |
-| `deployment/inspection_probe.py` | The probe source that SSH discovery and the Kubernetes discovery pod share |
-| `deployment/role_env.py` | Role environments and the helper snapshots of each backend |
-| `deployment/images.py` | The `images` stage: release images and role files on SSH hosts |
-| `deployment/model_fetch.py` | The `model` stage's checkpoint fetch, run with `python -m` |
-| `deployment/model_host.py` | Checkpoint staging in a model directory, run on hosts before Narwhal is installed |
-| `deployment/engine_launch.py` | Launch selection, GPU exposure and profiling limits of the engines |
-| `deployment/native_engine.py` | Native engine processes: identity, start and stop |
-| `deployment/direct_start.py` | A backend's engines started as plain processes |
-| `deployment/direct_engine_set.py` | The Helm chart's direct engine values, from a backend's direct start |
-| `deployment/cache_groups.py` | Cache-equivalence groups of the engine roles |
-| `deployment/fabric_budget.py` | Fabric workload variables and budgets, link records and edge evidence |
-| `deployment/fabric.py` | Fabric qualification: transfer measurement, budgets and directed edges |
-| `deployment/feasibility.py` | The estimate of whether the first-token budget fits `slo.ttft_s` |
-| `deployment/cli.py` | `narwhal deploy` |
 | `deployment/ssh/trial.py` | The capacity trial's definition, prerequisites and Prometheus series checks |
-| `deployment/load_trial.py` | Synthetic load client of the capacity trial and the measurement tools, run with `python -m` |
-| `deployment/reconcile.py` | Join of client offers to router journals and counters |
+| `deployment/ssh/reconcile.py` | Join of client offers to router journals and counters |
+| `deployment/kubernetes/graph.py` | The Kubernetes stage graph |
+| `deployment/kubernetes/target.py` | The Kubernetes stages' actions, live checks, Job adoption and stop |
+| `deployment/kubernetes/cluster.py` | The cluster client: the API client in the controller, kubectl on a workstation |
+| `deployment/kubernetes/inputs.py` | The Kubernetes target's inputs and their checks |
+| `deployment/kubernetes/objects.py` | The engine, gate Job, router and HAProxy objects the controller derives, and their pruning |
+| `deployment/kubernetes/export.py` | Export Jobs that copy a fleet's evidence out of the state volume |
+| `deployment/kubernetes/fleet.py` | Fleet requests: the `fleet-request` annotation and the controller's answers |
+| `deployment/kubernetes/cli.py` | The workstation side of `narwhal deploy --target kubernetes` |
+| `deployment/kubernetes/commands.py` | The `narwhal deploy --target kubernetes` commands: plan, run, status and down |
 | `deployment/launch_engine/runtime.py` | The run salt, keyed digests and launcher code digests |
 | `deployment/launch_engine/checkpoint.py` | Checkpoint file digests and status, also run by discovery on engine hosts |
 | `deployment/launch_engine/accelerators.py` | GPU inventory, also run by discovery on engine hosts |
@@ -434,18 +448,6 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/launch_engine/pod.py` | Engine pod steps, run with the engine image's Python |
 | `deployment/launch_engine/engine_set.py` | The engine StatefulSet's values, from every engine's Kubernetes launch plan |
 | `deployment/launch_engine/cli.py` | `narwhal-engine` |
-| `deployment/fleet_resource.py` | The `NarwhalFleet` names derived from the API group, CRD schema and printer columns, and the variables a fleet's spec gives |
-| `deployment/kubernetes/graph.py` | The Kubernetes stage graph |
-| `deployment/kubernetes/target.py` | The Kubernetes stages' actions, live checks, Job adoption and stop |
-| `deployment/kubernetes/cluster.py` | The cluster client: the API client in the controller, kubectl on a workstation |
-| `deployment/kubernetes/inputs.py` | The Kubernetes target's inputs and their checks |
-| `deployment/kubernetes/objects.py` | The engine, gate Job, router and HAProxy objects the controller derives, and their pruning |
-| `deployment/kubernetes_gate.py` | What a gate Job runs around its command, and the files its log returns |
-| `deployment/kubernetes/export.py` | Export Jobs that copy a fleet's evidence out of the state volume |
-| `deployment/kubernetes_controller.py` | The fleet controller: its loop, Lease, status and stop, run with `python -m` |
-| `deployment/kubernetes/fleet.py` | Fleet requests: the `fleet-request` annotation and the controller's answers |
-| `deployment/kubernetes/cli.py` | The workstation side of `narwhal deploy --target kubernetes` |
-| `deployment/kubernetes/commands.py` | The `narwhal deploy --target kubernetes` commands: plan, run, status and down |
 | `deployment/attestation_contract/evidence.py` | Matches the live engine to its checked plan, captures and reads its server fields, and reads model dimensions |
 | `deployment/attestation_contract/document.py` | Engine attestation document assembly |
 | `deployment/attestation_contract/capture.py` | One engine's attestation captures, in attempts, and the published one |
@@ -637,7 +639,7 @@ After the release PR merges, the release workflow builds, signs and checks the i
 Before the `publish` job creates the GitHub release, the same workflow publishes the narwhal and narwhal-host images and the narwhal Helm chart to GitHub's container registry. After it, the workflow attaches the signed release manifest to the GitHub release. Its `image`, `charts`, `manifest`, `sign` and `attach` jobs run only when `inspect` finds a merged release commit:
 
 - `image` builds the `Dockerfile`'s default target and its `host` target at the release commit, and pushes `ghcr.io/athrael-soju/narwhal:<version>` and `ghcr.io/athrael-soju/narwhal-host:<version>`. When GHCR already holds an image at the version, the job keeps it and does not build it again. That image must carry the release commit in its `org.opencontainers.image.revision` label, so a retry with `release_sha` never moves a tag.
-- `charts` writes the release manifest's images with `tools/maintenance/release_artifacts.py`. The images are both narwhal images and the upstream images that `src/narwhal/deployment/release_manifest.py` pins. Each has its digest and, for each platform, its manifest and config digests from the registry. The job packages the narwhal chart at the release version and appVersion, with its CRD and dashboard. It sets every image default to the manifest's image, checks the package, and pushes it to `oci://ghcr.io/athrael-soju/charts`. When GHCR already holds a chart at the version, the job pulls it, checks it against the same images and keeps it.
+- `charts` writes the release manifest's images with `tools/maintenance/release_artifacts.py`. The images are both narwhal images and the upstream images that `src/narwhal/deployment/spec/release_manifest.py` pins. Each has its digest and, for each platform, its manifest and config digests from the registry. The job packages the narwhal chart at the release version and appVersion, with its CRD and dashboard. It sets every image default to the manifest's image, checks the package, and pushes it to `oci://ghcr.io/athrael-soju/charts`. When GHCR already holds a chart at the version, the job pulls it, checks it against the same images and keeps it.
 - `manifest` writes `narwhal-release-manifest.json` with the images' and the chart's digests.
 - `sign` runs these steps:
     1. It checks each artifact against this run's build with `release_artifacts.py check-pushed`. GHCR's tag at the version must name the digest that `image` or `charts` passed on, and the manifest must name the same digests. When the GitHub release already holds a manifest, its bytes must equal this run's. A retry can find an image, chart or manifest that an earlier attempt pushed. When one differs, the job stops before it signs and names each artifact that differs.
@@ -680,7 +682,7 @@ Edit the Markdown under `docs/` through a pull request. Add each public page to 
 Some pages, chart files and layouts come from source files. After you change a source, run `make generate`, which regenerates all of them:
 
 - The stage tables in `docs/Deploy.md`, `docs/deploy/Kubernetes.md` and `docs/cli/Dev.md` come from `deploy_graph.py`, `kubernetes/graph.py` and `dev/graph.py`, through `tools/maintenance/stage_graph_doc.py`.
-- The chart's CRD, templates and dashboard, and the field tables in `docs/deploy/NarwhalFleet.md`, come from `SCHEMA` in `src/narwhal/deployment/fleet_resource.py`, through `tools/maintenance/crd_schema.py` and `tools/maintenance/fleet_reference_doc.py`.
+- The chart's CRD, templates and dashboard, and the field tables in `docs/deploy/NarwhalFleet.md`, come from `SCHEMA` in `src/narwhal/deployment/spec/fleet_resource.py`, through `tools/maintenance/crd_schema.py` and `tools/maintenance/fleet_reference_doc.py`.
 - The reference layouts in `deploy/layouts` are the fleet that `narwhal deploy init` writes for the SSH getting-started page's faked hosts. For each Kubernetes page, they hold the inputs the controller cannot default, with example values. `tools/maintenance/reference_layouts.py` defines and writes them.
 
 The unit suite fails while a page, chart or layout differs from its source.

@@ -31,17 +31,17 @@ from ...runtime.control_token import (
     token_problem,
 )
 from ...runtime.witness import DEFAULT_MAX_TTL_S
-from .. import (
-    discovery,
-    fabric,
-    fabric_budget,
-    model_fetch,
-    router_settings,
-    supervision,
-)
-from ..commands import stage_limit
-from ..hosts import Host
-from ..inputs import (
+from .. import model_fetch
+from ..capacity import fabric, fabric_budget
+from ..launch_engine.backend import engine_backend
+from ..launch_engine.plan import API_KEY_ENV as ENGINE_KEY_ENV
+from ..pipeline import supervision
+from ..pipeline.commands import stage_limit
+from ..pipeline.runner import Input
+from ..provision import discovery
+from ..spec import router_settings
+from ..spec.hosts import Host
+from ..spec.inputs import (
     CALIBRATION,
     FABRIC_TEST,
     MARGIN,
@@ -55,11 +55,6 @@ from ..inputs import (
     claimed_by,
     node_number,
     settings,
-)
-from ..launch_engine.backend import engine_backend
-from ..launch_engine.plan import API_KEY_ENV as ENGINE_KEY_ENV
-from ..runner import (
-    Input,
 )
 from . import trial as capacity
 

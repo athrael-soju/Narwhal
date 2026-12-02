@@ -16,14 +16,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from narwhal.deployment import fabric, fleet_resource, reuse, target_stages
-from narwhal.deployment.fleet_resource import VolumePolicy
-from narwhal.deployment.hosts import Host
+from narwhal.deployment.capacity import fabric
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
+from narwhal.deployment.pipeline import target_stages
+from narwhal.deployment.provision import reuse
+from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec.fleet_resource import VolumePolicy
+from narwhal.deployment.spec.hosts import Host
 from tests.deployment import fleet_files
 from tests.deployment.fleet_objects import policy_refusals
 from tests.deployment.kubernetes_cluster import (

@@ -13,17 +13,24 @@ from pathlib import Path
 from typing import Any
 
 from narwhal.contracts import ContractVersionError
-from narwhal.deployment import reuse, run_record
 from narwhal.deployment.attestation_contract.document import planned_launch
-from narwhal.deployment.deploy_graph import CAPABILITIES, DEPLOY_GRAPH
-from narwhal.deployment.discovery import build_records, derive_hosts
-from narwhal.deployment.engine_launch import selected_launch
-from narwhal.deployment.graph import INPUT, LIVE, PRODUCT, Fact, Rerun, Scope, Stage, StageGraph
 from narwhal.deployment.kubernetes import cli as kubernetes_cli
 from narwhal.deployment.kubernetes import commands as kubernetes_commands
 from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine.plan import load, prepare
-from narwhal.deployment.runner import (
+from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.pipeline.deploy_graph import CAPABILITIES, DEPLOY_GRAPH
+from narwhal.deployment.pipeline.graph import (
+    INPUT,
+    LIVE,
+    PRODUCT,
+    Fact,
+    Rerun,
+    Scope,
+    Stage,
+    StageGraph,
+)
+from narwhal.deployment.pipeline.runner import (
     Adoptable,
     Input,
     Outcome,
@@ -33,6 +40,9 @@ from narwhal.deployment.runner import (
     StageFailed,
     StaticTopology,
 )
+from narwhal.deployment.provision import reuse
+from narwhal.deployment.provision.discovery import build_records, derive_hosts
+from narwhal.deployment.provision.engine_launch import selected_launch
 from narwhal.deployment.ssh import target as deploy
 from narwhal.engines.attestation import launch_digest
 from tests.deployment.fixtures import launcher_inputs

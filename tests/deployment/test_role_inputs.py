@@ -4,11 +4,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from narwhal.deployment import images, inputs
-from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
-from narwhal.deployment.hosts import Host
 from narwhal.deployment.launch_engine.plan import API_KEY_ENV as ENGINE_KEY_ENV
-from narwhal.deployment.role_env import ROUTER_OPTIONAL, helpers, read_environment
+from narwhal.deployment.pipeline.deploy_graph import DEPLOY_GRAPH
+from narwhal.deployment.provision import images
+from narwhal.deployment.spec import inputs
+from narwhal.deployment.spec.hosts import Host
+from narwhal.deployment.spec.role_env import ROUTER_OPTIONAL, helpers, read_environment
 from narwhal.deployment.ssh import target as deploy
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment.deploy_hosts import Fleet

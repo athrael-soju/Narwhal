@@ -135,7 +135,7 @@ class LaunchCapabilityTests(unittest.TestCase):
         self.assertFalse((run / "model-dimensions.json").exists())
         stages = Stages(plan, fixtures("sglang").check_output(plan))
         with (
-            patch("narwhal.deployment.stages.run", side_effect=stages),
+            patch("narwhal.deployment.pipeline.stages.run", side_effect=stages),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             check(run, plan)

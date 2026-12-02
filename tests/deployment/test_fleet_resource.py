@@ -7,18 +7,14 @@ from pathlib import Path
 
 import yaml
 
-from narwhal.deployment import discovery, fleet_resource, release_manifest, stages
-from narwhal.deployment.fleet_resource import (
-    GROUP,
-    LAUNCH_REFUSED,
-    SCHEMA,
-    STAGES,
-    spec_env,
-)
-from narwhal.deployment.inputs import InputError
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.launch_engine.kubernetes import MODEL_VOLUME_SOURCES
+from narwhal.deployment.pipeline import stages
+from narwhal.deployment.provision import discovery
+from narwhal.deployment.spec import fleet_resource, release_manifest
+from narwhal.deployment.spec.fleet_resource import GROUP, LAUNCH_REFUSED, SCHEMA, STAGES, spec_env
+from narwhal.deployment.spec.inputs import InputError
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from narwhal.runtime import kubernetes_lease
 from tests.deployment import kubernetes_cluster
@@ -926,7 +922,7 @@ class ControllerDefaultTests(unittest.TestCase):
         self.assertEqual(fleet_resource.TARGET_ONLY["spec.engines.tolerations"], "Kubernetes")
 
     def test_ssh_hosts_refuse_tolerations(self) -> None:
-        from narwhal.deployment import fleet_spec
+        from narwhal.deployment.spec import fleet_spec
 
         document = fleet_fixtures.changed(
             lambda d: d["spec"]["engines"].update(tolerations=[{"operator": "Exists"}])
@@ -961,7 +957,7 @@ class ControllerDefaultTests(unittest.TestCase):
             self.env(lambda d: d["spec"]["engines"].update(engines))
 
     def test_ssh_hosts_take_gpus_per_engine_only_with_the_engines_named(self) -> None:
-        from narwhal.deployment import fleet_spec
+        from narwhal.deployment.spec import fleet_spec
 
         named = fleet_fixtures.changed(lambda d: d["spec"]["engines"].update(gpusPerEngine=2))
         problems = fleet_spec.check_document(named, target="ssh")
@@ -979,7 +975,7 @@ class ControllerDefaultTests(unittest.TestCase):
         )
 
     def test_ssh_hosts_still_need_the_image_and_the_tree(self) -> None:
-        from narwhal.deployment import fleet_spec
+        from narwhal.deployment.spec import fleet_spec
 
         document = fleet_fixtures.changed(
             lambda d: (

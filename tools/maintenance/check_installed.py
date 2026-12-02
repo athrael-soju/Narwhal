@@ -217,7 +217,7 @@ def check_diagnostics() -> None:
 
 def check_stage_supervisor() -> None:
     """Execute the installed helper supervisor through completion and deadline expiry."""
-    from narwhal.deployment import stages
+    from narwhal.deployment.pipeline import stages
 
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)

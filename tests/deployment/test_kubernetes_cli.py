@@ -21,9 +21,7 @@ import httpx2
 import yaml
 
 from narwhal import command
-from narwhal.deployment import fleet_resource, fleet_spec, kubernetes_gate, run_record
-from narwhal.deployment.fleet_resource import CLI_MANAGER, VolumePolicy
-from narwhal.deployment.inputs import InputError
+from narwhal.deployment import kubernetes_gate
 from narwhal.deployment.kubernetes import (
     cli as kubernetes_cli,
 )
@@ -37,6 +35,10 @@ from narwhal.deployment.kubernetes import (
     target as kubernetes_target,
 )
 from narwhal.deployment.kubernetes.target import FLEET
+from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.spec import fleet_resource, fleet_spec
+from narwhal.deployment.spec.fleet_resource import CLI_MANAGER, VolumePolicy
+from narwhal.deployment.spec.inputs import InputError
 from narwhal.runtime.kubernetes_api import Kind, KubernetesError, Listing
 from tests.deployment import chart_fixtures, env_fleets, fleet_files
 from tests.deployment.chart_rendering import CHART, rules

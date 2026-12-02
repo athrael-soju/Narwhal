@@ -101,7 +101,7 @@ The state claim holds every run's salt and the key check's HMACs, so no model vo
 
 The chart applies them itself. Their pods carry the component label `direct-engine`, use neither the host network nor a capability, and run the `RuntimeDefault` seccomp profile.
 
-`narwhal.deployment.direct_engine_set.direct_values` derives the values from a backend's direct start, which only the llama.cpp backend has. Each pod listens on port 8080 at its pod address, with the model volume read-only at `/model` and the ReadWriteMany claim `narwhal-engine-shared` at `/narwhal-shared` for the slot files of its KV handoff. The engine's thread count follows its whole-CPU limit. The fleet file's engines come from `direct_engine_set.fleet_engines`, with their URLs `http://engine-<n>.<service>.<namespace>.svc.<cluster domain>:8080`. Its profiles are nominal.
+`narwhal.deployment.provision.direct_engine_set.direct_values` derives the values from a backend's direct start, which only the llama.cpp backend has. Each pod listens on port 8080 at its pod address, with the model volume read-only at `/model` and the ReadWriteMany claim `narwhal-engine-shared` at `/narwhal-shared` for the slot files of its KV handoff. The engine's thread count follows its whole-CPU limit. The fleet file's engines come from `direct_engine_set.fleet_engines`, with their URLs `http://engine-<n>.<service>.<namespace>.svc.<cluster domain>:8080`. Its profiles are nominal.
 
 ## Values
 

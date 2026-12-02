@@ -172,7 +172,7 @@ class AttestationContractTests(unittest.TestCase):
                     return_value=process,
                 ) as observed,
                 patch(
-                    "narwhal.deployment.native_engine.fetch_engine_identity",
+                    "narwhal.deployment.provision.native_engine.fetch_engine_identity",
                     new_callable=AsyncMock,
                     return_value=identity,
                 ) as fetch,
@@ -204,7 +204,7 @@ class AttestationContractTests(unittest.TestCase):
                     return_value=process,
                 ),
                 patch(
-                    "narwhal.deployment.native_engine.fetch_engine_identity",
+                    "narwhal.deployment.provision.native_engine.fetch_engine_identity",
                     new_callable=AsyncMock,
                     return_value=EngineIdentity("0.29.0", 100.0),
                 ),
@@ -875,7 +875,7 @@ class AttestationContractTests(unittest.TestCase):
                     return_value=process,
                 ),
                 patch(
-                    "narwhal.deployment.native_engine.fetch_engine_identity",
+                    "narwhal.deployment.provision.native_engine.fetch_engine_identity",
                     new_callable=AsyncMock,
                     return_value=EngineIdentity("0.29.0", 100.0),
                 ),

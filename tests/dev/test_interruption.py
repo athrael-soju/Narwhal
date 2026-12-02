@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal import processes
-from narwhal.deployment import stages
+from narwhal.deployment.pipeline import stages
 from narwhal.dev import lifecycle, template
 
 MODULE = "tests.dev.interruption_harness"

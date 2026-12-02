@@ -1,7 +1,7 @@
 """Write the stage and rerun tables in the deployment docs from the stage graphs.
 
 The tables are in docs/Deploy.md, docs/deploy/Kubernetes.md and docs/cli/Dev.md. Run it
-after changing `src/narwhal/deployment/deploy_graph.py`, `src/narwhal/dev/graph.py` or
+after changing `src/narwhal/deployment/pipeline/deploy_graph.py`, `src/narwhal/dev/graph.py` or
 `src/narwhal/deployment/kubernetes/graph.py`. With `--check` it changes nothing and exits 1
 when a page differs from its graphs. The unit suite runs that check.
 """
@@ -14,10 +14,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from narwhal import backends
-from narwhal.deployment.deploy_graph import CAPABILITIES, DEPLOY_GRAPH
-from narwhal.deployment.graph import StageGraph
 from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine import backend as launch_backend
+from narwhal.deployment.pipeline.deploy_graph import CAPABILITIES, DEPLOY_GRAPH
+from narwhal.deployment.pipeline.graph import StageGraph
 from narwhal.dev.graph import DIRECT_GRAPH, LAUNCHED_GRAPH
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,7 +41,9 @@ class Block:
 
 
 PAGES = {
-    ROOT / "docs/Deploy.md": (Block(DEPLOY_GRAPH, "src/narwhal/deployment/deploy_graph.py"),),
+    ROOT / "docs/Deploy.md": (
+        Block(DEPLOY_GRAPH, "src/narwhal/deployment/pipeline/deploy_graph.py"),
+    ),
     ROOT / "docs/deploy/Kubernetes.md": (
         Block(
             KUBERNETES_GRAPH,

@@ -34,7 +34,7 @@ from narwhal.deployment.launch_engine.check import check, read_checked
 from narwhal.deployment.launch_engine.plan import load as load_plan
 from narwhal.deployment.launch_engine.settings import SWITCHES, mapped_flags
 from narwhal.deployment.launch_engine.start import start
-from narwhal.deployment.native_engine import start_shared
+from narwhal.deployment.provision.native_engine import start_shared
 from narwhal.engines.attestation import EngineIdentity, fetch_engine_identity
 from narwhal.engines.client import EngineClient, InferenceProbe, ProbeLeg
 from narwhal.engines.connector import KvConnector, PrefillResult, RendezvousConnector
@@ -441,7 +441,7 @@ class BackendFlows(Launched, unittest.TestCase):
     def check(self, run: Path, plan: dict, stages=None) -> Stages:
         stages = stages or Stages(plan, self.fixtures.check_output(plan))
         with (
-            patch("narwhal.deployment.stages.run", side_effect=stages),
+            patch("narwhal.deployment.pipeline.stages.run", side_effect=stages),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             check(run, plan)
@@ -450,7 +450,7 @@ class BackendFlows(Launched, unittest.TestCase):
     def start(self, run: Path) -> None:
         plan = load_plan(run)
         with (
-            patch("narwhal.deployment.stages.run", side_effect=Stages(plan, "")),
+            patch("narwhal.deployment.pipeline.stages.run", side_effect=Stages(plan, "")),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             start(run, plan)
@@ -471,7 +471,7 @@ class BackendFlows(Launched, unittest.TestCase):
         run, plan, _ = self.prepared()
         self.assertEqual((run / "container.env").stat().st_mode & 0o777, 0o600)
         with (
-            patch("narwhal.deployment.stages.run") as invoke,
+            patch("narwhal.deployment.pipeline.stages.run") as invoke,
             self.assertRaises(FileNotFoundError),
         ):
             start(run, plan)
@@ -480,7 +480,7 @@ class BackendFlows(Launched, unittest.TestCase):
         self.start(run)
         self.assertEqual((run / "container.id").read_text().strip(), CONTAINER_ID)
         with (
-            patch("narwhal.deployment.stages.run") as invoke,
+            patch("narwhal.deployment.pipeline.stages.run") as invoke,
             self.assertRaisesRegex(ValueError, "already has a container"),
         ):
             start(run, load_plan(run))
@@ -500,7 +500,7 @@ class BackendFlows(Launched, unittest.TestCase):
         plan["args"].append("--changed")
         (run / "launch.json").write_text(json.dumps(plan))
         with (
-            patch("narwhal.deployment.stages.run") as invoke,
+            patch("narwhal.deployment.pipeline.stages.run") as invoke,
             self.assertRaisesRegex(ValueError, "plan changed"),
         ):
             start(run, plan)
@@ -554,7 +554,7 @@ class BackendFlows(Launched, unittest.TestCase):
             return subprocess.CompletedProcess(command, 1, "", "loading\nboom\n")
 
         with (
-            patch("narwhal.deployment.stages.run", side_effect=failed),
+            patch("narwhal.deployment.pipeline.stages.run", side_effect=failed),
             self.assertRaisesRegex(ValueError, "^native runtime check exited 1: boom; inspect"),
         ):
             check(run, plan)
@@ -696,7 +696,7 @@ class BackendCharacterization(Launched, unittest.IsolatedAsyncioTestCase):
         }
         with (
             self.inherited() if native else contextlib.nullcontext(),
-            patch("narwhal.deployment.stages.run", side_effect=stages),
+            patch("narwhal.deployment.pipeline.stages.run", side_effect=stages),
             contextlib.redirect_stdout(io.StringIO()) as checked,
         ):
             check(run, plan)
@@ -710,7 +710,7 @@ class BackendCharacterization(Launched, unittest.IsolatedAsyncioTestCase):
             record["start"] = self.started_native(run)
             return record
         with (
-            patch("narwhal.deployment.stages.run", side_effect=stages),
+            patch("narwhal.deployment.pipeline.stages.run", side_effect=stages),
             contextlib.redirect_stdout(io.StringIO()) as started,
         ):
             start(run, load_plan(run))
@@ -725,7 +725,7 @@ class BackendCharacterization(Launched, unittest.IsolatedAsyncioTestCase):
             process_start_time_seconds=1234.5,
         )
         readings = iter((1000, 6100))
-        prefix = "narwhal.deployment.native_engine."
+        prefix = "narwhal.deployment.provision.native_engine."
         with (
             self.inherited(),
             patch(prefix + "validate_shared_runs", return_value=[(run, load_plan(run))]),

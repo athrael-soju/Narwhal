@@ -21,24 +21,21 @@ from narwhal import provenance
 from narwhal.backends import DEFAULT_BACKEND
 from narwhal.backends import load as load_backend
 from narwhal.config import FleetConfig
-from narwhal.deployment import native_engine, router_settings, target_stages
 from narwhal.deployment.attestation_contract.capture import PUBLISHED, published_attempt
 from narwhal.deployment.attestation_contract.fleet import finalize_fleet
-from narwhal.deployment.direct_start import DirectEngine, measure
-from narwhal.deployment.engine_launch import selected_launch
-from narwhal.deployment.graph import StageGraph
 from narwhal.deployment.launch_engine.backend import cache_capture, launcher
 from narwhal.deployment.launch_engine.plan import prepare
 from narwhal.deployment.launch_engine.settings import KV_SIDE_CHANNEL_PORT_ENV
 from narwhal.deployment.launch_engine.start import READY_SECONDS
-from narwhal.deployment.run_record import key
-from narwhal.deployment.runner import (
+from narwhal.deployment.pipeline import target_stages
+from narwhal.deployment.pipeline.graph import StageGraph
+from narwhal.deployment.pipeline.run_record import RunLocked, key
+from narwhal.deployment.pipeline.runner import (
     HelpersSurvived,
     Input,
     LiveCheck,
     Outcome,
     RunCancelled,
-    RunLocked,
     Runner,
     RunResult,
     StageContext,
@@ -46,7 +43,16 @@ from narwhal.deployment.runner import (
     StaticTopology,
     stale_notice,
 )
-from narwhal.deployment.supervision import ProcessGroup, ProcessGroups, ProcessSpec, stop_timeout
+from narwhal.deployment.pipeline.supervision import (
+    ProcessGroup,
+    ProcessGroups,
+    ProcessSpec,
+    stop_timeout,
+)
+from narwhal.deployment.provision import native_engine
+from narwhal.deployment.provision.direct_start import DirectEngine, measure
+from narwhal.deployment.provision.engine_launch import selected_launch
+from narwhal.deployment.spec import router_settings
 from narwhal.files import digest, write_private
 from narwhal.profiling.model import nominal_profile
 from narwhal.profiling.store import ProfileStore
@@ -796,7 +802,7 @@ def inspected(
 
 def verification(run: Path) -> str | None:
     """Return the evidence directory of the run's passed `verify` stage, or None."""
-    from narwhal.deployment import run_record
+    from narwhal.deployment.pipeline import run_record
 
     if not (run / RECORD / run_record.RECORD).is_file():
         return None

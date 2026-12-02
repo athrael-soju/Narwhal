@@ -5,9 +5,9 @@ import copy
 import dataclasses
 import unittest
 
-from narwhal.deployment import fleet_resource
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes.objects import Fleet
+from narwhal.deployment.spec import fleet_resource
 from tests.deployment import chart_fixtures
 from tests.deployment.fleet_objects import (
     GROUP,

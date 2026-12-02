@@ -8,8 +8,8 @@ from typing import Any
 
 import yaml
 
-from narwhal.deployment import fleet_resource, fleet_spec
-from narwhal.deployment.inputs import InputError
+from narwhal.deployment.spec import fleet_resource, fleet_spec
+from narwhal.deployment.spec.inputs import InputError
 from narwhal.deployment.ssh import target as deploy
 from tests.deployment import fleet_files
 from tests.deployment.deploy_hosts import environment

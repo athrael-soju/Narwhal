@@ -10,8 +10,8 @@ from ... import command_results as results
 from ...backends import load as load_backend
 from ...backends import names
 from ...cli_support import add_version_argument
-from .. import native_engine
 from ..attestation_contract.evidence import model_dimensions
+from ..provision import native_engine
 from . import kubernetes, validation
 from .backend import (
     CacheCapture,

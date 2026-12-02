@@ -16,8 +16,9 @@ import yaml
 
 from narwhal import command
 from narwhal.config import FleetConfig
-from narwhal.deployment import (
-    discovery,
+from narwhal.deployment.kubernetes import cli as kubernetes_cli
+from narwhal.deployment.provision import discovery
+from narwhal.deployment.spec import (
     fleet_resource,
     fleet_spec,
     inputs,
@@ -25,8 +26,7 @@ from narwhal.deployment import (
     router_settings,
     topology,
 )
-from narwhal.deployment.inputs import InputError
-from narwhal.deployment.kubernetes import cli as kubernetes_cli
+from narwhal.deployment.spec.inputs import InputError
 from narwhal.deployment.ssh import inputs as ssh_inputs
 from narwhal.deployment.ssh import target as deploy
 from narwhal.files import write_private

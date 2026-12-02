@@ -7,13 +7,15 @@ import unittest
 from typing import Any
 from unittest.mock import patch
 
-from narwhal.deployment import fleet_resource, kubernetes_controller, run_record
+from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.kubernetes_controller import (
     VALIDATING_ADMISSION_POLICY_BINDING,
     Controller,
 )
+from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.spec import fleet_resource
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment.controllers import (
     POLICY,

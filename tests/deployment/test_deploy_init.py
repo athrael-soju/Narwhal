@@ -17,16 +17,10 @@ import yaml
 import narwhal
 from narwhal import command
 from narwhal.deployment import cli as deploy_cli
-from narwhal.deployment import (
-    command_rows,
-    deploy_init,
-    fleet_resource,
-    release_manifest,
-    run_record,
-    topology,
-)
-from narwhal.deployment.deploy_init import Model
-from narwhal.deployment.hosts import Host, RemoteError
+from narwhal.deployment.pipeline import command_rows, run_record
+from narwhal.deployment.spec import deploy_init, fleet_resource, release_manifest, topology
+from narwhal.deployment.spec.deploy_init import Model
+from narwhal.deployment.spec.hosts import Host, RemoteError
 from narwhal.deployment.ssh import commands as ssh_commands
 from narwhal.runtime.control_token import token_problem
 from tests.deployment import deploy_hosts, fleet_files

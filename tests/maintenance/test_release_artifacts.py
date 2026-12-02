@@ -11,8 +11,8 @@ from unittest.mock import patch
 
 import yaml
 
-from narwhal.deployment import release_manifest
-from narwhal.deployment.release_manifest import Chart, Image, Manifest, Platform
+from narwhal.deployment.spec import release_manifest
+from narwhal.deployment.spec.release_manifest import Chart, Image, Manifest, Platform
 from narwhal.observability.stack.start import services
 from tests.tools import HELM, needs_helm
 from tools.maintenance import chart_tools, release_artifacts, release_dry_run

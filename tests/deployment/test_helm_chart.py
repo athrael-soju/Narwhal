@@ -8,11 +8,11 @@ from pathlib import Path
 
 import yaml
 
-from narwhal.deployment import fleet_resource, release_manifest
-from narwhal.deployment.fleet_resource import VolumePolicy
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes_controller import Settings
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
+from narwhal.deployment.spec import fleet_resource, release_manifest
+from narwhal.deployment.spec.fleet_resource import VolumePolicy
 from narwhal.observability.stack.artifacts import stage_artifacts
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from narwhal.observability.stack.make_targets import load_contract

@@ -8,7 +8,7 @@ import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from narwhal.deployment import fleet_resource, router_settings
+from narwhal.deployment.spec import fleet_resource, router_settings
 from tools.maintenance.fake_cluster import (
     CONTROL_SECRET_KEY,
     CONTROL_SECRET_NAME,

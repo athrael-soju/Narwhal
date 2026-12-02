@@ -15,21 +15,22 @@ from typing import Any
 
 from narwhal import __version__
 
-from .. import router_settings, supervision
+from ...contracts import API_GROUP as GROUP
 from ..balancer import route_rules
-from ..fleet_resource import (
+from ..launch_engine import engine_set
+from ..launch_engine.kubernetes import MODEL_VOLUME_SOURCES
+from ..pipeline import supervision
+from ..spec import router_settings
+from ..spec.fleet_resource import (
     API_VERSION,
     CONFIG_SHA256,
     ENGINE_SERVICE,
-    GROUP,
     HAPROXY_REPLICAS,
     KIND,
     MAX_ROUTER_ARGS,
     PLACEMENT_GATE,
     ROUTER_VOLUME_LIMIT,
 )
-from ..launch_engine import engine_set
-from ..launch_engine.kubernetes import MODEL_VOLUME_SOURCES
 
 MANAGER = "narwhal-controller"
 

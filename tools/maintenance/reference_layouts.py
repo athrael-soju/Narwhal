@@ -25,7 +25,7 @@ if __package__ in (None, ""):
 
 import narwhal
 from narwhal import command
-from narwhal.deployment import deploy_init, release_manifest, topology
+from narwhal.deployment.spec import deploy_init, release_manifest, topology
 from tools.maintenance import fake_cluster, fake_release
 
 ROOT = Path(__file__).resolve().parents[2]

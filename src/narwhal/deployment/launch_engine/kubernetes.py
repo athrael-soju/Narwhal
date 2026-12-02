@@ -14,7 +14,7 @@ from narwhal.files import digest, write_once, write_private
 from ...contracts import API_GROUP
 from ...engines.pod_identity import SERVICE_ACCOUNT
 from ...runtime.control_token import ROUTER_TOKEN_ENV
-from .. import stages
+from ..pipeline import stages
 from . import checkpoint as checkpoint_module
 from . import pod
 from . import verdict as verdict_module

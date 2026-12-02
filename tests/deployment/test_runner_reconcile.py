@@ -10,9 +10,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.contracts import ContractVersionError
-from narwhal.deployment import run_record
-from narwhal.deployment.graph import INPUT, LIVE, Fact, Rerun, Scope, Stage, StageGraph
-from narwhal.deployment.runner import (
+from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.pipeline.graph import INPUT, LIVE, Fact, Rerun, Scope, Stage, StageGraph
+from narwhal.deployment.pipeline.runner import (
     Adoptable,
     Cancelled,
     Input,

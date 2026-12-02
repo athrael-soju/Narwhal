@@ -13,13 +13,10 @@ from unittest.mock import ANY, patch
 
 import yaml
 
-from narwhal.deployment import (
-    discovery,
-    hosts,
-    release_manifest,
-    remote,
-    run_record,
-)
+from narwhal.deployment import remote
+from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.provision import discovery
+from narwhal.deployment.spec import hosts, release_manifest
 from narwhal.deployment.ssh import listen_ports
 from narwhal.deployment.ssh import target as deploy
 from tests.deployment import deploy_hosts, fleet_files

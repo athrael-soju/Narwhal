@@ -74,12 +74,12 @@ RULES = (
     Rule(
         "the stage runner, deploy inputs and CRD schema load no SSH client",
         (
-            "narwhal.deployment.commands",
-            "narwhal.deployment.fleet_resource",
-            "narwhal.deployment.inputs",
-            "narwhal.deployment.runner",
+            "narwhal.deployment.pipeline.commands",
+            "narwhal.deployment.spec.fleet_resource",
+            "narwhal.deployment.spec.inputs",
+            "narwhal.deployment.pipeline.runner",
         ),
-        ("narwhal.deployment.hosts", "narwhal.deployment.ssh.target"),
+        ("narwhal.deployment.spec.hosts", "narwhal.deployment.ssh.target"),
         loads=True,
     ),
     Rule(

@@ -53,7 +53,7 @@
                 "python3",
                 "-I",
                 "-m",
-                "narwhal.deployment.discovery"
+                "narwhal.deployment.provision.discovery"
               ],
               "env": [
                 {

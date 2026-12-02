@@ -14,11 +14,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from narwhal.deployment import images, release_manifest, remote
+from narwhal.deployment import remote
 from narwhal.deployment.cli import forward_ports
-from narwhal.deployment.hosts import HOST_CAUSE, Host, RemoteError, SignalStop
 from narwhal.deployment.launch_engine.backend import launcher
-from narwhal.deployment.role_env import ENGINE_FIELDS, helpers
+from narwhal.deployment.provision import images
+from narwhal.deployment.spec import release_manifest
+from narwhal.deployment.spec.hosts import HOST_CAUSE, Host, RemoteError, SignalStop
+from narwhal.deployment.spec.role_env import ENGINE_FIELDS, helpers
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 from tests.deployment.fixtures import cuda_engine, launch_document, runtime

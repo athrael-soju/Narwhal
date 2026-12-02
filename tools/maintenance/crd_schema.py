@@ -1,6 +1,6 @@
 """Write the narwhal chart's generated files: the NarwhalFleet CRD, templates and dashboard.
 
-Run it after changing `src/narwhal/deployment/fleet_resource.py`, the gate kinds or model
+Run it after changing `src/narwhal/deployment/spec/fleet_resource.py`, the gate kinds or model
 volume name in `kubernetes_objects.py`, or the dashboard in
 `src/narwhal/observability/stack/grafana-narwhal.json`. With `--check` it changes nothing and
 exits 1 when a chart file differs from what it renders. The unit suite runs that check.
@@ -16,14 +16,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from narwhal.deployment import fleet_resource
 from narwhal.deployment.kubernetes import objects as kubernetes_objects
 from narwhal.deployment.launch_engine.kubernetes import CHECKED_ANNOTATION, MODEL_VOLUME_SOURCES
+from narwhal.deployment.spec import fleet_resource
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 
 ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / "deploy/helm/narwhal"
-SOURCE = "src/narwhal/deployment/fleet_resource.py"
+SOURCE = "src/narwhal/deployment/spec/fleet_resource.py"
 HEADER = (
     f"{{{{- /* Generated from {SOURCE} by tools/maintenance/crd_schema.py. "
     "Edit the schema, then run the tool. */}}"

@@ -23,9 +23,9 @@ from narwhal.backends.sglang import plan as sglang_plan
 from narwhal.backends.vllm import dev as vllm_dev
 from narwhal.command import main
 from narwhal.config import FleetConfig
-from narwhal.deployment import run_record, stages, supervision, target_stages
 from narwhal.deployment.launch_engine.plan import option
-from narwhal.deployment.supervision import ProcessGroup
+from narwhal.deployment.pipeline import run_record, stages, supervision, target_stages
+from narwhal.deployment.pipeline.supervision import ProcessGroup
 from narwhal.dev import ask, launch, lifecycle, template
 from narwhal.profiling.probe.sweep import Sweep, bounded_sweep
 from tests.deployment.fixtures import process_group_with_worker

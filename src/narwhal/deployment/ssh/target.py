@@ -28,26 +28,14 @@ from ...observability.stack.start.services import (
 from ...runtime.lease import DEFAULT_SAFETY_MARGIN_S, holder_router
 from ...runtime.standby import MAX_HANDOFF_AGE_S
 from ...runtime.witness import DEFAULT_MAX_TTL_S
-from .. import (
-    balancer,
-    cache_groups,
-    deployment_status,
-    discovery,
-    fabric,
-    images,
-    model_fetch,
-    progress,
-    release_manifest,
-    remote,
-    router_settings,
-    stages,
-    supervision,
-    target_stages,
-    topology,
-)
+from .. import balancer, model_fetch, remote
 from ..attestation_contract.capture import PUBLISHED
-from ..commands import RemoteError, RemoteTimeout, stage_limit
-from ..deploy_graph import (
+from ..capacity import cache_groups, fabric
+from ..launch_engine.evidence import CheckFailed
+from ..launch_engine.start import USED_RECORDS
+from ..pipeline import deployment_status, progress, stages, supervision, target_stages
+from ..pipeline.commands import RemoteError, RemoteTimeout, stage_limit
+from ..pipeline.deploy_graph import (
     DEPLOY_GRAPH,
     EDGE,
     ENGINE,
@@ -57,24 +45,8 @@ from ..deploy_graph import (
     ROUTER_PAIR,
     TRIAL_STAGE,
 )
-from ..hosts import ROUTER_ROLES, SSH, Host, load_hosts, parallel
-from ..inputs import (
-    MONITORING,
-    MONITORING_DEFAULTS,
-    RELEASE,
-    Settings,
-    node_number,
-    recovery_url,
-    settings,
-)
-from ..launch_engine.evidence import CheckFailed
-from ..launch_engine.start import USED_RECORDS
-from ..reconcile import reconcile
-from ..remote import Container, ImageShell
-from ..reuse import Read, host_fingerprint
-from ..role_env import read_environment
-from ..run_record import PASSED, key
-from ..runner import (
+from ..pipeline.run_record import PASSED, key
+from ..pipeline.runner import (
     Input,
     Outcome,
     Refreshed,
@@ -84,9 +56,25 @@ from ..runner import (
     Unobserved,
     check_directory,
 )
+from ..provision import discovery, images
+from ..provision.reuse import Read, host_fingerprint
+from ..remote import Container, ImageShell
+from ..spec import release_manifest, router_settings, topology
+from ..spec.hosts import ROUTER_ROLES, SSH, Host, load_hosts, parallel
+from ..spec.inputs import (
+    MONITORING,
+    MONITORING_DEFAULTS,
+    RELEASE,
+    Settings,
+    node_number,
+    recovery_url,
+    settings,
+)
+from ..spec.role_env import read_environment
 from . import trial as capacity
 from .inputs import DESTINATIONS, Pair, pair, paired, placed
 from .inputs import inputs as inputs
+from .reconcile import reconcile
 
 LAST_STAGE = "monitoring"
 # `hosts.STARTUPS` keeps logins under sshd's MaxStartups, whatever this value is.
@@ -201,7 +189,7 @@ def pulled_engine_images(
 
 def earlier_runs(directory: Path, env: Mapping[str, str]) -> list[str]:
     """Return a note for each other run directory beside `directory` that deployed these hosts."""
-    from .. import run_record
+    from ..pipeline import run_record
 
     if (directory / run_record.RECORD).exists() or not directory.parent.is_dir():
         return []
@@ -399,7 +387,7 @@ class Deployment:
 
     def recorded(self, stage: str, instance: str = "") -> Path:
         """Return the attempt directory of a stage's last passed attempt, from the run record."""
-        from .. import run_record
+        from ..pipeline import run_record
 
         entry = run_record.read(self.directory)["stages"].get(key(stage, instance))
         if entry is None or entry["status"] != PASSED:
@@ -532,7 +520,7 @@ class Deployment:
         return SSH(self.env, self.directory / "live" / instance)
 
     def run_id(self) -> str:
-        from .. import run_record
+        from ..pipeline import run_record
 
         return str(run_record.read(self.directory)["run_id"])
 
@@ -747,7 +735,7 @@ class Deployment:
 
     def _release_role(self, context: StageContext, role: str) -> None:
         """Stop this run's sidecar and engine of `role`, which hold the ports inspection checks."""
-        from .. import run_record
+        from ..pipeline import run_record
 
         stages = run_record.read(self.directory)["stages"]
         ssh = self.ssh(context)
@@ -1162,7 +1150,7 @@ class Deployment:
 
     def _stop_former_routers(self, context: StageContext, ssh: SSH) -> None:
         """Stop the router an earlier pass started on a host that is no longer a router host."""
-        from .. import run_record
+        from ..pipeline import run_record
 
         routers = {
             host.id for host in self.hosts() if any(role in ROUTER_ROLES for role in host.roles)
@@ -2330,7 +2318,7 @@ class Deployment:
 
     def launch_usable(self, instance: str, recorded: Any) -> Any:
         """Return whether a launch directory holds."""
-        from .. import run_record
+        from ..pipeline import run_record
 
         launch = shlex.quote(recorded["directory"])
         _, remote_dir, _ = self.recorded_package()
@@ -2493,7 +2481,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         return recorded
 
     def _recorded_entry(self, stage: str, instance: str) -> dict[str, Any]:
-        from .. import run_record
+        from ..pipeline import run_record
 
         entry: dict[str, Any] = run_record.read(self.directory)["stages"][key(stage, instance)]
         return entry
@@ -2503,7 +2491,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
 
         Best effort: return a warning for each host that the upload missed.
         """
-        from .. import run_record
+        from ..pipeline import run_record
 
         try:
             record = run_record.read(self.directory)
@@ -2559,7 +2547,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
 
         Only what this run started stops, newest first, while its recorded identity still matches.
         """
-        from .. import run_record
+        from ..pipeline import run_record
 
         check_directory(self.directory)
         with run_record.locked(self.directory):
@@ -2836,7 +2824,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
 
         Each is the host, the process's name, the container, and whether it runs.
         """
-        from .. import run_record
+        from ..pipeline import run_record
 
         record = run_record.read(self.directory)
         run_id = record["run_id"]
@@ -2938,7 +2926,7 @@ def stranded_note(process: Mapping[str, Any], run_id: str) -> str:
 
 def stranded(directory: Path, env: Mapping[str, str]) -> list[str]:
     """Return a note for each process the run record names on a host the fleet does not name."""
-    from .. import run_record
+    from ..pipeline import run_record
 
     try:
         record = run_record.read(directory)
@@ -2956,7 +2944,7 @@ def stranded(directory: Path, env: Mapping[str, str]) -> list[str]:
 
 def recorded_roles(directory: Path) -> Path:
     """Return the role files of every host that a passed `roles` attempt of the run wrote."""
-    from .. import run_record
+    from ..pipeline import run_record
 
     for entry in run_record.read(directory)["stages"].values():
         if entry["stage"] == "roles" and entry["status"] == PASSED:

@@ -19,7 +19,6 @@ from narwhal.backends.vllm.dev import gguf_plugin_digests
 from narwhal.backends.vllm.identity import VllmIdentity
 from narwhal.backends.vllm.plan import ENGINE_TTL_S
 from narwhal.backends.vllm.probe_reader import releases_peers
-from narwhal.deployment import discovery, native_engine
 from narwhal.deployment.attestation_contract.document import planned_launch
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.launch_engine import docker as launch_docker
@@ -35,6 +34,7 @@ from narwhal.deployment.launch_engine.plan import (
     prepare,
     validate_runtime,
 )
+from narwhal.deployment.provision import discovery, native_engine
 from narwhal.engines.attestation import launch_digest
 from narwhal.files import digest, regular_file_digest
 from tests.deployment.fixtures import (
@@ -69,7 +69,7 @@ class EngineLauncherTests(unittest.TestCase):
             output = vllm_check_output(plan, packages=plan["expected_packages"])
             with (
                 patched_docker() as docker,
-                patch("narwhal.deployment.stages.run") as invoke,
+                patch("narwhal.deployment.pipeline.stages.run") as invoke,
             ):
                 invoke.return_value = subprocess.CompletedProcess([], 0, output, "")
                 check(run, plan)
@@ -111,7 +111,7 @@ class EngineLauncherTests(unittest.TestCase):
             run = root / "launch"
             prepare(run, env, backend="native")
             model.write_bytes(b"changed")
-            with patch("narwhal.deployment.stages.run") as invoke:
+            with patch("narwhal.deployment.pipeline.stages.run") as invoke:
                 with self.assertRaisesRegex(ValueError, "^model files changed"):
                     check(run, load(run))
                 invoke.assert_not_called()
@@ -227,7 +227,7 @@ class EngineLauncherTests(unittest.TestCase):
                 image = json.dumps([{"Id": env.get("NARWHAL_ENGINE_IMAGE")}])
                 with (
                     patched_docker(side_effect=[image, output]) as docker,
-                    patch("narwhal.deployment.stages.run") as invoke,
+                    patch("narwhal.deployment.pipeline.stages.run") as invoke,
                     contextlib.redirect_stdout(io.StringIO()),
                 ):
                     invoke.return_value = subprocess.CompletedProcess([], 0, output, "")
@@ -356,7 +356,10 @@ class EngineLauncherTests(unittest.TestCase):
                     except ValueError as error:
                         outcome["error"] = str(error)
 
-                with patched_docker() as docker, patch("narwhal.deployment.stages.run") as invoke:
+                with (
+                    patched_docker() as docker,
+                    patch("narwhal.deployment.pipeline.stages.run") as invoke,
+                ):
                     worker = threading.Thread(target=refuse, daemon=True)
                     worker.start()
                     worker.join(10)

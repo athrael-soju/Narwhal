@@ -15,7 +15,7 @@ import httpx
 
 from narwhal import redaction
 from narwhal.command import main
-from narwhal.deployment import deploy_init
+from narwhal.deployment.spec import deploy_init
 from narwhal.diagnostics import bundle
 from narwhal.serving.app import create_app
 from tests.fixtures import fleet

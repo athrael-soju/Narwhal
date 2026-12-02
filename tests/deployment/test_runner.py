@@ -15,12 +15,20 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.contracts import ContractVersionError, manifest
-from narwhal.deployment import run_record, runner
-from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
-from narwhal.deployment.graph import INPUT, LIVE, PRODUCT, Fact, Rerun, Scope, Stage, StageGraph
-from narwhal.deployment.hosts import SSH, Host, RemoteTimeout
-from narwhal.deployment.run_record import key
-from narwhal.deployment.runner import (
+from narwhal.deployment.pipeline import run_record, runner
+from narwhal.deployment.pipeline.deploy_graph import DEPLOY_GRAPH
+from narwhal.deployment.pipeline.graph import (
+    INPUT,
+    LIVE,
+    PRODUCT,
+    Fact,
+    Rerun,
+    Scope,
+    Stage,
+    StageGraph,
+)
+from narwhal.deployment.pipeline.run_record import key
+from narwhal.deployment.pipeline.runner import (
     Command,
     Input,
     Outcome,
@@ -30,6 +38,7 @@ from narwhal.deployment.runner import (
     StageFailed,
     StaticTopology,
 )
+from narwhal.deployment.spec.hosts import SSH, Host, RemoteTimeout
 from tests.deployment import runner_harness
 from tests.deployment.runner_harness import ran
 from tests.deployment.sshd_fixtures import SSHD_LIKE
@@ -1502,7 +1511,7 @@ class HeldWriteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder) / "run"
             with (
-                patch("narwhal.deployment.run_record.write", write),
+                patch("narwhal.deployment.pipeline.run_record.write", write),
                 self.assertRaises(KeyboardInterrupt),
             ):
                 runner_harness.runner(directory).run(runner_harness.INPUTS)

@@ -11,10 +11,11 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from narwhal.contracts import CONTRACTS, HANDOFF, METRICS
-from narwhal.deployment import balancer, remote, role_env
-from narwhal.deployment import inputs as deploy_inputs
+from narwhal.deployment import balancer, remote
 from narwhal.deployment.attestation_contract import cli as attestation_cli
 from narwhal.deployment.launch_engine.cli import ACTIONS as ENGINE_ACTIONS
+from narwhal.deployment.spec import inputs as deploy_inputs
+from narwhal.deployment.spec import role_env
 from narwhal.profiling.probe.sweep import DECODE_REPEATS
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from narwhal.serving import app as serving_app
@@ -128,7 +129,7 @@ class ControlTokenDocsTests(unittest.TestCase):
     def test_the_fleet_example_gives_every_input_plan_requires(self):
         import yaml
 
-        from narwhal.deployment import fleet_spec
+        from narwhal.deployment.spec import fleet_spec
         from narwhal.deployment.ssh import target as deploy
 
         with self.assertRaises(deploy_inputs.InputError) as raised:

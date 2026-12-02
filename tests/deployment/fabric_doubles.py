@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from narwhal.deployment.hosts import Host
+from narwhal.deployment.spec.hosts import Host
 
 
 @dataclass(frozen=True)

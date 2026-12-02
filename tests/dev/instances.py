@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.backends import load
-from narwhal.deployment.direct_start import DirectStart, NominalFigures
+from narwhal.deployment.provision.direct_start import DirectStart, NominalFigures
 from narwhal.dev import direct, template
 from narwhal.dev.template import _check_free_ports, _read_template
 

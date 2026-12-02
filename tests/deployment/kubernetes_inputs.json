@@ -838,7 +838,7 @@
           "python3",
           "-I",
           "-m",
-          "narwhal.deployment.discovery"
+          "narwhal.deployment.provision.discovery"
         ],
         "deadlineSeconds": 1800,
         "keep": "deploy/run-1/jobs/discover-node-a",

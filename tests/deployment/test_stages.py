@@ -11,8 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal import processes
-from narwhal.deployment import stages
 from narwhal.deployment.launch_engine import docker as launch_docker
+from narwhal.deployment.pipeline import stages
 from tests.process_guard import alive
 
 
@@ -112,7 +112,7 @@ class StageTests(unittest.TestCase):
 
     def test_sigterm_cancels_and_reaps_before_returning(self):
         script = (
-            "from pathlib import Path; import sys; from narwhal.deployment import stages; "
+            "from pathlib import Path; import sys; from narwhal.deployment.pipeline import stages; "
             "stages.run([sys.executable,'-c',"
             "'import time; print(123,flush=True); time.sleep(30)'], "
             "stage='verify',log=Path(sys.argv[1]))"
@@ -419,7 +419,7 @@ class OrphanedWorkerTests(unittest.TestCase):
     CONTROLLER = """
 import os, signal, subprocess, sys
 from pathlib import Path
-from narwhal.deployment import stages
+from narwhal.deployment.pipeline import stages
 folder = Path(sys.argv[1])
 real = subprocess.Popen
 
@@ -466,7 +466,7 @@ class StageWorkerTests(unittest.TestCase):
     CONTROLLER = """
 import sys
 from pathlib import Path
-from narwhal.deployment import stages
+from narwhal.deployment.pipeline import stages
 folder, seconds = Path(sys.argv[1]), sys.argv[2]
 descendant = (
     "import os, signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "

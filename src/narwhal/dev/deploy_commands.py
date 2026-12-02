@@ -9,18 +9,15 @@ from pathlib import Path
 from typing import Any
 
 from .. import command_results as results
-from ..deployment import inputs as deploy_inputs
-from ..deployment import (
-    run_record,
-    stages,
-)
-from ..deployment.command_rows import (
+from ..deployment.pipeline import run_record, stages
+from ..deployment.pipeline.command_rows import (
     decision_rows,
     invalid,
     live_rows,
     stage_rows,
     stopped_stages,
 )
+from ..deployment.spec import inputs as deploy_inputs
 from . import target as local_target
 
 

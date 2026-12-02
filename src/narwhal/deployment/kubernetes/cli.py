@@ -29,8 +29,11 @@ from narwhal.runtime.kubernetes_api import (
     Unavailable,
 )
 
-from .. import fleet_resource, release_manifest, run_record
-from ..fleet_resource import (
+from ..launch_engine.kubernetes import MODEL_VOLUME_SOURCES, SIDECAR_IMAGE_ENV
+from ..pipeline import run_record
+from ..pipeline.runner import Decision, check_directory, stage_result
+from ..spec import fleet_resource, release_manifest
+from ..spec.fleet_resource import (
     API_VERSION,
     CLI_MANAGER,
     FABRIC_IMAGE_ENV,
@@ -45,9 +48,7 @@ from ..fleet_resource import (
     VolumePolicy,
     stage_condition,
 )
-from ..inputs import InputError
-from ..launch_engine.kubernetes import MODEL_VOLUME_SOURCES, SIDECAR_IMAGE_ENV
-from ..runner import Decision, check_directory, stage_result
+from ..spec.inputs import InputError
 from . import cluster, target
 from . import export as kubernetes_export
 from . import fleet as kubernetes_fleet

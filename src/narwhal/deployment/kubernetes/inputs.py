@@ -10,32 +10,8 @@ from typing import Any
 from narwhal import provenance
 
 from ...runtime.control_token import ROUTER_TOKEN_ENV
-from .. import (
-    discovery,
-    fabric,
-    fabric_budget,
-    fleet_resource,
-    model_fetch,
-    router_settings,
-)
-from ..fleet_resource import (
-    CONTROL_TOKEN_SECRET_ENV,
-    FABRIC_IMAGE_ENV,
-    FLEET_UID_ENV,
-    HAPROXY_ENV,
-    HAPROXY_IMAGE_ENV,
-    MODEL_TOKEN_SECRET_ENV,
-    NODE_COUNT_ENV,
-    NODE_SELECTOR_ENV,
-    ROUTERS_ENV,
-    TOLERATIONS_ENV,
-    VolumePolicy,
-    check_model_volume,
-    variable_fact,
-)
-from ..fleet_resource import MAX_ENGINES as MAX_NODE_COUNT
-from ..graph import INPUT as INPUT_FACT
-from ..inputs import InputError, node_number, settings
+from .. import model_fetch
+from ..capacity import fabric, fabric_budget
 from ..launch_engine.backend import (
     engine_backend,
 )
@@ -51,9 +27,27 @@ from ..launch_engine.kubernetes import (
     sidecar_user,
 )
 from ..launch_engine.plan import API_KEY_ENV
-from ..runner import (
-    Input,
+from ..pipeline.graph import INPUT as INPUT_FACT
+from ..pipeline.runner import Input
+from ..provision import discovery
+from ..spec import fleet_resource, router_settings
+from ..spec.fleet_resource import (
+    CONTROL_TOKEN_SECRET_ENV,
+    FABRIC_IMAGE_ENV,
+    FLEET_UID_ENV,
+    HAPROXY_ENV,
+    HAPROXY_IMAGE_ENV,
+    MODEL_TOKEN_SECRET_ENV,
+    NODE_COUNT_ENV,
+    NODE_SELECTOR_ENV,
+    ROUTERS_ENV,
+    TOLERATIONS_ENV,
+    VolumePolicy,
+    check_model_volume,
+    variable_fact,
 )
+from ..spec.fleet_resource import MAX_ENGINES as MAX_NODE_COUNT
+from ..spec.inputs import InputError, node_number, settings
 from . import objects as kubernetes_objects
 from .cluster import (
     CONTEXT,

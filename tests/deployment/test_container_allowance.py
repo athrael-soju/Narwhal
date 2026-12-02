@@ -6,10 +6,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from narwhal.deployment import stages
 from narwhal.deployment.launch_engine.check import check
 from narwhal.deployment.launch_engine.plan import load, prepare
 from narwhal.deployment.launch_engine.start import start_shared
+from narwhal.deployment.pipeline import stages
 from tests.deployment.fixtures import launcher_inputs, patched_docker, vllm_check_output
 
 

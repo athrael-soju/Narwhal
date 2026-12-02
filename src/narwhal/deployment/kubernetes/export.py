@@ -10,7 +10,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import fleet_resource, kubernetes_gate, run_record
+from .. import kubernetes_gate
+from ..pipeline import run_record
+from ..spec import fleet_resource
 from . import objects as kubernetes_objects
 from .objects import Owner
 

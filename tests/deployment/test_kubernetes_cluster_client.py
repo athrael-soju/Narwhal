@@ -10,10 +10,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from narwhal.deployment import fleet_resource, kubernetes_gate
+from narwhal.deployment import kubernetes_gate
 from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.spec import fleet_resource
 from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,
     JOB,

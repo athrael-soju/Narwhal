@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from .. import fleet_resource
+from ..spec import fleet_resource
 
 FLEET_REQUEST = fleet_resource.FLEET_REQUEST
 VERBS = ("status", "drain", "readmit", "reset")
