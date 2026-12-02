@@ -16,7 +16,6 @@ import httpx
 import httpx2
 
 from narwhal import command
-from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.host_http import fleet as host_fleet
 from narwhal.deployment.kubernetes import (
     cli as kubernetes_cli,
@@ -25,6 +24,9 @@ from narwhal.deployment.kubernetes import (
     fleet as kubernetes_fleet,
 )
 from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
+from narwhal.deployment.kubernetes.controller import controller as fleet_controller
+from narwhal.deployment.kubernetes.controller import fleet_requests as kubernetes_fleet_requests
+from narwhal.deployment.kubernetes.controller import passes
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.kubernetes.target import routers as kubernetes_routers
 from narwhal.deployment.launch_engine.evidence import write_json
@@ -310,7 +312,7 @@ class ControllerTests(FleetRequestTest):
         controller._fleet_running = uuid.uuid4().hex
         nonce = self.request("status")
         fleet = self.fleet()
-        status_lock = controller._status_lock
+        status_lock = controller.status_lock
         worker = threading.current_thread()
         waiting = threading.Event()
 
@@ -336,9 +338,9 @@ class ControllerTests(FleetRequestTest):
         def publish() -> None:
             nonlocal worker
             worker = threading.current_thread()
-            controller._publish(fleet, kubernetes_controller._Outcome())
+            controller.publisher.publish(fleet, passes.Outcome())
 
-        controller._status_lock = Watched()  # type: ignore[assignment]
+        controller.status_lock = Watched()  # type: ignore[assignment]
         thread = threading.Thread(target=publish, daemon=True)
         thread.start()
         thread.join(5)
@@ -352,7 +354,7 @@ class ControllerTests(FleetRequestTest):
 
     def test_the_workstation_asks_again_after_a_running_answer(self):
         calls = []
-        take = kubernetes_controller.Controller._take_fleet_request
+        take = kubernetes_fleet_requests.FleetRequests.take_fleet_request
 
         def busy_once(controller: Any, key: str, fleet: dict, *, deleted: bool) -> None:
             calls.append(key)
@@ -365,7 +367,7 @@ class ControllerTests(FleetRequestTest):
                 return
             take(controller, key, fleet, deleted=deleted)
 
-        with patch.object(kubernetes_controller.Controller, "_take_fleet_request", busy_once):
+        with patch.object(fleet_controller.Controller, "_take_fleet_request", busy_once):
             code, result, _ = self.fleet_command("status")
         self.assertEqual(code, 0)
         nonces = [a["nonce"] for a in self.answers()]
@@ -424,7 +426,7 @@ class ControllerTests(FleetRequestTest):
                 self.store.clock.advance(kubernetes_fleet.REQUEST_INTERVAL_SECONDS)
                 nonce = uuid.uuid4().hex
                 self.acting._fleet_answer(self.fleet(), {"nonce": nonce, "verb": verb})
-                restarted = kubernetes_controller.Controller(
+                restarted = fleet_controller.Controller(
                     self.acting.client,
                     writer=self.acting.writer,
                     settings=self.acting.settings,
@@ -447,7 +449,7 @@ class ControllerTests(FleetRequestTest):
         node["status"]["conditions"] = [{"type": "Ready", "status": "Unknown"}]
         self.store.put(node)
         self.age_links()
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         self.assertTrue(self.acting.informer.resync())
         self.work(self.acting)
         started = self.store.clock()
@@ -457,7 +459,7 @@ class ControllerTests(FleetRequestTest):
         self.assertEqual(self.fleet_state.states["n2"], "drained")
         [answer] = self.answers()
         self.assertEqual((answer["verb"], answer["outcome"]), ("drain", "ok"))
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         self.assertTrue(self.acting.informer.resync())
         self.work(self.acting)
         self.assertEqual(self.condition(fleet_resource.READY)["reason"], "EngineNodeNotReady")
@@ -478,7 +480,7 @@ class ControllerTests(FleetRequestTest):
             self.store.clock.advance(kubernetes_fleet.REQUEST_INTERVAL_SECONDS)
         kept = self.answers()
         self.assertEqual(len(kept), kubernetes_fleet.KEPT_ANSWERS)
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         self.acting.informer.resync()
         self.work(self.acting)
         self.assertEqual(self.answers(), kept)

@@ -379,7 +379,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/cli.py` | `narwhal deploy` |
 | `deployment/load_trial.py` | Synthetic load client of the capacity trial and the measurement tools, run with `python -m` |
 | `deployment/kubernetes_gate.py` | What a gate Job runs around its command, and the files its log returns |
-| `deployment/kubernetes_controller.py` | The fleet controller: its loop, Lease, status and stop, run with `python -m` |
+| `deployment/kubernetes/controller/controller.py` | The fleet controller: its loop, Lease, status and stop, run with `python -m` |
 | `deployment/pipeline/graph.py` | Stage graphs: stages, facts and rerun rules |
 | `deployment/pipeline/deploy_graph.py` | The fleet deployment stage graph |
 | `deployment/pipeline/run_record.py` | Run record contract and the run directory lock |

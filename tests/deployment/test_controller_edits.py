@@ -5,12 +5,11 @@ import json
 import os
 from unittest.mock import patch
 
-from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import objects
+from narwhal.deployment.kubernetes.controller import log, publish
+from narwhal.deployment.kubernetes.controller import runs as controller_runs
+from narwhal.deployment.kubernetes.controller.controller import Controller
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
-from narwhal.deployment.kubernetes_controller import (
-    Controller,
-)
 from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.spec import fleet_resource
 from tests.deployment.controllers import DERIVED, JOBS, TTL, ControllerTest
@@ -111,7 +110,7 @@ class EditTests(ControllerTest):
         controller = self.leader()
         self.rig.hold = {"profile"}
         profiles: list[str] = []
-        interrupt = controller._interrupt
+        interrupt = controller.interrupt
         failures = []
 
         def failing(running, fleet):
@@ -176,7 +175,7 @@ class EditTests(ControllerTest):
         self.assertEqual(
             json.loads((old / "run.json").read_text())["stages"]["profile"]["status"], "cancelled"
         )
-        for state in (controller._written, controller._ready, controller._previous):
+        for state in (controller.written, controller.ready, controller.previous):
             self.assertNotIn(old_uid, state)
         self.rig.fleet = made[0]
         self.work(controller)
@@ -304,7 +303,7 @@ class EditTests(ControllerTest):
             (parent / uid).mkdir(mode=0o700)
             os.utime(parent / uid, (1000 + age, 1000 + age))
         current = self.fleet()["metadata"]["uid"]
-        kept = kubernetes_controller.prune_runs(self.state, NAMESPACE, current, 2, old[0])
+        kept = controller_runs.prune_runs(self.state, NAMESPACE, current, 2, old[0])
         self.assertEqual(kept, [old[2]])
         self.assertEqual(sorted(path.name for path in parent.iterdir()), sorted([old[0], old[2]]))
 
@@ -325,7 +324,7 @@ class EditTests(ControllerTest):
             (trees / run / "stages" / "profile" / "profiles.json").write_text("{}")
         (parent / "00000009-0000-4000-8000-000000000000").mkdir(mode=0o700)
         os.utime(parent / "00000009-0000-4000-8000-000000000000", (900, 900))
-        kept = kubernetes_controller.prune_runs(self.state, NAMESPACE, current, 2, old[0])
+        kept = controller_runs.prune_runs(self.state, NAMESPACE, current, 2, old[0])
         self.assertEqual(kept, [old[2]])
         self.assertEqual(
             sorted(path.name for path in trees.iterdir()), sorted([run_id, runs[0], runs[2]])
@@ -424,12 +423,12 @@ class StopTests(ControllerTest):
     def test_a_stopped_fleet_reads_stopped_and_names_the_stage_its_last_pass_reached(self):
         self.rig.fail_kind = "preflight"
         controller = self.leader()
-        with self.assertLogs(kubernetes_controller.log, "WARNING"):
+        with self.assertLogs(log.log, "WARNING"):
             self.work(controller)
         self.assertEqual(self.status()["stage"], "preflight")
         self.edit({"stopped": True})
         self.work(controller)
-        self.assertEqual(self.status()["stage"], kubernetes_controller.STOPPED_STAGE)
+        self.assertEqual(self.status()["stage"], publish.STOPPED_STAGE)
         stopped = self.condition(fleet_resource.STOPPED)
         self.assertEqual((stopped["status"], stopped["reason"]), ("True", "Stopped"))
         self.assertTrue(stopped["message"].endswith("; the last pass reached preflight"), stopped)

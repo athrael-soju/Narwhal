@@ -16,7 +16,6 @@ from typing import Any
 import yaml
 
 from narwhal import contracts
-from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import (
     cli as kubernetes_cli,
 )
@@ -29,6 +28,7 @@ from narwhal.deployment.kubernetes import (
 from narwhal.deployment.kubernetes import (
     objects as kubernetes_objects,
 )
+from narwhal.deployment.kubernetes.controller import controller as fleet_controller
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.spec import fleet_resource
@@ -42,7 +42,7 @@ OTHER = "narwhal.example.org"
 MODULES: tuple[ModuleType, ...] = (
     fleet_resource,
     kubernetes_cli,
-    kubernetes_controller,
+    fleet_controller,
     kubernetes_export,
     kubernetes_fleet,
     kubernetes_objects,

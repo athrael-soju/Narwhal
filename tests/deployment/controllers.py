@@ -9,15 +9,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import objects
-from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
-from narwhal.deployment.kubernetes_controller import (
+from narwhal.deployment.kubernetes.controller import controller as fleet_controller
+from narwhal.deployment.kubernetes.controller import fencing
+from narwhal.deployment.kubernetes.controller.controller import Controller
+from narwhal.deployment.kubernetes.controller.reconcile import (
     VALIDATING_ADMISSION_POLICY,
     VALIDATING_ADMISSION_POLICY_BINDING,
-    Controller,
-    Settings,
 )
+from narwhal.deployment.kubernetes.controller.settings import Settings
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.spec import fleet_resource
 from narwhal.runtime.kubernetes_api import ApiClient, Connection
 from narwhal.runtime.kubernetes_lease import KubernetesLease
@@ -107,7 +108,7 @@ class ControllerTest(unittest.TestCase):
             raise Exited(holder)
 
         def fenced(timeout_s: float) -> ApiClient:
-            return kubernetes_controller.fenced_client(
+            return fencing.fenced_client(
                 Connection(SERVER, NAMESPACE),
                 lease,
                 timeout_s=timeout_s,
@@ -118,7 +119,7 @@ class ControllerTest(unittest.TestCase):
 
         return Controller(
             fenced(10.0),
-            writer=fenced(kubernetes_controller.WRITE_TIMEOUT_SECONDS),
+            writer=fenced(fleet_controller.WRITE_TIMEOUT_SECONDS),
             settings=self.settings,
             lease=lease,
             state=self.state,

@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 
 from narwhal.deployment.kubernetes import objects
-from narwhal.deployment.kubernetes_controller import Settings
+from narwhal.deployment.kubernetes.controller.settings import Settings
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.spec import fleet_resource, release_manifest
 from narwhal.deployment.spec.fleet_env import VolumePolicy

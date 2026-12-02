@@ -780,7 +780,7 @@ class ChartImageTests(unittest.TestCase):
         self.assertEqual(env[fleet_resource.HAPROXY_IMAGE_ENV], fleet_fixtures.HAPROXY_IMAGE)
 
     def test_the_controller_refuses_chart_images_not_by_digest(self) -> None:
-        from narwhal.deployment.kubernetes_controller import Settings
+        from narwhal.deployment.kubernetes.controller.settings import Settings
 
         values = {**SETTINGS, "admissionPolicy": "fleet-narwhal"}
         self.assertEqual(Settings.of(values).values["hostImage"], SETTINGS["hostImage"])
@@ -831,7 +831,7 @@ class ControllerDefaultTests(unittest.TestCase):
         )
 
     def test_the_controller_refuses_engine_images_not_by_digest(self) -> None:
-        from narwhal.deployment.kubernetes_controller import Settings
+        from narwhal.deployment.kubernetes.controller.settings import Settings
 
         values = {**SETTINGS, "admissionPolicy": "fleet-narwhal"}
         for images in ({"vllm": "vllm/vllm-openai:latest"}, ["vllm"], {"vllm": 3}):

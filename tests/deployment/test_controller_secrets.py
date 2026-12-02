@@ -8,15 +8,15 @@ import time
 from typing import ClassVar
 from unittest.mock import patch
 
-from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import inputs as kubernetes_inputs
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
+from narwhal.deployment.kubernetes.controller import controller as fleet_controller
+from narwhal.deployment.kubernetes.controller import grafana as controller_grafana
+from narwhal.deployment.kubernetes.controller import settings as controller_settings
+from narwhal.deployment.kubernetes.controller.reconcile import VALIDATING_ADMISSION_POLICY_BINDING
+from narwhal.deployment.kubernetes.controller.settings import Settings
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
-from narwhal.deployment.kubernetes_controller import (
-    VALIDATING_ADMISSION_POLICY_BINDING,
-    Settings,
-)
 from narwhal.deployment.spec import fleet_resource, release_manifest
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import kubernetes_cluster
@@ -140,14 +140,14 @@ class GrafanaAdminTests(ControllerTest):
         self.store.delete(SECRET_KIND, NAMESPACE, "grafana-admin")
         controller.grafana_admin_once()
         self.assertIsNone(self.secret())
-        self.store.clock.advance(kubernetes_controller.GRAFANA_ADMIN_SECONDS)
+        self.store.clock.advance(controller_grafana.GRAFANA_ADMIN_SECONDS)
         controller.grafana_admin_once()
         self.assertNotEqual(self.login()["password"], password)
         self.store.delete(DEPLOYMENT, NAMESPACE, "grafana")
         self.store.settle()
         self.assertIsNone(self.secret())
         grafana = self.grafana()
-        self.store.clock.advance(kubernetes_controller.GRAFANA_ADMIN_SECONDS)
+        self.store.clock.advance(controller_grafana.GRAFANA_ADMIN_SECONDS)
         controller.grafana_admin_once()
         secret = self.secret()
         assert secret is not None
@@ -177,7 +177,7 @@ class GrafanaAdminTests(ControllerTest):
             try:
                 self.assertTrue(running.wait(10))
                 self.store.delete(SECRET_KIND, NAMESPACE, "grafana-admin")
-                self.store.clock.advance(kubernetes_controller.GRAFANA_ADMIN_SECONDS)
+                self.store.clock.advance(controller_grafana.GRAFANA_ADMIN_SECONDS)
                 deadline = time.monotonic() + 10
                 while self.secret() is None and time.monotonic() < deadline:
                     time.sleep(0.05)
@@ -229,7 +229,7 @@ class GrafanaAdminTests(ControllerTest):
                 Settings.of({**self.settings.values, "grafanaAdmin": admin})
 
 
-SECRET_POLICY = POLICY + kubernetes_controller.SECRET_POLICY_SUFFIX
+SECRET_POLICY = POLICY + controller_settings.SECRET_POLICY_SUFFIX
 
 
 class GeneratedSecretTests(ControllerTest):
@@ -511,7 +511,7 @@ class KeyCheckTests(ControllerTest):
         self.assertEqual(len(self.key_checks()), 1)
         created = len(self.rig.created)
         for _ in range(3):
-            self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+            self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
             controller.informer.resync()
             self.work(controller)
         self.assertEqual(self.key_checks(created), [])
@@ -534,7 +534,7 @@ class KeyCheckTests(ControllerTest):
         )
         controller = self.ready()
         created = len(self.rig.created)
-        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.store.clock.advance(fleet_controller.RESYNC_SECONDS)
         controller.informer.resync()
         self.work(controller)
         self.assertEqual(len(self.key_checks(created)), 1)
@@ -560,7 +560,7 @@ class KeyCheckTests(ControllerTest):
         self.assertEqual(list((self.directory() / "live").rglob("*.log")), [])
 
     def test_a_key_check_a_stopped_controller_left_is_deleted_not_adopted(self):
-        ttl = kubernetes_controller.LEASE_SECONDS
+        ttl = fleet_controller.LEASE_SECONDS
         first = self.ready(self.leader("controller-a", ttl=ttl))
         self.store.clock.advance(self.settings.key_check_period)
         first.informer.resync()
