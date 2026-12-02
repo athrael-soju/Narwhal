@@ -238,7 +238,8 @@ async def _send(
 ) -> dict[str, Any]:
     """Send one action to the router that controls the fleet. Return the record of the change.
 
-    A refusal names the router's reason for `iid`, or for each of `members` when given.
+    A refusal names the router's reason for `iid`, or for each of `members` when given. A
+    refusal that gives each member's reason also maps them under `reasons`.
     """
     change: dict[str, Any] = {"engine": iid, "path": path, "body": dict(body)}
     deadline = time.monotonic() + min(timeout_s, READ_SECONDS)
@@ -252,10 +253,8 @@ async def _send(
     change |= {"router": client.url, "status": response.status_code}
     if response.status_code in (200, 202):
         return {**change, "outcome": OK, "error": None}
-    if members:
-        reason = "; ".join(f"{member}: {router_error(response, member)}" for member in members)
-    else:
-        reason = router_error(response, iid)
+    reasons = {member: router_error(response, member) for member in members}
+    reason = "; ".join(f"{m}: {r}" for m, r in reasons.items()) or router_error(response, iid)
     router = _document(response).get("router")
     controls = isinstance(router, dict) and router.get("controls_fleet") is True
     if response.status_code == 503 and not controls:
@@ -263,7 +262,13 @@ async def _send(
             f"router {client.url} no longer controls the fleet ({reason}); the request was "
             "sent to no other router, so run the command again"
         )
-    return {**change, "outcome": REFUSED, "error": reason}
+        reasons = {}
+    return {
+        **change,
+        "outcome": REFUSED,
+        "error": reason,
+        **({"reasons": reasons} if reasons else {}),
+    }
 
 
 def _name_members(change: dict[str, Any], found: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -391,11 +396,14 @@ async def _readmit_wave(
         iid=members[0],
         members=members,
     )
+    reasons = change.pop("reasons", {})
     changes = []
     for member in members:
         record = {"action": "readmit", **change, "engine": member, "wave": list(members)}
         record["before"] = _engine_state(before, member)
-        if member != members[0]:
+        if reasons:
+            record["error"] = reasons[member]
+        elif member != members[0]:
             record["error"] = None
         changes.append(record)
     return changes
@@ -412,7 +420,16 @@ async def readmit(
     """
     read = time.monotonic() + min(timeout_s, READ_SECONDS)
     before = await _try_view(client, read)
-    members = wave_members(before["lifecycle"]) if before else []
+    if before is not None:
+        members = wave_members(before["lifecycle"])
+    else:
+        # A wave member readmitted alone is refused, so the wave is read even without a view.
+        try:
+            members = wave_members(
+                await lifecycle(client, time.monotonic() + min(timeout_s, READ_SECONDS))
+            )
+        except FleetError:
+            members = []
     changes: list[dict[str, Any]] = []
     if members:
         missing = sorted(set(members) - set(engines))
@@ -425,7 +442,7 @@ async def readmit(
             changes.append(
                 {
                     "action": "readmit",
-                    "engine": engines[0] if engines else members[0],
+                    "engine": next((iid for iid in engines if iid in members), missing[0]),
                     "wave": members,
                     "outcome": REFUSED,
                     "router": None,
@@ -481,7 +498,8 @@ async def reset(
 ) -> dict[str, Any]:
     """Return the fleet to its fleet file, reporting each change.
 
-    A whole-wave restart that the router holds returns as one set, as `readmit` returns it.
+    A whole-wave restart that the router holds returns as one set, as `readmit` returns it, once
+    every member is drained or blocked.
     """
     read = time.monotonic() + min(timeout_s, READ_SECONDS)
     found = await view(client, read)
@@ -489,12 +507,27 @@ async def reset(
     configured = {str(entry.get("iid")): entry for entry in fleet_engines}
     members = wave_members(found["lifecycle"])
     changes: list[dict[str, Any]] = []
-    if members:
+    whole = bool(members) and all(
+        iid in rows and rows[iid]["state"] in READMITTABLE for iid in members
+    )
+    if whole:
         changes += await _readmit_wave(client, members, found, timeout_s)
     for iid, row in rows.items():
-        if iid in members:
+        if whole and iid in members:
             continue
-        if iid not in configured:
+        if iid in members:
+            changes.append(
+                {
+                    "action": "none",
+                    "engine": iid,
+                    "outcome": DEGRADED,
+                    "error": row["error"],
+                    "reason": f"{row['state']}: a member of the held whole-wave restart, which "
+                    "is readmittable once every member is drained; run reset again then",
+                    "before": row,
+                }
+            )
+        elif iid not in configured:
             changes.append(
                 {
                     "action": "none",

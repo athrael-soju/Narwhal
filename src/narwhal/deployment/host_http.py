@@ -372,7 +372,7 @@ def readmit(base: str, engines: list[str], seconds: float) -> int:
                             "the router holds a whole-wave restart; restart the engine wave as "
                             "docs/operate/03-Restart-Engines.md describes"
                         )
-                    held = [iid for iid in pending if iid in members]
+                    held = [iid for iid in baseline if iid in members]
                 else:
                     held = [
                         iid
@@ -384,7 +384,12 @@ def readmit(base: str, engines: list[str], seconds: float) -> int:
                     result["readmissions"].append(document)
                     if document["outcome"] != actions.OK:
                         return failed(document["error"])
-                    wave_sent = bool(members)
+                    wave_sent = wave_sent or bool(members)
+                    # An engine that fails again after its readmission is held again.
+                    if time.monotonic() > deadline:
+                        break
+                    if not members:
+                        await asyncio.sleep(1)
                     continue
                 starts = lifecycle.get("process_starts", {})
                 for iid in list(pending):

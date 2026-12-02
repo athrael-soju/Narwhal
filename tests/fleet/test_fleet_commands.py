@@ -720,6 +720,52 @@ class WaveReadmitTests(unittest.IsolatedAsyncioTestCase):
         lifecycle = (await self.client.get("/narwhal/lifecycle", 5)).json()
         self.assertFalse(lifecycle["wave"]["active"])
 
+    async def perform_failing(self, verb, **kwargs):
+        from narwhal.fleet import actions
+
+        async def failing(router, engines, **kwargs):
+            return ValidationOutcome(failures={"e1": ["fabric produce to e3 failed"]})
+
+        with patch.object(serving_app, "validate_readmission", AsyncMock(side_effect=failing)):
+            return await actions.perform(verb, self.client, timeout_s=5, env={}, **kwargs)
+
+    async def test_a_refused_wave_gives_each_member_its_own_reason(self):
+        document = await self.perform_failing("readmit", engines=["e0", "e1", "e3"])
+        self.assertEqual(document["outcome"], "refused")
+        self.assertIn(
+            "readmit e1: readmission validation failed; fabric produce", document["error"]
+        )
+        self.assertNotIn("e0: e0:", document["error"])
+        self.assertEqual([c["outcome"] for c in document["changes"]], ["refused"] * 3)
+
+    async def test_a_refusal_for_a_left_out_member_names_a_requested_member(self):
+        document = await self.readmit(["x", "e0", "e1"])
+        self.assertEqual(
+            [(c["engine"], c["outcome"]) for c in document["changes"]],
+            [("e0", "refused"), ("x", "not_sent"), ("e1", "not_sent")],
+        )
+
+    async def test_the_wave_is_read_when_the_fleet_view_fails(self):
+        from narwhal.fleet import actions
+
+        with patch.object(actions, "_try_view", AsyncMock(return_value=None)):
+            document = await self.readmit(["e0", "e1", "e3"])
+        self.assertEqual(document["outcome"], "ok", document)
+        self.assertEqual(self.posts, [{"wave": True, "engines": ["e0", "e1", "e3"]}])
+
+    async def test_reset_waits_for_every_member_of_a_wave_to_drain(self):
+        # A member the router is still validating is not yet readmittable.
+        self.app.state.router.lifecycle.records["e1"].state = "validating"
+        engines = [{"iid": iid, "url": f"http://{iid}.invalid"} for iid in ("e0", "e1", "e3")]
+        document = await self.perform("reset", fleet_engines=engines)
+        self.assertEqual(self.posts, [])
+        self.assertEqual(document["outcome"], "degraded")
+        self.assertEqual(
+            [(c["engine"], c["outcome"]) for c in document["changes"]],
+            [(iid, "degraded") for iid in ("e0", "e1", "e3")],
+        )
+        self.assertIn("once every member is drained", document["changes"][0]["reason"])
+
     async def test_a_readmission_that_leaves_out_a_member_sends_nothing(self):
         document = await self.readmit(["e0", "e1"])
         self.assertEqual(document["outcome"], "refused")

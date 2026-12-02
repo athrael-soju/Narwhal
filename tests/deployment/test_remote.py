@@ -452,6 +452,19 @@ class ReadmissionTests(unittest.TestCase):
         self.assertIn(f"whose members {first} this readmission does not name", err)
         validate.assert_not_awaited()
 
+    def test_an_engine_held_again_after_each_readmission_fails_at_the_deadline(self):
+        from narwhal.fleet import actions
+
+        self.router.drain(["e0"])
+        accepted = AsyncMock(return_value={"outcome": actions.OK, "error": None, "changes": []})
+        started = time.monotonic()
+        with patch.object(actions, "readmit", accepted):
+            code, _, err, _ = self.readmit("e0=100.0", seconds="0.5")
+        self.assertEqual(code, 1)
+        self.assertIn("engines e0 are not back in placement after 0.5 seconds", err)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertLessEqual(accepted.await_count, 2)
+
     def test_an_engine_the_router_has_not_seen_restart_is_not_counted_back(self):
         # Without a drain the router reports the engine active until its liveness sweep sees
         # the new process. It then holds the engine out of placement until recovery validates it.
