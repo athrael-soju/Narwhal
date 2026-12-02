@@ -43,5 +43,6 @@ include src/narwhal/observability/stack/README.md
 recursive-include tools *.py
 recursive-include tests *.py
 include tests/data/fleet.json tests/data/vllm-0.30.0-nixl-startup.log
+include tests/deployment/kubernetes_inputs.json
 recursive-include tests/characterization/golden *.json
 recursive-include tests/deployment/golden *.json
