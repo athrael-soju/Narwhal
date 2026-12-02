@@ -46,6 +46,86 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _main(argv: list[str]) -> int:
+    ap = _parser()
+    args = ap.parse_args(argv)
+    live = not args.merge and args.refit_samples is None and args.copy_from is None
+    if args.observation_timeout_s is not None and (
+        not math.isfinite(args.observation_timeout_s) or args.observation_timeout_s <= 0
+    ):
+        ap.error("--observation-timeout-s must be finite and positive")
+    if args.observation_timeout_s is not None and not live:
+        ap.error("--observation-timeout-s applies only to live profiling")
+    if (args.router_url is not None or args.no_router) and not live:
+        ap.error("--router-url and --no-router apply only to live profiling")
+    if args.router_url is not None and not args.router_url.startswith(("http://", "https://")):
+        ap.error("--router-url takes an http:// or https:// URL")
+    if args.metrics_url is not None and not live:
+        ap.error("--metrics-url applies only to live profiling")
+    metrics_url = tool_metrics_url(ap, args.metrics_url) if live else None
+    try:
+        cfg = FleetConfig.load(args.fleet)
+    except (OSError, ValueError) as exc:
+        if results.json_mode():
+            raise
+        return failure("narwhal-profile", f"load fleet {args.fleet}", exc, 2)
+    if args.out is not None and live:
+        if args.overwrite:
+            ap.error("--out takes a fresh path; drop --overwrite")
+        cfg.profiles_path = args.out
+    if results.json_mode():
+        _record_request(args, cfg)
+    if any(
+        path.resolve() == Path(args.fleet).resolve()
+        or (path.exists() and path.samefile(args.fleet))
+        for path in (cfg.profiles_path, cfg.profiles_path.with_suffix(".samples.json"))
+    ):
+        ap.error("profile outputs must not replace the fleet config")
+    sweep = _sweep(ap, args)
+    colocated_workload = _colocated_workload(ap, args)
+    try:
+        if args.copy_from is not None:
+            if args.merge or args.refit_samples is not None or args.overwrite:
+                ap.error("--copy-from cannot combine with --merge, --refit-samples or --overwrite")
+            if args.out is None or len(args.only) != 1:
+                ap.error("--copy-from requires --out and one --only engine")
+            return asyncio.run(copy_profile(cfg, args.copy_from, args.only[0], args.out))
+        if args.merge:
+            if args.refit_samples is not None or args.out is None or args.only or args.overwrite:
+                ap.error("--merge requires --out and cannot combine with refit, only, or overwrite")
+            return merge_profiles(args.merge, args.out, {engine.iid for engine in cfg.engines})
+        if args.refit_samples is not None:
+            if args.out is None or args.only:
+                ap.error("--refit-samples requires --out and a complete fleet selection")
+            return refit_saved_prefill(
+                args.refit_samples, args.out, {engine.iid for engine in cfg.engines}
+            )
+        activity = ToolActivity("profiling")
+        with serve_tool_metrics(activity, metrics_url):
+            return asyncio.run(
+                run(
+                    cfg,
+                    set(args.only) or None,
+                    sweep,
+                    overwrite=args.overwrite,
+                    limits_path=args.limits,
+                    colocated_workload=colocated_workload,
+                    observation_timeout_s=args.observation_timeout_s,
+                    activity=activity,
+                    router_url=args.router_url,
+                    no_router=args.no_router,
+                )
+            )
+    except (OSError, ValueError) as exc:
+        if results.json_mode():
+            raise
+        return failure("narwhal-profile", f"profile fleet {args.fleet}", exc, 2)
+    except (RuntimeError, httpx.HTTPError) as exc:
+        if results.json_mode():
+            raise
+        return failure("narwhal-profile", f"profile fleet {args.fleet}", exc, 1)
+
+
+def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         description="Measure live prefill/decode curves into fleet profiles.path, refit saved "
         "TTFT samples, or merge measured role mixes. Refits and merges use --out and write "
@@ -216,58 +296,35 @@ def _main(argv: list[str]) -> int:
         help="positive output tokens per decode neighbour request. Input plus output must "
         "fit its live max_model_len. Required with --colocated",
     )
-    args = ap.parse_args(argv)
-    live = not args.merge and args.refit_samples is None and args.copy_from is None
-    if args.observation_timeout_s is not None and (
-        not math.isfinite(args.observation_timeout_s) or args.observation_timeout_s <= 0
-    ):
-        ap.error("--observation-timeout-s must be finite and positive")
-    if args.observation_timeout_s is not None and not live:
-        ap.error("--observation-timeout-s applies only to live profiling")
-    if (args.router_url is not None or args.no_router) and not live:
-        ap.error("--router-url and --no-router apply only to live profiling")
-    if args.router_url is not None and not args.router_url.startswith(("http://", "https://")):
-        ap.error("--router-url takes an http:// or https:// URL")
-    if args.metrics_url is not None and not live:
-        ap.error("--metrics-url applies only to live profiling")
-    metrics_url = tool_metrics_url(ap, args.metrics_url) if live else None
-    try:
-        cfg = FleetConfig.load(args.fleet)
-    except (OSError, ValueError) as exc:
-        if results.json_mode():
-            raise
-        return failure("narwhal-profile", f"load fleet {args.fleet}", exc, 2)
-    if args.out is not None and live:
-        if args.overwrite:
-            ap.error("--out takes a fresh path; drop --overwrite")
-        cfg.profiles_path = args.out
-    if results.json_mode():
-        results.protect_environment(cfg.engine_api_key_env)
-        results.set_operation(
-            "merge"
-            if args.merge
-            else "refit"
-            if args.refit_samples
-            else "copy"
-            if args.copy_from
-            else "profile"
-        )
-        output_path = args.out or cfg.profiles_path
-        results.add_artifact("profiles", output_path)
-        results.add_artifact("profile_samples", output_path.with_suffix(".samples.json"))
-        results.set_data(
-            {
-                "engines": [
-                    engine.iid for engine in cfg.engines if not args.only or engine.iid in args.only
-                ]
-            }
-        )
-    if any(
-        path.resolve() == Path(args.fleet).resolve()
-        or (path.exists() and path.samefile(args.fleet))
-        for path in (cfg.profiles_path, cfg.profiles_path.with_suffix(".samples.json"))
-    ):
-        ap.error("profile outputs must not replace the fleet config")
+    return ap
+
+
+def _record_request(args: argparse.Namespace, cfg: FleetConfig) -> None:
+    """Record the operation, outputs and engines of a JSON-mode run."""
+    results.protect_environment(cfg.engine_api_key_env)
+    results.set_operation(
+        "merge"
+        if args.merge
+        else "refit"
+        if args.refit_samples
+        else "copy"
+        if args.copy_from
+        else "profile"
+    )
+    output_path = args.out or cfg.profiles_path
+    results.add_artifact("profiles", output_path)
+    results.add_artifact("profile_samples", output_path.with_suffix(".samples.json"))
+    results.set_data(
+        {
+            "engines": [
+                engine.iid for engine in cfg.engines if not args.only or engine.iid in args.only
+            ]
+        }
+    )
+
+
+def _sweep(ap: argparse.ArgumentParser, args: argparse.Namespace) -> Sweep:
+    """Return the live sweep the options describe, or exit with the first bad option."""
     try:
         sweep = Sweep(
             prefill_lens=_int_list(args.prefill_lens),
@@ -309,6 +366,13 @@ def _main(argv: list[str]) -> int:
             "--decode-tokens needs at least 3 (two intervals need three tokens); "
             "--prefill-repeats at least 3 for a repeat median; --decode-repeats at least 1"
         )
+    return sweep
+
+
+def _colocated_workload(
+    ap: argparse.ArgumentParser, args: argparse.Namespace
+) -> ColocatedWorkload | None:
+    """Return the neighbour load of a --colocated sweep, or None without --colocated."""
     neighbour_values = (
         args.neighbour_prefill_rps,
         args.neighbour_decode_rps,
@@ -328,47 +392,7 @@ def _main(argv: list[str]) -> int:
         if any(value is not None for value in neighbour_values):
             ap.error("neighbour load options require --colocated")
         colocated_workload = None
-    try:
-        if args.copy_from is not None:
-            if args.merge or args.refit_samples is not None or args.overwrite:
-                ap.error("--copy-from cannot combine with --merge, --refit-samples or --overwrite")
-            if args.out is None or len(args.only) != 1:
-                ap.error("--copy-from requires --out and one --only engine")
-            return asyncio.run(copy_profile(cfg, args.copy_from, args.only[0], args.out))
-        if args.merge:
-            if args.refit_samples is not None or args.out is None or args.only or args.overwrite:
-                ap.error("--merge requires --out and cannot combine with refit, only, or overwrite")
-            return merge_profiles(args.merge, args.out, {engine.iid for engine in cfg.engines})
-        if args.refit_samples is not None:
-            if args.out is None or args.only:
-                ap.error("--refit-samples requires --out and a complete fleet selection")
-            return refit_saved_prefill(
-                args.refit_samples, args.out, {engine.iid for engine in cfg.engines}
-            )
-        activity = ToolActivity("profiling")
-        with serve_tool_metrics(activity, metrics_url):
-            return asyncio.run(
-                run(
-                    cfg,
-                    set(args.only) or None,
-                    sweep,
-                    overwrite=args.overwrite,
-                    limits_path=args.limits,
-                    colocated_workload=colocated_workload,
-                    observation_timeout_s=args.observation_timeout_s,
-                    activity=activity,
-                    router_url=args.router_url,
-                    no_router=args.no_router,
-                )
-            )
-    except (OSError, ValueError) as exc:
-        if results.json_mode():
-            raise
-        return failure("narwhal-profile", f"profile fleet {args.fleet}", exc, 2)
-    except (RuntimeError, httpx.HTTPError) as exc:
-        if results.json_mode():
-            raise
-        return failure("narwhal-profile", f"profile fleet {args.fleet}", exc, 1)
+    return colocated_workload
 
 
 if __name__ == "__main__":
