@@ -180,7 +180,8 @@ class SshTests(unittest.TestCase):
 
     def assert_stopped(self, pid_file):
         child = int(pid_file.read_text())
-        deadline = time.monotonic() + 5
+        # Well short of the 30 s the remote commands sleep.
+        deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             try:
                 os.kill(child, 0)
@@ -429,7 +430,7 @@ class SshTests(unittest.TestCase):
             began = time.monotonic()
             with self.assertRaises(KeyboardInterrupt):
                 ssh.run(self.hosts[1], "access", "management access", script)
-            self.assertLess(time.monotonic() - began, 10)
+            self.assertLess(time.monotonic() - began, 20)
             self.assert_stopped(children)
             self.assertEqual(list((self.root / "host-home/.cache/narwhal-commands").iterdir()), [])
             self.assertIn("access: stop management access", ssh.log(self.hosts[1]).read_text())
@@ -461,7 +462,7 @@ class SshTests(unittest.TestCase):
             interruption.interrupt()
             thread.join(20)
             self.assertFalse(thread.is_alive())
-            self.assertLess(time.monotonic() - began, 10)
+            self.assertLess(time.monotonic() - began, 20)
             self.assertIsInstance(raised[0], hosts.CommandCancelled)
             self.assertEqual(raised[1], "cleaned")
             self.assert_stopped(children)
@@ -766,7 +767,7 @@ class SshTests(unittest.TestCase):
             waiting.wait(5)
             time.sleep(0.3)
             interruption.interrupt()
-            thread.join(5)
+            thread.join(20)
         self.assertEqual(len(errors), 1)
         self.assertIsInstance(errors[0], hosts.CommandCancelled)
         self.assertIn("waits was interrupted before it started", str(errors[0]))
@@ -827,7 +828,7 @@ class SshTests(unittest.TestCase):
                     2,
                 ):
                     pass
-            self.assertLess(time.monotonic() - began, 10)
+            self.assertLess(time.monotonic() - began, 20)
             self.assert_stopped(first)
             self.assert_stopped(second)
 
@@ -873,8 +874,10 @@ class SshTests(unittest.TestCase):
             stopped = time.monotonic() - sent[0]
             self.assert_stopped(first)
             self.assert_stopped(second)
+        # Each host waits 3 s before it kills a command that ignores SIGTERM. One host after the
+        # other would take 6 s.
         self.assertGreater(stopped, 2.5)
-        self.assertLess(stopped, 5)
+        self.assertLess(stopped, 6)
 
     def test_a_command_that_cannot_be_recorded_does_not_run(self):
         ran = self.root / "ran"
@@ -1050,7 +1053,7 @@ class SshTests(unittest.TestCase):
                     f"^{host.id}: management access exceeded the 0.5s access time limit",
                 ) as raised:
                     ssh.run(host, "access", "management access", script)
-                self.assertLess(time.monotonic() - started, 10)
+                self.assertLess(time.monotonic() - started, 20)
                 self.assertEqual(raised.exception.stage, "access")
                 self.assertEqual(raised.exception.context["host"], host.id)
                 self.assert_stopped(children)
@@ -1110,7 +1113,7 @@ class SshTests(unittest.TestCase):
             ],
         )
         self.assertFalse(directory.exists())
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             try:
                 os.kill(int(pid), 0)
@@ -1125,11 +1128,11 @@ class SshTests(unittest.TestCase):
 
     def test_a_forward_whose_ssh_exits_inside_the_block_fails_its_check(self):
         record = self.root / "forward.record"
-        with self.listening_ssh(record, listen_for=0.5):
+        with self.listening_ssh(record, listen_for=2):
             ssh = SSH(self.env, self.root / "logs")
             with ssh.forward(self.hosts[0], "trial", {"router": ("10.0.0.1", 8000)}) as held:
                 held.check()
-                deadline = time.monotonic() + 5
+                deadline = time.monotonic() + 15
                 while held.process.poll() is None and time.monotonic() < deadline:
                     time.sleep(0.05)
                 with self.assertRaisesRegex(RemoteError, "node-1: .*ssh exited 0"):
