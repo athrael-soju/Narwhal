@@ -17,6 +17,7 @@ from narwhal.deployment import command_rows, run_record
 from narwhal.fleet import cli as fleet_cli
 from narwhal.fleet import record
 from narwhal.fleet.routers import RouterClient
+from narwhal.runtime.lifecycle.records import ValidationOutcome
 from narwhal.serving import app as serving_app
 from tests.fixtures import fleet as fixture_fleet
 from tests.fleet.fakes import ROUTER_A, ROUTER_B, TOKEN, entry
@@ -650,4 +651,127 @@ class RealRouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [(r["url"], r["control_ready"]) for r in found["routers"]],
             [(ROUTER_A, False), (ROUTER_B, True)],
+        )
+
+
+class WaveReadmitTests(unittest.IsolatedAsyncioTestCase):
+    """`narwhal fleet readmit` and the deploy-time readmit share these rules, through one client."""
+
+    async def asyncSetUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        cfg = fixture_fleet(Path(folder.name), engines=("e0", "e1", "e3"))
+        cfg.state_path = Path(folder.name) / "handoff.json"
+        self.app = serving_app.create_app(cfg, control_token=TOKEN)
+        self.addAsyncCleanup(self.app.state.router.engines.aclose)
+        self.posts: list[dict] = []
+        app = httpx.ASGITransport(app=self.app)
+        posts = self.posts
+
+        class Recorded(httpx.AsyncBaseTransport):
+            async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+                if request.method == "POST":
+                    posts.append(json.loads(await request.aread()))
+                return await app.handle_async_request(request)
+
+        self.client = RouterClient(
+            [ROUTER_A],
+            timeout_s=5,
+            transport=Recorded(),
+            headers={"Authorization": f"Bearer {TOKEN}"},
+        )
+        await self.client.__aenter__()
+        self.addAsyncCleanup(self.client.__aexit__, None, None, None)
+        members = ["e0", "e1", "e3"]
+        capture = AsyncMock(return_value=(dict.fromkeys(members, 100.0), {}))
+        with patch.object(serving_app, "capture_process_identities", capture):
+            drained = await self.client.act(
+                "POST", "/narwhal/lifecycle/drain", 0.0, json={"wave": True}
+            )
+        self.assertEqual(drained.status_code, 200, drained.text)
+        self.posts.clear()
+
+    async def perform(self, verb, **kwargs):
+        from narwhal.fleet import actions
+
+        async def passing(router, engines, **kwargs):
+            return ValidationOutcome(starts=dict.fromkeys(engines, 101.0))
+
+        with patch.object(serving_app, "validate_readmission", AsyncMock(side_effect=passing)):
+            return await actions.perform(verb, self.client, timeout_s=5, env={}, **kwargs)
+
+    async def readmit(self, engines):
+        return await self.perform("readmit", engines=engines)
+
+    async def test_reset_returns_a_held_wave_as_one_set(self):
+        engines = [{"iid": iid, "url": f"http://{iid}.invalid"} for iid in ("e0", "e1", "e3")]
+        document = await self.perform("reset", fleet_engines=engines)
+        self.assertEqual(self.posts, [{"wave": True, "engines": ["e0", "e1", "e3"]}])
+        self.assertEqual(
+            [(c["action"], c["engine"], c["outcome"]) for c in document["changes"]],
+            [("readmit", iid, "ok") for iid in ("e0", "e1", "e3")],
+        )
+
+    async def test_a_held_wave_returns_as_one_set_with_one_request(self):
+        document = await self.readmit(["e0", "e1", "e3"])
+        self.assertEqual(document["outcome"], "ok", document)
+        self.assertEqual(self.posts, [{"wave": True, "engines": ["e0", "e1", "e3"]}])
+        self.assertEqual([c["after"]["state"] for c in document["changes"]], ["active"] * 3)
+        lifecycle = (await self.client.get("/narwhal/lifecycle", 5)).json()
+        self.assertFalse(lifecycle["wave"]["active"])
+
+    async def perform_failing(self, verb, **kwargs):
+        from narwhal.fleet import actions
+
+        async def failing(router, engines, **kwargs):
+            return ValidationOutcome(failures={"e1": ["fabric produce to e3 failed"]})
+
+        with patch.object(serving_app, "validate_readmission", AsyncMock(side_effect=failing)):
+            return await actions.perform(verb, self.client, timeout_s=5, env={}, **kwargs)
+
+    async def test_a_refused_wave_gives_each_member_its_own_reason(self):
+        document = await self.perform_failing("readmit", engines=["e0", "e1", "e3"])
+        self.assertEqual(document["outcome"], "refused")
+        self.assertIn(
+            "readmit e1: readmission validation failed; fabric produce", document["error"]
+        )
+        self.assertNotIn("e0: e0:", document["error"])
+        self.assertEqual([c["outcome"] for c in document["changes"]], ["refused"] * 3)
+
+    async def test_a_refusal_for_a_left_out_member_names_a_requested_member(self):
+        document = await self.readmit(["x", "e0", "e1"])
+        self.assertEqual(
+            [(c["engine"], c["outcome"]) for c in document["changes"]],
+            [("e0", "refused"), ("x", "not_sent"), ("e1", "not_sent")],
+        )
+
+    async def test_the_wave_is_read_when_the_fleet_view_fails(self):
+        from narwhal.fleet import actions
+
+        with patch.object(actions, "_try_view", AsyncMock(return_value=None)):
+            document = await self.readmit(["e0", "e1", "e3"])
+        self.assertEqual(document["outcome"], "ok", document)
+        self.assertEqual(self.posts, [{"wave": True, "engines": ["e0", "e1", "e3"]}])
+
+    async def test_reset_waits_for_every_member_of_a_wave_to_drain(self):
+        # A member the router is still validating is not yet readmittable.
+        self.app.state.router.lifecycle.records["e1"].state = "validating"
+        engines = [{"iid": iid, "url": f"http://{iid}.invalid"} for iid in ("e0", "e1", "e3")]
+        document = await self.perform("reset", fleet_engines=engines)
+        self.assertEqual(self.posts, [])
+        self.assertEqual(document["outcome"], "degraded")
+        self.assertEqual(
+            [(c["engine"], c["outcome"]) for c in document["changes"]],
+            [(iid, "degraded") for iid in ("e0", "e1", "e3")],
+        )
+        self.assertIn("once every member is drained", document["changes"][0]["reason"])
+
+    async def test_a_readmission_that_leaves_out_a_member_sends_nothing(self):
+        document = await self.readmit(["e0", "e1"])
+        self.assertEqual(document["outcome"], "refused")
+        self.assertIn("whose members e3 this readmission does not name", document["error"])
+        self.assertEqual(self.posts, [])
+        self.assertEqual(
+            [(c["engine"], c["outcome"]) for c in document["changes"]],
+            [("e0", "refused"), ("e1", "not_sent")],
         )
