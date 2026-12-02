@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from narwhal.deployment import trial
+from narwhal.deployment.ssh import trial
 from tests.observability import promtool
 from tests.observability.promql_rules import samples_test, series
 
