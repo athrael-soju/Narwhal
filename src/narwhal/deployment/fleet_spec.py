@@ -1056,7 +1056,7 @@ def load(
         except (release_manifest.ManifestError, OSError) as error:
             raise InputError([f"spec.release: {error}"]) from None
     if target != "ssh":
-        from .kubernetes_cli import fleet_env, permissive
+        from .kubernetes.cli import fleet_env, permissive
 
         settings = workstation(environ or {})
         found = fleet_env(document, settings, permissive([document]))

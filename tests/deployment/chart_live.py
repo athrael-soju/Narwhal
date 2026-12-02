@@ -14,8 +14,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from narwhal.deployment import fleet_resource, kubernetes_cli, kubernetes_export
-from narwhal.deployment import kubernetes_objects as objects
+from narwhal.deployment import fleet_resource
+from narwhal.deployment.kubernetes import cli as kubernetes_cli
+from narwhal.deployment.kubernetes import export as kubernetes_export
+from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 

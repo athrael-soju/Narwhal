@@ -8,8 +8,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from narwhal.deployment import deploy, discovery, fabric, kubernetes_target, topology
+from narwhal.deployment import discovery, fabric, topology
+from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.role_env import read_environment, write_environment
+from narwhal.deployment.ssh import target as deploy
 from narwhal.deployment.topology import Machine, layout, per_machine, placement
 from tests.deployment import test_discovery
 

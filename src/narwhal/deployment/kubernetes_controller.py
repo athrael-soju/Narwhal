@@ -50,16 +50,7 @@ from narwhal.runtime.kubernetes_api import (
 from narwhal.runtime.kubernetes_lease import KubernetesLease
 
 from ..fleet import record as fleet_record
-from . import (
-    fleet_resource,
-    kubernetes_export,
-    kubernetes_fleet,
-    kubernetes_objects,
-    kubernetes_target,
-    release_manifest,
-    run_record,
-    stages,
-)
+from . import fleet_resource, release_manifest, run_record, stages
 from .deploy_graph import ENGINE
 from .fleet_resource import (
     CONTROLLER_LEASE,
@@ -78,11 +69,26 @@ from .fleet_resource import (
     state_exports,
 )
 from .inputs import InputError
-from .kubernetes_export import EXPORT_REQUEST
-from .kubernetes_fleet import FLEET_REQUEST
-from .kubernetes_graph import KUBERNETES_GRAPH
-from .kubernetes_objects import Owner, controlled
-from .kubernetes_target import FLEET, Cluster, EngineNodes, KubernetesDeployment
+from .kubernetes import cluster as cluster_client
+from .kubernetes import (
+    export as kubernetes_export,
+)
+from .kubernetes import (
+    fleet as kubernetes_fleet,
+)
+from .kubernetes import inputs as k8s_inputs
+from .kubernetes import (
+    objects as kubernetes_objects,
+)
+from .kubernetes import (
+    target as kubernetes_target,
+)
+from .kubernetes.cluster import Cluster
+from .kubernetes.export import EXPORT_REQUEST
+from .kubernetes.fleet import FLEET_REQUEST
+from .kubernetes.graph import KUBERNETES_GRAPH
+from .kubernetes.objects import Owner, controlled
+from .kubernetes.target import FLEET, EngineNodes, KubernetesDeployment
 from .remote import StepFailed
 from .run_record import (
     CANCELLED,
@@ -211,7 +217,7 @@ class Settings:
             f"{name} must name a Kubernetes object"
             for name in ("stateClaim", "engineServiceAccount", "admissionPolicy")
             if not isinstance(values.get(name), str)
-            or not kubernetes_target.DNS_NAME.fullmatch(values[name])
+            or not k8s_inputs.DNS_NAME.fullmatch(values[name])
         ]
         runtime_classes = values.get("runtimeClassNames") or []
         if not isinstance(runtime_classes, list) or not all(
@@ -332,7 +338,7 @@ def _grafana_admin(value: object) -> bool:
         return False
     names, keys = (value["secretName"], value["owner"]), (value["userKey"], value["passwordKey"])
     return (
-        all(isinstance(n, str) and kubernetes_target.DNS_NAME.fullmatch(n) for n in names)
+        all(isinstance(n, str) and k8s_inputs.DNS_NAME.fullmatch(n) for n in names)
         and all(isinstance(k, str) and _SECRET_KEY.fullmatch(k) for k in keys)
         and keys[0] != keys[1]
     )
@@ -430,7 +436,7 @@ def fenced_client(
     )
 
 
-class FencedCluster(kubernetes_target.ApiCluster):
+class FencedCluster(cluster_client.ApiCluster):
     """The target's cluster, reading through `client` and writing through `writer`."""
 
     def __init__(self, client: ApiClient, writer: ApiClient) -> None:
@@ -1106,7 +1112,7 @@ class Controller:
         return kubernetes_target.settings_env(fleet, self.settings.values)
 
     def _digests(self, fleet: Mapping[str, Any]) -> dict[str, str]:
-        found = kubernetes_target.inputs(self._env(fleet), policy=self.settings.policy)
+        found = k8s_inputs.inputs(self._env(fleet), policy=self.settings.policy)
         return {name: value.digest for name, value in found.items()}
 
     def work_once(self, timeout_s: float = 0.0) -> bool:
@@ -1731,7 +1737,7 @@ class Controller:
             return POLICY_MISSING, why
         try:
             env = self._env(fleet)
-            kubernetes_target.inputs(env, policy=self.settings.policy)
+            k8s_inputs.inputs(env, policy=self.settings.policy)
         except InputError as exc:
             return INPUT_REFUSED, "; ".join(exc.problems)
         except (ValueError, KeyError) as exc:
@@ -1911,7 +1917,7 @@ class Controller:
     def _stop(self, directory: Path, uid: str) -> None:
         """Delete the routers, HAProxy, the engines and the Jobs, keeping volumes and record."""
         _private_dirs(directory)
-        env = {kubernetes_target.NAMESPACE: self.namespace, kubernetes_target.FLEET_UID: uid}
+        env = {cluster_client.NAMESPACE: self.namespace, kubernetes_target.FLEET_UID: uid}
         deployment = self._deployment(directory, env)
         deployment.progress = self.progress
         with run_record.locked(directory):
@@ -1923,7 +1929,7 @@ class Controller:
     def _run(self, fleet: dict[str, Any], directory: Path, env: dict[str, str]) -> _Outcome:
         uid, generation = _uid(fleet), _generation(fleet)
         spec = _spec(fleet)
-        inputs = kubernetes_target.inputs(env, policy=self.settings.policy)
+        inputs = k8s_inputs.inputs(env, policy=self.settings.policy)
         digests = {name: value.digest for name, value in inputs.items()}
         current = _Pass(kubernetes_api.key(fleet), uid, generation, digests)
         deployment = self._deployment(directory, env)

@@ -24,13 +24,11 @@ from unittest.mock import patch
 
 import httpx2
 
-from narwhal.deployment import (
-    fleet_resource,
-    kubernetes_gate,
-    kubernetes_objects,
-    kubernetes_target,
-)
+from narwhal.deployment import fleet_resource, kubernetes_gate
 from narwhal.deployment.hosts import Host, write_private
+from narwhal.deployment.kubernetes import cluster as cluster_client
+from narwhal.deployment.kubernetes import objects as kubernetes_objects
+from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.role_env import helpers, write_environment
@@ -3383,8 +3381,8 @@ class Rig:
             sleep=lambda seconds: None,
         )
 
-    def cluster(self, env: Mapping[str, str], logs: Path) -> kubernetes_target.ApiCluster:
-        return kubernetes_target.ApiCluster(self._client)
+    def cluster(self, env: Mapping[str, str], logs: Path) -> cluster_client.ApiCluster:
+        return cluster_client.ApiCluster(self._client)
 
     def tick(self, seconds: float) -> None:
         if self.on_tick is not None:

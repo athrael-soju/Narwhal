@@ -15,16 +15,9 @@ from typing import Any
 from unittest.mock import patch
 
 from narwhal.deployment import fleet_resource
-from narwhal.deployment import kubernetes_objects as objects
-from narwhal.deployment.kubernetes_objects import (
-    ApiKey,
-    Deletion,
-    Fleet,
-    GateJob,
-    Owner,
-    Routers,
-)
-from narwhal.deployment.kubernetes_target import ROUTER_HOME, ROUTERS
+from narwhal.deployment.kubernetes import objects
+from narwhal.deployment.kubernetes.objects import ApiKey, Deletion, Fleet, GateJob, Owner, Routers
+from narwhal.deployment.kubernetes.target import ROUTER_HOME, ROUTERS
 from narwhal.deployment.launch_engine import engine_set
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV

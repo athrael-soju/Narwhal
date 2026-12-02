@@ -15,11 +15,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import product
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from narwhal.contracts import canonical_digest
 
+from . import deployment_status, private_files
 from .cache_groups import SCHEMA as CACHE_GROUPS_SCHEMA
+from .commands import Shell
 from .fabric_budget import TEST_PORT as TEST_PORT
 from .fabric_budget import WORKLOAD as WORKLOAD
 from .fabric_budget import (
@@ -33,9 +35,13 @@ from .fabric_budget import (
     transfer_record,
     write_private,
 )
-from .hosts import HOST_CAUSE, PID_PATTERN, SSH, Host
+from .hosts import HOST_CAUSE, PID_PATTERN, Host
+from .inputs import node_number
 from .launch_engine.backend import cache_capture, launcher, transfer_measurement
 from .role_env import read_environment
+
+if TYPE_CHECKING:
+    from .runner import StageContext
 
 TRANSFER_MEASURE = "transfer-measure"
 FABRIC_BUDGET = "fabric-budget"
@@ -255,7 +261,7 @@ def _node_value(env: Mapping[str, str], node: int, field: str) -> str:
 
 def rdma_input(env: Mapping[str, str], role: str, net_devices: str) -> Rdma:
     """Return the HCA port of a ucx_rdma launch with its GID index and RoCE mode inputs."""
-    node = int(role.split("-")[1])
+    node = node_number(role)
     match = re.fullmatch(r"([A-Za-z0-9_.-]+):([1-9][0-9]*)", net_devices)
     if match is None:
         raise ValueError(
@@ -277,10 +283,6 @@ def rdma_input(env: Mapping[str, str], role: str, net_devices: str) -> Rdma:
     return Rdma(match[1], int(match[2]), int(index), mode)
 
 
-def _node(role: str) -> int:
-    return int(role.split("-")[1])
-
-
 def read_engines(hosts: Sequence[Host], run: Path) -> dict[str, Engine]:
     """Read every engine role of an installed package from its role environment and launch."""
     engines: dict[str, Engine] = {}
@@ -289,7 +291,7 @@ def read_engines(hosts: Sequence[Host], run: Path) -> dict[str, Engine]:
             role_env = read_environment(run / host.id / f".env.{role}")
             launch_path = run / host.id / f"engine-launch.{role}.json"
             launch = json.loads(launch_path.read_text())
-            address = role_env.get(f"NARWHAL_NODE_{_node(role)}_IP", "")
+            address = role_env.get(f"NARWHAL_NODE_{node_number(role)}_IP", "")
             interface = role_env.get("NARWHAL_FABRIC_INTERFACE", "")
             if not address or not interface:
                 raise ValueError(f"{role}: its role environment lacks a fabric address")
@@ -426,7 +428,7 @@ def decode_peers(engines: Mapping[str, Engine]) -> dict[str, str]:
     """Choose the decode peer of each engine that measures its handoffs."""
     measuring = sorted(
         (engine for engine in engines.values() if engine.measures_transfer),
-        key=lambda engine: _node(engine.role),
+        key=lambda engine: node_number(engine.role),
     )
     peers = {}
     for engine in measuring:
@@ -466,7 +468,7 @@ def _files(output: str) -> dict[str, bytes]:
 
 
 def _fetch(
-    ssh: SSH, host: Host, stage: str, operation: str, script: str, names: Sequence[str]
+    ssh: Shell, host: Host, stage: str, operation: str, script: str, names: Sequence[str]
 ) -> dict[str, bytes]:
     files = _files(ssh.run(host, stage, operation, script))
     if missing := [name for name in names if name not in files]:
@@ -475,15 +477,15 @@ def _fetch(
 
 
 def measure_transfer(
-    engine: Engine, peer: Engine, ssh: SSH, remote_dir: str, prompt_tokens: int, directory: Path
+    engine: Engine, peer: Engine, ssh: Shell, remote_dir: str, prompt_tokens: int, directory: Path
 ) -> str:
     """Run `transfer-measure` for one engine, with `peer` switched to decode.
 
     Returns the SHA-256 of `transfer.json`, which is the stage's `handoff_geometry` product.
     """
     role = engine.role
-    prefill = engine.env.get(f"NARWHAL_NODE_{_node(role)}_URL", "")
-    decode = peer.env.get(f"NARWHAL_NODE_{_node(peer.role)}_URL", "")
+    prefill = engine.env.get(f"NARWHAL_NODE_{node_number(role)}_URL", "")
+    decode = peer.env.get(f"NARWHAL_NODE_{node_number(peer.role)}_URL", "")
     if not prefill or not decode:
         raise ValueError(
             f"{role}: the role environments lack the engine URL of {role} or {peer.role}"
@@ -560,7 +562,7 @@ def measure(
     peers: Mapping[str, str],
     prompt_tokens: int,
     remote_dir: str,
-    ssh: SSH,
+    ssh: Shell,
     out: Path,
 ) -> dict[str, Any]:
     """Run `transfer-measure` for every measuring engine, writing each to `<out>/<role>/`."""
@@ -592,7 +594,7 @@ def measure(
     return summary
 
 
-def group_budget(fabric: Fabric, ssh: SSH, group: Group, directory: Path) -> dict:
+def group_budget(fabric: Fabric, ssh: Shell, group: Group, directory: Path) -> dict:
     """Run `fabric-budget` for one cache group and return its budget."""
     engine = fabric.engines[group.name]
     names = ["model-config.json", "engine-launch.json"]
@@ -603,8 +605,6 @@ emit model-config.json "$NARWHAL_MODEL_DIR/config.json"
 emit engine-launch.json "$NARWHAL_ENGINE_LAUNCH_CONFIG"
 """
     )
-    transfer = fabric.transfers.get(group.name, {})
-    layout = fabric.layouts.get(group.name)
     files = _fetch(ssh, engine.host, FABRIC_BUDGET, f"{group.name} budget inputs", script, names)
     if files["engine-launch.json"] != engine.launch.read_bytes():
         raise FabricFailure(
@@ -613,10 +613,25 @@ emit engine-launch.json "$NARWHAL_ENGINE_LAUNCH_CONFIG"
             "the host's launch record differs from the one the roles stage wrote; run the "
             "roles stage again",
         )
+    return write_budget(
+        fabric, group, files["model-config.json"], files["engine-launch.json"], directory
+    )
+
+
+def write_budget(
+    fabric: Fabric, group: Group, model: bytes, launch: bytes, directory: Path
+) -> dict:
+    """Size `group`'s source budget and write it to `directory` beside the inputs it read.
+
+    The inputs are the representative's model configuration and launch record, its cache layout
+    and its transfer record.
+    """
+    transfer = fabric.transfers.get(group.name, {})
+    layout = fabric.layouts.get(group.name)
     try:
         result = budget(
-            files["model-config.json"],
-            files["engine-launch.json"],
+            model,
+            launch,
             fabric.workload,
             runtime_layout=layout,
             transfer=transfer.get("transfer.json"),
@@ -625,7 +640,7 @@ emit engine-launch.json "$NARWHAL_ENGINE_LAUNCH_CONFIG"
         raise FabricFailure(FABRIC_BUDGET, group.name, str(error)) from None
     result["cache_group"] = list(group.roles)
     directory.mkdir(mode=0o700, parents=True)
-    copies = {name: files[name] for name in names}
+    copies = {"model-config.json": model, "engine-launch.json": launch}
     if layout is not None:
         copies["cache-layout.json"] = layout
     for name, data in {**copies, **transfer}.items():
@@ -817,7 +832,7 @@ class Observation:
         return link_fingerprint(self.link)
 
 
-def observe(fabric: Fabric, ssh: SSH, edge: Edge) -> tuple[Observation, ...]:
+def observe(fabric: Fabric, ssh: Shell, edge: Edge) -> tuple[Observation, ...]:
     """Check the tools, routes and GID tables behind each sample of `edge`, without sampling.
 
     Returns each sample's current link record.
@@ -910,7 +925,7 @@ def _client_argv(fabric: Fabric, sample: Sample) -> tuple[list[str], list[str]]:
     ]
 
 
-def _listeners(fabric: Fabric, ssh: SSH, where: str, host: Host) -> None:
+def _listeners(fabric: Fabric, ssh: Shell, where: str, host: Host) -> None:
     port = fabric.test_port
     ssh.run(
         host,
@@ -923,7 +938,7 @@ test -z "$busy" || fail "test port {port} is in use: $(printf '%s' "$busy" | hea
     )
 
 
-def _sample(fabric: Fabric, ssh: SSH, where: str, sample: Sample) -> bytes:
+def _sample(fabric: Fabric, ssh: Shell, where: str, sample: Sample) -> bytes:
     """Run the server on the destination and the client on the source; return the report."""
     for host in (sample.source.host, sample.destination.host):
         _listeners(fabric, ssh, where, host)
@@ -1084,7 +1099,7 @@ def _retained(folder: Path | None, name: str, fingerprint: str) -> tuple[Path, P
 
 def qualify_edge(
     fabric: Fabric,
-    ssh: SSH,
+    ssh: Shell,
     edge: Edge,
     budgets: Mapping[str, Path],
     directory: Path,
@@ -1175,7 +1190,7 @@ def qualify_edge(
     return results
 
 
-def qualify(fabric: Fabric, ssh: SSH, out: Path, retained: Path | None = None) -> dict[str, Any]:
+def qualify(fabric: Fabric, ssh: Shell, out: Path, retained: Path | None = None) -> dict[str, Any]:
     """Run every fabric stage in order, writing each instance to `<out>/<stage>/<instance>/`."""
     summary: dict[str, Any] = {
         "schema": "narwhal.fabric-qualification",
@@ -1226,3 +1241,27 @@ def qualify(fabric: Fabric, ssh: SSH, out: Path, retained: Path | None = None) -
     finally:
         write_private(out / "fabric.json", summary)
     return summary
+
+
+def edge_stage(
+    fabric: Fabric, shell: Shell, context: StageContext, run_directory: Path
+) -> dict[str, Any]:
+    """Run `fabric-edge` for the edge `context` names, and return the stage's link digests.
+
+    A rerun reads the evidence the stage's previous attempt kept in `run_directory`.
+    """
+    edge = next(edge for edge in fabric.edges() if edge.name == context.instance)
+    budgets = {
+        role: context.outputs("fabric-budget", fabric.group(role).name) / "budget" / "budget.json"
+        for role in fabric.engines
+    }
+    retained = None
+    if context.previous is not None:
+        earlier = run_directory / context.previous["directory"] / "edge"
+        retained = earlier if earlier.is_dir() else None
+    results = qualify_edge(fabric, shell, edge, budgets, context.directory / "edge", retained)
+    private_files.write_private(
+        context.directory / deployment_status.EDGE_RESULTS,
+        (json.dumps(results, indent=2) + "\n").encode(),
+    )
+    return {"link": {result["sample"]: result["link_sha256"] for result in results}}

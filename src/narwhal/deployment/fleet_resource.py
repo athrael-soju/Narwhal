@@ -16,7 +16,7 @@ from . import fabric_budget, model_fetch, router_settings, topology
 from .commands import STAGE_LIMITS
 from .deploy_graph import DEPLOY_GRAPH
 from .inputs import CALIBRATION, MARGIN, PROFILE, SLO
-from .kubernetes_graph import KUBERNETES_GRAPH
+from .kubernetes.graph import KUBERNETES_GRAPH
 from .launch_engine.kubernetes import (
     API_KEY_SECRET_ENV,
     GPU_RESOURCE_ENV,

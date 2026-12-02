@@ -19,8 +19,9 @@ from narwhal.backends.vllm.dev import gguf_plugin_digests
 from narwhal.backends.vllm.identity import VllmIdentity
 from narwhal.backends.vllm.plan import ENGINE_TTL_S
 from narwhal.backends.vllm.probe_reader import releases_peers
-from narwhal.deployment import discovery, kubernetes_target, native_engine
+from narwhal.deployment import discovery, native_engine
 from narwhal.deployment.attestation_contract.document import planned_launch
+from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.launch_engine import docker as launch_docker
 from narwhal.deployment.launch_engine import plan as launch_plan
 from narwhal.deployment.launch_engine import start as launch_start

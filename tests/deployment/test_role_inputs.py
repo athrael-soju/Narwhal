@@ -4,10 +4,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from narwhal.deployment import deploy, images, inputs
+from narwhal.deployment import images, inputs
 from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
 from narwhal.deployment.hosts import Host
+from narwhal.deployment.launch_engine.plan import API_KEY_ENV as ENGINE_KEY_ENV
 from narwhal.deployment.role_env import ROUTER_OPTIONAL, helpers, read_environment
+from narwhal.deployment.ssh import target as deploy
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment.deploy_hosts import Fleet
 from tests.deployment.fixtures import launch_document, runtime
@@ -56,7 +58,7 @@ class RoleInputTests(unittest.TestCase):
         self.root = Path(folder.name)
         fleet = {
             "hardware": SYNTHETIC_HARDWARE,
-            "engine": {"engine_api_key_env": deploy.ENGINE_KEY_ENV},
+            "engine": {"engine_api_key_env": ENGINE_KEY_ENV},
             "engines": [
                 {
                     "iid": f"n{n}",

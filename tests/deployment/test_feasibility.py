@@ -14,11 +14,14 @@ from unittest.mock import patch
 import yaml
 
 from narwhal.config import SLO
-from narwhal.deployment import cli as deploy_cli
-from narwhal.deployment import deploy, feasibility, kubernetes_target, model_fetch, topology
+from narwhal.deployment import feasibility, model_fetch, topology
 from narwhal.deployment.feasibility import ModelShape, Settings, estimate, slo_targets
+from narwhal.deployment.kubernetes import commands as kubernetes_commands
+from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.launch_engine import checkpoint
 from narwhal.deployment.release_manifest import HOST
+from narwhal.deployment.ssh import commands as ssh_commands
+from narwhal.deployment.ssh import target as deploy
 from narwhal.diagnostics.check.profiles import gate_slo
 from narwhal.diagnostics.check.report import Report
 from narwhal.profiling import calibration
@@ -332,11 +335,11 @@ class SshPlanTests(unittest.TestCase):
 
     def test_plan_reads_the_dtype_engine_1_s_host_holds(self):
         config = {**CONFIG, "torch_dtype": "float32"}
-        with patch.object(deploy_cli, "_host_config", lambda env, hosts: (config, "")):
+        with patch.object(ssh_commands, "_host_config", lambda env, hosts: (config, "")):
             code, result = self.deploy("plan")
             self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
             self.assertIn("the model's dtype float32", result["errors"][0]["message"])
-        with patch.object(deploy_cli, "_host_config", lambda env, hosts: (None, "none yet")):
+        with patch.object(ssh_commands, "_host_config", lambda env, hosts: (None, "none yet")):
             code, result = self.deploy("plan")
         self.assertEqual(code, 0, result)
 
@@ -533,7 +536,7 @@ class RecordedTopologyTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as folder,
             patch.object(kubernetes_target, "recorded_topology", lambda directory: recorded),
         ):
-            priced, note = deploy_cli._recorded_env(Path(folder), self.ENV)
+            priced, note = kubernetes_commands._recorded_env(Path(folder), self.ENV)
         found = feasibility.settings(priced)
         self.assertEqual((found.gpus, found.transport), (4, "ucx_rdma"))
         self.assertIn("the run's last discover derived: 4 GPUs", note)
@@ -542,12 +545,12 @@ class RecordedTopologyTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as folder,
             patch.object(kubernetes_target, "recorded_topology", lambda directory: recorded),
         ):
-            priced, _ = deploy_cli._recorded_env(Path(folder), own)
+            priced, _ = kubernetes_commands._recorded_env(Path(folder), own)
         self.assertEqual(feasibility.settings(priced).gpus, 1)
 
     def test_without_a_passed_discover_the_note_says_what_the_estimate_counts(self):
         with tempfile.TemporaryDirectory() as folder:
-            priced, note = deploy_cli._recorded_env(Path(folder) / "none", self.ENV)
+            priced, note = kubernetes_commands._recorded_env(Path(folder) / "none", self.ENV)
         self.assertEqual(priced, self.ENV)
         self.assertIn("the workstation does not read", note)
         self.assertIn("counts one GPU for each engine", note)

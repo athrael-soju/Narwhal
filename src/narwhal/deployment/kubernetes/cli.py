@@ -30,15 +30,8 @@ from narwhal.runtime.kubernetes_api import (
     Unavailable,
 )
 
-from . import (
-    fleet_resource,
-    kubernetes_export,
-    kubernetes_fleet,
-    release_manifest,
-    run_record,
-)
-from . import kubernetes_target as target
-from .fleet_resource import (
+from .. import fleet_resource, release_manifest, run_record
+from ..fleet_resource import (
     API_VERSION,
     CLI_MANAGER,
     FABRIC_IMAGE_ENV,
@@ -53,14 +46,16 @@ from .fleet_resource import (
     VolumePolicy,
     stage_condition,
 )
-from .inputs import InputError
-from .kubernetes_graph import KUBERNETES_GRAPH
-from .kubernetes_target import FLEET, Cluster, KubectlCluster, KubernetesDeployment
-from .launch_engine.kubernetes import (
-    MODEL_VOLUME_SOURCES,
-    SIDECAR_IMAGE_ENV,
-)
-from .runner import Decision, check_directory, stage_result
+from ..inputs import InputError
+from ..launch_engine.kubernetes import MODEL_VOLUME_SOURCES, SIDECAR_IMAGE_ENV
+from ..runner import Decision, check_directory, stage_result
+from . import cluster, target
+from . import export as kubernetes_export
+from . import fleet as kubernetes_fleet
+from . import inputs as k8s_inputs
+from .cluster import Cluster, KubectlCluster
+from .graph import KUBERNETES_GRAPH
+from .target import FLEET, KubernetesDeployment
 
 FLEET_FILE = "kubernetes-fleet.json"
 KUBECTL_LOGS = "kubectl"
@@ -181,7 +176,7 @@ class KubectlWorkstation(KubectlCluster):
             )
         except subprocess.TimeoutExpired:
             target.write_private(log, f"$ {shlex.join(argv)}\ntimed out\n".encode())
-            raise target._kubectl_error(argv, 124, "timed out", log, write=write) from None
+            raise cluster.kubectl_error(argv, 124, "timed out", log, write=write) from None
         target.write_private(
             log, f"$ {shlex.join(argv)}\nexit {result.returncode}\n".encode() + result.stderr
         )
@@ -199,20 +194,20 @@ class KubectlWorkstation(KubectlCluster):
             raise Conflict(409, "Conflict", " ".join(cause.split("Please review")[0].split()))
         if " is invalid" in cause:
             raise KubernetesError(422, "Invalid", cause.strip().removeprefix("Error from server"))
-        raise target._kubectl_error(argv, result.returncode, cause, log, write=write)
+        raise cluster.kubectl_error(argv, result.returncode, cause, log, write=write)
 
     def log(self, pod: str, container: str) -> bytes:
         """Return the container's log byte for byte, as the export's digest needs it."""
         context = ["--context", self.context] if self.context else []
         argv = [self.kubectl_path, "logs", *context, "--namespace", self.namespace]
-        argv += [f"pod/{pod}", "--container", container, f"--limit-bytes={target.LOG_BYTES + 1}"]
+        argv += [f"pod/{pod}", "--container", container, f"--limit-bytes={cluster.LOG_BYTES + 1}"]
         result, log = self._call(argv, None, 120, write=False)
         if result.returncode:
             cause = result.stderr.decode(errors="replace")
-            raise target._kubectl_error(argv, result.returncode, cause, log, write=False)
-        if len(result.stdout) > target.LOG_BYTES:
+            raise cluster.kubectl_error(argv, result.returncode, cause, log, write=False)
+        if len(result.stdout) > cluster.LOG_BYTES:
             raise LogTooLarge(
-                0, "LogTooLarge", f"pod {pod} logged more than {target.LOG_BYTES} bytes"
+                0, "LogTooLarge", f"pod {pod} logged more than {cluster.LOG_BYTES} bytes"
             )
         return result.stdout
 
@@ -382,7 +377,7 @@ def _derived_problems(fleet: Mapping[str, Any], env: Mapping[str, str]) -> list[
                 "it to that"
             )
     try:
-        target.inputs(derived, policy=permissive([fleet]))
+        k8s_inputs.inputs(derived, policy=permissive([fleet]))
     except InputError as error:
         problems.extend(error.problems)
     return problems
@@ -515,7 +510,7 @@ class Session:
         if not path.is_file():
             return None
         found = json.loads(path.read_text())
-        if not isinstance(found, dict) or not target.UID.fullmatch(str(found.get("uid", ""))):
+        if not isinstance(found, dict) or not k8s_inputs.UID.fullmatch(str(found.get("uid", ""))):
             raise ValueError(f"{path} names no fleet; start a new run directory")
         return found
 
@@ -555,7 +550,7 @@ class Session:
             "namespace": metadata["namespace"],
             "name": metadata["name"],
             "uid": metadata["uid"],
-            "context": self.env.get(target.CONTEXT, ""),
+            "context": self.env.get(k8s_inputs.CONTEXT, ""),
         }
         target._private(self.directory / FLEET_FILE, document)
 
@@ -981,7 +976,7 @@ class Session:
         It reads the cluster and starts no Job.
         """
         env = fleet_env(fleet, self.env, permissive([fleet]))
-        for name in (target.CONTEXT, target.KUBECTL):
+        for name in (k8s_inputs.CONTEXT, k8s_inputs.KUBECTL):
             if self.env.get(name):
                 env[name] = self.env[name]
         deployment = KubernetesDeployment(
@@ -1009,10 +1004,10 @@ class Session:
             changed = ["the namespace holds no fleet yet"]
         else:
             try:
-                before = target.inputs(fleet_env(live, self.env, policy), policy=policy)
+                before = k8s_inputs.inputs(fleet_env(live, self.env, policy), policy=policy)
             except (InputError, ValueError):
                 before = {}
-            after = target.inputs(planned, policy=policy)
+            after = k8s_inputs.inputs(planned, policy=policy)
             changed = []
             for name, value in after.items():
                 if name in before and before[name].digest == value.digest:

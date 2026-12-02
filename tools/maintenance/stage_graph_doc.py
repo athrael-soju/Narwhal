@@ -17,7 +17,7 @@ from narwhal import backends
 from narwhal.deployment.deploy_graph import CAPABILITIES, DEPLOY_GRAPH
 from narwhal.deployment.dev_graph import DIRECT_GRAPH, LAUNCHED_GRAPH
 from narwhal.deployment.graph import StageGraph
-from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
+from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine import backend as launch_backend
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,7 +45,7 @@ PAGES = {
     ROOT / "docs/deploy/Kubernetes.md": (
         Block(
             KUBERNETES_GRAPH,
-            "KUBERNETES_GRAPH in src/narwhal/deployment/kubernetes_graph.py",
+            "KUBERNETES_GRAPH in src/narwhal/deployment/kubernetes/graph.py",
             "../",
         ),
     ),

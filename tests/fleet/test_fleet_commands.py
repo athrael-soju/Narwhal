@@ -17,7 +17,7 @@ import httpx
 import yaml
 
 from narwhal import command
-from narwhal.deployment import run_record
+from narwhal.deployment import command_rows, run_record
 from narwhal.deployment.hosts import write_private
 from narwhal.deployment.role_env import write_environment
 from narwhal.fleet import cli as fleet_cli
@@ -595,15 +595,13 @@ class DefaultTests(FleetCommandTest):
         import argparse
         import shutil
 
-        from narwhal.deployment import cli as deploy_cli
-
         work = self.root / "workstation"
         work.mkdir()
         shutil.copy(self.fleet_file, work / "narwhal-fleet.yaml")
         previous = Path.cwd()
         os.chdir(work)
         self.addCleanup(os.chdir, previous)
-        run = deploy_cli._default_run(
+        run = command_rows.default_run(
             argparse.Namespace(fleet=Path("narwhal-fleet.yaml"), target="ssh")
         )
         code, result, _ = self._bare("status")

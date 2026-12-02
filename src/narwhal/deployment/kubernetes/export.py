@@ -10,8 +10,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import fleet_resource, kubernetes_gate, kubernetes_objects, run_record
-from .kubernetes_objects import Owner
+from .. import fleet_resource, kubernetes_gate, run_record
+from . import objects as kubernetes_objects
+from .objects import Owner
 
 EXPORT_REQUEST = fleet_resource.EXPORT_REQUEST
 EXPORT = "export"

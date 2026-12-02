@@ -16,14 +16,21 @@ from typing import Any
 import yaml
 
 from narwhal import contracts
-from narwhal.deployment import (
-    fleet_resource,
-    kubernetes_cli,
-    kubernetes_controller,
-    kubernetes_export,
-    kubernetes_fleet,
-    kubernetes_objects,
-    kubernetes_target,
+from narwhal.deployment import fleet_resource, kubernetes_controller
+from narwhal.deployment.kubernetes import (
+    cli as kubernetes_cli,
+)
+from narwhal.deployment.kubernetes import (
+    export as kubernetes_export,
+)
+from narwhal.deployment.kubernetes import (
+    fleet as kubernetes_fleet,
+)
+from narwhal.deployment.kubernetes import (
+    objects as kubernetes_objects,
+)
+from narwhal.deployment.kubernetes import (
+    target as kubernetes_target,
 )
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.runtime import kubernetes_lease

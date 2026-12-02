@@ -13,14 +13,15 @@ from pathlib import Path
 from typing import Any
 
 from narwhal.contracts import ContractVersionError
-from narwhal.deployment import cli as deploy_cli
-from narwhal.deployment import deploy, kubernetes_cli, reuse, run_record
+from narwhal.deployment import reuse, run_record
 from narwhal.deployment.attestation_contract.document import planned_launch
 from narwhal.deployment.deploy_graph import CAPABILITIES, DEPLOY_GRAPH
 from narwhal.deployment.discovery import build_records, derive_hosts
 from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.graph import INPUT, LIVE, PRODUCT, Fact, Rerun, Scope, Stage, StageGraph
-from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
+from narwhal.deployment.kubernetes import cli as kubernetes_cli
+from narwhal.deployment.kubernetes import commands as kubernetes_commands
+from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine.plan import load, prepare
 from narwhal.deployment.runner import (
     Adoptable,
@@ -32,6 +33,7 @@ from narwhal.deployment.runner import (
     StageFailed,
     StaticTopology,
 )
+from narwhal.deployment.ssh import target as deploy
 from narwhal.engines.attestation import launch_digest
 from tests.deployment.fixtures import launcher_inputs
 from tests.deployment.test_discovery import environment, observation
@@ -333,7 +335,7 @@ class ReuseTests(unittest.TestCase):
         data = {"fleet": {"stage": "limits", "engines": "2/2"}}
         followed = kubernetes_cli.Followed("ready", None)
         with contextlib.redirect_stdout(out):
-            code = deploy_cli._followed(followed, data, self.root / "second", 60.0)
+            code = kubernetes_commands._followed(followed, data, self.root / "second", 60.0)
         self.assertEqual(code, 0)
         lines = out.getvalue().splitlines()
         self.assertIn(f"profile: reuses run {first}'s evidence", lines)

@@ -19,16 +19,21 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import patch
 
+import narwhal
 from narwhal.deployment import cli as deploy_cli
-from narwhal.deployment import fabric, fleet_resource, kubernetes_gate, kubernetes_target, reuse
-from narwhal.deployment import kubernetes_objects as objects
+from narwhal.deployment import fabric, fleet_resource, kubernetes_gate, reuse
 from narwhal.deployment.fleet_resource import VolumePolicy
 from narwhal.deployment.hosts import Host
-from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
+from narwhal.deployment.kubernetes import cluster as cluster_client
+from narwhal.deployment.kubernetes import inputs as k8s_inputs
+from narwhal.deployment.kubernetes import objects
+from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.launch_engine.accelerators import HCA_COUNTERS_MISSING
 from narwhal.deployment.launch_engine.plan import model_facts
 from narwhal.deployment.runner import Stop
+from narwhal.deployment.ssh import commands as ssh_commands
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import fleet_files
 from tests.deployment import kubernetes_cluster as cluster_kinds
@@ -155,7 +160,7 @@ class KubernetesTest(unittest.TestCase):
         stack.enter_context(self.rig.patched())
         stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
         stack.enter_context(patch.dict(deploy_cli.CLUSTER_COMMANDS, deploy_cli.STAGE_COMMANDS))
-        stack.enter_context(patch.dict(deploy_cli.TARGETS, kubernetes=kubernetes_target))
+        stack.enter_context(patch.dict(ssh_commands.TARGETS, kubernetes=kubernetes_target))
 
     def deploy(self, action: str, *args: str) -> tuple[int, dict]:
         out = io.StringIO()
@@ -505,6 +510,8 @@ class KubernetesDeployTests(KubernetesTest):
         with (
             patch.object(target, "cache_capture", lambda backend: None),
             patch.object(target, "transfer_measurement", lambda backend: object()),
+            patch.object(target.cache_groups, "cache_capture", lambda backend: None),
+            patch.object(target.cache_groups, "transfer_measurement", lambda backend: object()),
             patch.object(target.fabric, "measure_handoffs", lambda *a: (engines, peers, 4096)),
         ):
             code, result = self.deploy("run")
@@ -1604,7 +1611,7 @@ class AdoptionTests(KubernetesTest):
                 stop.cancel("profile")
 
         self.rig.on_tick = cancel
-        result = runner.run(kubernetes_target.inputs(self.rig.env), stop=stop)
+        result = runner.run(k8s_inputs.inputs(self.rig.env), stop=stop)
         self.assertTrue(result.stopped)
         entry = self.record()["stages"]["profile"]
         self.assertEqual(entry["status"], "cancelled")
@@ -1650,7 +1657,7 @@ class AdoptionTests(KubernetesTest):
                     self.rig.store.patch(POD, NAMESPACE, pod, {"metadata": {"finalizers": None}})
 
         self.rig.on_tick = cancel
-        result = runner.run(kubernetes_target.inputs(self.rig.env), stop=stop)
+        result = runner.run(k8s_inputs.inputs(self.rig.env), stop=stop)
         self.assertTrue(result.stopped)
         self.assertEqual(self.record()["stages"]["profile"]["status"], "cancelled")
         [job] = held
@@ -1752,7 +1759,7 @@ class AdoptionTests(KubernetesTest):
                     if all(pod["metadata"]["labels"].get(k) == v for k, v in labels.items())
                 ]
 
-        found = deployment.job_pods(cast(kubernetes_target.Cluster, Pods()), job)
+        found = deployment.job_pods(cast(cluster_client.Cluster, Pods()), job)
         self.assertEqual([pod["metadata"]["name"] for pod in found], ["labelled"])
         self.assertEqual(selectors, [{kubernetes_target.CONTROLLER_UID_LABEL: "uid-x"}])
 
@@ -2318,7 +2325,7 @@ class CredentialTests(KubernetesTest):
         script = kubernetes_target._KEY_HMAC.replace(
             "/tmp/narwhal-in/salt", str(folder / "salt")
         ).replace("/tmp/narwhal-key.json", str(folder / "key.json"))
-        source = str(Path(kubernetes_target.__file__).resolve().parents[2])
+        source = str(Path(narwhal.__file__).resolve().parents[1])
         for key, weak in (("ab" * 32, False), ("x" * 43, False), ("ab" * 31, True), ("", True)):
             with self.subTest(key=key):
                 subprocess.run(
@@ -2560,38 +2567,36 @@ class InputTests(KubernetesTest):
         )
 
     def test_each_variable_takes_the_fact_the_fleet_gives_it(self):
-        found = kubernetes_target.inputs(self.rig.env)
+        found = k8s_inputs.inputs(self.rig.env)
         self.assertEqual(
             set(found), {n for n, f in KUBERNETES_GRAPH.facts.items() if f.kind == "input"}
         )
         for name, value in self.rig.env.items():
-            fact = kubernetes_target.fact_of(name)
+            fact = k8s_inputs.fact_of(name)
             if fact is None or name == kubernetes_target.FLEET_UID:
                 continue
             with self.subTest(name):
-                changed = kubernetes_target.inputs({**self.rig.env, name: value})
+                changed = k8s_inputs.inputs({**self.rig.env, name: value})
                 self.assertEqual(changed[fact].digest, found[fact].digest)
                 moved = {
                     other
-                    for other, digest in kubernetes_target.inputs(
+                    for other, digest in k8s_inputs.inputs(
                         {**self.rig.env, name: edit(name, value)}, policy=WIDE
                     ).items()
                     if digest.digest != found[other].digest
                 }
                 self.assertEqual(moved, {fact})
+        self.assertEqual(k8s_inputs.fact_of("NARWHAL_KUBERNETES_API_KEY_SECRET"), "credential")
         self.assertEqual(
-            kubernetes_target.fact_of("NARWHAL_KUBERNETES_API_KEY_SECRET"), "credential"
-        )
-        self.assertEqual(
-            kubernetes_target.fact_of(fleet_resource.CONTROL_TOKEN_SECRET_ENV),
+            k8s_inputs.fact_of(fleet_resource.CONTROL_TOKEN_SECRET_ENV),
             "control_credential",
         )
-        self.assertEqual(kubernetes_target.fact_of("NARWHAL_KUBERNETES_FLEET_UID"), "cluster")
-        self.assertEqual(kubernetes_target.fact_of("NARWHAL_KUBECTL"), "cluster")
-        self.assertEqual(kubernetes_target.fact_of("NARWHAL_KUBERNETES_ROUTERS"), "router")
-        self.assertEqual(kubernetes_target.fact_of("NARWHAL_ROUTER_URL"), "router")
-        self.assertEqual(kubernetes_target.fact_of("NARWHAL_RDMA_GID_INDEX"), "fabric_test")
-        self.assertIsNone(kubernetes_target.fact_of("NARWHAL_STAGE_PROFILE_TIMEOUT_SECONDS"))
+        self.assertEqual(k8s_inputs.fact_of("NARWHAL_KUBERNETES_FLEET_UID"), "cluster")
+        self.assertEqual(k8s_inputs.fact_of("NARWHAL_KUBECTL"), "cluster")
+        self.assertEqual(k8s_inputs.fact_of("NARWHAL_KUBERNETES_ROUTERS"), "router")
+        self.assertEqual(k8s_inputs.fact_of("NARWHAL_ROUTER_URL"), "router")
+        self.assertEqual(k8s_inputs.fact_of("NARWHAL_RDMA_GID_INDEX"), "fabric_test")
+        self.assertIsNone(k8s_inputs.fact_of("NARWHAL_STAGE_PROFILE_TIMEOUT_SECONDS"))
 
     def test_the_admins_volume_policy_refuses_a_model_volume_it_does_not_allow(self):
         host = {
@@ -2601,12 +2606,12 @@ class InputTests(KubernetesTest):
             ),
         }
         with self.assertRaises(kubernetes_target.InputError) as raised:
-            kubernetes_target.inputs(host)
+            k8s_inputs.inputs(host)
         self.assertTrue(any("modelVolumeSources" in p for p in raised.exception.problems))
         allowed = VolumePolicy(sources=("hostPath",), host_path_prefixes=("/srv/models",))
-        kubernetes_target.inputs(host, policy=allowed)
+        k8s_inputs.inputs(host, policy=allowed)
         with self.assertRaises(kubernetes_target.InputError):
-            kubernetes_target.inputs(
+            k8s_inputs.inputs(
                 {**host, "NARWHAL_KUBERNETES_MODEL_VOLUME": '{"hostPath": {"path": "/etc"}}'},
                 policy=allowed,
             )
@@ -2715,7 +2720,7 @@ class ColocatedTests(KubernetesTest):
             with self.subTest(ports=ports):
                 self.colocate(ports)
                 with self.assertRaisesRegex(kubernetes_target.InputError, overlap):
-                    kubernetes_target.inputs(self.rig.env)
+                    k8s_inputs.inputs(self.rig.env)
 
     def test_a_port_in_the_engines_own_ucx_port_range_is_refused(self):
         for ports, what in (
@@ -2734,14 +2739,14 @@ class ColocatedTests(KubernetesTest):
                     kubernetes_target.InputError,
                     f"engine-2: its {what} lies in its UCX TCP port range",
                 ):
-                    kubernetes_target.inputs(env)
+                    k8s_inputs.inputs(env)
 
     def test_a_port_the_fabric_jobs_listen_on_is_refused(self):
         self.colocate({**OWN_PORTS, "engine": 5201})
         with self.assertRaisesRegex(
             kubernetes_target.InputError, "engine port holds NARWHAL_FABRIC_TEST_PORT 5201"
         ):
-            kubernetes_target.inputs(self.rig.env)
+            k8s_inputs.inputs(self.rig.env)
 
 
 class DerivedTopologyTests(KubernetesTest):
@@ -3522,7 +3527,7 @@ class RbacTests(KubernetesTest):
         }
         used = set()
         for verb, group, resource in self.rig.requests:
-            for needed in kubernetes_target.VERBS[verb]:
+            for needed in cluster_client.VERBS[verb]:
                 used.add((needed, group, resource))
         self.assertLessEqual(used, granted)
         resources = {resource for _, _, resource in self.rig.requests}
@@ -3611,7 +3616,7 @@ class ModelFetchTests(KubernetesTest):
 
     def test_a_path_source_is_refused_on_a_cluster(self):
         with self.assertRaisesRegex(Exception, "hf:// or s3://"):
-            kubernetes_target.inputs(
+            k8s_inputs.inputs(
                 {
                     **{
                         k: v
@@ -3642,13 +3647,13 @@ class KubectlClusterTests(unittest.TestCase):
         self.kubectl.write_text(script)
         self.kubectl.chmod(stat.S_IRWXU)
 
-    def cluster(self) -> kubernetes_target.KubectlCluster:
+    def cluster(self) -> cluster_client.KubectlCluster:
         env = {
-            kubernetes_target.NAMESPACE: NAMESPACE,
-            kubernetes_target.KUBECTL: str(self.kubectl),
-            kubernetes_target.CONTEXT: "admin@cluster",
+            cluster_client.NAMESPACE: NAMESPACE,
+            cluster_client.KUBECTL: str(self.kubectl),
+            cluster_client.CONTEXT: "admin@cluster",
         }
-        return kubernetes_target.KubectlCluster(env, self.root / "logs")
+        return cluster_client.KubectlCluster(env, self.root / "logs")
 
     def last(self) -> str:
         return self.calls.read_text().splitlines()[-1]

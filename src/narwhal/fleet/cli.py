@@ -21,7 +21,7 @@ import httpx
 
 from .. import command_results as results
 from ..cli_support import failure, positive_seconds
-from ..deployment.kubernetes_fleet import MAX_DEADLINE_SECONDS
+from ..deployment.kubernetes.fleet import MAX_DEADLINE_SECONDS
 from ..runtime.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
 from . import actions, record
 from .routers import NoController, RouterClient
@@ -162,14 +162,13 @@ def add_commands(commands: Any) -> None:
 
 def _defaults(args: argparse.Namespace) -> None:
     """Set the fleet file and run directory that narwhal deploy uses by default."""
-    from ..deployment import cli as deploy_cli
-    from ..deployment import deploy_init
+    from ..deployment import command_rows, deploy_init
 
     named = args.router or getattr(args, "namespace", None) or args.run is not None
     if args.fleet is None and not named and Path(deploy_init.FLEET_FILE).is_file():
         args.fleet = Path(deploy_init.FLEET_FILE)
     if args.run is None and args.fleet is not None and args.fleet.is_file():
-        run = deploy_cli._default_run(args)
+        run = command_rows.default_run(args)
         if run.is_dir():
             args.run = run
 
@@ -424,11 +423,13 @@ def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
 
 
 def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
-    from ..deployment import fleet_resource, fleet_spec, kubernetes_cli, kubernetes_target
+    from ..deployment import fleet_resource, fleet_spec
+    from ..deployment.kubernetes import cli as kubernetes_cli
+    from ..deployment.kubernetes import cluster as cluster_client
     from ..deployment.runner import check_directory
 
     env = fleet_spec.workstation(os.environ)
-    namespace = _loaded(args).get(kubernetes_target.NAMESPACE)
+    namespace = _loaded(args).get(cluster_client.NAMESPACE)
     if args.namespace and namespace and args.namespace != namespace:
         raise ValueError(
             f"--namespace {args.namespace} differs from the fleet file's metadata.namespace; "
@@ -439,7 +440,7 @@ def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
     if args.run is not None:
         directory = args.run.resolve()
         check_directory(directory)
-        followed = kubernetes_cli.Session(directory, {**env, kubernetes_target.NAMESPACE: ""})
+        followed = kubernetes_cli.Session(directory, {**env, cluster_client.NAMESPACE: ""})
         bound = followed.binding()
         if bound is None:
             raise ValueError(
@@ -447,12 +448,12 @@ def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
                 "directory narwhal deploy run --target kubernetes made"
             )
         namespace = namespace or str(bound.get("namespace") or "")
-        session = kubernetes_cli.Session(directory, {**env, kubernetes_target.NAMESPACE: namespace})
+        session = kubernetes_cli.Session(directory, {**env, cluster_client.NAMESPACE: namespace})
         session.check_bound(session.live())
     else:
         logs = Path("runs") / f"access-{uuid.uuid4().hex}" / kubernetes_cli.KUBECTL_LOGS
         session = kubernetes_cli.Session(
-            Path("runs"), {**env, kubernetes_target.NAMESPACE: str(namespace)}, logs=logs.resolve()
+            Path("runs"), {**env, cluster_client.NAMESPACE: str(namespace)}, logs=logs.resolve()
         )
     request, document = session.fleet_request(
         args.action,
@@ -609,7 +610,8 @@ def run(args: argparse.Namespace) -> int:
     context = f"fleet {args.action}"
     timeout = args.timeout or TIMEOUT_SECONDS
     started = datetime.now(UTC).isoformat()
-    from ..deployment import kubernetes_cli, kubernetes_target
+    from ..deployment.kubernetes import cli as kubernetes_cli
+    from ..deployment.kubernetes import target as kubernetes_target
     from ..deployment.runner import RunLocked
 
     try:

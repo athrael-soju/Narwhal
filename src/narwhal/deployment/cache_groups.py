@@ -8,14 +8,17 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .fabric_budget import TRANSFER_SCHEMA
 from .launch_engine.backend import cache_capture, launcher, transfer_measurement
 from .launch_engine.evidence import evidence_directory, write_json
 from .launch_engine.runtime import digest
+
+if TYPE_CHECKING:
+    from .runner import StageContext
 
 SCHEMA = "narwhal.cache-groups"
 EVIDENCE = "cache-groups.json"
@@ -238,3 +241,37 @@ def _geometry(
     if role in layouts:
         return layout_geometry(role, evidence, inputs, launch_sha256), path
     return transfer_geometry(role, evidence, launch_sha256), path
+
+
+def captured(
+    context: StageContext, backend_name: str | None, engines: Sequence[str]
+) -> tuple[dict[str, Path], dict[str, Path]]:
+    """Return each engine's cache layout and transfer record, where its backend writes them."""
+    backend = launcher(backend_name)
+    layouts, transfers = {}, {}
+    for role in engines:
+        if cache_capture(backend) is not None:
+            layouts[role] = context.outputs("cache-capture", role) / "cache-layout.json"
+        if transfer_measurement(backend) is not None:
+            transfers[role] = (
+                context.outputs("transfer-measure", role) / "transfer" / "transfer.json"
+            )
+    return layouts, transfers
+
+
+def representative_layout(context: StageContext, role: str) -> str | None:
+    """Return the KV cache layout the representative of `role`'s cache group resolved."""
+    groups = json.loads((context.outputs("cache-groups") / EVIDENCE).read_text())["groups"]
+    group = next(group for group in groups if role in group["roles"])
+    representative = group["representative"]
+    if representative == role:
+        return None
+    try:
+        source = context.outputs("cache-capture", representative) / "cache-layout.json"
+    except KeyError:
+        return None
+    names = {rank.get("kv_cache_layout") for rank in json.loads(source.read_text())["ranks"]}
+    names.discard(None)
+    if len(names) != 1:
+        return None
+    return str(names.pop())

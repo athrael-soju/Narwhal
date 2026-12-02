@@ -12,7 +12,6 @@ import re
 import secrets
 import shlex
 import shutil
-import subprocess
 import tempfile
 import threading
 import time
@@ -20,13 +19,12 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol, TypeVar, cast
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from narwhal import provenance
 from narwhal.contracts import canonical_digest
 from narwhal.engines.attestation import AttestationDocument, launch_digest
-from narwhal.runtime import kubernetes_api
 from narwhal.runtime.kubernetes_api import (
     CONFIG_MAP,
     DEPLOYMENT,
@@ -36,27 +34,24 @@ from narwhal.runtime.kubernetes_api import (
     POD,
     SERVICE,
     STATEFUL_SET,
-    ApiClient,
     Conflict,
     Kind,
     KubernetesError,
     LogTooLarge,
-    NotFound,
     OutcomeUnknown,
     Unavailable,
 )
 from narwhal.runtime.lease import holder_router
 
-from ..redaction import redact_secrets
-from ..runtime.control_token import BASE64URL_CHARACTERS, GENERATE, HEX_DIGITS, ROUTER_TOKEN_ENV
-from . import (
+from ...redaction import redact_secrets
+from ...runtime.control_token import BASE64URL_CHARACTERS, GENERATE, HEX_DIGITS, ROUTER_TOKEN_ENV
+from .. import (
     cache_groups,
     deployment_status,
     discovery,
     fabric,
     fleet_resource,
     kubernetes_gate,
-    kubernetes_objects,
     model_fetch,
     release_manifest,
     remote,
@@ -65,39 +60,28 @@ from . import (
     run_record,
     topology,
 )
-from .attestation_contract.pod_engine import CONTAINERS
-from .deploy_graph import CACHE_CAPTURE, EDGE, ENGINE, GROUP, MODEL_FETCH, TRANSFER_MEASUREMENT
-from .engine_launch import check_hardware, load_launches, profiling_limits
-from .fleet_resource import (
+from ..attestation_contract.pod_engine import CONTAINERS
+from ..deploy_graph import CACHE_CAPTURE, EDGE, ENGINE, GROUP, MODEL_FETCH, TRANSFER_MEASUREMENT
+from ..engine_launch import check_hardware, load_launches, profiling_limits
+from ..fleet_resource import (
     CONTROL_TOKEN_SECRET_ENV,
     ENGINE_KEY_SECRET,
     FABRIC_IMAGE_ENV,
-    FLEET_UID_ENV,
     HAPROXY_ENV,
     HAPROXY_IMAGE_ENV,
-    MODEL_TOKEN_SECRET_ENV,
-    NODE_COUNT_ENV,
-    NODE_SELECTOR_ENV,
     ROUTER_TOKEN_SECRET,
     ROUTERS_ENV,
-    TOLERATIONS_ENV,
     VolumePolicy,
-    check_model_volume,
     spec_env,
-    variable_fact,
 )
-from .fleet_resource import MAX_ENGINES as MAX_NODE_COUNT
-from .graph import INPUT as INPUT_FACT
-from .hosts import HOST_CAUSE, SSH, Host
-from .inputs import InputError, limits_slo, settings
-from .inputs import recovery_url as recovery_url
-from .inspection_probe import SHARED
-from .kubernetes_graph import KUBERNETES_GRAPH
-from .kubernetes_objects import GateJob, Owner, controlled
-from .launch_engine import checkpoint as checkpoint_manifest
-from .launch_engine import engine_set
-from .launch_engine.accelerators import HCA_COUNTERS_MISSING
-from .launch_engine.backend import (
+from ..hosts import HOST_CAUSE, Host
+from ..inputs import InputError, limits_slo, node_number, settings
+from ..inputs import recovery_url as recovery_url
+from ..inspection_probe import SHARED
+from ..launch_engine import checkpoint as checkpoint_manifest
+from ..launch_engine import engine_set
+from ..launch_engine.accelerators import HCA_COUNTERS_MISSING
+from ..launch_engine.backend import (
     CacheRegistration,
     ModelFormats,
     cache_capture,
@@ -106,25 +90,20 @@ from .launch_engine.backend import (
     plan_launcher,
     transfer_measurement,
 )
-from .launch_engine.kubernetes import (
+from ..launch_engine.kubernetes import (
     API_KEY_SECRET_ENV,
     CHECKED_ANNOTATION,
     POD_RECORDS,
-    RUN_AS_GROUP_ENV,
-    RUN_AS_USER_ENV,
-    SERVICE_ACCOUNT_ENV,
     SIDECAR_IMAGE_ENV,
-    SIDECAR_USER_ENV,
     api_key_secret,
     run_as,
-    sidecar_user,
 )
-from .launch_engine.plan import API_KEY_ENV, gpu_transport
-from .private_files import replace_private, write_private
-from .reuse import Read, host_fingerprint
-from .role_env import HELPER_DIRECTORY, helpers, read_environment, select_values, write_environment
-from .run_record import PASSED, key
-from .runner import (
+from ..launch_engine.plan import API_KEY_ENV, gpu_transport
+from ..private_files import replace_private, write_private
+from ..reuse import Read, host_fingerprint
+from ..role_env import HELPER_DIRECTORY, helpers, read_environment, select_values, write_environment
+from ..run_record import PASSED, key
+from ..runner import (
     Cancelled,
     Held,
     Input,
@@ -137,54 +116,59 @@ from .runner import (
     Unobserved,
     check_directory,
 )
-from .stages import StageTimeout
-from .topology import GONE, SERVING_ENGINES, node_not_ready
+from ..stages import StageTimeout
+from ..topology import GONE, SERVING_ENGINES, node_not_ready
+from . import objects as kubernetes_objects
+from .cluster import (
+    NAMESPACE,
+    Answered,
+    Cluster,
+    KubectlCluster,
+)
+from .graph import KUBERNETES_GRAPH
+from .inputs import (
+    _ENGINE_PORTS,
+    ENGINE_ACCOUNT,
+    FLEET_UID,
+    GPU_RESOURCE,
+    MODEL,
+    MODEL_VOLUME,
+    POD_INPUTS,
+    RDMA_RESOURCE,
+    RUN_AS_GROUP,
+    RUN_AS_USER,
+    RUNTIME_CLASS,
+    SIDECAR_USER,
+    STATE,
+    STATE_CLAIM,
+    _object,
+    control_token_secret,
+    engine_backend_name,
+    engine_nodes,
+    model_source,
+    model_token_secret,
+    node_choice,
+    offered_gpu,
+    port_problems,
+    selected_nodes,
+    target_env,
+    tolerations,
+    transport_problems,
+)
+from .inputs import inputs as inputs
+from .objects import GateJob, Owner, controlled
 
 TARGET = "kubernetes"
 LAST_STAGE = "router-start"
 
-NAMESPACE = fleet_resource.NAMESPACE_ENV
-FLEET_UID = FLEET_UID_ENV
-CONTEXT = "NARWHAL_KUBERNETES_CONTEXT"
-KUBECTL = "NARWHAL_KUBECTL"
-STATE_CLAIM = fleet_resource.STATE_CLAIM_ENV
-GPU_RESOURCE = "NARWHAL_KUBERNETES_GPU_RESOURCE"
-RDMA_RESOURCE = "NARWHAL_KUBERNETES_RDMA_RESOURCE"
-MODEL_VOLUME = "NARWHAL_KUBERNETES_MODEL_VOLUME"
-RUNTIME_CLASS = "NARWHAL_KUBERNETES_RUNTIME_CLASS"
-ENGINE_ACCOUNT = SERVICE_ACCOUNT_ENV
-SIDECAR_USER = SIDECAR_USER_ENV
-RUN_AS_USER = RUN_AS_USER_ENV
-RUN_AS_GROUP = RUN_AS_GROUP_ENV
-WORKSTATION_INPUTS = (CONTEXT, KUBECTL)
 RUNTIME_CHECK_CONTAINER = "runtime-check"
 
-POD_INPUTS = (
-    GPU_RESOURCE,
-    RDMA_RESOURCE,
-    MODEL_VOLUME,
-    RUNTIME_CLASS,
-    API_KEY_SECRET_ENV,
-    ENGINE_ACCOUNT,
-    SIDECAR_IMAGE_ENV,
-    SIDECAR_USER,
-    RUN_AS_USER,
-    RUN_AS_GROUP,
-)
-NODE_NAME = re.compile(r"NARWHAL_NODE_([1-9][0-9]*)_KUBERNETES_NODE")
-DNS_NAME = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
-DNS_LABEL = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
-FILE_KEY = re.compile(r"[-._A-Za-z0-9]{1,253}")
-DIGEST = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
-UID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 FLEET = Kind(
     fleet_resource.GROUP, fleet_resource.VERSION, fleet_resource.KIND, fleet_resource.PLURAL
 )
 
-STATE = "/narwhal-state"
 INPUT = "/narwhal-input"
-MODEL = "/model"
 ROUTER_HOME = "/narwhal-router"
 ROUTERS = kubernetes_objects.ROUTER_PODS
 LIMITS_FILES = (
@@ -195,10 +179,6 @@ LIMITS_FILES = (
 )
 # The first three LIMITS_FILES: a router reads no profile sample.
 ROUTER_FILES = LIMITS_FILES[:3]
-# HAProxy forwards only the serving routes, so a router's own address stands for the router.
-ROUTER_URL = (
-    f"http://{ROUTERS[0]}.{kubernetes_objects.ROUTER_SERVICE}:{kubernetes_objects.ROUTER_PORT}"
-)
 ROUTER_COMPONENT = "router"
 REMOTE_DIR = "/tmp/narwhal-in"
 ENGINE_CONTAINER = "engine"
@@ -241,7 +221,6 @@ LOG_TRIES = 5
 BACKOFF_SECONDS = 30.0
 PUBLISH_SECONDS = 900
 # A gate's log is read whole. The kubelet rotates a container log at 10 MiB by default.
-LOG_BYTES = kubernetes_api.LOG_MAX_BYTES
 WRITE_TRIES = 3
 
 # The list omits CreateContainerError, because the runtime also gives it for passing causes.
@@ -250,26 +229,6 @@ IMAGE_FAILURES = ("ErrImagePull", "ImagePullBackOff")
 DISRUPTIONS = ("Evicted", "Terminated", "Shutdown", "NodeShutdown", "Preempting")
 
 _COMPLETION_PROMPT = "Return one sentence about narwhals."
-_FABRIC_TEST = re.compile(r"NARWHAL_(FABRIC_TEST_PORT|(NODE_[1-9][0-9]*_)?RDMA_.*)")
-SSH_ONLY = (
-    "NARWHAL_STANDBY_ROUTER_SSH",
-    "NARWHAL_STANDBY_ROUTER_URL",
-    "NARWHAL_LOAD_BALANCER_SSH",
-    "NARWHAL_LOAD_BALANCER_URL",
-    "NARWHAL_WITNESS_SSH",
-    "NARWHAL_WITNESS_URL",
-    "NARWHAL_HAPROXY_IMAGE",
-    "NARWHAL_FLEET_NAME",
-    "NARWHAL_ALERTMANAGER_URL",
-    "NARWHAL_GRAFANA_BIND_ADDRESS",
-    "NARWHAL_PROMETHEUS_LISTEN_ADDRESS",
-    "NARWHAL_TARGETS_URL",
-)
-_NOT_INPUTS = re.compile(
-    r"NARWHAL_(HOSTS|FLEET|LAUNCH_CONFIG|STAGE_.*_TIMEOUT_SECONDS|STAGE_TIMEOUT_SECONDS"
-    r"|STAGE_CLEANUP_GRACE_SECONDS|STAGE_KILL_GRACE_SECONDS|TRIAL_.*)"
-)
-_ROUTER_INPUTS = ("NARWHAL_ROUTER_URL",)
 
 KEY_CHECK = "key-check"
 CREDENTIAL_FILE = "credential.json"
@@ -300,8 +259,6 @@ _wall: Callable[[], float] = time.time
 
 
 ClusterError = KubernetesError
-
-_T = TypeVar("_T")
 
 
 class GateFailed(remote.StepFailed):
@@ -491,289 +448,6 @@ RULES: tuple[dict[str, Any], ...] = (
 CLUSTER_RULES: tuple[dict[str, Any], ...] = (
     {"apiGroups": [""], "resources": ["nodes"], "verbs": ["get"]},
 )
-# A server-side apply that makes an object needs `create` as well as `patch`.
-VERBS = {
-    "get": ("get",),
-    "list": ("list",),
-    "create": ("create",),
-    "apply": ("create", "patch"),
-    "patch": ("patch",),
-    "delete": ("delete",),
-    "log": ("get",),
-}
-
-
-class Cluster(Protocol):
-    """The API verbs the actions use, on plain dictionaries, in the fleet's namespace.
-
-    `get` returns None for an object that does not exist, and `delete` returns False.
-    A write raises `Conflict` for an existing name, `OutcomeUnknown` when it may have taken effect.
-    """
-
-    namespace: str
-
-    def get(self, kind: Kind, name: str) -> dict[str, Any] | None: ...
-
-    def list(self, kind: Kind, labels: Mapping[str, str] | None = None) -> list[dict[str, Any]]: ...
-
-    def create(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]: ...
-
-    def apply(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]: ...
-
-    def patch(
-        self, kind: Kind, name: str, operations: Sequence[Mapping[str, Any]]
-    ) -> dict[str, Any]: ...
-
-    def delete(self, kind: Kind, name: str, *, uid: str | None = None) -> bool: ...
-
-    def log(self, pod: str, container: str) -> bytes: ...
-
-
-def _typed(kind: Kind, items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """List items with their apiVersion and kind, which the API leaves off them."""
-    return [{"apiVersion": kind.api_version, "kind": kind.kind, **dict(item)} for item in items]
-
-
-class ApiCluster:
-    """A `Cluster` over the API client, as the fleet controller reaches its own namespace."""
-
-    def __init__(self, client: ApiClient) -> None:
-        self.client = client
-        self.namespace = client.namespace
-
-    def get(self, kind: Kind, name: str) -> dict[str, Any] | None:
-        return self.client.get(kind, name)
-
-    def list(self, kind: Kind, labels: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
-        return _typed(kind, self.client.list(kind, labels=labels).items)
-
-    def create(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
-        return self.client.create(kind, obj)
-
-    def apply(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
-        return self.client.apply(kind, obj, force=True)
-
-    def patch(
-        self, kind: Kind, name: str, operations: Sequence[Mapping[str, Any]]
-    ) -> dict[str, Any]:
-        return self.client.patch(kind, name, operations)
-
-    def delete(self, kind: Kind, name: str, *, uid: str | None = None) -> bool:
-        return self.client.delete(kind, name, propagation=kubernetes_objects.BACKGROUND, uid=uid)
-
-    def log(self, pod: str, container: str) -> bytes:
-        return self.client.log(pod, container=container, limit_bytes=LOG_BYTES)
-
-
-class Answered:
-    """A `Cluster` that calls `answered()` after each request the API server answers."""
-
-    def __init__(self, cluster: Cluster, answered: Callable[[], None]) -> None:
-        self.cluster = cluster
-        self.answered = answered
-        self.namespace = cluster.namespace
-
-    def _call(self, call: Callable[[], _T]) -> _T:
-        try:
-            found = call()
-        except KubernetesError as error:
-            if error.code and not isinstance(error, Unavailable | OutcomeUnknown):
-                self.answered()
-            raise
-        self.answered()
-        return found
-
-    def get(self, kind: Kind, name: str) -> dict[str, Any] | None:
-        return self._call(lambda: self.cluster.get(kind, name))
-
-    def list(self, kind: Kind, labels: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
-        return self._call(lambda: self.cluster.list(kind, labels))
-
-    def create(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
-        return self._call(lambda: self.cluster.create(kind, obj))
-
-    def apply(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
-        return self._call(lambda: self.cluster.apply(kind, obj))
-
-    def patch(
-        self, kind: Kind, name: str, operations: Sequence[Mapping[str, Any]]
-    ) -> dict[str, Any]:
-        return self._call(lambda: self.cluster.patch(kind, name, operations))
-
-    def delete(self, kind: Kind, name: str, *, uid: str | None = None) -> bool:
-        return self._call(lambda: self.cluster.delete(kind, name, uid=uid))
-
-    def log(self, pod: str, container: str) -> bytes:
-        return self._call(lambda: self.cluster.log(pod, container))
-
-
-def in_cluster(env: Mapping[str, str], logs: Path) -> Cluster:
-    """Return the cluster as the pod this runs in reaches it, through its ServiceAccount."""
-    del env, logs
-    connection = kubernetes_api.in_cluster()
-    return ApiCluster(ApiClient(connection, field_manager=kubernetes_objects.MANAGER))
-
-
-class KubectlCluster:
-    """A `Cluster` through `kubectl` on a workstation, each call logged under `logs`."""
-
-    def __init__(self, env: Mapping[str, str], logs: Path) -> None:
-        self.namespace = env.get(NAMESPACE, "")
-        self.context = env.get(CONTEXT, "")
-        self.kubectl_path = env.get(KUBECTL) or "kubectl"
-        self.log_dir = logs
-        self._count = 0
-
-    def _run(self, argv: list[str], data: str | None, timeout: float, *, write: bool) -> str:
-        self.log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self._count += 1
-        log = self.log_dir / f"{self._count:03d}-kubectl-{argv[1]}.log"
-        try:
-            result = subprocess.run(
-                argv,
-                input=data,
-                stdin=None if data is not None else subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            write_private(log, f"$ {shlex.join(argv)}\ntimed out after {timeout:g}s\n".encode())
-            raise _kubectl_error(argv, 124, "timed out", log, write=write) from None
-        write_private(
-            log, f"$ {shlex.join(argv)}\nexit {result.returncode}\n{result.stderr}".encode()
-        )
-        if result.returncode:
-            raise _kubectl_error(
-                argv, result.returncode, result.stderr or result.stdout, log, write=write
-            )
-        return result.stdout
-
-    def kubectl(
-        self, *args: str, data: str | None = None, timeout: float = 120, write: bool = False
-    ) -> str:
-        context = ["--context", self.context] if self.context else []
-        argv = [self.kubectl_path, *args[:1], *context, "--namespace", self.namespace, *args[1:]]
-        return self._run(argv, data, timeout, write=write)
-
-    @staticmethod
-    def _resource(kind: Kind) -> str:
-        return f"{kind.plural}.{kind.group}" if kind.group else kind.plural
-
-    def get(self, kind: Kind, name: str) -> dict[str, Any] | None:
-        output = self.kubectl(
-            "get", self._resource(kind), name, "--ignore-not-found", "--output", "json"
-        )
-        return json.loads(output) if output.strip() else None
-
-    def list(self, kind: Kind, labels: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
-        selector = ",".join(f"{name}={value}" for name, value in sorted((labels or {}).items()))
-        args = ["get", self._resource(kind), "--output", "json"]
-        if selector:
-            args += ["--selector", selector]
-        return _typed(kind, json.loads(self.kubectl(*args))["items"])
-
-    def create(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
-        output = self.kubectl(
-            "create", "--filename", "-", "--output", "json", data=json.dumps(obj), write=True
-        )
-        return dict(json.loads(output))
-
-    def apply(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
-        output = self.kubectl(
-            "apply",
-            "--server-side",
-            "--force-conflicts",
-            f"--field-manager={kubernetes_objects.MANAGER}",
-            "--filename",
-            "-",
-            "--output",
-            "json",
-            data=json.dumps(obj),
-            write=True,
-        )
-        return dict(json.loads(output))
-
-    def patch(
-        self, kind: Kind, name: str, operations: Sequence[Mapping[str, Any]]
-    ) -> dict[str, Any]:
-        output = self.kubectl(
-            "patch",
-            self._resource(kind),
-            name,
-            "--type",
-            "json",
-            "--patch",
-            json.dumps(list(operations)),
-            "--output",
-            "json",
-            write=True,
-        )
-        return dict(json.loads(output))
-
-    def delete(self, kind: Kind, name: str, *, uid: str | None = None) -> bool:
-        if uid is not None:
-            options = {
-                "apiVersion": "v1",
-                "kind": "DeleteOptions",
-                "propagationPolicy": "Background",
-                "preconditions": {"uid": uid},
-            }
-            try:
-                self.kubectl(
-                    "delete",
-                    "--raw",
-                    f"{kind.path(self.namespace)}/{name}",
-                    "-f",
-                    "-",
-                    data=json.dumps(options),
-                    write=True,
-                )
-            except NotFound:
-                return False
-            return True
-        output = self.kubectl(
-            "delete",
-            self._resource(kind),
-            name,
-            "--ignore-not-found",
-            "--wait=false",
-            "--cascade=background",
-            write=True,
-        )
-        return bool(output.strip())
-
-    def log(self, pod: str, container: str) -> bytes:
-        output = self.kubectl(
-            "logs", f"pod/{pod}", "--container", container, f"--limit-bytes={LOG_BYTES + 1}"
-        )
-        data = output.encode()
-        if len(data) > LOG_BYTES:
-            raise LogTooLarge(0, "LogTooLarge", f"pod {pod} logged more than {LOG_BYTES} bytes")
-        return data
-
-
-def _kubectl_error(
-    argv: Sequence[str], status: int, cause: str, log: Path, *, write: bool
-) -> KubernetesError:
-    """Return the API error a failed kubectl reports, by the reason it prints."""
-    detail = cause.strip().splitlines()[-1] if cause.strip() else "no output"
-    message = f"{shlex.join(argv[:3])} exited {status}: {detail}; inspect {log}"
-    if "(AlreadyExists)" in cause or "(Conflict)" in cause:
-        return Conflict(409, "Conflict", message)
-    if "(NotFound)" in cause:
-        return NotFound(404, "NotFound", message)
-    lost = status == 124 or any(
-        text in cause for text in ("Unable to connect", "i/o timeout", "connection refused")
-    )
-    if lost:
-        if write:
-            return OutcomeUnknown(0, "OutcomeUnknown", f"{message}; read the object again")
-        return Unavailable(0, "Unavailable", message)
-    return KubernetesError(status, "KubectlFailed", message)
-
-
 KINDS = {kind.kind: kind for kind in (CONFIG_MAP, SERVICE, STATEFUL_SET, DEPLOYMENT, JOB, POD)}
 STOP_KINDS = (DEPLOYMENT, STATEFUL_SET, JOB, SERVICE, CONFIG_MAP)
 STOP_ORDER = (
@@ -1071,20 +745,6 @@ _FETCH = "python -m narwhal.deployment.attestation_contract.cli fetch"
 POD_COPY = "/tmp/narwhal-pod"
 
 
-def _node(role: str) -> int:
-    return int(role.split("-")[1])
-
-
-def engine_nodes(env: Mapping[str, str]) -> dict[str, str]:
-    """Each engine role and the Kubernetes node its pod runs on, in role order."""
-    found = {
-        f"engine-{match[1]}": value
-        for name, value in env.items()
-        if (match := NODE_NAME.fullmatch(name))
-    }
-    return dict(sorted(found.items(), key=lambda item: _node(item[0])))
-
-
 def node_loss_risks(nodes: Mapping[str, str]) -> list[str]:
     """Return, for each node whose loss leaves fewer than SERVING_ENGINES engines, what it leaves.
 
@@ -1106,7 +766,7 @@ def placement_roles(nodes: Mapping[str, str]) -> dict[str, str]:
     """Return the role discovery starts each engine role of `nodes` in."""
     grouped: dict[str, list[str]] = {}
     for role, node in nodes.items():
-        grouped.setdefault(node, []).append(f"n{_node(role)}")
+        grouped.setdefault(node, []).append(f"n{node_number(role)}")
     started = discovery.start_roles(list(grouped.values()))
     return {f"engine-{iid[1:]}": role for iid, role in started.items()}
 
@@ -1205,7 +865,7 @@ class EngineNodes:
     def rows(self) -> list[dict[str, Any]]:
         """One entry per engine for the deployment status: its iid, node and readiness."""
         return [
-            {"iid": f"n{_node(role)}", "node": node, "ready": node not in self.lost}
+            {"iid": f"n{node_number(role)}", "node": node, "ready": node not in self.lost}
             for role, node in self.nodes.items()
         ]
 
@@ -1244,91 +904,6 @@ class EngineNodes:
             "makes no other while the node may still run it, and the engine serves again when "
             "its node returns",
         )
-
-
-TRANSPORT = "TRANSFER_TRANSPORT"
-
-
-def target_env(env: Mapping[str, str]) -> dict[str, str]:
-    """Return the environment as the cluster's containers see it."""
-    return {
-        **env,
-        "NARWHAL_MODEL_DIR": MODEL,
-        "NARWHAL_RUN_DIR": env.get("NARWHAL_RUN_DIR") or STATE,
-        "NARWHAL_ROUTER_URL": env.get("NARWHAL_ROUTER_URL") or ROUTER_URL,
-    }
-
-
-def _object(env: Mapping[str, str], name: str) -> dict[str, Any]:
-    """Return a variable that holds one JSON object, as `spec_env` writes a fleet's blocks."""
-    try:
-        value = json.loads(env.get(name) or "{}")
-    except ValueError:
-        value = None
-    if not isinstance(value, dict):
-        raise ValueError(f"{name} must hold one JSON object")
-    return value
-
-
-def control_token_secret(env: Mapping[str, str]) -> dict[str, str]:
-    """Return the Secret and key that hold the routers' control token."""
-    if env.get(ROUTER_TOKEN_ENV):
-        raise ValueError(
-            f"{ROUTER_TOKEN_ENV} holds the router control token; the routers read it from the "
-            f"Secret {CONTROL_TOKEN_SECRET_ENV} names, so unset it"
-        )
-    name, _, key = env.get(CONTROL_TOKEN_SECRET_ENV, "").partition("/")
-    if not DNS_NAME.fullmatch(name) or len(name) > 253 or not FILE_KEY.fullmatch(key):
-        raise ValueError(
-            f"set {CONTROL_TOKEN_SECRET_ENV} to <secret name>/<key>, the Secret that holds the "
-            "router control token: spec.controlTokenSecret"
-        )
-    if f"{name}/{key}" == env.get(API_KEY_SECRET_ENV):
-        raise ValueError(fleet_resource.SHARED_SECRET)
-    return {"name": name, "key": key}
-
-
-def model_token_secret(env: Mapping[str, str]) -> dict[str, str] | None:
-    """Return the Secret and key of the model fetch's token, or None for a source without one."""
-    value = env.get(MODEL_TOKEN_SECRET_ENV, "")
-    if not value:
-        return None
-    name, _, key = value.partition("/")
-    if not DNS_NAME.fullmatch(name) or len(name) > 253 or not FILE_KEY.fullmatch(key):
-        raise ValueError(
-            f"set {MODEL_TOKEN_SECRET_ENV} to <secret name>/<key>, the Secret that holds the "
-            "model token: spec.engines.model.fetch.tokenSecret"
-        )
-    return {"name": name, "key": key}
-
-
-def model_source(env: Mapping[str, str]) -> model_fetch.Source | None:
-    """Return the source the model Job fetches from, or None when the fleet names none.
-
-    Raises `ValueError` for a source a Job cannot reach: a path is on SSH hosts only.
-    """
-    found = model_fetch.source({k: v for k, v in env.items() if k != model_fetch.TOKEN_ENV})
-    if found is not None and found.kind not in (model_fetch.HUB, model_fetch.OBJECT):
-        raise ValueError(
-            "spec.engines.model.fetch.source: a Kubernetes fleet fetches from hf:// or s3://; "
-            "stage a checkpoint at a path in the model volume by hand"
-        )
-    if found is None and env.get(MODEL_TOKEN_SECRET_ENV):
-        raise ValueError("spec.engines.model.fetch.tokenSecret needs a source")
-    return found
-
-
-def fact_of(name: str) -> str | None:
-    """Return the input fact a variable belongs to, or None for a variable that is no input."""
-    if not name.startswith("NARWHAL_") or _NOT_INPUTS.fullmatch(name) or name in SSH_ONLY:
-        return None
-    if name in WORKSTATION_INPUTS:
-        return "cluster"
-    if name in _ROUTER_INPUTS:
-        return "router"
-    if _FABRIC_TEST.fullmatch(name):
-        return "fabric_test"
-    return variable_fact(name)
 
 
 def settings_env(fleet: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[str, str]:
@@ -1422,11 +997,6 @@ GENERATED = {
 }
 
 
-def engine_backend_name(env: Mapping[str, str]) -> str:
-    """Return the engines' backend: the launch entry NARWHAL_ENGINE_BACKEND, else the default."""
-    return env.get("NARWHAL_ENGINE_BACKEND") or engine_backend().name
-
-
 def controller_defaults(env: dict[str, str], engine_images: Mapping[str, Any]) -> None:
     """Set what the controller gives a fleet that leaves it out."""
     for name, reference in GENERATED.items():
@@ -1446,316 +1016,6 @@ def generated_secrets(env: Mapping[str, str]) -> list[dict[str, str]]:
         )
         if env.get(name) == GENERATED[name]
     ]
-
-
-_LABEL_NAME = r"[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?"
-LABEL_KEY = re.compile(rf"([a-z0-9]([-a-z0-9.]{{0,251}}[a-z0-9])?/)?{_LABEL_NAME}")
-LABEL_VALUE = re.compile(rf"({_LABEL_NAME})?")
-
-
-def node_choice(env: Mapping[str, str]) -> tuple[int | None, dict[str, str]]:
-    """Return the fleet's nodeCount and nodeSelector, or None and {} for every Ready GPU node.
-
-    Raises `ValueError` naming the field that does not fit.
-    """
-    count = env.get(NODE_COUNT_ENV)
-    if count is not None and (not count.isdecimal() or not 1 <= int(count) <= MAX_NODE_COUNT):
-        raise ValueError(f"spec.engines.nodeCount must lie from 1 to {MAX_NODE_COUNT}")
-    selector = _object(env, NODE_SELECTOR_ENV)
-    bad = [
-        key
-        for key, value in selector.items()
-        if not LABEL_KEY.fullmatch(key) or not isinstance(value, str)
-        or not LABEL_VALUE.fullmatch(value)
-    ]  # fmt: skip
-    if bad:
-        raise ValueError(
-            f"spec.engines.nodeSelector: {', '.join(sorted(bad))} is not a node label key and value"
-        )
-    return (int(count) if count is not None else None), dict(selector)
-
-
-def tolerations(env: Mapping[str, str]) -> list[dict[str, Any]]:
-    """Return the fleet's `spec.engines.tolerations`, which the API server checked."""
-    try:
-        value = json.loads(env.get(TOLERATIONS_ENV) or "[]")
-    except ValueError:
-        value = None
-    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
-        raise ValueError(f"{TOLERATIONS_ENV} must hold a JSON list of tolerations")
-    return value
-
-
-def offered_gpu(nodes: Sequence[Mapping[str, Any]]) -> tuple[str, str]:
-    """Return the one `<domain>/gpu` extended resource the `nodes` offer, and a problem if several.
-
-    With none offered, the resource is empty and the node checks name what is missing.
-    """
-    offered = sorted(
-        {
-            name
-            for node in nodes
-            for name, amount in ((node.get("status") or {}).get("allocatable") or {}).items()
-            if name.endswith("/gpu") and str(amount).isdigit() and int(amount) > 0
-        }
-    )
-    if len(offered) > 1:
-        return "", (
-            f"the nodes offer the GPU resources {', '.join(offered)}; set "
-            "spec.engines.resources.gpu to the one the engines request"
-        )
-    return (offered[0] if offered else ""), ""
-
-
-def selected_nodes(
-    listed: Sequence[Mapping[str, Any]], selector: Mapping[str, str]
-) -> tuple[list[Mapping[str, Any]], list[str]]:
-    """Return the `listed` nodes that carry every label of `selector`, and a line for each other."""
-    if not selector:
-        return list(listed), []
-    kept, skipped = [], []
-    for node in listed:
-        labels = (node.get("metadata") or {}).get("labels") or {}
-        if all(labels.get(key) == value for key, value in selector.items()):
-            kept.append(node)
-        else:
-            skipped.append(f"node {node['metadata']['name']} does not match nodeSelector")
-    return kept, skipped
-
-
-def _check_model_volume(env: Mapping[str, str], policy: VolumePolicy) -> None:
-    source = json.loads(env[MODEL_VOLUME])
-    check_model_volume({"spec": {"engines": {"modelVolume": source}}}, policy)
-
-
-_PORT_RANGE = re.compile(r"([0-9]{1,5})-([0-9]{1,5})")
-_ENGINE_PORTS = (
-    ("ENGINE_PORT", "engine port"),
-    ("ATTEST_PORT", "attestation port"),
-    ("KV_SIDE_CHANNEL_PORT", "side channel port"),
-)
-
-
-def _overlaps(first: range, second: range) -> bool:
-    return first.start < second.stop and second.start < first.stop
-
-
-def port_problems(
-    env: Mapping[str, str], nodes: Mapping[str, str], *, named: bool = True
-) -> list[str]:
-    """Return what keeps the engines' pods from binding their ports.
-
-    `named` says whether the fleet places its engines with spec.engines.nodes.
-    """
-    problems: list[str] = []
-    remedy = (
-        "give each engine on one node its own ports in engines.nodes[].ports"
-        if named
-        else "leave engines.ports out of the fleet, and each engine takes its own ports"
-    )
-    taken: dict[str, list[tuple[str, str, range]]] = {}
-    test = env.get(fabric.TEST_PORT, "")
-    for role, node in nodes.items():
-        n = _node(role)
-        spans: list[tuple[str, range]] = []
-        for name, what in _ENGINE_PORTS:
-            value = discovery.value(env, n, name)
-            if not value.isdecimal() or not 1 <= int(value) <= 65535:
-                problems.append(f"{role}: set NARWHAL_{name} or NARWHAL_NODE_{n}_{name} to a port")
-                continue
-            port = int(value)
-            if any(port in span for _, span in spans):
-                problems.append(
-                    f"{role}: its engine, attestation and side channel ports must differ"
-                )
-            spans.append((what, range(port, port + 1)))
-        value = discovery.value(env, n, "UCX_TCP_PORT_RANGE")
-        bounds = _PORT_RANGE.fullmatch(value)
-        if bounds is None or not 1 <= int(bounds[1]) <= int(bounds[2]) <= 65535:
-            problems.append(
-                f"{role}: set NARWHAL_UCX_TCP_PORT_RANGE or NARWHAL_NODE_{n}_UCX_TCP_PORT_RANGE "
-                "to a port range LOW-HIGH"
-            )
-        else:
-            ucx = range(int(bounds[1]), int(bounds[2]) + 1)
-            for what, span in spans:
-                if _overlaps(span, ucx):
-                    problems.append(
-                        f"{role}: its {what} {span.start} lies in its UCX TCP port range "
-                        f"{value}, where UCX listeners take ports"
-                    )
-            spans.append(("UCX TCP port range", ucx))
-        for what, span in spans:
-            if test.isdecimal() and int(test) in span:
-                problems.append(
-                    f"{role}: its {what} holds {fabric.TEST_PORT} {test}, which the fabric Jobs "
-                    f"on node {node} listen on"
-                )
-            for other, other_what, other_span in taken.get(node, []):
-                if _overlaps(span, other_span):
-                    problems.append(
-                        f"{role} and {other} run on node {node}, and {role}'s {what} overlaps "
-                        f"{other}'s {other_what}; {remedy}"
-                    )
-        taken.setdefault(node, []).extend((role, what, span) for what, span in spans)
-    return problems
-
-
-def transport_problems(env: Mapping[str, str], nodes: Mapping[str, str]) -> list[str]:
-    """Return what keeps the engines' KV transport from serving on Kubernetes."""
-    problems: list[str] = []
-    named = {role: discovery.value(env, _node(role), TRANSPORT) for role in nodes}
-    problems.extend(
-        f"{role}: NARWHAL_TRANSFER_TRANSPORT is {value}, not ucx_rdma or ucx_tcp"
-        for role, value in named.items()
-        if value not in ("", "ucx_rdma", "ucx_tcp")
-    )
-    transports = {value or "ucx_tcp" for value in named.values()}
-    if len(transports) > 1:
-        problems.append(
-            "give every engine one NARWHAL_TRANSFER_TRANSPORT: the engine pods share one pod "
-            "template"
-        )
-    if "ucx_rdma" in transports and not env.get(RDMA_RESOURCE):
-        problems.append(f"set {RDMA_RESOURCE}; the ucx_rdma engine pods request its HCA")
-    return problems
-
-
-def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dict[str, Input]:
-    """Return the digest of every input fact of the Kubernetes graph, after checking each input.
-
-    Raises `InputError` naming every missing or malformed input, before the cluster is touched.
-    """
-    policy = policy or VolumePolicy()
-    problems: list[str] = []
-    env = target_env(env)
-    try:
-        settings(env)
-    except InputError as error:
-        problems.extend(error.problems)
-    if not DNS_LABEL.fullmatch(env.get(NAMESPACE, "")):
-        problems.append(f"set {NAMESPACE} to the namespace the fleet runs in")
-    if not UID.fullmatch(env.get(FLEET_UID, "")):
-        problems.append(f"set {FLEET_UID} to the uid of the NarwhalFleet this run deploys")
-    problems.extend(
-        f"set {name} to the {what} image by registry digest"
-        for name, what in (
-            (SIDECAR_IMAGE_ENV, "Narwhal"),
-            (FABRIC_IMAGE_ENV, "narwhal-host"),
-            (HAPROXY_IMAGE_ENV, "HAProxy"),
-        )
-        if not DIGEST.fullmatch(env.get(name, ""))
-    )
-    if not DNS_NAME.fullmatch(env.get(ENGINE_ACCOUNT, "")):
-        problems.append(
-            f"set {ENGINE_ACCOUNT} to the engines' ServiceAccount, which the chart makes"
-        )
-    for name in (ROUTERS_ENV, HAPROXY_ENV):
-        try:
-            block = _object(env, name)
-        except ValueError as error:
-            problems.append(str(error))
-            continue
-        if name == ROUTERS_ENV and "storageClassName" in block and "size" not in block:
-            problems.append(f"{ROUTERS_ENV}: {fleet_resource.ROUTER_CLAIM_SIZE}")
-    for check in (api_key_secret, run_as, sidecar_user, control_token_secret, model_token_secret):
-        try:
-            check(env)
-        except ValueError as error:
-            problems.append(str(error))
-    if env.get(API_KEY_ENV):
-        problems.append(
-            f"{API_KEY_ENV} holds the engine API key; the fleet reads it from the Secret "
-            f"{API_KEY_SECRET_ENV} names, so unset it"
-        )
-    nodes = engine_nodes(env)
-    try:
-        count, selector = node_choice(env)
-    except ValueError as error:
-        problems.append(str(error))
-    else:
-        if nodes and (count is not None or selector):
-            problems.append(
-                "spec.engines.nodes places every engine itself; leave out nodeCount and "
-                "nodeSelector"
-            )
-    if len(nodes) == 1:
-        problems.append("set NARWHAL_NODE_<n>_KUBERNETES_NODE for each engine, at least two")
-    if [_node(role) for role in nodes] != list(range(1, len(nodes) + 1)):
-        problems.append("number the engines' NARWHAL_NODE_<n>_KUBERNETES_NODE from 1, with no gap")
-    for role, node in nodes.items() or {"engine-1": ""}.items():
-        n = _node(role)
-        if node and not DNS_NAME.fullmatch(node):
-            problems.append(f"NARWHAL_NODE_{n}_KUBERNETES_NODE must name a Kubernetes node")
-        try:
-            if discovery.value(env, n, "MODEL_TREE_SHA256"):
-                discovery.expected_tree(env, n)
-        except ValueError as error:
-            problems.append(str(error))
-        if not DIGEST.fullmatch(discovery.value(env, n, "ENGINE_IMAGE")):
-            problems.append(
-                f"{role}: set spec.engines.image to an image by registry digest; neither the "
-                "release spec.release pins nor the narwhal chart names an engine image for "
-                f"the backend {engine_backend_name(env)}"
-                if not discovery.value(env, n, "ENGINE_IMAGE")
-                else f"{role}: pin NARWHAL_ENGINE_IMAGE to an image by registry digest"
-            )
-        problems.extend(
-            f"{role}: set NARWHAL_NODE_{n}_{field}"
-            for field in ("URL", "ATTESTATION_URL")
-            if node and not env.get(f"NARWHAL_NODE_{n}_{field}")
-        )
-    problems.extend(port_problems(env, nodes))
-    problems.extend(transport_problems(env, nodes))
-    if not env.get(MODEL_VOLUME):
-        problems.append(f"set {MODEL_VOLUME}; the engine pods read it")
-    if not env.get(STATE_CLAIM):
-        problems.append(f"set {STATE_CLAIM}; the controller and its gate Jobs mount it")
-    if env.get(MODEL_VOLUME):
-        try:
-            _check_model_volume(env, policy)
-        except ValueError as error:
-            problems.append(f"{MODEL_VOLUME}: {error}")
-    try:
-        fabric.inputs(env)
-    except ValueError as error:
-        problems.append(str(error))
-    if not env.get("NARWHAL_ENGINE_MODEL_NAME"):
-        problems.append("set NARWHAL_ENGINE_MODEL_NAME to the served model name")
-    fetched = None
-    try:
-        fetched = model_source(env)
-    except ValueError as error:
-        problems.append(fleet_resource.fleet_terms(str(error)))
-    if (
-        fetched is not None
-        and len(
-            {discovery.value(env, _node(r), "MODEL_TREE_SHA256") for r in nodes or {"engine-1": ""}}
-            - {""}
-        )
-        != 1
-    ):
-        problems.append(
-            "the model stage stages one tree and checks it against its digest; set one "
-            "treeSha256 for every engine"
-        )
-    problems.extend(router_settings.problems(env))
-    if problems:
-        raise InputError(list(dict.fromkeys(problems)))
-    facts: dict[str, dict[str, str]] = {
-        name: {} for name, fact in KUBERNETES_GRAPH.facts.items() if fact.kind == INPUT_FACT
-    }
-    for name, value in env.items():
-        fact = fact_of(name)
-        if fact is not None:
-            facts[fact][name] = value
-    facts["revision"] = {"source": provenance.source_digest()}
-    if fetched is not None:
-        facts["model"]["NARWHAL_MODEL_TREE_SHA256"] = env.get("NARWHAL_MODEL_TREE_SHA256", "")
-    sources = {"revision": "the installed package"}
-    return {
-        name: Input.value(values, sources.get(name, "the fleet")) for name, values in facts.items()
-    }
 
 
 def _digest(path: Path) -> str:
@@ -2134,7 +1394,7 @@ class KubernetesDeployment:
         return engine_nodes(self.topology_env())[role]
 
     def attestation_url(self, role: str) -> str:
-        return discovery.value(self.topology_env(), _node(role), "ATTESTATION_URL")
+        return discovery.value(self.topology_env(), node_number(role), "ATTESTATION_URL")
 
     def recorded(self, stage: str, instance: str = "") -> Path:
         """Return the attempt directory of a stage's last passed attempt, from the run record."""
@@ -3147,7 +2407,7 @@ class KubernetesDeployment:
     def _discovery_gates(self, role: str) -> tuple[Gate, Gate, dict[str, Any]]:
         """Return the inspection Job of `role`'s node, its interface probe Job and inputs."""
         env = self.topology_env()
-        n = _node(role)
+        n = node_number(role)
         node = self.node(role)
         engine = engine_backend(env.get("NARWHAL_ENGINE_BACKEND")).engine_launcher()
         packages = engine.image_packages
@@ -3466,7 +2726,7 @@ class KubernetesDeployment:
                 probed[node] = topology.node_observation(output)
         derived, transport = self._derive(machines, engines, probed)
         unpinned = [
-            r for r in roles if not discovery.value(self.env, _node(r), "MODEL_TREE_SHA256")
+            r for r in roles if not discovery.value(self.env, node_number(r), "MODEL_TREE_SHA256")
         ]
         if unpinned:
             trees = {
@@ -3482,11 +2742,13 @@ class KubernetesDeployment:
             }
             tree = self.tree_to_pin(trees)
             for role in unpinned:
-                derived.put(self.env, _node(role), "MODEL_TREE_SHA256", tree, PINNED_TREE)
+                derived.put(self.env, node_number(role), "MODEL_TREE_SHA256", tree, PINNED_TREE)
         self._topology = derived.written()
         self.announce(f"discover: {why}; {transport}")
         env = self.topology_env()
-        if missing := [r for r in roles if not discovery.value(env, _node(r), "FABRIC_INTERFACE")]:
+        if missing := [
+            r for r in roles if not discovery.value(env, node_number(r), "FABRIC_INTERFACE")
+        ]:
             raise ValueError(
                 f"{', '.join(missing)}: discovery found no single global address on the "
                 "default route's interface of its node; set spec.engines.fabricInterface, or "
@@ -3520,9 +2782,9 @@ class KubernetesDeployment:
             )
             self._ports_free(role, interfaces)
             readings = hca_readings(interfaces.output)
-            ports = discovery.rdma_ports(env, _node(role))
+            ports = discovery.rdma_ports(env, node_number(role))
             observed["hca_counters"] = {port: readings[port] for port in ports if port in readings}
-            interface = discovery.value(env, _node(role), "FABRIC_INTERFACE")
+            interface = discovery.value(env, node_number(role), "FABRIC_INTERFACE")
             listed = gate_json(
                 interfaces, lines.get("narwhal-interfaces", "[]"), "interface list", node
             )
@@ -3537,7 +2799,7 @@ class KubernetesDeployment:
                 model_tree_sha256=checkpoint["model_tree_sha256"],
                 model_file_count=checkpoint["file_count"],
             )
-            relative = discovery.model_file(env, _node(role), MODEL)
+            relative = discovery.model_file(env, node_number(role), MODEL)
             if relative is not None:
                 files = {row["path"]: row["sha256"] for row in checkpoint["files"]}
                 if relative not in files:
@@ -3545,14 +2807,14 @@ class KubernetesDeployment:
                         f"{role}: NARWHAL_MODEL_PATH names no file in the model volume"
                     )
                 observed.update(model_file=relative, model_file_sha256=files[relative])
-            if checkpoint["model_tree_sha256"] != discovery.expected_tree(env, _node(role)):
+            if checkpoint["model_tree_sha256"] != discovery.expected_tree(env, node_number(role)):
                 raise GateFailed(
                     self.node(role),
                     f"{role} checkpoint",
                     1,
                     f"checkpoint tree digest {checkpoint['model_tree_sha256']} differs from "
                     + (
-                        f"{discovery.expected_tree(env, _node(role))}, the tree the first "
+                        f"{discovery.expected_tree(env, node_number(role))}, the tree the first "
                         "discover pinned in status.model.treeSha256; set "
                         "spec.engines.model.treeSha256 to accept another tree"
                         if role in unpinned
@@ -3672,7 +2934,7 @@ class KubernetesDeployment:
             for line in lines
             if (match := re.fullmatch(rf"{LISTENING} ([0-9A-Fa-f]{{1,4}})", line))
         }
-        n = _node(role)
+        n = node_number(role)
         env = self.topology_env()
         wanted: dict[str, range] = {}
         for name, what in _ENGINE_PORTS:
@@ -3721,7 +2983,7 @@ class KubernetesDeployment:
         selected = {}
         for role in launches["engines"]:
             selected[role] = select_values(
-                "engine", _node(role), fleet, stage_env, by_reference=True
+                "engine", node_number(role), fleet, stage_env, by_reference=True
             )
             selected[role]["NARWHAL_DEPLOYMENT_REVISION"] = revision
         for role, entry in launches["engines"].items():
@@ -3930,7 +3192,7 @@ class KubernetesDeployment:
                 1,
                 f"the scheduler placed {role} on {node}, and discovery inspected "
                 f"{self.node(role)}; free {self.node(role)} for it or set "
-                f"NARWHAL_NODE_{_node(role)}_KUBERNETES_NODE to {node} and discover again",
+                f"NARWHAL_NODE_{node_number(role)}_KUBERNETES_NODE to {node} and discover again",
                 context.directory / "pod.json",
             )
         value = {
@@ -4165,7 +3427,7 @@ class KubernetesDeployment:
         digest = fabric.measure_transfer(
             engine,
             engines[peers[role]],
-            cast(SSH, shell),
+            shell,
             REMOTE_DIR,
             prompt,
             context.directory / "transfer",
@@ -4173,15 +3435,9 @@ class KubernetesDeployment:
         return Outcome({"handoff_geometry": digest})
 
     def cache_groups(self, context: StageContext) -> None:
-        backend = launcher(self.env.get("NARWHAL_ENGINE_BACKEND"))
-        layouts, transfers = {}, {}
-        for role in self.engines():
-            if cache_capture(backend) is not None:
-                layouts[role] = context.outputs("cache-capture", role) / "cache-layout.json"
-            if transfer_measurement(backend) is not None:
-                transfers[role] = (
-                    context.outputs("transfer-measure", role) / "transfer" / "transfer.json"
-                )
+        layouts, transfers = cache_groups.captured(
+            context, self.env.get("NARWHAL_ENGINE_BACKEND"), self.engines()
+        )
         cache_groups.derive(
             self.recorded("discover") / "config" / "engine-launch.json",
             layouts,
@@ -4208,46 +3464,11 @@ class KubernetesDeployment:
         group = next(group for group in plan.groups if group.name == context.instance)
         launch = plan.engines[group.name].launch.read_bytes()
         model = _model_config(self, group.name)
-        layout = plan.layouts.get(group.name)
-        transfer = plan.transfers.get(group.name, {})
-        try:
-            result = fabric.budget(
-                model,
-                launch,
-                plan.workload,
-                runtime_layout=layout,
-                transfer=transfer.get("transfer.json"),
-            )
-        except (ValueError, KeyError, TypeError) as error:
-            raise fabric.FabricFailure(fabric.FABRIC_BUDGET, group.name, str(error)) from None
-        result["cache_group"] = list(group.roles)
-        directory = context.directory / "budget"
-        directory.mkdir(mode=0o700)
-        write_private(directory / "engine-launch.json", launch)
-        write_private(directory / "model-config.json", model)
-        if layout is not None:
-            write_private(directory / "cache-layout.json", layout)
-        for name, data in transfer.items():
-            write_private(directory / name, data)
-        _private(directory / "budget.json", result)
+        fabric.write_budget(plan, group, model, launch, context.directory / "budget")
 
     def fabric_edge(self, context: StageContext) -> Outcome:
         plan = self.fabric_plan()
-        edge = next(edge for edge in plan.edges() if edge.name == context.instance)
-        budgets = {
-            role: context.outputs("fabric-budget", plan.group(role).name) / "budget" / "budget.json"
-            for role in plan.engines
-        }
-        retained = None
-        if context.previous is not None:
-            earlier = self.directory / context.previous["directory"] / "edge"
-            retained = earlier if earlier.is_dir() else None
-        shell = cast(SSH, JobShell(self, context))
-        results = fabric.qualify_edge(
-            plan, shell, edge, budgets, context.directory / "edge", retained
-        )
-        _private(context.directory / deployment_status.EDGE_RESULTS, results)
-        return Outcome({"link": {result["sample"]: result["link_sha256"] for result in results}})
+        return Outcome(fabric.edge_stage(plan, JobShell(self, context), context, self.directory))
 
     def attest_capture(self, context: StageContext) -> Outcome:
         role = context.instance
@@ -4263,26 +3484,9 @@ class KubernetesDeployment:
             {"binding": launch_digest(contract, document.launch), "engine_contract": contract}
         )
 
-    def _representative_layout(self, context: StageContext, role: str) -> str | None:
-        """Return the KV cache layout the representative of `role`'s cache group resolved."""
-        groups = _json(context.outputs("cache-groups") / cache_groups.EVIDENCE)["groups"]
-        group = next(group for group in groups if role in group["roles"])
-        representative = group["representative"]
-        if representative == role:
-            return None
-        try:
-            source = context.outputs("cache-capture", representative) / "cache-layout.json"
-        except KeyError:
-            return None
-        names = {rank.get("kv_cache_layout") for rank in _json(source)["ranks"]}
-        names.discard(None)
-        if len(names) != 1:
-            return None
-        return str(names.pop())
-
     def _representative_check(self, context: StageContext, role: str) -> None:
         """Refuse an attestation whose live cache layout differs from its group's."""
-        expected = self._representative_layout(context, role)
+        expected = cache_groups.representative_layout(context, role)
         if expected is None:
             return
         plan = _json(self.recorded("engine-prepare", role) / "launch" / "launch.json")
@@ -4673,7 +3877,7 @@ class KubernetesDeployment:
             for role, engine in state["engines"].items()
             if before["engines"].get(role) != engine
         )
-        iids = [f"n{_node(role)}" for role in restarted]
+        iids = [f"n{node_number(role)}" for role in restarted]
         lifecycle = self.directory / previous["directory"] / "router" / "lifecycle.json"
         starts = _json(lifecycle).get("process_starts", {}) if lifecycle.is_file() else {}
         engines = [f"{iid}={starts[iid]!r}" if iid in starts else iid for iid in iids]
@@ -4834,7 +4038,7 @@ class KubernetesDeployment:
         shell = JobShell(self, None)
         return {
             observation.sample.name: observation.fingerprint
-            for observation in fabric.observe(plan, cast(SSH, shell), edge)
+            for observation in fabric.observe(plan, shell, edge)
         }
 
     def stop(self, cluster: Cluster) -> list[kubernetes_objects.Deletion]:
@@ -5025,7 +4229,7 @@ class JobShell:
         context = self._context()
         deployment = self.deployment
         for host in (sample.source.host, sample.destination.host):
-            fabric._listeners(plan, cast(SSH, self), where, host)
+            fabric._listeners(plan, self, where, host)
         server, client = fabric._client_argv(plan, sample)
         port = plan.test_port
         window = (

@@ -12,6 +12,7 @@ import httpx
 
 from narwhal.contracts import CONTRACTS, HANDOFF, METRICS
 from narwhal.deployment import balancer, remote, role_env
+from narwhal.deployment import inputs as deploy_inputs
 from narwhal.deployment.attestation_contract import cli as attestation_cli
 from narwhal.deployment.launch_engine.cli import ACTIONS as ENGINE_ACTIONS
 from narwhal.profiling.probe.sweep import DECODE_REPEATS
@@ -126,9 +127,10 @@ class ControlTokenDocsTests(unittest.TestCase):
     def test_the_fleet_example_gives_every_input_plan_requires(self):
         import yaml
 
-        from narwhal.deployment import deploy, fleet_spec
+        from narwhal.deployment import fleet_spec
+        from narwhal.deployment.ssh import target as deploy
 
-        with self.assertRaises(deploy.InputError) as raised:
+        with self.assertRaises(deploy_inputs.InputError) as raised:
             deploy.inputs({})
         required = {
             name

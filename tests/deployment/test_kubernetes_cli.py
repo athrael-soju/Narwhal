@@ -22,19 +22,23 @@ import httpx2
 import yaml
 
 from narwhal import command
-from narwhal.deployment import (
-    fleet_resource,
-    fleet_spec,
-    kubernetes_cli,
-    kubernetes_export,
-    kubernetes_gate,
-    kubernetes_target,
-    run_record,
-)
-from narwhal.deployment import kubernetes_objects as objects
+from narwhal.deployment import fleet_resource, fleet_spec, kubernetes_gate, run_record
 from narwhal.deployment.fleet_resource import CLI_MANAGER, VolumePolicy
 from narwhal.deployment.inputs import InputError
-from narwhal.deployment.kubernetes_target import FLEET, ApiCluster
+from narwhal.deployment.kubernetes import (
+    cli as kubernetes_cli,
+)
+from narwhal.deployment.kubernetes import cluster as cluster_client
+from narwhal.deployment.kubernetes import (
+    export as kubernetes_export,
+)
+from narwhal.deployment.kubernetes import inputs as k8s_inputs
+from narwhal.deployment.kubernetes import objects
+from narwhal.deployment.kubernetes import (
+    target as kubernetes_target,
+)
+from narwhal.deployment.kubernetes.cluster import ApiCluster
+from narwhal.deployment.kubernetes.target import FLEET
 from narwhal.runtime.kubernetes_api import ApiClient, Connection, Kind, KubernetesError, Listing
 from tests.deployment import chart_fixtures, env_fleets, fleet_files, fleet_fixtures
 from tests.deployment.kubernetes_cluster import (
@@ -153,7 +157,7 @@ class BuildTests(unittest.TestCase):
         for value in ssh_only.values():
             self.assertNotIn(value, json.dumps(built.fleet))
         for name in ssh_only:
-            self.assertIsNone(kubernetes_target.fact_of(name), name)
+            self.assertIsNone(k8s_inputs.fact_of(name), name)
 
     def test_reuse_from_names_an_earlier_fleet_in_the_spec(self):
         env = workstation_env(fleet_fixtures.fleet())
@@ -1480,7 +1484,7 @@ class RbacTests(WorkstationTest):
         self.assertEqual(self.deploy("down", "--delete")[0], 0)
         used = set()
         for verb, group, resource in self.requests:
-            for needed in kubernetes_target.VERBS[verb]:
+            for needed in cluster_client.VERBS[verb]:
                 used.add((needed, group, resource))
         self.assertLessEqual(used, self.granted())
         self.assertEqual(self.granted() - used, set())
@@ -1554,9 +1558,9 @@ class KubectlWorkstationTests(unittest.TestCase):
 
     def workstation(self) -> kubernetes_cli.KubectlWorkstation:
         env = {
-            kubernetes_target.NAMESPACE: NAMESPACE,
-            kubernetes_target.KUBECTL: str(self.kubectl),
-            kubernetes_target.CONTEXT: "admin@cluster",
+            cluster_client.NAMESPACE: NAMESPACE,
+            cluster_client.KUBECTL: str(self.kubectl),
+            cluster_client.CONTEXT: "admin@cluster",
         }
         return kubernetes_cli.KubectlWorkstation(env, self.root / "logs")
 
@@ -1565,8 +1569,8 @@ class KubectlWorkstationTests(unittest.TestCase):
 
     def test_each_command_logs_its_kubectl_calls_apart_from_the_last_ones(self):
         env = {
-            kubernetes_target.NAMESPACE: NAMESPACE,
-            kubernetes_target.KUBECTL: str(self.kubectl),
+            cluster_client.NAMESPACE: NAMESPACE,
+            cluster_client.KUBECTL: str(self.kubectl),
         }
         run = self.root / "run"
         for _ in range(2):

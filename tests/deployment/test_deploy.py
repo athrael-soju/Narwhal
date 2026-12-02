@@ -24,7 +24,6 @@ import yaml
 
 from narwhal import command
 from narwhal.deployment import (
-    deploy,
     discovery,
     feasibility,
     hosts,
@@ -35,7 +34,10 @@ from narwhal.deployment import (
     run_record,
     supervision,
 )
+from narwhal.deployment import inputs as deploy_inputs
 from narwhal.deployment.launch_engine.runtime import digest
+from narwhal.deployment.ssh import inputs as ssh_inputs
+from narwhal.deployment.ssh import target as deploy
 from narwhal.observability.stack.start import cli as stack_cli
 from narwhal.profiling.calibration import MIN_SAMPLES_PER_GROUP
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
@@ -892,7 +894,7 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(
             notes,
             [
-                deploy.survival(self.env),
+                ssh_inputs.survival(self.env),
                 "sidecar_identity[engine-2] restarted; run checks it first and reruns "
                 "sidecar-start[engine-2] if the check fails",
             ],
@@ -2788,7 +2790,7 @@ class WitnessPairTests(unittest.TestCase):
             ({"NARWHAL_WITNESS_URL": "http://127.0.0.1:8470"}, "a loopback address"),
         ):
             with self.subTest(change=change):
-                with self.assertRaises(deploy.InputError) as raised:
+                with self.assertRaises(deploy_inputs.InputError) as raised:
                     deploy.pair({**self.fleet.env, **change})
                 self.assertTrue(
                     any(problem in p for p in raised.exception.problems), raised.exception
@@ -2822,7 +2824,7 @@ class LayoutTests(unittest.TestCase):
         )
         for layout, expected in cases:
             with self.subTest(expected=expected):
-                self.assertIn(expected, deploy.survival(layout))
+                self.assertIn(expected, ssh_inputs.survival(layout))
 
 
 PAIR_INPUTS = (
@@ -2879,7 +2881,7 @@ class SingleRouterTests(unittest.TestCase):
         self.assertNotIn("witness-start", out)
         self.assertNotIn("load-balancer", out)
         code, result = self.json("plan")
-        self.assertIn(deploy.SINGLE_ROUTER, result["data"]["notes"])
+        self.assertIn(ssh_inputs.SINGLE_ROUTER, result["data"]["notes"])
 
     def test_run_starts_one_router_without_a_lease_and_monitors_it(self):
         code, out, err = self.deploy("run")
@@ -2913,7 +2915,7 @@ class InputTests(unittest.TestCase):
 
     def test_a_weak_engine_key_is_refused_and_a_generated_one_passes(self):
         for weak in ("hunter2-secret", "s3cret", "a" * 63, "sk-" + "x" * 30):
-            with self.subTest(weak=weak), self.assertRaises(deploy.InputError) as refused:
+            with self.subTest(weak=weak), self.assertRaises(deploy_inputs.InputError) as refused:
                 deploy.inputs({**self.env, "NARWHAL_ENGINE_KEY": weak})
             problems = refused.exception.problems
             self.assertEqual(len(problems), 1, problems)
@@ -2924,7 +2926,7 @@ class InputTests(unittest.TestCase):
             deploy.inputs({**self.env, "NARWHAL_ENGINE_KEY": strong})
 
     def refused(self, **values: str) -> list[str]:
-        with self.assertRaises(deploy.InputError) as caught:
+        with self.assertRaises(deploy_inputs.InputError) as caught:
             deploy.inputs({**self.env, **values})
         return list(caught.exception.problems)
 
@@ -3024,7 +3026,7 @@ class InputTests(unittest.TestCase):
             "NARWHAL_ALERTMANAGER_URL": "alertmanager:9093",
         }
         del env["NARWHAL_CALIBRATION_INPUT_TOKENS"]
-        with self.assertRaises(deploy.InputError) as caught:
+        with self.assertRaises(deploy_inputs.InputError) as caught:
             deploy.inputs(env)
         self.assertEqual(
             set(caught.exception.problems),

@@ -8,6 +8,10 @@ import threading
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from .hosts import Host
 
 # NARWHAL_STAGE_<STAGE>_TIMEOUT_SECONDS and NARWHAL_STAGE_TIMEOUT_SECONDS override these seconds.
 STAGE_LIMITS = {
@@ -158,3 +162,20 @@ def interruptible(interruption: Interruption | None) -> Iterator[None]:
         yield
     finally:
         _THREAD.interruption = previous
+
+
+class Shell(Protocol):
+    """Runs a stage's script on a host: over SSH, in the host's image or in a Kubernetes Job."""
+
+    def run(
+        self,
+        host: Host,
+        stage: str,
+        operation: str,
+        script: str,
+        *,
+        payload: Path | None = None,
+        reason: str | None = None,
+    ) -> str:
+        """Run `script` on `host` within its stage's time limit and return its output."""
+        ...

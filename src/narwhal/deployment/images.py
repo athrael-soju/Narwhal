@@ -18,6 +18,7 @@ from ..runtime.control_token import ROUTER_TOKEN_ENV
 from . import release_manifest
 from .engine_launch import check_hardware, expose_colocated_gpus, load_launches, profiling_limits
 from .hosts import HOST_CAUSE, ROUTER_ROLES, SSH, Host, write_private
+from .inputs import node_number
 from .launch_engine.backend import launcher
 from .role_env import HELPER_DIRECTORY, helpers, select_values, write_environment
 
@@ -87,7 +88,7 @@ def write_roles(hosts: list[Host], env: Mapping[str, str], output: Path, revisio
     selected: dict[str, dict[str, str]] = {}
     for host in hosts:
         for role in host.roles:
-            node = int(role.split("-")[1]) if role.startswith("engine-") else None
+            node = node_number(role) if role.startswith("engine-") else None
             if role == "load-balancer":
                 selected[role] = {}
             elif role == "witness":
