@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
-import json
 import os
 import re
 import sys
@@ -17,17 +16,16 @@ from ..cli_support import failure, positive_seconds
 from ..dev import target as local_target
 from ..dev.deploy_commands import local_command
 from . import (
+    action_env,
     deploy_init,
     fabric,
     fleet_resource,
-    fleet_spec,
     release_manifest,
     remote,
     run_record,
     supervision,
-    topology,
 )
-from . import inputs as deploy_inputs
+from .action_env import ATTACH_ACTIONS
 from .command_rows import (
     RUNS,
     default_run,
@@ -36,11 +34,9 @@ from .command_rows import (
 from .deploy_graph import DEPLOY_GRAPH
 from .hosts import RemoteError, RemoteTimeout
 from .kubernetes import cli as kubernetes_cli
-from .kubernetes import cluster as cluster_client
 from .kubernetes import target as kubernetes_target
 from .kubernetes.commands import CLUSTER_COMMANDS
 from .kubernetes.graph import KUBERNETES_GRAPH
-from .role_env import read_environment
 from .runner import (
     HelpersSurvived,
     RunLocked,
@@ -62,7 +58,6 @@ from .ssh.commands import (
     shell_command,
     transfer_measure_command,
     tunnel_command,
-    unsigned_note,
 )
 
 # Kubernetes stages share the SSH stages' names; `install` exists only on Kubernetes.
@@ -113,8 +108,6 @@ FILE_ACTIONS = tuple(name for name in DESCRIPTIONS if name not in ("init", "cach
 STAGE_ACTIONS = ("plan", "run", "status", "down")
 LOCAL_RUN = local_target.DEFAULT_RUN
 LOCAL_FLEET = local_target.FLEET_FILE
-ATTACH_ACTIONS = ("status", "down")
-DERIVED_ACTIONS = ("transfer-measure", "fabric", "shell", "tunnel")
 
 
 def forward_ports(value: str) -> tuple[int, int]:
@@ -732,110 +725,6 @@ def _check_options(args: argparse.Namespace) -> None:
                 )
 
 
-def _followed_namespace(run: Path) -> str | None:
-    """Return the namespace of the fleet a Kubernetes run directory follows, or None."""
-    path = run / kubernetes_cli.FLEET_FILE
-    try:
-        found = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
-    namespace = found.get("namespace") if isinstance(found, dict) else None
-    return namespace if isinstance(namespace, str) else None
-
-
-def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[str, str] | None:
-    """Return the variables the action reads: the workstation's own and those the fleet file gives.
-
-    Return None after reporting every problem of the file.
-    """
-    env = fleet_spec.workstation(environ)
-    if args.action in ("plan", "run") and (problems := fleet_spec.retired(environ)):
-        invalid(
-            args.action,
-            [
-                "the environment sets deployment variables, which narwhal deploy no longer "
-                "reads; unset them and set their fields in the fleet file",
-                *problems,
-            ],
-        )
-        return None
-    target = getattr(args, "target", "ssh")
-    if args.action in ATTACH_ACTIONS and args.fleet is None:
-        if target != "kubernetes":
-            invalid(
-                args.action,
-                [f"--fleet: on SSH hosts, {args.action} reads the hosts from the fleet file"],
-            )
-            return None
-        namespace = args.namespace or _followed_namespace(args.run)
-        if not namespace:
-            invalid(
-                args.action,
-                [
-                    f"--namespace: name the namespace whose fleet {args.action} follows, or "
-                    "give --fleet, since the run directory follows no fleet yet"
-                ],
-            )
-            return None
-        env[cluster_client.NAMESPACE] = namespace
-        return env
-    if args.action == "tunnel" and args.fleet is None and Path(deploy_init.FLEET_FILE).is_file():
-        args.fleet = Path(deploy_init.FLEET_FILE)
-    if args.action in FILE_ACTIONS and not (args.action == "tunnel" and args.fleet is None):
-        if args.fleet is None:
-            args.fleet = Path(deploy_init.FLEET_FILE)
-            if not args.fleet.is_file():
-                invalid(
-                    args.action,
-                    [
-                        f"--fleet: {args.action} reads the fleet from {args.fleet}, which does "
-                        "not exist; write it with narwhal deploy init, or name the fleet file"
-                    ],
-                )
-                return None
-        try:
-            planned = args.action in ("plan", "run")
-            skipped = bool(getattr(args, "skip_signature_check", False))
-            written = bool(getattr(args, "fleet_written", None))
-            loaded = fleet_spec.load(
-                args.fleet,
-                target=target,
-                environ=environ,
-                manifest=planned,
-                release=getattr(args, "release", None),
-                release_file=getattr(args, "release_manifest", None),
-                signed=planned and target == "ssh" and not skipped and not written,
-            )
-            args.fleet_document = loaded.document
-            args.release_loaded = loaded.release
-            env.update(loaded.env)
-            if skipped and not written:
-                print(f"Note: {unsigned_note(args)}")
-        except fleet_spec.EnvFileRefused as error:
-            invalid(args.action, error.problems)
-            return None
-        except (deploy_inputs.InputError, ValueError) as error:
-            problems = getattr(error, "problems", None) or [str(error)]
-            invalid(args.action, [fleet_spec.terms(problem) for problem in problems])
-            return None
-    attached = args.action in ATTACH_ACTIONS and args.namespace
-    if attached and args.namespace != env.get(cluster_client.NAMESPACE):
-        invalid(
-            args.action,
-            [
-                f"--namespace {args.namespace} differs from the fleet file's "
-                f"metadata.namespace; give one of them"
-            ],
-        )
-        return None
-    if args.action not in (*STAGE_COMMANDS, "init"):
-        env.update(fleet_spec.generated(args.config))
-        derived = args.config / "deployment.env"
-        if args.action in DERIVED_ACTIONS and derived.is_file():
-            env = topology.overlay(env, read_environment(derived))
-    return env
-
-
 def _dispatch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     if args.action == "run" and (code := first_run(args)) is not None:
         return code
@@ -847,7 +736,7 @@ def _dispatch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
             return 2
     if getattr(args, "target", None) == "local" and args.action in (*STAGE_COMMANDS, "init"):
         return local_command(args)
-    found = _environment(args, environ)
+    found = action_env.environment(args, environ)
     if found is None:
         return 2
     env = found
