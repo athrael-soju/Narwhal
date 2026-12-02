@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.dev import downloads, lifecycle, target, template
-from tests.deployment.test_dev_direct import MODEL_BYTES, DirectInstance, free_port_base
+from tests.deployment.dev_instances import MODEL_BYTES, DirectInstance, free_port_base
 
 MACHINE = "x86_64"
 

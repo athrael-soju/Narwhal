@@ -9,7 +9,7 @@ import yaml
 
 from narwhal.deployment import fleet_spec
 from tests.deployment import deploy_hosts, test_deploy
-from tests.deployment.test_kubernetes_cli import WorkstationTest
+from tests.deployment.workstations import WorkstationTest
 from tools.maintenance import reference_layouts as layouts
 
 ROOT = layouts.ROOT

@@ -8,7 +8,7 @@ import httpx
 
 from narwhal import command
 from narwhal.dev import lifecycle, watch
-from tests.deployment.test_dev_direct import DirectInstance
+from tests.deployment.dev_instances import DirectInstance
 from tests.deployment.watch_fixtures import STATE, metrics
 
 

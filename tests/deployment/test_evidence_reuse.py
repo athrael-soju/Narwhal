@@ -36,7 +36,7 @@ from narwhal.deployment.runner import (
 from narwhal.deployment.ssh import target as deploy
 from narwhal.engines.attestation import launch_digest
 from tests.deployment.fixtures import launcher_inputs
-from tests.deployment.test_discovery import environment, observation
+from tests.deployment.inspection_fakes import environment, observation
 
 ENGINES = ("engine-1", "engine-2")
 EDGES = ("e1-to-e2", "e2-to-e1")

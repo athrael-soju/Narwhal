@@ -31,6 +31,7 @@ from narwhal.deployment.kubernetes import (
 from narwhal.fleet import record
 from narwhal.fleet import routers as fleet_routers
 from narwhal.runtime.kubernetes_api import ApiClient, Connection, WatchEvent
+from tests.deployment.controllers import ControllerTest
 from tests.deployment.kubernetes_cluster import (
     CONTROL_SECRET,
     NAMESPACE,
@@ -40,8 +41,7 @@ from tests.deployment.kubernetes_cluster import (
     StoreTransport,
     _rbac,
 )
-from tests.deployment.test_kubernetes_cli import ApiWorkstation
-from tests.deployment.test_kubernetes_controller import ControllerTest
+from tests.deployment.workstations import ApiWorkstation
 from tests.fleet.fakes import Fleet, Pair, entry
 
 DOMAIN = f"narwhal-router.{NAMESPACE}.svc.cluster.local"

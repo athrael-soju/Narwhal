@@ -5,7 +5,7 @@ import yaml
 
 from narwhal.deployment import fleet_resource
 from tests.deployment.chart_fixtures import defaults
-from tests.deployment.test_helm_chart import CHART, ROOT
+from tests.deployment.chart_rendering import CHART, ROOT
 from tests.tools import HELM, needs_helm
 
 CRDS = CHART / "crds"
