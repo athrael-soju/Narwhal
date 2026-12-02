@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from narwhal import processes
 from narwhal.deployment import stages
 from narwhal.dev import lifecycle, template
 
@@ -71,19 +72,19 @@ class InterruptionTests(unittest.TestCase):
         lifecycle.write(root / "engine-launch.json", {})
 
     def live(self, root):
-        processes = stages._processes()
+        running = processes.table()
         return {
             item["pid"]: item["start_ticks"]
             for path in (root / "registry").glob("pid-*.json")
             if (item := json.loads(path.read_text()))
-            and item["pid"] in processes
-            and processes[item["pid"]][3] == item["start_ticks"]
-            and processes[item["pid"]][0] not in {"Z", "X"}
+            and item["pid"] in running
+            and running[item["pid"]].start_ticks == item["start_ticks"]
+            and running[item["pid"]].running
         }
 
     def stage_workers(self, root):
         """Return the live processes that stage evidence records, the stage workers among them."""
-        processes = stages._processes()
+        running = processes.table()
         recorded = {}
         for path in root.glob("run-*/**/*.stage.json"):
             with contextlib.suppress(OSError, ValueError):
@@ -91,9 +92,9 @@ class InterruptionTests(unittest.TestCase):
         return {
             int(pid): ticks
             for pid, ticks in recorded.items()
-            if int(pid) in processes
-            and processes[int(pid)][3] == ticks
-            and processes[int(pid)][0] not in {"Z", "X"}
+            if int(pid) in running
+            and running[int(pid)].start_ticks == ticks
+            and running[int(pid)].running
         }
 
     def cleanup(self, root, controller):
@@ -208,8 +209,8 @@ class InterruptionTests(unittest.TestCase):
             path = Path(folder) / "stage.json"
             sibling = unrelated_process()
             try:
-                ticks = stages._processes()[sibling.pid][3]
-                boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+                ticks = processes.stat(sibling.pid).start_ticks
+                boot = processes.boot_id()
                 for recorded_boot, recorded_ticks in (("previous-boot", ticks), (boot, ticks + 1)):
                     with self.subTest(boot=recorded_boot, ticks=recorded_ticks):
                         stages.write_evidence(

@@ -17,6 +17,8 @@ import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
+from narwhal import processes
+
 
 def write_evidence(path: Path, record: dict) -> None:
     """Replace a private record at mode 0600, so a crash leaves the old or the new record whole."""
@@ -94,50 +96,33 @@ def _reaper() -> Iterator[None]:
         libc.prctl(36, previous.value, 0, 0, 0)
 
 
-def _processes() -> dict[int, tuple[str, int, int, int]]:
-    result = {}
-    for path in Path("/proc").iterdir():
-        if path.name.isdecimal():
-            try:
-                fields = (path / "stat").read_text().rsplit(")", 1)[1].split()
-                result[int(path.name)] = (
-                    fields[0],
-                    int(fields[1]),
-                    int(fields[2]),
-                    int(fields[19]),
-                )
-            except (FileNotFoundError, ProcessLookupError):
-                pass
-    return result
-
-
-def _discover(owned: dict[int, int], leader: int) -> dict[int, tuple[str, int, int, int]]:
-    processes = _processes()
+def _discover(owned: dict[int, int], leader: int) -> dict[int, processes.Stat]:
+    running = processes.table()
     leader_matches = leader not in owned or (
-        leader in processes and processes[leader][3] == owned[leader]
+        leader in running and running[leader].start_ticks == owned[leader]
     )
     group_anchored = leader_matches or any(
-        processes.get(pid, (None, None, None, None))[3] == ticks and processes[pid][2] == leader
+        pid in running and running[pid].start_ticks == ticks and running[pid].group == leader
         for pid, ticks in owned.items()
     )
     while True:
         added = {
-            pid: values[3]
-            for pid, values in processes.items()
+            pid: values.start_ticks
+            for pid, values in running.items()
             if pid not in owned
             and (
-                (values[2] == leader and group_anchored)
+                (values.group == leader and group_anchored)
                 or (
-                    values[1] in owned
-                    and values[1] in processes
-                    and processes[values[1]][3] == owned[values[1]]
+                    values.parent in owned
+                    and values.parent in running
+                    and running[values.parent].start_ticks == owned[values.parent]
                 )
             )
         }
         if not added:
             break
         owned.update(added)
-    return {pid: row for pid, row in processes.items() if owned.get(pid) == row[3]}
+    return {pid: row for pid, row in running.items() if owned.get(pid) == row.start_ticks}
 
 
 def _signal(owned: dict[int, int], sig: signal.Signals) -> None:
@@ -147,10 +132,9 @@ def _signal(owned: dict[int, int], sig: signal.Signals) -> None:
         except ProcessLookupError:
             continue
         try:
-            fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-            if int(fields[19]) == ticks:
+            if processes.stat(pid).start_ticks == ticks:
                 signal.pidfd_send_signal(descriptor, sig)
-        except (FileNotFoundError, ProcessLookupError):
+        except (OSError, ValueError):
             pass
         finally:
             os.close(descriptor)
@@ -177,10 +161,10 @@ def _cleanup(
         if child is not None:
             child.poll()
         for pid, row in members.items():
-            if (child is None or pid != child.pid) and row[0] in {"Z", "X"}:
+            if (child is None or pid != child.pid) and not row.running:
                 with contextlib.suppress(ChildProcessError):
                     os.waitpid(pid, os.WNOHANG)
-        live = {pid: row[3] for pid, row in members.items() if row[0] not in {"Z", "X"}}
+        live = {pid: row.start_ticks for pid, row in members.items() if row.running}
         if not live:
             break
         if hold_leader and set(live) == {leader}:
@@ -209,7 +193,7 @@ def _cleanup(
     if child is not None:
         child.poll()
     survivors = {
-        pid: row[3] for pid, row in _discover(owned, leader).items() if row[0] not in {"Z", "X"}
+        pid: row.start_ticks for pid, row in _discover(owned, leader).items() if row.running
     }
     return {
         "elapsed_seconds": time.monotonic() - started,
@@ -220,15 +204,15 @@ def _cleanup(
 
 def active(record: dict) -> dict[int, int]:
     """Find recorded helper processes whose boot and start tick still match."""
-    if record.get("boot_id") != Path("/proc/sys/kernel/random/boot_id").read_text().strip():
+    if record.get("boot_id") != processes.boot_id():
         return {}
-    processes = _processes()
+    running = processes.table()
     return {
         int(pid): ticks
         for pid, ticks in record.get("processes", {}).items()
-        if int(pid) in processes
-        and processes[int(pid)][3] == ticks
-        and processes[int(pid)][0] not in {"Z", "X"}
+        if int(pid) in running
+        and running[int(pid)].start_ticks == ticks
+        and running[int(pid)].running
     }
 
 
@@ -274,7 +258,7 @@ def cancel(child: subprocess.Popen, *, stage: str, evidence: Path) -> dict:
             "stage": stage,
             "pid": child.pid,
             "processes": owned,
-            "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+            "boot_id": processes.boot_id(),
             "status": "cancelled",
             "cleanup": cleanup,
         },
@@ -312,7 +296,7 @@ def run(
     context: dict = {
         "stage": stage,
         "supervisor": True,
-        "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+        "boot_id": processes.boot_id(),
         "started_at": time.time(),
         "budget_seconds": budget,
         "cleanup_grace_seconds": grace,

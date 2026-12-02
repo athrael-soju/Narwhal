@@ -16,6 +16,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from urllib.parse import quote
 
+from narwhal import processes
+
 from .host_process import boot_time, started_at_seconds
 
 PROC = Path("/proc")
@@ -150,8 +152,8 @@ def container_status(pod: dict, container: str) -> dict:
 
 def process_stat(pid: int) -> tuple[str, int, int]:
     """Return a process's state, parent process ID and start ticks from its stat file."""
-    fields = (PROC / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()
-    return fields[0], int(fields[1]), int(fields[19])
+    found = processes.stat(pid, PROC)
+    return found.state, found.parent, found.start_ticks
 
 
 def cgroup_container(pid: int) -> str | None:

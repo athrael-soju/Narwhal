@@ -12,24 +12,19 @@ import sys
 import time
 from pathlib import Path
 
+from narwhal import processes
+
 
 def _descendants() -> dict[int, int]:
     """Return this worker's live descendants by start tick."""
-    rows = {}
-    for path in Path("/proc").iterdir():
-        if path.name.isdecimal():
-            try:
-                fields = (path / "stat").read_text().rsplit(")", 1)[1].split()
-            except OSError:
-                continue
-            rows[int(path.name)] = (fields[0], int(fields[1]), int(fields[19]))
+    rows = processes.table()
     found: dict[int, int] = {}
     parents = [os.getpid()]
     while parents:
         parent = parents.pop()
-        for pid, (state, ppid, ticks) in rows.items():
-            if ppid == parent and pid not in found and state not in {"Z", "X"}:
-                found[pid] = ticks
+        for pid, row in rows.items():
+            if row.parent == parent and pid not in found and row.running:
+                found[pid] = row.start_ticks
                 parents.append(pid)
     return found
 
@@ -40,17 +35,16 @@ def _reap() -> None:
             pass
 
 
-def _signal(processes: dict[int, int], sig: signal.Signals) -> None:
-    for pid, ticks in processes.items():
+def _signal(owned: dict[int, int], sig: signal.Signals) -> None:
+    for pid, ticks in owned.items():
         try:
             descriptor = os.pidfd_open(pid)
         except OSError:
             continue
         try:
-            fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-            if int(fields[19]) == ticks:
+            if processes.stat(pid).start_ticks == ticks:
                 signal.pidfd_send_signal(descriptor, sig)
-        except OSError:
+        except (OSError, ValueError):
             pass
         finally:
             os.close(descriptor)

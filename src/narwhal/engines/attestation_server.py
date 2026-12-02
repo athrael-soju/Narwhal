@@ -24,6 +24,8 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
 
+from narwhal import processes
+
 from ..backends import DEFAULT_BACKEND
 from ..backends import load as load_backend
 from ..backends import names as backend_names
@@ -51,7 +53,7 @@ from .residency_feed import ResidencyFeed
 from .trust import connection_hooks
 
 INFINIBAND = Path("/sys/class/infiniband")
-BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+BOOT_ID = processes.BOOT_ID
 EVENTS_SOCKET = "events.sock"
 REPLAY_SOCKET = "replay.sock"
 
@@ -76,7 +78,7 @@ class HcaPort:
 
         A port without the counter file sets `counter_missing`.
         """
-        boot_id = BOOT_ID.read_text().strip()
+        boot_id = processes.boot_id(BOOT_ID)
         if not boot_id:
             raise ValueError(f"{BOOT_ID} is empty")
         port = INFINIBAND / self.device / "ports" / str(self.port)
