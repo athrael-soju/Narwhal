@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Protocol
 
 import httptools
 
@@ -481,7 +481,27 @@ class TrtllmWire:
         }
 
 
-PROTOCOLS = {
+class Wire(Protocol):
+    """What one backend's HTTP API adds to the engine every backend simulates."""
+
+    def route(
+        self, engine: SimulatedEngine, method: str, path: str, body: bytes, query: str = ""
+    ) -> Reply | None: ...
+
+    def engine_metrics(self, engine: SimulatedEngine) -> str: ...
+
+    def request_id(self, headers: Mapping[str, str], payload: dict[str, Any]) -> str | None: ...
+
+    async def admit(self, engine: SimulatedEngine, payload: dict[str, Any]) -> Reply | None: ...
+
+    def decode_error(self, payload: dict[str, Any]) -> Reply | None: ...
+
+    def prefill_fields(
+        self, engine: SimulatedEngine, rid: str, payload: dict[str, Any], prompt: int
+    ) -> dict[str, Any]: ...
+
+
+PROTOCOLS: dict[str, Wire] = {
     "llamacpp": LlamacppWire(),
     "sglang": SglangWire(),
     "trtllm": TrtllmWire(),
@@ -696,6 +716,7 @@ class SimulatedEngine:
         self._ticker = loop.call_at(self.pace(loop.time()), self._advance, loop)
 
     async def close(self) -> None:
+        assert self._ticker is not None and self._server is not None, "close follows start"
         self._ticker.cancel()
         self._server.close()
         for transport in list(self.connections):
@@ -718,7 +739,8 @@ class EngineProtocol(asyncio.Protocol):
     def __init__(self, engine: SimulatedEngine) -> None:
         self.engine = engine
         self.parser = httptools.HttpRequestParser(self)
-        self.transport: asyncio.Transport | None = None
+        # Set by `connection_made`, which asyncio calls before any other callback.
+        self.transport: asyncio.Transport = None  # type: ignore[assignment]
         self.requests: deque[Request] = deque()
         self.busy = False
         self.close_after = False
@@ -730,6 +752,7 @@ class EngineProtocol(asyncio.Protocol):
         self._keep_alive = True
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        assert isinstance(transport, asyncio.Transport)
         self.transport = transport
         self.engine.connections.add(transport)
 

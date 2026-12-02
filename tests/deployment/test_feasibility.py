@@ -29,9 +29,10 @@ from narwhal.profiling.calibration import CalibrationCheck
 from narwhal.profiling.fitting import MAX_PREFILL_FIT_MAPE
 from narwhal.profiling.store import ProfileStore
 from tests import fixtures
-from tests.deployment import deploy_hosts, layouts, test_deploy, test_kubernetes_cli
+from tests.deployment import deploy_hosts, test_deploy, test_kubernetes_cli
 from tests.deployment.deploy_hosts import inspection
 from tests.deployment.test_deploy_init import model_dir
+from tools.maintenance import reference_layouts as layouts
 
 # A small dense model: 48 KiB of KV per token over every layer, about a billion active weights.
 CONFIG = {

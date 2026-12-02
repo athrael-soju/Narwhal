@@ -21,8 +21,8 @@ from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.launch_engine.kubernetes import MODEL_VOLUME_SOURCES
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from narwhal.runtime import kubernetes_lease
-from tests.deployment import fleet_fixtures, kubernetes_cluster
-from tools.maintenance import crd_schema
+from tests.deployment import kubernetes_cluster
+from tools.maintenance import crd_schema, fake_cluster, fleet_fixtures
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = ROOT / "src" / "narwhal" / "contracts.py"
@@ -524,7 +524,7 @@ class Variables(unittest.TestCase):
         volume = json.loads(today["NARWHAL_KUBERNETES_MODEL_VOLUME"])
         volume["persistentVolumeClaim"]["readOnly"] = True
         today["NARWHAL_KUBERNETES_MODEL_VOLUME"] = json.dumps(volume, sort_keys=True)
-        host = f"engine-2.engines.{kubernetes_cluster.NAMESPACE}.svc"
+        host = f"engine-2.engines.{fake_cluster.NAMESPACE}.svc"
         today["NARWHAL_NODE_2_URL"] = f"http://{host}:8101"
         today["NARWHAL_NODE_2_ATTESTATION_URL"] = f"http://{host}:8201/v1/attestation"
         for name in sorted(set(today) & set(env)):
@@ -617,11 +617,11 @@ class Variables(unittest.TestCase):
         self.assertEqual(env["NARWHAL_NODE_2_KUBERNETES_NODE"], "gpu-b")
         self.assertEqual(
             env["NARWHAL_NODE_2_URL"],
-            f"http://engine-2.engines.{kubernetes_cluster.NAMESPACE}.svc:8100",
+            f"http://engine-2.engines.{fake_cluster.NAMESPACE}.svc:8100",
         )
         self.assertEqual(
             env["NARWHAL_NODE_1_ATTESTATION_URL"],
-            f"http://engine-1.engines.{kubernetes_cluster.NAMESPACE}.svc:8200/v1/attestation",
+            f"http://engine-1.engines.{fake_cluster.NAMESPACE}.svc:8200/v1/attestation",
         )
         self.assertEqual(env["NARWHAL_NODE_2_RDMA_GID_INDEX"], "3")
         self.assertEqual(env["NARWHAL_NODE_2_RDMA_ROCE_MODE"], "v2")
@@ -636,7 +636,7 @@ class Variables(unittest.TestCase):
             }
 
         env = spec_env(fleet_fixtures.changed(own), state_claim=CLAIM, policy=POLICY)
-        host = f"engine-2.engines.{kubernetes_cluster.NAMESPACE}.svc"
+        host = f"engine-2.engines.{fake_cluster.NAMESPACE}.svc"
         self.assertEqual(env["NARWHAL_NODE_2_URL"], f"http://{host}:8101")
         self.assertEqual(
             env["NARWHAL_NODE_2_ATTESTATION_URL"], f"http://{host}:8200/v1/attestation"
@@ -752,7 +752,7 @@ SETTINGS = {
     "stateClaim": CLAIM,
     "engineServiceAccount": kubernetes_cluster.ENGINE_ACCOUNT,
     "image": kubernetes_cluster.NARWHAL_IMAGE,
-    "hostImage": kubernetes_cluster.FABRIC_IMAGE,
+    "hostImage": fake_cluster.FABRIC_IMAGE,
     "haproxyImage": "registry.example/chart-haproxy@sha256:" + "d" * 64,
     "engineImages": {"vllm": "registry.example/chart-vllm@sha256:" + "e" * 64},
 }

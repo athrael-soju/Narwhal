@@ -869,7 +869,7 @@ STATE = "mount the state claim"
 def workstation_refused(release: str, state_claim: str = "narwhal-state") -> dict[str, Case]:
     """Return Jobs and pods that would hand their sender the controller's token or state secrets."""
     account = _plain(serviceAccountName=f"{release}-controller")
-    state = {"name": "state", "persistentVolumeClaim": {"claimName": state_claim}}
+    state: dict[str, Any] = {"name": "state", "persistentVolumeClaim": {"claimName": state_claim}}
     mounted = _plain(
         volumes=[state],
         containers=[_container(volumeMounts=[{"name": "state", "mountPath": "/s"}])],

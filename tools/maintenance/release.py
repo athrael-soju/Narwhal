@@ -13,6 +13,7 @@ import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 REPOSITORY = "athrael-soju/Narwhal"
 RELEASE_BRANCH = "release-please--branches--main"
@@ -27,7 +28,7 @@ def command(*args: str) -> str:
     return subprocess.run(args, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def api(path: str, *args: str):
+def api(path: str, *args: str) -> Any:
     endpoint = f"repos/{REPOSITORY}"
     if path:
         endpoint += f"/{path}"

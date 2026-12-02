@@ -1848,7 +1848,7 @@ class RouterTests(unittest.TestCase):
                 self.assertTrue(any(path.is_relative_to(mount) for mount in writable), path)
 
     def test_no_one_but_the_controller_runs_as_its_account_or_mounts_the_state_claim(self):
-        from tests.deployment import chart_live
+        from tools.maintenance import chart_live
 
         workstation = f"user:{chart_live.WORKSTATION}"
         for name, case in chart_live.workstation_refused("fleet").items():
@@ -1897,7 +1897,7 @@ class RouterTests(unittest.TestCase):
                 self.assertEqual(policy_refusals(forged), ["state subPath"])
 
     def test_the_controllers_jobs_mount_the_state_claim_only_by_subpath(self):
-        from tests.deployment import chart_live
+        from tools.maintenance import chart_live
 
         namespace = chart_fixtures.NAMESPACE
         for name, case in chart_live.admitted(namespace, "fleet").items():

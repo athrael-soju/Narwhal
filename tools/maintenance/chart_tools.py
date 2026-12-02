@@ -50,7 +50,7 @@ TOOLS = {
         },
     },
 }
-E2E_TOOLS = {
+E2E_TOOLS: dict[str, dict] = {
     "kind": {
         "version": "v0.33.0",
         "url": "https://github.com/kubernetes-sigs/kind/releases/download/{version}/"
@@ -85,7 +85,7 @@ E2E_TOOLS = {
         },
     },
 }
-RELEASE_TOOLS = {
+RELEASE_TOOLS: dict[str, dict] = {
     "cosign": {
         "version": "v3.1.6",
         "url": "https://github.com/sigstore/cosign/releases/download/{version}/cosign-linux-{arch}",

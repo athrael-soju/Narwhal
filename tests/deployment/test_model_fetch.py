@@ -29,7 +29,8 @@ from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine import checkpoint
 from narwhal.deployment.model_fetch import FetchError, Source
 from narwhal.deployment.ssh import target as deploy
-from tests.deployment import chart_live, deploy_hosts
+from tests.deployment import deploy_hosts
+from tools.maintenance import chart_live
 
 REPO = "example/tiny"
 REVISION = "a" * 40

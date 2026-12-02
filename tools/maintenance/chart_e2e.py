@@ -35,10 +35,6 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(1, str(ROOT))
-sys.path.insert(2, str(ROOT / "tools" / "maintenance"))
-
-import gateway_crds
-import operator_schemas
 
 from narwhal.config.loading import load as load_fleet
 from narwhal.deployment import fleet_resource
@@ -49,8 +45,13 @@ from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.role_env import read_environment
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from narwhal.runtime.lease import holder_router
-from tests.deployment import chart_live, fleet_fixtures
-from tests.deployment import layouts as reference_layouts
+from tools.maintenance import (
+    chart_live,
+    fleet_fixtures,
+    gateway_crds,
+    operator_schemas,
+    reference_layouts,
+)
 
 CHART = ROOT / "deploy" / "helm" / "narwhal"
 RELEASE = "narwhal"
@@ -462,15 +463,12 @@ def offer(cluster: Cluster, engine_nodes: Sequence[str]) -> None:
             json.dumps(patch),
         )
     for node in cluster.workers:
-        wait_for(
-            f"{node} to offer {GPU} and {RDMA}",
-            lambda node=node: all(
-                cluster.get("node", node)["status"].get("allocatable", {}).get(name)
-                == devices[node]
-                for name in (GPU, RDMA)
-            ),
-            60,
-        )
+
+        def offered(node: str = node) -> bool:
+            allocatable = cluster.get("node", node)["status"].get("allocatable", {})
+            return all(allocatable.get(name) == devices[node] for name in (GPU, RDMA))
+
+        wait_for(f"{node} to offer {GPU} and {RDMA}", offered, 60)
 
 
 def values(narwhal_image: str, model: dict, runtime: dict) -> dict:
@@ -838,6 +836,8 @@ def edits(cluster: Cluster, fleet: Fleet, summary: Summary) -> dict[str, dict]:
     )
     no_duplicates(cluster, jobs)
     attempt = fleet.stage("discover").get("attempt")
+    if not isinstance(attempt, int):
+        raise Failure(f"discover records attempt {attempt!r}, not a number")
     if fleet.access_mark() != access:
         raise Failure("extending until to discover ran access again")
     summary.passed(
@@ -933,6 +933,8 @@ def stop(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
     """`spec.stopped` deletes the workloads and keeps the volumes. Clearing it runs it again."""
     access = fleet.access_mark()
     attempt = fleet.stage("discover").get("attempt")
+    if not isinstance(attempt, int):
+        raise Failure(f"discover records attempt {attempt!r}, not a number")
     before = owned(cluster, fleet.uid)
     fleet.apply(stopped=True)
     wait_for("the fleet to report Stopped", lambda: fleet.condition("Stopped") == "True", 120)
@@ -1365,18 +1367,15 @@ def layouts(cluster: Cluster, image: str, summary: Summary) -> None:
         cluster.kubectl(
             "delete", "narwhalfleet", fleet_resource.NAME, "--wait=true", "--timeout=60s"
         )
-        wait_for(
-            f"garbage collection of {layout.name}'s objects",
-            lambda before=before: not remaining(cluster, before),
-            180,
-            2,
-        )
-        wait_for(
-            f"garbage collection of {layout.name}'s Secrets",
-            lambda uid=fleet.uid: not generated_secrets(cluster, uid, required=False),
-            180,
-            2,
-        )
+
+        def collected(before: dict[str, str] = before) -> bool:
+            return not remaining(cluster, before)
+
+        def secrets_collected(uid: str = fleet.uid) -> bool:
+            return not generated_secrets(cluster, uid, required=False)
+
+        wait_for(f"garbage collection of {layout.name}'s objects", collected, 180, 2)
+        wait_for(f"garbage collection of {layout.name}'s Secrets", secrets_collected, 180, 2)
         summary.passed(
             f"layout-{layout.name}",
             generated_secrets=generated,
@@ -2214,9 +2213,13 @@ def gateway_pool(cluster: Cluster, document: dict, model: dict, summary: Summary
     upgrade(cluster, gateway_values(document, "inferencePool"))
     cluster.kubectl("rollout", "status", f"deployment/{PICKER}", "--timeout=180s")
     for kind in ("httproute", "inferencepool"):
+
+        def route_accepted(kind: str = kind) -> bool:
+            return accepted(cluster.get(kind, RELEASE))
+
         wait_for(
             f"the {kind} to be accepted",
-            lambda kind=kind: accepted(cluster.get(kind, RELEASE)),
+            route_accepted,
             180,
             2,
         )

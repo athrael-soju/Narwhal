@@ -29,9 +29,10 @@ from narwhal.deployment.deploy_init import Model
 from narwhal.deployment.hosts import Host, RemoteError
 from narwhal.deployment.ssh import commands as ssh_commands
 from narwhal.runtime.control_token import token_problem
-from tests.deployment import deploy_hosts, fleet_files, test_deploy, test_release_manifest
+from tests.deployment import deploy_hosts, fleet_files, test_deploy
 from tests.deployment.kubernetes_cluster import GPU, RDMA
-from tests.deployment.test_release_manifest import document as test_manifest
+from tools.maintenance import fake_release
+from tools.maintenance.fake_release import document as test_manifest
 
 VERSION = "1.2.3"
 ENGINE = "ghcr.io/example/engine@sha256:" + "3" * 64
@@ -781,10 +782,10 @@ class SshInitTests(unittest.TestCase):
         manifest = self.root / "release" / release_manifest.FILE_NAME
         manifest.parent.mkdir()
         document = test_manifest(VERSION)
-        document["engines"] = {name: test_release_manifest.entry(ENGINE) for name in ("vllm",)}
-        manifest.write_bytes(test_release_manifest.encode(document))
+        document["engines"] = {name: fake_release.entry(ENGINE) for name in ("vllm",)}
+        manifest.write_bytes(fake_release.encode(document))
         manifest.with_name(release_manifest.BUNDLE_NAME).write_text("{}")
-        cosign = test_release_manifest.fake_cosign(
+        cosign = fake_release.fake_cosign(
             self.root / "bin", status, "Error: none of the expected identities matched\n"
         )
         for patcher in (
@@ -814,7 +815,7 @@ class SshInitTests(unittest.TestCase):
             )  # fmt: skip
         self.assertEqual(code, 2, stderr.getvalue())
         self.assertIn("cosign refused the release manifest's signature", stderr.getvalue())
-        self.assertEqual(len(test_release_manifest.cosign_calls(self.root / "bin")), 2)
+        self.assertEqual(len(fake_release.cosign_calls(self.root / "bin")), 2)
         self.assertIsNone(self.probed)
         self.assertEqual(sum(self.fleet.calls.values()), 0)
         self.assertFalse(out.exists())
@@ -844,7 +845,7 @@ class SshInitTests(unittest.TestCase):
                 ]
             )  # fmt: skip
         self.assertTrue(out.exists(), stdout.getvalue())
-        self.assertEqual(len(test_release_manifest.cosign_calls(self.root / "bin")), 1)
+        self.assertEqual(len(fake_release.cosign_calls(self.root / "bin")), 1)
         self.assertEqual(signed, [False])
 
     def test_init_skips_the_check_with_a_note_and_names_the_plan_that_skips_it(self):
@@ -863,7 +864,7 @@ class SshInitTests(unittest.TestCase):
             "--skip-signature-check",
             stdout,
         )
-        self.assertEqual(test_release_manifest.cosign_calls(self.root / "bin"), [])
+        self.assertEqual(fake_release.cosign_calls(self.root / "bin"), [])
         out.unlink()
         (self.root / "fleet-secrets.yaml").unlink()
         code, _, err = self.init(

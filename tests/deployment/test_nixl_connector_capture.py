@@ -24,25 +24,13 @@ class NixlConnectorCaptureTests(unittest.TestCase):
                     patch("importlib.import_module", return_value=module) as load,
                     contextlib.redirect_stdout(io.StringIO()) as output,
                 ):
+                    # vLLM runs the capture with `python -c`, which names its code `<string>`.
+                    code = compile(NIXL_CAPTURE, "<string>", "exec")
                     if version == 17:
-                        exec(
-                            compile(
-                                NIXL_CAPTURE,
-                                "src/narwhal/backends/vllm/inspections.py:NIXL_CAPTURE",
-                                "exec",
-                            ),
-                            {},
-                        )
+                        exec(code, {})
                     else:
                         with self.assertRaisesRegex(ValueError, "positive integer"):
-                            exec(
-                                compile(
-                                    NIXL_CAPTURE,
-                                    "src/narwhal/backends/vllm/inspections.py:NIXL_CAPTURE",
-                                    "exec",
-                                ),
-                                {},
-                            )
+                            exec(code, {})
                 load.assert_called_once_with(module.__name__)
                 if version == 17:
                     self.assertTrue(output.getvalue().startswith("\n" + NIXL_CAPTURE_TAG))

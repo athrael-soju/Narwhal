@@ -27,6 +27,8 @@ def late_ticks(text: str) -> int:
 async def edge_sample(http: httpx.AsyncClient, base: str, children: Children) -> dict:
     """Sample router CPU time and router state."""
     mono = time.monotonic()
+    if children.router is None:
+        raise RuntimeError("the router is not running")
     router_cpu = proc_seconds(children.router.pid)
     response = await http.get(base + "/narwhal/state")
     response.raise_for_status()
@@ -42,6 +44,8 @@ async def steady_sample(
 ) -> dict:
     """Sample process CPU time, router core ticks, router metrics and engine late ticks."""
     mono = time.monotonic()
+    if children.router is None:
+        raise RuntimeError("the router is not running")
     router_cpu = proc_seconds(children.router.pid)
     clients = {key: proc_seconds(proc.pid) for key, proc in children.clients.items()}
     engine_cpu = {iid: proc_seconds(proc.pid) for iid, proc in children.engines.items()}

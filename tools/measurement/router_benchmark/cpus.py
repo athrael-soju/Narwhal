@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import os
 import signal
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -60,7 +61,7 @@ def allocate(cpus: list[int], siblings: list[int], clients: int, engines: int) -
     )
 
 
-def pinned(cpu: int):
+def pinned(cpu: int) -> Callable[[], None]:
     def setup() -> None:
         if LIBC.prctl(PR_SET_PDEATHSIG, int(signal.SIGTERM), 0, 0, 0) != 0:
             raise OSError(ctypes.get_errno(), "prctl(PR_SET_PDEATHSIG) failed")

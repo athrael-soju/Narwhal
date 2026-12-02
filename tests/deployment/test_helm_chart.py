@@ -24,10 +24,10 @@ from narwhal.deployment.launch_engine.kubernetes import MANIFESTS
 from narwhal.observability.stack.artifacts import stage_artifacts
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from narwhal.observability.stack.make_targets import load_contract
-from tests.deployment import chart_fixtures, chart_live, test_release_manifest
+from tests.deployment import chart_fixtures
 from tests.deployment.pod_fixtures import NODE, POD_IP, POD_UID, SECRET_VALUE, expand
 from tests.tools import HELM, needs_helm
-from tools.maintenance import release_artifacts
+from tools.maintenance import chart_live, fake_release, release_artifacts
 
 ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / "deploy" / "helm" / "narwhal"
@@ -432,7 +432,7 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertEqual(spec["serviceAccountName"], CONTROLLER)
 
     def test_the_controller_reads_the_release_manifest_the_chart_carries(self):
-        data = test_release_manifest.encode(test_release_manifest.document())
+        data = fake_release.encode(fake_release.document())
         values = {**chart_fixtures.values(), "releaseManifest": data.decode()}
         config = self.find_in(self.render(values), "ConfigMap", CONTROLLER)
         settings = json.loads(config["data"]["controller.json"])

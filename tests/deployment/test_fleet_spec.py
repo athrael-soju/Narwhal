@@ -32,8 +32,9 @@ from narwhal.deployment.ssh import inputs as ssh_inputs
 from narwhal.deployment.ssh import target as deploy
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
-from tests.deployment import env_fleets, fleet_files, fleet_fixtures, test_release_manifest
+from tests.deployment import env_fleets, fleet_files
 from tests.deployment.deploy_hosts import environment
+from tools.maintenance import fake_release, fleet_fixtures
 
 
 def resolve(field: str) -> dict:
@@ -282,7 +283,7 @@ class Files(unittest.TestCase):
 
     def release(self) -> tuple[dict, Path, bytes]:
         """Return the fleet without an HAProxy image, pinned to a manifest in a file beside it."""
-        data = test_release_manifest.encode(test_release_manifest.document())
+        data = fake_release.encode(fake_release.document())
         manifest = self.root / release_manifest.FILE_NAME
         manifest.write_bytes(data)
         document = copy.deepcopy(self.document)
