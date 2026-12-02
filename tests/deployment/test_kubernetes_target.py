@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from narwhal.deployment.capacity import fabric
+from narwhal.deployment.capacity import cache_groups, fabric
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
 from narwhal.deployment.kubernetes import inputs as kubernetes_inputs
 from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
@@ -399,13 +399,12 @@ class KubernetesDeployTests(KubernetesTest):
             for role, node in NODES.items()
         }
         peers = {"engine-1": "engine-2", "engine-2": "engine-1"}
-        target = kubernetes_target
         with (
             patch.object(target_stages, "cache_capture", lambda backend: None),
             patch.object(target_stages, "transfer_measurement", lambda backend: object()),
-            patch.object(target.cache_groups, "cache_capture", lambda backend: None),
-            patch.object(target.cache_groups, "transfer_measurement", lambda backend: object()),
-            patch.object(target.fabric, "measure_handoffs", lambda *a: (engines, peers, 4096)),
+            patch.object(cache_groups, "cache_capture", lambda backend: None),
+            patch.object(cache_groups, "transfer_measurement", lambda backend: object()),
+            patch.object(fabric, "measure_handoffs", lambda *a: (engines, peers, 4096)),
         ):
             code, result = self.deploy("run")
         self.assertEqual(code, 0, result)

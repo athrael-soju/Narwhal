@@ -34,7 +34,7 @@ from ...spec.fleet_resource import ROUTERS_ENV
 from .. import jobs, placement, rollout
 from .. import objects as kubernetes_objects
 from ..cluster import NAMESPACE, Cluster
-from ..graph import KUBERNETES_GRAPH, LAST_STAGE
+from ..graph import KUBERNETES_GRAPH
 from ..inputs import (
     STATE,
     _object,
@@ -278,7 +278,7 @@ class Routers:
             record,
             self.deployment.directory,
             KUBERNETES_GRAPH.order(),
-            record.get("until") or LAST_STAGE,
+            record.get("until") or kubernetes_target.LAST_STAGE,
             fleet_name,
             kubernetes_target.TARGET,
             previous,

@@ -141,8 +141,8 @@ class ControllerTest(unittest.TestCase):
         for count in range(20):
             controller.elect()
             controller.pump()
-            controller.export_once()
-            controller.grafana_admin_once()
+            controller.exports.export_once()
+            controller.grafana.grafana_admin_once()
             if not controller.work_once():
                 return count
         raise AssertionError("the queue never emptied")

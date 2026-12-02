@@ -35,7 +35,6 @@ from ...spec.fleet_resource import (
     STOPPED,
     stage_condition,
 )
-from .. import graph
 from .. import placement as kubernetes_placement
 from ..graph import KUBERNETES_GRAPH
 from ..placement import EngineNodes
@@ -163,7 +162,7 @@ def progress(
         entry["status"] == PASSED for entry in entries if entry["stage"] in order
     ) and bool(entries)
     checked = len(_checked(record, engines_stopped_at))
-    router = [entry for entry in entries if entry["stage"] == graph.LAST_STAGE]
+    router = [entry for entry in entries if entry["stage"] == kubernetes_target.LAST_STAGE]
     serves = (PASSED, RUNNING) if was_serving else (PASSED,)
     serving = (
         not stopped
@@ -379,8 +378,10 @@ class Publisher:
             stalled = _condition(STALLED, False, "Ready", "every stage passed")
             reconciling = _condition(RECONCILING, False, "Ready", "every stage passed")
             message = f"every stage up to {found.stage} passed"
-            if spec.get("until") and spec["until"] != graph.LAST_STAGE:
-                message += f"; spec.until stops the run there, before {graph.LAST_STAGE}"
+            if spec.get("until") and spec["until"] != kubernetes_target.LAST_STAGE:
+                message += (
+                    f"; spec.until stops the run there, before {kubernetes_target.LAST_STAGE}"
+                )
             ready_condition = _condition(READY, True, "Passed", message)
         else:
             stalled = _condition(STALLED, False, "Reconciling", "a pass is under way")

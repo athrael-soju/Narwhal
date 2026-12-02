@@ -90,7 +90,7 @@ class EditTests(ControllerTest):
 
     def test_an_edit_just_before_the_pass_starts_still_stops_it(self):
         controller = self.leader()
-        checks = controller._blocked
+        checks = controller.reconciler._blocked
         edited = []
 
         def blocked(fleet):
@@ -100,7 +100,7 @@ class EditTests(ControllerTest):
                 controller.pump()
             return checks(fleet)
 
-        with patch.object(controller, "_blocked", blocked):
+        with patch.object(controller.reconciler, "_blocked", blocked):
             self.assertEqual(self.work(controller), 2)
         self.assertEqual(self.rig.kinds.count("profile"), 1)
         self.assertEqual(self.record()["stages"]["profile"]["attempt"], 1)

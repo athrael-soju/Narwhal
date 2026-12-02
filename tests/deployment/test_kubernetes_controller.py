@@ -10,14 +10,16 @@ from unittest.mock import patch
 
 from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import cluster as cluster_client
-from narwhal.deployment.kubernetes import graph, objects
 from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
+from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import placement as kubernetes_placement
 from narwhal.deployment.kubernetes.controller import controller as fleet_controller
 from narwhal.deployment.kubernetes.controller import log, passes, reconcile
+from narwhal.deployment.kubernetes.controller import publish as controller_publish
 from narwhal.deployment.kubernetes.controller import settings as controller_settings
 from narwhal.deployment.kubernetes.controller.controller import Controller
 from narwhal.deployment.kubernetes.controller.settings import Settings
+from narwhal.deployment.kubernetes.target import deployment
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.spec import fleet_env, fleet_resource
 from narwhal.observability.metrics.deployment import read_status, render_deployment
@@ -285,7 +287,7 @@ class ReconcileTests(ControllerTest):
     def test_the_status_says_nothing_serves_from_discover_s_stop_until_the_routers_start(self):
         controller = self.ready()
         seen: list[tuple[str, bool, str, tuple[str, ...]]] = []
-        publish = fleet_controller.Controller._publish_now
+        publish = controller_publish.Publisher._publish_now
 
         def published(inner, *args, **kwargs):
             publish(inner, *args, **kwargs)
@@ -295,7 +297,7 @@ class ReconcileTests(ControllerTest):
                 seen.append(row)
 
         with (
-            patch.object(fleet_controller.Controller, "_publish_now", published),
+            patch.object(controller_publish.Publisher, "_publish_now", published),
             patch.object(kubernetes_target.provenance, "source_digest", return_value="9" * 64),
         ):
             self.resync(controller)
@@ -372,7 +374,7 @@ class ReconcileTests(ControllerTest):
     def test_a_retried_failure_is_logged_when_it_changes_not_on_every_pass(self):
         controller = self.ready()
         with (
-            patch.object(controller, "_reconcile", side_effect=OSError("disk gone")),
+            patch.object(controller.reconciler, "_reconcile", side_effect=OSError("disk gone")),
             self.assertLogs("narwhal.kubernetes_controller", "INFO") as logged,
         ):
             self.resync(controller)
@@ -383,7 +385,7 @@ class ReconcileTests(ControllerTest):
             any(r.getMessage().endswith("retrying: OSError: disk gone") for r in logged.records)
         )
         with (
-            patch.object(controller, "_reconcile", side_effect=OSError("disk gone")),
+            patch.object(controller.reconciler, "_reconcile", side_effect=OSError("disk gone")),
             self.assertNoLogs("narwhal.kubernetes_controller", "INFO"),
         ):
             self.resync(controller)
@@ -456,7 +458,7 @@ class ReconcileTests(ControllerTest):
         self.assertEqual(
             ready["message"],
             "every stage up to fleet-limits passed; spec.until stops the run there, before "
-            f"{graph.LAST_STAGE}",
+            f"{deployment.LAST_STAGE}",
         )
         self.assertEqual(self.status()["stage"], "fleet-limits")
         preflight = self.condition(fleet_resource.stage_condition("preflight"))

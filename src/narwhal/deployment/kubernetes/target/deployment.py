@@ -81,6 +81,7 @@ from ..objects import Owner, controlled
 from . import access, credentials, engines, gate_runs, measurement, nodes, routers
 
 TARGET = "kubernetes"
+LAST_STAGE = "router-start"
 
 
 FLEET = Kind(

@@ -180,7 +180,8 @@ class TrialRun:
         self.deployment.routers.router_step(
             context,
             "run the post-load KV ring",
-            f"narwhal-check --fleet {shlex.quote(fleet_file)} --ring --format json > {work}/ring.json",
+            f"narwhal-check --fleet {shlex.quote(fleet_file)} --ring --format json "
+            f"> {work}/ring.json",
             host_id=self.deployment.primary(),
         )
         result.update(ring="passed", passed=True)

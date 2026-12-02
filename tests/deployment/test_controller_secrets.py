@@ -120,16 +120,16 @@ class GrafanaAdminTests(ControllerTest):
         self.assertEqual(set(login), {"user", "password"})
         self.assertEqual(login["user"], "admin")
         self.assertGreaterEqual(len(login["password"]), 32)
-        self.assertTrue(controller.make_grafana_admin())
+        self.assertTrue(controller.grafana.make_grafana_admin())
         self.assertEqual(self.login(), login)
 
     def test_two_logins_differ(self):
         self.grafana()
         first = self.leader()
-        self.assertTrue(first.make_grafana_admin())
+        self.assertTrue(first.grafana.make_grafana_admin())
         password = self.login()["password"]
         self.store.delete(SECRET_KIND, NAMESPACE, "grafana-admin")
-        self.assertTrue(first.make_grafana_admin())
+        self.assertTrue(first.grafana.make_grafana_admin())
         self.assertNotEqual(self.login()["password"], password)
 
     def test_a_login_deleted_while_the_fleet_runs_is_made_again_within_a_minute(self):
@@ -138,17 +138,17 @@ class GrafanaAdminTests(ControllerTest):
         self.work(controller)
         password = self.login()["password"]
         self.store.delete(SECRET_KIND, NAMESPACE, "grafana-admin")
-        controller.grafana_admin_once()
+        controller.grafana.grafana_admin_once()
         self.assertIsNone(self.secret())
         self.store.clock.advance(controller_grafana.GRAFANA_ADMIN_SECONDS)
-        controller.grafana_admin_once()
+        controller.grafana.grafana_admin_once()
         self.assertNotEqual(self.login()["password"], password)
         self.store.delete(DEPLOYMENT, NAMESPACE, "grafana")
         self.store.settle()
         self.assertIsNone(self.secret())
         grafana = self.grafana()
         self.store.clock.advance(controller_grafana.GRAFANA_ADMIN_SECONDS)
-        controller.grafana_admin_once()
+        controller.grafana.grafana_admin_once()
         secret = self.secret()
         assert secret is not None
         self.assertEqual(
@@ -170,7 +170,7 @@ class GrafanaAdminTests(ControllerTest):
 
         threads = [t for t in controller.threads(stop) if t.name in ("worker", "grafana-admin")]
         self.assertEqual(len(threads), 2)
-        with patch.object(controller, "reconcile", side_effect=reconcile):
+        with patch.object(controller.reconciler, "reconcile", side_effect=reconcile):
             controller.queue.add(f"{NAMESPACE}/{fleet_resource.NAME}")
             for thread in threads:
                 thread.start()
@@ -199,7 +199,7 @@ class GrafanaAdminTests(ControllerTest):
                 "stringData": {"user": "site", "password": "kept"},
             }
         )
-        self.assertTrue(self.leader().make_grafana_admin())
+        self.assertTrue(self.leader().grafana.make_grafana_admin())
         self.assertEqual(self.login(), {"user": "site", "password": "kept"})
 
     def test_without_grafana_the_controller_waits_and_creates_nothing(self):
@@ -207,7 +207,7 @@ class GrafanaAdminTests(ControllerTest):
         self.work(controller)
         self.assertIsNone(self.secret())
         self.grafana()
-        controller.grafana_admin_once()
+        controller.grafana.grafana_admin_once()
         self.assertEqual(self.login()["user"], "admin")
 
     def test_without_the_setting_the_controller_writes_no_secret(self):

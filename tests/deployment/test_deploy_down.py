@@ -549,7 +549,7 @@ class DeployTests(DeployCase):
 
         deployment = deploy.Deployment.__new__(deploy.Deployment)
         host = hosts.Host("node-1", "NARWHAL_NODE_1_SSH", None, ("router",))
-        found = deployment.teardown.unrecorded(Shell(), host, run_id, stack=True)
+        found = teardown.Teardown(deployment).unrecorded(Shell(), host, run_id, stack=True)
         self.assertEqual(
             found,
             [
@@ -561,7 +561,7 @@ class DeployTests(DeployCase):
             ],
         )
         self.assertEqual(
-            deployment.teardown.unrecorded(Shell(), host, run_id, stack=False),
+            teardown.Teardown(deployment).unrecorded(Shell(), host, run_id, stack=False),
             [found[0], found[1], found[2]],
         )
         self.assertIn(f"--filter label=io.narwhal.run={run_id} ", scripts[0])

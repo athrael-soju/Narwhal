@@ -31,7 +31,7 @@ from ..spec import fleet_resource
 from ..spec import inputs as deploy_inputs
 from . import cli as kubernetes_cli
 from . import cluster as cluster_client
-from . import graph, placement
+from . import placement
 from .graph import KUBERNETES_GRAPH
 from .target import deployment as kubernetes_target
 
@@ -157,7 +157,7 @@ def _cluster_plan(args: argparse.Namespace, env: dict[str, str]) -> int:
             if (refused := _refused("plan", error)) is not None:
                 return refused
             raise
-    decisions, more = session.plan(fleet, live, until=until(args, graph.LAST_STAGE))
+    decisions, more = session.plan(fleet, live, until=until(args, kubernetes_target.LAST_STAGE))
     rows = decision_rows(decisions)
     notes = [*estimated.notes, *notes, *more]
     for note in notes:
