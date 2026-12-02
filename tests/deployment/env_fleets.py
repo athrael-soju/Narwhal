@@ -10,7 +10,13 @@ from typing import Any
 
 import yaml
 
-from narwhal.deployment import discovery, fabric, fleet_resource, fleet_spec, model_fetch
+from narwhal.deployment import (
+    discovery,
+    fabric_budget,
+    fleet_resource,
+    fleet_spec,
+    model_fetch,
+)
 from narwhal.deployment.fleet_resource import (
     API_VERSION,
     CONTROL_TOKEN_SECRET_ENV,
@@ -314,7 +320,7 @@ def _shared(env: Mapping[str, str], take: Any, problems: list[str]) -> dict[str,
     _put(spec, "calibration", calibration)
     workload: dict[str, Any] = {}
     for (_, name, kind), key in zip(
-        fabric.WORKLOAD,
+        fabric_budget.WORKLOAD,
         ("promptTokens", "handoffsPerS", "burst", "transferBudgetS", "headroom"),
         strict=True,
     ):
@@ -322,8 +328,8 @@ def _shared(env: Mapping[str, str], take: Any, problems: list[str]) -> dict[str,
             workload[key] = _number(value, name, problems) if kind is int else value
     block: dict[str, Any] = {}
     _put(block, "workload", workload)
-    if (value := take(fabric.TEST_PORT)) is not None:
-        block["testPort"] = _number(value, fabric.TEST_PORT, problems)
+    if (value := take(fabric_budget.TEST_PORT)) is not None:
+        block["testPort"] = _number(value, fabric_budget.TEST_PORT, problems)
     _put(spec, "fabric", block)
     timeouts: dict[str, Any] = {}
     if (value := take(fleet_resource.TIMEOUT_ENV)) is not None:
@@ -455,8 +461,8 @@ _FIELDS = (
     MARGIN,
     *PROFILE,
     *CALIBRATION,
-    *(name for _, name, _ in fabric.WORKLOAD),
-    fabric.TEST_PORT,
+    *(name for _, name, _ in fabric_budget.WORKLOAD),
+    fabric_budget.TEST_PORT,
     ROUTERS_ENV,
     HAPROXY_ENV,
     TIMEOUT_ENV,
@@ -584,14 +590,14 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
     _put(spec, "calibration", calibration)
     workload: dict[str, Any] = {}
     for (_, name, kind), key in zip(
-        fabric.WORKLOAD,
+        fabric_budget.WORKLOAD,
         ("promptTokens", "handoffsPerS", "burst", "transferBudgetS", "headroom"),
         strict=True,
     ):
         _put(workload, key, _env_number(env, name, problems) if kind is int else env.get(name))
     fabric_block: dict[str, Any] = {}
     _put(fabric_block, "workload", workload)
-    _put(fabric_block, "testPort", _env_number(env, fabric.TEST_PORT, problems))
+    _put(fabric_block, "testPort", _env_number(env, fabric_budget.TEST_PORT, problems))
     _put(spec, "fabric", fabric_block)
     _put(spec, "routers", _object(env, ROUTERS_ENV, problems))
     _put(spec, "haproxy", _object(env, HAPROXY_ENV, problems))

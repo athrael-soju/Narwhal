@@ -20,10 +20,18 @@ from tools.measurement.simulated_engine import ACTIVE_METRIC
 
 from .client import client_argv, sleep_until
 from .cpus import Allocation, proc_seconds
-from .files import open_private, write_private
+from .files import publish_text, write_private
 from .fleet import write_fleet
-from .processes import ROOT, child_env, free_port, ready_line, router_env
-from .report import BUSY_METRIC, per
+from .processes import (
+    ROOT,
+    child_env,
+    clients_ready,
+    free_port,
+    release_clients,
+    router_argv,
+    router_env,
+)
+from .report import client_totals, highest_clean, loop_busy_share, per
 from .run import Run, settings_of
 
 SCALE_KIND = "narwhal-router-scale"
@@ -110,18 +118,11 @@ def scale_row(
     window_s: float,
 ) -> dict:
     """One rate: aggregate relay, per-router CPU and busy share, residents and role agreement."""
-    completed = [row for row in rows if row["outcome"] == "completed"]
-    relayed = sum(row["token_events"] for row in rows)
-    starts = [row["scheduled_mono"] + row["schedule_lag_s"] for row in rows]
-    ends = [start + row["elapsed_s"] for start, row in zip(starts, rows, strict=True)]
-    span = max(ends) - min(starts) if rows else 0.0
     routers = []
     edge_rows = zip(edges["start"], edges["before"], edges["after"], edges["drained"], strict=True)
     for index, (start, first, last, drained) in enumerate(edge_rows):
         cpu_s = last["cpu_s"] - first["cpu_s"]
-        busy = None
-        if BUSY_METRIC in first["metrics"] and BUSY_METRIC in last["metrics"]:
-            busy = (last["metrics"][BUSY_METRIC] - first["metrics"][BUSY_METRIC]) / window_s
+        busy = loop_busy_share(first["metrics"], last["metrics"], window_s)
         routers.append(
             {
                 "index": index,
@@ -133,14 +134,7 @@ def scale_row(
         )
     decode = [sum(e["decode"] for e in sample["engines"].values()) for sample in samples]
     return {
-        "offered_rps": rate,
-        "offered": offered,
-        "completed": len(completed),
-        "outcomes": dict(Counter(row["outcome"] for row in rows)),
-        "relayed_frames": relayed,
-        "span_s": span,
-        "relayed_frames_per_s": per(relayed, span),
-        "requests_per_s": per(len(completed), span),
+        **client_totals(rate, offered, rows),
         "saturation_rejections": sum(router["saturation_rejections"] for router in routers),
         "refused": sum(router["refused"] for router in routers),
         "routers": routers,
@@ -156,14 +150,9 @@ def scale_row(
 
 def select_scale_point(rows: list[dict]) -> dict | None:
     """Return the highest offered rate without saturation rejections."""
-    clean = [row for row in rows if row["saturation_rejections"] == 0]
-    if not clean:
-        return None
-    best = max(clean, key=lambda row: row["offered_rps"])
-    return {
-        key: best[key]
-        for key in ("offered_rps", "relayed_frames_per_s", "requests_per_s", "role_disagreement_s")
-    }
+    return highest_clean(
+        rows, ("offered_rps", "relayed_frames_per_s", "requests_per_s", "role_disagreement_s")
+    )
 
 
 def scale_text(doc: dict) -> str:
@@ -277,9 +266,7 @@ class ScaleRun:
         }
         trial.private_json(out / "report.json", report)
         text = scale_text(report)
-        with open_private(out / "report.txt") as stream:
-            stream.write(text)
-        print(text, end="", flush=True)
+        publish_text(out / "report.txt", text)
         return 1 if stopped_by == "client_failed" else 0
 
     async def start_routers(self, http: httpx.AsyncClient, fleet: Path) -> str:
@@ -295,19 +282,7 @@ class ScaleRun:
             write_private(own, document)
             port = free_port()
             self.bases.append(f"http://127.0.0.1:{port}")
-            argv = [
-                self.args.python,
-                "-m",
-                "narwhal.cli",
-                "--fleet",
-                str(own),
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(port),
-                "--journal",
-                str(self.out / f"journal-{index}.jsonl"),
-            ]
+            argv = router_argv(self.args.python, own, port, self.out / f"journal-{index}.jsonl")
             with open(self.out / f"router-{index}.log", "xb") as log:
                 self.routers.append(
                     self.children.spawn(
@@ -392,16 +367,9 @@ class ScaleRun:
                     cwd=self.out,
                     env=child_env(str(ROOT)),
                 )
-        deadline = time.monotonic() + 60.0
-        for process in self.children.clients.values():
-            if await ready_line(process, deadline) != {"ready": True}:
-                raise RuntimeError(f"client {process.pid} printed an unexpected ready line")
+        await clients_ready(self.children.clients)
         start = await self.router_edge(http)
-        start_at = time.monotonic() + 1.0
-        for process in self.children.clients.values():
-            assert process.stdin is not None, "clients run with stdin=PIPE"
-            process.stdin.write((json.dumps({"start_at": start_at}) + "\n").encode())
-            process.stdin.close()
+        start_at = release_clients(self.children.clients)
         ramp = args.output_tokens * args.token_interval
         await sleep_until(start_at + ramp)
         before = await self.router_edge(http)

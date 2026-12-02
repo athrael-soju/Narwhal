@@ -23,8 +23,6 @@ from typing import IO, Any, TypeVar
 
 from narwhal.files import write_private
 
-from .commands import MIN_STAGE_LIMIT_S as MIN_STAGE_LIMIT_S
-from .commands import STAGE_LIMITS as STAGE_LIMITS
 from .commands import (
     CommandCancelled,
     Interruption,

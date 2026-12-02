@@ -154,6 +154,13 @@ class KvHandoff(ABC):
     ) -> PrefillResult | None:
         return None
 
+    def check_handoff(self, result: object, endpoint: str) -> None:
+        """Raise unless `result` is what this connector's prefill returned for `endpoint`."""
+        if not isinstance(result, PrefillResult):
+            raise ValueError("decode requires the typed result returned by prefill")
+        if result.connector != self.name or result.endpoint != endpoint:
+            raise ValueError("handoff connector or endpoint does not match decode")
+
 
 class KvConnector(KvHandoff):
     leg_order: ClassVar[LegOrder] = "sequential"
@@ -197,10 +204,7 @@ class KvConnector(KvHandoff):
         leg = {**body, "stream": True}
         leg.pop(self.param_key, None)
         if result is not None:
-            if not isinstance(result, PrefillResult):
-                raise ValueError("decode requires the typed result returned by prefill")
-            if result.connector != self.name or result.endpoint != endpoint:
-                raise ValueError("handoff connector or endpoint does not match decode")
+            self.check_handoff(result, endpoint)
             params = self.extract({self.param_key: result.parameters()})
             if result.producer_url != url:
                 self.attach(leg, params)

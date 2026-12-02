@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from narwhal.deployment import balancer
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes.objects import ApiKey, Deletion, Fleet, Owner
 from narwhal.deployment.launch_engine import engine_set
@@ -137,14 +138,14 @@ class GoldenTests(unittest.TestCase):
             ("POST", "/v1/models"),
             ("POST", "/narwhal/targets"),
             ("GET", "//health"),
-            *objects.SERVING_ROUTES,
+            *balancer.SERVING_ROUTES,
         }
         self.assertEqual(
-            {route for route in routes if forwarded(*route)}, set(objects.SERVING_ROUTES)
+            {route for route in routes if forwarded(*route)}, set(balancer.SERVING_ROUTES)
         )
-        self.assertIn(("GET", "/narwhal/targets"), objects.SERVING_ROUTES)
+        self.assertIn(("GET", "/narwhal/targets"), balancer.SERVING_ROUTES)
         self.assertEqual(
-            {path for _, path in objects.SERVING_ROUTES if path.startswith("/narwhal/")},
+            {path for _, path in balancer.SERVING_ROUTES if path.startswith("/narwhal/")},
             {"/narwhal/targets"},
         )
 

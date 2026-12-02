@@ -18,7 +18,6 @@ from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
 from narwhal import provenance
-from narwhal.engines.attestation import AttestationDocument, launch_digest
 from narwhal.files import digest as file_digest
 from narwhal.files import write_private
 
@@ -43,36 +42,31 @@ from .. import (
     router_settings,
     stages,
     supervision,
+    target_stages,
     topology,
 )
-from .. import trial as capacity
 from ..attestation_contract.capture import PUBLISHED
 from ..commands import RemoteError, RemoteTimeout, stage_limit
 from ..deploy_graph import (
-    CACHE_CAPTURE,
     DEPLOY_GRAPH,
     EDGE,
     ENGINE,
     GROUP,
     HOST,
-    MODEL_FETCH,
     ROUTER,
     ROUTER_PAIR,
-    TRANSFER_MEASUREMENT,
+    TRIAL_STAGE,
 )
-from ..deploy_graph import TRIAL_STAGE as TRIAL_STAGE
 from ..hosts import ROUTER_ROLES, SSH, Host, load_hosts, parallel
 from ..inputs import (
     MONITORING,
     MONITORING_DEFAULTS,
     RELEASE,
     Settings,
-    limits_slo,
     node_number,
     recovery_url,
     settings,
 )
-from ..launch_engine.backend import cache_capture, launcher, transfer_measurement
 from ..launch_engine.evidence import CheckFailed
 from ..launch_engine.start import USED_RECORDS
 from ..reconcile import reconcile
@@ -90,6 +84,7 @@ from ..runner import (
     Unobserved,
     check_directory,
 )
+from . import trial as capacity
 from .inputs import DESTINATIONS, Pair, pair, paired, placed
 from .inputs import inputs as inputs
 
@@ -1072,14 +1067,8 @@ class Deployment:
             ),
             returns={"attestation/": f"{self.remote(context)}/attestation"},
         )
-        document = AttestationDocument.load(
-            context.directory / "attestation" / "engine-attestation.json"
-        )
-        if document.launch is None:
-            raise ValueError(f"{role}: the attestation holds no launch evidence")
-        contract = document.contract.fields()
-        return Outcome(
-            {"binding": launch_digest(contract, document.launch), "engine_contract": contract}
+        return target_stages.attestation_outcome(
+            context.directory / "attestation" / "engine-attestation.json", role
         )
 
     def supervisor(self, ssh: SSH, host: Host, stage: str, run_id: str) -> supervision.Containers:
@@ -1330,29 +1319,19 @@ class Deployment:
 
     def profile(self, context: StageContext) -> None:
         values = settings(self.env)
-        fleet = _json(context.outputs("finalize-fleet", self.primary()) / "host" / "fleet.json")
         work = self.remote(context)
-        fleet["profiles"]["path"] = f"{work}/profiles.json"
+        fleet = target_stages.profile_fleet(
+            context.outputs("finalize-fleet", self.primary()) / "host" / "fleet.json", work
+        )
         draft = context.directory / "fleet.json"
         _private(draft, fleet)
-        args = [
-            "narwhal-profile",
-            "--fleet",
-            f"{work}/fleet.json",
-            "--limits",
-            "runs/deployment/profiling-limits.json",
-            "--prefill-lens",
-            values.prefill_lens,
-            "--decode-input-lens",
-            values.decode_input_lens,
-            "--warmup-requests",
-            str(values.warmup_requests),
-        ]
-        if values.decode_concurrency:
-            args += ["--decode-concurrency", values.decode_concurrency]
         env, _, _ = self.package_of(context)
-        if transfer_measurement(launcher(env.get("NARWHAL_ENGINE_BACKEND"))) is not None:
-            args.append("--no-router")
+        args = target_stages.profile_args(
+            values,
+            f"{work}/fleet.json",
+            "runs/deployment/profiling-limits.json",
+            env.get("NARWHAL_ENGINE_BACKEND"),
+        )
         self._router_step(
             context,
             "profile the idle engines",
@@ -1369,20 +1348,9 @@ class Deployment:
             context,
             "calibrate the first-token deadline",
             shlex.join(
-                [
-                    "narwhal-check",
-                    "--fleet",
-                    f"{work}/fleet.json",
-                    "--calibrate-first-token",
-                    "--input-tokens",
-                    values.input_tokens,
-                    "--samples",
-                    str(values.samples),
-                    "--observation-timeout-s",
-                    f"{values.observation_timeout_s:g}",
-                    "--calibration-out",
-                    f"{work}/first-token-calibration.json",
-                ]
+                target_stages.calibrate_args(
+                    values, f"{work}/fleet.json", f"{work}/first-token-calibration.json"
+                )
             ),
             {"fleet.json": source},
             self.primary(),
@@ -1398,24 +1366,15 @@ class Deployment:
         routers = Topology(self).instances(ROUTER)
         profiled = context.outputs("profile") / "host"
         calibrated = context.outputs("calibrate") / "host"
-        artifact = _json(calibrated / "first-token-calibration.json")
-        candidate = artifact.get("candidate_deadline_s")
-        if not isinstance(candidate, (int, float)) or not math.isfinite(candidate):
-            raise ValueError("the first-token calibration names no candidate deadline")
         work = self.remote(context)
-        fleet = _json(calibrated / "fleet.json")
-        engine = fleet.setdefault("engine", {})
-        engine["first_token_timeout_s"] = round(candidate + values.margin_s, 6)
-        targets = limits_slo(values, fleet, artifact, profiled / "profiles.json", context)
-        engine["first_token_calibration_path"] = f"{work}/first-token-calibration.json"
-        fleet["profiles"]["path"] = f"{work}/profiles.json"
-        router_settings.merge(fleet, router_settings.read(self.env))
-        fleet.setdefault("recovery", {})["state_path"] = f"{work}/router-state.json"
+        fleet, candidate, targets = target_stages.limits_fleet(
+            context, values, self.env, work, f"{work}/router-state.json"
+        )
+        engine = fleet["engine"]
         _private(context.directory / "fleet.json", fleet)
+        folders = {"first-token-calibration.json": calibrated}
         copies = {
-            "first-token-calibration.json": calibrated / "first-token-calibration.json",
-            "profiles.json": profiled / "profiles.json",
-            "profiles.samples.json": profiled / "profiles.samples.json",
+            name: folders.get(name, profiled) / name for name in target_stages.LIMITS_FILES[1:]
         }
         for name, source in copies.items():
             write_private(context.directory / name, source.read_bytes())
@@ -1830,11 +1789,6 @@ class Deployment:
         observation = units.check(identity)  # type: ignore[arg-type]
         if observation.state != "running":
             return None
-        restarted = sorted(
-            role
-            for role, engine in state["engines"].items()
-            if before["engines"].get(role) != engine
-        )
         env, remote_dir, _ = self.package_of(context)
         ssh = self.image_ssh(context, env)
         controlling = None
@@ -1849,10 +1803,9 @@ class Deployment:
                 controlling = candidate
                 break
         if controlling is not None:
-            iids = [f"n{node_number(role)}" for role in restarted]
-            lifecycle = self.directory / previous["directory"] / "router" / "lifecycle.json"
-            starts = _json(lifecycle).get("process_starts", {}) if lifecycle.is_file() else {}
-            engines = [f"{iid}={starts[iid]!r}" if iid in starts else iid for iid in iids]
+            iids, engines = target_stages.restarted_engines(
+                self.directory / previous["directory"], before, state
+            )
             through = "" if controlling == url else f" through {urlsplit(controlling).netloc}"
             self.announce(f"router-start: readmitting {', '.join(iids) or 'no engines'}{through}")
             output = ssh.run(
@@ -3065,8 +3018,7 @@ class Topology:
         if scope == ROUTER:
             return [host.id for role in ROUTER_ROLES for host in hosts if role in host.roles]
         if scope == GROUP:
-            path = self.deployment.recorded("cache-groups") / cache_groups.EVIDENCE
-            return [group["representative"] for group in _json(path)["groups"]]
+            return cache_groups.representatives(self.deployment.recorded("cache-groups"))
         if scope == EDGE:
             return [edge.name for edge in self.deployment.recorded_fabric().edges()]
         raise ValueError(f"the deployment topology has no scope {scope}")
@@ -3076,20 +3028,15 @@ class Topology:
         return scope not in (GROUP, EDGE)
 
     def capable(self, capability: str, instance: str) -> bool:
-        backend = launcher(self.deployment.env.get("NARWHAL_ENGINE_BACKEND"))
-        if capability == CACHE_CAPTURE:
-            return cache_capture(backend) is not None
-        if capability == TRANSFER_MEASUREMENT:
-            return transfer_measurement(backend) is not None
         if capability == ROUTER_PAIR:
             return paired(self.deployment.env)
-        if capability == MODEL_FETCH:
-            return model_fetch.enabled(self.deployment.env)
+        found = target_stages.capable(self.deployment.env, capability)
+        if found is not None:
+            return found
         raise ValueError(f"the deployment topology has no capability {capability}")
 
     def related(self, relation: str, instance: str) -> Sequence[str]:
-        path = self.deployment.recorded("cache-groups") / cache_groups.EVIDENCE
-        group = next(g for g in _json(path)["groups"] if instance in g["roles"])
+        group = cache_groups.group_of(self.deployment.recorded("cache-groups"), instance)
         if relation == "group":
             return [group["representative"]]
         if relation == "group_edges":

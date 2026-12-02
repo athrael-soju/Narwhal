@@ -34,11 +34,11 @@ from ...runtime.witness import DEFAULT_MAX_TTL_S
 from .. import (
     discovery,
     fabric,
+    fabric_budget,
     model_fetch,
     router_settings,
     supervision,
 )
-from .. import trial as capacity
 from ..commands import stage_limit
 from ..hosts import Host
 from ..inputs import (
@@ -61,6 +61,7 @@ from ..launch_engine.plan import API_KEY_ENV as ENGINE_KEY_ENV
 from ..runner import (
     Input,
 )
+from . import trial as capacity
 
 ROUTER_STOP_MARGIN_SECONDS = 15
 _LOOPBACK = re.compile(r"localhost|127\.[0-9.]+|::1|\[::1\]")
@@ -418,7 +419,7 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         "profiling": Input.value(_values(env, PROFILE), source),
         "calibration": Input.value(_values(env, CALIBRATION), source),
         "fabric_workload": Input.value(
-            _values(env, [name for _, name, _ in fabric.WORKLOAD]), source
+            _values(env, [name for _, name, _ in fabric_budget.WORKLOAD]), source
         ),
         "fabric_test": Input.value(
             {name: value for name, value in env.items() if FABRIC_TEST.fullmatch(name)}, source
