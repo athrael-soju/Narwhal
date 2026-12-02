@@ -135,6 +135,8 @@ def create_app(
     )
     if lease is not None and options.shared:
         raise ValueError("give one of lease, lease_path, kubernetes_lease and lease_url")
+    if lease is not None and options.witness is not None:
+        raise ValueError("lease_witness requires lease_path")
     if standby_of and lease is None and not options.shared:
         raise ValueError(
             "automatic standby takeover requires a shared lease_path, a kubernetes_lease or a "

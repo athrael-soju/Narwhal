@@ -45,6 +45,7 @@ from narwhal.deployment import fleet_resource, kubernetes_cli, kubernetes_target
 from narwhal.deployment import kubernetes_objects as objects
 from narwhal.deployment.direct_engine_set import direct_values, fleet_engines
 from narwhal.deployment.role_env import read_environment
+from narwhal.runtime.lease import holder_router
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import chart_live, fleet_fixtures
 from tests.deployment import layouts as reference_layouts
@@ -2440,7 +2441,7 @@ def router_holder(cluster: Cluster) -> str:
         "jsonpath={.spec.holderIdentity}",
         check=False,
     ).strip()
-    return holder.split(":", 1)[0]
+    return holder_router(holder)
 
 
 def router_container(cluster: Cluster, pod: str) -> dict:
