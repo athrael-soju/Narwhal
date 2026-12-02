@@ -48,7 +48,7 @@ from ..command_rows import (
     stopped_stages,
 )
 from ..command_rows import until as until_stage
-from ..deploy_graph import DEPLOY_GRAPH
+from ..deploy_graph import DEPLOY_GRAPH, TRIAL_STAGE
 from ..estimate import (
     UNDERIVED,
     Estimated,
@@ -367,7 +367,7 @@ def check_trial(args: argparse.Namespace) -> None:
     """Refuse a trial on Kubernetes, and a run to the trial stage without a trial."""
     if args.trial is not None and args.target != "ssh":
         raise ValueError("--trial runs the capacity trial on SSH hosts only")
-    if args.until == stage_run.TRIAL_STAGE and args.trial is None:
+    if args.until == TRIAL_STAGE and args.trial is None:
         raise ValueError("--until trial needs --trial with the trial's workload file")
     if args.concurrency is not None and args.target != "ssh":
         raise ValueError(
@@ -785,7 +785,7 @@ def _check_reuse_from(args: argparse.Namespace) -> None:
 
 def _trial_result(directory: Path) -> dict[str, Any] | None:
     """Return the trial result of the run's last trial attempt, when it wrote one."""
-    entry = run_record.read(directory)["stages"].get(stage_run.TRIAL_STAGE)
+    entry = run_record.read(directory)["stages"].get(TRIAL_STAGE)
     path = directory / entry["directory"] / "trial-result.json" if entry else None
     if path is None or not path.is_file():
         return None
@@ -865,7 +865,7 @@ def _served(
     """Print the summary of a run that reached its last stage."""
     name = env.get("NARWHAL_FLEET_NAME") or "The fleet"
     until = _until(args)
-    last = until in (stage_run.LAST_STAGE, stage_run.TRIAL_STAGE)
+    last = until in (stage_run.LAST_STAGE, TRIAL_STAGE)
     balancer = env.get("NARWHAL_LOAD_BALANCER_URL", "")
     facts = [
         ("Load balancer" if balancer else "Router", balancer or env.get("NARWHAL_ROUTER_URL", ""))
@@ -995,7 +995,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
         failed: dict[str, Any] = {"run": str(directory), "failed_stage": error.key}
         if error.others:
             failed["also_failed"] = list(error.others)
-        if error.key == stage_run.TRIAL_STAGE and (found := _trial_result(directory)):
+        if error.key == TRIAL_STAGE and (found := _trial_result(directory)):
             failed["trial"] = found
         results.set_data({**failed, **stale(error.stale_lock), **first})
         results.record_error(
@@ -1066,7 +1066,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
                 print(f"{decision.key}: {line}")
             else:
                 view.note(f"{decision.key}: {line}")
-    if _until(args) == stage_run.TRIAL_STAGE and (found := _trial_result(directory)):
+    if _until(args) == TRIAL_STAGE and (found := _trial_result(directory)):
         data["trial"] = found
     results.set_data({**data, **stale(result.stale_lock), **first})
     if view is None:

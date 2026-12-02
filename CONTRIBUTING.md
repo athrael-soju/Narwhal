@@ -679,7 +679,7 @@ Edit the Markdown under `docs/` through a pull request. Add each public page to 
 
 Some pages, chart files and layouts come from source files. After you change a source, run `make generate`, which regenerates all of them:
 
-- The stage tables in `docs/Deploy.md`, `docs/deploy/Kubernetes.md` and `docs/cli/Dev.md` come from `deploy_graph.py`, `kubernetes/graph.py` and `dev_graph.py`, through `tools/maintenance/stage_graph_doc.py`.
+- The stage tables in `docs/Deploy.md`, `docs/deploy/Kubernetes.md` and `docs/cli/Dev.md` come from `deploy_graph.py`, `kubernetes/graph.py` and `dev/graph.py`, through `tools/maintenance/stage_graph_doc.py`.
 - The chart's CRD, templates and dashboard, and the field tables in `docs/deploy/NarwhalFleet.md`, come from `SCHEMA` in `src/narwhal/deployment/fleet_resource.py`, through `tools/maintenance/crd_schema.py` and `tools/maintenance/fleet_reference_doc.py`.
 - The reference layouts in `deploy/layouts` are the fleet that `narwhal deploy init` writes for the SSH getting-started page's faked hosts. For each Kubernetes page, they hold the inputs the controller cannot default, with example values. `tools/maintenance/reference_layouts.py` defines and writes them.
 

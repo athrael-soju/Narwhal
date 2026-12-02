@@ -13,6 +13,7 @@ from ...runtime.control_token import ROUTER_TOKEN_ENV
 from .. import (
     discovery,
     fabric,
+    fabric_budget,
     fleet_resource,
     model_fetch,
     router_settings,
@@ -320,7 +321,7 @@ def port_problems(
         else "leave engines.ports out of the fleet, and each engine takes its own ports"
     )
     taken: dict[str, list[tuple[str, str, range]]] = {}
-    test = env.get(fabric.TEST_PORT, "")
+    test = env.get(fabric_budget.TEST_PORT, "")
     for role, node in nodes.items():
         n = node_number(role)
         spans: list[tuple[str, range]] = []
@@ -354,8 +355,8 @@ def port_problems(
         for what, span in spans:
             if test.isdecimal() and int(test) in span:
                 problems.append(
-                    f"{role}: its {what} holds {fabric.TEST_PORT} {test}, which the fabric Jobs "
-                    f"on node {node} listen on"
+                    f"{role}: its {what} holds {fabric_budget.TEST_PORT} {test}, which the "
+                    f"fabric Jobs on node {node} listen on"
                 )
             for other, other_what, other_span in taken.get(node, []):
                 if _overlaps(span, other_span):

@@ -1,9 +1,9 @@
 """Write the stage and rerun tables in the deployment docs from the stage graphs.
 
 The tables are in docs/Deploy.md, docs/deploy/Kubernetes.md and docs/cli/Dev.md. Run it
-after changing `src/narwhal/deployment/deploy_graph.py`, `dev_graph.py` or
-`kubernetes_graph.py`. With `--check` it changes nothing and exits 1 when a page differs from
-its graphs. The unit suite runs that check.
+after changing `src/narwhal/deployment/deploy_graph.py`, `src/narwhal/dev/graph.py` or
+`src/narwhal/deployment/kubernetes/graph.py`. With `--check` it changes nothing and exits 1
+when a page differs from its graphs. The unit suite runs that check.
 """
 
 from __future__ import annotations
