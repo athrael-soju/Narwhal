@@ -9,6 +9,7 @@ from typing import Any
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes.objects import ApiKey, Deletion, Fleet, Owner
 from narwhal.deployment.launch_engine import engine_set
+from tests.characterization.golden import assert_golden
 from tests.deployment import chart_fixtures
 from tests.deployment.chart_rendering import Comparison
 from tests.deployment.fleet_objects import (
@@ -17,6 +18,7 @@ from tests.deployment.fleet_objects import (
     INPUTS,
     OTHER,
     OWNER,
+    PLACEMENT,
     ROOT,
     STATE_CLAIM,
     by_name,
@@ -28,127 +30,41 @@ from tests.deployment.fleet_objects import (
     metadata_blocks,
     named,
     policy_refusals,
-    spec_only,
     template,
 )
 
-STATE_ROOT = {"name": "narwhal-state", "mountPath": "/narwhal-state"}
-
-
-def without_state_root(document: dict) -> dict:
-    document = copy.deepcopy(document)
-    if document["kind"] == "Job":
-        for container in template(document)["containers"]:
-            container["volumeMounts"] = [m for m in container["volumeMounts"] if m != STATE_ROOT]
-    return document
-
-
-RUN_AS = ("runAsUser", "runAsGroup", "runAsNonRoot")
-
-
-def without_run_as(document: dict, target: Fleet) -> dict:
-    document = copy.deepcopy(document)
-    if document["kind"] == "Job":
-        context = template(document)["securityContext"]
-        if "runAsUser" in context:
-            assert [context[key] for key in RUN_AS] == [
-                target.run_as_user,
-                target.run_as_group,
-                True,
-            ], context
-            for key in RUN_AS:
-                del context[key]
-    return document
-
-
-MOVED_KEY = ("prepare-engine-1", "verify-engine-1")
-
-
-KEY_VARIABLE = "NARWHAL_ENGINE_API_KEY"
-
-
-def env_names(document: dict) -> list[str]:
-    return [e["name"] for e in template(document)["containers"][0].get("env") or []]
-
 
 class GoldenTests(unittest.TestCase):
-    def test_the_engines_gates_and_haproxy_match_the_chart(self):
-        built = by_name(
+    def test_the_engines_gates_and_haproxy_match_their_record(self):
+        built = (
             objects.engines(fleet(), INPUTS["engines"])
             + [objects.job(fleet(), gate(item)) for item in INPUTS["gates"]]
             + objects.haproxy(fleet())
         )
-        rendered = by_name(GOLDEN["rendered"])
-        self.assertEqual(sorted(built), sorted(rendered))
-        for key, document in rendered.items():
-            with self.subTest(kind=key[0], name=key[1]):
-                ours = spec_only(without_run_as(built[key], fleet()))
-                chart = spec_only(without_state_root(document))
-                self.assertEqual(ours, without_state_root(ours))
-                if key[1] in MOVED_KEY:
-                    has, lacks = (ours, chart) if key[1] == "verify-engine-1" else (chart, ours)
-                    self.assertIn(KEY_VARIABLE, env_names(has))
-                    self.assertNotIn(KEY_VARIABLE, env_names(lacks))
-                    for side in (ours, chart):
-                        container = template(side)["containers"][0]
-                        container["env"] = [
-                            e for e in container["env"] if e["name"] != KEY_VARIABLE
-                        ]
-                if key[0] == "Job" and key[1].startswith("probe-"):
-                    [container] = template(ours)["containers"]
-                    resources = container.pop("resources")
-                    self.assertEqual(resources, {"limits": {fleet().rdma_resource: "1"}})
-                if key == ("Deployment", objects.HAPROXY):
-                    spec = template(ours)
-                    selector = objects.labels(objects.HAPROXY)
-                    self.assertEqual(
-                        spec.pop("topologySpreadConstraints"), objects.spread(selector)
-                    )
-                    self.assertEqual(
-                        [(t["key"], t["tolerationSeconds"]) for t in spec.pop("tolerations")],
-                        [
-                            (taint, objects.HAPROXY_EVICTION_SECONDS)
-                            for taint in objects.NODE_LOST_TAINTS
-                        ],
-                    )
-                self.assertEqual(ours, chart)
+        assert_golden(self, "kubernetes_objects", built, folder=GOLDEN)
 
-    def test_a_placed_engine_set_matches_the_chart(self):
+    def test_a_placed_engine_set_matches_its_record(self):
         [statefulset] = [
             d
-            for d in objects.engines(fleet(), INPUTS["engines"], GOLDEN["placement"])
+            for d in objects.engines(fleet(), INPUTS["engines"], PLACEMENT)
             if d["kind"] == "StatefulSet"
         ]
-        self.assertEqual(spec_only(statefulset), spec_only(GOLDEN["placed"]))
+        assert_golden(self, "kubernetes_placed", statefulset, folder=GOLDEN)
         self.assertEqual(template(statefulset)["schedulingGates"], [{"name": f"{GROUP}/placement"}])
 
-    def test_gates_before_any_engine_match_the_chart(self):
+    def test_gates_before_any_engine_match_their_record(self):
         bare = fleet(engine_account=None, rdma_resource=None, model_volume=None)
         kinds = ("discovery", "fabric-probe", "preflight")
-        built = by_name(
-            [objects.job(bare, gate(item)) for item in INPUTS["gates"] if item["kind"] in kinds]
-        )
-        rendered = by_name(GOLDEN["withoutEngines"])
-        self.assertEqual(sorted(built), sorted(rendered))
-        for key, document in rendered.items():
-            with self.subTest(name=key[1]):
-                self.assertEqual(
-                    spec_only(without_run_as(built[key], bare)),
-                    spec_only(without_state_root(document)),
-                )
+        built = [objects.job(bare, gate(item)) for item in INPUTS["gates"] if item["kind"] in kinds]
+        assert_golden(self, "kubernetes_gates_without_engines", built, folder=GOLDEN)
 
-    def test_selectors_keep_the_charts_labels_except_the_release(self):
-        rendered = by_name(GOLDEN["rendered"])
+    def test_selectors_match_only_the_name_and_component_labels(self):
         for key, document in by_name(everything()).items():
-            if key not in rendered or "selector" not in document.get("spec", {}):
+            if "selector" not in document.get("spec", {}):
                 continue
             with self.subTest(kind=key[0], name=key[1]):
                 selector = document["spec"]["selector"]
-                chart = rendered[key]["spec"]["selector"]
-                if "matchLabels" in chart:
-                    selector, chart = selector["matchLabels"], chart["matchLabels"]
-                chart = {k: v for k, v in chart.items() if k != "app.kubernetes.io/instance"}
-                self.assertEqual(selector, chart)
+                selector = selector.get("matchLabels", selector)
                 self.assertEqual(
                     set(selector), {"app.kubernetes.io/name", "app.kubernetes.io/component"}
                 )
@@ -171,12 +87,6 @@ class GoldenTests(unittest.TestCase):
         self.assertEqual([line for line in lines if line in kept], kept)
         self.assertIn("resolvers kubernetes", lines)
         self.assertIn("    parse-resolv-conf", lines)
-        [golden] = [
-            d
-            for d in GOLDEN["rendered"]
-            if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "haproxy"
-        ]
-        self.assertEqual(text, golden["data"]["haproxy.cfg"])
         annotations = deployment["spec"]["template"]["metadata"]["annotations"]
         self.assertEqual(
             annotations, {f"{GROUP}/config-sha256": hashlib.sha256(text.encode()).hexdigest()}

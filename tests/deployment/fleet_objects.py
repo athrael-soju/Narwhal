@@ -53,7 +53,7 @@ def everything(target: Fleet | None = None) -> list[dict]:
 
 
 def router_settings(**overrides: Any) -> Routers:
-    values = ROUTER_GOLDEN["inputs"]["routers"]
+    values = ROUTER_INPUTS["routers"]
     settings: dict[str, Any] = {
         "fleet_file": values["fleet"],
         "files": ROUTER_FILES,
@@ -66,7 +66,7 @@ def router_settings(**overrides: Any) -> Routers:
 
 
 def router_fleet(**overrides: Any) -> Fleet:
-    inputs = ROUTER_GOLDEN["inputs"]
+    inputs = ROUTER_INPUTS
     key = inputs["credentials"]["engineApiKey"]
     token = inputs["credentials"]["routerControlToken"]
     settings: dict[str, Any] = {
@@ -94,13 +94,15 @@ def unpacked(documents: list[dict]) -> dict[str, bytes]:
     }
 
 
-GOLDEN = json.loads((Path(__file__).parent / "golden" / "kubernetes_objects.json").read_text())
+_INPUTS = json.loads((Path(__file__).parent / "kubernetes_inputs.json").read_text())
 
-INPUTS = GOLDEN["inputs"]
+INPUTS = _INPUTS["fleet"]
 
-ROUTER_GOLDEN = json.loads(
-    (Path(__file__).parent / "golden" / "kubernetes_routers.json").read_text()
-)
+PLACEMENT = _INPUTS["placement"]
+
+ROUTER_INPUTS = _INPUTS["routers"]
+
+GOLDEN = Path(__file__).parent / "golden"
 
 CONTROL = ApiKey(ROUTER_TOKEN_ENV, "router-token", "token")
 

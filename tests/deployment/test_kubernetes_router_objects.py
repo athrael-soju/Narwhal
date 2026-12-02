@@ -19,15 +19,16 @@ from narwhal.deployment.kubernetes.objects import Fleet, GateJob, Routers
 from narwhal.deployment.kubernetes.target import ROUTER_HOME, ROUTERS
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import source_tree
+from tests.characterization.golden import assert_golden
 from tests.deployment import chart_fixtures
 from tests.deployment.fleet_objects import (
     CONTROLLER_NAME,
     CONTROLLER_USER,
+    GOLDEN,
     INSTALLER,
     OWNER,
     ROOT,
     ROUTER_FILES,
-    ROUTER_GOLDEN,
     by_name,
     everything,
     fleet,
@@ -35,7 +36,6 @@ from tests.deployment.fleet_objects import (
     policy_refusals,
     router_fleet,
     router_settings,
-    spec_only,
     template,
     unpacked,
 )
@@ -127,73 +127,23 @@ def router_set(target: Fleet | None = None, settings: Routers | None = None) -> 
     return found
 
 
-def without_release(document: dict) -> dict:
-    document = spec_only(document)
-    pod = document["spec"].get("template", {}).get("spec", {})
-    for constraint in pod.get("topologySpreadConstraints", []):
-        constraint["labelSelector"]["matchLabels"].pop("app.kubernetes.io/instance", None)
-    if pod:
-        pod.pop("securityContext", None)
-        pod.pop("initContainers", None)
-        added = (
-            objects.TMP_VOLUME,
-            objects.DEPLOYMENT_STATUS,
-            objects.STATE_VOLUME,
-            objects.ROUTER_FLEET_VOLUME,
-            objects.ROUTER_PACKED_VOLUME,
-        )
-        pod["volumes"] = [v for v in pod["volumes"] if v["name"] not in added]
-        for container in pod["containers"]:
-            container.pop("securityContext", None)
-            container["command"][3] = "<router start>"
-            if "--deployment-status" in container["command"]:
-                at = container["command"].index("--deployment-status")
-                del container["command"][at : at + 2]
-            container["volumeMounts"] = [
-                m for m in container["volumeMounts"] if m["name"] not in added
-            ]
-    return document
-
-
 # The chart's admission policy, mirrored in Python for workloads a requester creates: the CEL
 # cannot run here. Each entry is one of the policy's validations, in its order.
 POLICY = ROOT / "deploy" / "helm" / "narwhal" / "templates" / "admission-policy.yaml"
 
 
 class RouterTests(unittest.TestCase):
-    def test_the_router_pair_matches_the_chart(self):
-        built = by_name(objects.routers(router_fleet(), router_settings()))
-        rendered = by_name(ROUTER_GOLDEN["rendered"])
-        [files] = [key for key in built if key[0] == "ConfigMap"]
-        self.assertEqual(files[1], router_settings().fleet_map() + "-0")
-        del built[files]
-        self.assertEqual(sorted(built), [("Service", "routers"), ("StatefulSet", "router")])
-        self.assertEqual(sorted(built), sorted(rendered))
+    def test_the_router_pair_matches_its_record(self):
+        built = objects.routers(router_fleet(), router_settings())
         self.assertEqual(
-            template(built[("StatefulSet", "router")]).pop("terminationGracePeriodSeconds"), 40
+            sorted(by_name(built)),
+            [
+                ("ConfigMap", router_settings().fleet_map() + "-0"),
+                ("Service", "routers"),
+                ("StatefulSet", "router"),
+            ],
         )
-        [router] = template(built[("StatefulSet", "router")])["containers"]
-        self.assertEqual(
-            router.pop("readinessProbe"),
-            {
-                "httpGet": {"path": "/health", "port": "http"},
-                "periodSeconds": 2,
-                "timeoutSeconds": 2,
-                "failureThreshold": 3,
-            },
-        )
-        for key, document in rendered.items():
-            with self.subTest(kind=key[0], name=key[1]):
-                self.assertEqual(without_release(built[key]), without_release(document))
-        [container] = template(rendered[("StatefulSet", "router")])["containers"]
-        chart = container["command"][3]
-        self.assertIn("import sys\n\nname = ", chart)
-        self.assertEqual(
-            objects.ROUTER_START,
-            chart.replace("import sys\n\n", "import sys\n\n" + objects.ROUTER_VOLUME_CHECK, 1),
-        )
-        [built_container] = template(router_set())["containers"]
-        self.assertEqual(built_container["command"][3], objects.ROUTER_START)
+        assert_golden(self, "kubernetes_routers", built, folder=GOLDEN)
 
     def test_a_router_pod_outlasts_its_graceful_timeout(self):
         def grace(fleet: bytes, *args: str) -> int:
