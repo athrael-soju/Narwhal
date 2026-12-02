@@ -52,3 +52,14 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(exposition.values(samples, "w"), [1.0, 2.0, 4.0])
         self.assertEqual(exposition.values(samples, "w", {"stage": "prefill"}), [1.0])
         self.assertEqual(exposition.values(samples, "w", {"stage": "other"}), [])
+
+    def test_label_values_may_hold_braces_and_commas(self):
+        self.assertEqual(
+            exposition.parse('  a{x="}, {",y="z"} 1\n'), [Sample("a", {"x": "}, {", "y": "z"}, 1.0)]
+        )
+
+    def test_an_exemplar_after_the_value_is_ignored(self):
+        self.assertEqual(
+            exposition.parse('a_bucket{le="1"} 3 # {trace_id="t"} 0.5\n'),
+            [Sample("a_bucket", {"le": "1"}, 3.0)],
+        )

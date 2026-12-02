@@ -11,6 +11,7 @@ TRANSFER_SERIES = "sglang:per_stage_req_latency_seconds"
 TRANSFER_STAGE = "decode_transferred"
 _CACHED_TOKENS = Series("sglang:cached_tokens_total")
 _RUNNING = Series("sglang:num_running_reqs")
+_TRANSFERS = {part: Series(f"{TRANSFER_SERIES}_{part}") for part in ("count", "sum")}
 
 
 class SglangMetrics(EngineMetrics):
@@ -51,11 +52,8 @@ class SglangMetrics(EngineMetrics):
         return 0 if _RUNNING.values(samples) else None
 
     def transfer_totals(self, metrics: str) -> tuple[float, float] | None:
-        totals = {"count": 0.0, "sum": 0.0}
-        found = False
-        for sample in parse(metrics):
-            part = sample.name.removeprefix(f"{TRANSFER_SERIES}_")
-            if part in totals and sample.labels.get("stage") == TRANSFER_STAGE:
-                totals[part] += sample.value
-                found = True
-        return (totals["count"], totals["sum"]) if found else None
+        samples = [s for s in parse(metrics) if s.labels.get("stage") == TRANSFER_STAGE]
+        found = {part: series.values(samples) for part, series in _TRANSFERS.items()}
+        if not found["count"] and not found["sum"]:
+            return None
+        return sum(found["count"]), sum(found["sum"])
