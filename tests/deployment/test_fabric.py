@@ -16,10 +16,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from narwhal.deployment import fabric, fleet_resource, remote
-from narwhal.deployment.hosts import Host, RemoteError
+from narwhal.deployment import remote
+from narwhal.deployment.capacity import fabric
+from narwhal.deployment.spec.fleet_resource import patterns
+from narwhal.deployment.spec.hosts import Host, RemoteError
 from tests.deployment.fabric_hosts import REMOTE_DIR, Fleet, address
 from tests.deployment.fleet_files import main
+from tests.process_guard import alive
 
 
 class FabricTestCase(unittest.TestCase):
@@ -509,15 +512,15 @@ class FailureTests(FabricTestCase):
         (home / "silent-server").touch()
         # The server never exits by itself, so the stop waits EXIT_TENTHS before it signals.
         with (
-            patch("narwhal.deployment.fabric.LISTEN_TENTHS", 5),
-            patch("narwhal.deployment.fabric.EXIT_TENTHS", 5),
+            patch("narwhal.deployment.capacity.fabric.LISTEN_TENTHS", 5),
+            patch("narwhal.deployment.capacity.fabric.EXIT_TENTHS", 5),
         ):
             self.fails(fleet, RemoteError, "the iperf3 server did not listen on port 5201")
         pid = int((home / "server-pid").read_text())
         deadline = time.monotonic() + 5
-        while _alive(pid) and time.monotonic() < deadline:
+        while alive(pid) and time.monotonic() < deadline:
             time.sleep(0.05)
-        self.assertFalse(_alive(pid), "the test server outlived its failed start")
+        self.assertFalse(alive(pid), "the test server outlived its failed start")
         operations = [call[2] for call in fleet.ssh.calls]
         self.assertEqual(operations[-1], "node-1-to-node-2 engine-1-to-engine-2 iperf3 server stop")
         deployment = home / fleet.manifest["remote_dir"]
@@ -532,7 +535,7 @@ class FailureTests(FabricTestCase):
         )
         client.chmod(0o755)
         # The server waits for a client that never came, so the stop waits EXIT_TENTHS first.
-        with patch("narwhal.deployment.fabric.EXIT_TENTHS", 5):
+        with patch("narwhal.deployment.capacity.fabric.EXIT_TENTHS", 5):
             self.fails(fleet, RemoteError, "the iperf3 client exited with status 1")
         operations = [call[2] for call in fleet.ssh.calls]
         self.assertEqual(operations[-1], "node-1-to-node-2 engine-1-to-engine-2 iperf3 server stop")
@@ -661,16 +664,16 @@ class ImageShellTests(FabricTestCase):
         home = fleet.ssh.home("node-2")
         (home / "silent-server").touch()
         with (
-            patch("narwhal.deployment.fabric.LISTEN_TENTHS", 5),
-            patch("narwhal.deployment.fabric.EXIT_TENTHS", 5),
+            patch("narwhal.deployment.capacity.fabric.LISTEN_TENTHS", 5),
+            patch("narwhal.deployment.capacity.fabric.EXIT_TENTHS", 5),
             self.assertRaisesRegex(RemoteError, "the iperf3 server did not listen on port 5201"),
         ):
             self.qualify_in_image(fleet, [["engine-1", "engine-2"]])
         pid = int((home / "server-pid").read_text())
         deadline = time.monotonic() + 5
-        while _alive(pid) and time.monotonic() < deadline:
+        while alive(pid) and time.monotonic() < deadline:
             time.sleep(0.05)
-        self.assertFalse(_alive(pid), "the test server outlived its container")
+        self.assertFalse(alive(pid), "the test server outlived its container")
         self.assertEqual(self.left(fleet), {"node-1": [], "node-2": []})
 
 
@@ -678,16 +681,16 @@ class CommandTests(FabricTestCase):
     def invoke(self, fleet, *arguments, action="fabric", **changes):
         with (
             patch.dict(os.environ, {**fleet.env, **changes}),
-            patch("narwhal.deployment.cli.load_hosts", return_value=fleet.hosts),
+            patch("narwhal.deployment.ssh.commands.load_hosts", return_value=fleet.hosts),
             patch(
-                "narwhal.deployment.deploy.Deployment.recorded_package",
+                "narwhal.deployment.ssh.target.deployment.Deployment.recorded_package",
                 return_value=(
                     {"NARWHAL_HOSTS": "hosts.json", **fleet.env, **changes},
                     fleet.manifest["remote_dir"],
                     fleet.run,
                 ),
             ),
-            patch("narwhal.deployment.cli.SSH", return_value=fleet.ssh),
+            patch("narwhal.deployment.ssh.commands.SSH", return_value=fleet.ssh),
             patch("narwhal.deployment.remote.ImageShell", lambda ssh, containers: ssh),
             contextlib.redirect_stdout(io.StringIO()) as stdout,
             contextlib.redirect_stderr(io.StringIO()) as stderr,
@@ -867,15 +870,6 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def _alive(pid):
-    """Whether `pid` runs and is not a zombie."""
-    try:
-        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-    except OSError:
-        return False
-    return state != "Z"
-
-
 class ProbeQuotingTests(unittest.TestCase):
     def run_probe(
         self, interface: str, device: str, ip_answers: bool = False
@@ -914,7 +908,7 @@ class ProbeQuotingTests(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in root.iterdir()), ["bin"])
 
     def test_the_schema_takes_only_linux_interface_names(self):
-        pattern = re.compile(fleet_resource._FABRIC_INTERFACE)
+        pattern = re.compile(patterns.FABRIC_INTERFACE)
         for name in ("eth0", "enp65s0f0np0", "bond0.100", "ib0", "veth-a_b@1", "a" * 15):
             self.assertTrue(pattern.fullmatch(name), name)
         for name in ("eth0$(id)", "eth 0", "eth0/1", "eth0;id", "`id`", "a" * 16, ""):

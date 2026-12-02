@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 from typing import TextIO
 
+from narwhal.files import replace_private
+
 
 def owner_only(path: str | os.PathLike[str], flags: int) -> int:
     return os.open(path, flags, 0o600)
@@ -19,8 +21,11 @@ def open_private(path: Path) -> TextIO:
 
 def write_private(path: Path, value: object) -> None:
     """Replace a private JSON file atomically."""
-    temporary = path.with_name(path.name + ".tmp")
-    with open(temporary, "w", opener=owner_only) as stream:
-        json.dump(value, stream, indent=2, allow_nan=False)
-        stream.write("\n")
-    os.replace(temporary, path)
+    replace_private(path, json.dumps(value, indent=2, allow_nan=False) + "\n")
+
+
+def publish_text(path: Path, text: str) -> None:
+    """Write `text` to a new private file at `path`, and print it."""
+    with open_private(path) as stream:
+        stream.write(text)
+    print(text, end="", flush=True)

@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +14,7 @@ from narwhal.observability.stack import artifacts, make_targets
 from narwhal.observability.stack.make_targets import TargetContract
 from narwhal.observability.stack.start import cli as observe_cli
 from narwhal.runtime.witness import StateFile, Witness
+from tests.observability import promtool
 
 
 def witness_metric_names() -> set[str]:
@@ -180,8 +180,6 @@ class NoWitnessLaneTests(unittest.TestCase):
         )
 
     def test_the_lane_appears_only_when_no_witness_was_scraped_in_the_window(self):
-        from .test_engine_state_promql import RUN_TIMEOUT_S, UNAVAILABLE, promtool
-
         expression, _ = self.lane()
         router = ('up{job="narwhal-router",instance="r:8000"}', "1x24")
         witness = 'up{job="narwhal-witness",instance="w:8470"}'
@@ -191,10 +189,7 @@ class NoWitnessLaneTests(unittest.TestCase):
             "witness down": ([router, (witness, "0x24")], None),
         }
         for name, (inputs, expected) in cases.items():
-            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
-                command = promtool(Path(folder))
-                if command is None:
-                    self.skipTest(UNAVAILABLE)
+            with self.subTest(name):
                 lines = ["rule_files: []", "tests:", "  - interval: 5s", "    input_series:"]
                 for series, values in inputs:
                     lines += [
@@ -211,13 +206,4 @@ class NoWitnessLaneTests(unittest.TestCase):
                     lines[-1] += " []"
                 else:
                     lines += ["          - labels: '{}'", f"            value: {expected}"]
-                path = Path(folder) / "lane_test.yml"
-                path.write_text("\n".join(lines) + "\n")
-                result = subprocess.run(
-                    [*command, "test", "rules", str(path)],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    timeout=RUN_TIMEOUT_S,
-                )
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                promtool.check_rules(self, "\n".join(lines) + "\n")

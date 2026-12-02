@@ -10,8 +10,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from narwhal.deployment import native_engine, remote, supervision
-from narwhal.deployment.supervision import (
+from narwhal.deployment import remote
+from narwhal.deployment.pipeline import supervision
+from narwhal.deployment.pipeline.supervision import (
     RUN_LABEL,
     STOP_GRACE_SECONDS,
     Containers,
@@ -27,6 +28,7 @@ from narwhal.deployment.supervision import (
     run_local,
     stop_timeout,
 )
+from narwhal.deployment.provision import native_engine
 
 from .fixtures import process_group_with_worker
 
@@ -420,7 +422,8 @@ class ProcessGroupTests(unittest.TestCase):
             time.sleep(0.01)
         self.assertEqual(log.read_text(), f"{self.directory} value\n")
         self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
-        self.reap(identity)
+        # The script exits by itself, so its group can empty while a signal is on the way.
+        os.waitpid(identity.pid, 0)
         self.assertEqual(self.supervisor.check(identity).state, "stopped")
 
     def test_start_raises_the_error_of_a_missing_executable(self):
@@ -439,7 +442,7 @@ class ProcessGroupTests(unittest.TestCase):
             return started[-1]
 
         with (
-            patch("narwhal.deployment.supervision.subprocess.Popen", side_effect=popen),
+            patch("narwhal.deployment.pipeline.supervision.subprocess.Popen", side_effect=popen),
             patch.object(native_engine, "process_identity", side_effect=ValueError("exited")),
             self.assertRaisesRegex(ValueError, "exited"),
         ):

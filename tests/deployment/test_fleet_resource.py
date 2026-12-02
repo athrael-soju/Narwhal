@@ -7,26 +7,27 @@ from pathlib import Path
 
 import yaml
 
-from narwhal.deployment import (
-    discovery,
-    fleet_resource,
-    kubernetes_target,
-    release_manifest,
-    stages,
-)
-from narwhal.deployment.deploy import InputError
-from narwhal.deployment.fleet_resource import (
-    GROUP,
-    LAUNCH_REFUSED,
-    SCHEMA,
-    STAGES,
-    spec_env,
-)
+from narwhal.deployment.kubernetes import inputs
+from narwhal.deployment.kubernetes import inputs as k8s_inputs
+from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.launch_engine import kubernetes
 from narwhal.deployment.launch_engine.kubernetes import MODEL_VOLUME_SOURCES
+from narwhal.deployment.pipeline import stages
+from narwhal.deployment.provision import discovery
+from narwhal.deployment.spec import fleet_env, release_manifest
+from narwhal.deployment.spec.fleet_env import spec_env
+from narwhal.deployment.spec.fleet_resource import crd as fleet_resource_crd
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource import patterns
+from narwhal.deployment.spec.fleet_resource import schema as fleet_resource_schema
+from narwhal.deployment.spec.fleet_resource.identity import GROUP, LAUNCH_REFUSED, STAGES
+from narwhal.deployment.spec.fleet_resource.schema import SCHEMA
+from narwhal.deployment.spec.inputs import InputError
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from narwhal.runtime import kubernetes_lease
-from tests.deployment import fleet_fixtures, kubernetes_cluster
-from tools.maintenance import crd_schema
+from tests.deployment import kubernetes_cluster
+from tools.maintenance import crd_schema, fake_cluster, fleet_fixtures
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = ROOT / "src" / "narwhal" / "contracts.py"
@@ -87,7 +88,7 @@ CREDENTIALS = (
     "NARWHAL_CONTROL_TOKEN",
 )
 CLAIM = "narwhal-state"
-POLICY = fleet_resource.VolumePolicy()
+POLICY = fleet_env.VolumePolicy()
 
 
 def nodes(node, path=""):
@@ -212,7 +213,7 @@ class Names(unittest.TestCase):
         self.assertEqual(timed[: len(STAGES)], list(STAGES))
         self.assertEqual(list(at("status.stages")["properties"]), list(STAGES))
         self.assertEqual(
-            fleet_resource.stage_timeout_env("engine-prepare"),
+            fleet_env.stage_timeout_env("engine-prepare"),
             "NARWHAL_STAGE_ENGINE_PREPARE_TIMEOUT_SECONDS",
         )
         self.assertIn(
@@ -224,19 +225,19 @@ class Names(unittest.TestCase):
 class FleetTerms(unittest.TestCase):
     def test_a_variable_becomes_its_field_once(self):
         self.assertEqual(
-            fleet_resource.fleet_terms("set NARWHAL_TRANSFER_DEVICES"),
+            fleet_env.fleet_terms("set NARWHAL_TRANSFER_DEVICES"),
             "set the spec.engines.launch entry NARWHAL_TRANSFER_DEVICES",
         )
         named = "spec.engines.launch entry NARWHAL_TRANSFER_DEVICES still holds CHANGE-ME"
-        self.assertEqual(fleet_resource.fleet_terms(named), named)
+        self.assertEqual(fleet_env.fleet_terms(named), named)
 
 
 class Bounds(unittest.TestCase):
     def test_a_pattern_ends_at_the_end_of_the_text(self):
         schema = {"type": "string", "maxLength": 63, "pattern": "^[a-z0-9-]+$"}
-        self.assertEqual(fleet_resource.structural_problems("node-1", schema, "name"), [])
+        self.assertEqual(fleet_env.structural_problems("node-1", schema, "name"), [])
         self.assertEqual(
-            fleet_resource.structural_problems("node-1\n", schema, "name"),
+            fleet_env.structural_problems("node-1\n", schema, "name"),
             ["name: 'node-1\\n' is not of the form the field takes"],
         )
 
@@ -401,7 +402,7 @@ class Rules(unittest.TestCase):
 
     def test_the_host_path_rule_and_the_controller_share_one_expression(self):
         [_, system] = rules(at("spec.engines.modelVolume.hostPath.path"))
-        self.assertEqual(system, f"!self.matches(r'{fleet_resource.HOST_PATH_REFUSED}')")
+        self.assertEqual(system, f"!self.matches(r'{patterns.HOST_PATH_REFUSED}')")
         node = at("spec.engines.modelVolume.hostPath")
         self.assertEqual(node["properties"]["type"]["enum"], ["Directory"])
         self.assertEqual(node["properties"]["type"]["default"], "Directory")
@@ -441,7 +442,7 @@ class Rules(unittest.TestCase):
             "/var/lib",
             "/opt",
         ):
-            self.assertRegex(path, fleet_resource.HOST_PATH_REFUSED)
+            self.assertRegex(path, patterns.HOST_PATH_REFUSED)
         for path in (
             "/process",
             "/etcd/models",
@@ -453,7 +454,7 @@ class Rules(unittest.TestCase):
             "/hosted",
             "/var/lib/models",
         ):
-            self.assertNotRegex(path, fleet_resource.HOST_PATH_REFUSED)
+            self.assertNotRegex(path, patterns.HOST_PATH_REFUSED)
 
     def test_every_string_that_reaches_a_variable_refuses_control_characters(self):
         documents = [fleet_fixtures.full_fleet()] + [
@@ -528,7 +529,7 @@ class Variables(unittest.TestCase):
         volume = json.loads(today["NARWHAL_KUBERNETES_MODEL_VOLUME"])
         volume["persistentVolumeClaim"]["readOnly"] = True
         today["NARWHAL_KUBERNETES_MODEL_VOLUME"] = json.dumps(volume, sort_keys=True)
-        host = f"engine-2.engines.{kubernetes_cluster.NAMESPACE}.svc"
+        host = f"engine-2.engines.{fake_cluster.NAMESPACE}.svc"
         today["NARWHAL_NODE_2_URL"] = f"http://{host}:8101"
         today["NARWHAL_NODE_2_ATTESTATION_URL"] = f"http://{host}:8201/v1/attestation"
         for name in sorted(set(today) & set(env)):
@@ -536,7 +537,7 @@ class Variables(unittest.TestCase):
                 self.assertEqual(env[name], today[name])
         self.assertEqual(set(today) - set(env), set())
         self.assertEqual(
-            {name: fleet_resource.variable_fact(name) for name in set(env) - set(today)},
+            {name: fleet_env.variable_fact(name) for name in set(env) - set(today)},
             NEW_VARIABLES,
         )
         for n in (1, 2):
@@ -585,11 +586,11 @@ class Variables(unittest.TestCase):
         env(margin("--lease-safety-margin", "3"), None)
         settings = {**SETTINGS, "pickerLeaseSafetyMargin": 1}
         with self.assertRaisesRegex(ValueError, "exceeds the endpoint picker's"):
-            kubernetes_target.settings_env(margin("--lease-safety-margin", "2"), settings)
+            kubernetes_rollout.settings_env(margin("--lease-safety-margin", "2"), settings)
 
     def test_each_variable_has_the_fact_the_design_gives_it(self):
         env = spec_env(fleet_fixtures.full_fleet(), state_claim=CLAIM, policy=POLICY)
-        facts = {name: fleet_resource.variable_fact(name) for name in env}
+        facts = {name: fleet_env.variable_fact(name) for name in env}
         expected = {
             "NARWHAL_KUBERNETES_NAMESPACE": "cluster",
             "NARWHAL_ENGINE_IMAGE": "discovery",
@@ -609,7 +610,7 @@ class Variables(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(facts[name], fact)
         with self.assertRaisesRegex(ValueError, "no variable of a fleet"):
-            fleet_resource.variable_fact("PATH")
+            fleet_env.variable_fact("PATH")
 
     def test_each_engine_takes_its_node_urls_and_rdma_port(self):
         document = fleet_fixtures.changed(
@@ -621,11 +622,11 @@ class Variables(unittest.TestCase):
         self.assertEqual(env["NARWHAL_NODE_2_KUBERNETES_NODE"], "gpu-b")
         self.assertEqual(
             env["NARWHAL_NODE_2_URL"],
-            f"http://engine-2.engines.{kubernetes_cluster.NAMESPACE}.svc:8100",
+            f"http://engine-2.engines.{fake_cluster.NAMESPACE}.svc:8100",
         )
         self.assertEqual(
             env["NARWHAL_NODE_1_ATTESTATION_URL"],
-            f"http://engine-1.engines.{kubernetes_cluster.NAMESPACE}.svc:8200/v1/attestation",
+            f"http://engine-1.engines.{fake_cluster.NAMESPACE}.svc:8200/v1/attestation",
         )
         self.assertEqual(env["NARWHAL_NODE_2_RDMA_GID_INDEX"], "3")
         self.assertEqual(env["NARWHAL_NODE_2_RDMA_ROCE_MODE"], "v2")
@@ -640,7 +641,7 @@ class Variables(unittest.TestCase):
             }
 
         env = spec_env(fleet_fixtures.changed(own), state_claim=CLAIM, policy=POLICY)
-        host = f"engine-2.engines.{kubernetes_cluster.NAMESPACE}.svc"
+        host = f"engine-2.engines.{fake_cluster.NAMESPACE}.svc"
         self.assertEqual(env["NARWHAL_NODE_2_URL"], f"http://{host}:8101")
         self.assertEqual(
             env["NARWHAL_NODE_2_ATTESTATION_URL"], f"http://{host}:8200/v1/attestation"
@@ -756,7 +757,7 @@ SETTINGS = {
     "stateClaim": CLAIM,
     "engineServiceAccount": kubernetes_cluster.ENGINE_ACCOUNT,
     "image": kubernetes_cluster.NARWHAL_IMAGE,
-    "hostImage": kubernetes_cluster.FABRIC_IMAGE,
+    "hostImage": fake_cluster.FABRIC_IMAGE,
     "haproxyImage": "registry.example/chart-haproxy@sha256:" + "d" * 64,
     "engineImages": {"vllm": "registry.example/chart-vllm@sha256:" + "e" * 64},
 }
@@ -769,7 +770,7 @@ class ChartImageTests(unittest.TestCase):
             if images is not None:
                 document["spec"]["images"] = images
 
-        return kubernetes_target.settings_env(fleet_fixtures.changed(change), settings)
+        return kubernetes_rollout.settings_env(fleet_fixtures.changed(change), settings)
 
     def test_a_fleet_without_images_runs_the_chart_s(self) -> None:
         env = self.env(None)
@@ -784,7 +785,7 @@ class ChartImageTests(unittest.TestCase):
         self.assertEqual(env[fleet_resource.HAPROXY_IMAGE_ENV], fleet_fixtures.HAPROXY_IMAGE)
 
     def test_the_controller_refuses_chart_images_not_by_digest(self) -> None:
-        from narwhal.deployment.kubernetes_controller import Settings
+        from narwhal.deployment.kubernetes.controller.settings import Settings
 
         values = {**SETTINGS, "admissionPolicy": "fleet-narwhal"}
         self.assertEqual(Settings.of(values).values["hostImage"], SETTINGS["hostImage"])
@@ -799,7 +800,7 @@ class ChartImageTests(unittest.TestCase):
         self.assertEqual(env[fleet_resource.HAPROXY_IMAGE_ENV], release_manifest.HAPROXY_IMAGE)
         self.assertNotIn(fleet_resource.FABRIC_IMAGE_ENV, env)
         with self.assertRaises(InputError) as caught:
-            kubernetes_target.inputs(env, policy=POLICY)
+            k8s_inputs.inputs(env, policy=POLICY)
         self.assertIn(
             f"set {fleet_resource.FABRIC_IMAGE_ENV} to the narwhal-host image by registry digest",
             caught.exception.problems,
@@ -808,12 +809,12 @@ class ChartImageTests(unittest.TestCase):
 
 class ControllerDefaultTests(unittest.TestCase):
     def env(self, change, settings: dict = SETTINGS) -> dict[str, str]:
-        return kubernetes_target.settings_env(fleet_fixtures.changed(change), settings)
+        return kubernetes_rollout.settings_env(fleet_fixtures.changed(change), settings)
 
     def test_a_fleet_without_an_engine_image_runs_the_chart_s_for_its_backend(self) -> None:
         env = self.env(lambda d: d["spec"]["engines"].pop("image"))
         self.assertEqual(env["NARWHAL_ENGINE_IMAGE"], SETTINGS["engineImages"]["vllm"])
-        kubernetes_target.inputs(env, policy=POLICY)
+        k8s_inputs.inputs(env, policy=POLICY)
         env = self.env(lambda d: None)
         self.assertEqual(env["NARWHAL_ENGINE_IMAGE"], fleet_fixtures.IMAGE)
 
@@ -826,7 +827,7 @@ class ControllerDefaultTests(unittest.TestCase):
         env = self.env(change)
         self.assertNotIn("NARWHAL_ENGINE_IMAGE", env)
         with self.assertRaises(InputError) as caught:
-            kubernetes_target.inputs(env, policy=POLICY)
+            k8s_inputs.inputs(env, policy=POLICY)
         self.assertIn(
             "engine-1: set spec.engines.image to an image by registry digest; neither the "
             "release spec.release pins nor the narwhal chart names an engine image for the "
@@ -835,7 +836,7 @@ class ControllerDefaultTests(unittest.TestCase):
         )
 
     def test_the_controller_refuses_engine_images_not_by_digest(self) -> None:
-        from narwhal.deployment.kubernetes_controller import Settings
+        from narwhal.deployment.kubernetes.controller.settings import Settings
 
         values = {**SETTINGS, "admissionPolicy": "fleet-narwhal"}
         for images in ({"vllm": "vllm/vllm-openai:latest"}, ["vllm"], {"vllm": 3}):
@@ -849,20 +850,20 @@ class ControllerDefaultTests(unittest.TestCase):
 
         env = self.env(change)
         self.assertEqual(env[fleet_resource.CONTROL_TOKEN_SECRET_ENV], "narwhal-router-token/token")
-        self.assertEqual(env[kubernetes_target.API_KEY_SECRET_ENV], "narwhal-engine-key/key")
+        self.assertEqual(env[kubernetes.API_KEY_SECRET_ENV], "narwhal-engine-key/key")
         self.assertEqual(
-            kubernetes_target.generated_secrets(env), list(fleet_resource.GENERATED_SECRETS)
+            kubernetes_rollout.generated_secrets(env), list(fleet_resource.GENERATED_SECRETS)
         )
-        kubernetes_target.inputs(env, policy=POLICY)
+        k8s_inputs.inputs(env, policy=POLICY)
         named = self.env(
             lambda d: d["spec"]["engines"].update(apiKeySecret={"name": "key", "key": "key"})
         )
-        self.assertEqual(kubernetes_target.generated_secrets(named), [])
+        self.assertEqual(kubernetes_rollout.generated_secrets(named), [])
 
     def test_a_fleet_without_a_tree_leaves_it_to_discover(self) -> None:
         env = self.env(lambda d: d["spec"]["engines"]["model"].pop("treeSha256"))
         self.assertNotIn("NARWHAL_MODEL_TREE_SHA256", env)
-        kubernetes_target.inputs(env, policy=POLICY)
+        k8s_inputs.inputs(env, policy=POLICY)
 
     def test_a_fetch_needs_the_tree_it_checks(self) -> None:
         def change(document: dict) -> None:
@@ -873,7 +874,7 @@ class ControllerDefaultTests(unittest.TestCase):
         rule = "!has(self.fetch) || has(self.treeSha256)"
         self.assertIn(rule, rules(at("spec.engines.model")))
         with self.assertRaises(InputError) as caught:
-            kubernetes_target.inputs(self.env(change), policy=POLICY)
+            k8s_inputs.inputs(self.env(change), policy=POLICY)
         self.assertTrue(any("one treeSha256" in p for p in caught.exception.problems))
 
     def test_node_count_and_selector_reach_the_controller(self) -> None:
@@ -884,19 +885,17 @@ class ControllerDefaultTests(unittest.TestCase):
 
         env = self.env(change)
         self.assertEqual(env[fleet_resource.NODE_COUNT_ENV], "2")
-        self.assertEqual(
-            kubernetes_target.node_choice(env), (2, {"example.com/zone": "a", "pool": "gpu"})
-        )
+        self.assertEqual(inputs.node_choice(env), (2, {"example.com/zone": "a", "pool": "gpu"}))
         for name in (fleet_resource.NODE_COUNT_ENV, fleet_resource.NODE_SELECTOR_ENV):
-            self.assertEqual(kubernetes_target.fact_of(name), "cluster")
-        self.assertEqual(kubernetes_target.node_choice(self.env(lambda d: None)), (None, {}))
+            self.assertEqual(k8s_inputs.fact_of(name), "cluster")
+        self.assertEqual(inputs.node_choice(self.env(lambda d: None)), (None, {}))
 
     def test_nodes_and_a_node_choice_are_refused_together(self) -> None:
         rule = "!has(self.nodes) || !(has(self.nodeCount) || has(self.nodeSelector))"
         self.assertIn(rule, rules(at("spec.engines")))
         env = self.env(lambda d: d["spec"]["engines"].update(nodeCount=1))
         with self.assertRaises(InputError) as caught:
-            kubernetes_target.inputs(env, policy=POLICY)
+            k8s_inputs.inputs(env, policy=POLICY)
         self.assertIn(
             "spec.engines.nodes places every engine itself; leave out nodeCount and nodeSelector",
             caught.exception.problems,
@@ -906,9 +905,9 @@ class ControllerDefaultTests(unittest.TestCase):
         for selector in ({"bad key!": "a"}, {"pool": "-a"}, {"a/b/c": "x"}):
             env = {fleet_resource.NODE_SELECTOR_ENV: json.dumps(selector)}
             with self.subTest(selector), self.assertRaisesRegex(ValueError, "nodeSelector"):
-                kubernetes_target.node_choice(env)
+                inputs.node_choice(env)
         with self.assertRaisesRegex(ValueError, "nodeCount"):
-            kubernetes_target.node_choice({fleet_resource.NODE_COUNT_ENV: "0"})
+            inputs.node_choice({fleet_resource.NODE_COUNT_ENV: "0"})
 
     def test_tolerations_reach_the_controller_and_rerun_access(self) -> None:
         tolerations = [
@@ -917,7 +916,7 @@ class ControllerDefaultTests(unittest.TestCase):
         ]
         env = self.env(lambda d: d["spec"]["engines"].update(tolerations=tolerations))
         self.assertEqual(kubernetes_target.tolerations(env), tolerations)
-        self.assertEqual(kubernetes_target.fact_of(fleet_resource.TOLERATIONS_ENV), "cluster")
+        self.assertEqual(k8s_inputs.fact_of(fleet_resource.TOLERATIONS_ENV), "cluster")
         self.assertEqual(kubernetes_target.tolerations(self.env(lambda d: None)), [])
         toleration = at("spec.engines.tolerations")["items"]
         self.assertIn(
@@ -927,10 +926,12 @@ class ControllerDefaultTests(unittest.TestCase):
             "!has(self.tolerationSeconds) || (has(self.effect) && self.effect == 'NoExecute')",
             rules(toleration),
         )
-        self.assertEqual(fleet_resource.TARGET_ONLY["spec.engines.tolerations"], "Kubernetes")
+        self.assertEqual(
+            fleet_resource_schema.TARGET_ONLY["spec.engines.tolerations"], "Kubernetes"
+        )
 
     def test_ssh_hosts_refuse_tolerations(self) -> None:
-        from narwhal.deployment import fleet_spec
+        from narwhal.deployment.spec import fleet_spec
 
         document = fleet_fixtures.changed(
             lambda d: d["spec"]["engines"].update(tolerations=[{"operator": "Exists"}])
@@ -941,7 +942,7 @@ class ControllerDefaultTests(unittest.TestCase):
     def test_gpus_per_engine_reaches_the_controller_as_discovery_input(self) -> None:
         env = self.env(lambda d: d["spec"]["engines"].update(gpusPerEngine=2))
         self.assertEqual(env[fleet_resource.GPUS_PER_ENGINE_ENV], "2")
-        self.assertEqual(kubernetes_target.fact_of(fleet_resource.GPUS_PER_ENGINE_ENV), "discovery")
+        self.assertEqual(k8s_inputs.fact_of(fleet_resource.GPUS_PER_ENGINE_ENV), "discovery")
         self.assertNotIn(fleet_resource.GPUS_PER_ENGINE_ENV, self.env(lambda d: None))
         self.assertIsNotNone(re.fullmatch(LAUNCH_REFUSED, "NARWHAL_GPUS_PER_ENGINE"))
 
@@ -954,18 +955,18 @@ class ControllerDefaultTests(unittest.TestCase):
             ],
         }
         self.assertEqual(
-            fleet_resource.gpu_ids_problems(engines),
+            fleet_env.gpu_ids_problems(engines),
             [
                 "the spec.engines.launch entry NARWHAL_NODE_2_GPU_IDS names 3 GPUs and "
                 "spec.engines.gpusPerEngine is 2: give the entry 2 GPU IDs, or leave it out"
             ],
         )
-        self.assertEqual(fleet_resource.gpu_ids_problems({"launch": engines["launch"]}), [])
+        self.assertEqual(fleet_env.gpu_ids_problems({"launch": engines["launch"]}), [])
         with self.assertRaisesRegex(ValueError, "spec.engines.gpusPerEngine is 2"):
             self.env(lambda d: d["spec"]["engines"].update(engines))
 
     def test_ssh_hosts_take_gpus_per_engine_only_with_the_engines_named(self) -> None:
-        from narwhal.deployment import fleet_spec
+        from narwhal.deployment.spec import fleet_spec
 
         named = fleet_fixtures.changed(lambda d: d["spec"]["engines"].update(gpusPerEngine=2))
         problems = fleet_spec.check_document(named, target="ssh")
@@ -983,7 +984,7 @@ class ControllerDefaultTests(unittest.TestCase):
         )
 
     def test_ssh_hosts_still_need_the_image_and_the_tree(self) -> None:
-        from narwhal.deployment import fleet_spec
+        from narwhal.deployment.spec import fleet_spec
 
         document = fleet_fixtures.changed(
             lambda d: (
@@ -996,8 +997,8 @@ class ControllerDefaultTests(unittest.TestCase):
         for wanted in ("set spec.engines.image", "set spec.engines.model.treeSha256"):
             self.assertIn(wanted, problems)
         self.assertTrue(any(p.startswith("spec.engines.nodeCount chooses") for p in problems))
-        for field in fleet_resource.SSH_REQUIRED_FIELDS:
-            self.assertNotIn(field, fleet_resource.KUBERNETES_REQUIRED_FIELDS)
+        for field in fleet_resource_schema.SSH_REQUIRED_FIELDS:
+            self.assertNotIn(field, fleet_resource_schema.KUBERNETES_REQUIRED_FIELDS)
 
 
 TOGETHER = {
@@ -1022,7 +1023,7 @@ def optional_fields(node, path, document):
         here = f"{path}.{name}"
         ruled = any(
             field == here or field.startswith(here + ".")
-            for field in fleet_resource.KUBERNETES_REQUIRED_FIELDS
+            for field in fleet_resource_schema.KUBERNETES_REQUIRED_FIELDS
         ) or (re.fullmatch(r"spec\.engines\.nodes\[[0-9]+\]\.fabricInterface", here) is not None)
         if name not in required and path not in ONE_OF and not ruled:
             yield here, child
@@ -1040,15 +1041,15 @@ def without(document, field):
         if default is None:
             del holder[last]
         else:
-            holder[last] = fleet_resource.with_defaults(default, node)
+            holder[last] = fleet_resource_crd.with_defaults(default, node)
     return found
 
 
 def refusals(document):
     """Return what the controller refuses in a fleet: `spec_env`'s and `inputs()`'s problems."""
     try:
-        env = kubernetes_target.settings_env(document, SETTINGS)
-        kubernetes_target.inputs(env, policy=POLICY)
+        env = kubernetes_rollout.settings_env(document, SETTINGS)
+        k8s_inputs.inputs(env, policy=POLICY)
     except InputError as error:
         return list(error.problems)
     except ValueError as error:
@@ -1098,7 +1099,7 @@ class SchemaAgreesWithController(unittest.TestCase):
         for field in ("spec.engines.ports.sideChannel", "spec.engines.ports.ucxTcpPortRange"):
             with self.subTest(field):
                 self.assertEqual(refusals(without(fleet_fixtures.fleet(), field)), [])
-        env = fleet_resource.spec_env(
+        env = fleet_env.spec_env(
             without(fleet_fixtures.fleet(), "spec.engines.ports.sideChannel"),
             state_claim="state",
             policy=POLICY,
@@ -1126,13 +1127,13 @@ def volume(source):
 
 
 def policy(*sources, **lists):
-    return fleet_resource.VolumePolicy(sources, **lists)
+    return fleet_env.VolumePolicy(sources, **lists)
 
 
 HOST = {"hostPath": {"path": "/srv/models", "type": "Directory"}}
 NFS = {"nfs": {"server": "nfs.example.com", "path": "/exports/models", "readOnly": True}}
 CSI = {"csi": {"driver": "csi.example.com", "readOnly": True}}
-NFS_POLICY = fleet_resource.VolumePolicy(
+NFS_POLICY = fleet_env.VolumePolicy(
     ("nfs",), nfs_servers=("nfs.example.com",), nfs_path_prefixes=("/exports/models",)
 )
 # /proc/self/mountinfo of a controller pod whose state claim is an NFS subdir export.
@@ -1147,7 +1148,7 @@ MOUNTINFO = (
 
 class ModelVolumes(unittest.TestCase):
     def check(self, source, allowed):
-        fleet_resource.check_model_volume(volume(source), allowed)
+        fleet_env.check_model_volume(volume(source), allowed)
 
     def refused(self, source, allowed, message):
         with self.assertRaisesRegex(ValueError, message):
@@ -1217,20 +1218,16 @@ class ModelVolumes(unittest.TestCase):
     def test_the_chart_allows_a_claim_only_by_default(self):
         chart = kubernetes_cluster.CHART
         values = yaml.safe_load((chart / "values.yaml").read_text())
-        self.assertEqual(fleet_resource.VolumePolicy.from_values(values), POLICY)
-        self.assertEqual(fleet_resource.VolumePolicy.from_values({}), fleet_resource.VolumePolicy())
+        self.assertEqual(fleet_env.VolumePolicy.from_values(values), POLICY)
+        self.assertEqual(fleet_env.VolumePolicy.from_values({}), fleet_env.VolumePolicy())
         schema = json.loads((chart / "values.schema.json").read_text())["properties"]
         self.assertEqual(schema["modelVolumeSources"]["items"]["enum"], list(MODEL_VOLUME_SOURCES))
-        self.assertEqual(
-            schema["modelHostPathPrefixes"]["items"]["pattern"], fleet_resource._NORMALISED
-        )
+        self.assertEqual(schema["modelHostPathPrefixes"]["items"]["pattern"], patterns.NORMALISED)
         self.assertEqual(
             schema["modelNfsServers"]["items"]["pattern"],
             at("spec.engines.modelVolume.nfs.server")["pattern"],
         )
-        self.assertEqual(
-            schema["modelNfsPathPrefixes"]["items"]["pattern"], fleet_resource._NORMALISED
-        )
+        self.assertEqual(schema["modelNfsPathPrefixes"]["items"]["pattern"], patterns.NORMALISED)
         self.assertEqual(
             schema["modelCsiDrivers"]["items"]["pattern"],
             at("spec.engines.modelVolume.csi.driver")["pattern"],
@@ -1239,7 +1236,7 @@ class ModelVolumes(unittest.TestCase):
 
 class NfsPaths(unittest.TestCase):
     def nfs(self, path, allowed=NFS_POLICY, server="nfs.example.com"):
-        fleet_resource.check_model_volume(
+        fleet_env.check_model_volume(
             volume({"nfs": {"server": server, "path": path, "readOnly": True}}), allowed
         )
 
@@ -1258,7 +1255,7 @@ class NfsPaths(unittest.TestCase):
             policy("nfs", nfs_path_prefixes=("/exports/",))
 
     def test_the_controller_reads_the_state_volumes_export_from_its_mount(self):
-        exports = fleet_resource.state_exports(MOUNTINFO, "/narwhal-state")
+        exports = fleet_env.state_exports(MOUNTINFO, "/narwhal-state")
         self.assertEqual(
             exports,
             (
@@ -1269,21 +1266,21 @@ class NfsPaths(unittest.TestCase):
         bound = MOUNTINFO.replace(" / /narwhal-state ", " /sub\\040dir /narwhal-state ")
         self.assertIn(
             ("nfs.example.com", "/exports/example-narwhal-state-pvc-0/sub dir"),
-            fleet_resource.state_exports(bound, "/narwhal-state"),
+            fleet_env.state_exports(bound, "/narwhal-state"),
         )
         local = MOUNTINFO.replace("nfs4 nfs.example.com:", "ext4 /dev/sda1:")
-        self.assertEqual(fleet_resource.state_exports(local, "/narwhal-state"), ())
-        self.assertEqual(fleet_resource.state_exports(MOUNTINFO, "/elsewhere"), ())
+        self.assertEqual(fleet_env.state_exports(local, "/narwhal-state"), ())
+        self.assertEqual(fleet_env.state_exports(MOUNTINFO, "/elsewhere"), ())
         values = {
             "modelVolumeSources": ["nfs"],
             "modelNfsServers": ["nfs.example.com"],
-            fleet_resource.STATE_EXPORTS: [list(e) for e in exports],
+            fleet_env.STATE_EXPORTS: [list(e) for e in exports],
         }
-        self.assertEqual(fleet_resource.VolumePolicy.from_values(values).state_exports, exports)
+        self.assertEqual(fleet_env.VolumePolicy.from_values(values).state_exports, exports)
 
     def test_no_model_volume_reaches_the_state_volumes_export(self):
-        exports = fleet_resource.state_exports(MOUNTINFO, "/narwhal-state")
-        wide = fleet_resource.VolumePolicy(
+        exports = fleet_env.state_exports(MOUNTINFO, "/narwhal-state")
+        wide = fleet_env.VolumePolicy(
             ("nfs", "csi"),
             nfs_servers=("nfs.example.com", "192.0.2.10"),
             nfs_path_prefixes=("/exports",),
@@ -1306,7 +1303,7 @@ class NfsPaths(unittest.TestCase):
 
         def csi(attributes):
             source = {"driver": "nfs.csi.k8s.io", "readOnly": True, "volumeAttributes": attributes}
-            fleet_resource.check_model_volume(volume({"csi": source}), wide)
+            fleet_env.check_model_volume(volume({"csi": source}), wide)
 
         csi({"server": "nfs.example.com", "share": "/exports", "subDir": "models"})
         for attributes in (
@@ -1326,7 +1323,7 @@ class NfsPaths(unittest.TestCase):
 
 class HostPaths(unittest.TestCase):
     def host(self, path, prefixes):
-        fleet_resource.check_model_volume(
+        fleet_env.check_model_volume(
             volume({"hostPath": {"path": path, "type": "Directory"}}),
             policy("hostPath", host_path_prefixes=prefixes),
         )
@@ -1374,7 +1371,7 @@ class HostPaths(unittest.TestCase):
 
 class Definition(unittest.TestCase):
     def test_the_crd_serves_and_stores_one_namespaced_version_with_status(self):
-        crd = fleet_resource.crd()
+        crd = fleet_resource_crd.crd()
         spec = crd["spec"]
         self.assertEqual(crd["metadata"]["name"], fleet_resource.CRD_NAME)
         self.assertEqual(spec["group"], GROUP)
@@ -1390,40 +1387,40 @@ class Definition(unittest.TestCase):
         )
 
     def test_the_crd_carries_its_schema_digest(self):
-        annotations = fleet_resource.crd()["metadata"]["annotations"]
+        annotations = fleet_resource_crd.crd()["metadata"]["annotations"]
         self.assertEqual(set(annotations), {f"{GROUP}/schema-sha256"})
         self.assertEqual(
             annotations[f"{GROUP}/schema-sha256"],
             hashlib.sha256(
                 json.dumps(
-                    fleet_resource.crd_spec(), sort_keys=True, separators=(",", ":")
+                    fleet_resource_crd.crd_spec(), sort_keys=True, separators=(",", ":")
                 ).encode()
             ).hexdigest(),
         )
 
     def test_the_digest_follows_the_schema(self):
-        before = fleet_resource.schema_digest()
+        before = fleet_resource_crd.schema_digest()
         original = SCHEMA["properties"]["spec"]["properties"]["retainRuns"]["maximum"]
         try:
             SCHEMA["properties"]["spec"]["properties"]["retainRuns"]["maximum"] = original + 1
-            self.assertNotEqual(fleet_resource.schema_digest(), before)
+            self.assertNotEqual(fleet_resource_crd.schema_digest(), before)
         finally:
             SCHEMA["properties"]["spec"]["properties"]["retainRuns"]["maximum"] = original
-        self.assertEqual(fleet_resource.schema_digest(), before)
+        self.assertEqual(fleet_resource_crd.schema_digest(), before)
 
 
 class StoredDefinition(unittest.TestCase):
     def stored(self):
-        document = copy.deepcopy(fleet_resource.crd())
+        document = copy.deepcopy(fleet_resource_crd.crd())
         document["metadata"].update(uid=fleet_fixtures.UID, resourceVersion="1", generation=1)
         document["spec"]["conversion"] = {"strategy": "None"}
         document["status"] = {"storedVersions": ["v1alpha1"], "conditions": []}
         return document
 
     def test_a_stored_crd_with_server_defaults_is_current(self):
-        self.assertTrue(fleet_resource.crd_current(self.stored()))
+        self.assertTrue(fleet_resource_crd.crd_current(self.stored()))
         self.assertEqual(
-            fleet_resource.stored_digest(self.stored()), fleet_resource.schema_digest()
+            fleet_resource_crd.stored_digest(self.stored()), fleet_resource_crd.schema_digest()
         )
 
     def test_a_changed_schema_is_found_whatever_the_annotation_says(self):
@@ -1434,19 +1431,19 @@ class StoredDefinition(unittest.TestCase):
         del engines["properties"]["modelVolume"]["x-kubernetes-validations"]
         self.assertEqual(
             document["metadata"]["annotations"][fleet_resource.SCHEMA_SHA256],
-            fleet_resource.schema_digest(),
+            fleet_resource_crd.schema_digest(),
         )
-        self.assertFalse(fleet_resource.crd_current(document))
+        self.assertFalse(fleet_resource_crd.crd_current(document))
 
     def test_a_wrong_annotation_alone_does_not_stall_the_fleet(self):
         document = self.stored()
         document["metadata"]["annotations"][fleet_resource.SCHEMA_SHA256] = "0" * 64
-        self.assertTrue(fleet_resource.crd_current(document))
+        self.assertTrue(fleet_resource_crd.crd_current(document))
 
     def test_another_crd_is_not_the_fleet_crd(self):
         document = self.stored()
         document["metadata"]["name"] = "other.example.com"
-        self.assertFalse(fleet_resource.crd_current(document))
+        self.assertFalse(fleet_resource_crd.crd_current(document))
 
 
 class Generated(unittest.TestCase):
@@ -1454,14 +1451,15 @@ class Generated(unittest.TestCase):
         self.assertEqual(
             crd_schema.stale(),
             [],
-            "run tools/maintenance/crd_schema.py after changing fleet_resource.py or the dashboard",
+            "run tools/maintenance/crd_schema.py after changing the fleet_resource schema or the "
+            "dashboard",
         )
 
     def test_the_crd_file_is_plain_yaml_of_the_crd(self):
         text = crd_schema.crd_template()
         self.assertNotIn("{{", text)
         self.assertTrue(text.startswith("# Generated from "))
-        self.assertEqual(yaml.safe_load(text), fleet_resource.crd())
+        self.assertEqual(yaml.safe_load(text), fleet_resource_crd.crd())
 
     def test_the_chart_holds_the_dashboard_make_observe_renders(self):
         path = crd_schema.CHART / "files" / "observability" / "grafana-narwhal.json"

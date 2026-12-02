@@ -9,10 +9,12 @@ import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 
-from narwhal.deployment.reconcile import reconcile
+from narwhal.deployment.ssh.reconcile import reconcile
+from narwhal.files import digest as file_digest
 from tools.measurement.rows import client_row
 
 
@@ -69,9 +71,9 @@ def read_journal(path: Path, start: dict, end: dict) -> tuple[list[dict], list[d
 
 
 def anonymize_timeline(timeline: list[dict]) -> list[dict]:
-    identities = {}
+    identities: dict[str, str] = {}
 
-    def label(iid):
+    def label(iid: str) -> str:
         if iid not in identities:
             identities[iid] = f"engine-{len(identities) + 1}"
         return identities[iid]
@@ -117,7 +119,7 @@ class EvidenceCollector:
         self.thread: threading.Thread | None = None
 
     def sample(self) -> None:
-        item = {"at": stamp(), "monotonic": time.monotonic(), "errors": {}}
+        item: dict[str, Any] = {"at": stamp(), "monotonic": time.monotonic(), "errors": {}}
         with httpx.Client(timeout=5, trust_env=False) as client:
             for name, url, json_body in [
                 ("state", self.base + "/narwhal/state", True),
@@ -149,12 +151,12 @@ class EvidenceCollector:
     def start(self) -> None:
         self.start_cursor = cursor(self.journal)
         self.start_digests = {
-            name: hashlib.sha256(Path(self.config[field]).read_bytes()).hexdigest()
+            name: file_digest(Path(self.config[field]))
             for name, field in (("fleet", "fleet_path"), ("profiles", "profiles_path"))
         }
         self.sample()
 
-        def loop():
+        def loop() -> None:
             while not self.stop_event.wait(self.interval):
                 self.sample()
 
@@ -213,7 +215,7 @@ class EvidenceCollector:
         }
         result["identity"] = self.config["identity"]
         end_digests = {
-            name: hashlib.sha256(Path(self.config[field]).read_bytes()).hexdigest()
+            name: file_digest(Path(self.config[field]))
             for name, field in (("fleet", "fleet_path"), ("profiles", "profiles_path"))
         }
         result["file_digests"] = self.start_digests | {

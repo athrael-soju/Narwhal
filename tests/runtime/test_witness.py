@@ -13,14 +13,7 @@ from narwhal.contracts import WITNESS, versioned
 from narwhal.runtime import witness as w
 from narwhal.runtime.witness import StateError, StateFile, Witness, WitnessServer
 from tests import CONTROL_TOKEN
-
-
-class Clock:
-    def __init__(self, now: float = 1000.0) -> None:
-        self.now = now
-
-    def __call__(self) -> float:
-        return self.now
+from tests.fixtures import Clock
 
 
 class CountingState(StateFile):
@@ -49,7 +42,7 @@ class WitnessTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "witness.json"
-        self.clock = Clock()
+        self.clock = Clock(1000.0)
         StateFile(self.path).save({"epoch": 0, "holder": "", "ttl_s": 0.0, "released": True})
         self.state = CountingState(self.path)
         self.witness = Witness(self.state, clock=self.clock)

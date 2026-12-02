@@ -2,23 +2,13 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
 import yaml
 
 from narwhal.observability.stack import artifacts
-from tests.observability.test_engine_state_promql import (
-    RUN_TIMEOUT_S,
-    SHIPPED,
-    STALLED,
-    UNAVAILABLE,
-    promtool,
-)
-from tests.observability.test_router_pair_promql import samples_test
+from tests.observability import promtool
+from tests.observability.promql_rules import SHIPPED, samples_test, series
 
 ROUTERS = ('instance="a:8000"', 'instance="b:8000"')
 ALERTS = [
@@ -42,46 +32,18 @@ def deployment_panel(title: str, ref: str = "A") -> str:
     return str(query["spec"]["query"]["spec"]["expr"]).replace("$fleet", "fleet-a")
 
 
-def series(name: str, labels: str, values: str) -> list[str]:
-    return [f"      - series: {json.dumps(f'{name}{{{labels}}}')}", f"        values: {values!r}"]
-
-
 class DeploymentRowTests(unittest.TestCase):
-    docker_stalled = False
-
     def run_promtool(self, inputs: list[str], tests: list[str]) -> None:
-        if DeploymentRowTests.docker_stalled:
-            self.skipTest(STALLED)
-        with tempfile.TemporaryDirectory() as folder:
-            command = promtool(Path(folder))
-            if command is None:
-                self.skipTest(UNAVAILABLE)
-            shutil.copy(artifacts.BASE / "prometheus-alerts.yml", Path(folder) / "alerts.yml")
-            lines = [
-                "rule_files: [alerts.yml]",
-                "evaluation_interval: 15s",
-                "tests:",
-                "  - interval: 15s",
-                "    input_series:",
-                *inputs,
-                *tests,
-            ]
-            path = Path(folder) / "deployment_test.yml"
-            path.write_text("\n".join(lines) + "\n")
-            try:
-                result = subprocess.run(
-                    [*command, "test", "rules", str(path)],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    timeout=RUN_TIMEOUT_S,
-                )
-            except subprocess.TimeoutExpired:
-                if command[0] != "docker":
-                    raise
-                DeploymentRowTests.docker_stalled = True
-                self.skipTest(STALLED)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = [
+            "rule_files: [alerts.yml]",
+            "evaluation_interval: 15s",
+            "tests:",
+            "  - interval: 15s",
+            "    input_series:",
+            *inputs,
+            *tests,
+        ]
+        promtool.check_rules(self, "\n".join(lines) + "\n", promtool.ALERT_FILES)
 
     def test_both_routers_of_a_pair_count_a_failed_stage_once(self):
         inputs = []

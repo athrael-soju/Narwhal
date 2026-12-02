@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from narwhal.deployment.role_env import ENGINE_FIELDS, select_values, write_environment
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.deployment.spec.role_env import ENGINE_FIELDS, select_values, write_environment
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 
 

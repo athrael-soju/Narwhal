@@ -2,53 +2,13 @@ import unittest
 
 from narwhal.gateway import metrics
 from narwhal.gateway import picker as p
-
-PODS = ("router-0", "router-1")
-ADDRESSES = {"router-0": "10.244.1.5", "router-1": "10.244.2.7"}
-
-
-class Clock:
-    def __init__(self):
-        self.now = 100.0
-
-    def __call__(self):
-        return self.now
-
-
-def lease(holder, epoch=1, version="10", uid="lease-uid", duration=5, process="0f3a"):
-    """Return the Lease as a router writes it: its holderIdentity is `<pod>:<process id>`."""
-    return {
-        "metadata": {"uid": uid, "resourceVersion": version},
-        "spec": {
-            "holderIdentity": f"{holder}:{process}" if holder else "",
-            "leaseTransitions": epoch,
-            "leaseDurationSeconds": duration,
-        },
-    }
-
-
-def pod(name, *, ready=True, container="containerd://a", deleting=False, address=None):
-    status = {
-        "phase": "Running",
-        "podIP": ADDRESSES[name] if address is None else address,
-        "conditions": [{"type": "Ready", "status": "True" if ready else "False"}],
-        "containerStatuses": [
-            {"name": "router", "containerID": container, "state": {"running": {}}}
-        ],
-    }
-    metadata = {"name": name}
-    if deleting:
-        metadata["deletionTimestamp"] = "2026-11-28T00:00:00Z"
-    return {"metadata": metadata, "status": status}
-
-
-def endpoint(name):
-    return f"{ADDRESSES[name]}:8000"
+from tests.fixtures import Clock
+from tests.gateway.picker_fixtures import PODS, endpoint, lease, pod
 
 
 class PickerTests(unittest.TestCase):
     def setUp(self):
-        self.clock = Clock()
+        self.clock = Clock(100.0)
         self.picker = p.Picker(PODS, 8000, clock=self.clock)
         for name in PODS:
             self.picker.observe_pod(name, pod(name))
@@ -61,6 +21,10 @@ class PickerTests(unittest.TestCase):
         found = self.picker.pick()
         self.assertEqual(found, p.Pick("router-0", endpoint("router-0")))
         self.assertEqual(self.picker.picks, {"router-0": 1})
+
+    def test_a_router_id_with_a_colon_names_its_pod(self):
+        view = p.LeaseView("lease-uid", "10", "router-0:8000:0f3a", 1, 5.0, None)
+        self.assertEqual(view.pod, "router-0:8000")
 
     def test_a_holder_that_is_not_ready_is_not_picked_and_neither_is_the_standby(self):
         self.renew()

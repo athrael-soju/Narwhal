@@ -103,10 +103,7 @@ class TransceiverConnector(KvConnector):
         leg.pop(PARAMS, None)
         leg.pop(PROMPT_IDS, None)
         if result is not None:
-            if not isinstance(result, PrefillResult):
-                raise ValueError("decode requires the typed result returned by prefill")
-            if result.connector != self.name or result.endpoint != endpoint:
-                raise ValueError("handoff connector or endpoint does not match decode")
+            self.check_handoff(result, endpoint)
             # A generation leg on its own context worker fails that worker's executor, so a
             # decode on the producer computes the prompt again.
             if result.producer_url != url:

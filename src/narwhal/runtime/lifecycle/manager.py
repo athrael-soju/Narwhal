@@ -281,6 +281,27 @@ class LifecycleManager:
         self._wave_stop_ready_emitted = False
         self._emit("restart_required", wave_id=self.wave_id, reason=reason)
 
+    def check_readmission(self, engines: list[str], *, wave: bool) -> None:
+        """Raise LifecycleError unless `engines` is a set one readmission may return.
+
+        While a whole wave is active, a readmission names its complete engine set. Otherwise it
+        names one engine.
+        """
+        if wave:
+            expected = {
+                iid for iid, record in self.records.items() if record.wave_id == self.wave_id
+            }
+            if not self.wave_id or set(engines) != expected:
+                raise LifecycleError(
+                    "whole-wave readmission must name the active wave's complete engine set"
+                )
+        elif self.wave_id:
+            raise LifecycleError(
+                "an active whole wave must be validated and readmitted as one engine set"
+            )
+        elif len(engines) != 1:
+            raise LifecycleError("readmission must name exactly one engine")
+
     def mark_validating(self, engines: list[str]) -> None:
         """Move drained engines into the pre-readmission validation phase."""
         self.refresh()

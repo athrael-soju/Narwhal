@@ -12,8 +12,9 @@ from unittest.mock import patch
 
 from narwhal.backends import load
 from narwhal.backends.trtllm import captures
-from narwhal.deployment.fabric_budget import runtime_payload
-from narwhal.deployment.launch_engine.runtime import digest
+from narwhal.deployment.capacity.fabric_budget import runtime_payload
+from narwhal.deployment.launch_engine import docker as docker_module
+from narwhal.files import digest
 from tests.backends.contract import fixtures, prepared
 
 HOOK = load("trtllm").launcher().cache_hook
@@ -309,6 +310,7 @@ class CaptureTests(unittest.TestCase):
         with (
             patch.object(captures, "tensor_parallel_size", return_value=tp),
             patch.object(captures, "docker", side_effect=fake_docker),
+            patch.object(docker_module, "docker", side_effect=fake_docker),
         ):
             captures.capture_cache(self.run, self.plan)
         return copied
@@ -354,9 +356,11 @@ class CaptureTests(unittest.TestCase):
         with (
             patch.object(captures, "tensor_parallel_size", return_value=2),
             patch.object(captures, "docker") as docker,
+            patch.object(docker_module, "docker") as inspect,
         ):
             captures.capture_cache(self.run, self.plan)
         docker.assert_not_called()
+        inspect.assert_not_called()
         layout = json.loads((self.run / "cache-layout.json").read_text())
         self.assertEqual([rank["rank"] for rank in layout["ranks"]], [0, 1])
         (self.run / "cache-layout.json").unlink()
@@ -378,7 +382,7 @@ class CaptureTests(unittest.TestCase):
             self.capture(1, [self.record(0)])
         (self.run / "cache-layout.json").unlink()
         with (
-            patch.object(captures, "docker", return_value=json.dumps({"Running": False})),
+            patch.object(docker_module, "docker", return_value=json.dumps({"Running": False})),
             self.assertRaisesRegex(ValueError, "serving container exited"),
         ):
             captures.capture_cache(self.run, self.plan)

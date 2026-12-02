@@ -5,7 +5,7 @@ from typing import Any
 
 import httpx
 
-from ...engines.attestation import EngineIdentity, EngineIdentityReader
+from ...engines.attestation import HostStartReader, read_string
 
 PROPS_PATH = "/props"
 
@@ -22,8 +22,8 @@ def slot_count(props: Any) -> int | None:
     return slots if type(slots) is int and slots > 0 else None
 
 
-class LlamacppIdentity(EngineIdentityReader):
-    reports_process_start = False
+class LlamacppIdentity(HostStartReader):
+    engine_name = "llama.cpp"
     contract_fields = frozenset()
     # /props answers only with the engine credential.
     identity_needs_key = True
@@ -31,25 +31,7 @@ class LlamacppIdentity(EngineIdentityReader):
     async def version(
         self, client: httpx.AsyncClient, base: str, headers: Mapping[str, str] | None = None
     ) -> str:
-        response = await client.get(f"{base.rstrip('/')}{PROPS_PATH}", headers=headers)
-        response.raise_for_status()
-        props = response.json()
-        build = props.get("build_info") if isinstance(props, dict) else None
-        if not isinstance(build, str) or not build.strip():
-            raise ValueError(f"{PROPS_PATH} returned no build_info")
-        return build.strip()
-
-    async def read(
-        self,
-        client: httpx.AsyncClient,
-        base: str,
-        headers: Mapping[str, str] | None = None,
-        *,
-        process_start: float | None = None,
-    ) -> EngineIdentity:
-        if process_start is None:
-            raise ValueError("llama.cpp publishes no process start; read it on the engine host")
-        return EngineIdentity(await self.version(client, base, headers), process_start)
+        return await read_string(client, base, PROPS_PATH, "build_info", headers)
 
     def kv_lease(self, attestation: Any) -> int | None:
         return None

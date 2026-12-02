@@ -1,29 +1,23 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from typing import ClassVar
 
-from ...engines.metrics import EngineMetrics
+from ...engines.metrics import EngineMetrics, Series
+from ...observability.metrics.exposition import parse
 
 # The server's Prometheus route, served while the launch's configuration sets
 # return_perf_metrics. Reads leave its values in place, unlike the JSON /metrics route.
 METRICS_PATH = "/prometheus/metrics"
-
-
-def _gauge(name: str) -> re.Pattern[str]:
-    return re.compile(rf"^{re.escape(name)}(?:\{{[^}}]*\}})?\s+([0-9.eE+-]+)$", re.MULTILINE)
-
-
-_MAX_BLOCKS = _gauge("trtllm_kv_cache_max_blocks")
-_BLOCK_TOKENS = _gauge("trtllm_kv_cache_tokens_per_block")
-_CACHED_TOKENS = _gauge("trtllm_prompt_cached_tokens_total")
+_MAX_BLOCKS = Series("trtllm_kv_cache_max_blocks")
+_CACHED_TOKENS = Series("trtllm_prompt_cached_tokens_total")
 
 
 class TrtllmMetrics(EngineMetrics):
     path = METRICS_PATH
-    kv_capacity_pattern = _MAX_BLOCKS
-    block_tokens_pattern = _BLOCK_TOKENS
+    kv_capacity_series = _MAX_BLOCKS
+    block_tokens_series = Series("trtllm_kv_cache_tokens_per_block")
+    prefix_hits_series = _CACHED_TOKENS
     dashboard_series: ClassVar[Mapping[str, str]] = {
         "running": "sum by(iid) (trtllm_num_requests_running{@sel})",
         "waiting": "sum by(iid) (trtllm_num_requests_waiting{@sel})",
@@ -50,14 +44,7 @@ class TrtllmMetrics(EngineMetrics):
 
     def kv_capacity(self, metrics: str) -> int | None:
         tokens = self.cache_block_tokens(metrics)
-        blocks = [int(float(match)) for match in _MAX_BLOCKS.findall(metrics)]
+        blocks = [int(value) for value in _MAX_BLOCKS.values(parse(metrics))]
         if tokens is None or not blocks or min(blocks) <= 0:
             return None
         return min(blocks) * tokens
-
-    def prefix_cache_hits(self, metrics: str) -> int | None:
-        values = [float(match) for match in _CACHED_TOKENS.findall(metrics)]
-        return round(sum(values)) if values else None
-
-    def transfer_totals(self, metrics: str) -> tuple[float, float] | None:
-        return None

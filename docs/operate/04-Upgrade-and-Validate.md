@@ -30,7 +30,7 @@ Other things this changes:
 
 Each variable maps to one field:
 
-<!-- Generated from MAPPING in src/narwhal/deployment/fleet_spec.py by tools/maintenance/fleet_reference_doc.py. Edit the mapping, then run the tool. -->
+<!-- Generated from MAPPING in src/narwhal/deployment/spec/fleet_spec.py by tools/maintenance/fleet_reference_doc.py. Edit the mapping, then run the tool. -->
 
 | `.env` variable | Replaced by |
 | --- | --- |

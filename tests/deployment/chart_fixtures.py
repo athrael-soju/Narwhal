@@ -10,11 +10,11 @@ import sys
 from pathlib import Path
 
 from narwhal.backends import load as load_backend
-from narwhal.deployment import direct_engine_set
 from narwhal.deployment.launch_engine import engine_set
 from narwhal.deployment.launch_engine.backend import cache_capture
 from narwhal.deployment.launch_engine.plan import prepare
-from narwhal.deployment.launch_engine.runtime import digest
+from narwhal.deployment.provision import direct_engine_set
+from narwhal.files import digest
 from tests.backends.contract import MODEL_CONFIG, fixtures, launch_record
 from tests.deployment import kubernetes_cluster
 from tests.deployment.fixtures import launcher_inputs

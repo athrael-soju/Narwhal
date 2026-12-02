@@ -178,7 +178,7 @@ Each GPU node runs the engines of one fleet only. The engine pods use the host n
 
 ## Fields
 
-<!-- Generated from SCHEMA in src/narwhal/deployment/fleet_resource.py by tools/maintenance/fleet_reference_doc.py. Edit the schema, then run the tool. -->
+<!-- Generated from SCHEMA in src/narwhal/deployment/spec/fleet_resource/schema.py by tools/maintenance/fleet_reference_doc.py. Edit the schema, then run the tool. -->
 
 `apiVersion: narwhal-inference.com/v1alpha1`, `kind: NarwhalFleet`, scope `Namespaced`, plural `narwhalfleets`, category `narwhal`. The API server refuses a fleet that breaks these rules:
 

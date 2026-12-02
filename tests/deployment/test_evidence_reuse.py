@@ -13,28 +13,40 @@ from pathlib import Path
 from typing import Any
 
 from narwhal.contracts import ContractVersionError
-from narwhal.deployment import cli as deploy_cli
-from narwhal.deployment import deploy, kubernetes_cli, reuse, run_record
 from narwhal.deployment.attestation_contract.document import planned_launch
-from narwhal.deployment.deploy_graph import CAPABILITIES, DEPLOY_GRAPH
-from narwhal.deployment.discovery import build_records, derive_hosts
-from narwhal.deployment.engine_launch import selected_launch
-from narwhal.deployment.graph import INPUT, LIVE, PRODUCT, Fact, Rerun, Scope, Stage, StageGraph
-from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
+from narwhal.deployment.kubernetes import cli as kubernetes_cli
+from narwhal.deployment.kubernetes import commands as kubernetes_commands
+from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine.plan import load, prepare
-from narwhal.deployment.runner import (
+from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.pipeline.deploy_graph import CAPABILITIES, DEPLOY_GRAPH
+from narwhal.deployment.pipeline.graph import (
+    INPUT,
+    LIVE,
+    PRODUCT,
+    Fact,
+    Rerun,
+    Scope,
+    Stage,
+    StageGraph,
+)
+from narwhal.deployment.pipeline.runner.context import StageContext
+from narwhal.deployment.pipeline.runner.contract import (
     Adoptable,
     Input,
     Outcome,
-    Runner,
     Spent,
-    StageContext,
     StageFailed,
     StaticTopology,
 )
+from narwhal.deployment.pipeline.runner.runner import Runner
+from narwhal.deployment.provision import reuse
+from narwhal.deployment.provision.discovery import build_records, derive_hosts
+from narwhal.deployment.provision.engine_launch import selected_launch
+from narwhal.deployment.ssh.target import deployment as deploy
 from narwhal.engines.attestation import launch_digest
 from tests.deployment.fixtures import launcher_inputs
-from tests.deployment.test_discovery import environment, observation
+from tests.deployment.inspection_fakes import environment, observation
 
 ENGINES = ("engine-1", "engine-2")
 EDGES = ("e1-to-e2", "e2-to-e1")
@@ -333,7 +345,7 @@ class ReuseTests(unittest.TestCase):
         data = {"fleet": {"stage": "limits", "engines": "2/2"}}
         followed = kubernetes_cli.Followed("ready", None)
         with contextlib.redirect_stdout(out):
-            code = deploy_cli._followed(followed, data, self.root / "second", 60.0)
+            code = kubernetes_commands._followed(followed, data, self.root / "second", 60.0)
         self.assertEqual(code, 0)
         lines = out.getvalue().splitlines()
         self.assertIn(f"profile: reuses run {first}'s evidence", lines)

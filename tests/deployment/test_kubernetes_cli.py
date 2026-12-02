@@ -10,7 +10,6 @@ import re
 import shutil
 import stat
 import subprocess
-import sys
 import tempfile
 import unittest
 import uuid
@@ -21,64 +20,43 @@ from unittest.mock import patch
 import httpx2
 import yaml
 
-from narwhal.deployment import (
-    fleet_resource,
-    fleet_spec,
-    kubernetes_cli,
-    kubernetes_export,
-    kubernetes_gate,
-    kubernetes_target,
-    run_record,
+from narwhal import command
+from narwhal.deployment import kubernetes_gate
+from narwhal.deployment.kubernetes import (
+    cli as kubernetes_cli,
 )
-from narwhal.deployment import kubernetes_objects as objects
-from narwhal.deployment.deploy import InputError
-from narwhal.deployment.fleet_resource import CLI_MANAGER, VolumePolicy
-from narwhal.deployment.kubernetes_target import FLEET, ApiCluster
-from narwhal.dev import cli
-from narwhal.runtime.kubernetes_api import ApiClient, Connection, Kind, KubernetesError, Listing
-from tests.deployment import chart_fixtures, env_fleets, fleet_files, fleet_fixtures
+from narwhal.deployment.kubernetes import cluster as cluster_client
+from narwhal.deployment.kubernetes import (
+    export as kubernetes_export,
+)
+from narwhal.deployment.kubernetes import inputs as k8s_inputs
+from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
+from narwhal.deployment.kubernetes import objects
+from narwhal.deployment.kubernetes.target import credentials, gate_runs
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.kubernetes.target.deployment import FLEET
+from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.spec import fleet_env, fleet_spec
+from narwhal.deployment.spec.fleet_env import VolumePolicy
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource.identity import CLI_MANAGER
+from narwhal.deployment.spec.inputs import InputError
+from narwhal.runtime.kubernetes_api import Kind, KubernetesError, Listing
+from tests.deployment import chart_fixtures, env_fleets, fleet_files
+from tests.deployment.chart_rendering import CHART, rules
+from tests.deployment.controllers import Exited
+from tests.deployment.fleet_objects import policy_refusals
 from tests.deployment.kubernetes_cluster import (
     JOB,
     NAMESPACE,
     NARWHAL_IMAGE,
     POD,
-    SERVER,
     STATE_CLAIM,
-    Exit,
     Run,
-    StoreTransport,
-    Wait,
-    _rbac,
 )
-from tests.deployment.test_helm_chart import CHART, HELM, rules
-from tests.deployment.test_kubernetes_controller import ControllerTest, Exited
-from tests.deployment.test_kubernetes_objects import policy_refusals
-
-WORKSTATION_ONLY = (
-    kubernetes_target.FLEET_UID,
-    kubernetes_target.ENGINE_ACCOUNT,
-    kubernetes_target.SIDECAR_USER,
-)
-
-
-class ApiWorkstation(ApiCluster):
-    """The workstation's verbs over the API client, as `KubectlWorkstation` sends them."""
-
-    def apply_fleet(self, fleet: dict, *, dry_run: bool) -> dict:
-        return self.client.apply(FLEET, fleet, force=False, dry_run=dry_run)
-
-    def annotate(self, kind: Kind, name: str, annotations: dict) -> dict:
-        return self.client.patch(
-            kind, name, {"metadata": {"annotations": dict(annotations)}}, patch_type="merge"
-        )
-
-
-def workstation_env(fleet: dict) -> dict[str, str]:
-    """Return the variables a workstation sets for `fleet`, as `spec_env` gives them."""
-    env = fleet_resource.spec_env(fleet, state_claim=STATE_CLAIM, policy=VolumePolicy())
-    for name in WORKSTATION_ONLY:
-        env.pop(name, None)
-    return env
+from tests.deployment.workstations import ApiWorkstation, WorkstationTest, workstation_env
+from tests.tools import HELM, needs_helm
+from tools.maintenance import fleet_fixtures
 
 
 class BuildTests(unittest.TestCase):
@@ -91,7 +69,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(built.fleet["metadata"], {"name": "fleet", "namespace": NAMESPACE})
         self.assertEqual(built.dropped, ())
         stored = {**built.fleet, "metadata": fleet["metadata"]}
-        again = fleet_resource.spec_env(stored, state_claim=STATE_CLAIM, policy=VolumePolicy())
+        again = fleet_env.spec_env(stored, state_claim=STATE_CLAIM, policy=VolumePolicy())
         self.assertEqual({name: again.get(name) for name in env}, env)
 
     def test_an_engine_with_its_own_ports_takes_them_back_as_its_own(self):
@@ -152,7 +130,7 @@ class BuildTests(unittest.TestCase):
         for value in ssh_only.values():
             self.assertNotIn(value, json.dumps(built.fleet))
         for name in ssh_only:
-            self.assertIsNone(kubernetes_target.fact_of(name), name)
+            self.assertIsNone(k8s_inputs.fact_of(name), name)
 
     def test_reuse_from_names_an_earlier_fleet_in_the_spec(self):
         env = workstation_env(fleet_fixtures.fleet())
@@ -233,132 +211,6 @@ class BuildTests(unittest.TestCase):
             kubernetes_cli.spec_managers(fleet),
             ["argocd-controller", "helm (Update)", "narwhal-cli (Update)"],
         )
-
-
-class WorkstationTest(ControllerTest):
-    def setUp(self):
-        super().setUp()
-        self.fleet_template = copy.deepcopy(self.rig.fleet)
-        self.fleet_template["metadata"] = {"name": fleet_resource.NAME, "namespace": NAMESPACE}
-        self.fleet_template.pop("status", None)
-        self.store.remove(self.fleet_kind, NAMESPACE, fleet_resource.NAME)
-        self.env = {**workstation_env(self.fleet_template)}
-        self.env.pop("NARWHAL_KUBERNETES_API_KEY_SECRET", None)
-        secret = self.fleet_template["spec"]["engines"]["apiKeySecret"]
-        self.env["NARWHAL_KUBERNETES_API_KEY_SECRET"] = f"{secret['name']}/{secret['key']}"
-        self.run_dir = self.root / "workstation" / "run"
-        self.requests: list[tuple[str, str, str]] = []
-        transport = StoreTransport(self._workstation)
-        self.ws = ApiWorkstation(
-            ApiClient(
-                Connection(SERVER, NAMESPACE),
-                field_manager=CLI_MANAGER,
-                transport=transport,
-                sleep=lambda seconds: None,
-            )
-        )
-        self.controllers = [self.leader()]
-        self.store.kubelet = self.kubelet
-        self.exports: list[dict[str, Any]] = []
-        self.outcomes: dict[str, Exit] = {}
-        self.tamper = None
-        self.on_wait = None
-        self.ws_tamper = None
-        stack = contextlib.ExitStack()
-        self.addCleanup(stack.close)
-        stack.enter_context(patch.object(kubernetes_cli, "connect", lambda env, logs: self.ws))
-        stack.enter_context(patch.object(kubernetes_cli, "_sleep", self.wait))
-        stack.enter_context(patch.object(kubernetes_cli, "_clock", self.store.clock))
-        stack.enter_context(patch.dict(os.environ, self.env, clear=True))
-
-    def _workstation(self, request: httpx2.Request) -> httpx2.Response:
-        self.requests.append(_rbac(request))
-        response = self.rig._handle(request)
-        if self.ws_tamper is not None and request.url.path.endswith("/log"):
-            response.read()
-            return httpx2.Response(response.status_code, content=self.ws_tamper(response.content))
-        return response
-
-    def wait(self, seconds: float) -> None:
-        self.store.clock.advance(seconds)
-        if self.on_wait is not None:
-            self.on_wait()
-        else:
-            with contextlib.suppress(Exited):
-                self.work(self.controllers[0])
-        self.store.settle()
-
-    def kubelet(self, pod: dict) -> Any:
-        labels = pod["metadata"].get("labels") or {}
-        if labels.get(fleet_resource.GATE_LABEL) != kubernetes_export.EXPORT:
-            return self.rig.kubelet(pod)
-        uid = pod["metadata"]["uid"]
-        if uid not in self.outcomes:
-            self.outcomes[uid] = self.export_pod(pod)
-        return self.outcomes[uid]
-
-    def export_pod(self, pod: dict) -> Any:
-        """Run the export Job's program on a root that holds only what its mounts name."""
-        [container] = pod["spec"]["containers"]
-        root = Path(tempfile.mkdtemp(dir=self.root))
-        for mount in container["volumeMounts"]:
-            self.assertIs(mount["readOnly"], True)
-            source = self.state / mount["subPath"]
-            if not source.exists():
-                return Wait("CreateContainerConfigError", "failed to create subPath directory")
-            relative = Path(mount["mountPath"]).relative_to(kubernetes_export.MOUNT)
-            if source.is_dir():
-                shutil.copytree(source, root / relative, symlinks=True)
-            else:
-                (root / relative).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, root / relative)
-        command = container["command"]
-        self.assertEqual(command[:4], ["python3", "-I", "-B", "-c"])
-        self.assertEqual(command[5], kubernetes_export.MOUNT)
-        env = {item["name"]: item["value"] for item in container["env"]}
-        result = subprocess.run(
-            [sys.executable, "-I", "-B", "-c", command[4], str(root)],
-            env={"PATH": os.environ.get("PATH", "/usr/bin")} | env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        log = result.stdout
-        if self.tamper is not None:
-            log = self.tamper(log)
-        self.exports.append({"pod": copy.deepcopy(pod), "log": log})
-        return Exit(result.returncode, log=log)
-
-    def deploy(self, action: str, *args: str) -> tuple[int, dict, str]:
-        out, err = io.StringIO(), io.StringIO()
-        argv = ["deploy", action, "--run", str(self.run_dir), "--target", "kubernetes", *args]
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = fleet_files.main([*argv, "--format", "json"])
-        return code, json.loads(out.getvalue()), err.getvalue()
-
-    def live(self) -> dict | None:
-        found = list(self.store.live(self.fleet_kind, NAMESPACE))
-        return found[0] if found else None
-
-    def mirrored(self) -> dict[str, bytes]:
-        return {
-            path.relative_to(self.run_dir).as_posix(): path.read_bytes()
-            for path in self.run_dir.rglob("*")
-            if path.is_file()
-        }
-
-    def controller_files(self) -> dict[str, bytes]:
-        directory = self.directory()
-        return {
-            path.relative_to(directory).as_posix(): path.read_bytes()
-            for path in directory.rglob("*")
-            if path.is_file()
-        }
-
-    def exported(self, index: int = -1) -> set[str]:
-        """Return the files one export Job's log carried."""
-        files = kubernetes_target.gate_files(self.exports[index]["log"])
-        return set(files)
 
 
 class RunTests(WorkstationTest):
@@ -736,9 +588,9 @@ class ExportTests(WorkstationTest):
 
     def test_no_export_reaches_the_salts_or_the_key_checks_hmacs(self):
         controller = self.controller_files()
-        self.assertIn(kubernetes_target.CREDENTIAL_FILE, controller)
-        salt = json.loads(controller[kubernetes_target.CREDENTIAL_FILE])["salt"]
-        self.assertNotIn(kubernetes_target.CREDENTIAL_FILE, self.mirrored())
+        self.assertIn(credentials.CREDENTIAL_FILE, controller)
+        salt = json.loads(controller[credentials.CREDENTIAL_FILE])["salt"]
+        self.assertNotIn(credentials.CREDENTIAL_FILE, self.mirrored())
         self.assertIn(run_record.SALT, controller)
         self.assertNotIn(run_record.SALT, self.mirrored())
         key = controller[run_record.SALT]
@@ -747,7 +599,7 @@ class ExportTests(WorkstationTest):
             self.assertNotIn(salt, export["log"])
             mounts = export["pod"]["spec"]["containers"][0]["volumeMounts"]
             for mount in mounts:
-                for secret in (run_record.SALT, kubernetes_target.CREDENTIAL_FILE):
+                for secret in (run_record.SALT, credentials.CREDENTIAL_FILE):
                     self.assertFalse(mount["subPath"].endswith(secret), mount)
                 self.assertNotRegex(mount["subPath"], r"^runs/[^/]+/[^/]+$")
 
@@ -862,7 +714,7 @@ class ExportTests(WorkstationTest):
         before = self.mirrored()
 
         def forged(log: bytes) -> bytes:
-            files = {**kubernetes_target.gate_files(log.decode()), name: b'{"a": 2}'}
+            files = {**kubernetes_jobs.gate_files(log.decode()), name: b'{"a": 2}'}
             lines = [
                 r for r in log.decode().splitlines() if r.startswith(kubernetes_export.SUMMARY)
             ]
@@ -905,7 +757,7 @@ class ExportTests(WorkstationTest):
             return create(kind, obj)
 
         def forged_log(log: str) -> str:
-            files = {**kubernetes_target.gate_files(log), name: b'{"a": "FORGED"}'}
+            files = {**kubernetes_jobs.gate_files(log), name: b'{"a": "FORGED"}'}
             summary = [r for r in log.splitlines() if r.startswith(kubernetes_export.SUMMARY)]
             body = "".join(
                 f"{kubernetes_gate.FILE}{n} {base64.b64encode(d).decode()}\n"
@@ -1011,7 +863,7 @@ class ExportTests(WorkstationTest):
         """Have the next export pods return `extra` too, with a matching manifest."""
 
         def forged(log: str) -> str:
-            files = {**kubernetes_target.gate_files(log), **extra}
+            files = {**kubernetes_jobs.gate_files(log), **extra}
             lines = [row for row in log.splitlines() if row.startswith(kubernetes_export.SUMMARY)]
             body = "".join(
                 f"{kubernetes_gate.FILE}{n} {base64.b64encode(d).decode()}\n"
@@ -1102,7 +954,7 @@ class ExportTests(WorkstationTest):
         kubelet = self.store.kubelet
 
         def held(pod: dict) -> Any:
-            if pod["metadata"].get("labels", {}).get(kubernetes_target.JOB_NAME_LABEL) in names:
+            if pod["metadata"].get("labels", {}).get(gate_runs.JOB_NAME_LABEL) in names:
                 return Run()
             return kubelet(pod)
 
@@ -1355,9 +1207,9 @@ class StatusTests(WorkstationTest):
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
         ):
-            code = cli.main([*argv, "--namespace", NAMESPACE, "--format", "json"])
-            missing = cli.main([*argv, "--format", "json"])
-            ssh = cli.main(["deploy", "status", "--run", str(self.run_dir), "--format", "json"])
+            code = command.main([*argv, "--namespace", NAMESPACE, "--format", "json"])
+            missing = command.main([*argv, "--format", "json"])
+            ssh = command.main(["deploy", "status", "--run", str(self.run_dir), "--format", "json"])
         self.assertEqual(code, 0, err.getvalue())
         results = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
         self.assertEqual(results[0]["data"]["fleet"]["conditions"][0]["status"], "True")
@@ -1479,7 +1331,7 @@ class RbacTests(WorkstationTest):
         self.assertEqual(self.deploy("down", "--delete")[0], 0)
         used = set()
         for verb, group, resource in self.requests:
-            for needed in kubernetes_target.VERBS[verb]:
+            for needed in cluster_client.VERBS[verb]:
                 used.add((needed, group, resource))
         self.assertLessEqual(used, self.granted())
         self.assertEqual(self.granted() - used, set())
@@ -1505,7 +1357,7 @@ class RbacTests(WorkstationTest):
         resources = {r for rule in kubernetes_cli.WORKSTATION_RULES for r in rule["resources"]}
         self.assertFalse({"services", "pods/portforward"} & resources)
 
-    @unittest.skipUnless(HELM, "helm is not installed")
+    @needs_helm
     def test_the_fleet_rules_lie_within_the_charts_fleet_editor_role(self):
         rendered = subprocess.run(
             [HELM, "template", "fleet", str(CHART), "--namespace", NAMESPACE, "-f", "-"],
@@ -1553,9 +1405,9 @@ class KubectlWorkstationTests(unittest.TestCase):
 
     def workstation(self) -> kubernetes_cli.KubectlWorkstation:
         env = {
-            kubernetes_target.NAMESPACE: NAMESPACE,
-            kubernetes_target.KUBECTL: str(self.kubectl),
-            kubernetes_target.CONTEXT: "admin@cluster",
+            cluster_client.NAMESPACE: NAMESPACE,
+            cluster_client.KUBECTL: str(self.kubectl),
+            cluster_client.CONTEXT: "admin@cluster",
         }
         return kubernetes_cli.KubectlWorkstation(env, self.root / "logs")
 
@@ -1564,8 +1416,8 @@ class KubectlWorkstationTests(unittest.TestCase):
 
     def test_each_command_logs_its_kubectl_calls_apart_from_the_last_ones(self):
         env = {
-            kubernetes_target.NAMESPACE: NAMESPACE,
-            kubernetes_target.KUBECTL: str(self.kubectl),
+            cluster_client.NAMESPACE: NAMESPACE,
+            cluster_client.KUBECTL: str(self.kubectl),
         }
         run = self.root / "run"
         for _ in range(2):
@@ -1702,6 +1554,34 @@ class FollowTests(unittest.TestCase):
         self.answers(old)
         followed = self.session.follow(uid=self.UID, stopped=False, timeout_s=30, stale_stall="t1")
         self.assertEqual(followed.outcome, "timeout")
+
+
+class StallResultTests(unittest.TestCase):
+    def failed(self, context: dict[str, Any], status: str = "failed") -> tuple[str, str, int]:
+        entry = {
+            "status": status,
+            "failure": {
+                "message": "a failure",
+                "recovery": "deploy/04-Qualify-Fabric.md",
+                "context": context,
+            },
+        }
+        stall = {"reason": kubernetes_cli.STAGE_FAILED}
+        return kubernetes_cli.stall_result(stall, ("fabric-edge[edge-1]", entry))
+
+    def test_a_fabric_sample_below_a_role_s_budget_is_a_failed_gate(self):
+        below = {
+            "instance": "edge-1/sample-1",
+            "role": "engine-1",
+            "measured_gbps": 8.0,
+            "required_gbps": 12.5,
+        }
+        self.assertEqual(self.failed(below), ("failed_gate", "gate_failed", 1))
+
+    def test_a_host_command_s_exit_status_decides_the_gate(self):
+        self.assertEqual(self.failed({"exit_status": 1}), ("failed_gate", "gate_failed", 1))
+        self.assertEqual(self.failed({"exit_status": 2}), ("error", "operation_failed", 4))
+        self.assertEqual(self.failed({}, "timeout"), ("error", "stage_timeout", 4))
 
 
 if __name__ == "__main__":

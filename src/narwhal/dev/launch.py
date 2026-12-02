@@ -21,40 +21,45 @@ from narwhal import provenance
 from narwhal.backends import DEFAULT_BACKEND
 from narwhal.backends import load as load_backend
 from narwhal.config import FleetConfig
-from narwhal.deployment import native_engine, router_settings
 from narwhal.deployment.attestation_contract.capture import PUBLISHED, published_attempt
 from narwhal.deployment.attestation_contract.fleet import finalize_fleet
-from narwhal.deployment.dev_graph import DIRECT_GRAPH, ENGINE, LAUNCHED_GRAPH
-from narwhal.deployment.direct_start import DirectEngine, measure
-from narwhal.deployment.engine_launch import selected_launch
-from narwhal.deployment.graph import StageGraph
 from narwhal.deployment.launch_engine.backend import cache_capture, launcher
 from narwhal.deployment.launch_engine.plan import prepare
-from narwhal.deployment.launch_engine.runtime import digest
 from narwhal.deployment.launch_engine.settings import KV_SIDE_CHANNEL_PORT_ENV
 from narwhal.deployment.launch_engine.start import READY_SECONDS
-from narwhal.deployment.run_record import key
-from narwhal.deployment.runner import (
+from narwhal.deployment.pipeline import target_stages
+from narwhal.deployment.pipeline.graph import StageGraph
+from narwhal.deployment.pipeline.run_record import RunLocked, key
+from narwhal.deployment.pipeline.runner.context import StageContext
+from narwhal.deployment.pipeline.runner.contract import (
     HelpersSurvived,
     Input,
     LiveCheck,
     Outcome,
     RunCancelled,
-    RunLocked,
-    Runner,
     RunResult,
-    StageContext,
     StageFailed,
     StaticTopology,
-    stale_notice,
 )
-from narwhal.deployment.supervision import ProcessGroup, ProcessGroups, ProcessSpec, stop_timeout
-from narwhal.engines.attestation import AttestationDocument, launch_digest
+from narwhal.deployment.pipeline.runner.run import stale_notice
+from narwhal.deployment.pipeline.runner.runner import Runner
+from narwhal.deployment.pipeline.supervision import (
+    ProcessGroup,
+    ProcessGroups,
+    ProcessSpec,
+    stop_timeout,
+)
+from narwhal.deployment.provision import native_engine
+from narwhal.deployment.provision.direct_start import DirectEngine, measure
+from narwhal.deployment.provision.engine_launch import selected_launch
+from narwhal.deployment.spec import router_settings
+from narwhal.files import digest, write_private
 from narwhal.profiling.model import nominal_profile
 from narwhal.profiling.store import ProfileStore
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV, token_problem
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV, token_problem
 
 from . import direct, lifecycle
+from .graph import DIRECT_GRAPH, ENGINE, LAUNCHED_GRAPH
 from .template import _check_free_ports, starts_directly
 
 RECORD = "launch"
@@ -120,9 +125,7 @@ def router_token(root: Path) -> str:
         return exported
     path = root / ROUTER_TOKEN_FILE
     if not path.is_file():
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as stream:
-            stream.write(secrets.token_hex(32) + "\n")
+        write_private(path, secrets.token_hex(32) + "\n")
     token = path.read_text().strip()
     if problem := token_problem(token, str(path)):
         raise ValueError(problem)
@@ -677,14 +680,8 @@ class _Launch:
                 ["capture", "--run", str(engine_run)],
                 f"attest-{self.engines.index(context.instance) + 1}",
             )
-        document = AttestationDocument.load(
-            published_attempt(engine_run) / "engine-attestation.json"
-        )
-        if document.launch is None:
-            raise ValueError(f"{context.instance}: the attestation holds no launch evidence")
-        contract = document.contract.fields()
-        return Outcome(
-            {"binding": launch_digest(contract, document.launch), "engine_contract": contract}
+        return target_stages.attestation_outcome(
+            published_attempt(engine_run) / "engine-attestation.json", context.instance
         )
 
     def start_sidecar(self, context: StageContext) -> Outcome:
@@ -805,7 +802,7 @@ def inspected(
 
 def verification(run: Path) -> str | None:
     """Return the evidence directory of the run's passed `verify` stage, or None."""
-    from narwhal.deployment import run_record
+    from narwhal.deployment.pipeline import run_record
 
     if not (run / RECORD / run_record.RECORD).is_file():
         return None

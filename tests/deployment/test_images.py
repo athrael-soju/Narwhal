@@ -14,22 +14,20 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from narwhal.deployment import images, release_manifest, remote
+from narwhal.deployment import remote
 from narwhal.deployment.cli import forward_ports
-from narwhal.deployment.hosts import HOST_CAUSE, Host, RemoteError, SignalStop
 from narwhal.deployment.launch_engine.backend import launcher
-from narwhal.deployment.role_env import ENGINE_FIELDS, helpers
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.deployment.provision import images
+from narwhal.deployment.spec import release_manifest
+from narwhal.deployment.spec.hosts import HOST_CAUSE, Host, RemoteError, SignalStop
+from narwhal.deployment.spec.role_env import ENGINE_FIELDS, helpers
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 from tests.deployment.fixtures import cuda_engine, launch_document, runtime
 from tests.deployment.fleet_files import main
+from tests.deployment.hardware_fixtures import SYNTHETIC_HARDWARE
 from tools.maintenance.check_publication import private_path
 
-SYNTHETIC_HARDWARE = {
-    "accelerator": "synthetic-gpu",
-    "accelerators_per_engine": 2,
-    "tensor_parallel": 2,
-}
 REVISION = "d" * 64
 PLATFORM = "linux/amd64"
 IMAGE_ID = "sha256:" + "e" * 64
@@ -454,6 +452,7 @@ exec sh "$@\"""",
             ["--userns", "host"],
             ["--user", f"{uid}:{os.getgid()}"],
             ["-v", "/dev:/dev:ro"],
+            ["--tmpfs", "/dev/shm:rw,nosuid,nodev,size=64m"],
             ["-v", f"{self.socket}:{self.socket}"],
             ["-v", f"{root}:{root}"],
             ["-v", f"{model}:{model}:ro"],
@@ -551,8 +550,8 @@ class CommandTests(unittest.TestCase):
 
     def test_tunnel_selects_shared_router_host_and_checks_local_ports(self):
         with (
-            patch("narwhal.deployment.cli.load_hosts", return_value=self.hosts),
-            patch("narwhal.deployment.cli.SSH") as ssh,
+            patch("narwhal.deployment.ssh.commands.load_hosts", return_value=self.hosts),
+            patch("narwhal.deployment.ssh.commands.SSH") as ssh,
             contextlib.redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(
@@ -589,8 +588,8 @@ class CommandTests(unittest.TestCase):
 
     def test_interactive_actions_refuse_a_command_result(self):
         with (
-            patch("narwhal.deployment.cli.load_hosts", return_value=self.hosts),
-            patch("narwhal.deployment.cli.SSH") as ssh,
+            patch("narwhal.deployment.ssh.commands.load_hosts", return_value=self.hosts),
+            patch("narwhal.deployment.ssh.commands.SSH") as ssh,
             contextlib.redirect_stdout(io.StringIO()) as stdout,
             contextlib.redirect_stderr(io.StringIO()),
         ):
@@ -603,8 +602,8 @@ class CommandTests(unittest.TestCase):
 
     def test_access_reports_each_host_and_a_remote_failure_names_it(self):
         with (
-            patch("narwhal.deployment.cli.load_hosts", return_value=self.hosts),
-            patch("narwhal.deployment.cli.SSH") as ssh,
+            patch("narwhal.deployment.ssh.commands.load_hosts", return_value=self.hosts),
+            patch("narwhal.deployment.ssh.commands.SSH") as ssh,
             contextlib.redirect_stdout(io.StringIO()) as stdout,
         ):
             self.assertEqual(main(["deploy", "access"]), 0)
@@ -622,8 +621,8 @@ class CommandTests(unittest.TestCase):
                 "narwhal: deploy access: node-2: blocked at management access", stderr.getvalue()
             )
         with (
-            patch("narwhal.deployment.cli.load_hosts", return_value=self.hosts),
-            patch("narwhal.deployment.cli.SSH") as ssh,
+            patch("narwhal.deployment.ssh.commands.load_hosts", return_value=self.hosts),
+            patch("narwhal.deployment.ssh.commands.SSH") as ssh,
             contextlib.redirect_stdout(io.StringIO()) as stdout,
             contextlib.redirect_stderr(io.StringIO()),
         ):

@@ -10,7 +10,9 @@ from typing import Any
 
 import yaml
 
-from narwhal.deployment import fleet_resource
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource import schema as fleet_resource_schema
+from narwhal.deployment.spec.fleet_resource import targets
 from tests.deployment import chart_schema
 from tools.maintenance import release_artifacts
 
@@ -83,9 +85,11 @@ class DocFleetExampleTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.spec = chart_schema.spec_schema()
         cls.ssh_spec = dict(
-            chart_schema.json_schema(copy.deepcopy(fleet_resource.SCHEMA["properties"]["spec"]))
+            chart_schema.json_schema(
+                copy.deepcopy(fleet_resource_schema.SCHEMA["properties"]["spec"])
+            )
         )
-        cls.local_spec = dict(chart_schema.json_schema(copy.deepcopy(fleet_resource.LOCAL_SPEC)))
+        cls.local_spec = dict(chart_schema.json_schema(copy.deepcopy(targets.LOCAL_SPEC)))
         cls.values = json.loads((ROOT / "deploy/helm/narwhal/values.schema.json").read_text())
         released = release_artifacts.stamp_values(
             (ROOT / "deploy/helm/narwhal/values.yaml").read_text(),

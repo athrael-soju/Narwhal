@@ -9,12 +9,12 @@ from unittest.mock import ANY, AsyncMock, Mock, patch
 import httpx
 
 from narwhal.engines.attestation import AttestationDocument, EngineIdentity, make_attestation
+from narwhal.engines.role_switch import RoleSwitcher
 from narwhal.engines.stream import parse_event
 from narwhal.engines.validation import validation_pairs
 from narwhal.runtime.lifecycle import identity, readmission
 from narwhal.runtime.lifecycle.records import DrainRecord, LifecycleError, ValidationOutcome
 from narwhal.runtime.monitoring import readmit
-from narwhal.runtime.role_switch import RoleSwitcher
 from narwhal.serving.app import create_app
 from narwhal.serving.router.membership import Membership
 from narwhal.types import Role
@@ -424,6 +424,32 @@ class LifecycleValidationTests(unittest.IsolatedAsyncioTestCase):
         self.manager.readmitted(["e0", "e3"], outcome)
         self.assertEqual(self.router.scheduler.draining, set())
         self.assertFalse(self.manager.wave_id)
+
+    def test_a_readmission_names_one_engine_or_the_whole_active_wave(self):
+        check = self.manager.check_readmission
+        check(["e0"], wave=False)
+        for engines, wave, message in (
+            (["e0", "e3"], False, "exactly one engine"),
+            (["e0", "e3"], True, "active wave's complete engine set"),
+        ):
+            with (
+                self.subTest(engines=engines, wave=wave),
+                self.assertRaisesRegex(LifecycleError, message),
+            ):
+                check(engines, wave=wave)
+        self.manager.wave_id = "w"
+        for iid in ("e0", "e3"):
+            self.manager.records[iid] = DrainRecord(iid, "drained", 1, 2, wave_id="w")
+        check(["e3", "e0"], wave=True)
+        for engines, wave, message in (
+            (["e0"], True, "active wave's complete engine set"),
+            (["e0"], False, "readmitted as one engine set"),
+        ):
+            with (
+                self.subTest(engines=engines, wave=wave),
+                self.assertRaisesRegex(LifecycleError, message),
+            ):
+                check(engines, wave=wave)
 
     async def test_final_attestation_change_invalidates_profile_binding(self):
         original_health = self.router.engines.healthy

@@ -674,7 +674,7 @@ spec:
 
 ## Rerunning after a change
 
-<!-- Generated from KUBERNETES_GRAPH in src/narwhal/deployment/kubernetes_graph.py by tools/maintenance/stage_graph_doc.py. Edit the graph, then run the tool. -->
+<!-- Generated from KUBERNETES_GRAPH in src/narwhal/deployment/kubernetes/graph.py by tools/maintenance/stage_graph_doc.py. Edit the graph, then run the tool. -->
 
 | Stage | Runs | After | Reusable | Gate section |
 | --- | --- | --- | --- | --- |

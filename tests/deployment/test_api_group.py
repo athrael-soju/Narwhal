@@ -16,26 +16,34 @@ from typing import Any
 import yaml
 
 from narwhal import contracts
-from narwhal.deployment import (
-    fleet_resource,
-    kubernetes_cli,
-    kubernetes_controller,
-    kubernetes_export,
-    kubernetes_fleet,
-    kubernetes_objects,
-    kubernetes_target,
+from narwhal.deployment.kubernetes import (
+    cli as kubernetes_cli,
 )
+from narwhal.deployment.kubernetes import (
+    export as kubernetes_export,
+)
+from narwhal.deployment.kubernetes import (
+    fleet as kubernetes_fleet,
+)
+from narwhal.deployment.kubernetes import (
+    objects as kubernetes_objects,
+)
+from narwhal.deployment.kubernetes.controller import controller as fleet_controller
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
+from narwhal.deployment.spec.fleet_resource import crd as fleet_resource_crd
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.runtime import kubernetes_lease
 from tests.deployment import chart_fixtures
-from tests.deployment.test_helm_chart import CHART, HELM, ROOT
+from tests.deployment.chart_rendering import CHART, ROOT
+from tests.tools import HELM, needs_helm
 
 GROUP = contracts.API_GROUP
 OTHER = "narwhal.example.org"
 MODULES: tuple[ModuleType, ...] = (
     fleet_resource,
     kubernetes_cli,
-    kubernetes_controller,
+    fleet_controller,
     kubernetes_export,
     kubernetes_fleet,
     kubernetes_objects,
@@ -199,7 +207,7 @@ print(json.dumps(built()))
 
 
 def built() -> dict[str, Any]:
-    from tests.deployment.test_kubernetes_objects import INPUTS, OWNER, everything, fleet
+    from tests.deployment.fleet_objects import INPUTS, OWNER, everything, fleet
     from tools.maintenance import crd_schema, fleet_reference_doc
 
     placement = {f"engine-{n}": "node-a" for n in range(1, int(INPUTS["engines"]["count"]) + 1)}
@@ -210,7 +218,7 @@ def built() -> dict[str, Any]:
             for path, render in crd_schema.FILES.items()
             if path.suffix in {".yaml", ".tpl"}
         },
-        "crd": fleet_resource.crd(),
+        "crd": fleet_resource_crd.crd(),
         "tables": fleet_reference_doc.tables(),
         "objects": [
             *everything(),
@@ -287,7 +295,7 @@ class AnotherGroup(unittest.TestCase):
         }
         self.assertEqual(gates, {f"{OTHER}/placement"})
 
-    @unittest.skipUnless(HELM, "needs helm")
+    @needs_helm
     def test_the_chart_renders_the_other_group(self):
         assert HELM is not None
         with tempfile.TemporaryDirectory() as directory:

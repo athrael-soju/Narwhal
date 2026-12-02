@@ -2,22 +2,11 @@
 
 from __future__ import annotations
 
-import shutil
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
-from narwhal.deployment import trial
-from narwhal.observability.stack import artifacts
-from tests.observability.test_deployment_row_promql import series
-from tests.observability.test_engine_state_promql import (
-    RUN_TIMEOUT_S,
-    STALLED,
-    UNAVAILABLE,
-    promtool,
-)
-from tests.observability.test_router_pair_promql import samples_test
+from narwhal.deployment.ssh import trial
+from tests.observability import promtool
+from tests.observability.promql_rules import samples_test, series
 
 # A ten-minute trial, evaluated at its end over its whole length.
 EVAL_S = 600
@@ -103,42 +92,18 @@ def expected(failing: dict[str, dict[str, float | None]] | None = None) -> list[
 
 
 class TrialSeriesTests(unittest.TestCase):
-    docker_stalled = False
-
     def run_promtool(self, inputs: list[str], tests: list[list[str]]) -> None:
-        if TrialSeriesTests.docker_stalled:
-            self.skipTest(STALLED)
-        with tempfile.TemporaryDirectory() as folder:
-            command = promtool(Path(folder))
-            if command is None:
-                self.skipTest(UNAVAILABLE)
-            shutil.copy(artifacts.BASE / "prometheus-alerts.yml", Path(folder) / "alerts.yml")
-            lines = [
-                "rule_files: [alerts.yml]",
-                "evaluation_interval: 15s",
-                "tests:",
-                "  - interval: 15s",
-                "    input_series:",
-                *inputs,
-                "    promql_expr_test:",
-                *(line for test in tests for line in test),
-            ]
-            path = Path(folder) / "trial_test.yml"
-            path.write_text("\n".join(lines) + "\n")
-            try:
-                result = subprocess.run(
-                    [*command, "test", "rules", str(path)],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    timeout=RUN_TIMEOUT_S,
-                )
-            except subprocess.TimeoutExpired:
-                if command[0] != "docker":
-                    raise
-                TrialSeriesTests.docker_stalled = True
-                self.skipTest(STALLED)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = [
+            "rule_files: [alerts.yml]",
+            "evaluation_interval: 15s",
+            "tests:",
+            "  - interval: 15s",
+            "    input_series:",
+            *inputs,
+            "    promql_expr_test:",
+            *(line for test in tests for line in test),
+        ]
+        promtool.check_rules(self, "\n".join(lines) + "\n", promtool.ALERT_FILES)
 
     def test_every_check_holds_for_a_fleet_that_served_the_trial(self):
         self.run_promtool(trial_fleet(), expected())

@@ -1,18 +1,9 @@
 import json
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 
 from narwhal.observability.stack import artifacts
-from tests.observability import test_engine_state_promql as state_tests
-from tests.observability.test_engine_state_promql import (
-    RUN_TIMEOUT_S,
-    SHIPPED,
-    STALLED,
-    UNAVAILABLE,
-    promtool,
-)
+from tests.observability import promtool
+from tests.observability.promql_rules import SHIPPED
 
 LENGTH = 130
 # The range end and length that stand in for Grafana's end() and $__range.
@@ -80,8 +71,6 @@ READY = '{{__name__="narwhal_router_ready",instance="{}:8000",job="narwhal-route
 
 class RouterInstanceQueryTests(unittest.TestCase):
     def check(self, inputs: dict[str, Samples], tests: list[tuple[str, int, dict[str, float]]]):
-        if state_tests.EngineStateQueryTests.docker_stalled:
-            self.skipTest(STALLED)
         lines = [
             "rule_files: []",
             "evaluation_interval: 1s",
@@ -106,26 +95,7 @@ class RouterInstanceQueryTests(unittest.TestCase):
                     f"          - labels: {json.dumps(labels)}",
                     f"            value: {value}",
                 ]
-        with tempfile.TemporaryDirectory() as folder:
-            command = promtool(Path(folder))
-            if command is None:
-                self.skipTest(UNAVAILABLE)
-            path = Path(folder) / "routers_test.yml"
-            path.write_text("\n".join(lines) + "\n")
-            try:
-                result = subprocess.run(
-                    [*command, "test", "rules", str(path)],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    timeout=RUN_TIMEOUT_S,
-                )
-            except subprocess.TimeoutExpired:
-                if command[0] != "docker":
-                    raise
-                state_tests.EngineStateQueryTests.docker_stalled = True
-                self.skipTest(STALLED)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        promtool.check_rules(self, "\n".join(lines) + "\n")
 
     def test_a_held_router_neither_doubles_roles_nor_lists_a_departed_engine(self):
         roles = {'{iid="n1"}': PREFILL, '{iid="n2"}': DECODE, '{iid="n3"}': DECODE}

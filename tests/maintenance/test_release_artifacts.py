@@ -2,7 +2,6 @@ import io
 import json
 import os
 import re
-import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -12,9 +11,10 @@ from unittest.mock import patch
 
 import yaml
 
-from narwhal.deployment import release_manifest
-from narwhal.deployment.release_manifest import Chart, Image, Manifest, Platform
+from narwhal.deployment.spec import release_manifest
+from narwhal.deployment.spec.release_manifest import Chart, Image, Manifest, Platform
 from narwhal.observability.stack.start import services
+from tests.tools import HELM, needs_helm
 from tools.maintenance import chart_tools, release_artifacts, release_dry_run
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,11 +22,6 @@ VALUES = ROOT / "deploy" / "helm" / "narwhal" / "values.yaml"
 IMAGE = "ghcr.io/athrael-soju/narwhal@sha256:" + "a" * 64
 OTHER = "ghcr.io/athrael-soju/narwhal@sha256:" + "b" * 64
 HOST = "ghcr.io/athrael-soju/narwhal-host@sha256:" + "e" * 64
-
-
-def helm() -> str | None:
-    found = os.environ.get("HELM") or str(ROOT / "local" / "bin" / "helm")
-    return found if os.access(found, os.X_OK) else shutil.which("helm")
 
 
 def write_package(directory: Path, name: str, version: str, values: str | None = None) -> None:
@@ -199,14 +194,14 @@ class VerifyTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=version):
                 release_artifacts.verify(self.directory, manifest(version=version))
 
-    @unittest.skipUnless(helm(), "no helm: run make chart-tools")
+    @needs_helm
     def test_helm_packages_the_chart_at_the_release_version(self) -> None:
         found = manifest(version="9.8.7")
-        packages = release_artifacts.package(found, self.directory, str(helm()))
+        packages = release_artifacts.package(found, self.directory, str(HELM))
         self.assertEqual(set(packages), {"narwhal"})
         release_artifacts.verify(self.directory, found)
         shown = subprocess.run(
-            [str(helm()), "show", "values", str(packages["narwhal"])],
+            [str(HELM), "show", "values", str(packages["narwhal"])],
             check=True, capture_output=True, text=True,
         ).stdout  # fmt: skip
         self.assertEqual(yaml.safe_load(shown)["images"]["narwhal"], IMAGE)

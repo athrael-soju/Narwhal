@@ -7,9 +7,11 @@ from typing import Any
 
 import yaml
 
-from narwhal.deployment import fleet_spec
-from tests.deployment import deploy_hosts, layouts, test_deploy
-from tests.deployment.test_kubernetes_cli import WorkstationTest
+from narwhal.deployment.spec import fleet_spec
+from tests.deployment import deploy_hosts
+from tests.deployment.deploy_hosts import DeployCase
+from tests.deployment.workstations import WorkstationTest
+from tools.maintenance import reference_layouts as layouts
 
 ROOT = layouts.ROOT
 REPOSITORY = "https://github.com/athrael-soju/Narwhal/{}/main/deploy/layouts/"
@@ -38,7 +40,7 @@ class LayoutFileTests(unittest.TestCase):
                     self.assertEqual(
                         shipped,
                         text,
-                        "run .venv/bin/python -m tests.deployment.layouts to write the layouts",
+                        "run make generate to write the layouts",
                     )
 
     def test_the_layouts_directory_holds_only_the_layouts(self):
@@ -152,11 +154,9 @@ class KubernetesLayoutTests(WorkstationTest):
                 self.assertEqual(notes, [])
 
 
-class SshLayoutTests(unittest.TestCase):
-    deploy = test_deploy.DeployTests.deploy
-
+class SshLayoutTests(DeployCase):
     def setUp(self):
-        test_deploy.DeployTests.setUp(self)
+        super().setUp()
 
     def test_the_layout_with_its_hosts_values_passes_plan(self):
         layout = layouts.BY_NAME["ssh"]

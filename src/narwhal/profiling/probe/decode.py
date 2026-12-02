@@ -359,9 +359,13 @@ def _too_few_lengths(
 
 def _overlapping_tokens(state: dict[str, float], tokens: int, limit: int | None) -> int | None:
     first, joined, left = state.get("first_at"), state.get("last_join_at"), state.get("left_at")
-    if first is None or joined is None or left is None or joined < left or left <= first:
+    if first is None or joined is None or left is None or left <= first:
         return None
-    sized = tokens + math.ceil(tokens * (joined - first) / (left - first))
+    if joined < left:
+        # The streams overlapped, too briefly for the intervals the cohort needs.
+        sized = 2 * tokens
+    else:
+        sized = tokens + math.ceil(tokens * (joined - first) / (left - first))
     if limit is not None and sized > limit:
         return None
     return sized

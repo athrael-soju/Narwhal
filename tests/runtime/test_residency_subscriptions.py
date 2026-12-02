@@ -3,7 +3,8 @@ import unittest
 import httpx
 
 from narwhal.config import EngineSpec, FleetConfig
-from narwhal.engines.attestation import AttestationDocument, EngineIdentity, build_app
+from narwhal.engines.attestation import AttestationDocument, EngineIdentity
+from narwhal.engines.attestation_server import build_app
 from narwhal.engines.kv_events import CacheCleared, RemovedBlocks, StoredBlocks
 from narwhal.engines.prefix import CacheNamespace, block_identities
 from narwhal.engines.residency import ResidencyIndex

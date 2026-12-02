@@ -7,7 +7,6 @@ import asyncio
 import contextlib
 import dataclasses
 import json
-import math
 import os
 import re
 import sys
@@ -21,9 +20,9 @@ from urllib.parse import urlsplit
 import httpx
 
 from .. import command_results as results
-from ..cli_errors import failure
-from ..deployment.kubernetes_fleet import MAX_DEADLINE_SECONDS
-from ..serving.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
+from ..cli_support import failure, positive_seconds
+from ..deployment.kubernetes.fleet import MAX_DEADLINE_SECONDS
+from ..runtime.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
 from . import actions, record
 from .routers import NoController, RouterClient
 from .watch import READ_SECONDS, Reader
@@ -52,18 +51,8 @@ OUTCOMES: dict[str, tuple[str, int, str | None]] = {
 }
 
 
-def _seconds(value: str) -> float:
-    try:
-        seconds = float(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError("Use a number of seconds") from None
-    if not (math.isfinite(seconds) and 0 < seconds < 10**7):
-        raise argparse.ArgumentTypeError("Use a positive number of seconds")
-    return seconds
-
-
 def _deadline(value: str) -> float:
-    seconds = _seconds(value)
+    seconds = positive_seconds(value)
     # A Kubernetes request holds the same bound, so a deadline means the same on either target.
     if seconds > MAX_DEADLINE_SECONDS:
         raise argparse.ArgumentTypeError(f"Use at most {MAX_DEADLINE_SECONDS:g} seconds")
@@ -132,7 +121,7 @@ def add_commands(commands: Any) -> None:
         if name == "watch":
             verb.add_argument(
                 "--interval",
-                type=_seconds,
+                type=positive_seconds,
                 default=1.0,
                 metavar="SECONDS",
                 help="seconds between redraws (default: %(default)s)",
@@ -164,7 +153,7 @@ def add_commands(commands: Any) -> None:
             )
         verb.add_argument(
             "--timeout",
-            type=_seconds,
+            type=positive_seconds,
             metavar="SECONDS",
             help=f"how long each request, wait or controller answer may take (default: "
             f"{TIMEOUT_SECONDS:g})",
@@ -173,14 +162,14 @@ def add_commands(commands: Any) -> None:
 
 def _defaults(args: argparse.Namespace) -> None:
     """Set the fleet file and run directory that narwhal deploy uses by default."""
-    from ..deployment import cli as deploy_cli
-    from ..deployment import deploy_init
+    from ..deployment.pipeline import command_rows
+    from ..deployment.spec import deploy_init
 
     named = args.router or getattr(args, "namespace", None) or args.run is not None
     if args.fleet is None and not named and Path(deploy_init.FLEET_FILE).is_file():
         args.fleet = Path(deploy_init.FLEET_FILE)
     if args.run is None and args.fleet is not None and args.fleet.is_file():
-        run = deploy_cli._default_run(args)
+        run = command_rows.default_run(args)
         if run.is_dir():
             args.run = run
 
@@ -227,8 +216,8 @@ def _json(path: Path) -> Any:
 
 def run_engines(directory: Path) -> list[dict[str, Any]]:
     """Return the engines of the fleet file that the SSH run's `fleet-limits` stage wrote."""
-    from ..deployment import run_record
-    from ..deployment.runner import check_directory
+    from ..deployment.pipeline import run_record
+    from ..deployment.pipeline.runner.contract import check_directory
 
     check_directory(directory)
     found = run_record.read(directory)
@@ -249,8 +238,8 @@ def run_engines(directory: Path) -> list[dict[str, Any]]:
 
 def run_variables(directory: Path) -> dict[str, str]:
     """Return the variables that the SSH run's `discover` stage derived."""
-    from ..deployment import run_record
-    from ..deployment.role_env import read_environment
+    from ..deployment.pipeline import run_record
+    from ..deployment.spec.role_env import read_environment
 
     entry = run_record.read(directory)["stages"].get("discover")
     if entry is None or entry["status"] != run_record.PASSED:
@@ -261,8 +250,8 @@ def run_variables(directory: Path) -> dict[str, str]:
 
 def _loaded(args: argparse.Namespace) -> dict[str, str]:
     """Return the variables the fleet file gives its target, or {} without one."""
-    from ..deployment import fleet_spec
-    from ..deployment.deploy import InputError
+    from ..deployment.spec import fleet_spec
+    from ..deployment.spec.inputs import InputError
 
     if args.fleet is None:
         return {}
@@ -306,7 +295,7 @@ class Reach:
 
     def check(self) -> None:
         """Raise `Unreachable` once a forward's `ssh` has exited."""
-        from ..deployment.hosts import RemoteError
+        from ..deployment.pipeline.commands import RemoteError
 
         for item in self.held:
             try:
@@ -342,8 +331,9 @@ def _unreachable(error: Exception) -> Unreachable:
 @contextlib.contextmanager
 def forwarded(env: Mapping[str, str], logs: Path) -> Iterator[Reach]:
     """Hold an SSH forward to each router of the fleet that `env` describes, for the block."""
-    from ..deployment import discovery
-    from ..deployment.hosts import SSH, RemoteError
+    from ..deployment.pipeline.commands import RemoteError
+    from ..deployment.provision import discovery
+    from ..deployment.spec.hosts import SSH
 
     hosts = discovery.derive_hosts(env)
     ssh = SSH(env, logs)
@@ -395,7 +385,8 @@ async def _perform(
 
 
 def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
-    from ..deployment import fleet_spec, run_record
+    from ..deployment.pipeline import run_record
+    from ..deployment.spec import fleet_spec
 
     loaded = _loaded(args)
     token = loaded.get(ROUTER_TOKEN_ENV) if args.fleet is not None else None
@@ -435,11 +426,14 @@ def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
 
 
 def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
-    from ..deployment import fleet_resource, fleet_spec, kubernetes_cli, kubernetes_target
-    from ..deployment.runner import check_directory
+    from ..deployment.kubernetes import cli as kubernetes_cli
+    from ..deployment.kubernetes import cluster as cluster_client
+    from ..deployment.pipeline.runner.contract import check_directory
+    from ..deployment.spec import fleet_spec
+    from ..deployment.spec.fleet_resource import identity as fleet_resource
 
     env = fleet_spec.workstation(os.environ)
-    namespace = _loaded(args).get(kubernetes_target.NAMESPACE)
+    namespace = _loaded(args).get(cluster_client.NAMESPACE)
     if args.namespace and namespace and args.namespace != namespace:
         raise ValueError(
             f"--namespace {args.namespace} differs from the fleet file's metadata.namespace; "
@@ -450,7 +444,7 @@ def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
     if args.run is not None:
         directory = args.run.resolve()
         check_directory(directory)
-        followed = kubernetes_cli.Session(directory, {**env, kubernetes_target.NAMESPACE: ""})
+        followed = kubernetes_cli.Session(directory, {**env, cluster_client.NAMESPACE: ""})
         bound = followed.binding()
         if bound is None:
             raise ValueError(
@@ -458,12 +452,12 @@ def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
                 "directory narwhal deploy run --target kubernetes made"
             )
         namespace = namespace or str(bound.get("namespace") or "")
-        session = kubernetes_cli.Session(directory, {**env, kubernetes_target.NAMESPACE: namespace})
+        session = kubernetes_cli.Session(directory, {**env, cluster_client.NAMESPACE: namespace})
         session.check_bound(session.live())
     else:
         logs = Path("runs") / f"access-{uuid.uuid4().hex}" / kubernetes_cli.KUBECTL_LOGS
         session = kubernetes_cli.Session(
-            Path("runs"), {**env, kubernetes_target.NAMESPACE: str(namespace)}, logs=logs.resolve()
+            Path("runs"), {**env, cluster_client.NAMESPACE: str(namespace)}, logs=logs.resolve()
         )
     request, document = session.fleet_request(
         args.action,
@@ -476,7 +470,7 @@ def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
 
 def _follow(args: argparse.Namespace, once: bool) -> dict[str, Any]:
     """Draw the live view of the fleet, or with `once` read one frame, and return the last frame."""
-    from ..deployment import fleet_spec
+    from ..deployment.spec import fleet_spec
     from ..dev import watch
 
     loaded = _loaded(args)
@@ -620,8 +614,9 @@ def run(args: argparse.Namespace) -> int:
     context = f"fleet {args.action}"
     timeout = args.timeout or TIMEOUT_SECONDS
     started = datetime.now(UTC).isoformat()
-    from ..deployment import kubernetes_cli, kubernetes_target
-    from ..deployment.runner import RunLocked
+    from ..deployment.kubernetes import cli as kubernetes_cli
+    from ..deployment.kubernetes.target import deployment as kubernetes_target
+    from ..deployment.pipeline.run_record import RunLocked
 
     try:
         _check(args)

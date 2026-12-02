@@ -8,12 +8,14 @@ from typing import Any
 
 import yaml
 
-from narwhal.deployment import deploy, fleet_resource, fleet_spec
-from narwhal.deployment.deploy import InputError
+from narwhal.deployment.spec import fleet_spec
+from narwhal.deployment.spec.fleet_resource import patterns, schema
+from narwhal.deployment.spec.inputs import InputError
+from narwhal.deployment.ssh.target import deployment as deploy
 from tests.deployment import fleet_files
 from tests.deployment.deploy_hosts import environment
 
-ANY_TEXT = (fleet_resource._PRINTABLE, fleet_resource._PATH)
+ANY_TEXT = (patterns.PRINTABLE, patterns.PATH)
 SHAPELESS = "]] no/format: at, all [["
 FREE_TEXT = {
     "spec.engines.model.name": "the served model name is the operator's to choose",
@@ -28,9 +30,7 @@ ITEMS: dict[str, dict[str, Any]] = {
 
 def any_text_fields() -> list[str]:
     """Each string field the SSH target reads whose pattern bars control characters only."""
-    kubernetes = [
-        path for path, target in fleet_resource.TARGET_ONLY.items() if target == "Kubernetes"
-    ]
+    kubernetes = [path for path, target in schema.TARGET_ONLY.items() if target == "Kubernetes"]
     found = []
 
     def walk(node: dict, path: str) -> None:
@@ -44,7 +44,7 @@ def any_text_fields() -> list[str]:
         elif node.get("type") == "string" and node.get("pattern") in ANY_TEXT:
             found.append(path)
 
-    walk(fleet_resource.SCHEMA["properties"]["spec"], "spec")
+    walk(schema.SCHEMA["properties"]["spec"], "spec")
     return found
 
 

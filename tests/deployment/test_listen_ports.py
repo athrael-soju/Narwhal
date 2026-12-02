@@ -5,9 +5,10 @@ import json
 import unittest
 from typing import Any
 
-from narwhal.deployment import listen_ports, remote
-from narwhal.deployment.hosts import Host
-from narwhal.deployment.listen_ports import Listener
+from narwhal.deployment import remote
+from narwhal.deployment.spec.hosts import Host
+from narwhal.deployment.ssh import listen_ports
+from narwhal.deployment.ssh.listen_ports import Listener
 
 ROUTER_HOST = Host("node-1", "NARWHAL_NODE_1_SSH", None, ("engine-1", "router"))
 STANDBY_HOST = Host("node-2", "NARWHAL_NODE_2_SSH", None, ("engine-2", "standby-router"))

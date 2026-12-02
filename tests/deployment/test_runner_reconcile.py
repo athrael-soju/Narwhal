@@ -10,20 +10,21 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.contracts import ContractVersionError
-from narwhal.deployment import run_record
-from narwhal.deployment.graph import INPUT, LIVE, Fact, Rerun, Scope, Stage, StageGraph
-from narwhal.deployment.runner import (
+from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.pipeline.graph import INPUT, LIVE, Fact, Rerun, Scope, Stage, StageGraph
+from narwhal.deployment.pipeline.runner.context import StageContext
+from narwhal.deployment.pipeline.runner.contract import (
     Adoptable,
     Cancelled,
     Input,
     Outcome,
-    Runner,
-    StageContext,
     StageFailed,
     StaticTopology,
     Stop,
     Unobserved,
 )
+from narwhal.deployment.pipeline.runner.runner import Runner
+from tests.deployment.runner_harness import ran
 from tests.fixtures import ROOT
 
 # `link` reruns the stage that produces it, as a fabric route does; `identity` does not.
@@ -173,10 +174,6 @@ class Rig:
         )
         if process.returncode != 3:
             raise AssertionError(process.stderr)
-
-
-def ran(result) -> set[str]:
-    return {decision.key for decision in result.decisions if decision.ran}
 
 
 def reasons(result, name: str) -> tuple[str, ...]:

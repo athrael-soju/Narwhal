@@ -19,12 +19,12 @@ from narwhal.backends.vllm.runtime import (
     runtime_model_dimensions,
     write_once,
 )
-from narwhal.deployment.fabric_budget import (
+from narwhal.deployment.capacity.fabric_budget import (
     Workload,
     budget,
     record_edge,
     runtime_payload,
-    write_private,
+    write_json,
 )
 from tests.deployment.fixtures import VLLM_HOOK, launcher_inputs, patched_docker
 
@@ -185,7 +185,7 @@ class CacheSizingTests(unittest.TestCase):
             self.assertAlmostEqual(result["required_gbps"], 0.0001536)
             self.assertEqual(result["runtime_layout_sha256"], hashlib.sha256(record).hexdigest())
             out = root / "budget.json"
-            write_private(out, result)
+            write_json(out, result)
             sample = root / "retained-sample.json"
             sample.write_text(
                 json.dumps(

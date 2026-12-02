@@ -14,29 +14,33 @@ from unittest.mock import patch
 
 import yaml
 
+from narwhal import command
 from narwhal.config import FleetConfig
-from narwhal.deployment import (
-    deploy,
-    discovery,
-    fleet_resource,
+from narwhal.deployment.kubernetes import cli as kubernetes_cli
+from narwhal.deployment.provision import discovery
+from narwhal.deployment.spec import (
+    fleet_env,
     fleet_spec,
-    kubernetes_cli,
+    inputs,
     release_manifest,
     router_settings,
     topology,
 )
-from narwhal.deployment.deploy import InputError
-from narwhal.deployment.hosts import write_private
-from narwhal.dev import cli
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.deployment.spec.fleet_resource import schema
+from narwhal.deployment.spec.inputs import InputError
+from narwhal.deployment.ssh import inputs as ssh_inputs
+from narwhal.deployment.ssh.target import deployment as deploy
+from narwhal.files import write_private
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
-from tests.deployment import env_fleets, fleet_files, fleet_fixtures, test_release_manifest
+from tests.deployment import env_fleets, fleet_files
 from tests.deployment.deploy_hosts import environment
+from tools.maintenance import fake_release, fleet_fixtures
 
 
 def resolve(field: str) -> dict:
     """Return the schema node of a field the mapping names, such as `spec.engines.nodes[].node`."""
-    node = fleet_resource.SCHEMA
+    node = schema.SCHEMA
     for name in re.findall(r"[A-Za-z0-9]+|\[\]", field):
         node = node["items"] if name == "[]" else node["properties"][name]
     return node
@@ -210,7 +214,7 @@ class Conversion(unittest.TestCase):
             self.assertIn(f"{name} left out: {reason}", converted.notes)
 
     def test_a_kubernetes_env_converts_to_the_fleet_it_described(self):
-        from tests.deployment.test_kubernetes_cli import workstation_env
+        from tests.deployment.workstations import workstation_env
 
         fleet = fleet_fixtures.fleet()
         converted = env_fleets.convert(workstation_env(fleet), target="kubernetes")
@@ -280,7 +284,7 @@ class Files(unittest.TestCase):
 
     def release(self) -> tuple[dict, Path, bytes]:
         """Return the fleet without an HAProxy image, pinned to a manifest in a file beside it."""
-        data = test_release_manifest.encode(test_release_manifest.document())
+        data = fake_release.encode(fake_release.document())
         manifest = self.root / release_manifest.FILE_NAME
         manifest.write_bytes(data)
         document = copy.deepcopy(self.document)
@@ -367,7 +371,7 @@ class Files(unittest.TestCase):
         loaded = fleet_spec.load(self.path, target="ssh")
         launch = {item["name"] for item in self.document["spec"]["engines"].get("launch", [])}
         names = {n for n in loaded.env if n.startswith("NARWHAL_") and n not in launch}
-        names |= set(deploy._claimed())
+        names |= set(inputs._claimed())
         names |= {
             "NARWHAL_WITNESS_SSH",
             "NARWHAL_WITNESS_URL",
@@ -393,7 +397,7 @@ class Files(unittest.TestCase):
         document["spec"]["engines"]["gpusPerEngine"] = 2
         env = fleet_spec.load(self.write(document), target="ssh").env
         self.assertEqual(env[topology.GPUS_PER_ENGINE], "2")
-        self.assertIsNone(deploy.claimed_by(topology.GPUS_PER_ENGINE))
+        self.assertIsNone(inputs.claimed_by(topology.GPUS_PER_ENGINE))
         document["spec"]["engines"]["launch"] = [{"name": "NARWHAL_NODE_2_GPU_IDS", "value": "1"}]
         with self.assertRaises(InputError) as caught:
             fleet_spec.load(self.write(document), target="ssh")
@@ -465,9 +469,7 @@ class Files(unittest.TestCase):
                     "set both spec.slo.ttftS and spec.slo.tpotS, or neither",
                     fleet_spec.check_document(document, target="ssh"),
                 )
-        rule = fleet_resource.SCHEMA["properties"]["spec"]["properties"]["slo"][
-            "x-kubernetes-validations"
-        ]
+        rule = schema.SCHEMA["properties"]["spec"]["properties"]["slo"]["x-kubernetes-validations"]
         self.assertEqual(
             rule,
             [
@@ -521,7 +523,7 @@ class Files(unittest.TestCase):
                 ):
                     run = str(self.root / "run")
                     fleet = ["--run", run, "--fleet", str(self.path)]
-                    code = cli.main(["deploy", words[0], *fleet, *words[1:]])
+                    code = command.main(["deploy", words[0], *fleet, *words[1:]])
                 self.assertEqual(code, 2, err.getvalue())
                 shown = out.getvalue() + err.getvalue()
                 self.assertNotIn(HIDDEN, shown)
@@ -604,7 +606,7 @@ class Files(unittest.TestCase):
         self.assertEqual(env["NARWHAL_WITNESS_URL"], "http://10.0.0.3:8470")
         self.assertIn(
             "stops when node-1 (primary router, load balancer) or arbiter (witness) is lost",
-            deploy.survival(env),
+            ssh_inputs.survival(env),
         )
         with self.assertRaisesRegex(InputError, "witnessHost: nowhere is no host"):
             self.lease_env({"witnessHost": "nowhere"})
@@ -700,7 +702,7 @@ class Kubernetes(unittest.TestCase):
     def test_the_cluster_takes_the_file_as_written(self):
         document = fleet_fixtures.fleet()
         document["spec"]["ssh"] = fleet_fixtures.ssh_section()
-        env = fleet_resource.spec_env(
+        env = fleet_env.spec_env(
             document, state_claim="state", policy=kubernetes_cli.permissive([document])
         )
         built = kubernetes_cli.prepare(document, env, until="router-start")
@@ -713,10 +715,9 @@ class Kubernetes(unittest.TestCase):
 
     def test_only_the_api_server_requires_the_cluster_fields(self):
         rules = [
-            rule["rule"]
-            for rule in fleet_resource.SCHEMA["properties"]["spec"]["x-kubernetes-validations"]
+            rule["rule"] for rule in schema.SCHEMA["properties"]["spec"]["x-kubernetes-validations"]
         ]
-        for field in fleet_resource.KUBERNETES_REQUIRED_FIELDS:
+        for field in schema.KUBERNETES_REQUIRED_FIELDS:
             with self.subTest(field):
                 self.assertIn(f"has(self.{field.removeprefix('spec.')})", rules)
                 *parent, name = field.split(".")
@@ -829,7 +830,7 @@ class EnvironmentRefusal(unittest.TestCase):
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            code = cli.main(
+            code = command.main(
                 [
                     "deploy",
                     "plan",

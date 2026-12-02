@@ -11,8 +11,10 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
+from narwhal import processes
+
 log = logging.getLogger("narwhal.host")
-BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+BOOT_ID = processes.BOOT_ID
 # Holds one directory for each user, mode 0700, checked for its owner before every use.
 BOOT_RECORDS = Path("/tmp")  # noqa: S108 - see the comment above
 DRAFT_SECONDS = 60.0
@@ -106,7 +108,7 @@ def boot_time() -> int:
     """Return the host's boot time as first read by one of this user's processes in this boot."""
     reported = _reported_boot_time()
     try:
-        name = f"boot-{BOOT_ID.read_text().strip()}"
+        name = f"boot-{processes.boot_id(BOOT_ID)}"
         directory = _records()
     except (OSError, ValueError) as error:
         _warn(error)
@@ -138,10 +140,10 @@ def _warn(error: Exception) -> None:
 
 
 def native_start(pid: int) -> float:
-    fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-    if fields[0] in {"Z", "X"}:
+    found = processes.stat(pid)
+    if not found.running:
         raise ValueError(f"process {pid} is not running")
-    return boot_time() + int(fields[19]) / os.sysconf("SC_CLK_TCK")
+    return boot_time() + found.start_ticks / os.sysconf("SC_CLK_TCK")
 
 
 def process_clock(*, container: str | None = None, pid: int | None = None) -> Callable[[], float]:

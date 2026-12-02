@@ -11,19 +11,25 @@ import math
 import socket
 import sys
 import time
-from pathlib import Path
 
 import uvicorn
+from fastapi import FastAPI
 from uvicorn.config import STARTUP_FAILURE
 
-from .cli_errors import failure
-from .cli_support import add_version_argument
+from .cli_support import add_version_argument, failure
 from .config import FleetConfig
-from .runtime.lease import DEFAULT_SAFETY_MARGIN_S, FileLease, LeaseError, RouterLease
+from .runtime.control_token import read_token
+from .runtime.lease import (
+    DEFAULT_SAFETY_MARGIN_S,
+    FLAG_NAMES,
+    LeaseError,
+    LeaseOptions,
+    RouterLease,
+    new_holder,
+)
 from .runtime.listeners import check_http_bind
 from .runtime.standby import MAX_HANDOFF_AGE_S
 from .serving.app import create_app
-from .serving.control_token import read_token
 
 server_log = logging.getLogger("uvicorn.error")
 
@@ -42,39 +48,12 @@ LOG_LEVELS = {
 }
 
 
-def _first_start(args: argparse.Namespace) -> bool:
+def _first_start(lease: RouterLease, args: argparse.Namespace) -> bool:
     """Return whether a `--first-start-primary` router starts as the primary and claims the lease.
 
     Any other Kubernetes Lease, or one it cannot read, starts the router as the standby.
     """
     try:
-        lease: RouterLease
-        if args.kubernetes_lease:
-            from .runtime.kubernetes_lease import KubernetesLease
-
-            lease = KubernetesLease.in_cluster(
-                args.kubernetes_lease,
-                "first-start",
-                args.lease_ttl,
-                safety_margin_s=args.lease_safety_margin,
-            )
-        elif args.lease_url:
-            from .runtime.witness_lease import WitnessLease
-
-            lease = WitnessLease(
-                args.lease_url,
-                "first-start",
-                args.lease_ttl,
-                read_token(),
-                safety_margin_s=args.lease_safety_margin,
-            )
-        else:
-            lease = FileLease(
-                Path(args.lease_path),
-                "first-start",
-                args.lease_ttl,
-                witness=Path(args.lease_witness) if args.lease_witness else None,
-            )
         record = lease.read()
     except (LeaseError, ValueError):
         return False
@@ -90,6 +69,64 @@ def _first_start(args: argparse.Namespace) -> bool:
 
 def serve(argv: list[str] | None = None) -> int:
     """Run the serving CLI."""
+    ap = _parser()
+    args = ap.parse_args(argv if argv is not None else sys.argv[1:])
+    if not 0 <= args.port <= 65535:
+        ap.error(f"--port must be between 0 and 65535, got {args.port}")
+    if args.max_concurrent is not None and args.max_concurrent < 1:
+        ap.error(f"--max-concurrent must be at least 1, got {args.max_concurrent}")
+    # uvicorn counts this forward from SIGTERM.
+    if args.graceful_timeout is not None and args.graceful_timeout < 0:
+        ap.error(f"--graceful-timeout cannot be negative, got {args.graceful_timeout}")
+    if not (math.isfinite(args.shutdown_drain) and args.shutdown_drain >= 0):
+        ap.error(f"--shutdown-drain must be finite and nonnegative, got {args.shutdown_drain}")
+
+    _configure_logging(args.log_level)
+    if (error := _port_in_use(args.port, args.host)) is not None:
+        return failure("narwhal-serve", f"bind {args.host}:{args.port}", OSError(error), 1)
+
+    try:
+        cfg = FleetConfig.load(args.fleet)
+    except (OSError, ValueError) as exc:
+        return failure("narwhal-serve", f"load fleet {args.fleet}", exc, 2)
+    if args.max_concurrent is not None and args.max_concurrent > cfg.max_connections:
+        ap.error(
+            f"--max-concurrent {args.max_concurrent} exceeds the fleet's "
+            f"max_connections {cfg.max_connections}: admission would outrun the dispatch pool"
+        )
+    if args.resume:
+        cfg.resume = True
+    options = _lease_options(ap, args)
+    router_id = args.router_id or f"{socket.gethostname()}:{args.port}"
+    try:
+        token = read_token()
+        lease = options.build(new_holder(router_id), token)
+    except (OSError, ValueError) as exc:
+        return failure("narwhal-serve", f"configure router from {args.fleet}", exc, 2)
+    # A first start claims the lease; if another router claims it first, this router shadows it.
+    claim_first = bool(args.first_start_primary and lease and _first_start(lease, args))
+    try:
+        app = create_app(
+            cfg,
+            max_concurrent=args.max_concurrent,
+            journal_path=args.journal or None,
+            standby_of=args.standby_of.rstrip("/") or None,
+            claim_first=claim_first,
+            standby_probe_interval_s=args.standby_probe_interval,
+            standby_takeover_after=args.standby_takeover_after,
+            standby_max_handoff_age_s=args.standby_max_handoff_age,
+            router_id=router_id,
+            lease=lease,
+            lease_renew_interval_s=args.lease_renew_interval,
+            control_token=token,
+            deployment_status=args.deployment_status or None,
+        )
+    except (OSError, ValueError) as exc:
+        return failure("narwhal-serve", f"configure router from {args.fleet}", exc, 2)
+    return _run(app, cfg, args)
+
+
+def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Run Narwhal over a disaggregated engine fleet")
     add_version_argument(ap)
     ap.add_argument("--fleet", required=True, help="fleet config JSON")
@@ -226,46 +263,24 @@ def serve(argv: list[str] | None = None) -> int:
         action="store_true",
         help="restore roles, breaker holds, and counters from the last state handoff",
     )
-    args = ap.parse_args(argv if argv is not None else sys.argv[1:])
-    if not 0 <= args.port <= 65535:
-        ap.error(f"--port must be between 0 and 65535, got {args.port}")
-    if args.max_concurrent is not None and args.max_concurrent < 1:
-        ap.error(f"--max-concurrent must be at least 1, got {args.max_concurrent}")
-    # uvicorn counts this forward from SIGTERM.
-    if args.graceful_timeout is not None and args.graceful_timeout < 0:
-        ap.error(f"--graceful-timeout cannot be negative, got {args.graceful_timeout}")
-    if not (math.isfinite(args.shutdown_drain) and args.shutdown_drain >= 0):
-        ap.error(f"--shutdown-drain must be finite and nonnegative, got {args.shutdown_drain}")
+    return ap
 
+
+def _configure_logging(level: str) -> None:
+    """Log at `level`, keeping the per-request httpx lines below DEBUG."""
     logging.basicConfig(
-        level=LOG_LEVELS[args.log_level],
+        level=LOG_LEVELS[level],
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     # httpx logs one INFO line per engine leg, and httpx2 one per Kubernetes Lease request.
-    if LOG_LEVELS[args.log_level] != "DEBUG":
+    if LOG_LEVELS[level] != "DEBUG":
         for name in ("httpx", "httpx2"):
             logging.getLogger(name).setLevel(logging.WARNING)
-    if (error := _port_in_use(args.port, args.host)) is not None:
-        return failure("narwhal-serve", f"bind {args.host}:{args.port}", OSError(error), 1)
 
-    try:
-        cfg = FleetConfig.load(args.fleet)
-    except (OSError, ValueError) as exc:
-        return failure("narwhal-serve", f"load fleet {args.fleet}", exc, 2)
-    if args.max_concurrent is not None and args.max_concurrent > cfg.max_connections:
-        ap.error(
-            f"--max-concurrent {args.max_concurrent} exceeds the fleet's "
-            f"max_connections {cfg.max_connections}: admission would outrun the dispatch pool"
-        )
-    if args.resume:
-        cfg.resume = True
-    for name in (
-        "lease_ttl",
-        "lease_renew_interval",
-        "lease_safety_margin",
-        "standby_probe_interval",
-        "standby_max_handoff_age",
-    ):
+
+def _lease_options(ap: argparse.ArgumentParser, args: argparse.Namespace) -> LeaseOptions:
+    """Return the lease options, or exit on an invalid standby or lease flag."""
+    for name in ("standby_probe_interval", "standby_max_handoff_age"):
         value = getattr(args, name)
         if value is not None and not math.isfinite(value):
             ap.error(f"--{name.replace('_', '-')} must be finite")
@@ -275,64 +290,31 @@ def serve(argv: list[str] | None = None) -> int:
         ap.error("--standby-takeover-after must be at least 1")
     if args.standby_max_handoff_age <= 0:
         ap.error("--standby-max-handoff-age must be positive")
-    if sum(bool(option) for option in (args.lease_path, args.kubernetes_lease, args.lease_url)) > 1:
-        ap.error("give one of --lease-path, --kubernetes-lease and --lease-url")
-    if args.standby_of and not (args.lease_path or args.kubernetes_lease or args.lease_url):
+    options = LeaseOptions(
+        path=args.lease_path or None,
+        witness=args.lease_witness or None,
+        kubernetes=args.kubernetes_lease or None,
+        url=args.lease_url or None,
+        ttl_s=args.lease_ttl,
+        renew_interval_s=args.lease_renew_interval,
+        safety_margin_s=args.lease_safety_margin,
+    )
+    try:
+        options.check(FLAG_NAMES)
+    except ValueError as exc:
+        ap.error(str(exc))
+    if args.standby_of and not options.shared:
         ap.error(
             "--standby-of requires --lease-path, --kubernetes-lease or --lease-url for fenced "
             "takeover"
         )
     if args.first_start_primary and not args.standby_of:
         ap.error("--first-start-primary requires --standby-of")
-    if args.lease_witness and not args.lease_path:
-        ap.error("--lease-witness requires --lease-path")
-    if args.lease_safety_margin < 0:
-        ap.error("--lease-safety-margin must be nonnegative")
-    if (
-        args.lease_renew_interval <= 0
-        or args.lease_ttl <= args.lease_renew_interval + args.lease_safety_margin
-    ):
-        ap.error("--lease-ttl must exceed --lease-renew-interval plus --lease-safety-margin")
-    if args.kubernetes_lease:
-        from .runtime.kubernetes_lease import check_settings
+    return options
 
-        try:
-            check_settings(args.kubernetes_lease, args.lease_ttl, args.lease_safety_margin)
-        except ValueError as exc:
-            ap.error(f"--kubernetes-lease: {exc}")
-    if args.lease_url:
-        from .runtime.witness_lease import check_settings as check_witness
-        from .runtime.witness_lease import check_url
 
-        try:
-            check_url(args.lease_url)
-            check_witness(args.lease_ttl, args.lease_safety_margin)
-        except ValueError as exc:
-            ap.error(f"--lease-url: {exc}")
-    # A first start claims the lease; if another router claims it first, this router shadows it.
-    claim_first = bool(args.first_start_primary and _first_start(args))
-    try:
-        app = create_app(
-            cfg,
-            max_concurrent=args.max_concurrent,
-            journal_path=args.journal or None,
-            standby_of=args.standby_of.rstrip("/") or None,
-            claim_first=claim_first,
-            standby_probe_interval_s=args.standby_probe_interval,
-            standby_takeover_after=args.standby_takeover_after,
-            standby_max_handoff_age_s=args.standby_max_handoff_age,
-            lease_path=args.lease_path or None,
-            lease_witness=args.lease_witness or None,
-            kubernetes_lease=args.kubernetes_lease or None,
-            lease_url=args.lease_url or None,
-            router_id=args.router_id or f"{socket.gethostname()}:{args.port}",
-            lease_ttl_s=args.lease_ttl,
-            lease_renew_interval_s=args.lease_renew_interval,
-            lease_safety_margin_s=args.lease_safety_margin,
-            deployment_status=args.deployment_status or None,
-        )
-    except (OSError, ValueError) as exc:
-        return failure("narwhal-serve", f"configure router from {args.fleet}", exc, 2)
+def _run(app: FastAPI, cfg: FleetConfig, args: argparse.Namespace) -> int:
+    """Serve `app` until it stops; return the router's exit status."""
     config = uvicorn.Config(
         app,
         host=args.host,

@@ -1,178 +1,28 @@
 from __future__ import annotations
 
-import contextlib
 import copy
 import functools
-import io
 import json
 import os
 import stat
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import yaml
 
-from narwhal.deployment import run_record
-from narwhal.deployment.hosts import write_private
-from narwhal.deployment.role_env import write_environment
-from narwhal.dev import cli
+from narwhal.deployment.pipeline import command_rows, run_record
 from narwhal.fleet import cli as fleet_cli
 from narwhal.fleet import record
 from narwhal.fleet.routers import RouterClient
+from narwhal.runtime.lifecycle.records import ValidationOutcome
 from narwhal.serving import app as serving_app
+from narwhal.serving import lifecycle_api
 from tests.fixtures import fleet as fixture_fleet
-from tests.fleet.fakes import ROUTER_A, ROUTER_B, TOKEN, Fleet, ForwardingSSH, Pair, entry
-
-ROOT = Path(__file__).resolve().parents[2]
-FORWARDED = fleet_cli.forwarded
-
-
-def ssh_run(
-    directory: Path,
-    routers: list[str],
-    engines: list[dict[str, Any]],
-    discovered: dict[str, str] | None = None,
-) -> None:
-    directory.mkdir(mode=0o700)
-    stages: dict[str, Any] = {}
-
-    def stage(name: str, instance: str, files: dict[str, Any]) -> None:
-        folder = f"stages/{name}/{instance + '/' if instance else ''}attempt-1"
-        (directory / folder).mkdir(parents=True)
-        for file, document in files.items():
-            (directory / folder / file).write_text(json.dumps(document))
-        stages[run_record.key(name, instance)] = {
-            "stage": name,
-            "scope": "host" if instance else "fleet",
-            "instance": instance,
-            "status": run_record.PASSED,
-            "attempt": 1,
-            "directory": folder,
-            "definition": "sha256:" + "0" * 64,
-            "input_digests": {},
-            "outputs": [],
-            "live_outputs": [],
-            "products": {},
-            "processes": [],
-            "command": None,
-            "started_at": 1.0,
-            "ended_at": 2.0,
-            "failure": None,
-            "invalidation": None,
-            "reused": None,
-            "jobs": [],
-            "job_uids": {},
-            "stale_jobs": [],
-            "reasons": ["no attempt yet"],
-            "observed_at": {},
-        }
-
-    stage("fleet-limits", "", {"fleet.json": {"model": "m", "engines": engines}})
-    if discovered is not None:
-        stage("discover", "", {})
-        config = directory / "stages/discover/attempt-1/config"
-        config.mkdir()
-        write_environment(config / "deployment.env", discovered)
-    for number, url in enumerate(routers, 1):
-        stage("router-start", f"router-{number}", {"router.json": {"url": url}})
-    run_record.write(
-        directory,
-        {
-            "run_id": "0123456789abcdef" * 2,
-            "target": "ssh",
-            "narwhal_version": "0.13.0",
-            "revision": "test",
-            "graph_sha256": "sha256:" + "0" * 64,
-            "created_at": 1.0,
-            "updated_at": 2.0,
-            "lock": None,
-            "stale_locks": [],
-            "inputs": {},
-            "until": None,
-            "stages": stages,
-        },
-    )
-
-
-def fleet_file(directory: Path) -> Path:
-    document = yaml.safe_load((ROOT / "config/fleet.example.yaml").read_text())
-    ssh = document["spec"]["ssh"]
-    secrets = directory / "fleet-secrets.yaml"
-    write_private(secrets, f'routerToken: "{TOKEN}"\n'.encode())
-    ssh["secretsFile"] = str(secrets)
-    ssh["router"]["url"] = ROUTER_A
-    ssh["standby"]["url"] = ROUTER_B
-    path = directory / "fleet.yaml"
-    path.write_text(yaml.safe_dump(document))
-    return path
-
-
-class FleetCommandTest(unittest.TestCase):
-    def setUp(self) -> None:
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
-        self.engines = [entry("e0", "prefill"), entry("e1"), entry("e2")]
-        self.fleet = Fleet(self.engines)
-        self.pair = Pair(self.fleet)
-        self.run_dir = self.root / "run"
-        ssh_run(self.run_dir, [ROUTER_A, ROUTER_B], self.engines)
-        transport = httpx.MockTransport(self.pair.handle)
-        stack = contextlib.ExitStack()
-        self.addCleanup(stack.close)
-        stack.enter_context(
-            patch.object(
-                fleet_cli,
-                "RouterClient",
-                functools.partial(RouterClient, transport=transport, retry_s=0.01),
-            )
-        )
-        self.reached: list[Path] = []
-
-        @contextlib.contextmanager
-        def forwarded(env: dict[str, str], logs: Path):
-            self.reached.append(logs)
-            yield fleet_cli.Reach({}, [])
-
-        stack.enter_context(patch.object(fleet_cli, "forwarded", forwarded))
-        self.fleet_file = fleet_file(self.root)
-        stack.enter_context(patch.dict(os.environ, {"NARWHAL_ROUTER_TOKEN": ""}))
-        stack.enter_context(patch("narwhal.fleet.actions.POLL_SECONDS", 0.01))
-
-    def with_fleet(self, argv: tuple[str, ...]) -> list[str]:
-        if "--run" in argv and "--fleet" not in argv:
-            return [*argv, "--fleet", str(self.fleet_file)]
-        return list(argv)
-
-    def fleet_command(self, *argv: str) -> tuple[int, dict[str, Any], str]:
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(["fleet", *self.with_fleet(argv), "--format", "json"])
-        result = json.loads(out.getvalue())
-        self.assertEqual(result["exit_code"], code)
-        return code, result, err.getvalue()
-
-    def text(self, *argv: str) -> tuple[int, str, str]:
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(["fleet", *self.with_fleet(argv)])
-        return code, out.getvalue(), err.getvalue()
-
-    def _bare(self, *argv: str) -> tuple[int, dict[str, Any], str]:
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(["fleet", *argv, "--format", "json"])
-        return code, json.loads(out.getvalue()), err.getvalue()
-
-    def logged(self) -> list[dict[str, Any]]:
-        path = record.path(self.run_dir)
-        if not path.exists():
-            return []
-        return [json.loads(line) for line in path.read_text().splitlines()]
+from tests.fleet.fakes import ROUTER_A, ROUTER_B, TOKEN, entry
+from tests.fleet.fleet_commands import FleetCommandTest, ForwardedFleetTest, ssh_run
 
 
 class StatusTests(FleetCommandTest):
@@ -595,15 +445,13 @@ class DefaultTests(FleetCommandTest):
         import argparse
         import shutil
 
-        from narwhal.deployment import cli as deploy_cli
-
         work = self.root / "workstation"
         work.mkdir()
         shutil.copy(self.fleet_file, work / "narwhal-fleet.yaml")
         previous = Path.cwd()
         os.chdir(work)
         self.addCleanup(os.chdir, previous)
-        run = deploy_cli._default_run(
+        run = command_rows.default_run(
             argparse.Namespace(fleet=Path("narwhal-fleet.yaml"), target="ssh")
         )
         code, result, _ = self._bare("status")
@@ -654,25 +502,6 @@ class OptionTests(FleetCommandTest):
         record.path(self.run_dir).chmod(0o644)
         with self.assertRaisesRegex(ValueError, "chmod 600"):
             record.append(self.run_dir, {"action": "drain"})
-
-
-class ForwardedFleetTest(FleetCommandTest):
-    """Reach the routers through `narwhal fleet`'s own SSH forwards, never by their address."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        self.ssh = ForwardingSSH(self.pair.handle, self.root)
-        stack = contextlib.ExitStack()
-        self.addCleanup(stack.close)
-        stack.enter_context(patch.object(fleet_cli, "forwarded", FORWARDED))
-        stack.enter_context(
-            patch.object(fleet_cli, "RouterClient", functools.partial(RouterClient, retry_s=0.01))
-        )
-        stack.enter_context(patch("narwhal.deployment.hosts.SSH", self.ssh))
-        self.tcp = stack.enter_context(
-            patch("httpcore._backends.auto.AutoBackend.connect_tcp", new_callable=AsyncMock)
-        )
-        self.tcp.side_effect = AssertionError("a router's address was connected to")
 
 
 class ForwardTests(ForwardedFleetTest):
@@ -798,7 +627,7 @@ class RealRouterTests(unittest.IsolatedAsyncioTestCase):
                 return await transports[request.url.host].handle_async_request(request)
 
         capture = AsyncMock(return_value=({"e0": 100}, {}))
-        with patch.object(serving_app, "capture_process_identities", capture):
+        with patch.object(lifecycle_api, "capture_process_identities", capture):
             async with RouterClient(
                 [ROUTER_A, ROUTER_B],
                 timeout_s=5,
@@ -823,4 +652,127 @@ class RealRouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [(r["url"], r["control_ready"]) for r in found["routers"]],
             [(ROUTER_A, False), (ROUTER_B, True)],
+        )
+
+
+class WaveReadmitTests(unittest.IsolatedAsyncioTestCase):
+    """`narwhal fleet readmit` and the deploy-time readmit share these rules, through one client."""
+
+    async def asyncSetUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        cfg = fixture_fleet(Path(folder.name), engines=("e0", "e1", "e3"))
+        cfg.state_path = Path(folder.name) / "handoff.json"
+        self.app = serving_app.create_app(cfg, control_token=TOKEN)
+        self.addAsyncCleanup(self.app.state.router.engines.aclose)
+        self.posts: list[dict] = []
+        app = httpx.ASGITransport(app=self.app)
+        posts = self.posts
+
+        class Recorded(httpx.AsyncBaseTransport):
+            async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+                if request.method == "POST":
+                    posts.append(json.loads(await request.aread()))
+                return await app.handle_async_request(request)
+
+        self.client = RouterClient(
+            [ROUTER_A],
+            timeout_s=5,
+            transport=Recorded(),
+            headers={"Authorization": f"Bearer {TOKEN}"},
+        )
+        await self.client.__aenter__()
+        self.addAsyncCleanup(self.client.__aexit__, None, None, None)
+        members = ["e0", "e1", "e3"]
+        capture = AsyncMock(return_value=(dict.fromkeys(members, 100.0), {}))
+        with patch.object(lifecycle_api, "capture_process_identities", capture):
+            drained = await self.client.act(
+                "POST", "/narwhal/lifecycle/drain", 0.0, json={"wave": True}
+            )
+        self.assertEqual(drained.status_code, 200, drained.text)
+        self.posts.clear()
+
+    async def perform(self, verb, **kwargs):
+        from narwhal.fleet import actions
+
+        async def passing(router, engines, **kwargs):
+            return ValidationOutcome(starts=dict.fromkeys(engines, 101.0))
+
+        with patch.object(lifecycle_api, "validate_readmission", AsyncMock(side_effect=passing)):
+            return await actions.perform(verb, self.client, timeout_s=5, env={}, **kwargs)
+
+    async def readmit(self, engines):
+        return await self.perform("readmit", engines=engines)
+
+    async def test_reset_returns_a_held_wave_as_one_set(self):
+        engines = [{"iid": iid, "url": f"http://{iid}.invalid"} for iid in ("e0", "e1", "e3")]
+        document = await self.perform("reset", fleet_engines=engines)
+        self.assertEqual(self.posts, [{"wave": True, "engines": ["e0", "e1", "e3"]}])
+        self.assertEqual(
+            [(c["action"], c["engine"], c["outcome"]) for c in document["changes"]],
+            [("readmit", iid, "ok") for iid in ("e0", "e1", "e3")],
+        )
+
+    async def test_a_held_wave_returns_as_one_set_with_one_request(self):
+        document = await self.readmit(["e0", "e1", "e3"])
+        self.assertEqual(document["outcome"], "ok", document)
+        self.assertEqual(self.posts, [{"wave": True, "engines": ["e0", "e1", "e3"]}])
+        self.assertEqual([c["after"]["state"] for c in document["changes"]], ["active"] * 3)
+        lifecycle = (await self.client.get("/narwhal/lifecycle", 5)).json()
+        self.assertFalse(lifecycle["wave"]["active"])
+
+    async def perform_failing(self, verb, **kwargs):
+        from narwhal.fleet import actions
+
+        async def failing(router, engines, **kwargs):
+            return ValidationOutcome(failures={"e1": ["fabric produce to e3 failed"]})
+
+        with patch.object(lifecycle_api, "validate_readmission", AsyncMock(side_effect=failing)):
+            return await actions.perform(verb, self.client, timeout_s=5, env={}, **kwargs)
+
+    async def test_a_refused_wave_gives_each_member_its_own_reason(self):
+        document = await self.perform_failing("readmit", engines=["e0", "e1", "e3"])
+        self.assertEqual(document["outcome"], "refused")
+        self.assertIn(
+            "readmit e1: readmission validation failed; fabric produce", document["error"]
+        )
+        self.assertNotIn("e0: e0:", document["error"])
+        self.assertEqual([c["outcome"] for c in document["changes"]], ["refused"] * 3)
+
+    async def test_a_refusal_for_a_left_out_member_names_a_requested_member(self):
+        document = await self.readmit(["x", "e0", "e1"])
+        self.assertEqual(
+            [(c["engine"], c["outcome"]) for c in document["changes"]],
+            [("e0", "refused"), ("x", "not_sent"), ("e1", "not_sent")],
+        )
+
+    async def test_the_wave_is_read_when_the_fleet_view_fails(self):
+        from narwhal.fleet import actions
+
+        with patch.object(actions, "_try_view", AsyncMock(return_value=None)):
+            document = await self.readmit(["e0", "e1", "e3"])
+        self.assertEqual(document["outcome"], "ok", document)
+        self.assertEqual(self.posts, [{"wave": True, "engines": ["e0", "e1", "e3"]}])
+
+    async def test_reset_waits_for_every_member_of_a_wave_to_drain(self):
+        # A member the router is still validating is not yet readmittable.
+        self.app.state.router.lifecycle.records["e1"].state = "validating"
+        engines = [{"iid": iid, "url": f"http://{iid}.invalid"} for iid in ("e0", "e1", "e3")]
+        document = await self.perform("reset", fleet_engines=engines)
+        self.assertEqual(self.posts, [])
+        self.assertEqual(document["outcome"], "degraded")
+        self.assertEqual(
+            [(c["engine"], c["outcome"]) for c in document["changes"]],
+            [(iid, "degraded") for iid in ("e0", "e1", "e3")],
+        )
+        self.assertIn("once every member is drained", document["changes"][0]["reason"])
+
+    async def test_a_readmission_that_leaves_out_a_member_sends_nothing(self):
+        document = await self.readmit(["e0", "e1"])
+        self.assertEqual(document["outcome"], "refused")
+        self.assertIn("whose members e3 this readmission does not name", document["error"])
+        self.assertEqual(self.posts, [])
+        self.assertEqual(
+            [(c["engine"], c["outcome"]) for c in document["changes"]],
+            [("e0", "refused"), ("e1", "not_sent")],
         )

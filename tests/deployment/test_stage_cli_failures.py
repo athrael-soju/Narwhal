@@ -8,9 +8,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from narwhal.deployment import native_engine, stages
 from narwhal.deployment.launch_engine import cli as engine_cli
 from narwhal.deployment.launch_engine import start as launch_start
+from narwhal.deployment.pipeline import stages
+from narwhal.deployment.provision import native_engine
 
 
 def failure(exception, root):

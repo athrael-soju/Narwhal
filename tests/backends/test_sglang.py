@@ -24,11 +24,11 @@ from narwhal.deployment.attestation_contract.evidence import (
     model_contract,
 )
 from narwhal.deployment.launch_engine.plan import option
-from narwhal.deployment.launch_engine.runtime import digest
 from narwhal.engines import host_process
 from narwhal.engines.attestation import fetch_engine_identity
 from narwhal.engines.kv_events import StoredBlocks
 from narwhal.engines.stream import SseEvent, sse_token_bearing, sse_token_count
+from narwhal.files import digest
 from narwhal.observability.journal import RunJournal
 from narwhal.profiling.probe.engine import engine_context_limit
 from narwhal.serving import app as app_module
@@ -36,7 +36,7 @@ from narwhal.serving.completion import reassemble
 from narwhal.serving.router.routing import NarwhalRouter
 from narwhal.types import Phase, Request, Role
 from tests.backends.fixtures.sglang import batch, page_stored
-from tests.backends.test_sglang_registrations import fake_sglang
+from tests.backends.sglang_fakes import fake_sglang
 from tests.deployment.fixtures import model_file_fields
 from tests.fixtures import fleet
 

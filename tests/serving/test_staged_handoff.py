@@ -5,7 +5,7 @@ import unittest
 
 import httpx
 
-from tests.engines.test_staged_handoff import Staged
+from tests.engines.staged_handoffs import Staged
 from tests.wire import serving_app
 
 FRAME = {"id": "c", "object": "text_completion", "model": "stub"}

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -22,7 +23,7 @@ from narwhal.config import SLO, EngineSpec, FleetConfig
 from narwhal.serving.app import create_app
 
 
-async def check_http():
+async def check_http() -> None:
     """Build an installed app and inspect its model, state and metrics routes."""
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
@@ -52,7 +53,7 @@ async def check_http():
             await app.state.router.engines.aclose()
 
 
-def check_offline_config():
+def check_offline_config() -> None:
     """Validate and inspect a fleet before profiles and engine credentials exist."""
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
@@ -103,7 +104,7 @@ def check_offline_config():
         assert list(root.iterdir()) == [fleet]
 
 
-def check_command_results():
+def check_command_results() -> None:
     """Exercise versioned stdout through installed commands outside the checkout."""
     from narwhal.contracts import COMMAND_RESULT, validate_document
 
@@ -126,11 +127,11 @@ def check_command_results():
         assert "Traceback" not in completed.stderr, completed.stderr
 
 
-def check_diagnostics():
+def check_diagnostics() -> None:
     """Collect local HTTP fixtures through the installed command and inspect its artifacts."""
 
     class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
+        def do_GET(self) -> None:
             status = 503 if self.path == "/partial/ready" else 200
             body = json.dumps(
                 {
@@ -145,7 +146,7 @@ def check_diagnostics():
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, *_args):
+        def log_message(self, *_args: object) -> None:
             pass
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
@@ -214,9 +215,9 @@ def check_diagnostics():
             worker.join(timeout=5)
 
 
-def check_stage_supervisor():
+def check_stage_supervisor() -> None:
     """Execute the installed helper supervisor through completion and deadline expiry."""
-    from narwhal.deployment import stages
+    from narwhal.deployment.pipeline import stages
 
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
@@ -244,7 +245,7 @@ def check_stage_supervisor():
             raise AssertionError("installed helper must exhaust its execution budget")
 
 
-def check_cli_failures():
+def check_cli_failures() -> None:
     """Exercise operator errors through installed commands and their real streams."""
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
@@ -253,11 +254,11 @@ def check_cli_failures():
         malformed.write_text("{")
         array = root / "array.json"
         array.write_text("[]")
-        cases = []
-        for command in ("narwhal-serve", "narwhal-check", "narwhal-profile"):
-            extra = ["--port", "0"] if command == "narwhal-serve" else []
+        cases: list[tuple[list[str], int, str, list[str]]] = []
+        for name in ("narwhal-serve", "narwhal-check", "narwhal-profile"):
+            extra = ["--port", "0"] if name == "narwhal-serve" else []
             cases.extend(
-                ([command, "--fleet", str(path), *extra], 2, "", [str(path)])
+                ([name, "--fleet", str(path), *extra], 2, "", [str(path)])
                 for path in (missing, malformed, array)
             )
         cases.extend(
@@ -333,7 +334,7 @@ def check_cli_failures():
                     assert detail in result.stderr, (command, detail, result.stderr)
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> int:
     """Check distribution identity, bundled files and every installed console command."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected-version", required=True)

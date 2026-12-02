@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from narwhal.config import SLO, EngineSpec, FleetConfig
 from narwhal.contracts import DEPLOYMENT_STATUS, versioned
-from narwhal.deployment import deployment_status, run_record
+from narwhal.deployment.pipeline import deployment_status, run_record
 from narwhal.observability import restarts
 from narwhal.observability.metrics.deployment import STATES, read_status, render_deployment
 from narwhal.observability.metrics.traffic import render_slo

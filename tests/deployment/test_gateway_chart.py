@@ -3,10 +3,11 @@ import json
 import unittest
 
 from narwhal.deployment import balancer
-from narwhal.deployment import kubernetes_objects as objects
+from narwhal.deployment.kubernetes import objects
 from tests import source_tree
 from tests.deployment import chart_fixtures
-from tests.deployment.test_helm_chart import CHART, HELM, Rendering, pod_templates, rules
+from tests.deployment.chart_rendering import CHART, Rendering, pod_templates, rules
+from tests.tools import needs_helm
 
 PICKER = "fleet-endpoint-picker"
 CONTROL_ROUTES = (
@@ -50,7 +51,7 @@ def matched(route: dict) -> set[tuple[str, str]]:
     return found
 
 
-@unittest.skipUnless(HELM, "helm is not installed")
+@needs_helm
 class GatewayChartTests(Rendering, unittest.TestCase):
     @classmethod
     def setUpClass(cls):

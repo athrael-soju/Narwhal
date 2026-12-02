@@ -13,7 +13,9 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
-from ...serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.files import digest, regular_file_digest, write_private
+
+from ...runtime.control_token import ROUTER_TOKEN_ENV
 from .backend import (
     EngineLauncher,
     ModelFormats,
@@ -23,15 +25,7 @@ from .backend import (
     plan_launcher,
 )
 from .checkpoint import checkpoint_status, file_status, inspect_checkpoint, json_digest
-from .runtime import (
-    KEYED,
-    code_digest,
-    digest,
-    keyed_digest,
-    regular_file_digest,
-    salt_file,
-    write_private,
-)
+from .runtime import KEYED, code_digest, keyed_digest, salt_file
 from .settings import KV_SIDE_CHANNEL_PORT_ENV, switch
 
 BACKENDS = ("container", "kubernetes", "native")
@@ -170,6 +164,31 @@ def discovered_launch_settings(setting: Callable[[str, str], str]) -> dict:
     return fields
 
 
+def discovered_record(
+    backend: str,
+    connector: str,
+    observed: dict,
+    dtype: str,
+    context_length: int,
+    fields: dict,
+    setting: Callable[[str, str], str],
+) -> dict:
+    """Return the runtime fields that discovery records for every launch-wrapper backend."""
+    record = {
+        "backend": backend,
+        "connector": connector,
+        "expected_packages": observed["packages"],
+        "model_dtype": dtype,
+        "kv_cache_dtype": "auto",
+        "context_length": context_length,
+        **fields,
+    }
+    sequences = setting("MAX_SEQUENCES", "")
+    if sequences:
+        record["max_sequences"] = int(sequences)
+    return record
+
+
 def gpu_transport(role: str, transfer: Mapping, visibility: str, *, pod: bool = False) -> str:
     """Return the UCX GPU transport of a launch record, or its default when it names none."""
     rocm = visibility == "ROCR_VISIBLE_DEVICES"
@@ -288,6 +307,53 @@ def model_context_length(model: dict) -> int:
     # Discovery runs this function's source in the remote probe, so it stays self-contained.
     text_model = model.get("text_config", model)
     return int(text_model.get("max_position_embeddings", 16384))
+
+
+def model_facts(model_dir: str) -> dict:
+    """Return what discovery records of the checkpoint configuration in `model_dir`."""
+    # Discovery runs this function's source in the remote probe, so it stays self-contained.
+    import hashlib
+    import json
+    from pathlib import Path
+
+    model_bytes = (Path(model_dir) / "config.json").read_bytes()
+    model = json.loads(model_bytes)
+    tokenizer_path = Path(model_dir) / "tokenizer_config.json"
+    tokenizer = json.loads(tokenizer_path.read_text()) if tokenizer_path.is_file() else {}
+
+    def custom_code(value: object) -> bool:
+        if isinstance(value, dict):
+            return bool(value.get("auto_map")) or any(custom_code(item) for item in value.values())
+        if isinstance(value, list):
+            return any(custom_code(item) for item in value)
+        return False
+
+    return {
+        "model_sha256": hashlib.sha256(model_bytes).hexdigest(),
+        "requires_trust_remote_code": custom_code(model) or custom_code(tokenizer),
+        "conv_state_layers": conv_state_layers(model),
+        "multimodal": any(key in model for key in ("vision_config", "audio_config")),
+        "model_dtype": checkpoint_dtype(model),
+        "max_model_len": model_context_length(model),
+    }
+
+
+def image_environment(variables: list, allowed: tuple, skipped: set) -> dict:
+    """Return the engine image's variables that discovery records, in the order given.
+
+    It records a variable whose name has a prefix in `allowed` or is a library path, unless
+    `skipped` names it or the name holds a word of a credential or of a skipped compatibility
+    check.
+    """
+    # Discovery runs this function's source in the remote probe, so it stays self-contained.
+    withheld = (*SECRET_WORDS, "SKIP_COMPAT")
+    environment = {}
+    for name, value in variables:
+        if name in skipped or any(word in name for word in withheld):
+            continue
+        if name.startswith(allowed) or name in ("LD_LIBRARY_PATH", "PYTHONPATH"):
+            environment[name] = value
+    return environment
 
 
 def model_conv_state_layers(model_dir: Path) -> bool:

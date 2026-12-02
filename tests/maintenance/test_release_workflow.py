@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from narwhal.deployment import release_manifest
+from narwhal.deployment.spec import release_manifest
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"

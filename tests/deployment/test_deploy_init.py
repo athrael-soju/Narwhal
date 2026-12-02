@@ -15,15 +15,21 @@ from unittest.mock import PropertyMock, patch
 import yaml
 
 import narwhal
+from narwhal import command
 from narwhal.deployment import cli as deploy_cli
-from narwhal.deployment import deploy_init, fleet_resource, release_manifest, run_record, topology
-from narwhal.deployment.deploy_init import Model
-from narwhal.deployment.hosts import Host, RemoteError
-from narwhal.dev import cli
-from narwhal.serving.control_token import token_problem
-from tests.deployment import deploy_hosts, fleet_files, test_deploy, test_release_manifest
+from narwhal.deployment.pipeline import command_rows, run_record
+from narwhal.deployment.spec import deploy_init, release_manifest, topology
+from narwhal.deployment.spec.deploy_init import Model
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.hosts import Host, RemoteError
+from narwhal.deployment.ssh import commands as ssh_commands
+from narwhal.runtime.control_token import token_problem
+from tests.deployment import deploy_hosts, fleet_files
+from tests.deployment.deploy_hosts import DeployCase
 from tests.deployment.kubernetes_cluster import GPU, RDMA
-from tests.deployment.test_release_manifest import document as test_manifest
+from tests.deployment.model_fixtures import model_dir
+from tools.maintenance import fake_release
+from tools.maintenance.fake_release import document as test_manifest
 
 VERSION = "1.2.3"
 ENGINE = "ghcr.io/example/engine@sha256:" + "3" * 64
@@ -50,24 +56,6 @@ def node(name: str, gpus: int, *, rdma: int = 0, ready: bool = True) -> dict[str
         "metadata": {"name": name},
         "status": {"allocatable": allocatable, "conditions": [status]},
     }
-
-
-def model_dir(root: Path, context: int = 32768, name: str = "served-model") -> Path:
-    """Return a small dense model's configuration, 48 KiB of KV per token over every layer."""
-    directory = root / name
-    directory.mkdir()
-    config = {
-        "hidden_size": 2048,
-        "num_hidden_layers": 24,
-        "num_attention_heads": 16,
-        "num_key_value_heads": 4,
-        "intermediate_size": 5632,
-        "vocab_size": 32000,
-        "max_position_embeddings": context,
-        "torch_dtype": "bfloat16",
-    }
-    (directory / "config.json").write_text(json.dumps(config))
-    return directory
 
 
 class ModelTests(unittest.TestCase):
@@ -350,7 +338,7 @@ class KubernetesInitTests(unittest.TestCase):
     def test_init_writes_no_kubernetes_fleet(self):
         err = io.StringIO()
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as caught:
-            cli.main(["deploy", "init", "--target", "kubernetes", "--out", "fleet.yaml"])
+            command.main(["deploy", "init", "--target", "kubernetes", "--out", "fleet.yaml"])
         self.assertEqual(caught.exception.code, 2)
         self.assertIn("invalid choice: 'kubernetes'", err.getvalue())
         for name in ("kubernetes_init", "derive_kubernetes", "secret_text", "cluster_nodes"):
@@ -374,11 +362,9 @@ def checkpoint(tree: str = TREE, weights: str = "1" * 64) -> dict:
     }
 
 
-class SshInitTests(unittest.TestCase):
-    deploy = test_deploy.DeployTests.deploy
-
+class SshInitTests(DeployCase):
     def setUp(self):
-        test_deploy.DeployTests.setUp(self)
+        super().setUp()
         self.known = self.env["NARWHAL_SSH_KNOWN_HOSTS"]
         self.config = json.loads((model_dir(self.root) / "config.json").read_text())
         self.observations: dict[str, dict] = {}
@@ -773,10 +759,10 @@ class SshInitTests(unittest.TestCase):
         manifest = self.root / "release" / release_manifest.FILE_NAME
         manifest.parent.mkdir()
         document = test_manifest(VERSION)
-        document["engines"] = {name: test_release_manifest.entry(ENGINE) for name in ("vllm",)}
-        manifest.write_bytes(test_release_manifest.encode(document))
+        document["engines"] = {name: fake_release.entry(ENGINE) for name in ("vllm",)}
+        manifest.write_bytes(fake_release.encode(document))
         manifest.with_name(release_manifest.BUNDLE_NAME).write_text("{}")
-        cosign = test_release_manifest.fake_cosign(
+        cosign = fake_release.fake_cosign(
             self.root / "bin", status, "Error: none of the expected identities matched\n"
         )
         for patcher in (
@@ -806,7 +792,7 @@ class SshInitTests(unittest.TestCase):
             )  # fmt: skip
         self.assertEqual(code, 2, stderr.getvalue())
         self.assertIn("cosign refused the release manifest's signature", stderr.getvalue())
-        self.assertEqual(len(test_release_manifest.cosign_calls(self.root / "bin")), 2)
+        self.assertEqual(len(fake_release.cosign_calls(self.root / "bin")), 2)
         self.assertIsNone(self.probed)
         self.assertEqual(sum(self.fleet.calls.values()), 0)
         self.assertFalse(out.exists())
@@ -836,7 +822,7 @@ class SshInitTests(unittest.TestCase):
                 ]
             )  # fmt: skip
         self.assertTrue(out.exists(), stdout.getvalue())
-        self.assertEqual(len(test_release_manifest.cosign_calls(self.root / "bin")), 1)
+        self.assertEqual(len(fake_release.cosign_calls(self.root / "bin")), 1)
         self.assertEqual(signed, [False])
 
     def test_init_skips_the_check_with_a_note_and_names_the_plan_that_skips_it(self):
@@ -855,7 +841,7 @@ class SshInitTests(unittest.TestCase):
             "--skip-signature-check",
             stdout,
         )
-        self.assertEqual(test_release_manifest.cosign_calls(self.root / "bin"), [])
+        self.assertEqual(fake_release.cosign_calls(self.root / "bin"), [])
         out.unlink()
         (self.root / "fleet-secrets.yaml").unlink()
         code, _, err = self.init(
@@ -1094,21 +1080,21 @@ class DeployDefaultsTests(unittest.TestCase):
 
     def test_the_run_directory_is_named_after_the_fleet(self):
         ssh = {"spec": {"ssh": {"monitoring": {"fleetName": "fleet-b"}}}}
-        self.assertEqual(deploy_cli._default_run(self.args(ssh)), Path(".narwhal/runs/fleet-b"))
+        self.assertEqual(command_rows.default_run(self.args(ssh)), Path(".narwhal/runs/fleet-b"))
         cluster = {"metadata": {"namespace": "serving"}}
         self.assertEqual(
-            deploy_cli._default_run(self.args(cluster, "kubernetes")),
+            command_rows.default_run(self.args(cluster, "kubernetes")),
             Path(".narwhal/runs/serving"),
         )
         unnamed = {"spec": {"ssh": {"monitoring": {"fleetName": "Not A Label"}}}}
         self.assertEqual(
-            deploy_cli._default_run(self.args(unnamed)), Path(".narwhal/runs/first-fleet")
+            command_rows.default_run(self.args(unnamed)), Path(".narwhal/runs/first-fleet")
         )
 
     def test_plan_without_a_fleet_file_names_init(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = cli.main(["deploy", "plan", "--format", "json"])
+            code = command.main(["deploy", "plan", "--format", "json"])
         self.assertEqual(code, 2)
         message = json.loads(out.getvalue())["errors"][0]["message"]
         self.assertIn("narwhal-fleet.yaml, which does not exist", message)
@@ -1125,7 +1111,7 @@ class DeployDefaultsTests(unittest.TestCase):
             with self.subTest(argv=argv):
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-                    code = cli.main(["deploy", *argv, "--format", "json"])
+                    code = command.main(["deploy", *argv, "--format", "json"])
                 self.assertEqual(code, 2)
                 message = json.loads(out.getvalue())["errors"][0]["message"]
                 self.assertIn("narwhal-fleet.yaml, which does not exist", message)
@@ -1151,8 +1137,8 @@ class HostConfigTests(unittest.TestCase):
                     raise answer
                 return answer
 
-        with patch.object(deploy_cli, "SSH", FakeSSH):
-            found = deploy_cli._host_config(self.ENV, self.HOSTS)
+        with patch.object(ssh_commands, "SSH", FakeSSH):
+            found = ssh_commands._host_config(self.ENV, self.HOSTS)
         if scripts:
             self.assertEqual(scripts, [("node-2", "cat -- /srv/models/m/config.json")])
         return found
@@ -1186,9 +1172,9 @@ class TunnelRecordTests(unittest.TestCase):
                 if recorded:
                     (run / run_record.RECORD).write_text("{}")
                 with (
-                    patch.object(deploy_cli, "_recorded", return_value=(None, hosts)) as read,
-                    patch.object(deploy_cli, "load_hosts", return_value=hosts[:1]),
-                    patch.object(deploy_cli, "SSH") as ssh,
+                    patch.object(ssh_commands, "recorded", return_value=(None, hosts)) as read,
+                    patch.object(ssh_commands, "load_hosts", return_value=hosts[:1]),
+                    patch.object(ssh_commands, "SSH") as ssh,
                     contextlib.redirect_stdout(io.StringIO()),
                     contextlib.redirect_stderr(io.StringIO()),
                 ):
@@ -1234,7 +1220,7 @@ class ResumeTests(unittest.TestCase):
     def parsed(self, argv: list[str]) -> argparse.Namespace:
         args = self.parser.parse_args(argv)
         args.fleet = args.fleet or Path(deploy_init.FLEET_FILE)
-        args.run = args.run or deploy_cli._default_run(args)
+        args.run = args.run or command_rows.default_run(args)
         return args
 
     def test_a_first_run_resumes_without_the_options_that_wrote_the_fleet(self) -> None:
@@ -1248,22 +1234,22 @@ class ResumeTests(unittest.TestCase):
         fleet = {"spec": {"ssh": {"monitoring": {"fleetName": "fleet-b"}}}}
         Path(deploy_init.FLEET_FILE).write_text(yaml.safe_dump(fleet))
         args.fleet = Path(deploy_init.FLEET_FILE)
-        args.run = deploy_cli._default_run(args)
+        args.run = command_rows.default_run(args)
         args.fleet_written = {"fleet": deploy_init.FLEET_FILE}
         with patch("sys.argv", ["narwhal", *argv]):
-            command = deploy_cli._invocation("run", args)
+            command = ssh_commands._invocation("run", args)
         self.assertEqual(
             command,
             "narwhal deploy run --release-manifest m.json --skip-signature-check --until "
             "router-start --concurrency 2",
         )
         again = self.parsed(command.split()[1:])
-        self.assertIsNone(deploy_cli._first_run(again))
+        self.assertIsNone(ssh_commands.first_run(again))
         self.assertEqual(again.run.resolve(), args.run.resolve())
 
     def test_a_later_run_resumes_with_the_command_as_typed(self) -> None:
         argv = ["deploy", "run", "--run", "runs/a b", "--until", "access"]
         args = self.parser.parse_args(argv)
         with patch("sys.argv", ["narwhal", *argv]):
-            command = deploy_cli._invocation("run", args)
+            command = ssh_commands._invocation("run", args)
         self.assertEqual(command, "narwhal deploy run --run 'runs/a b' --until access")

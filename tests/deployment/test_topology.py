@@ -8,10 +8,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from narwhal.deployment import deploy, discovery, fabric, kubernetes_target, topology
-from narwhal.deployment.role_env import read_environment, write_environment
-from narwhal.deployment.topology import Machine, layout, per_machine, placement
-from tests.deployment import test_discovery
+from narwhal.deployment.capacity import fabric
+from narwhal.deployment.kubernetes import placement as kubernetes_placement
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.provision import discovery
+from narwhal.deployment.spec import topology
+from narwhal.deployment.spec.role_env import read_environment, write_environment
+from narwhal.deployment.spec.topology import Machine, layout, per_machine, placement
+from narwhal.deployment.ssh.target import deployment as deploy
+from tests.deployment import inspection_fakes
 
 
 def machine(name: str, gpus: int, *, hca: bool = False) -> Machine:
@@ -534,16 +539,16 @@ class NodeSelectionTests(unittest.TestCase):
 
 class DiscoveryFixtureTests(unittest.TestCase):
     def discover(self, env: dict, hcas: tuple = ()) -> tuple[dict, dict]:
-        class Inspection(test_discovery.FakeInspectionSSH):
+        class Inspection(inspection_fakes.FakeInspectionSSH):
             def run(self, host, stage, operation, script, payload=None, reason=None):
                 result = super().run(host, stage, operation, script, payload)
                 if operation == "inspect GPUs, interfaces and HCAs":
-                    return json.dumps(test_discovery.topology_observation(host.id, hcas))
+                    return json.dumps(inspection_fakes.topology_observation(host.id, hcas))
                 return result
 
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
-        env = {**test_discovery.environment(root), **env}
+        env = {**inspection_fakes.environment(root), **env}
         out = root / "discovery"
         with patch.object(discovery, "SSH", Inspection):
             derived = discovery.discover(env, out)
@@ -622,7 +627,7 @@ class OverrideTests(unittest.TestCase):
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
         (root / "config").mkdir()
-        for name in ("deployment.env", kubernetes_target.TOPOLOGY_ENV):
+        for name in ("deployment.env", kubernetes_placement.TOPOLOGY_ENV):
             write_environment(root / "config" / name, DERIVED)
         fleet = {"NARWHAL_RDMA_GID_INDEX": "3"}
         deployment = kubernetes_target.KubernetesDeployment(root / "run", fleet)

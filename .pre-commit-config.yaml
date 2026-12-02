@@ -22,8 +22,8 @@ repos:
         pass_filenames: false
         files: \.md$
       - id: mypy
-        name: mypy (src)
-        entry: .venv/bin/mypy
+        name: mypy (src, tools)
+        entry: make types
         language: system
         pass_filenames: false
         types: [python]

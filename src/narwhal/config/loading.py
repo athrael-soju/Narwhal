@@ -3,11 +3,11 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import fields
+from collections.abc import Callable, Mapping
+from dataclasses import MISSING, fields
 from pathlib import Path
 from typing import Any, NoReturn
 
-from ..backends import DEFAULT_BACKEND
 from ..backends import load as load_backend
 from ..contracts import FLEET, ContractVersionError, validate_document
 from ..scheduling.control import SLO, Thresholds
@@ -27,7 +27,21 @@ from .model import (
 )
 
 
+def _defaults(model: type) -> dict[str, Any]:
+    """Return the default of each field of the dataclass `model` that has a plain default."""
+    return {field.name: field.default for field in fields(model) if field.default is not MISSING}
+
+
+_SLO = _defaults(SLO)
+_THRESHOLDS = _defaults(Thresholds)
+_PROFILE_VALIDATION = _defaults(ProfileValidationPolicy)
+_CONTRACT = _defaults(EngineContract)
+_FLEET = _defaults(FleetConfig)
+_ENGINE = _defaults(EngineSpec)
+
+
 def load(path: str | Path) -> FleetConfig:
+    """Return the fleet configuration at `path`, or raise ValueError naming every problem."""
     data = Path(path).read_bytes()
     raw = json.loads(data.decode(), parse_constant=_reject_constant)
     try:
@@ -40,438 +54,46 @@ def load(path: str | Path) -> FleetConfig:
             problems.append(f"missing required key {key!r}")
     if problems:
         raise ValueError(f"{path}: " + "; ".join(problems))
-    engines = []
-    if not isinstance(raw["engines"], list):
-        problems.append("engines must be a list")
-    else:
-        for k, e in enumerate(raw["engines"]):
-            spec = _read_engine(problems, f"engines[{k}]", e)
-            if spec is not None:
-                engines.append(spec)
-    slo_raw = raw["slo"]
-    slo: SLO
-    if not isinstance(slo_raw, dict):
-        problems.append("slo must be an object")
-        slo = SLO(ttft_s=0.0, tpot_s=0.0)
-    else:
-        _check_unknown(problems, "slo", slo_raw, _SLO_KEYS)
-        slo = SLO(
-            ttft_s=_read_float(problems, "slo.ttft_s", slo_raw.get("ttft_s")),
-            tpot_s=_read_float(problems, "slo.tpot_s", slo_raw.get("tpot_s")),
-            router_overhead_s=_read_float(
-                problems, "slo.router_overhead_s", slo_raw.get("router_overhead_s", 0.0)
-            ),
-            origin=_read_str(problems, "slo.origin", slo_raw.get("origin", "configured")),
-        )
-    controller_raw = _read_section(problems, raw, "controller")
-    serving_raw = _read_section(problems, raw, "serving")
-    engine_raw = _read_section(problems, raw, "engine")
-    recovery_raw = _read_section(problems, raw, "recovery")
-    profiles_raw = _read_section(problems, raw, "profiles")
-    _check_unknown(problems, "controller", controller_raw, _CONTROLLER_KEYS)
-    _check_unknown(problems, "serving", serving_raw, _SERVING_KEYS)
-    _check_unknown(problems, "engine", engine_raw, _ENGINE_KEYS)
-    _check_unknown(problems, "recovery", recovery_raw, _RECOVERY_KEYS)
-    _check_unknown(problems, "profiles", profiles_raw, _PROFILE_KEYS)
-
-    thr_raw = _read_nested_section(problems, controller_raw, "thresholds", "controller.thresholds")
-    _check_unknown(problems, "controller.thresholds", thr_raw, _THRESHOLD_KEYS)
-    thresholds = Thresholds(
-        expand=_read_float(problems, "controller.thresholds.expand", thr_raw.get("expand", 1.0)),
-        shrink=_read_float(problems, "controller.thresholds.shrink", thr_raw.get("shrink", 0.5)),
-        cooldown_s=_read_float(
-            problems, "controller.thresholds.cooldown_s", thr_raw.get("cooldown_s", 10.0)
-        ),
-        sustained_intervals=_read_int(
-            problems,
-            "controller.thresholds.sustained_intervals",
-            thr_raw.get("sustained_intervals", 3),
-        ),
-        dwell_s=_read_float(problems, "controller.thresholds.dwell_s", thr_raw.get("dwell_s", 0.0)),
-        panic_ratio=_read_float(
-            problems, "controller.thresholds.panic_ratio", thr_raw.get("panic_ratio", 0.0)
-        ),
-        flip_resident_guard=_read_int(
-            problems,
-            "controller.thresholds.flip_resident_guard",
-            thr_raw.get("flip_resident_guard", 0),
-        ),
-    )
-    reactive_raw = _read_nested_section(problems, controller_raw, "reactive", "controller.reactive")
-    reactive_keys = {
-        f.name.removeprefix("reactive_")
-        for f in fields(FleetConfig)
-        if f.name.startswith("reactive_")
-    }
-    _check_unknown(problems, "controller.reactive", reactive_raw, reactive_keys)
-    health_raw = _read_nested_section(problems, recovery_raw, "health", "recovery.health")
-    _check_unknown(problems, "recovery.health", health_raw, _HEALTH_KEYS)
-    serving_keys = {f.name for f in fields(ServingPolicy)}
-    serving = ServingPolicy(**{k: v for k, v in serving_raw.items() if k in serving_keys})
-    try:
-        serving.validate()
-    except ValueError as exc:
-        problems.append(str(exc))
-    advisory = _read_bool(problems, "controller.advisory", controller_raw.get("advisory", False))
-    min_prefill = _read_int(
-        problems, "controller.min_prefill", controller_raw.get("min_prefill", 1)
-    )
-    min_decode = _read_int(problems, "controller.min_decode", controller_raw.get("min_decode", 1))
+    engines = _read_engines(problems, raw["engines"])
+    slo = _read_slo(problems, raw["slo"])
+    sections = {name: _read_section(problems, raw, name) for name in _SECTION_KEYS}
+    for name, known in _SECTION_KEYS.items():
+        _check_unknown(problems, name, sections[name], known)
+    thresholds = _read_thresholds(problems, sections["controller"])
+    for name, (parent, key, known) in _NESTED_SECTIONS.items():
+        sections[name] = _read_nested_section(problems, sections[parent], key, name)
+        _check_unknown(problems, name, sections[name], known)
+    serving = _read_serving(problems, sections["serving"])
+    early = _read_fleet_fields(problems, sections, _EARLY_FLEET_FIELDS)
     profile_validation = ProfileValidationPolicy(
-        max_decode_fit_mape=_read_float(
+        **_read_fields(
             problems,
-            "profiles.max_decode_fit_mape",
-            profiles_raw.get("max_decode_fit_mape", 0.05),
-        ),
-        max_decode_cv_mape=_read_float(
-            problems,
-            "profiles.max_decode_cv_mape",
-            profiles_raw.get("max_decode_cv_mape", 0.13),
-        ),
+            "profiles",
+            sections["profiles"],
+            _PROFILE_VALIDATION_READS,
+            _PROFILE_VALIDATION,
+        )
     )
-    hardware_raw = raw.get("hardware")
-    if hardware_raw is not None and not isinstance(hardware_raw, dict):
-        problems.append("hardware must be an object")
-        hardware_raw = None
-    hardware: HardwareSpec | None = None
-    if hardware_raw is not None:
-        _check_unknown(problems, "hardware", hardware_raw, _HARDWARE_KEYS)
-        accelerator = hardware_raw.get("accelerator")
-        if not isinstance(accelerator, str):
-            problems.append("hardware.accelerator must be a string")
-            accelerator = ""
-        hardware = HardwareSpec(
-            accelerator=accelerator,
-            accelerators_per_engine=_read_int(
-                problems,
-                "hardware.accelerators_per_engine",
-                hardware_raw.get("accelerators_per_engine"),
-            ),
-            tensor_parallel=_read_int(
-                problems, "hardware.tensor_parallel", hardware_raw.get("tensor_parallel")
-            ),
-        )
-    contract_raw = raw.get("engine_contract")
-    if contract_raw is not None and not isinstance(contract_raw, dict):
-        problems.append("engine_contract must be an object")
-        contract_raw = None
-    engine_contract: EngineContract | None = None
-    if contract_raw is not None:
-        _check_unknown(problems, "engine_contract", contract_raw, _ENGINE_CONTRACT_KEYS)
-        attested = attested_contract_fields(str(engine_raw.get("backend", DEFAULT_BACKEND)))
-        # A backend without a handshake check leaves the field null.
-        handshake_checked = checks_handshake(attested)
-        handshake_raw = contract_raw.get("enforce_handshake_compat", handshake_checked or None)
-        handshake = (
-            None
-            if handshake_raw is None and not handshake_checked
-            else _read_bool(problems, "engine_contract.enforce_handshake_compat", handshake_raw)
-        )
-        for name in CONTRACT_LAYOUT_FLAGS:
-            value = contract_raw.get(name)
-            if value is not None and not isinstance(value, bool):
-                problems.append(f"engine_contract.{name} must be a boolean or null")
-        engine_contract = EngineContract(
-            engine_version=_read_str(
-                problems, "engine_contract.engine_version", contract_raw.get("engine_version", "")
-            ),
-            image_digest=_read_str(
-                problems, "engine_contract.image_digest", contract_raw.get("image_digest", "")
-            ),
-            transfer_version=_read_str(
-                problems,
-                "engine_contract.transfer_version",
-                contract_raw.get("transfer_version", ""),
-            ),
-            connector_version=_read_int(
-                problems,
-                "engine_contract.connector_version",
-                contract_raw.get("connector_version", 0),
-            ),
-            model_architecture=_read_str(
-                problems,
-                "engine_contract.model_architecture",
-                contract_raw.get("model_architecture", ""),
-            ),
-            model_dtype=_read_str(
-                problems, "engine_contract.model_dtype", contract_raw.get("model_dtype", "")
-            ),
-            kv_heads=_read_int(
-                problems, "engine_contract.kv_heads", contract_raw.get("kv_heads", 0)
-            ),
-            head_size=_read_int(
-                problems, "engine_contract.head_size", contract_raw.get("head_size", 0)
-            ),
-            hidden_layers=_read_int(
-                problems,
-                "engine_contract.hidden_layers",
-                contract_raw.get("hidden_layers", 0),
-            ),
-            attention_backend=_read_str(
-                problems,
-                "engine_contract.attention_backend",
-                contract_raw.get("attention_backend", ""),
-            ),
-            kv_cache_dtype=_read_str(
-                problems,
-                "engine_contract.kv_cache_dtype",
-                contract_raw.get("kv_cache_dtype", ""),
-            ),
-            cross_layers_blocks=contract_raw.get("cross_layers_blocks"),
-            hybrid_kv_cache_manager=contract_raw.get("hybrid_kv_cache_manager"),
-            connector=_read_str(
-                problems,
-                "engine_contract.connector",
-                contract_raw.get("connector", _contract_connector(engine_raw)),
-            ),
-            kv_role=_read_str(problems, "engine_contract.kv_role", contract_raw.get("kv_role", "")),
-            transfer_mode=_read_str(
-                problems,
-                "engine_contract.transfer_mode",
-                contract_raw.get("transfer_mode", ""),
-            ),
-            speculative_config=_read_str(
-                problems,
-                "engine_contract.speculative_config",
-                contract_raw.get("speculative_config", ""),
-            ),
-            enforce_handshake_compat=handshake,
-        )
-    calibration_path_value = _read_str(
+    hardware = _read_hardware(problems, raw.get("hardware"))
+    engine_contract = _read_contract(problems, raw.get("engine_contract"), sections["engine"])
+    calibration_path = _read_str(
         problems,
         "engine.first_token_calibration_path",
-        engine_raw.get("first_token_calibration_path", ""),
+        sections["engine"].get("first_token_calibration_path", ""),
     )
+    model = _read_str(problems, "model", raw["model"])
     cfg = FleetConfig(
-        model=_read_str(problems, "model", raw["model"]),
+        model=model,
         engines=engines,
         slo=slo,
         thresholds=thresholds,
-        monitor_interval_s=_read_float(
-            problems,
-            "controller.monitor_interval_s",
-            controller_raw.get("monitor_interval_s", 1.0),
-        ),
-        monitor_failure_limit=_read_int(
-            problems,
-            "controller.monitor_failure_limit",
-            controller_raw.get("monitor_failure_limit", 5),
-        ),
-        advisory=advisory,
-        admission=_read_str(
-            problems, "serving.admission", serving_raw.get("admission", "predictive")
-        ),
-        admission_margin=_read_float(
-            problems, "serving.admission_margin", serving_raw.get("admission_margin", 0.0)
-        ),
-        reactive_window_s=_read_float(
-            problems, "controller.reactive.window_s", reactive_raw.get("window_s", 120.0)
-        ),
-        reactive_evidence_span_s=_read_float(
-            problems,
-            "controller.reactive.evidence_span_s",
-            reactive_raw.get("evidence_span_s", 60.0),
-        ),
-        reactive_evidence_max_span_s=_read_float(
-            problems,
-            "controller.reactive.evidence_max_span_s",
-            reactive_raw.get("evidence_max_span_s", 120.0),
-        ),
-        reactive_evidence_min_arrivals=_read_int(
-            problems,
-            "controller.reactive.evidence_min_arrivals",
-            reactive_raw.get("evidence_min_arrivals", 10),
-        ),
-        reactive_demand_rise_tolerance=_read_float(
-            problems,
-            "controller.reactive.demand_rise_tolerance",
-            reactive_raw.get("demand_rise_tolerance", 0.25),
-        ),
-        reactive_confirmations=_read_int(
-            problems,
-            "controller.reactive.confirmations",
-            reactive_raw.get("confirmations", 2),
-        ),
-        reactive_utilization=_read_float(
-            problems,
-            "controller.reactive.utilization",
-            reactive_raw.get("utilization", 0.8),
-        ),
-        reactive_min_arrivals=_read_int(
-            problems,
-            "controller.reactive.min_arrivals",
-            reactive_raw.get("min_arrivals", 10),
-        ),
-        reactive_demand_floor=_read_float(
-            problems,
-            "controller.reactive.demand_floor",
-            reactive_raw.get("demand_floor", 0.5),
-        ),
-        reactive_movement_margin=_read_float(
-            problems,
-            "controller.reactive.movement_margin",
-            reactive_raw.get("movement_margin", 0.05),
-        ),
-        reactive_step_s=_read_float(
-            problems, "controller.reactive.step_s", reactive_raw.get("step_s", 5.0)
-        ),
-        reactive_decode_correction_min=_read_float(
-            problems,
-            "controller.reactive.decode_correction_min",
-            reactive_raw.get("decode_correction_min", 0.5),
-        ),
-        reactive_decode_correction_max=_read_float(
-            problems,
-            "controller.reactive.decode_correction_max",
-            reactive_raw.get("decode_correction_max", 2.0),
-        ),
-        reactive_decode_correction_alpha=_read_float(
-            problems,
-            "controller.reactive.decode_correction_alpha",
-            reactive_raw.get("decode_correction_alpha", 0.2),
-        ),
-        reactive_decode_correction_min_samples=_read_int(
-            problems,
-            "controller.reactive.decode_correction_min_samples",
-            reactive_raw.get("decode_correction_min_samples", 8),
-        ),
-        reactive_decode_recovery=_read_bool(
-            problems,
-            "controller.reactive.decode_recovery",
-            reactive_raw.get("decode_recovery", False),
-        ),
-        health_window_s=_read_float(
-            problems, "recovery.health.window_s", health_raw.get("window_s", 30.0)
-        ),
-        health_drift_band=_read_float(
-            problems, "recovery.health.drift_band", health_raw.get("drift_band", 2.0)
-        ),
-        health_min_samples=_read_int(
-            problems, "recovery.health.min_samples", health_raw.get("min_samples", 3)
-        ),
-        health_probation_windows=_read_int(
-            problems,
-            "recovery.health.probation_windows",
-            health_raw.get("probation_windows", 3),
-        ),
-        health_evict_windows=_read_int(
-            problems, "recovery.health.evict_windows", health_raw.get("evict_windows", 5)
-        ),
-        health_recovery_windows=_read_int(
-            problems,
-            "recovery.health.recovery_windows",
-            health_raw.get("recovery_windows", 3),
-        ),
-        health_probation_penalty_s=_read_float(
-            problems,
-            "recovery.health.probation_penalty_s",
-            health_raw.get("probation_penalty_s", 1.5),
-        ),
-        health_relative_band=_read_float(
-            problems,
-            "recovery.health.relative_band",
-            health_raw.get("relative_band", 1.5),
-        ),
-        eject_after=_read_int(problems, "recovery.eject_after", recovery_raw.get("eject_after", 3)),
-        readmit_every=_read_int(
-            problems, "recovery.readmit_every", recovery_raw.get("readmit_every", 10)
-        ),
-        liveness_every=_read_int(
-            problems, "recovery.liveness_every", recovery_raw.get("liveness_every", 10)
-        ),
-        liveness_misses=_read_int(
-            problems, "recovery.liveness_misses", recovery_raw.get("liveness_misses", 2)
-        ),
-        engine_restart_policy=_read_str(
-            problems,
-            "recovery.engine_restart_policy",
-            recovery_raw.get("engine_restart_policy", "individual"),
-        ),
-        tokenize_timeout_s=_read_float(
-            problems, "engine.tokenize_timeout_s", engine_raw.get("tokenize_timeout_s", 2.0)
-        ),
-        max_connections=_read_int(
-            problems, "serving.max_connections", serving_raw.get("max_connections", 768)
-        ),
         serving=serving,
-        control_connections=_read_int(
-            problems,
-            "engine.control_connections",
-            engine_raw.get("control_connections", 0),
-        ),
-        pool_timeout_s=_read_float(
-            problems, "engine.pool_timeout_s", engine_raw.get("pool_timeout_s", 5.0)
-        ),
-        connect_timeout_s=_read_float(
-            problems, "engine.connect_timeout_s", engine_raw.get("connect_timeout_s", 10.0)
-        ),
-        health_timeout_s=_read_float(
-            problems, "engine.health_timeout_s", engine_raw.get("health_timeout_s", 5.0)
-        ),
-        flip_history=_read_int(
-            problems, "controller.flip_history", controller_raw.get("flip_history", 1000)
-        ),
-        graceful_timeout_s=_read_float(
-            problems,
-            "serving.graceful_timeout_s",
-            serving_raw.get("graceful_timeout_s", 30.0),
-        ),
-        profiles_path=Path(
-            _read_str(problems, "profiles.path", profiles_raw.get("path", "runs/profiles.json"))
-        ),
-        request_timeout_s=_read_float(
-            problems,
-            "serving.request_timeout_s",
-            serving_raw.get("request_timeout_s", 600.0),
-        ),
-        prefill_timeout_s=_read_float(
-            problems,
-            "serving.prefill_timeout_s",
-            serving_raw.get("prefill_timeout_s", 120.0),
-        ),
-        chars_per_token=_read_float(
-            problems, "engine.chars_per_token", engine_raw.get("chars_per_token", 3.8)
-        ),
-        tokenize=_read_bool(problems, "engine.tokenize", engine_raw.get("tokenize", True)),
-        engine_api_key_env=_read_str(
-            problems,
-            "engine.engine_api_key_env",
-            engine_raw.get("engine_api_key_env", ""),
-        ),
-        failure_quarantine_s=_read_float(
-            problems,
-            "recovery.failure_quarantine_s",
-            recovery_raw.get("failure_quarantine_s", 0.0),
-        ),
-        decode_read_timeout_s=_read_float(
-            problems,
-            "engine.decode_read_timeout_s",
-            engine_raw.get("decode_read_timeout_s", 10.0),
-        ),
-        first_token_timeout_s=_read_float(
-            problems,
-            "engine.first_token_timeout_s",
-            engine_raw.get("first_token_timeout_s", 2.5),
-        ),
-        first_token_calibration_path=Path(calibration_path_value)
-        if calibration_path_value
-        else None,
-        state_path=Path(
-            _read_str(
-                problems,
-                "recovery.state_path",
-                recovery_raw.get("state_path", "runs/state.json"),
-            )
-        ),
-        resume=_read_bool(problems, "recovery.resume", recovery_raw.get("resume", False)),
-        min_prefill=min_prefill,
-        min_decode=min_decode,
-        backend=_read_str(problems, "engine.backend", engine_raw.get("backend", DEFAULT_BACKEND)),
-        connector=_read_str(problems, "engine.connector", engine_raw.get("connector", "")),
-        dialect=_read_str(problems, "engine.dialect", engine_raw.get("dialect", "")),
+        first_token_calibration_path=Path(calibration_path) if calibration_path else None,
         engine_contract=engine_contract,
         hardware=hardware,
         profile_validation=profile_validation,
+        **early,
+        **_read_fleet_fields(problems, sections, _FLEET_FIELDS),
     )
     if problems:
         raise ValueError(f"{path}: " + "; ".join(problems))
@@ -483,6 +105,137 @@ def load(path: str | Path) -> FleetConfig:
     cfg.validate(str(path))
     cfg.source_sha256 = hashlib.sha256(data).hexdigest()
     return cfg
+
+
+Reader = Callable[[list[str], str, object], Any]
+
+
+def _read_path(problems: list[str], name: str, value: object) -> Path:
+    return Path(_read_str(problems, name, str(value) if isinstance(value, Path) else value))
+
+
+def _read_fields(
+    problems: list[str],
+    section: str,
+    raw: Mapping[str, Any],
+    reads: Mapping[str, Reader],
+    defaults: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return each key of `reads` read from the `section` object, or its default when absent."""
+    return {
+        key: read(problems, f"{section}.{key}", raw.get(key, defaults[key]))
+        for key, read in reads.items()
+    }
+
+
+def _read_fleet_fields(
+    problems: list[str],
+    sections: Mapping[str, Mapping[str, Any]],
+    reads: tuple[tuple[str, str, Reader], ...],
+) -> dict[str, Any]:
+    """Return each `(field, section, read)` FleetConfig field, its key unprefixed in the section."""
+    values = {}
+    for field, section, read in reads:
+        key = field.removeprefix(_FIELD_PREFIX.get(section, ""))
+        values[field] = read(
+            problems, f"{section}.{key}", sections[section].get(key, _FLEET[field])
+        )
+    return values
+
+
+def _read_engines(problems: list[str], raw: object) -> list[EngineSpec]:
+    if not isinstance(raw, list):
+        problems.append("engines must be a list")
+        return []
+    engines = []
+    for k, e in enumerate(raw):
+        spec = _read_engine(problems, f"engines[{k}]", e)
+        if spec is not None:
+            engines.append(spec)
+    return engines
+
+
+def _read_slo(problems: list[str], raw: object) -> SLO:
+    if not isinstance(raw, dict):
+        problems.append("slo must be an object")
+        return SLO(ttft_s=0.0, tpot_s=0.0)
+    _check_unknown(problems, "slo", raw, _SLO_KEYS)
+    return SLO(
+        ttft_s=_read_float(problems, "slo.ttft_s", raw.get("ttft_s")),
+        tpot_s=_read_float(problems, "slo.tpot_s", raw.get("tpot_s")),
+        **_read_fields(
+            problems, "slo", raw, {"router_overhead_s": _read_float, "origin": _read_str}, _SLO
+        ),
+    )
+
+
+def _read_thresholds(problems: list[str], controller: dict) -> Thresholds:
+    raw = _read_nested_section(problems, controller, "thresholds", "controller.thresholds")
+    _check_unknown(problems, "controller.thresholds", raw, _THRESHOLD_KEYS)
+    return Thresholds(
+        **_read_fields(problems, "controller.thresholds", raw, _THRESHOLD_READS, _THRESHOLDS)
+    )
+
+
+def _read_serving(problems: list[str], raw: dict) -> ServingPolicy:
+    serving_keys = {f.name for f in fields(ServingPolicy)}
+    serving = ServingPolicy(**{k: v for k, v in raw.items() if k in serving_keys})
+    try:
+        serving.validate()
+    except ValueError as exc:
+        problems.append(str(exc))
+    return serving
+
+
+def _read_hardware(problems: list[str], raw: object) -> HardwareSpec | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        problems.append("hardware must be an object")
+        return None
+    _check_unknown(problems, "hardware", raw, _HARDWARE_KEYS)
+    accelerator = raw.get("accelerator")
+    if not isinstance(accelerator, str):
+        problems.append("hardware.accelerator must be a string")
+        accelerator = ""
+    return HardwareSpec(
+        accelerator=accelerator,
+        accelerators_per_engine=_read_int(
+            problems, "hardware.accelerators_per_engine", raw.get("accelerators_per_engine")
+        ),
+        tensor_parallel=_read_int(problems, "hardware.tensor_parallel", raw.get("tensor_parallel")),
+    )
+
+
+def _read_contract(
+    problems: list[str], raw: object, engine_raw: dict[str, Any]
+) -> EngineContract | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        problems.append("engine_contract must be an object")
+        return None
+    _check_unknown(problems, "engine_contract", raw, _ENGINE_CONTRACT_KEYS)
+    attested = attested_contract_fields(str(engine_raw.get("backend", _FLEET["backend"])))
+    # A backend without a handshake check leaves the field null.
+    handshake_checked = checks_handshake(attested)
+    handshake_raw = raw.get("enforce_handshake_compat", handshake_checked or None)
+    handshake = (
+        None
+        if handshake_raw is None and not handshake_checked
+        else _read_bool(problems, "engine_contract.enforce_handshake_compat", handshake_raw)
+    )
+    for name in CONTRACT_LAYOUT_FLAGS:
+        value = raw.get(name)
+        if value is not None and not isinstance(value, bool):
+            problems.append(f"engine_contract.{name} must be a boolean or null")
+    defaults = {**_CONTRACT, "connector": _contract_connector(engine_raw)}
+    return EngineContract(
+        **_read_fields(problems, "engine_contract", raw, _CONTRACT_READS, defaults),
+        cross_layers_blocks=raw.get("cross_layers_blocks"),
+        hybrid_kv_cache_manager=raw.get("hybrid_kv_cache_manager"),
+        enforce_handshake_compat=handshake,
+    )
 
 
 def _read_endpoint(problems: list[str], field: str, raw: object) -> str:
@@ -538,13 +291,13 @@ def _read_engine(
     problems.extend(f"{label} is missing {key!r}" for key in missing)
     if missing:
         return None
-    pin = e.get("pin", False)
+    pin = e.get("pin", _ENGINE["pin"])
     if not isinstance(pin, bool):
         problems.append(f"{label}.pin must be a boolean")
         return None
     iid = _read_str(problems, f"{label}.iid", e["iid"])
     url = _read_endpoint(problems, f"{label}.url", e["url"])
-    role_name = _read_str(problems, f"{label}.role", e.get("role", "decode"))
+    role_name = _read_str(problems, f"{label}.role", e.get("role", _ENGINE["role"].value))
     try:
         role = Role(role_name)
     except ValueError:
@@ -556,7 +309,9 @@ def _read_engine(
         role=role,
         pin=pin,
         attestation_url=_read_endpoint(
-            problems, f"{label}.attestation_url", e.get("attestation_url", "")
+            problems,
+            f"{label}.attestation_url",
+            e.get("attestation_url", _ENGINE["attestation_url"]),
         ),
         shared_device=_read_shared_device(problems, label, e.get("shared_device")),
     )
@@ -660,7 +415,7 @@ _HARDWARE_KEYS = {"accelerator", "accelerators_per_engine", "tensor_parallel"}
 
 def _contract_connector(engine_raw: dict[str, Any]) -> str:
     try:
-        backend = load_backend(str(engine_raw.get("backend", DEFAULT_BACKEND)))
+        backend = load_backend(str(engine_raw.get("backend", _FLEET["backend"])))
         name = str(engine_raw.get("connector", backend.default_connector))
         return backend.connector(name).contract_name
     except ValueError:
@@ -737,3 +492,119 @@ def _check_unknown(problems: list[str], name: str, raw: dict, known: set[str]) -
 def _unknown_keys(raw: dict) -> list[str]:
     unknown = sorted(k for k in raw if k not in _KNOWN_KEYS and not k.startswith("_"))
     return [f"unknown key {k!r} (a typo falls back to the default silently)" for k in unknown]
+
+
+_REACTIVE_KEYS = {
+    f.name.removeprefix("reactive_") for f in fields(FleetConfig) if f.name.startswith("reactive_")
+}
+_SECTION_KEYS = {
+    "controller": _CONTROLLER_KEYS,
+    "serving": _SERVING_KEYS,
+    "engine": _ENGINE_KEYS,
+    "recovery": _RECOVERY_KEYS,
+    "profiles": _PROFILE_KEYS,
+}
+_NESTED_SECTIONS = {
+    "controller.reactive": ("controller", "reactive", _REACTIVE_KEYS),
+    "recovery.health": ("recovery", "health", _HEALTH_KEYS),
+}
+# The prefix a FleetConfig field carries that its key in the section does not.
+_FIELD_PREFIX = {
+    "controller.reactive": "reactive_",
+    "recovery.health": "health_",
+    "profiles": "profiles_",
+}
+_SLO_READS: dict[str, Reader] = {"router_overhead_s": _read_float, "origin": _read_str}
+_THRESHOLD_READS: dict[str, Reader] = {
+    "expand": _read_float,
+    "shrink": _read_float,
+    "cooldown_s": _read_float,
+    "sustained_intervals": _read_int,
+    "dwell_s": _read_float,
+    "panic_ratio": _read_float,
+    "flip_resident_guard": _read_int,
+}
+_PROFILE_VALIDATION_READS: dict[str, Reader] = {
+    "max_decode_fit_mape": _read_float,
+    "max_decode_cv_mape": _read_float,
+}
+_CONTRACT_READS: dict[str, Reader] = {
+    "engine_version": _read_str,
+    "image_digest": _read_str,
+    "transfer_version": _read_str,
+    "connector_version": _read_int,
+    "model_architecture": _read_str,
+    "model_dtype": _read_str,
+    "kv_heads": _read_int,
+    "head_size": _read_int,
+    "hidden_layers": _read_int,
+    "attention_backend": _read_str,
+    "kv_cache_dtype": _read_str,
+    "connector": _read_str,
+    "kv_role": _read_str,
+    "transfer_mode": _read_str,
+    "speculative_config": _read_str,
+}
+# Read before the profile, hardware and contract sections, so their problems come first.
+_EARLY_FLEET_FIELDS: tuple[tuple[str, str, Reader], ...] = (
+    ("advisory", "controller", _read_bool),
+    ("min_prefill", "controller", _read_int),
+    ("min_decode", "controller", _read_int),
+)
+_FLEET_FIELDS: tuple[tuple[str, str, Reader], ...] = (
+    ("monitor_interval_s", "controller", _read_float),
+    ("monitor_failure_limit", "controller", _read_int),
+    ("admission", "serving", _read_str),
+    ("admission_margin", "serving", _read_float),
+    ("reactive_window_s", "controller.reactive", _read_float),
+    ("reactive_evidence_span_s", "controller.reactive", _read_float),
+    ("reactive_evidence_max_span_s", "controller.reactive", _read_float),
+    ("reactive_evidence_min_arrivals", "controller.reactive", _read_int),
+    ("reactive_demand_rise_tolerance", "controller.reactive", _read_float),
+    ("reactive_confirmations", "controller.reactive", _read_int),
+    ("reactive_utilization", "controller.reactive", _read_float),
+    ("reactive_min_arrivals", "controller.reactive", _read_int),
+    ("reactive_demand_floor", "controller.reactive", _read_float),
+    ("reactive_movement_margin", "controller.reactive", _read_float),
+    ("reactive_step_s", "controller.reactive", _read_float),
+    ("reactive_decode_correction_min", "controller.reactive", _read_float),
+    ("reactive_decode_correction_max", "controller.reactive", _read_float),
+    ("reactive_decode_correction_alpha", "controller.reactive", _read_float),
+    ("reactive_decode_correction_min_samples", "controller.reactive", _read_int),
+    ("reactive_decode_recovery", "controller.reactive", _read_bool),
+    ("health_window_s", "recovery.health", _read_float),
+    ("health_drift_band", "recovery.health", _read_float),
+    ("health_min_samples", "recovery.health", _read_int),
+    ("health_probation_windows", "recovery.health", _read_int),
+    ("health_evict_windows", "recovery.health", _read_int),
+    ("health_recovery_windows", "recovery.health", _read_int),
+    ("health_probation_penalty_s", "recovery.health", _read_float),
+    ("health_relative_band", "recovery.health", _read_float),
+    ("eject_after", "recovery", _read_int),
+    ("readmit_every", "recovery", _read_int),
+    ("liveness_every", "recovery", _read_int),
+    ("liveness_misses", "recovery", _read_int),
+    ("engine_restart_policy", "recovery", _read_str),
+    ("tokenize_timeout_s", "engine", _read_float),
+    ("max_connections", "serving", _read_int),
+    ("control_connections", "engine", _read_int),
+    ("pool_timeout_s", "engine", _read_float),
+    ("connect_timeout_s", "engine", _read_float),
+    ("health_timeout_s", "engine", _read_float),
+    ("flip_history", "controller", _read_int),
+    ("graceful_timeout_s", "serving", _read_float),
+    ("profiles_path", "profiles", _read_path),
+    ("request_timeout_s", "serving", _read_float),
+    ("prefill_timeout_s", "serving", _read_float),
+    ("chars_per_token", "engine", _read_float),
+    ("tokenize", "engine", _read_bool),
+    ("engine_api_key_env", "engine", _read_str),
+    ("failure_quarantine_s", "recovery", _read_float),
+    ("decode_read_timeout_s", "engine", _read_float),
+    ("first_token_timeout_s", "engine", _read_float),
+    ("state_path", "recovery", _read_path),
+    ("resume", "recovery", _read_bool),
+    ("backend", "engine", _read_str),
+    ("connector", "engine", _read_str),
+    ("dialect", "engine", _read_str),
+)

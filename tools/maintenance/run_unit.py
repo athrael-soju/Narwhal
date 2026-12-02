@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,6 +30,7 @@ from tools.maintenance import unit_weights
 ROOT = Path(__file__).resolve().parents[2]
 WEIGHTS_FILE = Path(unit_weights.__file__)
 MAX_JOBS = 4
+UNITTEST = (sys.executable, "-m", "unittest")
 WEIGH_FLOOR_S = 1.0
 
 # Lists each discovered module and its test count as JSON, in discovery order. A module that
@@ -167,11 +169,11 @@ def failures(output: str) -> str:
 
 def weigh(outputs: list[str]) -> dict[str, float]:
     """Each module's seconds, summed from the `--durations 0` lines of `outputs`."""
-    seconds: Counter[str] = Counter()
+    seconds: dict[str, float] = {}
     for output in outputs:
         for line in output.splitlines():
             if found := DURATION.match(line):
-                seconds[found[2]] += float(found[1])
+                seconds[found[2]] = seconds.get(found[2], 0.0) + float(found[1])
     return {module: round(value, 1) for module, value in seconds.items() if value >= WEIGH_FLOOR_S}
 
 
@@ -182,8 +184,10 @@ def write_weights(path: Path, weights: dict[str, float]) -> None:
     path.write_text(head + "WEIGHTS = {\n" + "".join(f'    "{m}": {s},\n' for m, s in rows) + "}\n")
 
 
-def run(shards: list[Shard], top: Path, logs: Path, extra: list[str]) -> list[tuple[int, str]]:
-    """Run each shard in its own process and return each one's exit status and output."""
+def run(
+    shards: list[Shard], top: Path, logs: Path, extra: list[str], runner: Sequence[str] = UNITTEST
+) -> list[tuple[int, str]]:
+    """Run each shard in its own `runner` process and return each one's exit status and output."""
     processes = []
     try:
         for index, shard in enumerate(shards):
@@ -191,7 +195,7 @@ def run(shards: list[Shard], top: Path, logs: Path, extra: list[str]) -> list[tu
             processes.append(
                 (
                     subprocess.Popen(
-                        [sys.executable, "-m", "unittest", *extra, *shard.modules],
+                        [*runner, *extra, *shard.modules],
                         cwd=top,
                         stdout=log,
                         stderr=subprocess.STDOUT,
@@ -211,6 +215,49 @@ def run(shards: list[Shard], top: Path, logs: Path, extra: list[str]) -> list[tu
         (process.returncode, (logs / f"shard-{index + 1}.log").read_text(errors="replace"))
         for index, (process, _) in enumerate(processes)
     ]
+
+
+def check(
+    shards: list[Shard], results: list[tuple[int, str]], expected: int, started: float
+) -> bool:
+    """Print each shard's outcome and the run's totals, and return whether every shard passed."""
+    ok = True
+    total: Counter[str] = Counter()
+    ran = 0
+    for index, (shard, (code, output)) in enumerate(zip(shards, results, strict=True)):
+        summary = summarize(output)
+        ran += summary.ran or 0
+        total.update(summary.counts)
+        problems = []
+        if summary.ran is None or summary.status is None:
+            problems.append("its process ended without a test summary")
+        elif summary.ran < shard.expected:
+            problems.append(f"it ran {summary.ran} of the {shard.expected} tests discovery found")
+        if code and summary.ok:
+            problems.append(f"its process exited {code} after its tests passed")
+        shard_ok = summary.ok and not problems
+        ok = ok and shard_ok
+        first = shard.heaviest + (
+            f" and {plural(len(shard.modules) - 1, 'more module')}"
+            if len(shard.modules) > 1
+            else ""
+        )
+        print(
+            f"shard {index + 1}/{len(shards)}: {plural(summary.ran or 0)} in "
+            f"{summary.seconds:.1f}s, {status_line(shard_ok, summary.counts)}: {first}"
+        )
+        for problem in problems:
+            print(f"  shard {index + 1} failed: {problem}")
+        if not shard_ok:
+            print(failures(output))
+    if ran < expected:
+        ok = False
+        print(f"The shards ran {ran} tests; discovery found {expected}.")
+    print("-" * 70)
+    print(f"Ran {plural(ran)} in {time.monotonic() - started:.3f}s")
+    print()
+    print(status_line(ok, total))
+    return ok
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -249,45 +296,10 @@ def main(argv: list[str] | None = None) -> int:
             print("Interrupted; the shards were stopped.")
             return 130
 
-    ok = True
-    total: Counter[str] = Counter()
-    ran = 0
-    for index, (shard, (code, output)) in enumerate(zip(shards, results, strict=True)):
-        summary = summarize(output)
-        ran += summary.ran or 0
-        total.update(summary.counts)
-        problems = []
-        if summary.ran is None or summary.status is None:
-            problems.append("its process ended without a test summary")
-        elif summary.ran < shard.expected:
-            problems.append(f"it ran {summary.ran} of the {shard.expected} tests discovery found")
-        if code and summary.ok:
-            problems.append(f"its process exited {code} after its tests passed")
-        shard_ok = summary.ok and not problems
-        ok = ok and shard_ok
-        first = shard.heaviest + (
-            f" and {plural(len(shard.modules) - 1, 'more module')}"
-            if len(shard.modules) > 1
-            else ""
-        )
-        print(
-            f"shard {index + 1}/{len(shards)}: {plural(summary.ran or 0)} in "
-            f"{summary.seconds:.1f}s, {status_line(shard_ok, summary.counts)}: {first}"
-        )
-        for problem in problems:
-            print(f"  shard {index + 1} failed: {problem}")
-        if not shard_ok:
-            print(failures(output))
-    if ran < expected:
-        ok = False
-        print(f"The shards ran {ran} tests; discovery found {expected}.")
+    ok = check(shards, results, expected, started)
     if args.weigh:
         write_weights(WEIGHTS_FILE, weigh([output for _, output in results]))
         print(f"Wrote {WEIGHTS_FILE}")
-    print("-" * 70)
-    print(f"Ran {plural(ran)} in {time.monotonic() - started:.3f}s")
-    print()
-    print(status_line(ok, total))
     return 0 if ok else 1
 
 

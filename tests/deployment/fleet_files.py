@@ -9,9 +9,9 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from unittest.mock import patch
 
-from narwhal.deployment import fleet_spec
-from narwhal.deployment.hosts import write_private
-from narwhal.dev import cli
+from narwhal import command
+from narwhal.deployment.spec import fleet_spec
+from narwhal.files import write_private
 from tests.deployment import env_fleets
 
 _NO_FILE = ("init", "cache-groups")
@@ -74,7 +74,7 @@ def main(arguments: Sequence[str]) -> int:
 
             stack.enter_context(patch.object(fleet_spec, "load", load))
         stack.enter_context(patch.dict(os.environ, kept, clear=True))
-        return cli.main(words)
+        return command.main(words)
 
 
 def controller_main(arguments: Sequence[str]) -> int:
@@ -91,4 +91,4 @@ def controller_main(arguments: Sequence[str]) -> int:
         patch.object(fleet_spec, "load", load),
         patch.dict(os.environ, fleet_spec.workstation(os.environ), clear=True),
     ):
-        return cli.main(words)
+        return command.main(words)

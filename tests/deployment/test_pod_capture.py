@@ -12,12 +12,11 @@ from narwhal.deployment.attestation_contract import capture as capture_module
 from narwhal.deployment.attestation_contract import pod_engine, sidecar
 from narwhal.deployment.attestation_contract.capture import CaptureFailed, published_attempt
 from narwhal.deployment.attestation_contract.document import attested
-from narwhal.deployment.hosts import replace_private
 from narwhal.deployment.launch_engine import kubernetes, pod
 from narwhal.deployment.launch_engine.check import read_checked
 from narwhal.deployment.launch_engine.plan import API_KEY_ENV
-from narwhal.deployment.launch_engine.runtime import digest
 from narwhal.engines.pod_identity import PodIdentity
+from narwhal.files import digest, replace_private
 from tests.backends.contract import CONTAINER_STARTED_S, LiveContainer, fixtures, prepared
 from tests.deployment.pod_fixtures import (
     ENGINE_PID,

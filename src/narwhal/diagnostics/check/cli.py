@@ -14,7 +14,7 @@ from ...cli_support import add_tool_metrics_argument, add_version_argument, tool
 from ...config import FleetConfig
 from ...contracts import manifest
 from ...observability.tools import ToolActivity, serve_tool_metrics
-from ...profiling.calibration import calibrate
+from ...profiling.probe.calibrate import calibrate
 from .evidence import verify_directed_kv_evidence
 from .preflight import run
 
@@ -170,7 +170,7 @@ def _main(argv: list[str]) -> int:
     if args.evidence_out is not None:
         results.add_artifact("directed_kv_evidence", args.evidence_out)
     metrics_url = tool_metrics_url(ap, args.metrics_url) if args.verify_evidence is None else None
-    from ...cli_errors import failure
+    from ...cli_support import failure
 
     try:
         cfg = FleetConfig.load(args.fleet)

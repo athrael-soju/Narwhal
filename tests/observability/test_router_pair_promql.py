@@ -4,21 +4,12 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
-import subprocess
-import tempfile
 import unittest
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from narwhal.observability.stack import artifacts
-from tests.observability.test_engine_state_promql import (
-    RUN_TIMEOUT_S,
-    SHIPPED,
-    STALLED,
-    UNAVAILABLE,
-    promtool,
-)
+from tests.observability import promtool
+from tests.observability.promql_rules import SHIPPED, samples_test
 
 STEP = 5
 LENGTH = 1200
@@ -176,47 +167,22 @@ def wave_hold() -> list[Router]:
 
 
 class PromtoolCase(unittest.TestCase):
-    # Set when Docker fails to run promtool in time, so the remaining cases skip at once.
-    docker_stalled = False
-
     def run_promtool(self, routers: list[Router], tests: list[str]) -> None:
-        if PromtoolCase.docker_stalled:
-            self.skipTest(STALLED)
-        with tempfile.TemporaryDirectory() as folder:
-            command = promtool(Path(folder))
-            if command is None:
-                self.skipTest(UNAVAILABLE)
-            shutil.copy(artifacts.BASE / "prometheus-alerts.yml", Path(folder) / "alerts.yml")
-            lines = [
-                "rule_files: [alerts.yml]",
-                "evaluation_interval: 15s",
-                "tests:",
-                f"  - interval: {STEP}s",
-                "    input_series:",
-            ]
-            for router in routers:
-                for name, cells in router.cells().items():
-                    lines += [
-                        f"      - series: {json.dumps(name)}",
-                        f"        values: {' '.join(cells)!r}",
-                    ]
-            lines += tests
-            path = Path(folder) / "pair_test.yml"
-            path.write_text("\n".join(lines) + "\n")
-            try:
-                result = subprocess.run(
-                    [*command, "test", "rules", str(path)],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    timeout=RUN_TIMEOUT_S,
-                )
-            except subprocess.TimeoutExpired:
-                if command[0] != "docker":
-                    raise
-                PromtoolCase.docker_stalled = True
-                self.skipTest(STALLED)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = [
+            "rule_files: [alerts.yml]",
+            "evaluation_interval: 15s",
+            "tests:",
+            f"  - interval: {STEP}s",
+            "    input_series:",
+        ]
+        for router in routers:
+            for name, cells in router.cells().items():
+                lines += [
+                    f"      - series: {json.dumps(name)}",
+                    f"        values: {' '.join(cells)!r}",
+                ]
+        lines += tests
+        promtool.check_rules(self, "\n".join(lines) + "\n", promtool.ALERT_FILES)
 
 
 def expr_test(expr: str, at: int, value: float | None) -> list[str]:
@@ -228,18 +194,6 @@ def expr_test(expr: str, at: int, value: float | None) -> list[str]:
     ]
     if value is not None:
         lines += ["          - labels: '{}'", f"            value: {value}"]
-    return lines
-
-
-def samples_test(expr: str, at: int, expected: dict[str, float]) -> list[str]:
-    """Expect `expr` at `at` seconds to return exactly the `expected` labelled samples."""
-    lines = [
-        f"      - expr: {json.dumps(expr)}",
-        f"        eval_time: {at}s",
-        "        exp_samples:" + ("" if expected else " []"),
-    ]
-    for labels, value in sorted(expected.items()):
-        lines += [f"          - labels: {json.dumps(labels)}", f"            value: {value}"]
     return lines
 
 

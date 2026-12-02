@@ -13,6 +13,7 @@ import re
 import stat
 import sys
 import time
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,8 +22,11 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from narwhal.files import write_private
+
+from .. import redaction
 from ..contracts import DIAGNOSTIC_BUNDLE, versioned
-from ..provenance import _version, source_digest
+from ..provenance import source_digest, version
 
 SNAPSHOTS = (
     ("health", "/health"),
@@ -33,17 +37,6 @@ SNAPSHOTS = (
 )
 DIAGNOSTIC_HEADERS = {"x-narwhal-diagnostic": "true"}
 _REQUEST_FILES = {"journal.jsonl", "completion.json"}
-_SECRET_KEY = re.compile(
-    r"(?:password|passwd|secret|token|api[_-]?key|authorization|private[_-]?key|credential)",
-    re.I,
-)
-# Field names are matched in snake case, so `engineKey` reads as `engine_key`.
-_SECRET_FIELD = re.compile(
-    r"(?:^|[_-])(?:password[s]?|passwd|secret|token|api[_-]?key|authorization|"
-    r"private[_-]?key|credential[s]?|access[_-]?key|engine[_-]?key)$",
-    re.I,
-)
-_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _REQUEST_KEY = re.compile(
     r"^(?:messages|prompt|content|completion|request_body|response_body|text|input|output)$",
     re.I,
@@ -53,92 +46,45 @@ _SENSITIVE_TEXT = re.compile(
     r"authorization|private[_-]?key|credential[s]?|access[_-]?key|engine[_-]?key)[\"']?"
     r"\s*[:=]\s*)"
 )
+_BASIC = re.compile(r"(?i)\b(basic\s+)[^\s\"']+")
 _REQUEST_TEXT = re.compile(
     r"(?i)(?:\b(?:messages|prompt|content|completion|request_body|response_body|text|input|"
     r"output)[\"']?\s*[:=]\s*)"
 )
-_REDACTED = "[REDACTED]"
-
-
-def _secret_field(name: str) -> bool:
-    """Return whether a field or argument name holds a credential, in any of its spellings."""
-    return bool(_SECRET_FIELD.search(_CAMEL_BOUNDARY.sub("_", name)))
 
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-class Redactor:
-    """Remove credential values while retaining their environment-variable references."""
+class Redactor(redaction.Redactor):
+    """Remove credentials, and request content unless it is included, from exported sources."""
+
+    every_env_reference = True
+    every_field_type = True
 
     def __init__(self, include_request_content: bool) -> None:
+        super().__init__()
         self.include_request_content = include_request_content
-        self.secrets = {
-            value for name, value in os.environ.items() if value and _SECRET_KEY.search(name)
-        }
 
-    def references(self, value: Any) -> None:
-        """Resolve credential references solely to remove those values from exports."""
-        if isinstance(value, dict):
-            for key, item in value.items():
-                if str(key).endswith("_env") and isinstance(item, str):
-                    if secret := os.environ.get(item):
-                        self.secrets.add(secret)
-                elif _secret_field(str(key)) and isinstance(item, str) and item:
-                    self.secrets.add(item)
-                self.references(item)
-        elif isinstance(value, list):
-            for item in value:
-                self.references(item)
-
-    def text(self, value: str) -> str:
-        """Scrub known values, authorization headers and URL credentials from text."""
+    def text(self, value: str, extra: Iterable[str] = ()) -> str:
+        """Scrub text, which ends at its first labelled credential or request field."""
         if match := _SENSITIVE_TEXT.search(value):
-            value = value[: match.start()] + _REDACTED
+            value = value[: match.start()] + redaction.REDACTED
         if not self.include_request_content and (match := _REQUEST_TEXT.search(value)):
-            value = value[: match.start()] + _REDACTED
-        for secret in sorted(self.secrets, key=len, reverse=True):
-            value = value.replace(secret, _REDACTED)
-        value = re.sub(r"(?i)(https?://)[^\s/@]+@", r"\1[REDACTED]@", value)
-        value = re.sub(r"(?i)\b(Bearer|Basic)\s+[^\s\"']+", r"\1 [REDACTED]", value)
-        value = re.sub(
-            r"(?i)([?&](?:api[_-]?key|token|password|secret|credential)=)[^&\s\"']+",
-            r"\1[REDACTED]",
-            value,
-        )
-        return value
+            value = value[: match.start()] + redaction.REDACTED
+        return _BASIC.sub(r"\1" + redaction.REDACTED, super().text(value, extra))
 
-    def value(self, value: Any) -> Any:
+    def value(self, value: Any, keep: Callable[[str, str], bool] | None = None) -> Any:
         """Scrub structured fields and request bodies under the selected inclusion policy."""
-        if isinstance(value, dict):
-            result = {}
-            for key, item in value.items():
-                if str(key).endswith("_env") and isinstance(item, str):
-                    result[key] = item
-                elif _secret_field(str(key)) or (
-                    not self.include_request_content and _REQUEST_KEY.fullmatch(str(key))
-                ):
-                    result[key] = _REDACTED
-                else:
-                    result[key] = self.value(item)
-            return result
-        if isinstance(value, list):
-            result_list = []
-            hide_next = False
-            for item in value:
-                if hide_next:
-                    result_list.append(_REDACTED)
-                    hide_next = False
-                else:
-                    result_list.append(self.value(item))
-                    hide_next = (
-                        isinstance(item, str)
-                        and item.startswith("--")
-                        and _secret_field(item.removeprefix("--"))
-                    )
-            return result_list
-        return self.text(value) if isinstance(value, str) else value
+        if isinstance(value, dict) and not self.include_request_content:
+            value = {
+                key: redaction.REDACTED
+                if _REQUEST_KEY.fullmatch(str(key)) and not str(key).endswith("_env")
+                else item
+                for key, item in value.items()
+            }
+        return super().value(value, keep)
 
     def body(self, data: bytes) -> bytes:
         """Redact JSON and JSONL fields, retaining safe prefixes of malformed text."""
@@ -156,25 +102,12 @@ class Redactor:
                         matches.append(_REQUEST_TEXT.search(line))
                     sensitive = [match.start() for match in matches if match is not None]
                     if sensitive:
-                        rows.append(self.text(line[: min(sensitive)]) + _REDACTED)
+                        rows.append(self.text(line[: min(sensitive)]) + redaction.REDACTED)
                         break
                     rows.append(self.text(line))
             return ("\n".join(rows) + ("\n" if text.endswith("\n") else "")).encode()
         self.references(value)
         return (json.dumps(self.value(value), indent=2, ensure_ascii=False) + "\n").encode()
-
-
-def _write(path: Path, data: bytes) -> None:
-    created = False
-    try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        created = True
-        with os.fdopen(descriptor, "wb") as output:
-            output.write(data)
-    except BaseException:
-        if created:
-            path.unlink(missing_ok=True)
-        raise
 
 
 def _credential_file(path: Path) -> bool:
@@ -293,7 +226,7 @@ async def collect(
             "started_at": _now(),
             "package": {
                 "name": "narwhal-inference",
-                "version": _version(),
+                "version": version(),
                 "source": source_digest(),
             },
             "policy": {
@@ -355,7 +288,7 @@ async def collect(
         name = f"{len(manifest['sources']):04d}-{suffix}"
         exported = redactor.body(body)
         try:
-            _write(output / name, exported)
+            write_private(output / name, exported)
         except OSError as exc:
             row.update(status="write_error", error=redactor.text(str(exc)))
         else:
@@ -445,7 +378,7 @@ async def collect(
         for key in ("source", "error", "content_type"):
             if key in row:
                 row[key] = redactor.text(row[key])
-    _write(output / "manifest.json", (json.dumps(manifest, indent=2) + "\n").encode())
+    write_private(output / "manifest.json", (json.dumps(manifest, indent=2) + "\n").encode())
     return manifest
 
 

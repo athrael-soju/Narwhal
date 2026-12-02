@@ -24,18 +24,40 @@ from unittest.mock import patch
 
 import httpx2
 
-from narwhal.deployment import (
-    fleet_resource,
-    kubernetes_gate,
-    kubernetes_objects,
-    kubernetes_target,
-)
-from narwhal.deployment.hosts import Host, write_private
+from narwhal.deployment import kubernetes_gate
+from narwhal.deployment.capacity import cache_groups, fabric
+from narwhal.deployment.kubernetes import cluster as cluster_client
+from narwhal.deployment.kubernetes import objects as kubernetes_objects
+from narwhal.deployment.kubernetes import placement as kubernetes_placement
+from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
+from narwhal.deployment.kubernetes.target import credentials
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.kubernetes.target import engines as kubernetes_engines
+from narwhal.deployment.kubernetes.target import measurement as kubernetes_measurement
+from narwhal.deployment.kubernetes.target import nodes as kubernetes_nodes
+from narwhal.deployment.kubernetes.target import routers as target_routers
+from narwhal.deployment.launch_engine import engine_set
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.launch_engine.backend import launcher
-from narwhal.deployment.role_env import helpers, write_environment
+from narwhal.deployment.pipeline import target_stages
+from narwhal.deployment.spec.fleet_resource import crd as fleet_resource_crd
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.hosts import Host
+from narwhal.deployment.spec.role_env import helpers, write_environment
+from narwhal.files import write_private
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV, token_problem
 from narwhal.runtime.kubernetes_api import ApiClient, Connection
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV, token_problem
+from tests.deployment import fabric_doubles
+from tests.fixtures import Clock
+from tools.maintenance.fake_cluster import (
+    CONTROL_SECRET_KEY,
+    CONTROL_SECRET_NAME,
+    IMAGE,
+    NAMESPACE,
+    NODES,
+    RDMA,
+    TREE,
+)
 
 
 def _clone(value: Any) -> Any:
@@ -209,19 +231,6 @@ NODE_READY = {"type": "Ready", "status": "True"}
 
 
 START = datetime(2026, 11, 27, 10, 0, tzinfo=UTC).timestamp()
-
-
-class Clock:
-    """The cluster's time, in seconds since the epoch. Tests move it with `advance`."""
-
-    def __init__(self, start: float = START) -> None:
-        self.now = start
-
-    def __call__(self) -> float:
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        self.now += seconds
 
 
 def _time(seconds: float) -> str:
@@ -1250,7 +1259,7 @@ class ObjectStore:
     def __init__(
         self, clock: Callable[[], float] | None = None, kinds: Sequence[Kind] = KINDS
     ) -> None:
-        self.clock = clock or Clock()
+        self.clock = clock or Clock(START)
         self._lock = threading.RLock()
         self._objects: dict[Kind, dict[tuple[str, str], dict]] = {}
         self._kinds: dict[tuple[str, str], Kind] = {}
@@ -3077,23 +3086,15 @@ def _pod_ready(pod: Mapping[str, Any]) -> bool:
     return any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions)
 
 
-NAMESPACE = "fleet"
-NODES = {"engine-1": "gpu-a", "engine-2": "gpu-b"}
-IMAGE = "registry.example/engine@sha256:" + "e" * 64
 NARWHAL_IMAGE = "registry.example/narwhal@sha256:" + "a" * 64
-FABRIC_IMAGE = "registry.example/fabric@sha256:" + "b" * 64
 HAPROXY_IMAGE = "registry.example/haproxy@sha256:" + "c" * 64
-TREE = "f" * 64
 # The engine API key, which only the Secret holds: 47 base64url characters.
 SECRET = "engine-key-value-" + "k" * 30
 CHART = Path(__file__).resolve().parents[2] / "deploy/helm/narwhal"
 SECRET_NAME = "engine-key-v1"
 SECRET_KEY = "api-key"
 CONTROL_SECRET = "c7" * 32
-CONTROL_SECRET_NAME = "router-token-v1"
-CONTROL_SECRET_KEY = "token"
 GPU = "gpu.example.com/gpu"
-RDMA = "rdma.example.com/hca"
 STATE_CLAIM = "narwhal-state"
 ENGINE_ACCOUNT = "narwhal-engine"
 SIDECAR_USER = 10002
@@ -3111,10 +3112,6 @@ ENGINE_CALLERS = {
 COMPONENT = "app.kubernetes.io/component"
 CLUSTER_NODES = (*NODES.values(), "gpu-c", "cpu-a")
 SERVER = "https://kubernetes.stub"
-
-
-def keyed_kinds() -> set[str]:
-    return set(kubernetes_objects.CREDENTIAL_KINDS)
 
 
 def environment() -> dict[str, str]:
@@ -3297,7 +3294,7 @@ def _ignored(spec: Mapping[str, Any], pod: Mapping[str, Any]) -> bool:
 
 class Rig:
     def __init__(self, root: Path) -> None:
-        from tests.deployment import fleet_fixtures
+        from tools.maintenance import fleet_fixtures
 
         self.root = root
         self.store = ObjectStore()
@@ -3307,7 +3304,7 @@ class Rig:
             if name.startswith("gpu-"):
                 document["status"]["allocatable"] = {GPU: "2", RDMA: "2"}
             self.store.put(document)
-        self.store.define_crd(fleet_resource.crd())
+        self.store.define_crd(fleet_resource_crd.crd())
         fleet = fleet_fixtures.fleet()
         fleet["metadata"].pop("uid")
         fleet["spec"]["engines"]["launch"] = [
@@ -3337,7 +3334,7 @@ class Rig:
             "runAsUser": 10001,
             "runAsGroup": 10001,
         }
-        self.env = kubernetes_target.settings_env(self.fleet, self.settings)
+        self.env = kubernetes_rollout.settings_env(self.fleet, self.settings)
         self.store.kubelet = self.kubelet
         self.store.validators.setdefault(JOB, []).append(self._created)
         for kind in (STATEFUL_SET, DEPLOYMENT):
@@ -3383,8 +3380,8 @@ class Rig:
             sleep=lambda seconds: None,
         )
 
-    def cluster(self, env: Mapping[str, str], logs: Path) -> kubernetes_target.ApiCluster:
-        return kubernetes_target.ApiCluster(self._client)
+    def cluster(self, env: Mapping[str, str], logs: Path) -> cluster_client.ApiCluster:
+        return cluster_client.ApiCluster(self._client)
 
     def tick(self, seconds: float) -> None:
         if self.on_tick is not None:
@@ -3411,9 +3408,9 @@ class Rig:
 
     def _elect(self) -> None:
         running = {}
-        for name in kubernetes_target.ROUTERS:
+        for name in target_routers.ROUTERS:
             pod = self.store._objects[POD].get((NAMESPACE, name))
-            identity = kubernetes_target.container_identity(pod or {}, "router")
+            identity = kubernetes_rollout.container_identity(pod or {}, "router")
             if pod is not None and identity is not None and _pod_ready(pod):
                 running[name] = (name, pod["metadata"]["uid"], identity["container_id"])
         if not self.elect or not running or self.holder in running.values():
@@ -3518,7 +3515,7 @@ class Rig:
 
     def gate_outcome(self, entry: Mapping[str, Any]) -> Exit:
         routers = all(
-            name in self.pods and _pod_ready(self.pods[name]) for name in kubernetes_target.ROUTERS
+            name in self.pods and _pod_ready(self.pods[name]) for name in target_routers.ROUTERS
         )
         unreachable = entry["kind"] == "router-check" and not routers
         unauthorized = not self._keyed(entry)
@@ -3641,7 +3638,7 @@ class Rig:
     def key_hmacs(self, entry: Mapping[str, Any]) -> dict[str, Any]:
         salt = bytes.fromhex(self.files(entry)["salt"].decode())
         reported: dict[str, Any] = {"hmac_sha256": self.secret_hmac(self.secret, salt)}
-        reported[kubernetes_target.ENGINE_KEY_WEAK] = token_problem(self.secret_value()) is not None
+        reported[credentials.ENGINE_KEY_WEAK] = token_problem(self.secret_value()) is not None
         reference = (entry["env"].get(ROUTER_TOKEN_ENV) or {}).get("valueFrom", {})
         if reference.get("secretKeyRef") == self.control_secret:
             reported["control_hmac_sha256"] = self.secret_hmac(self.control_secret, salt)
@@ -3667,11 +3664,11 @@ class Rig:
         kind = entry["kind"]
         if kind == "fabric-probe":
             ports = "".join(
-                f"{kubernetes_target.LISTENING} {port:04X}\n"
+                f"{kubernetes_placement.LISTENING} {port:04X}\n"
                 for port in self.listening.get(entry["node"], ())
             )
             interfaces = 'narwhal-interfaces [{"ifname": "fabric0"}]\n'
-            return f"{interfaces}{ports}{kubernetes_target.LISTENING_DONE}\n"
+            return f"{interfaces}{ports}{kubernetes_placement.LISTENING_DONE}\n"
         if kind == "fabric-server":
             return "narwhal-listening\nserver done\n"
         if kind == "fabric-client":
@@ -3708,35 +3705,41 @@ class Rig:
             stack.enter_context(patch.object(target, "_clock", self.store.clock))
             stack.enter_context(
                 patch.object(
-                    target.kubernetes_objects,
+                    kubernetes_objects,
                     "routers",
                     functools.partial(placed_routers, self),
                 )
             )
             stack.enter_context(
-                patch.object(target.KubernetesDeployment, "_write_records", _write_records)
+                patch.object(kubernetes_nodes.Nodes, "_write_records", _write_records)
             )
             stack.enter_context(
-                patch.object(target.engine_set, "statefulset_values", self.statefulset_values)
+                patch.object(engine_set, "statefulset_values", self.statefulset_values)
             )
-            engine_objects = target.KubernetesDeployment.engine_objects
+            engine_objects = kubernetes_engines.Engines.engine_objects
 
-            def engines(deployment: target.KubernetesDeployment) -> list[dict]:
-                self.engine_image = deployment.env.get("NARWHAL_ENGINE_IMAGE") or IMAGE
-                return engine_objects(deployment)
+            def engines(stages: kubernetes_engines.Engines) -> list[dict]:
+                self.engine_image = stages.deployment.env.get("NARWHAL_ENGINE_IMAGE") or IMAGE
+                return engine_objects(stages)
 
+            stack.enter_context(patch.object(kubernetes_engines.Engines, "engine_objects", engines))
+            stack.enter_context(patch.object(cache_groups, "derive", self.derive))
+            stack.enter_context(patch.object(fabric, "load", self.load_fabric))
+            stack.enter_context(patch.object(fabric, "budget", self.budget))
+            stack.enter_context(patch.object(fabric, "qualify_edge", self.qualify_edge))
+            stack.enter_context(patch.object(fabric, "observe", self.observe))
             stack.enter_context(
-                patch.object(target.KubernetesDeployment, "engine_objects", engines)
+                patch.object(target_stages.AttestationDocument, "load", fabric_doubles.document)
             )
-            stack.enter_context(patch.object(target.cache_groups, "derive", self.derive))
-            stack.enter_context(patch.object(target.fabric, "load", self.load_fabric))
-            stack.enter_context(patch.object(target.fabric, "budget", self.budget))
-            stack.enter_context(patch.object(target.fabric, "qualify_edge", self.qualify_edge))
-            stack.enter_context(patch.object(target.fabric, "observe", self.observe))
-            stack.enter_context(patch.object(target.AttestationDocument, "load", _document))
-            stack.enter_context(patch.object(target, "launch_digest", lambda c, launch: "binding"))
-            stack.enter_context(patch.object(target, "plan_launcher", lambda plan: _Registration()))
-            stack.enter_context(patch.object(target, "CacheRegistration", _Registration))
+            stack.enter_context(
+                patch.object(target_stages, "launch_digest", lambda c, launch: "binding")
+            )
+            stack.enter_context(
+                patch.object(kubernetes_measurement, "plan_launcher", lambda plan: _Registration())
+            )
+            stack.enter_context(
+                patch.object(kubernetes_measurement, "CacheRegistration", _Registration)
+            )
             yield
 
     def statefulset_values(self, runs: Sequence[Path]) -> dict:
@@ -3769,7 +3772,7 @@ class Rig:
                 "initContainers": [],
                 "containers": [
                     {
-                        "name": kubernetes_target.ENGINE_CONTAINER,
+                        "name": kubernetes_engines.ENGINE_CONTAINER,
                         "image": None,
                         "resources": None,
                         "env": [{"name": "VLLM_API_KEY", "valueFrom": key}],
@@ -3780,7 +3783,7 @@ class Rig:
                         },
                     },
                     {
-                        "name": kubernetes_target.SIDECAR_CONTAINER,
+                        "name": kubernetes_engines.SIDECAR_CONTAINER,
                         "image": NARWHAL_IMAGE,
                         "env": [{"name": "NARWHAL_ENGINE_KEY", "valueFrom": key}],
                         "securityContext": {
@@ -3820,9 +3823,13 @@ class Rig:
             }
         ]
 
-    def observe(self, plan, shell, edge) -> list[_Observation]:
+    def observe(self, plan, shell, edge) -> list[fabric_doubles.Observation]:
         self.calls[f"observe[{edge.name}]"] += 1
-        return [_Observation(_Sample("a-to-b"), self.routes.setdefault(edge.name, "route-1"))]
+        return [
+            fabric_doubles.Observation(
+                fabric_doubles.Sample("a-to-b"), self.routes.setdefault(edge.name, "route-1")
+            )
+        ]
 
 
 def _rbac(request: httpx2.Request) -> tuple[str, str, str]:
@@ -3866,7 +3873,7 @@ def placed_routers(
     return documents
 
 
-def _write_records(self: kubernetes_target.KubernetesDeployment, context, observations) -> None:
+def _write_records(self: kubernetes_nodes.Nodes, context, observations) -> None:
     config = context.directory / "config"
     config.mkdir(mode=0o700)
     package = context.directory / "package"
@@ -3911,67 +3918,22 @@ class _Registration:
 class _Plan:
     def __init__(self, hosts: list[Host], groups: list[dict], launch: Path) -> None:
         self.hosts = hosts
-        self.groups = [_Group(tuple(group["roles"])) for group in groups]
+        self.groups = [fabric_doubles.Group(tuple(group["roles"])) for group in groups]
         self.engines = {role: _Engine(launch) for host in hosts for role in host.roles}
         self.layouts: dict[str, bytes] = {}
         self.transfers: dict[str, dict] = {}
         self.workload = None
 
-    def group(self, role: str) -> _Group:
+    def group(self, role: str) -> fabric_doubles.Group:
         return next(group for group in self.groups if role in group.roles)
 
-    def edges(self) -> tuple[_Edge, ...]:
-        return tuple(_Edge(a, b) for a in self.hosts for b in self.hosts if a != b)
+    def edges(self) -> tuple[fabric_doubles.Edge, ...]:
+        return tuple(fabric_doubles.Edge(a, b) for a in self.hosts for b in self.hosts if a != b)
 
 
 @dataclass(frozen=True)
 class _Engine:
     launch: Path
-
-
-@dataclass(frozen=True)
-class _Group:
-    roles: tuple[str, ...]
-
-    @property
-    def name(self) -> str:
-        return self.roles[0]
-
-
-@dataclass(frozen=True)
-class _Edge:
-    source: Host
-    destination: Host
-
-    @property
-    def name(self) -> str:
-        return f"{self.source.id}-to-{self.destination.id}"
-
-
-@dataclass(frozen=True)
-class _Sample:
-    name: str
-
-
-@dataclass(frozen=True)
-class _Observation:
-    sample: _Sample
-    fingerprint: str
-
-
-@dataclass(frozen=True)
-class _Document:
-    launch: dict
-    contract: Any
-
-
-class _Contract:
-    def fields(self) -> dict:
-        return {"engine": "contract"}
-
-
-def _document(path: Path) -> _Document:
-    return _Document(json.loads(Path(path).read_text())["launch"], _Contract())
 
 
 def unpack(config_map: Mapping[str, Any]) -> dict[str, bytes]:

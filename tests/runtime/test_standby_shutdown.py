@@ -1,68 +1,18 @@
 import asyncio
 import contextlib
 import json
-import tempfile
 import time
 import unittest
-from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import httpx
 
-from narwhal.config import SLO, EngineSpec, FleetConfig
-from narwhal.profiling.generation import GenerationEvidence
-from narwhal.profiling.model import Profile
-from narwhal.profiling.store import ProfileStore
 from narwhal.runtime import state
 from narwhal.runtime.lease import FileLease
 from narwhal.runtime.standby import lease_role, standby_loop
 from narwhal.serving.app import create_app
-from narwhal.types import Role
 from tests import CONTROL_TOKEN, handoff_response
-
-
-class FleetCase(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
-        self.cfg = FleetConfig(
-            model="stub",
-            slo=SLO(ttft_s=1.0, tpot_s=0.02),
-            engines=[
-                EngineSpec("p", "http://prefill", Role.PREFILL),
-                EngineSpec("d", "http://decode", Role.DECODE),
-            ],
-            profiles_path=self.root / "profiles.json",
-            state_path=self.root / "handoff.json",
-            monitor_interval_s=60,
-        )
-        profiles = ProfileStore(self.cfg.profiles_path)
-        generation = "sha256:" + "a" * 64
-        generation_reader = patch(
-            "narwhal.profiling.membership.read_generation",
-            new=AsyncMock(return_value=GenerationEvidence(generation, {"engine": {}}, 100.0)),
-        )
-        generation_reader.start()
-        self.addCleanup(generation_reader.stop)
-        for iid in ("p", "d"):
-            profiles.put(
-                Profile(
-                    iid,
-                    0.0,
-                    0.001,
-                    0.01,
-                    0.000001,
-                    0.01,
-                    decode_min_requests=1,
-                    decode_max_requests=4,
-                    decode_min_kv_tokens=1,
-                    decode_max_kv_tokens=1024,
-                    decode_fit_mape=0.0,
-                    decode_cv_mape=0.0,
-                    generation_digest=generation,
-                )
-            )
+from tests.runtime.standby_fleets import FleetCase
 
 
 class StandbyRoleTests(FleetCase):
@@ -259,7 +209,8 @@ class IncompatibleReleaseTests(ShadowCase):
             await self.shadow()
             await self.until(lambda: self.router.primary_seen)
         self.assertIn("ignoring the saved handoff", logs.output[0])
-        self.assertEqual(json.loads(self.cfg.state_path.read_text())["schema_version"], 2)
+        # The standby marks the primary seen before it saves the handoff.
+        await self.until(lambda: json.loads(self.cfg.state_path.read_text())["schema_version"] == 2)
 
     def test_an_earlier_version_is_named_before_its_missing_signature(self):
         body = json.dumps({**self.document, "schema_version": 1}).encode()

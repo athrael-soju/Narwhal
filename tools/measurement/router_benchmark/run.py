@@ -16,13 +16,24 @@ from pathlib import Path
 import httpx
 
 from narwhal.deployment import load_trial as trial
+from narwhal.files import digest as file_digest
 from tools.measurement.simulated_engine import SIMULATED_VERSION
 
 from .client import client_argv, sleep_until
 from .cpus import Allocation
-from .files import open_private, write_private
+from .files import publish_text, write_private
 from .fleet import Shape, engine_roles, write_fleet
-from .processes import ROOT, Children, child_env, free_port, ready_line, router_env
+from .processes import (
+    ROOT,
+    Children,
+    child_env,
+    clients_ready,
+    free_port,
+    ready_line,
+    release_clients,
+    router_argv,
+    router_env,
+)
 from .render import report_text
 from .report import REPORT_KIND, VERSION, rate_row, select_point, stop_reason
 from .sampling import edge_sample, steady_sample
@@ -34,7 +45,7 @@ SIMULATED_ENGINE = ROOT / "tools" / "measurement" / "simulated_engine.py"
 def package_digest(directory: Path) -> str:
     """Return the SHA-256 of the `sha256sum` listing of `directory`'s .py files in name order."""
     listing = "".join(
-        f"{trial.digest(path)}  {path.name}\n" for path in sorted(directory.glob("*.py"))
+        f"{file_digest(path)}  {path.name}\n" for path in sorted(directory.glob("*.py"))
     )
     return hashlib.sha256(listing.encode()).hexdigest()
 
@@ -105,7 +116,7 @@ class Run:
             raise RuntimeError(f"narwhal imports from {router_import}, outside {self.router_src}")
         tools = {
             "router_benchmark_sha256": package_digest(PACKAGE),
-            "simulated_engine_sha256": trial.digest(SIMULATED_ENGINE),
+            "simulated_engine_sha256": file_digest(SIMULATED_ENGINE),
         }
         manifest = {
             "label": self.label,
@@ -188,9 +199,7 @@ class Run:
         }
         trial.private_json(out / "report.json", report)
         text = report_text(report)
-        with open_private(out / "report.txt") as stream:
-            stream.write(text)
-        print(text, end="", flush=True)
+        publish_text(out / "report.txt", text)
         return 1 if stopped_by == "client_failed" else 0
 
     async def start_engines(self) -> None:
@@ -238,19 +247,9 @@ class Run:
         """Start the router, wait for readiness and return its source digest."""
         port = free_port()
         self.base = f"http://127.0.0.1:{port}"
-        argv = [
-            self.args.python,
-            "-m",
-            "narwhal.cli",
-            "--fleet",
-            str(self.out / "fleet.json"),
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--journal",
-            str(self.out / "journal.jsonl"),
-        ]
+        argv = router_argv(
+            self.args.python, self.out / "fleet.json", port, self.out / "journal.jsonl"
+        )
         with open(self.out / "router.log", "xb") as log:
             self.children.router = self.children.spawn(
                 argv,
@@ -306,17 +305,11 @@ class Run:
                     env=child_env(str(ROOT)),
                 )
             self.children.record()
-        deadline = time.monotonic() + 60.0
-        for process in self.children.clients.values():
-            if await ready_line(process, deadline) != {"ready": True}:
-                raise RuntimeError(f"client {process.pid} printed an unexpected ready line")
+        await clients_ready(self.children.clients)
         result: dict = {"requests": requests}
         if sampled:
             result["before"] = await edge_sample(http, self.base, self.children)
-        start_at = time.monotonic() + 1.0
-        for process in self.children.clients.values():
-            process.stdin.write((json.dumps({"start_at": start_at}) + "\n").encode())
-            process.stdin.close()
+        start_at = release_clients(self.children.clients)
         if sampled:
             await sleep_until(start_at + self.ramp_s)
             result["t0"] = await steady_sample(

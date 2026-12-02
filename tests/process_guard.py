@@ -27,6 +27,15 @@ _SELF = os.getpid()
 _installed = False
 
 
+def alive(pid: int) -> bool:
+    """Return whether process `pid` exists and is neither a zombie nor dead."""
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except OSError:
+        return False
+    return state not in {"Z", "X"}
+
+
 def _rows() -> dict[int, tuple[str, int, int]]:
     """Every process's state, parent and start tick.
 

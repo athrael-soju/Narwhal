@@ -26,6 +26,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -36,7 +37,7 @@ sys.path.insert(0, str(ROOT))
 
 from narwhal.deployment import balancer
 from narwhal.deployment import load_trial as trial
-from narwhal.deployment.release_manifest import HAPROXY_IMAGE
+from narwhal.deployment.spec.release_manifest import HAPROXY_IMAGE
 from tools.measurement.router_benchmark.client import client_bodies
 from tools.measurement.router_benchmark.fleet import Shape, write_fleet
 from tools.measurement.router_benchmark.processes import (
@@ -169,7 +170,7 @@ class Timeline:
                 moments.append(moment)
         return moments
 
-    def first(self, name: str, after: float, predicate) -> float | None:
+    def first(self, name: str, after: float, predicate: Callable[[str], bool]) -> float | None:
         for moment, router, state in self.events:
             if router == name and moment >= after and predicate(state):
                 return moment
@@ -446,13 +447,13 @@ async def run(args: argparse.Namespace) -> int:
     statuses: Counter[str] = Counter()
     for row in rows:
         statuses[str(row["status"])] += 1
-        index = window_of(row, records, args.interval)
+        found = window_of(row, records, args.interval)
         if row["status"] in ACCEPTED and row["outcome"] in ("completed", "http_error"):
             continue
-        started = row["started_at"] - records[index]["signalled_at"] if index is not None else None
+        started = row["started_at"] - records[found]["signalled_at"] if found is not None else None
         errors.append(
             {
-                "takeover": index,
+                "takeover": found,
                 "started_s": started is not None and round(started, 3),
                 "duration_s": round(row["ended_at"] - row["started_at"], 3),
                 "status": row["status"],

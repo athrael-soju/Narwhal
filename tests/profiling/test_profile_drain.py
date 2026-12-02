@@ -18,10 +18,11 @@ from narwhal.profiling.probe import cli as profile_cli
 from narwhal.profiling.probe import drain as drain_probe
 from narwhal.profiling.probe import fleet as fleet_probe
 from narwhal.serving import app as serving_app
+from narwhal.serving import lifecycle_api
 from narwhal.types import Role
 from tests import CONTROL_HEADERS
 from tests.fixtures import fleet, profile
-from tests.profiling.test_colocated_pairs import WORKLOAD, SglangGroup, sglang_engines, split_fleet
+from tests.profiling.colocated_fleets import WORKLOAD, SglangGroup, sglang_engines, split_fleet
 from tests.wire import routed
 
 ROUTER = "http://router.invalid:8000"
@@ -458,7 +459,7 @@ class LiveRouterTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, rf"peer {peer.iid} is active\."):
                 await check([joining, peer], {"e9"})
             with patch.object(
-                serving_app,
+                lifecycle_api,
                 "capture_process_identities",
                 new=AsyncMock(return_value=({peer.iid: 100}, {})),
             ):

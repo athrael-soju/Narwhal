@@ -3,7 +3,11 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
-from ...deployment.launch_engine.plan import discovered_launch_settings, discovered_settings
+from ...deployment.launch_engine.plan import (
+    discovered_launch_settings,
+    discovered_record,
+    discovered_settings,
+)
 from ...deployment.launch_engine.settings import count
 from .plan import CUDA_BUILD_SUFFIX, MAX_RUNNING_REQUESTS, SETTINGS, TRANSFER_PACKAGES
 
@@ -35,18 +39,9 @@ def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) 
         args += ["--mamba-radix-cache-strategy", "no_buffer"]
         if "--disable-overlap-schedule" not in args:
             args.append("--disable-overlap-schedule")
-    record = {
-        "backend": "sglang",
-        "connector": connector,
-        "expected_packages": observed["packages"],
-        "model_dtype": dtype,
-        "kv_cache_dtype": "auto",
-        "context_length": context_length,
-        **fields,
-    }
-    sequences = setting("MAX_SEQUENCES", "")
-    if sequences:
-        record["max_sequences"] = int(sequences)
+    record = discovered_record(
+        "sglang", connector, observed, dtype, context_length, fields, setting
+    )
     memory = setting("DECODE_CUDA_GRAPH_MEMORY_GB", "")
     if not memory:
         raise ValueError(

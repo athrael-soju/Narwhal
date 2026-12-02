@@ -8,10 +8,10 @@ import httpx
 
 from ...config import EngineContract
 from ...engines.attestation import (
-    EngineIdentity,
-    EngineIdentityReader,
+    HostStartReader,
     attested_launch,
     attested_option,
+    read_string,
 )
 
 VERSION_PATH = "/version"
@@ -35,8 +35,8 @@ def transfer_timeout_ms(config: str) -> int | None:
     return timeout if type(timeout) is int and timeout > 0 else None
 
 
-class TrtllmIdentity(EngineIdentityReader):
-    reports_process_start = False
+class TrtllmIdentity(HostStartReader):
+    engine_name = "TensorRT-LLM"
     contract_fields = frozenset(EngineContract().fields()) - {
         "connector_version",
         "attention_backend",
@@ -51,27 +51,7 @@ class TrtllmIdentity(EngineIdentityReader):
     async def version(
         self, client: httpx.AsyncClient, base: str, headers: Mapping[str, str] | None = None
     ) -> str:
-        response = await client.get(f"{base.rstrip('/')}{VERSION_PATH}", headers=headers)
-        response.raise_for_status()
-        payload = response.json()
-        version = payload.get("version") if isinstance(payload, dict) else None
-        if not isinstance(version, str) or not version.strip():
-            raise ValueError(f"{VERSION_PATH} returned no version")
-        return version.strip()
-
-    async def read(
-        self,
-        client: httpx.AsyncClient,
-        base: str,
-        headers: Mapping[str, str] | None = None,
-        *,
-        process_start: float | None = None,
-    ) -> EngineIdentity:
-        if process_start is None:
-            raise ValueError(
-                "TensorRT-LLM publishes no process start; its sidecar reads it on the host"
-            )
-        return EngineIdentity(await self.version(client, base, headers), process_start)
+        return await read_string(client, base, VERSION_PATH, "version", headers)
 
     def kv_lease(self, attestation: Any) -> int | None:
         # The context worker frees a handoff's KV once its transfer timeout passes unclaimed.

@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from ...deployment.direct_start import DirectEngine, DirectStart, NominalFigures
+from ...deployment.provision.direct_start import DirectEngine, DirectStart, NominalFigures
 
 VERSION_TIMEOUT_S = 20
 _BUILD = re.compile(r"\(build (\d+), commit ([0-9a-f]+)\)")

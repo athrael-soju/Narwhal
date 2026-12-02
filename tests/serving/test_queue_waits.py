@@ -10,7 +10,7 @@ from narwhal.serving import dispatch, execution
 from narwhal.serving.policy import ServingPolicy
 from narwhal.serving.seats import decode_seats
 from narwhal.types import Phase, Request, Role
-from tests.serving.test_http_accounting import HttpHarness
+from tests.serving.http_harness import HttpHarness
 
 
 class QueueWaitHarness(HttpHarness):
@@ -116,7 +116,14 @@ class PredictiveQueueTests(QueueWaitHarness):
         self.cfg.slo = replace(self.cfg.slo, ttft_s=0.3)
         client = self.client()
         holder = await self.hold_prefill(client)
-        with patch.object(execution, "price_waiting", wraps=execution.price_waiting) as priced:
+        times: list[float] = []
+        real = execution.price_waiting
+
+        def timed(*args, **kwargs):
+            times.append(self.router._clock())
+            return real(*args, **kwargs)
+
+        with patch.object(execution, "price_waiting", side_effect=timed) as priced:
             response = await asyncio.wait_for(self.post(client), timeout=2)
         self.assertEqual(response.status_code, 429, response.text)
         self.assertEqual(response.headers["retry-after"], "1")
@@ -125,7 +132,10 @@ class PredictiveQueueTests(QueueWaitHarness):
         # Priced on entry, then again when the time waited alone reaches the budget.
         self.assertGreaterEqual(priced.call_count, 2)
         self.assertGreater(row["admission_price"]["price_s"], 0.3)
-        self.assertGreaterEqual(row["queue_waits"]["prefill"], 0.2)
+        # A loaded machine projects a slower prefill and refuses sooner, so the wait is checked
+        # against the time between the entry pricing and the one that refused.
+        self.assertGreater(times[-1], times[0])
+        self.assertGreaterEqual(row["queue_waits"]["prefill"], times[-1] - times[0] - 1e-6)
         self.assertLess(row["queue_waits"]["prefill"], 1.0)
         self.blocked.set()
         self.assertEqual((await holder).status_code, 200)

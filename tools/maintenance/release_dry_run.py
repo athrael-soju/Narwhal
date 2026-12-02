@@ -31,11 +31,11 @@ from collections.abc import Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools" / "maintenance"))
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
 
-import release_artifacts
-
-from narwhal.deployment import release_manifest
+from narwhal.deployment.spec import release_manifest
+from tools.maintenance import release_artifacts
 
 REGISTRY_IMAGE = (
     "registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c"

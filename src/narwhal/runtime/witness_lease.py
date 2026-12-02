@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from ..serving.control_token import signature_matches
+from .control_token import signature_matches
 from .lease import DEFAULT_SAFETY_MARGIN_S, FENCE_CLOCK, LeaseError, LeaseRecord
 from .witness import (
     NONCE_HEADER,

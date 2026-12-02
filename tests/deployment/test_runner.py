@@ -15,24 +15,35 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.contracts import ContractVersionError, manifest
-from narwhal.deployment import run_record, runner
-from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
-from narwhal.deployment.graph import INPUT, LIVE, PRODUCT, Fact, Rerun, Scope, Stage, StageGraph
-from narwhal.deployment.hosts import SSH, Host, RemoteTimeout
-from narwhal.deployment.run_record import key
-from narwhal.deployment.runner import (
+from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.pipeline.deploy_graph import DEPLOY_GRAPH
+from narwhal.deployment.pipeline.graph import (
+    INPUT,
+    LIVE,
+    PRODUCT,
+    Fact,
+    Rerun,
+    Scope,
+    Stage,
+    StageGraph,
+)
+from narwhal.deployment.pipeline.run_record import RunLocked, key
+from narwhal.deployment.pipeline.runner import contract, run, runner
+from narwhal.deployment.pipeline.runner.contract import (
     Command,
     Input,
     Outcome,
     RunCancelled,
-    RunLocked,
-    Runner,
     StageFailed,
     StaticTopology,
 )
+from narwhal.deployment.pipeline.runner.runner import Runner
+from narwhal.deployment.spec.hosts import SSH, Host, RemoteTimeout
 from tests.deployment import runner_harness
-from tests.deployment.test_hosts import SSHD_LIKE
+from tests.deployment.runner_harness import ran
+from tests.deployment.sshd_fixtures import SSHD_LIKE
 from tests.fixtures import ROOT
+from tests.process_guard import alive
 
 TOPOLOGY = StaticTopology(
     scopes={
@@ -214,10 +225,6 @@ def expected(fact, instance=""):
     return keys
 
 
-def ran(result):
-    return {decision.key for decision in result.decisions if decision.ran}
-
-
 def runs(result):
     return Counter(decision.key for decision in result.decisions if decision.ran)
 
@@ -266,9 +273,9 @@ class Fleet:
                     self.running[stage] -= 1
 
         def attempt(context):
-            (context.directory / "evidence.json").write_text(
-                json.dumps({"stage": stage, "instance": context.instance})
-            )
+            evidence = context.directory / "evidence.json"
+            evidence.write_text(json.dumps({"stage": stage, "instance": context.instance}))
+            evidence.chmod(0o600)
             if self.interrupt is not None and self.interrupt[:2] == (stage, context.instance):
                 try:
                     signal.raise_signal(self.interrupt[2])
@@ -375,7 +382,7 @@ class RunnerTests(unittest.TestCase):
             if fact != "sidecar_identity":
                 return probes(fact)
             return lambda instance, recorded: (
-                runner.Refreshed(restarted) if instance == "engine-1" else recorded
+                contract.Refreshed(restarted) if instance == "engine-1" else recorded
             )
 
         with patch.object(self.fleet, "probe", refreshing):
@@ -414,7 +421,7 @@ class RunnerTests(unittest.TestCase):
         build = self.fleet.runner(self.directory)
         sidecar = build.probes["sidecar_identity"]
         build.probes["sidecar_identity"] = lambda instance, recorded: (
-            runner.Refreshed({"new": instance})
+            contract.Refreshed({"new": instance})
             if instance == "engine-2"
             else sidecar(instance, recorded)
         )
@@ -501,7 +508,7 @@ class RunnerTests(unittest.TestCase):
 
                 def refreshed(probed, recorded, fact=fact, instance=instance, value=restarted):
                     if probed == instance and recorded != value:
-                        return runner.Refreshed(value)
+                        return contract.Refreshed(value)
                     return self.fleet.live.get((fact, probed))
 
                 planned, _ = self.assert_plan_matches_run({fact: refreshed})
@@ -773,7 +780,7 @@ class RunnerTests(unittest.TestCase):
         stub = self.fleet.runner(self.directory)
         stub.actions["access"] = start
         with (
-            patch.object(runner._Run, "_outputs", side_effect=KeyboardInterrupt),
+            patch.object(run.Run, "outputs", side_effect=KeyboardInterrupt),
             self.assertRaises(RunCancelled),
         ):
             stub.run(self.fleet.inputs, until="access")
@@ -1047,7 +1054,8 @@ class ConcurrentStageTests(unittest.TestCase):
         self.assertEqual(self.engines.peak["together"], len(ENGINES))
         self.assertEqual(self.engines.peak["alone"], 1)
         self.assertEqual(
-            ran(result), {key(s, e) for s in ("together", "alone") for e in ENGINES} | {"first"}
+            ran(result),
+            {key(s, e) for s in ("together", "alone") for e in ENGINES} | {"first"},
         )
 
     def test_concurrency_caps_the_instances_that_run_at_once(self):
@@ -1123,7 +1131,7 @@ class ConcurrentStageTests(unittest.TestCase):
         self.assertEqual(stages["together[engine-4]"]["status"], "passed")
 
     def test_a_stop_request_lets_the_running_instances_finish_and_starts_no_other(self):
-        stop = runner.Stop()
+        stop = contract.Stop()
         both = threading.Barrier(2, timeout=10)
         action = self.engines.action("together")
 
@@ -1151,14 +1159,14 @@ class ConcurrentStageTests(unittest.TestCase):
         )
 
     def test_a_stop_cancel_cancels_every_running_instance(self):
-        stop = runner.Stop()
+        stop = contract.Stop()
         started = threading.Barrier(3, timeout=10)
 
         def together(context):
             started.wait()
             while not context.cancelled:
                 time.sleep(0.01)
-            raise runner.Cancelled
+            raise contract.Cancelled
 
         def cancel():
             started.wait()
@@ -1368,7 +1376,7 @@ class CommandStageTests(unittest.TestCase):
         context = entry["failure"]["context"]
         self.assertEqual(context["status"], "cancelled")
         self.assertEqual(context["cleanup"]["surviving_processes"], {})
-        self.assertFalse(any(_alive(int(pid)) for pid in context["processes"]))
+        self.assertFalse(any(alive(int(pid)) for pid in context["processes"]))
         self.assertTrue(Path(context["evidence"]).exists())
 
 
@@ -1448,10 +1456,10 @@ class LockTests(unittest.TestCase):
         attempt = self.directory / "stages/second/engine-1/attempt-1"
         evidence = json.loads(next(attempt.glob("helper.log.*.stage.json")).read_text())
         helpers = [int(pid) for pid in evidence["processes"]]
-        self.assertTrue(any(_alive(pid) for pid in helpers))
+        self.assertTrue(any(alive(pid) for pid in helpers))
         result = runner_harness.runner(self.directory).run(runner_harness.INPUTS)
         self.assertEqual(result.stale_lock["pid"], crashed.pid)
-        self.assertFalse(any(_alive(pid) for pid in helpers))
+        self.assertFalse(any(alive(pid) for pid in helpers))
         self.assertEqual(ran(result), {"second[engine-1]", "second[engine-2]", "third"})
         record = run_record.read(self.directory)
         entry = record["stages"]["second[engine-1]"]
@@ -1503,7 +1511,7 @@ class HeldWriteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder) / "run"
             with (
-                patch("narwhal.deployment.run_record.write", write),
+                patch("narwhal.deployment.pipeline.run_record.write", write),
                 self.assertRaises(KeyboardInterrupt),
             ):
                 runner_harness.runner(directory).run(runner_harness.INPUTS)
@@ -1536,7 +1544,7 @@ class HeldHandlerTests(unittest.TestCase):
         with (
             patch.object(signal, "signal", injecting),
             self.assertRaises(KeyboardInterrupt),
-            runner._held(),
+            run.signals_held(),
         ):
             pass
         for held in (signal.SIGINT, signal.SIGTERM):
@@ -1616,19 +1624,19 @@ class RunRecordTests(unittest.TestCase):
         record = run_record.read(self.directory)
         events = []
         fsync = os.fsync
-        replace = Path.replace
+        replace = os.replace
 
         def recording_fsync(descriptor):
             events.append("directory" if stat.S_ISDIR(os.fstat(descriptor).st_mode) else "file")
             fsync(descriptor)
 
-        def recording_replace(path, target):
+        def recording_replace(source, target):
             events.append("rename")
-            return replace(path, target)
+            return replace(source, target)
 
         with (
-            patch("narwhal.deployment.stages.os.fsync", side_effect=recording_fsync),
-            patch.object(Path, "replace", autospec=True, side_effect=recording_replace),
+            patch("narwhal.files.os.fsync", side_effect=recording_fsync),
+            patch("narwhal.files.os.replace", side_effect=recording_replace),
         ):
             run_record.write(self.directory, record)
         self.assertEqual(events, ["file", "rename", "directory"])
@@ -1636,14 +1644,6 @@ class RunRecordTests(unittest.TestCase):
             sorted(p.name for p in self.directory.iterdir()),
             ["run.json", "run.lock", "run.salt", "stages"],
         )
-
-
-def _alive(pid):
-    try:
-        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-    except (FileNotFoundError, ProcessLookupError):
-        return False
-    return state not in {"Z", "X"}
 
 
 if __name__ == "__main__":

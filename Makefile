@@ -15,7 +15,7 @@ TEST_ARGS ?=
 UNIT_JOBS ?=
 DOCS_PORT ?= 8000
 
-.PHONY: setup sync test unit lint format types links publication versions boundary check docs-build observe
+.PHONY: setup sync test unit lint format types links publication versions boundary check docs-build observe generate
 .PHONY: chart-tools chart-check chart-e2e-tools chart-e2e release-tools release-dry-run
 .PHONY: coverage
 .PHONY: docs-setup docs-serve
@@ -42,12 +42,13 @@ help:
 	  '  lint         Check Python lint rules' \
 	  '  format       Check Python formatting' \
 	  '  fix          Apply safe Ruff lint fixes, then format Python files' \
-	  '  types        Check package types with mypy' \
+	  '  types        Check the package and tools types with mypy' \
 	  '  links        Check documentation paths and heading anchors' \
 	  '  publication  Check tracked files for private data' \
-	  '  boundary     Check that engine-specific code stays in backend packages' \
+	  '  boundary     Check engine terms and the import rules of CONTRIBUTING.md' \
 	  '  versions     Check publication version metadata' \
-	  '  coverage     Run unit tests and write coverage reports under runs/' \
+	  '  coverage     Run the unit shards under coverage and write reports under runs/' \
+	  '  generate     Regenerate the chart files, doc tables and reference layouts from their sources' \
 	  '  docs-setup   Install constrained documentation dependencies' \
 	  '  docs-serve   Preview docs at http://127.0.0.1:8000/Narwhal/' \
 	  '  docs-build   Build documentation in strict mode' \
@@ -76,10 +77,21 @@ test: $(BOOTSTRAP)
 coverage: $(BOOTSTRAP)
 	$(VENV_PYTHON) tools/maintenance/run_coverage.py $(COVERAGE_ARGS)
 
-unit: $(BOOTSTRAP)
-	$(VENV_PYTHON) tools/maintenance/run_unit.py $(if $(UNIT_JOBS),--jobs $(UNIT_JOBS))
+# The unit suite fails while a generated file differs from its source.
+generate: $(BOOTSTRAP)
+	$(VENV_PYTHON) tools/maintenance/crd_schema.py
+	$(VENV_PYTHON) tools/maintenance/fleet_reference_doc.py
+	$(VENV_PYTHON) tools/maintenance/stage_graph_doc.py
+	$(VENV_PYTHON) tools/maintenance/reference_layouts.py
 
-SOURCES := src tools tests
+# Tools whose tests fail, rather than skip, when the tool is missing: helm, promtool.
+REQUIRE_TOOLS ?=
+
+unit: $(BOOTSTRAP)
+	NARWHAL_REQUIRE_TOOLS=$(REQUIRE_TOOLS) \
+	  $(VENV_PYTHON) tools/maintenance/run_unit.py $(if $(UNIT_JOBS),--jobs $(UNIT_JOBS))
+
+SOURCES := src tools tests overrides
 
 lint: $(BOOTSTRAP)
 	$(VENV_PYTHON) -m ruff check $(SOURCES)
@@ -104,10 +116,11 @@ versions:
 	$(PYTHON) tools/maintenance/release.py check
 
 boundary:
-	$(PYTHON) tools/maintenance/check_backend_boundary.py
+	$(PYTHON) tools/maintenance/check_boundary.py
 
-# Keep this order aligned with `.github/workflows/ci.yml`.
-check: publication versions boundary lint format types unit links
+# The `checks` job of `.github/workflows/ci.yml` runs this target and no other.
+check: REQUIRE_TOOLS = helm
+check: publication versions boundary lint format types chart-check unit links docs-build
 
 docs-setup: $(BOOTSTRAP)
 	$(call venv_install,-e '.[docs]' -c constraints-dev.txt)

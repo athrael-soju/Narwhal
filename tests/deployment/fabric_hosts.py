@@ -10,8 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from narwhal.deployment.hosts import HOST_CAUSE, Host, RemoteError
-from narwhal.deployment.role_env import write_environment
+from narwhal.deployment.spec.hosts import HOST_CAUSE, Host, RemoteError
+from narwhal.deployment.spec.role_env import write_environment
 
 REMOTE_DIR = "Narwhal-deploy/" + "a" * 32
 REAL = (

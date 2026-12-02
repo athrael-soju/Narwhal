@@ -19,7 +19,7 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,8 +28,9 @@ from typing import Any
 
 from ..cli_support import add_version_argument
 from ..contracts import WITNESS, ContractVersionError, validate_document, versioned
-from ..serving.control_token import read_token, signature_matches
-from .lease import FENCE_CLOCK
+from ..observability.metrics.exposition import metric_lines
+from .control_token import read_token, signature_matches
+from .lease import FENCE_CLOCK, holder_router
 
 log = logging.getLogger("narwhal.witness")
 
@@ -345,37 +346,48 @@ class Witness:
             live = self._live(now)
         with self._counts:
             requests = dict(self.requests)
+        holder = [({"router": view["router"]}, 1)] if live else []
+        families: list[tuple[str, str, str, Sequence[tuple[Mapping[str, str], Any]]]] = [
+            ("lease_epoch", "The lease's epoch, its fencing token", "gauge", [({}, view["epoch"])]),
+            (
+                "lease_held",
+                "1 while a router's lease is unexpired",
+                "gauge",
+                [({}, int(live))],
+            ),
+            (
+                "lease_remaining_seconds",
+                "Seconds until the lease expires",
+                "gauge",
+                [({}, f"{max(0.0, view['remaining_s']):.3f}")],
+            ),
+            ("lease_holder", "1 for the router whose lease is unexpired", "gauge", holder),
+            (
+                "hold_seconds",
+                "Seconds the witness still grants no lease after starting without its state",
+                "gauge",
+                [({}, f"{view['hold_s']:.3f}")],
+            ),
+            (
+                "requests_total",
+                "Lease requests by operation and outcome",
+                "counter",
+                [
+                    ({"operation": op, "outcome": outcome}, count)
+                    for (op, outcome), count in requests.items()
+                ],
+            ),
+            (
+                "start_time_seconds",
+                "When the witness started, as Unix time",
+                "gauge",
+                [({}, f"{self.started_at:.3f}")],
+            ),
+        ]
         lines = [
-            "# HELP narwhal_witness_lease_epoch The lease's epoch, its fencing token",
-            "# TYPE narwhal_witness_lease_epoch gauge",
-            f"narwhal_witness_lease_epoch {view['epoch']}",
-            "# HELP narwhal_witness_lease_held 1 while a router's lease is unexpired",
-            "# TYPE narwhal_witness_lease_held gauge",
-            f"narwhal_witness_lease_held {int(live)}",
-            "# HELP narwhal_witness_lease_remaining_seconds Seconds until the lease expires",
-            "# TYPE narwhal_witness_lease_remaining_seconds gauge",
-            f"narwhal_witness_lease_remaining_seconds {max(0.0, view['remaining_s']):.3f}",
-            "# HELP narwhal_witness_lease_holder 1 for the router whose lease is unexpired",
-            "# TYPE narwhal_witness_lease_holder gauge",
-        ]
-        if live:
-            lines.append(f'narwhal_witness_lease_holder{{router="{_label(view["router"])}"}} 1')
-        lines += [
-            "# HELP narwhal_witness_hold_seconds Seconds the witness still grants no lease after "
-            "starting without its state",
-            "# TYPE narwhal_witness_hold_seconds gauge",
-            f"narwhal_witness_hold_seconds {view['hold_s']:.3f}",
-            "# HELP narwhal_witness_requests_total Lease requests by operation and outcome",
-            "# TYPE narwhal_witness_requests_total counter",
-        ]
-        lines += [
-            f'narwhal_witness_requests_total{{operation="{op}",outcome="{outcome}"}} {count}'
-            for (op, outcome), count in requests.items()
-        ]
-        lines += [
-            "# HELP narwhal_witness_start_time_seconds When the witness started, as Unix time",
-            "# TYPE narwhal_witness_start_time_seconds gauge",
-            f"narwhal_witness_start_time_seconds {self.started_at:.3f}",
+            line
+            for name, help_text, kind, samples in families
+            for line in metric_lines(f"narwhal_witness_{name}", help_text, kind, samples)
         ]
         return "\n".join(lines) + "\n"
 
@@ -389,7 +401,7 @@ class Witness:
         return {
             "epoch": self.epoch,
             "holder": self.holder,
-            "router": self.holder.rsplit(":", 1)[0],
+            "router": holder_router(self.holder),
             "ttl_s": self.ttl_s,
             # Negative once expired, by how long; counted from this start after a restart.
             "remaining_s": round(self.expires - now, 6) if held else 0.0,
@@ -414,10 +426,6 @@ class Witness:
         if not (math.isfinite(ttl_s) and 0 < ttl_s <= self.max_ttl_s):
             return "", 0.0, f"ttl_s must be positive and at most the witness's {self.max_ttl_s:g}s"
         return holder, float(ttl_s), ""
-
-
-def _label(value: str) -> str:
-    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
 ROUTES = {

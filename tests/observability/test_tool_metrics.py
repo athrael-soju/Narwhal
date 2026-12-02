@@ -98,8 +98,14 @@ class ToolMetricsServerTests(unittest.TestCase):
             scrape(url)
 
     def test_without_a_url_nothing_listens(self):
-        with serve_tool_metrics(ToolActivity("preflight"), None):
+        with (
+            mock.patch("narwhal.observability.tools._Server") as server,
+            mock.patch("narwhal.observability.tools._Server6") as server6,
+            serve_tool_metrics(ToolActivity("preflight"), None),
+        ):
             pass
+        server.assert_not_called()
+        server6.assert_not_called()
 
     def test_a_taken_port_leaves_the_operation_running(self):
         with socket.socket() as taken:

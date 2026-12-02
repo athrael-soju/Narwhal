@@ -14,6 +14,7 @@ from narwhal.engines.validation import validation_pairs
 from narwhal.profiling import calibration
 from narwhal.profiling.generation import identity_generation
 from narwhal.profiling.model import Profile
+from narwhal.profiling.probe import calibrate
 from narwhal.profiling.probe.fleet import device_key
 from narwhal.profiling.store import ProfileStore
 from narwhal.scheduling.control import SLO, Thresholds
@@ -23,6 +24,19 @@ from narwhal.serving.app import create_app
 from narwhal.types import Instance
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class Clock:
+    """A settable time source: calling it returns `now`, and `advance` moves it on."""
+
+    def __init__(self, now: float = 0.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
 
 
 class DescriptorHandoffs:
@@ -121,7 +135,7 @@ def contract_free_router(case, root):
 
 def calibration_document(cfg, generations, starts, seconds=0.25, input_tokens=(8,)):
     pairs = validation_pairs(cfg.engines, mesh=True)
-    rounds = calibration.calibration_rounds(
+    rounds = calibrate.calibration_rounds(
         pairs, {spec.iid: device_key(spec) for spec in cfg.engines}
     )
     numbers = {pair: number for number, members in enumerate(rounds, 1) for pair in members}

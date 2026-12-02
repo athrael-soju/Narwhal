@@ -20,20 +20,21 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from xml.sax.saxutils import escape
 
-from narwhal.deployment import (
-    deploy,
-    fleet_resource,
-    kubernetes_objects,
-    model_fetch,
-    model_host,
-    release_manifest,
-)
-from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
-from narwhal.deployment.hosts import write_private
-from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
+from narwhal.deployment import model_fetch, model_host
+from narwhal.deployment.kubernetes import objects as kubernetes_objects
+from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine import checkpoint
 from narwhal.deployment.model_fetch import FetchError, Source
-from tests.deployment import chart_live, deploy_hosts
+from narwhal.deployment.pipeline.deploy_graph import DEPLOY_GRAPH
+from narwhal.deployment.pipeline.runner import contract
+from narwhal.deployment.spec import inputs, release_manifest
+from narwhal.deployment.spec import inputs as deploy_inputs
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.ssh.target import deployment as deploy
+from narwhal.deployment.ssh.target import preparation
+from narwhal.files import write_private
+from tests.deployment import deploy_hosts
+from tools.maintenance import chart_live
 
 REPO = "example/tiny"
 REVISION = "a" * 40
@@ -329,7 +330,9 @@ class SourceTests(unittest.TestCase):
 
     def test_redaction_covers_the_token_and_each_of_its_parts(self):
         text = f"failed with {S3_TOKEN} and AKIDEXAMPLE"
-        self.assertEqual(model_fetch.redact(text, S3_TOKEN), "failed with [token] and [token]")
+        self.assertEqual(
+            model_fetch.redact(text, S3_TOKEN), "failed with [REDACTED] and [REDACTED]"
+        )
         self.assertEqual(model_fetch.redact(text, None), text)
 
     def test_the_signature_matches_the_aws_example(self):
@@ -824,17 +827,19 @@ class StageTests(unittest.TestCase):
         deployment.release = deploy_hosts.manifest()
         host_image = deployment.release.images[release_manifest.HOST].digest
 
-        def images(self: deploy.Deployment, context: Any) -> deploy.Outcome:
+        def images(self: deploy.Deployment, context: Any) -> contract.Outcome:
             found = {"host": context.instance, "images": {release_manifest.HOST: host_image}}
             write_private(context.directory / deploy.images.EVIDENCE, json.dumps(found).encode())
-            return deploy.Outcome({"host_images": found})
+            return contract.Outcome({"host_images": found})
 
         wrap = getattr(self, "wrap", None) or patch.object(
             deploy.remote, "in_image", lambda container, script: script
         )
         with (
-            patch.object(deploy.Deployment, "images", images),
-            patch.object(deploy.Deployment, "host_images_now", lambda self, i, recorded: recorded),
+            patch.object(preparation.Preparation, "images", images),
+            patch.object(
+                preparation.Preparation, "host_images_now", lambda self, i, recorded: recorded
+            ),
             wrap,
         ):
             yield
@@ -946,7 +951,7 @@ class StageTests(unittest.TestCase):
             model_fetch.SOURCE_ENV: "host:/srv/share/tiny",
             "NARWHAL_NODE_2_MODEL_TREE_SHA256": "1" * 64,
         }
-        with self.assertRaisesRegex(deploy.InputError, "one NARWHAL_MODEL_TREE_SHA256"):
+        with self.assertRaisesRegex(deploy_inputs.InputError, "one NARWHAL_MODEL_TREE_SHA256"):
             deploy.inputs(env)
 
 
@@ -962,8 +967,8 @@ class GraphTests(unittest.TestCase):
 
     def test_the_token_is_no_input(self):
         self.assertNotIn(model_fetch.TOKEN_ENV, model_fetch.INPUTS)
-        self.assertTrue(deploy._NOT_INPUTS.fullmatch(model_fetch.TOKEN_ENV))
-        self.assertTrue(deploy._NOT_INPUTS.fullmatch(model_fetch.CACHE_ENV))
+        self.assertTrue(inputs._NOT_INPUTS.fullmatch(model_fetch.TOKEN_ENV))
+        self.assertTrue(inputs._NOT_INPUTS.fullmatch(model_fetch.CACHE_ENV))
 
 
 if __name__ == "__main__":

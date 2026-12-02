@@ -20,12 +20,13 @@ import httpx
 import uvicorn
 
 from narwhal.deployment import host_http, remote
-from narwhal.deployment.hosts import HOST_CAUSE, Host, RemoteError
-from narwhal.deployment.role_env import write_environment
+from narwhal.deployment.spec.hosts import HOST_CAUSE, Host, RemoteError
+from narwhal.deployment.spec.role_env import write_environment
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from narwhal.runtime.lifecycle.records import ValidationOutcome
 from narwhal.runtime.witness import SIGNATURE_HEADER
 from narwhal.serving import app as serving_app
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.serving import lifecycle_api
 from tests import CONTROL_HEADERS
 from tests.fixtures import fleet
 
@@ -357,7 +358,7 @@ class RealRouter:
 
     def drain(self, engines):
         with patch.object(
-            serving_app,
+            lifecycle_api,
             "capture_process_identities",
             new=AsyncMock(return_value=(dict.fromkeys(engines, 100.0), {})),
         ):
@@ -372,7 +373,7 @@ class RealRouter:
     def drain_wave(self):
         engines = sorted(httpx.get(self.base + "/narwhal/lifecycle", timeout=10).json()["engines"])
         with patch.object(
-            serving_app,
+            lifecycle_api,
             "capture_process_identities",
             new=AsyncMock(return_value=(dict.fromkeys(engines, 100.0), {})),
         ):
@@ -394,7 +395,7 @@ class ReadmissionTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         validate = AsyncMock(side_effect=validation or self.passing)
         with (
-            patch.object(serving_app, "validate_readmission", validate),
+            patch.object(lifecycle_api, "validate_readmission", validate),
             redirect_stdout(out),
             redirect_stderr(err),
         ):
@@ -412,7 +413,8 @@ class ReadmissionTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual([call.args[1] for call in validate.call_args_list], [["e0"]])
         record = json.loads(files["readmission.json"])
-        self.assertEqual([r["status"] for r in record["requests"]], [200])
+        sent = [c for d in record["readmissions"] for c in d["changes"]]
+        self.assertEqual([(c["engine"], c["status"]) for c in sent], [("e0", 200)])
         engines = record["lifecycle_after"]["engines"]
         self.assertTrue(all(engines[iid]["state"] == "active" for iid in ("e0", "e3")))
         self.assertEqual(self.router.router.lifecycle.process_starts, {"e0": 101.0, "e3": 101.0})
@@ -425,9 +427,9 @@ class ReadmissionTests(unittest.TestCase):
 
         code, files, err, _ = self.readmit("e0=100.0", validation=failing)
         self.assertEqual(code, 1)
-        self.assertIn("the router refused to readmit e0 with HTTP 409", err)
-        self.assertIn("readmission validation failed; fabric produce to e3 failed", err)
-        self.assertEqual(json.loads(files["readmission.json"])["requests"][0]["status"], 409)
+        self.assertIn("readmit e0: readmission validation failed; fabric produce to e3 failed", err)
+        [document] = json.loads(files["readmission.json"])["readmissions"]
+        self.assertEqual(document["changes"][0]["status"], 409)
 
     def test_a_held_wave_the_run_restarted_whole_returns_as_one_set(self):
         engines = self.router.drain_wave()
@@ -435,7 +437,11 @@ class ReadmissionTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual([call.args[1] for call in validate.call_args_list], [engines])
         record = json.loads(files["readmission.json"])
-        self.assertEqual([(r["wave"], r["status"]) for r in record["requests"]], [(engines, 200)])
+        [document] = record["readmissions"]
+        self.assertEqual(
+            [(c["engine"], c["wave"], c["status"]) for c in document["changes"]],
+            [(iid, engines, 200) for iid in engines],
+        )
         after = record["lifecycle_after"]
         self.assertFalse(after["wave"]["active"])
         self.assertTrue(all(after["engines"][iid]["state"] == "active" for iid in engines))
@@ -444,8 +450,21 @@ class ReadmissionTests(unittest.TestCase):
         first, *others = self.router.drain_wave()
         code, _, err, validate = self.readmit(*(f"{iid}=100.0" for iid in others))
         self.assertEqual(code, 1)
-        self.assertIn(f"whose members {first} this run did not restart", err)
+        self.assertIn(f"whose members {first} this readmission does not name", err)
         validate.assert_not_awaited()
+
+    def test_an_engine_held_again_after_each_readmission_fails_at_the_deadline(self):
+        from narwhal.fleet import actions
+
+        self.router.drain(["e0"])
+        accepted = AsyncMock(return_value={"outcome": actions.OK, "error": None, "changes": []})
+        started = time.monotonic()
+        with patch.object(actions, "readmit", accepted):
+            code, _, err, _ = self.readmit("e0=100.0", seconds="0.5")
+        self.assertEqual(code, 1)
+        self.assertIn("engines e0 are not back in placement after 0.5 seconds", err)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertLessEqual(accepted.await_count, 2)
 
     def test_an_engine_the_router_has_not_seen_restart_is_not_counted_back(self):
         # Without a drain the router reports the engine active until its liveness sweep sees

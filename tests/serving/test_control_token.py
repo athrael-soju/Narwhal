@@ -7,20 +7,15 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV, authorized, token_problem
 from narwhal.serving import app as serving_app
-from narwhal.serving import engines_api
+from narwhal.serving import engines_api, lifecycle_api
 from narwhal.serving.app import create_app
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV, authorized, token_problem
 from narwhal.serving.router.routing import NarwhalRouter
 from tests import CONTROL_HEADERS, CONTROL_TOKEN
 from tests.fixtures import fleet
-from tests.runtime.test_credential_order import (
-    CANDIDATE,
-    KEY,
-    KEY_VARIABLE,
-    Fleet,
-    StubEngine,
-)
+from tests.runtime.credential_fleets import CANDIDATE, KEY, KEY_VARIABLE, Fleet, StubEngine
+from tests.serving.control_tokens import FORGED, assert_unauthenticated
 
 JOIN = {
     "iid": CANDIDATE.iid,
@@ -34,14 +29,6 @@ CONTROL_ROUTES = (
     ("post", "/narwhal/lifecycle/drain", {"json": {"engines": ["e0"]}}),
     ("post", "/narwhal/lifecycle/readmit", {"json": {"engines": ["e0"]}}),
 )
-FORGED = {
-    "no header": {},
-    "an empty bearer": {"Authorization": "Bearer "},
-    "another token": {"Authorization": "Bearer " + "0" * 64},
-    "the token in another scheme": {"Authorization": "Basic " + CONTROL_TOKEN},
-    "the token with a suffix": {"Authorization": f"Bearer {CONTROL_TOKEN}x"},
-    "the engine key": {"Authorization": f"Bearer {KEY}"},
-}
 
 
 class TokenTests(unittest.TestCase):
@@ -79,20 +66,6 @@ class TokenTests(unittest.TestCase):
                 create_app(cfg)
 
 
-def assert_unauthenticated(case, response, sent):
-    """Assert `response` is the 401 of a control route."""
-    case.assertEqual(response.status_code, 401, response.text)
-    case.assertEqual(response.headers["www-authenticate"], "Bearer")
-    case.assertEqual(response.headers["content-type"], "application/json")
-    error = response.json()["error"]
-    case.assertEqual((error["type"], error["code"]), ("unauthenticated", "router_token_required"))
-    case.assertIn("router control token", error["message"])
-    case.assertIn(ROUTER_TOKEN_ENV, error["message"])
-    given = [value.partition(" ")[2] for value in sent.values()]
-    for secret in (CONTROL_TOKEN, KEY, *filter(None, given)):
-        case.assertNotIn(secret, response.text)
-
-
 class ControlRouteTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -120,8 +93,8 @@ class ControlRouteTests(unittest.IsolatedAsyncioTestCase):
     async def assert_refused(self):
         with (
             patch.object(engines_api, "join_engine", AsyncMock()) as join,
-            patch.object(serving_app, "capture_process_identities", AsyncMock()) as capture,
-            patch.object(serving_app, "validate_readmission", AsyncMock()) as readmit,
+            patch.object(lifecycle_api, "capture_process_identities", AsyncMock()) as capture,
+            patch.object(lifecycle_api, "validate_readmission", AsyncMock()) as readmit,
         ):
             for name, headers in FORGED.items():
                 for path, response in await self.requests(headers):

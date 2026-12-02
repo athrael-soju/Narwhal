@@ -14,11 +14,17 @@ from unittest.mock import patch
 import yaml
 
 from narwhal.config import SLO
-from narwhal.deployment import cli as deploy_cli
-from narwhal.deployment import deploy, feasibility, kubernetes_target, model_fetch, topology
-from narwhal.deployment.feasibility import ModelShape, Settings, estimate, slo_targets
+from narwhal.deployment import model_fetch
+from narwhal.deployment.capacity import feasibility
+from narwhal.deployment.capacity.feasibility import ModelShape, Settings, estimate, slo_targets
+from narwhal.deployment.kubernetes import commands as kubernetes_commands
+from narwhal.deployment.kubernetes import placement as kubernetes_placement
 from narwhal.deployment.launch_engine import checkpoint
-from narwhal.deployment.release_manifest import HOST
+from narwhal.deployment.pipeline import supervision
+from narwhal.deployment.spec import topology
+from narwhal.deployment.spec.release_manifest import HOST
+from narwhal.deployment.ssh import commands as ssh_commands
+from narwhal.deployment.ssh.target import deployment as deploy
 from narwhal.diagnostics.check.profiles import gate_slo
 from narwhal.diagnostics.check.report import Report
 from narwhal.profiling import calibration
@@ -26,9 +32,10 @@ from narwhal.profiling.calibration import CalibrationCheck
 from narwhal.profiling.fitting import MAX_PREFILL_FIT_MAPE
 from narwhal.profiling.store import ProfileStore
 from tests import fixtures
-from tests.deployment import deploy_hosts, layouts, test_deploy, test_kubernetes_cli
-from tests.deployment.deploy_hosts import inspection
-from tests.deployment.test_deploy_init import model_dir
+from tests.deployment import deploy_hosts, workstations
+from tests.deployment.deploy_hosts import DeployCase, inspection
+from tests.deployment.model_fixtures import model_dir
+from tools.maintenance import reference_layouts as layouts
 
 # A small dense model: 48 KiB of KV per token over every layer, about a billion active weights.
 CONFIG = {
@@ -248,11 +255,9 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(feasibility.settings(written).gpus, 4)
 
 
-class SshPlanTests(unittest.TestCase):
-    deploy = test_deploy.DeployTests.deploy
-
+class SshPlanTests(DeployCase):
     def setUp(self):
-        test_deploy.DeployTests.setUp(self)
+        super().setUp()
         self.model = model_dir(self.root)
 
     def test_plan_fails_long_tcp_lengths_before_any_host(self):
@@ -266,7 +271,7 @@ class SshPlanTests(unittest.TestCase):
                 "NARWHAL_FIRST_TOKEN_MARGIN_S": "0.1",
             }
         )
-        with patch.object(deploy.supervision, "check_docker_host") as checked:
+        with patch.object(supervision, "check_docker_host") as checked:
             code, result = self.deploy("plan", "--model", str(self.model))
         self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
         [error] = result["errors"]
@@ -332,11 +337,11 @@ class SshPlanTests(unittest.TestCase):
 
     def test_plan_reads_the_dtype_engine_1_s_host_holds(self):
         config = {**CONFIG, "torch_dtype": "float32"}
-        with patch.object(deploy_cli, "_host_config", lambda env, hosts: (config, "")):
+        with patch.object(ssh_commands, "_host_config", lambda env, hosts: (config, "")):
             code, result = self.deploy("plan")
             self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
             self.assertIn("the model's dtype float32", result["errors"][0]["message"])
-        with patch.object(deploy_cli, "_host_config", lambda env, hosts: (None, "none yet")):
+        with patch.object(ssh_commands, "_host_config", lambda env, hosts: (None, "none yet")):
             code, result = self.deploy("plan")
         self.assertEqual(code, 0, result)
 
@@ -375,12 +380,11 @@ class SshPlanTests(unittest.TestCase):
             self.assertIsNotNone(result["data"]["estimate"])
 
 
-class DerivedTopologyPlanTests(unittest.TestCase):
-    deploy = test_deploy.DeployTests.deploy
+class DerivedTopologyPlanTests(DeployCase):
     PROBE = "inspect GPUs, interfaces and HCAs"
 
     def setUp(self):
-        test_deploy.DeployTests.setUp(self)
+        super().setUp()
         self.model = qualified(self.root)
         os.environ.update(
             {
@@ -531,29 +535,29 @@ class RecordedTopologyTests(unittest.TestCase):
         }
         with (
             tempfile.TemporaryDirectory() as folder,
-            patch.object(kubernetes_target, "recorded_topology", lambda directory: recorded),
+            patch.object(kubernetes_placement, "recorded_topology", lambda directory: recorded),
         ):
-            priced, note = deploy_cli._recorded_env(Path(folder), self.ENV)
+            priced, note = kubernetes_commands._recorded_env(Path(folder), self.ENV)
         found = feasibility.settings(priced)
         self.assertEqual((found.gpus, found.transport), (4, "ucx_rdma"))
         self.assertIn("the run's last discover derived: 4 GPUs", note)
         own = {**self.ENV, "NARWHAL_NODE_2_GPU_IDS": "0"}
         with (
             tempfile.TemporaryDirectory() as folder,
-            patch.object(kubernetes_target, "recorded_topology", lambda directory: recorded),
+            patch.object(kubernetes_placement, "recorded_topology", lambda directory: recorded),
         ):
-            priced, _ = deploy_cli._recorded_env(Path(folder), own)
+            priced, _ = kubernetes_commands._recorded_env(Path(folder), own)
         self.assertEqual(feasibility.settings(priced).gpus, 1)
 
     def test_without_a_passed_discover_the_note_says_what_the_estimate_counts(self):
         with tempfile.TemporaryDirectory() as folder:
-            priced, note = deploy_cli._recorded_env(Path(folder) / "none", self.ENV)
+            priced, note = kubernetes_commands._recorded_env(Path(folder) / "none", self.ENV)
         self.assertEqual(priced, self.ENV)
         self.assertIn("the workstation does not read", note)
         self.assertIn("counts one GPU for each engine", note)
 
 
-class PlanRig(test_kubernetes_cli.WorkstationTest):
+class PlanRig(workstations.WorkstationTest):
     """`plan --target kubernetes` on a fleet file, against the stub API server."""
 
     def setUp(self):

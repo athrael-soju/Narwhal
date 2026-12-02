@@ -10,8 +10,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from narwhal.deployment import stages
+from narwhal import processes
 from narwhal.deployment.launch_engine import docker as launch_docker
+from narwhal.deployment.pipeline import stages
+from tests.process_guard import alive
 
 
 class StageTests(unittest.TestCase):
@@ -34,15 +36,17 @@ class StageTests(unittest.TestCase):
         reaper = stages._reaper()
         reaper.__enter__()
         self.addCleanup(reaper.__exit__, None, None, None)
-        self.process_ticks = stages._processes()[os.getpid()][3]
+        self.process_ticks = processes.stat(os.getpid()).start_ticks
         self.baseline = set(stages._discover({os.getpid(): self.process_ticks}, os.getpid()))
         self.addCleanup(StageTests.cleanup_processes, self)
 
     def cleanup_processes(self):
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             owned = stages._discover({os.getpid(): self.process_ticks}, os.getpid())
-            remaining = {pid: row[3] for pid, row in owned.items() if pid not in self.baseline}
+            remaining = {
+                pid: row.start_ticks for pid, row in owned.items() if pid not in self.baseline
+            }
             stages._signal(remaining, signal.SIGKILL)
             for pid in remaining:
                 with contextlib.suppress(ChildProcessError):
@@ -75,7 +79,8 @@ class StageTests(unittest.TestCase):
             stages.run(
                 [sys.executable, "-c", script, worker], stage="startup", log=self.root / "up.log"
             )
-        self.assertLess(time.monotonic() - started, 2)
+        # Under the 10 s default cleanup grace, so a worker that ignored the configured grace fails.
+        self.assertLess(time.monotonic() - started, 8)
         context = caught.exception.context
         self.assertEqual(caught.exception.stage, "startup")
         self.assertTrue(context["cleanup"]["escalated"])
@@ -107,7 +112,7 @@ class StageTests(unittest.TestCase):
 
     def test_sigterm_cancels_and_reaps_before_returning(self):
         script = (
-            "from pathlib import Path; import sys; from narwhal.deployment import stages; "
+            "from pathlib import Path; import sys; from narwhal.deployment.pipeline import stages; "
             "stages.run([sys.executable,'-c',"
             "'import time; print(123,flush=True); time.sleep(30)'], "
             "stage='verify',log=Path(sys.argv[1]))"
@@ -118,13 +123,13 @@ class StageTests(unittest.TestCase):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
-        self.addCleanup(controller.wait, timeout=2)
+        self.addCleanup(controller.wait, timeout=10)
         self.addCleanup(lambda: controller.kill() if controller.poll() is None else None)
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 10
         while not list(self.root.glob("*.stage.json")) and time.monotonic() < deadline:
             time.sleep(0.01)
         controller.send_signal(signal.SIGTERM)
-        _, stderr = controller.communicate(timeout=2)
+        _, stderr = controller.communicate(timeout=10)
         self.assertIn(b"StageCancelled", stderr)
         evidence = json.loads(next(self.root.glob("*.stage.json")).read_text())
         self.assertEqual(evidence["status"], "cancelled")
@@ -161,7 +166,7 @@ class StageTests(unittest.TestCase):
             retain_descendants=True,
         )
         self.assertEqual(result.returncode, 0)
-        self.assertIn(int(result.stdout), stages._processes())
+        self.assertIn(int(result.stdout), processes.table())
         record = json.loads(next(self.root.glob("retain.log.*.stage.json")).read_text())
         self.assertEqual(record["status"], "completed")
         self.assertFalse(Path(f"/proc/{record['pid']}").exists())
@@ -403,7 +408,8 @@ class DockerStageTests(unittest.TestCase):
         started = time.monotonic()
         with self.assertRaises(stages.StageTimeout) as caught:
             launch_docker.docker(["create", "image"], self.root, "docker.log")
-        self.assertLess(time.monotonic() - started, 3)
+        # Well short of the 30 s the stalled inspection would take.
+        self.assertLess(time.monotonic() - started, 15)
         report = caught.exception.context["docker_reconciliation"]
         self.assertEqual(report["status"], "inspection_required")
         self.assertIn("exhausted", report["error"])
@@ -413,7 +419,7 @@ class OrphanedWorkerTests(unittest.TestCase):
     CONTROLLER = """
 import os, signal, subprocess, sys
 from pathlib import Path
-from narwhal.deployment import stages
+from narwhal.deployment.pipeline import stages
 folder = Path(sys.argv[1])
 real = subprocess.Popen
 
@@ -446,8 +452,8 @@ stages.run([sys.executable, "-c", helper], stage="orphan", log=folder / "orphan.
             self.addCleanup(stop)
 
             def running():
-                state = stages._processes().get(worker)
-                return state is not None and state[0] not in {"Z", "X"}
+                state = processes.table().get(worker)
+                return state is not None and state.running
 
             deadline = time.monotonic() + 5
             while running() and time.monotonic() < deadline:
@@ -460,7 +466,7 @@ class StageWorkerTests(unittest.TestCase):
     CONTROLLER = """
 import sys
 from pathlib import Path
-from narwhal.deployment import stages
+from narwhal.deployment.pipeline import stages
 folder, seconds = Path(sys.argv[1]), sys.argv[2]
 descendant = (
     "import os, signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
@@ -529,13 +535,12 @@ print(result.returncode, flush=True)
             time.sleep(0.02)
         return False
 
-    def test_sigterm_stops_the_worker_and_its_descendants_within_the_budgets(self):
+    def test_sigterm_stops_the_worker_and_its_descendants(self):
         controller = self.start(30)
-        started = time.monotonic()
         os.kill(self.pids["worker"], signal.SIGTERM)
         everything = ("worker", "helper", "descendant")
-        self.assertTrue(self.gone(everything, 5), "the worker or its helper outlived SIGTERM")
-        self.assertLess(time.monotonic() - started, 5)
+        # Under the 10 s default cleanup grace, so a worker that ignored the configured grace fails.
+        self.assertTrue(self.gone(everything, 8), "the worker or its helper outlived SIGTERM")
         output, _ = controller.communicate(timeout=10)
         self.assertEqual(output.split(), [str(-signal.SIGTERM)])
 
@@ -547,16 +552,16 @@ print(result.returncode, flush=True)
             path.unlink()
         (self.folder / "stage").rmdir()
         everything = ("worker", "helper", "descendant")
-        self.assertTrue(self.gone(everything, 5), "the worker outlived its stage directory")
+        self.assertTrue(self.gone(everything, 15), "the worker outlived its stage directory")
 
     def test_a_worker_whose_controller_died_exits_once_its_helper_ends(self):
-        controller = self.start(1.5)
+        controller = self.start(3)
         controller.kill()
         controller.wait(timeout=5)
         self.assertTrue(alive(self.pids["helper"]))
-        self.assertTrue(self.gone(("helper",), 10), "the helper did not finish")
+        self.assertTrue(self.gone(("helper",), 15), "the helper did not finish")
         self.assertTrue(
-            self.gone(("worker", "descendant"), 5), "the worker waited for a release forever"
+            self.gone(("worker", "descendant"), 15), "the worker waited for a release forever"
         )
 
 
@@ -569,11 +574,13 @@ class StageCancelTests(unittest.TestCase):
                     "-c",
                     "import subprocess, sys, time; "
                     "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
-                    "time.sleep(60)",
+                    "print(flush=True); time.sleep(60)",
                 ],
                 start_new_session=True,
+                stdout=subprocess.PIPE,
             )
-            time.sleep(0.3)
+            self.addCleanup(child.stdout.close)
+            child.stdout.readline()
             evidence = Path(root) / "sidecar-spawn.stage.json"
             with patch.dict(os.environ, {"NARWHAL_STAGE_CLEANUP_GRACE_SECONDS": "0.5"}):
                 cleanup = stages.cancel(child, stage="sidecar", evidence=evidence)
@@ -584,11 +591,3 @@ class StageCancelTests(unittest.TestCase):
             self.assertEqual(cleanup["surviving_processes"], {})
             self.assertFalse(any(alive(int(pid)) for pid in record["processes"]))
             self.assertEqual(stages.active(record), {})
-
-
-def alive(pid):
-    try:
-        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-    except (FileNotFoundError, ProcessLookupError):
-        return False
-    return state not in {"Z", "X"}

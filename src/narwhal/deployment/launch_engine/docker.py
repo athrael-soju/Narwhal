@@ -9,10 +9,11 @@ import time
 import uuid
 from pathlib import Path
 
-from ...command_results import redact_secrets
-from .. import stages
+from narwhal.files import write_private
+
+from ...redaction import redact_secrets
+from ..pipeline import stages
 from .plan import container_options, credentials, read_env
-from .runtime import write_private
 
 DOCKER_LOGS_SECONDS = 120
 
@@ -185,6 +186,17 @@ def docker(command: list[str], run: Path, log: str, *, include_stderr: bool = Fa
             f"{detail[-1] if detail else 'empty subprocess output'}; inspect {run / log}"
         )
     return (result.stdout + result.stderr if include_stderr else result.stdout).strip()
+
+
+def serving_container(run: Path, log: str) -> str:
+    """Return the recorded serving container's ID; raise unless that container is running."""
+    cid = (run / "container.id").read_text().strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", cid):
+        raise ValueError("container.id must contain the recorded serving container")
+    state = json.loads(docker(["inspect", "--format", "{{json .State}}", cid], run, log))
+    if not state["Running"]:
+        raise ValueError("serving container exited; inspect its launch log before cache capture")
+    return cid
 
 
 def run_runtime_script(run: Path, plan: dict, script: str, arguments: list[str], log: str) -> str:

@@ -5,18 +5,7 @@ from contextlib import contextmanager
 from unittest.mock import patch
 
 from narwhal.runtime.listeners import check_engine_bind, check_http_bind
-
-
-@contextmanager
-def listener(host, *, v6only=None, port=0):
-    family = socket.AF_INET6 if ":" in host else socket.AF_INET
-    with socket.socket(family, socket.SOCK_STREAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        if v6only is not None:
-            sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, v6only)
-        sock.bind((host, port))
-        sock.listen(1)
-        yield sock.getsockname()[1]
+from tests.runtime.listeners import listener
 
 
 @contextmanager
@@ -26,7 +15,12 @@ def held(host, *free, v6only=None):
         with listener(host, v6only=v6only) as port:
             try:
                 for address in free:
-                    with listener(address, v6only=1 if ":" in address else None, port=port):
+                    with listener(
+                        address,
+                        v6only=1 if ":" in address else None,
+                        port=port,
+                        allow_wildcard=True,
+                    ):
                         pass
             except OSError as error:
                 if error.errno != errno.EADDRINUSE:
@@ -56,7 +50,7 @@ class ListenerBindTests(unittest.TestCase):
 
     def test_ipv4_wildcard_conflicts_with_specific_listener(self):
         for occupied, requested in (("127.0.0.2", "0.0.0.0"), ("0.0.0.0", "127.0.0.2")):
-            with listener(occupied) as port:
+            with listener(occupied, allow_wildcard=True) as port:
                 for check in (check_http_bind, check_engine_bind):
                     with self.subTest(occupied=occupied, check=check.__name__):
                         with self.assertRaises(OSError) as failure:

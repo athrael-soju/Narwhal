@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from narwhal.deployment.engine_launch import expose_colocated_gpus, selected_launch
+from narwhal.deployment.provision.engine_launch import expose_colocated_gpus, selected_launch
 from tests.deployment.fixtures import cuda_engine, launch_document, runtime
 
 

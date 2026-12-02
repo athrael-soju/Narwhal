@@ -9,10 +9,12 @@ from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from narwhal.files import digest, write_once, write_private
+
 from ...contracts import API_GROUP
 from ...engines.pod_identity import SERVICE_ACCOUNT
-from ...serving.control_token import ROUTER_TOKEN_ENV
-from .. import stages
+from ...runtime.control_token import ROUTER_TOKEN_ENV
+from ..pipeline import stages
 from . import checkpoint as checkpoint_module
 from . import pod
 from . import verdict as verdict_module
@@ -28,7 +30,6 @@ from .plan import (
     POD_ADDRESS_ENV,
     read_env,
 )
-from .runtime import digest, write_once, write_private
 
 GPU_RESOURCE_ENV = "NARWHAL_KUBERNETES_GPU_RESOURCE"
 RDMA_RESOURCE_ENV = "NARWHAL_KUBERNETES_RDMA_RESOURCE"

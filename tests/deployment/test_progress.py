@@ -13,8 +13,8 @@ from unittest.mock import patch
 
 from rich.console import Console
 
-from narwhal.deployment import deploy, progress
-from narwhal.deployment.deploy_graph import (
+from narwhal.deployment.pipeline import progress
+from narwhal.deployment.pipeline.deploy_graph import (
     DEPLOY_GRAPH,
     EDGE,
     ENGINE,
@@ -23,22 +23,16 @@ from narwhal.deployment.deploy_graph import (
     TRANSFER_MEASUREMENT,
     WORKSTATION,
 )
-from narwhal.deployment.runner import Decision, Observer, Runner, StageFailed
+from narwhal.deployment.pipeline.runner.contract import Decision, Observer, StageFailed
+from narwhal.deployment.pipeline.runner.runner import Runner
+from narwhal.deployment.ssh.target import routers
 from tests.deployment import fleet_files, runner_harness
-from tests.deployment.deploy_hosts import Fleet
-from tests.deployment.test_deploy import one_host
+from tests.deployment.deploy_hosts import Fleet, one_host
+from tests.fixtures import Clock
 
 ENGINES = tuple(f"engine-{number}" for number in range(1, 9))
 ABSENT = (MODEL_FETCH, ROUTER_PAIR, TRANSFER_MEASUREMENT)
 STAGES = list(DEPLOY_GRAPH.stages.values())[:-1]  # up to `monitoring`, as `run` goes
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.at = 100.0
-
-    def __call__(self) -> float:
-        return self.at
 
 
 def recording(width: int = 80, encoding: str = "utf-8") -> Console:
@@ -75,13 +69,13 @@ def key(stage: str, instance: str) -> str:
 
 class Replay:
     def __init__(self, width: int = 80, encoding: str = "utf-8", record: dict | None = None):
-        self.clock = Clock()
+        self.clock = Clock(100.0)
         self.console = recording(width, encoding)
         self.view = progress.View(
             self.console,
             title="narwhal deploy run  eight",
             concurrency=8,
-            hidden=(deploy.GONE,),
+            hidden=(routers.GONE,),
             now=self.clock,
             refresh_per_second=0,
         )
@@ -98,7 +92,7 @@ class Replay:
         for instance in ran:
             self.view.started(stage.name, instance, 1)
         for instance in ran:
-            self.clock.at += 1
+            self.clock.now += 1
             if instance in fail:
                 self.view.ended(stage.name, instance, status)
             else:
@@ -136,7 +130,7 @@ class ViewTests(unittest.TestCase):
             replay.view.decided(Decision(key(start.name, engine), True, ("no attempt yet",)))
             replay.view.started(start.name, engine, 1)
         for engine in ENGINES[:5]:
-            replay.clock.at += 1
+            replay.clock.now += 1
             replay.view.passed(start.name, engine)
         frame = replay.frame()
         self.assert_fits(frame, 80)
@@ -164,7 +158,7 @@ class ViewTests(unittest.TestCase):
         self.assertRegex(lines[2], r"^● 2 Install +0 of 2 stages +0:00$")
         self.assertRegex(lines[3], r"^  ● images +node-1 +0:00$")
         self.assertEqual(sum(line.startswith("● ") for line in lines), 1, lines)
-        replay.clock.at += 1
+        replay.clock.now += 1
         replay.view.passed(images.name, "node-1")
         replay.run(stage("model"))
         discover = stage("discover")
@@ -177,7 +171,7 @@ class ViewTests(unittest.TestCase):
         self.assertRegex(lines[3], r"^  ● discover +0:00$")
         self.assertRegex(lines[4], r"^· 2 Install +1 of 2 stages, waits for discover +0:01$")
         self.assertEqual(sum(line.startswith("● ") for line in lines), 1, lines)
-        replay.clock.at += 1
+        replay.clock.now += 1
         replay.view.passed(discover.name, "")
         replay.run(stage("roles"))
         replay.run(stage("engine-inspect"))
@@ -246,7 +240,7 @@ class ViewTests(unittest.TestCase):
             if found.name == "sidecar-start":
                 break
             replay.hold(found)
-        replay.view.note(f"sidecar-start: {deploy.GONE}")
+        replay.view.note(f"sidecar-start: {routers.GONE}")
         sidecars = stage("sidecar-start")
         replay.view.stage(sidecars.name, ENGINES)
         for engine in ENGINES:
@@ -256,7 +250,7 @@ class ViewTests(unittest.TestCase):
         self.assertRegex(frame, r"(?m)^✓ 1 Discover +holds *$")
         self.assertRegex(frame, r"(?m)^✓ 3 Validate engines +holds *$")
         self.assertRegex(frame, r"(?m)^  · sidecar-start +0/8 sidecar_identity\[\*\] is gone *$")
-        self.assertNotIn(deploy.GONE, frame)
+        self.assertNotIn(routers.GONE, frame)
         self.assertNotIn("no container", frame)
         for engine in ENGINES:
             replay.view.started(sidecars.name, engine, 2)
@@ -845,7 +839,7 @@ class CommandTests(unittest.TestCase):
         self.assertRegex(out, r"(?m)^✓ 5 Attest +ran 4 stages, 7 instances, 1 held +\d+:\d\d$")
         self.assertRegex(out, r"Ran +20 stage instances in \d+:\d\d; 12 held")
         self.assertNotIn("no container", out)
-        self.assertNotIn(deploy.GONE, out)
+        self.assertNotIn(routers.GONE, out)
 
     def test_in_a_terminal_a_failed_run_and_its_status_name_the_stage_and_its_evidence(self):
         self.deploy("run")

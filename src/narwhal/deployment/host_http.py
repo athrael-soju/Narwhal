@@ -19,7 +19,6 @@ import asyncio
 import base64
 import json
 import os
-import re
 import statistics
 import sys
 import time
@@ -28,14 +27,15 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from narwhal.runtime.witness import NONCE_HEADER, SIGNATURE_HEADER, answer_signature, signed_headers
-from narwhal.serving.control_token import (
+from narwhal.observability.metrics import exposition
+from narwhal.runtime.control_token import (
     ROUTER_TOKEN_ENV,
     headers,
     read_token,
     signature_matches,
     token_problem,
 )
+from narwhal.runtime.witness import NONCE_HEADER, SIGNATURE_HEADER, answer_signature, signed_headers
 
 CAUSE = "narwhal-host: "
 ROUTES = (
@@ -47,6 +47,9 @@ ROUTES = (
 )
 # What the load balancer forwards of `ROUTES`; it answers 404 on every other route.
 SERVING = ("/health", "/ready")
+
+# Seconds one readmission request may take, its checks included.
+READMIT_SECONDS = 30.0
 
 
 def _fail(message: str) -> int:
@@ -167,44 +170,30 @@ def control(seconds: float, bases: list[str]) -> int:
         time.sleep(1)
 
 
-_SAMPLE = re.compile(r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})? (\S+)$")
-
-
-def _metrics(base: str) -> dict[tuple[str, str], float]:
-    """Return the router's samples by name and label set."""
+def _metrics(base: str) -> list[exposition.Sample]:
+    """Return the router's samples."""
     code, content = _request(base + "/metrics")
     if code != 200:
         raise OSError(f"GET /metrics answered HTTP {code}")
-    samples = {}
-    for line in content.decode().splitlines():
-        if match := _SAMPLE.match(line):
-            samples[(match[1], match[2] or "")] = float(match[3])
-    return samples
-
-
-def _total(samples: dict[tuple[str, str], float], name: str, *labels: str) -> float:
-    """Return the sum of `name`'s samples whose label set holds every one of `labels`."""
-    return sum(
-        value
-        for (sample, series), value in samples.items()
-        if sample == name and all(label in series for label in labels)
-    )
+    return exposition.parse(content.decode())
 
 
 def overhead_terms(
-    before: dict[tuple[str, str], float], after: dict[tuple[str, str], float]
+    before: list[exposition.Sample], after: list[exposition.Sample]
 ) -> dict[str, float]:
     """Return the router's own first-token time over a window, from two `/metrics` scrapes."""
 
-    def delta(name: str, *labels: str) -> float:
-        return _total(after, name, *labels) - _total(before, name, *labels)
+    def delta(name: str, **labels: str) -> float:
+        return sum(exposition.values(after, name, labels)) - sum(
+            exposition.values(before, name, labels)
+        )
 
     terms = {
         "requests": delta("narwhal_ttft_seconds_count"),
         "ttft_seconds": delta("narwhal_ttft_seconds_sum"),
-        "prefill_upstream_seconds": delta("narwhal_upstream_seconds_total", 'phase="prefill"'),
-        "admission_wait_seconds": delta("narwhal_queue_wait_seconds_sum", 'stage="admission"'),
-        "prefill_wait_seconds": delta("narwhal_queue_wait_seconds_sum", 'stage="prefill"'),
+        "prefill_upstream_seconds": delta("narwhal_upstream_seconds_total", phase="prefill"),
+        "admission_wait_seconds": delta("narwhal_queue_wait_seconds_sum", stage="admission"),
+        "prefill_wait_seconds": delta("narwhal_queue_wait_seconds_sum", stage="prefill"),
     }
     own = (
         terms["ttft_seconds"]
@@ -336,122 +325,103 @@ def responses(base: str, completion: str | None, *, serving: bool = False) -> in
     return _fail("; ".join(failed)) if failed else 0
 
 
-def _lifecycle(base: str) -> dict[str, Any]:
-    status, content = _request(base + "/narwhal/lifecycle")
-    if status != 200:
-        raise OSError(f"GET /narwhal/lifecycle answered HTTP {status}")
-    document: dict[str, Any] = json.loads(content)
-    return document
-
-
-def _reason(document: Any, iid: str) -> str:
-    """Return the router's own cause for refusing `iid`, from a lifecycle document."""
-    if not isinstance(document, dict):
-        return "the router gave no reason"
-    engine = document.get("engines", {}).get(iid, {})
-    parts = [document.get("error") or "", engine.get("error") or ""]
-    checks = engine.get("checks") or []
-    if checks:
-        parts.append("passed checks: " + ", ".join(checks))
-    return "; ".join(part for part in parts if part) or "the router gave no reason"
-
-
 def readmit(base: str, engines: list[str], seconds: float) -> int:
     """Wait until the router serves each restarted engine's new process, readmitting it.
 
     Each of `engines` is `IID=START`, or a bare `IID` when the router retained no process start.
+    Readmissions go through `narwhal fleet`'s client and rules, so a held whole-wave restart
+    returns as one set.
     """
-    token = read_token()
+    from narwhal.fleet import actions
+    from narwhal.fleet.routers import RouterClient
+
     baseline: dict[str, float | None] = {}
     for item in engines:
         iid, _, start = item.partition("=")
         baseline[iid] = float(start) if start else None
-    result: dict[str, Any] = {"baseline": baseline, "requests": []}
-    pending = list(baseline)
-    waiting: dict[str, str] = {}
-    deadline = time.monotonic() + seconds
-    wave_sent = False
-    while True:
-        lifecycle = _lifecycle(base)
-        result.setdefault("lifecycle_before", lifecycle)
-        result["lifecycle_after"] = lifecycle
-        wave = lifecycle.get("wave", {})
-        if wave.get("active"):
-            members = sorted(
-                iid
-                for iid, engine in lifecycle.get("engines", {}).items()
-                if engine.get("wave_id") == wave.get("id")
-            )
-            if wave_sent or not members or set(members) - set(baseline):
-                _emit("readmission.json", json.dumps(result, indent=2).encode())
-                missing = ", ".join(sorted(set(members) - set(baseline)))
-                return _fail(
-                    "the router holds a whole-wave restart"
-                    + (f" whose members {missing} this run did not restart" if missing else "")
-                    + "; restart the engine wave as docs/operate/03-Restart-Engines.md describes"
-                )
-            status, content = _request(
-                base + "/narwhal/lifecycle/readmit",
-                json.dumps({"wave": True, "engines": members}).encode(),
-                token=token,
-            )
-            body = json.loads(content or b"null")
-            result["requests"].append({"wave": members, "status": status, "body": body})
-            if status != 200:
-                _emit("readmission.json", json.dumps(result, indent=2).encode())
-                reasons = "; ".join(f"{iid}: {_reason(body, iid)}" for iid in members)
-                return _fail(
-                    f"the router refused to readmit the wave {', '.join(members)} with HTTP "
-                    f"{status}: {reasons}"
-                )
-            wave_sent = True
-            continue
-        starts = lifecycle.get("process_starts", {})
-        for iid in list(pending):
-            engine = lifecycle.get("engines", {}).get(iid)
-            if engine is None:
-                _emit("readmission.json", json.dumps(result, indent=2).encode())
-                return _fail(f"the router's fleet has no engine {iid}")
-            state = engine.get("state")
-            if state in ("blocked", "drained"):
-                status, content = _request(
-                    base + "/narwhal/lifecycle/readmit",
-                    json.dumps({"engines": [iid]}).encode(),
-                    token=token,
-                )
-                body = json.loads(content or b"null")
-                result["requests"].append({"engine": iid, "status": status, "body": body})
-                if status != 200:
-                    _emit("readmission.json", json.dumps(result, indent=2).encode())
-                    return _fail(
-                        f"the router refused to readmit {iid} with HTTP {status}: "
-                        f"{_reason(body, iid)}"
+    result: dict[str, Any] = {"baseline": baseline, "readmissions": []}
+
+    def failed(message: str) -> int:
+        _emit("readmission.json", json.dumps(result, indent=2).encode())
+        return _fail(message)
+
+    async def run() -> int:
+        pending = list(baseline)
+        waiting: dict[str, str] = {}
+        deadline = time.monotonic() + seconds
+        wave_sent = False
+        async with RouterClient(
+            [base], timeout_s=READMIT_SECONDS, headers=headers(read_token())
+        ) as client:
+            while True:
+                try:
+                    lifecycle = await actions.lifecycle(
+                        client, time.monotonic() + actions.READ_SECONDS
                     )
-                continue
-            start = starts.get(iid)
-            replaced = baseline[iid] is None or (start is not None and start != baseline[iid])
-            if state == "active" and engine.get("accepts_new") and replaced:
-                pending.remove(iid)
-                waiting.pop(iid, None)
-            elif not replaced:
-                waiting[iid] = "the router has not yet seen its restarted process"
-            else:
-                waiting[iid] = (
-                    f"{state}, {'accepting' if engine.get('accepts_new') else 'out of placement'}"
-                )
-                if engine.get("error"):
-                    waiting[iid] += f": {engine['error']}"
-        if not pending or time.monotonic() > deadline:
-            break
-        time.sleep(1)
-    _emit("readmission.json", json.dumps(result, indent=2).encode())
-    if pending:
-        details = "; ".join(f"{iid}: {waiting.get(iid, 'pending')}" for iid in pending)
-        return _fail(
-            f"engines {', '.join(pending)} are not back in placement after {seconds:g} "
-            f"seconds ({details}); read engines.<id> in GET /narwhal/lifecycle"
-        )
-    return 0
+                except actions.FleetError as error:
+                    return failed(str(error))
+                result.setdefault("lifecycle_before", lifecycle)
+                result["lifecycle_after"] = lifecycle
+                engines_now = lifecycle.get("engines", {})
+                if unknown := [iid for iid in pending if iid not in engines_now]:
+                    return failed(f"the router's fleet has no engine {unknown[0]}")
+                members = actions.wave_members(lifecycle)
+                if lifecycle.get("wave", {}).get("active"):
+                    if wave_sent or not members:
+                        return failed(
+                            "the router holds a whole-wave restart; restart the engine wave as "
+                            "docs/operate/03-Restart-Engines.md describes"
+                        )
+                    held = [iid for iid in baseline if iid in members]
+                else:
+                    held = [
+                        iid
+                        for iid in pending
+                        if engines_now[iid].get("state") in actions.READMITTABLE
+                    ]
+                if held or members:
+                    document = await actions.readmit(client, held, timeout_s=READMIT_SECONDS)
+                    result["readmissions"].append(document)
+                    if document["outcome"] != actions.OK:
+                        return failed(document["error"])
+                    wave_sent = wave_sent or bool(members)
+                    # An engine that fails again after its readmission is held again.
+                    if time.monotonic() > deadline:
+                        break
+                    if not members:
+                        await asyncio.sleep(1)
+                    continue
+                starts = lifecycle.get("process_starts", {})
+                for iid in list(pending):
+                    engine = engines_now[iid]
+                    state = engine.get("state")
+                    start = starts.get(iid)
+                    replaced = baseline[iid] is None or (
+                        start is not None and start != baseline[iid]
+                    )
+                    if state == "active" and engine.get("accepts_new") and replaced:
+                        pending.remove(iid)
+                        waiting.pop(iid, None)
+                    elif not replaced:
+                        waiting[iid] = "the router has not yet seen its restarted process"
+                    else:
+                        accepting = "accepting" if engine.get("accepts_new") else "out of placement"
+                        waiting[iid] = f"{state}, {accepting}"
+                        if engine.get("error"):
+                            waiting[iid] += f": {engine['error']}"
+                if not pending or time.monotonic() > deadline:
+                    break
+                await asyncio.sleep(1)
+        if pending:
+            details = "; ".join(f"{iid}: {waiting.get(iid, 'pending')}" for iid in pending)
+            return failed(
+                f"engines {', '.join(pending)} are not back in placement after {seconds:g} "
+                f"seconds ({details}); read engines.<id> in GET /narwhal/lifecycle"
+            )
+        _emit("readmission.json", json.dumps(result, indent=2).encode())
+        return 0
+
+    return asyncio.run(run())
 
 
 def fleet(request: dict[str, Any], bases: list[str]) -> int:

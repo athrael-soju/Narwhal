@@ -9,7 +9,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from ..runtime.lease import DEFAULT_SAFETY_MARGIN_S
+from ..runtime.lease import DEFAULT_SAFETY_MARGIN_S, holder_router
 
 ROUTER_CONTAINER = "router"
 # A renewal's travel time from holder to picker. The picker allows for it before the holder fences.
@@ -48,7 +48,7 @@ class LeaseView:
 
     @property
     def pod(self) -> str:
-        return self.holder.rpartition(":")[0] or self.holder
+        return holder_router(self.holder)
 
     @property
     def term(self) -> tuple[str, str, int]:

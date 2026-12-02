@@ -19,8 +19,9 @@ from narwhal.runtime.lease import FileLease, LeaseError
 from narwhal.runtime.standby import lease_renew_loop, standby_loop
 from narwhal.serving.app import create_app
 from tests import CONTROL_TOKEN, handoff_response
-from tests.deployment.kubernetes_cluster import LEASE, Clock, ObjectStore
-from tests.runtime.test_standby_shutdown import FleetCase
+from tests.deployment.kubernetes_cluster import LEASE, ObjectStore
+from tests.fixtures import Clock
+from tests.runtime.standby_fleets import FleetCase
 
 NS = "fleet-a"
 NAME = "narwhal-router"
@@ -791,37 +792,49 @@ class SettingsTests(unittest.TestCase):
 
 
 class StandbyTakeoverTests(FleetCase):
+    PROBE_S = 0.05
+
     async def test_the_standby_takes_over_within_the_lease_duration_and_never_overlaps(self):
         quiet(self)
+        clock = Time()
         store = ObjectStore()
         store.create({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": NS}})
 
-        def lease(holder: str) -> KubernetesLease:
+        def wall() -> float:
+            return 1.9e9 + clock.now
+
+        self.enterContext(
+            patch(
+                "narwhal.runtime.standby.time",
+                type("FakeTime", (), {"time": staticmethod(wall), "monotonic": time.monotonic}),
+            )
+        )
+
+        def lease(holder: str, offset: float) -> KubernetesLease:
             client = k.ApiClient(
                 k.Connection(SERVER, NS),
                 field_manager="narwhal-router",
                 transport=store.transport(),
             )
-            return KubernetesLease(client, NAME, holder, 2, safety_margin_s=1.0)
+            return KubernetesLease(
+                client,
+                NAME,
+                holder,
+                2,
+                safety_margin_s=1.0,
+                wall_clock=wall,
+                monotonic_clock=lambda: offset + clock.now,
+            )
 
         primary = create_app(self.cfg).state.router
         self.addAsyncCleanup(primary.engines.aclose)
         router = create_app(self.cfg).state.router
         self.addAsyncCleanup(router.engines.aclose)
-        primary_lease = lease("primary")
+        primary_lease = lease("primary", 50.0)
         self.assertTrue(primary_lease.claim())
         primary.lease_epoch, primary.lease_holder = primary_lease.epoch, primary_lease.holder
-        document = state.snapshot(primary)
+        document = {**state.snapshot(primary), "at": wall()}
         alive = True
-        last_renewal = 0.0
-
-        async def renew() -> None:
-            nonlocal last_renewal
-            while alive:
-                sent = asyncio.get_running_loop().time()
-                self.assertTrue(primary_lease.renew())
-                last_renewal = sent
-                await asyncio.sleep(0.1)
 
         def transport(request: httpx.Request) -> httpx.Response:
             if not alive:
@@ -830,39 +843,74 @@ class StandbyTakeoverTests(FleetCase):
                 return httpx.Response(200, json={"ready": True})
             return handoff_response(document)
 
+        # The lease clocks advance one probe interval after each lease call the standby makes,
+        # so a slow event loop cannot stretch the takeover measured on them.
+        standby_lease = lease("standby", 10.0)
+        calls = 0
+
+        def counted(call: Callable[[], object]) -> Callable[[], object]:
+            def wrapper() -> object:
+                nonlocal calls
+                try:
+                    return call()
+                finally:
+                    calls += 1
+
+            return wrapper
+
+        standby_lease.read = counted(standby_lease.read)  # type: ignore[method-assign]
+        standby_lease.claim = counted(standby_lease.claim)  # type: ignore[method-assign]
         router.standby = True
-        router.lease = lease("standby")
-        renewing = asyncio.create_task(renew())
+        router.lease = standby_lease
         loop = asyncio.create_task(
             standby_loop(
                 router,
                 "http://primary",
-                router.lease,
-                probe_interval_s=0.05,
+                standby_lease,
+                probe_interval_s=self.PROBE_S,
                 takeover_after=2,
                 transport=httpx.MockTransport(transport),
                 token=CONTROL_TOKEN,
             )
         )
-        try:
-            async with asyncio.timeout(5):
-                while not router.primary_seen:
-                    await asyncio.sleep(0.01)
-            await asyncio.sleep(0.3)
-            alive = False
-            await renewing
-            stopped = last_renewal
-            async with asyncio.timeout(5):
-                while router.standby:
-                    self.assertFalse(primary_lease.valid() and router.lease.valid())
+
+        async def probe() -> None:
+            seen = calls
+            async with asyncio.timeout(30):
+                while calls == seen and router.standby and not loop.done():
                     await asyncio.sleep(0.005)
-            took = asyncio.get_running_loop().time() - stopped
+            clock.advance(self.PROBE_S)
+            self.assertFalse(primary_lease.valid() and standby_lease.valid())
+
+        try:
+            last_renewal = clock.now
+
+            async def serve() -> None:
+                nonlocal last_renewal
+                if clock.now - last_renewal >= 0.1:
+                    last_renewal = clock.now
+                    self.assertTrue(primary_lease.renew())
+                await probe()
+
+            for _ in range(200):
+                if router.primary_seen:
+                    break
+                await serve()
+            self.assertTrue(router.primary_seen)
+            for _ in range(6):
+                await serve()
+            alive = False
+            for _ in range(200):
+                if not router.standby or loop.done():
+                    break
+                await probe()
+            took = clock.now - last_renewal
             self.assertFalse(router.standby, router.failover_blocked)
             self.assertFalse(primary_lease.valid())
             self.assertEqual(router.lease_epoch, primary_lease.epoch + 1)
             # One lease duration after the last renewal, plus the probes that notice it.
             self.assertGreaterEqual(took, 2.0)
-            self.assertLess(took, 3.5)
+            self.assertLessEqual(took, 2.0 + 4 * self.PROBE_S)
         finally:
             alive = False
             loop.cancel()
@@ -1135,9 +1183,11 @@ class RouterAppTests(FleetCase):
         self.assertEqual(built, [(NAME, "router-1", 6, 1.5)])
         self.assertIsInstance(app.state.router.lease, KubernetesLease)
         with self.assertRaisesRegex(
-            ValueError, "one of lease, lease_path, kubernetes_lease and lease_url"
+            ValueError, "give one of lease_path, kubernetes_lease and lease_url"
         ):
             create_app(self.cfg, kubernetes_lease=NAME, lease_path=self.root / "lease.json")
+        with self.assertRaisesRegex(ValueError, "lease_witness requires lease_path"):
+            create_app(self.cfg, lease=self.lease("primary"), lease_witness=self.root / "witness")
 
     async def test_a_shutdown_hands_the_lease_to_a_standby_that_watched_it(self):
         primary = self.lease("primary")

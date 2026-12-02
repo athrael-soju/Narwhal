@@ -10,10 +10,25 @@ from typing import Any
 
 import yaml
 
-from narwhal.deployment import discovery, fabric, fleet_resource, fleet_spec, model_fetch
-from narwhal.deployment import kubernetes_target as target
-from narwhal.deployment.deploy import CALIBRATION, MARGIN, PROFILE, SLO, InputError
-from narwhal.deployment.fleet_resource import (
+from narwhal.deployment import model_fetch
+from narwhal.deployment.capacity import fabric_budget
+from narwhal.deployment.kubernetes import inputs
+from narwhal.deployment.kubernetes import inputs as k8s_inputs
+from narwhal.deployment.kubernetes.cli import Built, _derived_problems
+from narwhal.deployment.kubernetes.target import deployment as target
+from narwhal.deployment.launch_engine.kubernetes import (
+    API_KEY_SECRET_ENV,
+    SIDECAR_IMAGE_ENV,
+    api_key_secret,
+)
+from narwhal.deployment.launch_engine.plan import API_KEY_ENV
+from narwhal.deployment.provision import discovery
+from narwhal.deployment.spec import fleet_env, fleet_spec
+from narwhal.deployment.spec.fleet_env import stage_timeout_env
+from narwhal.deployment.spec.fleet_resource import engines as fleet_resource_engines
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource.engines import PORT_FIELDS
+from narwhal.deployment.spec.fleet_resource.identity import (
     API_VERSION,
     CONTROL_TOKEN_SECRET_ENV,
     FABRIC_IMAGE_ENV,
@@ -24,21 +39,20 @@ from narwhal.deployment.fleet_resource import (
     LAUNCH_REFUSED,
     MODEL_MOUNT,
     NAME,
-    PORT_FIELDS,
     ROUTERS_ENV,
     STAGES,
     TIMEOUT_ENV,
-    stage_timeout_env,
 )
-from narwhal.deployment.fleet_spec import PASSWORDS, SECRET_KEYS
-from narwhal.deployment.kubernetes_cli import Built, _derived_problems
-from narwhal.deployment.launch_engine.kubernetes import (
-    API_KEY_SECRET_ENV,
-    SIDECAR_IMAGE_ENV,
-    api_key_secret,
+from narwhal.deployment.spec.fleet_spec import PASSWORDS, SECRET_KEYS
+from narwhal.deployment.spec.inputs import (
+    CALIBRATION,
+    MARGIN,
+    PROFILE,
+    SLO,
+    InputError,
+    node_number,
 )
-from narwhal.deployment.launch_engine.plan import API_KEY_ENV
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 
 DEFAULT_SECRETS = "config/fleet-secrets.yaml"
 _NODE = re.compile(r"NARWHAL_NODE_([1-9][0-9]*)_(.+)")
@@ -313,7 +327,7 @@ def _shared(env: Mapping[str, str], take: Any, problems: list[str]) -> dict[str,
     _put(spec, "calibration", calibration)
     workload: dict[str, Any] = {}
     for (_, name, kind), key in zip(
-        fabric.WORKLOAD,
+        fabric_budget.WORKLOAD,
         ("promptTokens", "handoffsPerS", "burst", "transferBudgetS", "headroom"),
         strict=True,
     ):
@@ -321,15 +335,15 @@ def _shared(env: Mapping[str, str], take: Any, problems: list[str]) -> dict[str,
             workload[key] = _number(value, name, problems) if kind is int else value
     block: dict[str, Any] = {}
     _put(block, "workload", workload)
-    if (value := take(fabric.TEST_PORT)) is not None:
-        block["testPort"] = _number(value, fabric.TEST_PORT, problems)
+    if (value := take(fabric_budget.TEST_PORT)) is not None:
+        block["testPort"] = _number(value, fabric_budget.TEST_PORT, problems)
     _put(spec, "fabric", block)
     timeouts: dict[str, Any] = {}
     if (value := take(fleet_resource.TIMEOUT_ENV)) is not None:
         timeouts["defaultSeconds"] = _number(value, fleet_resource.TIMEOUT_ENV, problems)
     stages = {}
     for stage in fleet_resource.TIMEOUT_STAGES:
-        name = fleet_resource.stage_timeout_env(stage)
+        name = fleet_env.stage_timeout_env(stage)
         if (value := take(name)) is not None:
             stages[stage] = _number(value, name, problems)
     _put(timeouts, "stages", stages)
@@ -441,10 +455,10 @@ _FIELDS = (
     *fleet_resource.FETCH_VARIABLES,
     fleet_resource.MODEL_TOKEN_SECRET_ENV,
     target.MODEL_VOLUME,
-    target.GPU_RESOURCE,
+    inputs.GPU_RESOURCE,
     target.RDMA_RESOURCE,
-    target.RUNTIME_CLASS,
-    *(f"NARWHAL_{name}" for _, name in fleet_resource.PORT_FIELDS),
+    inputs.RUNTIME_CLASS,
+    *(f"NARWHAL_{name}" for _, name in fleet_resource_engines.PORT_FIELDS),
     API_KEY_SECRET_ENV,
     CONTROL_TOKEN_SECRET_ENV,
     "NARWHAL_FABRIC_INTERFACE",
@@ -454,8 +468,8 @@ _FIELDS = (
     MARGIN,
     *PROFILE,
     *CALIBRATION,
-    *(name for _, name, _ in fabric.WORKLOAD),
-    fabric.TEST_PORT,
+    *(name for _, name, _ in fabric_budget.WORKLOAD),
+    fabric_budget.TEST_PORT,
     ROUTERS_ENV,
     HAPROXY_ENV,
     TIMEOUT_ENV,
@@ -464,7 +478,7 @@ _PER_ENGINE = re.compile(
     r"NARWHAL_NODE_[1-9][0-9]*_(KUBERNETES_NODE|FABRIC_INTERFACE|RDMA_GID_INDEX|RDMA_ROCE_MODE"
     r"|URL|ATTESTATION_URL|ENGINE_PORT|ATTEST_PORT|KV_SIDE_CHANNEL_PORT|UCX_TCP_PORT_RANGE)"
 )
-_WORKSTATION = (target.NAMESPACE, target.CONTEXT, target.KUBECTL, target.STATE_CLAIM)
+_WORKSTATION = (target.NAMESPACE, k8s_inputs.CONTEXT, k8s_inputs.KUBECTL, target.STATE_CLAIM)
 _SHARED = re.compile(
     r"NARWHAL_NODE_[1-9][0-9]*_(ENGINE_IMAGE|ENGINE_MODEL_NAME|MODEL_TREE_SHA256|MODEL_PATH"
     r"|MODEL_SHA256)"
@@ -482,7 +496,7 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
             check(env)
         except ValueError as error:
             problems.append(str(error))
-    if not target.DNS_LABEL.fullmatch(env.get(target.NAMESPACE, "")):
+    if not k8s_inputs.DNS_LABEL.fullmatch(env.get(target.NAMESPACE, "")):
         problems.append(f"set {target.NAMESPACE} to the namespace the fleet runs in")
     if SIDECAR_IMAGE_ENV in env:
         problems.append(
@@ -519,14 +533,14 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
     _put(engines, "model", model)
     _put(engines, "modelVolume", _object(env, target.MODEL_VOLUME, problems))
     resources: dict[str, Any] = {}
-    _put(resources, "gpu", env.get(target.GPU_RESOURCE))
+    _put(resources, "gpu", env.get(inputs.GPU_RESOURCE))
     _put(resources, "rdma", env.get(target.RDMA_RESOURCE))
-    _put(resources, "runtimeClassName", env.get(target.RUNTIME_CLASS))
+    _put(resources, "runtimeClassName", env.get(inputs.RUNTIME_CLASS))
     _put(engines, "resources", resources)
 
     def port_fields(prefix: str) -> dict[str, Any]:
         found: dict[str, Any] = {}
-        for key, name in fleet_resource.PORT_FIELDS:
+        for key, name in fleet_resource_engines.PORT_FIELDS:
             if key == "ucxTcpPortRange":
                 _put(found, key, env.get(prefix + name))
             else:
@@ -539,11 +553,11 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
         secret, _, key = reference.partition("/")
         engines["apiKeySecret"] = {"name": secret, "key": key}
     roles = target.engine_nodes(env)
-    if [target._node(role) for role in roles] != list(range(1, len(roles) + 1)):
+    if [node_number(role) for role in roles] != list(range(1, len(roles) + 1)):
         problems.append("number the engines' NARWHAL_NODE_<n>_KUBERNETES_NODE from 1, with no gap")
     nodes = []
     for role, node in roles.items():
-        n = target._node(role)
+        n = node_number(role)
         entry: dict[str, Any] = {"node": node}
         _put(entry, "fabricInterface", discovery.value(env, n, "FABRIC_INTERFACE"))
         rdma: dict[str, Any] = {}
@@ -583,14 +597,14 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
     _put(spec, "calibration", calibration)
     workload: dict[str, Any] = {}
     for (_, name, kind), key in zip(
-        fabric.WORKLOAD,
+        fabric_budget.WORKLOAD,
         ("promptTokens", "handoffsPerS", "burst", "transferBudgetS", "headroom"),
         strict=True,
     ):
         _put(workload, key, _env_number(env, name, problems) if kind is int else env.get(name))
     fabric_block: dict[str, Any] = {}
     _put(fabric_block, "workload", workload)
-    _put(fabric_block, "testPort", _env_number(env, fabric.TEST_PORT, problems))
+    _put(fabric_block, "testPort", _env_number(env, fabric_budget.TEST_PORT, problems))
     _put(spec, "fabric", fabric_block)
     _put(spec, "routers", _object(env, ROUTERS_ENV, problems))
     _put(spec, "haproxy", _object(env, HAPROXY_ENV, problems))
@@ -610,10 +624,10 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
     launch, dropped = [], []
     consumed = set(_FIELDS) | set(_WORKSTATION) | {stage_timeout_env(stage) for stage in STAGES}
     for name, value in sorted(env.items()):
-        if name in target.SSH_ONLY:
+        if name in k8s_inputs.SSH_ONLY:
             dropped.append(name)
             continue
-        if name in consumed or _PER_ENGINE.fullmatch(name) or target.fact_of(name) is None:
+        if name in consumed or _PER_ENGINE.fullmatch(name) or k8s_inputs.fact_of(name) is None:
             continue
         if name in (API_KEY_ENV, ROUTER_TOKEN_ENV):
             continue

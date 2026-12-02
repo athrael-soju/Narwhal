@@ -11,7 +11,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from .control_token import UNAUTHENTICATED_ERROR, authorized
+from ..runtime.control_token import UNAUTHENTICATED_ERROR, authorized
 from .lifecycle import RequestLifecycle
 from .outcomes import INFLIGHT_LIMIT_MESSAGE
 from .records import deadline_response, overloaded_response

@@ -1,6 +1,8 @@
 import unittest
 
-from narwhal.deployment import fleet_resource, fleet_spec
+from narwhal.deployment.spec import fleet_spec
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
+from narwhal.deployment.spec.fleet_resource import schema
 from tools.maintenance import fleet_reference_doc
 
 
@@ -10,13 +12,14 @@ class FleetReferenceDocTests(unittest.TestCase):
         self.assertEqual(
             fleet_reference_doc.render(text),
             text,
-            "run tools/maintenance/fleet_reference_doc.py after changing fleet_resource.SCHEMA",
+            "run tools/maintenance/fleet_reference_doc.py after changing "
+            "fleet_resource.schema.SCHEMA",
         )
 
     def test_every_field_of_the_schema_has_a_row(self):
         tables = fleet_reference_doc.tables()
         for part in ("spec", "status"):
-            node = fleet_resource.SCHEMA["properties"][part]
+            node = schema.SCHEMA["properties"][part]
             for field, _, _ in fleet_reference_doc.rows(node, part):
                 with self.subTest(field=field):
                     self.assertIn(f"| `{field}` |", tables)
@@ -26,7 +29,7 @@ class FleetReferenceDocTests(unittest.TestCase):
 
     def test_a_changed_schema_makes_the_page_stale(self):
         text = fleet_reference_doc.PAGE.read_text()
-        description = fleet_resource.SCHEMA["properties"]["spec"]["properties"]["until"]
+        description = schema.SCHEMA["properties"]["spec"]["properties"]["until"]
         original = description["description"]
         try:
             description["description"] = "A changed description"

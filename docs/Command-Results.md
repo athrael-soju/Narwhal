@@ -75,10 +75,16 @@ Text mode uses the [text-mode exit codes](CLI-Reference.md#text-mode-exit-codes)
 
 JSON results and diagnostics redact:
 
-- credential environment values
+- the values of environment variables whose names hold `KEY`, `TOKEN`, `PASSWORD`, `PASSWD`, `SECRET`, `CREDENTIAL` or `AUTHORIZATION`, matching a value shorter than four characters only as a whole word
+- credential fields in snake case or camel case, such as `engine_key` and `engineKey`, unless they hold a number with a fraction, a boolean or null
+- the value of the variable that a credential `*_env` field names, such as `api_key_env`
+- the argument after a credential option, such as `--api-key`
 - HTTP URL credentials
-- bearer values
+- bearer values, and basic values after an `Authorization` label or a capitalised `Basic`
 - credential query parameters
+- the value assigned to a name that ends in `key`, `token`, `password`, `passwd`, `secret`, `credential` or `authorization` in any case, such as `PGPASSWORD=<value>`, `accessToken=<value>` or `--api-key=<value>`, unless the value is a number with a fraction
+
+A [diagnostic bundle](Diagnostic-Bundles.md#content-policy) also redacts credential fields of any type, the variable that any `*_env` field names and every basic value, and it ends free text at a labelled credential.
 
 ## Validating a result
 

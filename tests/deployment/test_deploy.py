@@ -1,6 +1,4 @@
 import contextlib
-import dataclasses
-import hashlib
 import io
 import itertools
 import json
@@ -8,7 +6,6 @@ import os
 import re
 import secrets
 import shlex
-import stat
 import subprocess
 import sys
 import tempfile
@@ -18,36 +15,34 @@ import unittest
 import uuid
 from pathlib import Path
 from typing import Any
-from unittest.mock import ANY, patch
+from unittest.mock import patch
 
-import yaml
-
-from narwhal.deployment import (
-    deploy,
-    discovery,
-    feasibility,
-    hosts,
-    images,
-    listen_ports,
-    release_manifest,
-    remote,
-    run_record,
-    supervision,
-)
-from narwhal.deployment.launch_engine.runtime import digest
-from narwhal.dev import cli
+from narwhal.deployment import remote
+from narwhal.deployment.capacity import feasibility
+from narwhal.deployment.pipeline import commands, run_record, supervision
+from narwhal.deployment.provision import discovery
+from narwhal.deployment.spec import hosts
+from narwhal.deployment.spec import inputs as deploy_inputs
+from narwhal.deployment.ssh import inputs as ssh_inputs
+from narwhal.deployment.ssh.target import deployment as deploy
+from narwhal.deployment.ssh.target import routers, supervised
 from narwhal.observability.stack.start import cli as stack_cli
 from narwhal.profiling.calibration import MIN_SAMPLES_PER_GROUP
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
-from tests.deployment import deploy_hosts, fleet_files, test_release_manifest
-from tests.deployment.deploy_hosts import Fleet
+from tests.deployment import deploy_hosts, fleet_files
+from tests.deployment.deploy_hosts import (
+    HOSTS,
+    PAIR_INPUTS,
+    ROUTERS,
+    SECOND_ENGINE_PORTS,
+    SLO_RERUN,
+    DeployCase,
+    Fleet,
+    one_host,
+)
 
 ENGINES = ("engine-1", "engine-2")
-RESOLVE = release_manifest.resolve
-RUN_STEP = remote.run
 EDGES = ("node-1-to-node-2", "node-2-to-node-1")
-ROUTERS = ("node-1", "node-2")
 UNITS = 5
 
 
@@ -65,10 +60,6 @@ def assert_stack_accepts(test: unittest.TestCase, command: str) -> None:
         code = stack_cli.main(words[module + 1 :])
     test.assertEqual(code, 0, stderr.getvalue())
     start.assert_called_once()
-
-
-HOSTS = ("node-1", "node-2")
-PROBE = "inspect GPUs, interfaces and HCAs"
 
 
 def every_stage() -> set[str]:
@@ -95,32 +86,7 @@ def every_stage() -> set[str]:
     return keys
 
 
-class DeployTests(unittest.TestCase):
-    def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
-        self.fleet = Fleet(self.root)
-        self.run = self.fleet.run_directory
-        stack = contextlib.ExitStack()
-        self.addCleanup(stack.close)
-        stack.enter_context(self.fleet.patched())
-        self.env = dict(self.fleet.env)
-        stack.enter_context(patch.dict(os.environ, self.env, clear=True))
-        cwd = os.getcwd()
-        os.chdir(self.root)
-        self.addCleanup(os.chdir, cwd)
-
-    def deploy(self, action: str, *args: str) -> tuple[int, dict]:
-        out = io.StringIO()
-        self.stderr = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(self.stderr):
-            code = fleet_files.main(
-                ["deploy", action, "--run", str(self.run), *args, "--format", "json"]
-            )
-        return code, json.loads(out.getvalue())
-
-    def ran(self, result: dict) -> set[str]:
-        return set(result["data"]["ran"])
-
+class DeployTests(DeployCase):
     def test_a_fleet_file_sets_up_no_fleet_control(self):
         control = {
             "NARWHAL_CONTROL_METRICS_URL": "http://127.0.0.1:8020",
@@ -835,7 +801,7 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(code, 3, result)
         live = {check["key"]: check["state"] for check in result["data"]["live"]}
         self.assertEqual(live["router_identity[node-1]"], "gone")
-        self.assertIn(f"router-start: {deploy.GONE}", self.stderr.getvalue())
+        self.assertIn(f"router-start: {routers.GONE}", self.stderr.getvalue())
         self.assertNotIn("the restarted", self.stderr.getvalue())
 
     def test_a_checked_restart_moves_the_process_record_down_stops(self):
@@ -859,6 +825,24 @@ class DeployTests(unittest.TestCase):
         self.assertIn("sidecar-start[engine-2]", self.ran(result))
         self.assertEqual(self.fleet.calls["start sidecar-2"], 2)
 
+    def test_plan_estimates_from_the_config_json_engine_1_s_host_holds(self):
+        self.fleet.model_config = {
+            "hidden_size": 2048,
+            "num_hidden_layers": 24,
+            "num_attention_heads": 16,
+            "num_key_value_heads": 4,
+            "intermediate_size": 5632,
+            "vocab_size": 32000,
+            "max_position_embeddings": 32768,
+            "torch_dtype": "bfloat16",
+        }
+        code, result = self.deploy("plan")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["data"]["estimate"]["verdict"], "fits")
+        self.assertFalse(
+            [note for note in result["data"]["notes"] if "no first-token budget" in note]
+        )
+
     def test_plan_reads_a_restarted_unit_without_running_its_check(self):
         self.deploy("run")
         self.fleet.restart_unit("sidecar-2")
@@ -874,7 +858,7 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(
             notes,
             [
-                deploy.survival(self.env),
+                ssh_inputs.survival(self.env),
                 "sidecar_identity[engine-2] restarted; run checks it first and reruns "
                 "sidecar-start[engine-2] if the check fails",
             ],
@@ -972,10 +956,10 @@ class DeployTests(unittest.TestCase):
         limits = run_record.read(self.run)["stages"]["fleet-limits"]["directory"]
         fleet = self.run / limits / "fleet.json"
         document = json.loads(fleet.read_text())
-        self.assertEqual(deploy.Deployment._router_stop_timeout(fleet), 40)
+        self.assertEqual(routers.Routers._router_stop_timeout(fleet), 40)
         document.setdefault("serving", {})["graceful_timeout_s"] = 90.0
         fleet.write_text(json.dumps(document))
-        self.assertEqual(deploy.Deployment._router_stop_timeout(fleet), 100)
+        self.assertEqual(routers.Routers._router_stop_timeout(fleet), 100)
 
     def test_a_changed_profiling_sweep_reaches_the_fleet_the_routers_load(self):
         self.deploy("run")
@@ -1042,6 +1026,12 @@ class DeployTests(unittest.TestCase):
         start = self.run / "stages/router-start/node-1/attempt-2/router.json"
         lease = json.loads(start.read_text())["lease"]
         self.assertEqual((lease["holder"], lease["live"]), ("node-1:old", False))
+
+    def test_the_lease_names_the_router_of_a_host_id_with_a_colon(self):
+        host = hosts.Host("node-1:8000", "NODE_1_SSH", None, ("router",))
+        holds = supervised.Supervised.holds
+        self.assertTrue(holds({"holder": "node-1:8000:4f2a"}, host))
+        self.assertFalse(holds({"holder": "node-1:4f2a"}, host))
 
     def test_a_cold_start_after_a_long_stop_starts_the_primary_at_once(self):
         self.fleet.lease_expired_ago = 3600.0
@@ -1125,1363 +1115,6 @@ class DeployTests(unittest.TestCase):
     def test_plan_after_a_rerun_that_stopped_at_roles_runs_from_there(self):
         rows = self.stop_a_rerun_at("roles[node-1]", deploy.images, "copy")
         self.assertTrue(rows["router-start[node-1]"]["runs"])
-
-    def test_every_engine_that_fails_a_concurrent_stage_is_reported(self):
-        self.fleet.fail_stage = "engine-check"
-        code, result = self.deploy("run")
-        self.assertEqual(code, 1)
-        self.assertEqual(result["data"]["failed_stage"], "engine-check[engine-1]")
-        self.assertEqual(result["data"]["also_failed"], ["engine-check[engine-2]"])
-        self.assertIn("Also failed: engine-check[engine-2]", self.stderr.getvalue())
-        self.run = self.root / "serial"
-        code, result = self.deploy("run", "--concurrency", "1")
-        self.assertEqual(code, 1)
-        self.assertEqual(result["data"]["failed_stage"], "engine-check[engine-1]")
-        self.assertNotIn("also_failed", result["data"])
-        self.assertNotIn("engine-check[engine-2]", run_record.read(self.run)["stages"])
-
-    def test_the_default_concurrency_is_eight(self):
-        self.assertEqual(deploy.CONCURRENCY, 8)
-        runner = deploy.Deployment(self.run, self.env).runner()
-        self.assertEqual(runner.concurrency, 8)
-
-    def test_concurrency_must_be_a_positive_whole_number_on_ssh_hosts(self):
-        for value in ("0", "-1", "two", "1.5"):
-            with self.subTest(value=value):
-                code, result = self.deploy("run", "--concurrency", value)
-                self.assertEqual(code, 2, result)
-        code, result = self.deploy(
-            "run", "--concurrency", "2", "--target", "kubernetes", "--fleet", os.devnull
-        )
-        self.assertEqual(code, 2, result)
-        self.assertIn("--concurrency applies on SSH hosts only", result["errors"][0]["message"])
-
-    def test_a_host_step_that_fails_without_a_verdict_is_an_operational_error(self):
-        self.fleet.fail_stage = "engine-inspect"
-        self.fleet.fail_status = 4
-        code, result = self.deploy("run")
-        self.assertEqual((code, result["status"]), (4, "error"))
-        self.assertEqual(result["errors"][0]["code"], "operation_failed")
-        self.assertEqual(result["data"]["failed_stage"], "engine-inspect[engine-1]")
-
-    def test_a_shell_utility_that_fails_in_a_host_step_is_an_operational_error(self):
-        self.deploy("run")
-        host = self.root / "host"
-        (host / "runs/deployment").mkdir(parents=True)
-        tools = self.root / "tools"
-        tools.mkdir()
-        for name, body in (("python", "exit 0"), ("docker", "exit 1")):
-            (tools / name).write_text(f"#!/bin/sh\n{body}\n")
-            (tools / name).chmod(0o755)
-
-        class Shell:
-            def run(self, host_, stage, operation, script):
-                done = subprocess.run(
-                    ["bash", "-c", script],
-                    cwd=host,
-                    env={"PATH": f"{tools}:/usr/bin:/bin", "HOME": str(host)},
-                    capture_output=True,
-                    text=True,
-                )
-                return done.stdout
-
-            def log(self, host_):
-                return host / "log"
-
-        for operation in (
-            "read the published attestation",
-            "verify the sidecar against the live engine",
-            "finalize the fleet contract",
-            "start HAProxy",
-        ):
-            with self.subTest(operation=operation):
-                step = self.fleet.steps[operation]
-                role = step.role
-                (host / f"runs/deployment/.env.{role}").write_text("")
-                step = dataclasses.replace(step, remote_dir=str(host), workdir=None)
-                with self.assertRaises(remote.StepFailed) as caught:
-                    RUN_STEP(Shell(), step, Path(tempfile.mkdtemp()))
-                # Exit 4 is an operational error. Only a Narwhal command's 1 rejects a gate.
-                self.assertEqual(caught.exception.context["exit_status"], 4)
-
-    def signed_release(self, status: int) -> Path:
-        data = test_release_manifest.encode(test_release_manifest.document())
-        manifest = self.root / "release" / release_manifest.FILE_NAME
-        manifest.parent.mkdir()
-        manifest.write_bytes(data)
-        manifest.with_name(release_manifest.BUNDLE_NAME).write_text("{}")
-        cosign = test_release_manifest.fake_cosign(
-            self.root / "bin", status, "Error: none of the expected identities matched\n"
-        )
-        stack = contextlib.ExitStack()
-        self.addCleanup(stack.close)
-        pin = {
-            "NARWHAL_RELEASE_MANIFEST_SHA256": release_manifest.sha256(data),
-            "PATH": str(cosign),
-        }
-        stack.enter_context(patch.dict(os.environ, pin))
-        stack.enter_context(patch.object(release_manifest, "resolve", RESOLVE))
-        return manifest
-
-    def test_plan_refuses_a_manifest_cosign_refuses_before_any_host(self):
-        manifest = self.signed_release(1)
-        code, result = self.deploy("plan", "--release-manifest", str(manifest))
-        self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
-        [error] = result["errors"]
-        self.assertTrue(
-            error["message"].startswith(
-                "spec.release: cosign refused the release manifest's signature: Error: none of "
-                "the expected identities matched. Download the manifest and its bundle"
-            ),
-            error,
-        )
-        self.assertEqual(len(test_release_manifest.cosign_calls(self.root / "bin")), 1)
-        self.assertEqual(sum(self.fleet.calls.values()), 0)
-        self.assertFalse(self.run.exists())
-
-    def test_plan_without_cosign_refuses_and_names_the_install_page(self):
-        manifest = self.signed_release(0)
-        (self.root / "bin" / "cosign").unlink()
-        code, result = self.deploy("plan", "--release-manifest", str(manifest))
-        self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
-        [error] = result["errors"]
-        self.assertIn("cosign is not on PATH", error["message"])
-        self.assertIn(release_manifest.SIGNATURE_PAGE, error["message"])
-        self.assertEqual(sum(self.fleet.calls.values()), 0)
-
-    def test_plan_and_run_check_the_signature_unless_skipped_with_a_note_each_time(self):
-        manifest = self.root / release_manifest.FILE_NAME
-        manifest.write_bytes(self.fleet.release.encode())
-        signed: list[bool] = []
-
-        def resolve(document: dict, **options: Any) -> release_manifest.Manifest:
-            signed.append(options["signed"])
-            return self.fleet.release
-
-        out = io.StringIO()
-        skip = ["--release-manifest", str(manifest), "--skip-signature-check"]
-        with patch.object(release_manifest, "resolve", resolve):
-            for action, options in (("plan", []), ("plan", skip), ("plan", skip), ("run", skip)):
-                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-                    code = fleet_files.main(["deploy", action, "--run", str(self.run), *options])
-                self.assertEqual(code, 0, out.getvalue())
-        self.assertEqual(signed, [True, False, False, False])
-        note = (
-            f"Note: --skip-signature-check: the release manifest {manifest} deploys without a "
-            "check of its signature, as a manifest built locally"
-        )
-        self.assertEqual(out.getvalue().count(note), 3, out.getvalue())
-
-    def test_the_signature_check_is_skipped_only_for_a_manifest_file_on_ssh_hosts(self):
-        code, result = self.deploy("plan", "--skip-signature-check")
-        self.assertEqual((code, result["status"]), (2, "invalid_input"))
-        self.assertEqual(
-            result["errors"][0]["message"],
-            "--skip-signature-check needs --release-manifest FILE: only a manifest built "
-            "locally has no release signature, and the GitHub release's manifest has one",
-        )
-        code, result = self.deploy(
-            "plan", "--target", "kubernetes", "--fleet", os.devnull, "--release-manifest",
-            "m.json", "--skip-signature-check",
-        )  # fmt: skip
-        self.assertEqual((code, result["status"]), (2, "invalid_input"))
-        self.assertIn(
-            "--skip-signature-check applies on SSH hosts only", result["errors"][0]["message"]
-        )
-
-    def test_plan_names_every_missing_input_before_any_host(self):
-        path, _ = fleet_files.write(os.environ, self.root / "fleet-file")
-        document = yaml.safe_load(path.read_text())
-        del document["spec"]["slo"]["ttftS"]
-        document["spec"]["profiling"]["prefillLens"] = [256, "x"]
-        path.write_text(yaml.safe_dump(document))
-        code, result = self.deploy("plan", "--fleet", str(path))
-        self.assertEqual((code, result["status"]), (2, "invalid_input"))
-        messages = [error["message"] for error in result["errors"]]
-        self.assertIn("set both spec.slo.ttftS and spec.slo.tpotS, or neither", messages)
-        self.assertIn("spec.profiling.prefillLens[1] must be an integer", messages)
-        self.assertEqual(sum(self.fleet.calls.values()), 0)
-        self.assertFalse(self.run.exists())
-
-    def test_plan_and_run_refuse_a_missing_reuse_from_before_any_host(self):
-        missing = self.root / "no-such-run"
-        with patch.object(listen_ports, "inspect_host", side_effect=AssertionError("host")):
-            for action in ("plan", "run"):
-                with self.subTest(action=action):
-                    code, result = self.deploy(action, "--reuse-from", str(missing))
-                    self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
-                    self.assertIn(
-                        f"{missing} is not a run directory to reuse",
-                        result["errors"][0]["message"],
-                    )
-        self.assertFalse(self.run.exists())
-
-    def test_plan_names_the_field_of_each_input_the_stages_refuse(self):
-        os.environ["NARWHAL_TTFT_S"] = "0"
-        code, result = self.deploy("plan")
-        self.assertEqual((code, result["status"]), (2, "invalid_input"))
-        messages = [error["message"] for error in result["errors"]]
-        self.assertIn("set spec.slo.ttftS to a positive number", messages)
-
-    def test_plan_refuses_a_grafana_bind_address_that_carries_a_port(self):
-        for address in ("127.0.0.1:13000", "[::1]:13000", "grafana.example:3000"):
-            with self.subTest(address=address):
-                os.environ["NARWHAL_GRAFANA_BIND_ADDRESS"] = address
-                code, result = self.deploy("plan")
-                self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
-                [message] = [error["message"] for error in result["errors"]]
-                self.assertEqual(
-                    message,
-                    f"spec.ssh.monitoring.grafanaBindAddress {address!r} carries a port; give "
-                    "the address alone, since Grafana always listens on port 3000",
-                )
-                self.assertEqual(sum(self.fleet.calls.values()), 0)
-                self.assertFalse(self.run.exists())
-        for address in ("192.0.2.10", "0.0.0.0", "::", "[::1]", "localhost"):
-            with self.subTest(address=address):
-                os.environ["NARWHAL_GRAFANA_BIND_ADDRESS"] = address
-                code, result = self.deploy("plan")
-                self.assertEqual(code, 0, result)
-
-    def test_plan_refuses_a_prometheus_listen_address_without_a_port(self):
-        os.environ["NARWHAL_PROMETHEUS_LISTEN_ADDRESS"] = "127.0.0.1"
-        code, result = self.deploy("plan")
-        self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
-        self.assertEqual(
-            [error["message"] for error in result["errors"]],
-            [
-                "spec.ssh.monitoring.prometheusListenAddress: Prometheus listener requires "
-                "address:port, got '127.0.0.1'"
-            ],
-        )
-
-    def test_plan_decides_each_stage_without_running_one(self):
-        code, result = self.deploy("plan")
-        self.assertEqual(code, 0, result)
-        stages = {row["stage"]: row for row in result["data"]["stages"]}
-        self.assertEqual(stages["access[node-1]"]["reasons"], ["no attempt yet"])
-        self.assertEqual(stages["discover"]["reasons"], ["no attempt yet"])
-        self.assertEqual(stages["fabric-budget"]["reasons"], ["runs after cache-groups"])
-        self.assertIn("router-start[node-1]", stages)
-        self.assertEqual(sum(self.fleet.calls.values()), 0)
-        self.assertFalse(self.run.exists())
-
-        self.deploy("run")
-        os.environ["NARWHAL_TTFT_S"] = "5"
-        code, result = self.deploy("plan")
-        stages = {row["stage"]: row for row in result["data"]["stages"]}
-        self.assertFalse(stages["calibrate"]["runs"])
-        self.assertEqual(stages["fleet-limits"]["reasons"], ["slo changed"])
-        self.assertEqual(stages["preflight[node-1]"]["reasons"], ["slo changed"])
-        self.assertEqual({name for name, row in stages.items() if row["runs"]}, SLO_RERUN)
-        self.assertEqual(
-            run_record.read(self.run)["inputs"]["slo"]["digest"],
-            run_record.keyed(
-                run_record.find_salt(self.run), deploy.inputs({**self.env})["slo"].digest
-            ),
-        )
-
-    def test_plan_names_a_host_that_cannot_run_supervised_containers(self):
-        with patch.object(deploy.supervision, "check_docker_host", lambda runner: ["no docker"]):
-            code, result = self.deploy("plan")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"))
-        self.assertIn("node-1: no docker", [error["message"] for error in result["errors"]])
-
-    def test_plan_names_a_monitoring_image_this_build_does_not_run(self):
-        manifest = self.fleet.release
-        other = dataclasses.replace(
-            manifest.images["prometheus"], reference="prom/prometheus@sha256:" + "d" * 64
-        )
-        self.fleet.release = deploy.release_manifest.Manifest(
-            manifest.version, {**manifest.images, "prometheus": other}
-        )
-        code, result = self.deploy("plan")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"))
-        [message] = [error["message"] for error in result["errors"]]
-        self.assertIn("node-1: release", message)
-        self.assertIn("pins prometheus", message)
-
-    def test_plan_names_what_holds_a_port_the_fleet_listens_on(self):
-        self.fleet.listening["node-1"] = (
-            "LISTEN 0 4096 127.0.0.1:9090 0.0.0.0:*\nLISTEN 0 4096 *:3000 *:*\n"
-        )
-        self.fleet.host_network["node-1"] = [
-            {
-                "Id": "a" * 64,
-                "Name": "/observability-prometheus-1",
-                "Config": {"Image": "prom/prometheus", "Cmd": ["--web.listen-address=:9090"]},
-            },
-            {
-                "Id": "b" * 64,
-                "Name": "/observability-grafana-1",
-                "Config": {"Image": "grafana/grafana:12.0.0"},
-            },
-        ]
-        code, result = self.deploy("plan")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
-        messages = [error["message"] for error in result["errors"]]
-        self.assertEqual(len(messages), 2, messages)
-        self.assertTrue(
-            messages[0].startswith(
-                "node-1: port 9090, where Prometheus will listen, is held by container "
-                "observability-prometheus-1 (prom/prometheus)"
-            ),
-            messages,
-        )
-        self.assertTrue(
-            messages[1].startswith(
-                "node-1: port 3000, where Grafana will listen, is held by container "
-                "observability-grafana-1 (grafana/grafana:12.0.0)"
-            ),
-            messages,
-        )
-        self.assertFalse(self.run.exists())
-
-    def test_plan_names_a_ucx_tcp_range_outgoing_connections_take_ports_from(self):
-        self.fleet.host_files["node-2"] = {"ephemeral": b"20000\t60999\n", "reserved": b"\n"}
-        self.assertEqual(self.deploy("plan")[0], 0)
-        os.environ["NARWHAL_TRANSFER_TRANSPORT"] = "ucx_tcp"
-        code, result = self.deploy("plan")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
-        self.assertEqual(
-            [error["message"] for error in result["errors"]],
-            [
-                "node-2: engine-2's UCX TCP port range 20000-20099 shares 20000-20099 with the "
-                "host's net.ipv4.ip_local_port_range, from which outgoing connections take their "
-                "source ports and hold them in TIME-WAIT; set "
-                "spec.engines.nodes[1].ports.ucxTcpPortRange to a range outside it, or reserve "
-                "the range with net.ipv4.ip_local_reserved_ports"
-            ],
-        )
-        self.fleet.host_files["node-2"]["reserved"] = b"20000-20099\n"
-        self.assertEqual(self.deploy("plan")[0], 0)
-
-    def test_plan_names_a_router_host_whose_clock_the_witness_would_refuse(self):
-        now = time.time()
-        later = f"{now + 120:.9f}\n".encode()
-        self.fleet.host_files["node-1"] = {"clock": f"{now:.9f}\n".encode()}
-        self.fleet.host_files["node-2"] = {"clock": later}
-        code, result = self.deploy("plan")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
-        [error] = result["errors"]
-        self.assertRegex(
-            error["message"],
-            r"^node-2: this host's clock runs at least 1[0-2][0-9]\.[0-9]s ahead of the clock of "
-            r"node-1, where the witness runs, which refuses a request signed more than 30s from "
-            r"its own clock; synchronise the hosts' clocks, as with NTP$",
-        )
-        self.fleet.host_files["node-1"] = {"clock": later}
-        self.assertEqual(self.deploy("plan")[0], 0)
-
-    def test_plan_names_an_address_a_host_does_not_hold(self):
-        self.fleet.host_files["node-1"] = {
-            "addresses": b"1: lo    inet 127.0.0.1/8 scope host lo\n"
-            b"2: eth0    inet 192.0.2.1/24 scope global eth0\n"
-        }
-        code, result = self.deploy("plan")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
-        self.assertEqual(
-            [error["message"] for error in result["errors"]],
-            [
-                "node-1: the router will listen on 10.0.0.1, an address this host does not "
-                "hold; it holds 127.0.0.1, 192.0.2.1, so set spec.ssh.router.url to one of them",
-                "node-1: the load balancer will listen on 10.0.0.1, an address this host does "
-                "not hold; it holds 127.0.0.1, 192.0.2.1, so set spec.ssh.loadBalancer.url to "
-                "one of them",
-            ],
-        )
-        self.assertEqual(result["data"]["hosts"], {"node-1": [ANY, ANY]})
-        self.assertFalse(self.run.exists())
-
-    def test_plan_names_a_listen_name_a_host_cannot_resolve(self):
-        os.environ["NARWHAL_GRAFANA_BIND_ADDRESS"] = "grafana.example"
-        self.fleet.host_files["node-1"] = {
-            "addresses": b"2: eth0    inet 10.0.0.1/24 scope global eth0\n",
-            "name.0": b"",
-            "name.0.status": b"2\n",
-        }
-        code, result = self.deploy("plan")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
-        self.assertIn("getent ahosts grafana.example", self.fleet.host_scripts["node-1"])
-        self.assertEqual(
-            [error["message"] for error in result["errors"]],
-            [
-                "node-1: Grafana will listen on grafana.example, a name this host cannot "
-                "resolve; it holds 10.0.0.1, so set spec.ssh.monitoring.grafanaBindAddress to "
-                "one of them, or to 0.0.0.0 for every address, or add the name to the host's "
-                "/etc/hosts"
-            ],
-        )
-
-    def test_plan_names_what_holds_the_fabric_test_port(self):
-        self.fleet.listening["node-2"] = (
-            'LISTEN 0 128 0.0.0.0:5201 0.0.0.0:* users:(("iperf3",pid=41,fd=3))\n'
-        )
-        code, result = self.deploy("plan")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
-        self.assertEqual(
-            [error["message"] for error in result["errors"]],
-            [
-                "node-2: port 5201, where fabric qualification's test listener will listen, is "
-                "held by process iperf3 (PID 41); stop it, or give fabric qualification's test "
-                "listener another port, with spec.fabric.testPort"
-            ],
-        )
-
-    def test_plan_names_a_checkpoint_and_an_engine_image_a_host_lacks(self):
-        self.fleet.host_files["node-2"] = {"directory.0": b"absent\n", "image.0": b"1\n"}
-        self.fleet.host_files["node-1"] = {"directory.0": b"present\n", "image.0": b"0\n"}
-        code, result = self.deploy("plan")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
-        image = self.env["NARWHAL_ENGINE_IMAGE"]
-        self.assertIn("[ ! -d /models/checkpoint ]", self.fleet.host_scripts["node-2"])
-        self.assertIn(f"docker image inspect {image}", self.fleet.host_scripts["node-2"])
-        self.assertEqual(
-            [error["message"] for error in result["errors"]],
-            [
-                "node-2: the model directory /models/checkpoint, which engine-2 serves, does "
-                "not exist on this host, and the fleet names no model source to stage it "
-                "from; stage the checkpoint there, or set spec.engines.model.fetch.source",
-                f"node-2: the engine image {image}, which engine-2 runs, is not on this host, "
-                "and the release does not pull it; pull or load it there, or set "
-                "spec.engines.image to an image the host holds",
-            ],
-        )
-
-    def test_plan_leaves_a_checkpoint_the_model_stage_brings(self):
-        os.environ["NARWHAL_MODEL_SOURCE"] = "host:/srv/checkpoint"
-        self.fleet.host_files["node-2"] = {"directory.0": b"absent\n", "image.0": b"0\n"}
-        code, result = self.deploy("plan")
-        self.assertEqual(code, 0, result)
-        self.assertNotIn("/models/checkpoint", self.fleet.host_scripts["node-2"])
-
-    def held_host_image(self) -> None:
-        release = self.fleet.release
-        name = deploy.release_manifest.HOST
-        for host in HOSTS:
-            self.fleet.present[host] = {release.reference(name): release.images[name].digest}
-
-    def test_plan_inspects_the_engine_hosts_as_discover_will(self):
-        code, result = self.deploy("plan")
-        self.assertEqual(code, 0, result)
-        self.assertEqual(self.fleet.calls[PROBE], 0)
-        self.assertIn(
-            "plan did not check that Docker passes each engine host's GPUs to a container, or "
-            "the layout discover derives: node-1 does not hold the release's host image yet, "
-            "which init and the images stage pull",
-            result["data"]["notes"],
-        )
-        self.held_host_image()
-        code, result = self.deploy("plan")
-        self.assertEqual(code, 0, result)
-        self.assertEqual(self.fleet.calls[PROBE], 2)
-        self.assertFalse(any("did not check" in note for note in result["data"]["notes"]))
-        self.assertEqual(self.fleet.pulled, [])
-        self.assertFalse(self.run.exists())
-
-    def test_plan_names_a_host_whose_inspection_fails(self):
-        self.held_host_image()
-        self.fleet.uninspectable = {"node-2"}
-        code, result = self.deploy("plan")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
-        [message] = [error["message"] for error in result["errors"]]
-        self.assertTrue(
-            message.startswith(
-                "node-2: plan could not inspect this host in the release's host image, as "
-                "discover does: blocked at inspect GPUs, interfaces and HCAs: could not select "
-                "device driver with capabilities: [[gpu]]; inspect "
-            ),
-            message,
-        )
-        self.assertTrue(
-            message.endswith(
-                "; when Docker cannot pass the host's GPUs to a container, install or "
-                "configure the NVIDIA Container Toolkit"
-            ),
-            message,
-        )
-
-    def test_plan_names_each_host_it_cannot_reach_with_one_exit_code(self):
-        def unreachable(ssh: Any, host: Any, *args: Any) -> Any:
-            log = self.root / f"{host.id}.log"
-            raise hosts.RemoteError(host.id, "access", listen_ports.OPERATION, log, ": exit 255")
-
-        names = [host.id for host in discovery.derive_hosts(self.fleet.env)]
-        self.assertGreater(len(names), 1)
-        with patch.object(listen_ports, "inspect_host", unreachable):
-            code, result = self.deploy("plan")
-            with (
-                contextlib.redirect_stdout(io.StringIO()),
-                contextlib.redirect_stderr(io.StringIO()),
-            ):
-                text_code = fleet_files.main(["deploy", "plan", "--run", str(self.run)])
-        self.assertEqual((code, text_code, result["status"]), (1, 1, "failed_gate"), result)
-        self.assertEqual(
-            [error["message"] for error in result["errors"]],
-            [
-                f"{name}: blocked at {listen_ports.OPERATION}: exit 255; inspect "
-                f"{self.root / name}.log"
-                for name in names
-            ],
-        )
-
-    def test_plan_names_what_discover_would_refuse(self):
-        self.held_host_image()
-        self.fleet.inspected["node-1"] = deploy_hosts.inspection(0, "198.51.100.1", "fabric0")
-        code, result = self.deploy("plan")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
-        self.assertEqual(
-            [error["message"] for error in result["errors"]],
-            ["discover would refuse this fleet: node-1: GPU inspection found no GPU: no GPU"],
-        )
-
-    def test_plan_leaves_the_inspection_of_a_host_whose_docker_gives_no_answer(self):
-        self.held_host_image()
-        with patch.object(deploy.supervision, "check_docker_host", lambda runner: ["no docker"]):
-            code, result = self.deploy("plan")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"))
-        self.assertEqual(self.fleet.calls[PROBE], 0)
-
-    def test_plan_accepts_ports_the_run_s_own_containers_hold(self):
-        self.deploy("run")
-        own = listen_ports.recorded_in(self.run)
-        self.assertIn("monitoring", own["node-1"])
-        for host in ("node-1", "node-2"):
-            self.fleet.running[host] = [{"ID": cid} for ids in own[host].values() for cid in ids]
-        self.fleet.listening["node-1"] = "".join(
-            f"LISTEN 0 4096 0.0.0.0:{port} 0.0.0.0:*\n"
-            for port in (8000, 8001, 5601, 9001, 8080, 8470, 9090, 3000, 8081)
-        )
-        code, result = self.deploy("plan")
-        self.assertEqual(code, 0, result)
-        self.fleet.running["node-1"] = [
-            c for c in self.fleet.running["node-1"] if c["ID"] not in own["node-1"]["load-balancer"]
-        ]
-        code, result = self.deploy("plan")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
-        [error] = result["errors"]
-        self.assertTrue(
-            error["message"].startswith("node-1: port 8080, where the load balancer will listen"),
-            error,
-        )
-
-    def docker_shows(self) -> Any:
-        real = listen_ports.inspect_host
-
-        def token(launch: str) -> str:
-            return hashlib.sha256(launch.encode()).hexdigest()[:32]
-
-        def inspect(ssh: Any, host: Any, ports: Any, own: Any, asks: Any = None) -> Any:
-            run_id = run_record.read(self.run)["run_id"]
-            fleet = self.fleet
-            held: dict[str, dict[str, str]] = {}
-            for unit, (cid, _, _) in fleet.units.items():
-                where, name = unit.split(":", 1)
-                if where == host.id and unit not in fleet.units_exited:
-                    process = name.removeprefix(f"narwhal-{run_id}-")
-                    held[process] = {"ID": cid, "Names": name, "Labels": f"io.narwhal.run={run_id}"}
-            if "load-balancer" in fleet.containers and fleet.balancer_of[0] == host.id:
-                held["load-balancer"] = {
-                    "ID": fleet.containers["load-balancer"][0] * 2,
-                    "Names": f"narwhal-{run_id}-load-balancer",
-                    "Labels": f"io.narwhal.run={run_id}",
-                }
-            files = fleet.host_files.setdefault(host.id, {})
-            for role in (r for r in host.roles if r.startswith("engine-")):
-                launches = [
-                    launch for launch in [*fleet.used, *fleet.strays] if f"/{role}/" in launch
-                ]
-                files[f"launch.{role}"] = "".join(
-                    json.dumps({"label": token(launch)}) + "\n" for launch in launches
-                ).encode()
-                running = [
-                    (launch, cid)
-                    for launch, cid in [*fleet.used.items(), *fleet.strays.items()]
-                    if f"/{role}/" in launch
-                    and (
-                        cid in fleet.strays.values() or fleet.containers.get(role, ("",))[0] == cid
-                    )
-                ]
-                for launch, cid in running:
-                    held[role] = {
-                        "ID": cid * 2,
-                        "Names": f"narwhal-{role}-{cid[:12]}",
-                        "Labels": f"io.narwhal.launch={token(launch)}",
-                    }
-            listening, cgroups = [], []
-            stack: list[dict[str, str]] = []
-            if fleet.monitoring_up and fleet.monitoring_of[0] == host.id:
-                directory = (
-                    f"/home/deploy/Narwhal-deploy/{fleet.monitoring_of[1]}/runs/observability"
-                )
-                monitoring = [port for port in ports if port.process == "monitoring"]
-                for (cid, service), port in zip(deploy_hosts._STACK, monitoring, strict=True):
-                    stack.append(
-                        {
-                            "ID": cid,
-                            "Names": f"narwhal-{service}-1",
-                            "Labels": f"com.docker.compose.project.working_dir={directory}",
-                            "Ports": f"127.0.0.1:{port.number}->{port.number}/tcp",
-                        }
-                    )
-                    users = 'users:(("docker-proxy",pid=77,fd=4))'
-                    listening.append(f"LISTEN 0 4096 127.0.0.1:{port.number} 0.0.0.0:* {users}\n")
-            for pid, port in enumerate(ports, start=4000):
-                if port.process in held:
-                    users = f'users:(("narwhal",pid={pid},fd=3))'
-                    listening.append(f"LISTEN 0 4096 0.0.0.0:{port.number} 0.0.0.0:* {users}\n")
-                    cgroups.append(
-                        f"{pid} 0::/system.slice/docker-{held[port.process]['ID']}.scope \n"
-                    )
-            fleet.listening[host.id] = "".join(listening)
-            fleet.running[host.id] = [*held.values(), *stack]
-            files["cgroups"] = "".join(cgroups).encode()
-            checked = real(ssh, host, ports, own, asks)
-            for role in getattr(asks, "launches", ()):
-                self.assertIn(
-                    f"/stages/engine-prepare/{role}/attempt-*/launch/docker-owner.json",
-                    fleet.host_scripts[host.id],
-                )
-            return checked
-
-        return patch.object(listen_ports, "inspect_host", inspect)
-
-    def rerun_past_what_it_left(self) -> None:
-        with self.docker_shows():
-            code, result = self.deploy("plan")
-            self.assertEqual(code, 0, result)
-            code, result = self.deploy("run")
-        self.assertEqual((code, result["status"]), (0, "success"), result)
-
-    def fail_once(self, stage: str, operation: str, error: BaseException) -> Any:
-        real = deploy_hosts._SSH.run
-        pending = [error]
-
-        def run(ssh: Any, host: Any, at: str, called: str, *args: Any, **kwargs: Any) -> Any:
-            if pending and (at, called) == (stage, operation):
-                raise pending.pop()
-            return real(ssh, host, at, called, *args, **kwargs)
-
-        return patch.object(deploy_hosts._SSH, "run", run)
-
-    def test_a_rerun_takes_the_router_whose_start_failed_its_gate_for_its_own(self):
-        self.fleet.overhead_problem = "median router overhead 0.2000s exceeds 0.05s"
-        code, result = self.deploy("run")
-        self.assertEqual((code, result["data"]["failed_stage"]), (1, "router-start[node-1]"))
-        self.fleet.overhead_problem = None
-        self.rerun_past_what_it_left()
-
-    def test_a_rerun_takes_the_witness_whose_lease_read_failed_for_its_own(self):
-        self.fleet.witness_unreachable = {"node-2"}
-        code, result = self.deploy("run")
-        self.assertEqual((code, result["data"]["failed_stage"]), (1, "witness-start"), result)
-        self.fleet.witness_unreachable = set()
-        self.rerun_past_what_it_left()
-
-    def test_a_rerun_takes_the_load_balancer_whose_check_failed_for_its_own(self):
-        failure = hosts.RemoteError("node-1", "load-balancer", "check the router", "log", ": 503")
-        with self.fail_once("load-balancer", "check the router", failure):
-            code, result = self.deploy("run")
-        self.assertEqual((code, result["data"]["failed_stage"]), (4, "load-balancer"), result)
-        self.assertIn("load-balancer", self.fleet.containers)
-        self.rerun_past_what_it_left()
-
-    def rerun_past_an_interrupted_engine_start(self, point: str) -> None:
-        self.fleet.interrupt_start["engine-1"] = point
-        code, result = self.deploy("run", "--concurrency", "1")
-        self.assertEqual(code, 130, result)
-        self.assertTrue(self.fleet.strays or self.fleet.used)
-        self.rerun_past_what_it_left()
-
-    def test_a_rerun_takes_the_engine_an_unrecorded_start_created_for_its_own(self):
-        self.rerun_past_an_interrupted_engine_start("created")
-
-    def test_a_rerun_takes_the_engine_an_interrupted_start_left_for_its_own(self):
-        self.rerun_past_an_interrupted_engine_start("recorded")
-
-    def test_a_rerun_takes_the_sidecar_an_interrupted_start_left_for_its_own(self):
-        real = deploy_hosts._Units.start
-
-        def start(units: Any, spec: Any, **kwargs: Any) -> Any:
-            started = real(units, spec, **kwargs)
-            if spec.name == "sidecar-1" and not self.fleet.calls["interrupted sidecar"]:
-                self.fleet.calls["interrupted sidecar"] += 1
-                raise KeyboardInterrupt
-            return started
-
-        with patch.object(deploy_hosts._Units, "start", start):
-            code, result = self.deploy("run")
-        self.assertEqual(code, 130, result)
-        self.assertTrue(any(unit.endswith("-sidecar-1") for unit in self.fleet.units))
-        self.rerun_past_what_it_left()
-
-    def test_a_rerun_takes_the_monitoring_stack_an_interrupted_start_left_for_its_own(self):
-        self.fleet.interrupt_at = "read the monitoring containers"
-        code, result = self.deploy("run")
-        self.assertEqual(code, 130, result)
-        self.assertTrue(self.fleet.monitoring_up)
-        self.rerun_past_what_it_left()
-
-    def test_a_rerun_takes_the_router_an_interrupted_start_left_for_its_own(self):
-        self.fleet.interrupt_at = "ask which router controls the fleet"
-        code, result = self.deploy("run")
-        self.assertEqual(code, 130, result)
-        self.assertTrue(any(unit.endswith("-router") for unit in self.fleet.units))
-        self.rerun_past_what_it_left()
-
-    def test_down_stops_what_the_run_started(self):
-        self.deploy("run")
-        code, result = self.deploy("down")
-        self.assertEqual(code, 0)
-        names = {(p["name"], p["stopped"]) for p in result["data"]["processes"]}
-        self.assertEqual(
-            names,
-            {
-                ("monitoring", True),
-                ("load-balancer", True),
-                ("witness", True),
-                ("router", True),
-                ("sidecar-1", True),
-                ("sidecar-2", True),
-                ("engine-1", True),
-                ("engine-2", True),
-            },
-        )
-        self.assertEqual(self.fleet.units, {})
-        self.assertEqual(set(self.fleet.containers), set())
-        self.assertFalse(self.fleet.monitoring_up)
-
-    def test_down_removes_the_runs_exited_engine_containers(self):
-        self.deploy("run")
-        recorded, _ = self.fleet.containers.pop("engine-2")
-        self.fleet.exited = {recorded: "engine-2", "e" * 64: "engine-2"}
-        code, result = self.deploy("down")
-        self.assertEqual(code, 0, result)
-        engine = next(p for p in result["data"]["processes"] if p["name"] == "engine-2")
-        self.assertFalse(engine["stopped"])
-        self.assertEqual(engine["removed_exited"], ["e" * 64])
-        self.assertEqual(self.fleet.exited, {})
-        self.assertIn(recorded, self.fleet.removed)
-
-    def test_down_removes_every_monitoring_container_when_one_has_exited(self):
-        self.deploy("run")
-        self.fleet.monitoring_exited = {"g1"}
-        code, result = self.deploy("down")
-        self.assertEqual(code, 0, result)
-        [monitoring] = [p for p in result["data"]["processes"] if p["name"] == "monitoring"]
-        self.assertTrue(monitoring["stopped"])
-        self.assertEqual(monitoring["removed"], ["grafana", "prometheus", "renderer"])
-        self.assertFalse(self.fleet.monitoring_up)
-
-    def down_after_an_interrupted_start(self, point: str) -> dict:
-        self.fleet.interrupt_start["engine-1"] = point
-        code, result = self.deploy("run", "--concurrency", "1")
-        self.assertEqual(code, 130, result)
-        [left] = [*self.fleet.used.values(), *self.fleet.strays.values()]
-        code, result = self.deploy("down")
-        self.assertEqual(code, 0, result)
-        self.assertIn(left, self.fleet.removed)
-        self.assertNotIn("engine-1", self.fleet.containers)
-        self.assertEqual(self.fleet.strays, {})
-        [engine] = [p for p in result["data"]["processes"] if p["name"] == "engine-1"]
-        return {**engine, "left": left}
-
-    def test_down_stops_the_running_container_of_a_start_it_never_recorded(self):
-        engine = self.down_after_an_interrupted_start("recorded")
-        self.assertEqual(engine["removed_unrecorded"], [engine["left"]])
-        self.assertTrue(engine["stopped"])
-
-    def test_down_removes_a_container_an_interrupted_start_created(self):
-        engine = self.down_after_an_interrupted_start("created")
-        self.assertEqual(engine["removed_exited"], [engine["left"]])
-        self.assertFalse(engine["stopped"])
-
-    def test_down_finds_the_runs_containers_by_their_launch_label_on_the_host(self):
-        root = Path(tempfile.mkdtemp())
-        state = root / "docker"
-        state.mkdir()
-        stub = root / "bin/docker"
-        stub.parent.mkdir()
-        stub.write_text(
-            "#!/bin/sh\n"
-            f"cd {shlex.quote(str(state))}\n"
-            'case "$1" in\n'
-            'ps) label=${5#label=io.narwhal.launch=}; grep -l "^$label " * 2> /dev/null;;\n'
-            'inspect) test -f "$4" && cut -d" " -f2 "$4";;\n'
-            'rm) rm "$3";;\n'
-            "esac\n"
-        )
-        stub.chmod(0o755)
-        run_id = "r" * 8
-        unrecorded, exited, other = "a" * 64, "b" * 64, "c" * 64
-        (state / unrecorded).write_text("1" * 32 + " true\n")
-        (state / exited).write_text("1" * 32 + " false\n")
-        (state / other).write_text("2" * 32 + " true\n")
-        stage = root / f"remote/runs/deploy/{run_id}/stages/engine-prepare/engine-1"
-        for attempt, files in (
-            (1, {"container.id": exited + "\n"}),
-            (2, {"docker-owner.json": json.dumps({"label": "1" * 32})}),
-        ):
-            launch = stage / f"attempt-{attempt}/launch"
-            launch.mkdir(parents=True)
-            for name, data in files.items():
-                (launch / name).write_text(data)
-
-        class Shell:
-            def run(self, host, stage, operation, script):
-                env = {"PATH": f"{stub.parent}:/usr/bin:/bin"}
-                done = subprocess.run(
-                    ["sh", "-c", script], env=env, capture_output=True, text=True, check=True
-                )
-                return done.stdout
-
-        left = deploy.Deployment._remove_launched(
-            Shell(), None, str(root / "remote"), {"run_id": run_id}, "engine-1"
-        )
-        self.assertEqual(sorted(left), [(False, exited), (True, unrecorded)])
-        self.assertEqual(sorted(path.name for path in state.iterdir()), [other])
-
-    def process(self, result: dict, name: str, host: str = "node-1") -> dict:
-        [process] = [
-            p for p in result["data"]["processes"] if (p["name"], p["host"]) == (name, host)
-        ]
-        return process
-
-    def test_down_removes_the_container_a_later_start_left_unrecorded(self):
-        for name in ("router", "witness", "sidecar-1"):
-            with self.subTest(name=name):
-                self.deploy("run")
-                unit = next(
-                    unit
-                    for unit in self.fleet.units
-                    if unit.startswith("node-1:") and unit.endswith(f"-{name}")
-                )
-                _, invocation, restarts = self.fleet.units[unit]
-                self.fleet.units[unit] = ("a-later-start", invocation, restarts)
-                code, result = self.deploy("down")
-                self.assertEqual(code, 0, result)
-                process = self.process(result, name)
-                self.assertTrue(process["stopped"])
-                self.assertEqual(process["removed_unrecorded"], ["a-later-start"])
-                self.assertEqual(self.fleet.units, {})
-
-    def test_down_removes_the_router_an_interrupted_first_start_left(self):
-        self.fleet.interrupt_at = "ask which router controls the fleet"
-        code, result = self.deploy("run")
-        self.assertEqual(code, 130, result)
-        self.assertEqual(
-            run_record.read(self.run)["stages"]["router-start[node-1]"]["processes"], []
-        )
-        [router] = [unit for unit in self.fleet.units if unit.endswith("-router")]
-        container = self.fleet.units[router][0]
-        code, result = self.deploy("down")
-        self.assertEqual(code, 0, result)
-        self.assertEqual(
-            self.process(result, "router"),
-            {
-                "name": "router",
-                "host": "node-1",
-                "stopped": True,
-                "removed_unrecorded": [container],
-            },
-        )
-        self.assertEqual(self.fleet.units, {})
-
-    def test_down_says_which_containers_no_record_named(self):
-        self.fleet.interrupt_at = "ask which router controls the fleet"
-        self.deploy("run")
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = fleet_files.main(["deploy", "down", "--run", str(self.run)])
-        self.assertEqual(code, 0)
-        self.assertIn(
-            "router on node-1: stopped; removed 1 running container of a start the run never "
-            "recorded",
-            out.getvalue().splitlines(),
-        )
-
-    def test_status_lists_each_container_the_run_never_recorded(self):
-        self.fleet.interrupt_at = "ask which router controls the fleet"
-        self.deploy("run")
-        run_id = run_record.read(self.run)["run_id"]
-        _, result = self.deploy("status")
-        self.assertEqual(
-            result["data"]["unrecorded"],
-            [
-                {
-                    "host": "node-1",
-                    "name": "router",
-                    "container": f"narwhal-{run_id}-router",
-                    "running": True,
-                }
-            ],
-        )
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            fleet_files.main(["deploy", "status", "--run", str(self.run)])
-        self.assertIn(
-            f"narwhal-{run_id}-router on node-1, the router: running, from a start the run never "
-            "recorded; the next narwhal deploy run or down removes it",
-            out.getvalue().splitlines(),
-        )
-        self.assertTrue(any(unit.endswith("-router") for unit in self.fleet.units))
-
-    def test_status_lists_the_engine_container_of_a_start_the_run_never_recorded(self):
-        self.fleet.interrupt_start["engine-1"] = "recorded"
-        code, result = self.deploy("run", "--concurrency", "1")
-        self.assertEqual(code, 130, result)
-        [left] = self.fleet.used.values()
-        code, result = self.deploy("status")
-        self.assertEqual(
-            result["data"]["unrecorded"],
-            [{"host": "node-1", "name": "engine-1", "container": left[:12], "running": True}],
-        )
-        code, result = self.deploy("run")
-        self.assertEqual(code, 0, result)
-        code, result = self.deploy("status")
-        self.assertEqual((code, result["data"]["unrecorded"]), (0, []), result)
-
-    def test_down_removes_the_router_whose_start_failed_its_gate(self):
-        self.fleet.overhead_problem = "median router overhead 0.2000s exceeds 0.05s"
-        code, result = self.deploy("run")
-        self.assertEqual(
-            (code, result["data"]["failed_stage"]), (1, "router-start[node-1]"), result
-        )
-        self.assertTrue(any(unit.endswith("-router") for unit in self.fleet.units))
-        code, result = self.deploy("down")
-        self.assertEqual(code, 0, result)
-        self.assertTrue(self.process(result, "router")["stopped"])
-        self.assertEqual(self.fleet.units, {})
-
-    def test_down_removes_an_exited_container_the_run_never_recorded(self):
-        self.fleet.interrupt_at = "ask which router controls the fleet"
-        self.deploy("run")
-        [router] = [unit for unit in self.fleet.units if unit.endswith("-router")]
-        self.fleet.units_exited = {router}
-        container = self.fleet.units[router][0]
-        code, result = self.deploy("down")
-        self.assertEqual(code, 0, result)
-        self.assertEqual(
-            self.process(result, "router"),
-            {"name": "router", "host": "node-1", "stopped": False, "removed_exited": [container]},
-        )
-        self.assertEqual(self.fleet.units, {})
-
-    def test_down_removes_the_load_balancer_an_interrupted_start_left(self):
-        self.fleet.interrupt_at = f"wait for {self.env['NARWHAL_LOAD_BALANCER_URL']}/ready"
-        code, result = self.deploy("run")
-        self.assertEqual(code, 130, result)
-        self.assertIn(
-            f"--label io.narwhal.run={run_record.read(self.run)['run_id']} ",
-            self.fleet.steps["start HAProxy"].command,
-        )
-        container, _ = self.fleet.containers["load-balancer"]
-        code, result = self.deploy("down")
-        self.assertEqual(code, 0, result)
-        balancer = self.process(result, "load-balancer")
-        self.assertTrue(balancer["stopped"])
-        self.assertEqual(balancer["removed_unrecorded"], [container])
-        self.assertNotIn("load-balancer", self.fleet.containers)
-
-    def test_down_removes_the_load_balancer_that_restarted(self):
-        self.deploy("run")
-        container, _ = self.fleet.containers["load-balancer"]
-        self.fleet.containers["load-balancer"] = (container, "2026-01-01T01:00:00Z")
-        code, result = self.deploy("down")
-        self.assertEqual(code, 0, result)
-        self.assertTrue(self.process(result, "load-balancer")["stopped"])
-        self.assertNotIn("load-balancer", self.fleet.containers)
-        self.assertIn(container, self.fleet.removed)
-
-    def test_down_removes_the_load_balancer_that_exited(self):
-        self.deploy("run")
-        container, _ = self.fleet.containers.pop("load-balancer")
-        self.fleet.exited[container] = "load-balancer"
-        code, result = self.deploy("down")
-        self.assertEqual(code, 0, result)
-        self.assertFalse(self.process(result, "load-balancer")["stopped"])
-        self.assertNotIn(container, self.fleet.exited)
-
-    def test_down_removes_the_monitoring_stack_an_interrupted_start_left(self):
-        self.fleet.interrupt_at = "read the monitoring containers"
-        code, result = self.deploy("run")
-        self.assertEqual(code, 130, result)
-        self.assertTrue(self.fleet.monitoring_up)
-        self.assertEqual(run_record.read(self.run)["stages"]["monitoring"]["products"], {})
-        self.fleet.monitoring_exited = {"g1"}
-        code, result = self.deploy("down")
-        self.assertEqual(code, 0, result)
-        self.assertEqual(
-            self.process(result, "monitoring"),
-            {
-                "name": "monitoring",
-                "host": "node-1",
-                "stopped": True,
-                "removed_unrecorded": ["p1", "r1"],
-                "removed_exited": ["g1"],
-            },
-        )
-        self.assertFalse(self.fleet.monitoring_up)
-
-    def test_down_leaves_a_monitoring_stack_started_by_hand_before_the_run_reached_it(self):
-        code, result = self.deploy("run", "--until", "load-balancer")
-        self.assertEqual(code, 0, result)
-        self.fleet.monitoring_up = True
-        self.fleet.monitoring_of = ("node-1", run_record.read(self.run)["run_id"])
-        code, result = self.deploy("down")
-        self.assertEqual(code, 0, result)
-        self.assertTrue(self.fleet.monitoring_up)
-        self.assertNotIn("monitoring", {p["name"] for p in result["data"]["processes"]})
-
-    def test_down_leaves_another_runs_containers_on_the_same_host(self):
-        self.deploy("run")
-        other = "f" * 32
-        theirs = {
-            f"node-1:narwhal-{other}-router": ("their-router", "start", 0),
-            f"node-1:narwhal-{other}-sidecar-1": ("their-sidecar", "start", 0),
-        }
-        self.fleet.units.update(theirs)
-        code, result = self.deploy("down")
-        self.assertEqual(code, 0, result)
-        self.assertEqual(self.fleet.units, theirs)
-        self.fleet.containers["load-balancer"] = ("their-haproxy", "start")
-        self.fleet.balancer_of = ("node-1", other)
-        code, result = self.deploy("down")
-        self.assertEqual(code, 0, result)
-        for process in result["data"]["processes"]:
-            self.assertEqual(set(process), {"name", "host", "stopped"}, process)
-            self.assertFalse(process["stopped"], process)
-        self.assertEqual(self.fleet.units, theirs)
-        self.assertIn("load-balancer", self.fleet.containers)
-
-    def test_down_leaves_the_monitoring_stack_of_another_runs_deployment_directory(self):
-        self.fleet.interrupt_at = "read the monitoring containers"
-        self.deploy("run")
-        self.fleet.monitoring_of = ("node-1", "f" * 32)
-        code, result = self.deploy("down")
-        self.assertEqual(code, 0, result)
-        self.assertTrue(self.fleet.monitoring_up)
-        self.assertNotIn("monitoring", {p["name"] for p in result["data"]["processes"]})
-
-    def test_the_search_matches_only_this_runs_containers(self):
-        run_id, other = "1" * 32, "2" * 32
-        home = "/home/deploy/Narwhal-deploy"
-        listed = "\n".join(
-            [
-                f"run narwhal-{run_id}-router running c1",
-                f"run narwhal-{run_id}-sidecar-2 exited c2",
-                f"run narwhal-{run_id}-load-balancer restarting c3",
-                f"run narwhal-{other}-router running c4",
-                "run web running c5",
-                f"run narwhal-{run_id}- running c6",
-                f"stack prometheus running c7 {home}/{run_id}/runs/observability",
-                f"stack grafana exited c8 {home}/{run_id}/runs/observability/",
-                f"stack prometheus running c9 {home}/{other}/runs/observability",
-                "stack web running c10 /srv/site",
-                "stack running c11",
-            ]
-        )
-        scripts = []
-
-        class Shell:
-            def run(self, host, stage, operation, script):
-                scripts.append(script)
-                return listed if "working_dir" in script else listed.split("\nstack")[0]
-
-        deployment = deploy.Deployment.__new__(deploy.Deployment)
-        host = hosts.Host("node-1", "NARWHAL_NODE_1_SSH", None, ("router",))
-        found = deployment.unrecorded(Shell(), host, run_id, stack=True)
-        self.assertEqual(
-            found,
-            [
-                ("run", "router", True, "c1"),
-                ("run", "sidecar-2", False, "c2"),
-                ("run", "load-balancer", True, "c3"),
-                ("stack", "prometheus", True, "c7"),
-                ("stack", "grafana", False, "c8"),
-            ],
-        )
-        self.assertEqual(
-            deployment.unrecorded(Shell(), host, run_id, stack=False),
-            [found[0], found[1], found[2]],
-        )
-        self.assertIn(f"--filter label=io.narwhal.run={run_id} ", scripts[0])
-        self.assertIn("--filter label=com.docker.compose.project.working_dir ", scripts[0])
-        self.assertNotIn("compose", scripts[1])
-
-    def test_down_stops_what_a_renamed_host_holds(self):
-        self.deploy("run")
-        hosts = deploy.discovery.derive_hosts
-
-        def renamed(env):
-            return [
-                dataclasses.replace(host, id="worker-b") if host.id == "node-2" else host
-                for host in hosts(env)
-            ]
-
-        with patch.object(deploy.discovery, "derive_hosts", renamed):
-            code, result = self.deploy("down")
-        self.assertEqual(code, 0, result)
-        self.assertEqual(self.fleet.units, {})
-        self.assertEqual(self.fleet.containers, {})
-        self.assertFalse(self.fleet.monitoring_up)
-        there = {p["name"]: p for p in result["data"]["processes"]}
-        self.assertTrue(all(process["stopped"] for process in there.values()), there)
-        self.assertEqual({p["host"] for p in there.values()} - {"node-1", "worker-b"}, set())
-        self.assertFalse(any("host_left" in p for p in result["data"]["processes"]))
-
-    def test_down_reports_a_replaced_container_under_its_hosts_new_name(self):
-        self.deploy("run")
-        standby = next(
-            unit
-            for unit in self.fleet.units
-            if unit.startswith("node-2:") and unit.endswith("-router")
-        )
-        del self.fleet.units[standby]
-        self.fleet.units[standby.replace("node-2:", "worker-b:")] = ("a-later-start", "start", 0)
-        hosts = deploy.discovery.derive_hosts
-
-        def renamed(env):
-            return [
-                dataclasses.replace(host, id="worker-b") if host.id == "node-2" else host
-                for host in hosts(env)
-            ]
-
-        with patch.object(deploy.discovery, "derive_hosts", renamed):
-            code, result = self.deploy("down")
-        self.assertEqual(code, 0, result)
-        self.assertEqual(
-            self.process(result, "router", "worker-b"),
-            {
-                "name": "router",
-                "host": "worker-b",
-                "stopped": True,
-                "removed_unrecorded": ["a-later-start"],
-            },
-        )
-        self.assertFalse(any("host_left" in p for p in result["data"]["processes"]))
-        self.assertFalse(any(unit.endswith("-router") for unit in self.fleet.units))
-
-    def test_down_names_a_process_whose_host_left_the_fleet_and_stops_the_rest(self):
-        self.deploy("run")
-        standby = next(
-            unit
-            for unit in self.fleet.units
-            if unit.startswith("node-2:") and unit.endswith("-router")
-        )
-        del self.fleet.units[standby]
-        hosts = deploy.discovery.derive_hosts
-        with patch.object(
-            deploy.discovery,
-            "derive_hosts",
-            lambda env: [host for host in hosts(env) if host.id != "node-2"],
-        ):
-            code, result = self.deploy("down")
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                again = fleet_files.main(["deploy", "down", "--run", str(self.run)])
-        self.assertEqual((code, again), (0, 0), result)
-        self.assertEqual(
-            self.process(result, "router", "node-2"),
-            {"name": "router", "host": "node-2", "stopped": False, "host_left": True},
-        )
-        self.assertTrue(self.process(result, "router")["stopped"])
-        self.assertTrue(self.process(result, "witness")["stopped"])
-        self.assertIn(
-            "router on node-2: not found on the fleet's hosts; the fleet file no longer names "
-            "node-2",
-            out.getvalue().splitlines(),
-        )
-
-    def keyed_run(self, key: str) -> dict:
-        os.environ["NARWHAL_ENGINE_KEY"] = key
-        code, result = self.deploy("run", "--until", "roles")
-        self.assertEqual(code, 0, result)
-        return result
-
-    def test_the_run_record_digests_of_the_engine_key_need_the_run_salt(self):
-        key = "3" * 64
-        self.keyed_run(key)
-        text = (self.run / "run.json").read_text()
-        record = run_record.read(self.run)
-        written = [
-            self.run / output["path"]
-            for entry in record["stages"].values()
-            for output in entry["outputs"]
-        ]
-        self.assertTrue(written)
-        for path in written:
-            self.assertNotIn(digest(path), text)
-        env = dict(os.environ)
-        guesses = {
-            guess: deploy.inputs({**env, "NARWHAL_ENGINE_KEY": guess})["discovery"].digest
-            for guess in (("1" * 64), ("2" * 64), key, ("4" * 64))
-        }
-        self.assertEqual([g for g, d in guesses.items() if d.split(":")[1] in text], [])
-        salt = run_record.find_salt(self.run)
-        recorded = record["inputs"]["discovery"]["digest"]
-        self.assertEqual(
-            [g for g, d in guesses.items() if run_record.keyed(salt, d) == recorded], [key]
-        )
-        for value in record["inputs"].values():
-            self.assertRegex(value["digest"], "^hmac-sha256:[0-9a-f]{64}$")
-        for entry in record["stages"].values():
-            for output in entry["outputs"]:
-                self.assertEqual(set(output), {"path", "hmac_sha256", "size", "mode"})
-        info = (self.run / run_record.SALT).stat()
-        self.assertEqual((info.st_mode & 0o777, info.st_size), (0o600, 32))
-
-    def test_plan_refuses_a_missing_or_short_control_token(self):
-        for token, problem in (
-            (None, "set routerToken in the secrets file to the router control token"),
-            ("", "set routerToken in the secrets file to the router control token"),
-            ("a" * 63, "must hold at least 32 random bytes"),
-            ("A" * 42, "must hold at least 32 random bytes"),
-            ("a b" * 30, "must hold at least 32 random bytes"),
-        ):
-            with self.subTest(token=token):
-                os.environ.pop(ROUTER_TOKEN_ENV, None)
-                if token is not None:
-                    os.environ[ROUTER_TOKEN_ENV] = token
-                code, result = self.deploy("plan")
-                self.assertEqual(code, 2, result)
-                messages = [error["message"] for error in result["errors"]]
-                self.assertTrue(any(problem in m for m in messages), messages)
-        self.assertFalse(self.run.exists())
-        os.environ[ROUTER_TOKEN_ENV] = "A_-" * 15
-        self.assertEqual(self.deploy("plan")[0], 0)
-
-    def test_plan_refuses_a_control_token_equal_to_the_engine_key(self):
-        os.environ["NARWHAL_ENGINE_KEY"] = os.environ[ROUTER_TOKEN_ENV]
-        code, result = self.deploy("plan")
-        self.assertEqual(code, 2, result)
-        messages = [error["message"] for error in result["errors"]]
-        self.assertTrue(any("equals the engine API key" in m for m in messages), messages)
-        self.assertFalse(self.run.exists())
-
-    def test_plan_refuses_an_environment_that_still_sets_deployment_variables(self):
-        path, _ = fleet_files.write(os.environ, self.root / "fleet-file")
-        os.environ["NARWHAL_DEPLOYMENT_REVISION"] = "b" * 40
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = cli.main(
-                ["deploy", "plan", "--run", str(self.run), "--fleet", str(path), "--format", "json"]
-            )
-        result = json.loads(out.getvalue())
-        self.assertEqual((code, result["status"]), (2, "invalid_input"))
-        messages = [error["message"] for error in result["errors"]]
-        self.assertIn("NARWHAL_TTFT_S is retired: set spec.slo.ttftS", messages)
-        self.assertTrue(
-            any(
-                m.startswith("NARWHAL_DEPLOYMENT_REVISION is retired")
-                and "spec.release.manifestSha256" in m
-                for m in messages
-            ),
-            messages,
-        )
-        self.assertFalse(self.run.exists())
-
-    def test_plan_refuses_an_env_file_and_names_each_replacement(self):
-        env_file = self.root / ".env"
-        env_file.write_text("".join(f"{k}='{v}'\n" for k, v in sorted(self.env.items())))
-        code, result = self.deploy("plan", "--fleet", str(env_file))
-        self.assertEqual((code, result["status"]), (2, "invalid_input"))
-        messages = [error["message"] for error in result["errors"]]
-        self.assertIn("is an .env file", messages[0])
-        self.assertIn(
-            "NARWHAL_NODE_2_SSH is retired: set spec.ssh.hosts[].destination, of the host "
-            "spec.engines.nodes[1].node names",
-            messages,
-        )
-        self.assertIn(
-            "NARWHAL_STANDBY_ROUTER_URL is retired: set spec.ssh.standby.url",
-            messages,
-        )
-        self.assertFalse(self.run.exists())
-
-    def test_no_run_file_or_log_holds_the_control_token(self):
-        self.assertEqual(self.deploy("run")[0], 0)
-        token = CONTROL_TOKEN.encode()
-        plain = hashlib.sha256(token).hexdigest().encode()
-        for path in self.run.rglob("*"):
-            if not path.is_file():
-                continue
-            with self.subTest(path=str(path.relative_to(self.run))):
-                if images.ROLES in path.relative_to(self.run).parts[:-2]:
-                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-                    continue
-                self.assertNotIn(token, path.read_bytes())
-                self.assertNotIn(plain, path.read_bytes())
-        self.assertNotIn(CONTROL_TOKEN, self.stderr.getvalue())
-        for value in run_record.read(self.run)["inputs"].values():
-            self.assertRegex(value["digest"], "^hmac-sha256:[0-9a-f]{64}$")
-
-    def test_a_changed_control_token_reruns_the_routers(self):
-        self.assertEqual(self.deploy("run")[0], 0)
-        os.environ[ROUTER_TOKEN_ENV] = "d4" * 32
-        code, result = self.deploy("run")
-        self.assertEqual(code, 0, result)
-        self.assertTrue(
-            {"discover", "roles[node-1]", *(f"router-start[{host}]" for host in ROUTERS)}
-            <= self.ran(result)
-        )
-        self.assertEqual(self.ran(self.deploy("run")[1]), set())
-
-    def test_a_changed_engine_key_reruns_the_stages_its_input_feeds(self):
-        self.keyed_run("1" * 64)
-        salt = (self.run / run_record.SALT).read_bytes()
-        self.assertEqual(self.ran(self.keyed_run("1" * 64)), set())
-        self.assertTrue({"discover", "roles[node-1]"} <= self.ran(self.keyed_run("2" * 64)))
-        self.assertEqual((self.run / run_record.SALT).read_bytes(), salt)
-
-    def test_a_record_of_an_earlier_version_is_refused_with_the_way_on(self):
-        self.keyed_run("1" * 64)
-        document = json.loads((self.run / "run.json").read_text())
-        self.assertEqual(document["schema_version"], 7)
-        for version in (2, 6):
-            with self.subTest(version=version):
-                (self.run / "run.json").write_text(
-                    json.dumps({**document, "schema_version": version})
-                )
-                os.environ["NARWHAL_ENGINE_KEY"] = "1" * 64
-                code, result = self.deploy("run", "--until", "images")
-                self.assertEqual(code, 2, result)
-                message = result["errors"][0]["message"]
-                self.assertIn(f"is a version {version} run record", message)
-                self.assertIn("start a new run directory", message)
-
-    def test_a_salt_other_users_can_read_is_refused(self):
-        self.keyed_run("1" * 64)
-        (self.run / run_record.SALT).chmod(0o644)
-        os.environ["NARWHAL_ENGINE_KEY"] = "1" * 64
-        code, result = self.deploy("run", "--until", "images")
-        self.assertEqual(code, 2, result)
-        self.assertIn("run.salt must be a regular file", result["errors"][0]["message"])
-
-    def test_status_and_down_refuse_a_run_directory_other_users_may_enter(self):
-        self.deploy("run")
-        units = dict(self.fleet.units)
-        self.run.chmod(0o750)
-        for action in ("status", "down"):
-            code, result = self.deploy(action)
-            self.assertEqual(code, 2, result)
-            self.assertIn("lets other users in", result["errors"][0]["message"])
-        self.assertEqual(self.fleet.units, units)
-        self.run.chmod(0o700)
-        record = self.run / "run.json"
-        moved = self.run / "elsewhere.json"
-        record.rename(moved)
-        record.symlink_to(moved)
-        for action in ("status", "down"):
-            code, result = self.deploy(action)
-            self.assertEqual(code, 2, result)
-            self.assertIn("must be a regular file", result["errors"][0]["message"])
-        self.assertEqual(self.fleet.units, units)
-
-
-SLO_RERUN = {"fleet-limits"} | {
-    f"{stage}[{host}]" for stage in ("preflight", "router-start") for host in ROUTERS
-}
 
 
 WITNESS_URL = "http://10.0.0.1:8470"
@@ -2594,14 +1227,14 @@ class WitnessPairTests(unittest.TestCase):
             self.assertEqual(argv[argv.index("--lease-url") + 1], "http://10.0.0.3:8470")
 
     def test_a_witness_read_aimed_at_another_address_fails_the_run(self):
-        build = deploy._host_http
+        build = deploy.host_http
 
         def misdirected(remote_dir: str, *args: str, role: str | None = None) -> str:
             if args[:1] == ("witness",):
                 args = ("witness", "http://10.0.0.9:8470")
             return build(remote_dir, *args, role=role)
 
-        with patch.object(deploy, "_host_http", misdirected):
+        with patch.object(deploy, "host_http", misdirected):
             code, result = self.deploy("run")
         self.assertNotEqual(code, 0, result)
         self.assertIn("http://10.0.0.9:8470", json.dumps(result))
@@ -2734,7 +1367,7 @@ class WitnessPairTests(unittest.TestCase):
         def ssh_run(ssh: Any, host: Any, stage: str, operation: str, *args: Any, **kw: Any) -> Any:
             if stage == "down" and host.id == "node-2":
                 tried.append(operation)
-                raise deploy.RemoteError(host.id, stage, operation, ssh.log(host), ": timed out")
+                raise commands.RemoteError(host.id, stage, operation, ssh.log(host), ": timed out")
             return run(ssh, host, stage, operation, *args, **kw)
 
         with patch.object(deploy_hosts._SSH, "run", ssh_run):
@@ -2764,7 +1397,7 @@ class WitnessPairTests(unittest.TestCase):
             ({"NARWHAL_WITNESS_URL": "http://127.0.0.1:8470"}, "a loopback address"),
         ):
             with self.subTest(change=change):
-                with self.assertRaises(deploy.InputError) as raised:
+                with self.assertRaises(deploy_inputs.InputError) as raised:
                     deploy.pair({**self.fleet.env, **change})
                 self.assertTrue(
                     any(problem in p for p in raised.exception.problems), raised.exception
@@ -2798,29 +1431,7 @@ class LayoutTests(unittest.TestCase):
         )
         for layout, expected in cases:
             with self.subTest(expected=expected):
-                self.assertIn(expected, deploy.survival(layout))
-
-
-PAIR_INPUTS = (
-    "NARWHAL_STANDBY_ROUTER_SSH",
-    "NARWHAL_STANDBY_ROUTER_URL",
-    "NARWHAL_LOAD_BALANCER_URL",
-    "NARWHAL_WITNESS_URL",
-    "NARWHAL_HAPROXY_IMAGE",
-)
-
-
-SECOND_ENGINE_PORTS = {
-    "NARWHAL_NODE_2_ENGINE_PORT": "8002",
-    "NARWHAL_NODE_2_ATTEST_PORT": "9002",
-    "NARWHAL_NODE_2_KV_SIDE_CHANNEL_PORT": "5602",
-    "NARWHAL_NODE_2_UCX_TCP_PORT_RANGE": "20100-20199",
-}
-
-
-def one_host(env: dict[str, str]) -> dict[str, str]:
-    single = {name: value for name, value in env.items() if name not in PAIR_INPUTS}
-    return {**single, **SECOND_ENGINE_PORTS, "NARWHAL_NODE_2_SSH": single["NARWHAL_NODE_1_SSH"]}
+                self.assertIn(expected, ssh_inputs.survival(layout))
 
 
 class SingleRouterTests(unittest.TestCase):
@@ -2855,7 +1466,7 @@ class SingleRouterTests(unittest.TestCase):
         self.assertNotIn("witness-start", out)
         self.assertNotIn("load-balancer", out)
         code, result = self.json("plan")
-        self.assertIn(deploy.SINGLE_ROUTER, result["data"]["notes"])
+        self.assertIn(ssh_inputs.SINGLE_ROUTER, result["data"]["notes"])
 
     def test_run_starts_one_router_without_a_lease_and_monitors_it(self):
         code, out, err = self.deploy("run")
@@ -2889,7 +1500,7 @@ class InputTests(unittest.TestCase):
 
     def test_a_weak_engine_key_is_refused_and_a_generated_one_passes(self):
         for weak in ("hunter2-secret", "s3cret", "a" * 63, "sk-" + "x" * 30):
-            with self.subTest(weak=weak), self.assertRaises(deploy.InputError) as refused:
+            with self.subTest(weak=weak), self.assertRaises(deploy_inputs.InputError) as refused:
                 deploy.inputs({**self.env, "NARWHAL_ENGINE_KEY": weak})
             problems = refused.exception.problems
             self.assertEqual(len(problems), 1, problems)
@@ -2900,7 +1511,7 @@ class InputTests(unittest.TestCase):
             deploy.inputs({**self.env, "NARWHAL_ENGINE_KEY": strong})
 
     def refused(self, **values: str) -> list[str]:
-        with self.assertRaises(deploy.InputError) as caught:
+        with self.assertRaises(deploy_inputs.InputError) as caught:
             deploy.inputs({**self.env, **values})
         return list(caught.exception.problems)
 
@@ -3000,7 +1611,7 @@ class InputTests(unittest.TestCase):
             "NARWHAL_ALERTMANAGER_URL": "alertmanager:9093",
         }
         del env["NARWHAL_CALIBRATION_INPUT_TOKENS"]
-        with self.assertRaises(deploy.InputError) as caught:
+        with self.assertRaises(deploy_inputs.InputError) as caught:
             deploy.inputs(env)
         self.assertEqual(
             set(caught.exception.problems),

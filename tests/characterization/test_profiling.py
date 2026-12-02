@@ -12,7 +12,7 @@ import httpx
 
 from narwhal.backends import load as load_backend
 from narwhal.config import FleetConfig
-from narwhal.profiling import calibration
+from narwhal.profiling.probe import calibrate
 from narwhal.profiling.probe.decode import probe_decode
 from narwhal.profiling.probe.engine import (
     cache_block_tokens,
@@ -151,10 +151,10 @@ class ProfilingCharacterizationTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder) / "calibration.json"
             with (
-                engine_clients(calibration, self.engine),
+                engine_clients(calibrate, self.engine),
                 patch("httpx.AsyncClient", routed(self.engine)),
             ):
-                code = await calibration.calibrate(
+                code = await calibrate.calibrate(
                     cfg,
                     input_tokens=(32,),
                     samples_per_group=1,

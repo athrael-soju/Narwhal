@@ -18,16 +18,17 @@ from pathlib import Path
 import httpx
 
 from narwhal.config import FleetConfig
-from narwhal.deployment import native_engine, stages
 from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.launch_engine.start import gpu_memory
+from narwhal.deployment.pipeline import stages
+from narwhal.deployment.provision import native_engine
 from narwhal.diagnostics.check.evidence import verify_directed_kv_evidence
 from narwhal.engines import host_process
+from narwhal.files import digest, replace_private
 
 from .template import (
     _check_free_ports,
     _port_layout,
-    _sha256,
     check_instance_ports,
     instance_gpus,
     model_files,
@@ -101,16 +102,7 @@ def _read_state(root: Path) -> dict:
 
 
 def write(path: Path, value: dict) -> None:
-    temporary = path.with_name(f".{path.name}-{uuid.uuid4().hex}")
-    try:
-        with os.fdopen(
-            os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w"
-        ) as output:
-            json.dump(value, output, indent=2)
-            output.write("\n")
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    replace_private(path, json.dumps(value, indent=2) + "\n")
 
 
 def instance(root: Path) -> dict:
@@ -385,10 +377,10 @@ def _launch_checks(root: Path, config: dict, spec: dict) -> set[int]:
         return direct._ports(spec, config["engine_count"])[1]
     launcher(spec["runtime"].get("backend")).check_dev_files(spec["runtime"])
     for path, expected in model_files(spec["model"], Path(config["model_path"])).items():
-        if _sha256(path) != expected:
+        if digest(path) != expected:
             raise ValueError(f"model file {path.name} changed after the instance was prepared")
     for name, expected in spec["model"].get("tokenizer_sha256", {}).items():
-        if _sha256(Path(config["model_dir"]) / name) != expected:
+        if digest(Path(config["model_dir"]) / name) != expected:
             raise ValueError(f"tokenizer file {name} changed after the instance was prepared")
     return _port_layout(spec, config["engine_count"])[1]
 

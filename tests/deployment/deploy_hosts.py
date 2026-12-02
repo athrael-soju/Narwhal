@@ -5,24 +5,35 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import io
 import json
+import os
 import re
 import shlex
+import tempfile
+import unittest
 import uuid
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from narwhal.deployment import cli as deploy_cli
-from narwhal.deployment import deploy, listen_ports, release_manifest, remote, supervision
-from narwhal.deployment.hosts import Host, RemoteError, stage_limit, write_private
-from narwhal.deployment.role_env import write_environment
-from narwhal.deployment.supervision import DockerContainer, Observation, Supervisor
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.deployment import remote
+from narwhal.deployment.pipeline import supervision, target_stages
+from narwhal.deployment.pipeline.supervision import DockerContainer, Observation, Supervisor
+from narwhal.deployment.spec import release_manifest
+from narwhal.deployment.spec.hosts import Host, RemoteError, stage_limit
+from narwhal.deployment.spec.role_env import write_environment
+from narwhal.deployment.ssh import commands as ssh_commands
+from narwhal.deployment.ssh import listen_ports
+from narwhal.deployment.ssh.target import deployment as deploy
+from narwhal.deployment.ssh.target import supervised, trial_run
+from narwhal.files import write_private
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
+from tests.deployment import fabric_doubles, fleet_files
 
 SHA = "c" * 64
 HAPROXY = "haproxy@sha256:" + "a" * 64
@@ -100,52 +111,26 @@ def _file(name: str, data: bytes) -> str:
     return f"narwhal-file {name} {base64.b64encode(data).decode()}"
 
 
-@dataclass(frozen=True)
-class _Sample:
-    name: str
-
-
-@dataclass(frozen=True)
-class _Observation:
-    sample: _Sample
-    fingerprint: str
-
-
-@dataclass(frozen=True)
-class _Edge:
-    source: Host
-    destination: Host
-
-    @property
-    def name(self) -> str:
-        return f"{self.source.id}-to-{self.destination.id}"
-
-
 class _Plan:
     """The parts of `fabric.Fabric` the deployment stages read."""
 
     def __init__(self, hosts: list[Host], groups: list[dict]) -> None:
         self.hosts = hosts
-        self.groups = [_Group(tuple(group["roles"])) for group in groups]
+        self.groups = [fabric_doubles.Group(tuple(group["roles"])) for group in groups]
         self.engines = {
             role: None for host in hosts for role in host.roles if role.startswith("engine-")
         }
 
-    def group(self, role: str) -> _Group:
+    def group(self, role: str) -> fabric_doubles.Group:
         return next(group for group in self.groups if role in group.roles)
 
-    def edges(self) -> tuple[_Edge, ...]:
+    def edges(self) -> tuple[fabric_doubles.Edge, ...]:
         engines = [host for host in self.hosts if any(r.startswith("engine-") for r in host.roles)]
-        return tuple(_Edge(a, b) for a in engines for b in engines if a != b)
+        return tuple(fabric_doubles.Edge(a, b) for a in engines for b in engines if a != b)
 
 
-@dataclass(frozen=True)
-class _Group:
-    roles: tuple[str, ...]
-
-    @property
-    def name(self) -> str:
-        return self.roles[0]
+# The operations whose answer is empty when they succeed.
+QUIET_OPERATIONS = frozenset({"create the attempt directory"})
 
 
 class Fleet:
@@ -203,6 +188,8 @@ class Fleet:
         self.monitoring_command = ""
         self.monitoring_listing = ""
         self.overhead_problem: str | None = None
+        # The config.json engine 1's host holds, which `plan` reads for its first-token estimate.
+        self.model_config: dict[str, Any] | None = None
         self.active_router = "node-1"
         self.prefix_caching: bool | None = False
         self.kv_layout = "HND"
@@ -411,8 +398,8 @@ class Fleet:
     def route(self, edge: str) -> str:
         return self.routes.setdefault(edge, "route-1")
 
-    def observe(self, plan, ssh, edge) -> list[_Observation]:
-        return [_Observation(_Sample("a-to-b"), self.route(edge.name))]
+    def observe(self, plan, ssh, edge) -> list[fabric_doubles.Observation]:
+        return [fabric_doubles.Observation(fabric_doubles.Sample("a-to-b"), self.route(edge.name))]
 
     def step(self, ssh: Any, step: remote.Step, directory: Path) -> str:
         stage, role = step.stage, step.role
@@ -712,35 +699,20 @@ class Fleet:
                 (deploy.remote, "upload", self.upload),
                 (deploy.remote, "replace", self.upload),
                 (deploy, "SSH", self.ssh),
-                (deploy_cli, "SSH", self.ssh),
+                (ssh_commands, "SSH", self.ssh),
                 (deploy, "load_hosts", lambda path, env: deploy.discovery.derive_hosts(env)),
-                (deploy.Deployment, "supervisor", lambda _, *args: self.supervisor(*args)),
-                (deploy.supervision, "check_docker_host", lambda runner: []),
-                (deploy.AttestationDocument, "load", _document),
-                (deploy, "_load_client", self.load_client),
+                (supervised.Supervised, "supervisor", lambda _, *args: self.supervisor(*args)),
+                (supervision, "check_docker_host", lambda runner: []),
+                (target_stages.AttestationDocument, "load", fabric_doubles.document),
+                (trial_run, "_load_client", self.load_client),
                 (deploy.capacity, "sample_router", self.router_sample),
                 (deploy.capacity, "prometheus_at", self.prometheus),
                 (deploy.capacity, "prometheus_started", self.prometheus_started),
-                (deploy, "launch_digest", lambda contract, launch: json.dumps(launch)),
+                (target_stages, "launch_digest", lambda contract, launch: json.dumps(launch)),
             )
             for owner, name, value in targets:
                 stack.enter_context(patch.object(owner, name, value))
             yield
-
-
-@dataclass
-class _Document:
-    launch: dict
-    contract: Any
-
-
-class _Contract:
-    def fields(self) -> dict:
-        return {"engine": "contract"}
-
-
-def _document(path: Path) -> _Document:
-    return _Document(json.loads(Path(path).read_text())["launch"], _Contract())
 
 
 def inspection(gpus: int, fabric: str, interface: str = "ib0") -> dict:
@@ -1044,7 +1016,15 @@ class _SSH:
             fleet.verified.append(operation)
             if fleet.fail_verify:
                 raise RemoteError(host.id, stage, operation, self.log(host), ": stubbed")
-        return ""
+            return ""
+        if operation == "read the model's config.json":
+            if fleet.model_config is None:
+                cause = ": cat: config.json: No such file or directory"
+                raise RemoteError(host.id, stage, operation, self.log(host), cause)
+            return json.dumps(fleet.model_config)
+        if operation in QUIET_OPERATIONS or operation.startswith("wait for "):
+            return ""
+        raise AssertionError(f"unscripted SSH operation {operation!r}")
 
     def _local(self, remote_path: str) -> Path:
         parts = Path(remote_path).parts
@@ -1132,3 +1112,65 @@ class _Units(Supervisor[DockerContainer]):
             return self.fleet.containers.pop("load-balancer", None) is not None
         self.fleet.units_exited.discard(self.unit(name))
         return self.fleet.units.pop(self.unit(name), None) is not None
+
+
+PAIR_INPUTS = (
+    "NARWHAL_STANDBY_ROUTER_SSH",
+    "NARWHAL_STANDBY_ROUTER_URL",
+    "NARWHAL_LOAD_BALANCER_URL",
+    "NARWHAL_WITNESS_URL",
+    "NARWHAL_HAPROXY_IMAGE",
+)
+
+
+SECOND_ENGINE_PORTS = {
+    "NARWHAL_NODE_2_ENGINE_PORT": "8002",
+    "NARWHAL_NODE_2_ATTEST_PORT": "9002",
+    "NARWHAL_NODE_2_KV_SIDE_CHANNEL_PORT": "5602",
+    "NARWHAL_NODE_2_UCX_TCP_PORT_RANGE": "20100-20199",
+}
+
+
+def one_host(env: dict[str, str]) -> dict[str, str]:
+    single = {name: value for name, value in env.items() if name not in PAIR_INPUTS}
+    return {**single, **SECOND_ENGINE_PORTS, "NARWHAL_NODE_2_SSH": single["NARWHAL_NODE_1_SSH"]}
+
+
+class DeployCase(unittest.TestCase):
+    """Run `narwhal deploy` against stubbed hosts from a fresh fleet in a temporary directory."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.fleet = Fleet(self.root)
+        self.run = self.fleet.run_directory
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(self.fleet.patched())
+        self.env = dict(self.fleet.env)
+        stack.enter_context(patch.dict(os.environ, self.env, clear=True))
+        cwd = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, cwd)
+
+    def deploy(self, action: str, *args: str) -> tuple[int, dict]:
+        out = io.StringIO()
+        self.stderr = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(self.stderr):
+            code = fleet_files.main(
+                ["deploy", action, "--run", str(self.run), *args, "--format", "json"]
+            )
+        return code, json.loads(out.getvalue())
+
+    def ran(self, result: dict) -> set[str]:
+        return set(result["data"]["ran"])
+
+
+ROUTERS = ("node-1", "node-2")
+
+
+HOSTS = ("node-1", "node-2")
+
+
+SLO_RERUN = {"fleet-limits"} | {
+    f"{stage}[{host}]" for stage in ("preflight", "router-start") for host in ROUTERS
+}

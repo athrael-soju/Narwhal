@@ -5,16 +5,30 @@ import json
 import os
 import shutil
 import tempfile
+import unittest
 from pathlib import Path
 
 from narwhal.deployment.launch_engine import plan as _launch_plan
 from narwhal.engines import host_process as _host_process
 from narwhal.observability.tools import METRICS_URL_ENV
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV, headers
 from narwhal.runtime.state import SIGNATURE_HEADER, sign
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV, headers
 from tests import process_guard
 
 process_guard.install()
+
+UMASK = os.umask(0o077)
+os.umask(UMASK)
+_run = unittest.TestCase.run
+
+
+def _run_then_restore_umask(self, result=None):
+    """Run a test, then restore the run's umask, which the entry points under test set."""
+    self.addCleanup(os.umask, UMASK)
+    return _run(self, result)
+
+
+unittest.TestCase.run = _run_then_restore_umask
 
 
 def _fsync(descriptor):

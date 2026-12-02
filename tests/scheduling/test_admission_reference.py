@@ -30,7 +30,7 @@ from narwhal.scheduling.scheduler.occupancy import (
 from narwhal.scheduling.scheduler.placement import GlobalScheduler
 from narwhal.scheduling.scoring import PrefillProjection, SplitScorer
 from narwhal.types import Instance, Phase, Request, Role
-from tests.fixtures import profile, warm
+from tests.fixtures import Clock, profile, warm
 
 # Reference implementations, copied from cb41445 with `self` bound to an argument.
 
@@ -408,14 +408,6 @@ def reference_schedule(
     return chosen
 
 
-class Clock:
-    def __init__(self) -> None:
-        self.now = 1000.0
-
-    def __call__(self) -> float:
-        return self.now
-
-
 @dataclass
 class Fleet:
     clock: Clock
@@ -457,7 +449,7 @@ def fuzz_request(rng: random.Random, rid: str, iids: list[str], phase: Phase) ->
 
 
 def build_fleet(rng: random.Random, directory: Path) -> Fleet:
-    clock = Clock()
+    clock = Clock(1000.0)
     store = ProfileStore(directory / "profiles.json", load=False)
     monitor = InstanceMonitor(clock, store)
     iids = [f"e{index}" for index in range(rng.randint(2, 6))]
@@ -738,7 +730,7 @@ class AdmissionReferenceTests(unittest.TestCase):
 
     def test_output_estimates_follow_their_snapshot(self):
         rng = random.Random(29)
-        clock = Clock()
+        clock = Clock(1000.0)
         store = ProfileStore(self.root / "profiles.json", load=False)
         monitor = InstanceMonitor(clock, store)
         scheduler = GlobalScheduler(monitor, store, SLO(1.0, 0.05), clock=clock)

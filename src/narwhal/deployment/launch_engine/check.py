@@ -6,7 +6,9 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import stages
+from narwhal.files import digest, write_once
+
+from ..pipeline import stages
 from .backend import plan_launcher
 from .docker import docker
 from .plan import (
@@ -22,7 +24,6 @@ from .plan import (
     read_env,
     requires_remote_code,
 )
-from .runtime import digest, write_once
 from .verdict import verdict
 
 CONTAINER_LAUNCHER = f"{HOOK_MOUNT}/launch_engine.py"
@@ -47,6 +48,35 @@ class CheckContext:
 
     def failure(self, message: str) -> ValueError:
         return ValueError(f"{message}; inspect {self.run / self.log}")
+
+
+def require_cache_binding(record: dict, run: Path, plan: dict) -> None:
+    """Raise unless a live cache layout `record` carries the plan's identifying fields unchanged."""
+    expected = {
+        "image": plan["image"],
+        "expected_packages": plan["expected_packages"],
+        "revision": plan["revision"],
+        "model_config_sha256": plan["model_config_sha256"],
+        "launch_config_sha256": plan["launch_sha256"],
+        "plan_sha256": digest(run / "launch.json"),
+        "launcher_sha256": plan["launcher_sha256"],
+        "cache_capture_sha256": plan["cache_capture_sha256"],
+    }
+    if any(record.get(key) != value for key, value in expected.items()):
+        raise ValueError("live cache capture differs from the checked serving plan")
+
+
+def launcher_probe(context: CheckContext) -> list[str]:
+    """Return the probe that runs the launcher's `_check` on the plan's pins and arguments."""
+    plan = context.plan
+    # The wrapper's own "-m launch_engine serve" precedes the server arguments.
+    arguments = list(plan["args"][3:])
+    return [
+        context.launcher_path,
+        "_check",
+        json.dumps(plan["expected_packages"]),
+        json.dumps(arguments),
+    ]
 
 
 def check_context(

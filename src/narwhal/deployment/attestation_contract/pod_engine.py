@@ -10,11 +10,12 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from narwhal.files import write_private
+
 from ...engines.pod_identity import PodIdentity, read_identity, service_account_namespace
 from ..launch_engine import pod as pod_steps
 from ..launch_engine.checkpoint import checkpoint_status
 from ..launch_engine.plan import POD_ADDRESS
-from ..launch_engine.runtime import write_private
 
 # Paths below lie under POD_ROOT: / in the pod, a directory of its own when a test runs the sidecar.
 POD_ROOT = Path("/")

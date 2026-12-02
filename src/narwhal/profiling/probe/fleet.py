@@ -11,7 +11,7 @@ import tempfile
 import threading
 from collections.abc import Awaitable, Callable, MutableSequence
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -22,9 +22,9 @@ from ...backends import load as load_backend
 from ...config import EngineSpec, FleetConfig
 from ...engines.dialect import EngineDialect
 from ...engines.engine_key import EngineKey
+from ...engines.role_switch import RoleSwitcher, current_roles, restore_roles
 from ...observability.tools import ToolActivity
 from ...provenance import stamp
-from ...runtime.role_switch import RoleSwitcher, current_roles, restore_roles
 from ...types import Role
 from ..generation import read_generation
 from ..model import Profile, decode_evidence_problems
@@ -327,22 +327,14 @@ async def run(
     no_router: bool = False,
     drain_checked: bool = False,
 ) -> int:
+    """Profile the selected engines into the fleet's profile store; return the exit code."""
     activity = activity or ToolActivity("profiling")
     if observation_timeout_s is not None and (
         not math.isfinite(observation_timeout_s) or observation_timeout_s <= 0
     ):
         raise ValueError("profile observation timeout must be finite and positive")
     store = ProfileStore(cfg.profiles_path, load=False)
-    evidence_path = store.path.with_suffix(".samples.json")
-    if store.path == evidence_path or (
-        store.path.exists() and evidence_path.exists() and store.path.samefile(evidence_path)
-    ):
-        raise ValueError("profile store and sample sidecar must have distinct paths")
-    for path in (store.path, evidence_path):
-        if path.is_symlink():
-            raise ValueError(f"refusing symlink output: {path}")
-        if path.exists() and not overwrite:
-            raise FileExistsError(f"output exists: {path}; use a new path or --overwrite")
+    evidence_path = _evidence_path(store, overwrite=overwrite)
     targets = [e for e in cfg.engines if not only or e.iid in only]
     if not targets:
         results.record_error(
@@ -362,38 +354,27 @@ async def run(
 
     print(f"profiling {len(targets)} instance(s) against model {cfg.model}")
     backend = load_backend(cfg.backend)
-    dialect = backend.dialect
-    metrics = backend.metrics
     kv = backend.connector(cfg.connector)
     switcher = backend.role_switcher(cfg.connector)
     paired = kv.concurrent
-    if paired and not switcher.engine_held:
+    _check_role_switching(
+        cfg,
+        backend.label,
+        paired=paired,
+        engine_held=switcher.engine_held,
+        selected=bool(only),
+        router_url=router_url,
+        no_router=no_router,
+        drain_checked=drain_checked,
+    )
+    colocated = colocated_workload is not None
+    lanes = _profile_lanes(targets, colocated=colocated, paired=paired)
+    if colocated and paired and backend.dialect.peerless_fields() is None:
         raise ValueError(
-            f"profiling measures both roles of each engine, and engine.connector "
-            f"{cfg.connector} keeps {backend.label} engine roles fixed"
+            f"--colocated profiling needs {backend.label} engines that serve a neighbour "
+            "request without a KV peer"
         )
-    if paired and len(cfg.engines) < 2:
-        raise ValueError(f"profiling a {backend.label} engine needs a peer engine")
-    if router_url is not None and no_router:
-        raise ValueError("--router-url and --no-router are mutually exclusive")
-    if paired and only and router_url is None and not no_router and not drain_checked:
-        raise ValueError(
-            f"a {backend.label} sweep with --only switches engine roles; pass --router-url "
-            "with the active router's URL to check that the router has drained them, or "
-            "--no-router when no router serves the fleet's engines"
-        )
-    lanes = _profile_lanes(targets, colocated=colocated_workload is not None, paired=paired)
-    used = {spec.iid for spec in targets}
-    if colocated_workload is not None:
-        if paired and dialect.peerless_fields() is None:
-            raise ValueError(
-                f"--colocated profiling needs {backend.label} engines that serve a neighbour "
-                "request without a KV peer"
-            )
-        for spec in targets:
-            used.update(peer.iid for peer in _colocated_peers(spec, cfg.engines, paired=paired)[1])
-    elif paired:
-        used.update(_lane_peer(spec, lane, cfg.engines).iid for lane in lanes for spec in lane)
+    used = _used_engines(cfg, targets, lanes, colocated=colocated, paired=paired)
     evidence_rows: dict[str, object] = {}
     measurement_record = {
         "method_version": 2,
@@ -410,7 +391,7 @@ async def run(
             [spec for spec in cfg.engines if spec.iid in used],
             {spec.iid for spec in targets},
             observation_timeout_s or cfg.health_timeout_s,
-            colocated=colocated_workload is not None,
+            colocated=colocated,
         )
     activity.use(used)
     if paired and split_lanes and len(lanes) > 1:
@@ -443,7 +424,7 @@ async def run(
     pairing, launches = await paired_transport(
         lambda: key.transport(httpx.AsyncHTTPTransport(limits=pool)),
         kv,
-        dialect,
+        backend.dialect,
         cfg.engines,
         timeout_s=observation_timeout_s or cfg.health_timeout_s,
     )
@@ -463,189 +444,34 @@ async def run(
             transport=pairing,
         ) as client,
     ):
-
-        async def profile_engine(spec: EngineSpec, lane: list[EngineSpec]) -> None:
-            r = await client.get(
-                f"{spec.url}{dialect.health_path}", timeout=observation_timeout_s or 10.0
-            )
-            if r.status_code != 200:
-                results.record_error(
-                    "engine_unhealthy", "Health gate failed", stage="health", engine=spec.iid
-                )
-                print(f"  {spec.iid}: not healthy, aborting", file=sys.stderr)
-                raise _Unhealthy(spec.iid)
-            if dialect.tokenize_path is None:
-                raise ValueError(
-                    f"{spec.iid}: the {dialect.name} dialect needs a tokenization route "
-                    "that reports max_model_len before profiling"
-                )
-            max_model_len = await engine_context_limit(
-                client,
-                spec.url,
-                cfg.model,
-                dialect,
-                observation_timeout_s or 30.0,
-                launch=launches.get(spec.iid),
-            )
-            max_num_seqs = limits.get(spec.iid)
-            engine_sweep = bounded_sweep(sweep or Sweep(), max_model_len, max_num_seqs)
-            print(
-                f"  {spec.iid}: max_model_len {max_model_len}; "
-                f"prefill up to {max(engine_sweep.prefill_lens)}, "
-                f"decode input up to {max(engine_sweep.decode_input_lens)}, "
-                f"decode concurrency up to {max(engine_sweep.decode_concurrency)}"
-            )
-            engine_evidence: dict[str, object] = {
-                "max_model_len": max_model_len,
-                "sweep": sweep_record(engine_sweep),
-            }
-            if max_num_seqs is not None and limits_path is not None:
-                engine_evidence["max_num_seqs"] = max_num_seqs
-                engine_evidence["limits_path"] = str(limits_path.resolve())
-            neighbour_load = None
-            members: list[EngineSpec] = []
-            group = partner = None
-            paired_load = colocated_workload is not None and paired
-            if colocated_workload is not None:
-                group, neighbours, partner = _colocated_peers(spec, cfg.engines, paired=paired)
-                members = [spec, *neighbours]
-                neighbour_load = NeighbourLoad(
-                    client,
-                    [(peer.iid, peer.url, peer.role) for peer in neighbours],
-                    cfg.model,
-                    dialect,
-                    cfg.chars_per_token,
-                    colocated_workload,
-                    observation_timeout_s,
-                    peerless=paired_load,
-                    launches=launches,
-                )
-            try:
-                if paired_load:
-                    async with key.client(timeout=cfg.health_timeout_s) as control:
-                        kept.switched.update(peer.url for peer in members)
-                        await restore_roles(
-                            switcher,
-                            control,
-                            {peer.url: (peer.role, launches.get(peer.iid)) for peer in members},
-                        )
-                if neighbour_load is not None:
-                    await neighbour_load.start()
-                generation = await read_generation(
-                    cfg, spec, timeout_s=observation_timeout_s or cfg.health_timeout_s, key=key
-                )
-                engine_evidence["generation_evidence"] = generation.document
-                roles = None
-                if pairing is not None and switcher.engine_held:
-                    peer = partner or _lane_peer(spec, lane, cfg.engines)
-                    engine_evidence["peer"] = peer.iid
-                    roles = _pair_roles(
-                        cfg,
-                        dialect,
-                        pairing,
-                        switcher,
-                        spec,
-                        peer,
-                        launches,
-                        phases,
-                        neighbour_load,
-                        switched=kept.switched,
-                        key=key,
-                    )
-                profile = await profile_instance(
-                    client,
-                    spec.iid,
-                    spec.url,
-                    cfg.model,
-                    dialect,
-                    engine_sweep,
-                    cfg.chars_per_token,
-                    metrics=metrics,
-                    evidence=engine_evidence,
-                    max_model_len=max_model_len,
-                    observation_timeout_s=observation_timeout_s,
-                    roles=roles,
-                    prefill_on_decode=cfg.serving.prefill_on_decode,
-                )
-                if neighbour_load is not None:
-                    measured = await neighbour_load.stop(drain=paired_load)
-                    prefill_engines = sum(peer.role is Role.PREFILL for peer in members)
-                    engine_evidence["colocated_load"] = measured
-                    profile = replace(
-                        profile,
-                        colocated_group=group,
-                        colocated_target_role=spec.role.value,
-                        colocated_prefill_engines=prefill_engines,
-                        colocated_decode_engines=len(members) - prefill_engines,
-                        colocated_prefill_rps=float(measured["prefill_rps"]),
-                        colocated_decode_rps=float(measured["decode_rps"]),
-                    )
-                current = await read_generation(
-                    cfg, spec, timeout_s=observation_timeout_s or cfg.health_timeout_s, key=key
-                )
-                if generation.process_digest != current.process_digest:
-                    raise ValueError(f"{spec.iid}: engine generation changed during profiling")
-                profile = replace(profile, generation_digest=generation.digest)
-                problems = decode_evidence_problems(
-                    profile,
-                    max_fit_mape=cfg.profile_validation.max_decode_fit_mape,
-                    max_cv_mape=cfg.profile_validation.max_decode_cv_mape,
-                )
-                if problems:
-                    raise RuntimeError("profile rejected: " + "; ".join(problems))
-            except (ValueError, RuntimeError, httpx.HTTPError) as exc:
-                if neighbour_load is not None and neighbour_load.tasks:
-                    await cancel_tasks(neighbour_load.tasks)
-                    engine_evidence["colocated_load"] = neighbour_load.evidence()
-                engine_evidence["error"] = f"{type(exc).__name__}: {exc}"
-                evidence_rows[spec.iid] = engine_evidence
-                evidence_path.parent.mkdir(parents=True, exist_ok=True)
-                with evidence_path.open(
-                    "x" if len(evidence_rows) == 1 and not overwrite else "w", encoding="utf-8"
-                ) as output:
-                    output.write(json.dumps(measurement_record, indent=2) + "\n")
-                if isinstance(exc, ValueError):
-                    detail = str(exc)
-                    if not detail.startswith(f"{spec.iid}:"):
-                        detail = f"{spec.iid}: {detail}"
-                    raise RuntimeError(detail) from exc
-                raise
-            finally:
-                if pairing is not None:
-                    pairing.unpair(spec.url)
-            engine_evidence["profile"] = asdict(profile)
-            evidence_rows[spec.iid] = engine_evidence
-            done.append(spec.iid)
-            evidence_path.parent.mkdir(parents=True, exist_ok=True)
-            first = len(evidence_rows) == 1
-            if first and not overwrite:
-                # Exclusive creation reserves the store against another default-mode profiler.
-                with store.path.open("x", encoding="utf-8"):
-                    pass
-            with evidence_path.open(
-                "w" if overwrite or not first else "x", encoding="utf-8"
-            ) as output:
-                output.write(json.dumps(measurement_record, indent=2) + "\n")
-            store.put(profile)
-            print(
-                f"  {spec.iid} fit: ttft = {profile.ttft_a:.3e}n^2 + {profile.ttft_b:.3e}n "
-                f"+ {profile.ttft_c:.4f}"
-            )
-            print(
-                f"         tpot = {profile.tpot_request_slope:.3e}q + "
-                f"{profile.tpot_slope:.3e}b + {profile.tpot_intercept:.4f}"
-            )
-            cv = (
-                f"{profile.decode_cv_mape:.1%}"
-                if profile.decode_cv_mape is not None
-                else "unavailable"
-            )
-            fit_error = profile.decode_fit_mape if profile.decode_fit_mape is not None else 0.0
-            print(f"         decode fit MAPE {fit_error:.1%}; cross-validation {cv}")
+        profiler = _Profiler(
+            cfg=cfg,
+            client=client,
+            key=key,
+            dialect=backend.dialect,
+            metrics=backend.metrics,
+            switcher=switcher,
+            pairing=pairing,
+            launches=launches,
+            kept=kept,
+            sweep=sweep or Sweep(),
+            limits=limits,
+            limits_path=limits_path,
+            observation_timeout_s=observation_timeout_s,
+            colocated_workload=colocated_workload,
+            paired=paired,
+            phases=phases,
+            store=store,
+            evidence_path=evidence_path,
+            measurement_record=measurement_record,
+            evidence_rows=evidence_rows,
+            overwrite=overwrite,
+            done=done,
+        )
 
         async def profile_lane(lane: list[EngineSpec]) -> None:
             for spec in lane:
-                await profile_engine(spec, lane)
+                await profiler.profile_engine(spec, lane)
 
         tasks = [asyncio.create_task(profile_lane(lane)) for lane in lanes]
         try:
@@ -660,6 +486,325 @@ async def run(
         return 1
     print(f"wrote {len(store)} profile(s) to {cfg.profiles_path}")
     return 0
+
+
+def _evidence_path(store: ProfileStore, *, overwrite: bool) -> Path:
+    """Return the store's sample sidecar, refusing outputs that clash or already exist."""
+    evidence_path = store.path.with_suffix(".samples.json")
+    if store.path == evidence_path or (
+        store.path.exists() and evidence_path.exists() and store.path.samefile(evidence_path)
+    ):
+        raise ValueError("profile store and sample sidecar must have distinct paths")
+    for path in (store.path, evidence_path):
+        if path.is_symlink():
+            raise ValueError(f"refusing symlink output: {path}")
+        if path.exists() and not overwrite:
+            raise FileExistsError(f"output exists: {path}; use a new path or --overwrite")
+    return evidence_path
+
+
+def _check_role_switching(
+    cfg: FleetConfig,
+    label: str,
+    *,
+    paired: bool,
+    engine_held: bool,
+    selected: bool,
+    router_url: str | None,
+    no_router: bool,
+    drain_checked: bool,
+) -> None:
+    """Refuse a sweep that would switch roles the connector fixes or a router still uses."""
+    if paired and not engine_held:
+        raise ValueError(
+            f"profiling measures both roles of each engine, and engine.connector "
+            f"{cfg.connector} keeps {label} engine roles fixed"
+        )
+    if paired and len(cfg.engines) < 2:
+        raise ValueError(f"profiling a {label} engine needs a peer engine")
+    if router_url is not None and no_router:
+        raise ValueError("--router-url and --no-router are mutually exclusive")
+    if paired and selected and router_url is None and not no_router and not drain_checked:
+        raise ValueError(
+            f"a {label} sweep with --only switches engine roles; pass --router-url "
+            "with the active router's URL to check that the router has drained them, or "
+            "--no-router when no router serves the fleet's engines"
+        )
+
+
+def _used_engines(
+    cfg: FleetConfig,
+    targets: list[EngineSpec],
+    lanes: list[list[EngineSpec]],
+    *,
+    colocated: bool,
+    paired: bool,
+) -> set[str]:
+    """Return the IDs of the targets and of the neighbours or peers the sweep sends load to."""
+    used = {spec.iid for spec in targets}
+    if colocated:
+        for spec in targets:
+            used.update(peer.iid for peer in _colocated_peers(spec, cfg.engines, paired=paired)[1])
+    elif paired:
+        used.update(_lane_peer(spec, lane, cfg.engines).iid for lane in lanes for spec in lane)
+    return used
+
+
+@dataclass
+class _Profiler:
+    """Profile one engine at a time through a shared client, recording evidence as it goes."""
+
+    cfg: FleetConfig
+    client: httpx.AsyncClient
+    key: EngineKey
+    dialect: EngineDialect
+    metrics: Any
+    switcher: RoleSwitcher
+    pairing: PairedTransport | None
+    launches: dict[str, dict]
+    kept: _KeptRoles
+    sweep: Sweep
+    limits: dict[str, int]
+    limits_path: Path | None
+    observation_timeout_s: float | None
+    colocated_workload: ColocatedWorkload | None
+    paired: bool
+    phases: Any
+    store: ProfileStore
+    evidence_path: Path
+    measurement_record: dict[str, object]
+    evidence_rows: dict[str, object]
+    overwrite: bool
+    done: MutableSequence[str]
+
+    async def profile_engine(self, spec: EngineSpec, lane: list[EngineSpec]) -> None:
+        """Profile `spec`, store its profile and write the evidence file."""
+        max_model_len, engine_sweep, engine_evidence = await self._engine_sweep(spec)
+        colocation = self._colocation(spec)
+        try:
+            profile = await self._measure(
+                spec, lane, colocation, max_model_len, engine_sweep, engine_evidence
+            )
+        except (ValueError, RuntimeError, httpx.HTTPError) as exc:
+            await self._record_failure(spec, engine_evidence, colocation.load, exc)
+            if isinstance(exc, ValueError):
+                detail = str(exc)
+                if not detail.startswith(f"{spec.iid}:"):
+                    detail = f"{spec.iid}: {detail}"
+                raise RuntimeError(detail) from exc
+            raise
+        finally:
+            if self.pairing is not None:
+                self.pairing.unpair(spec.url)
+        self._record_profile(spec, profile, engine_evidence)
+
+    async def _engine_sweep(self, spec: EngineSpec) -> tuple[int, Sweep, dict[str, object]]:
+        """Return the engine's context limit, its bounded sweep and its starting evidence."""
+        timeout_s = self.observation_timeout_s
+        r = await self.client.get(
+            f"{spec.url}{self.dialect.health_path}", timeout=timeout_s or 10.0
+        )
+        if r.status_code != 200:
+            results.record_error(
+                "engine_unhealthy", "Health gate failed", stage="health", engine=spec.iid
+            )
+            print(f"  {spec.iid}: not healthy, aborting", file=sys.stderr)
+            raise _Unhealthy(spec.iid)
+        if self.dialect.tokenize_path is None:
+            raise ValueError(
+                f"{spec.iid}: the {self.dialect.name} dialect needs a tokenization route "
+                "that reports max_model_len before profiling"
+            )
+        max_model_len = await engine_context_limit(
+            self.client,
+            spec.url,
+            self.cfg.model,
+            self.dialect,
+            timeout_s or 30.0,
+            launch=self.launches.get(spec.iid),
+        )
+        max_num_seqs = self.limits.get(spec.iid)
+        engine_sweep = bounded_sweep(self.sweep, max_model_len, max_num_seqs)
+        print(
+            f"  {spec.iid}: max_model_len {max_model_len}; "
+            f"prefill up to {max(engine_sweep.prefill_lens)}, "
+            f"decode input up to {max(engine_sweep.decode_input_lens)}, "
+            f"decode concurrency up to {max(engine_sweep.decode_concurrency)}"
+        )
+        engine_evidence: dict[str, object] = {
+            "max_model_len": max_model_len,
+            "sweep": sweep_record(engine_sweep),
+        }
+        if max_num_seqs is not None and self.limits_path is not None:
+            engine_evidence["max_num_seqs"] = max_num_seqs
+            engine_evidence["limits_path"] = str(self.limits_path.resolve())
+        return max_model_len, engine_sweep, engine_evidence
+
+    def _colocation(self, spec: EngineSpec) -> _Colocation:
+        """Return the group, members and neighbour load of a colocated sweep of `spec`."""
+        workload = self.colocated_workload
+        if workload is None:
+            return _Colocation()
+        group, neighbours, partner = _colocated_peers(spec, self.cfg.engines, paired=self.paired)
+        load = NeighbourLoad(
+            self.client,
+            [(peer.iid, peer.url, peer.role) for peer in neighbours],
+            self.cfg.model,
+            self.dialect,
+            self.cfg.chars_per_token,
+            workload,
+            self.observation_timeout_s,
+            peerless=self.paired,
+            launches=self.launches,
+        )
+        return _Colocation(group, [spec, *neighbours], partner, load, peerless=self.paired)
+
+    async def _measure(
+        self,
+        spec: EngineSpec,
+        lane: list[EngineSpec],
+        colocation: _Colocation,
+        max_model_len: int,
+        engine_sweep: Sweep,
+        engine_evidence: dict[str, object],
+    ) -> Profile:
+        """Return the profile of `spec` measured under its neighbour load, on one generation."""
+        cfg, load = self.cfg, colocation.load
+        timeout_s = self.observation_timeout_s or cfg.health_timeout_s
+        if colocation.peerless:
+            async with self.key.client(timeout=cfg.health_timeout_s) as control:
+                self.kept.switched.update(peer.url for peer in colocation.members)
+                await restore_roles(
+                    self.switcher,
+                    control,
+                    {
+                        peer.url: (peer.role, self.launches.get(peer.iid))
+                        for peer in colocation.members
+                    },
+                )
+        if load is not None:
+            await load.start()
+        generation = await read_generation(cfg, spec, timeout_s=timeout_s, key=self.key)
+        engine_evidence["generation_evidence"] = generation.document
+        roles = None
+        if self.pairing is not None and self.switcher.engine_held:
+            peer = colocation.partner or _lane_peer(spec, lane, cfg.engines)
+            engine_evidence["peer"] = peer.iid
+            roles = _pair_roles(
+                cfg,
+                self.dialect,
+                self.pairing,
+                self.switcher,
+                spec,
+                peer,
+                self.launches,
+                self.phases,
+                load,
+                switched=self.kept.switched,
+                key=self.key,
+            )
+        profile = await profile_instance(
+            self.client,
+            spec.iid,
+            spec.url,
+            cfg.model,
+            self.dialect,
+            engine_sweep,
+            cfg.chars_per_token,
+            metrics=self.metrics,
+            evidence=engine_evidence,
+            max_model_len=max_model_len,
+            observation_timeout_s=self.observation_timeout_s,
+            roles=roles,
+            prefill_on_decode=cfg.serving.prefill_on_decode,
+        )
+        if load is not None:
+            measured = await load.stop(drain=colocation.peerless)
+            members = colocation.members
+            prefill_engines = sum(peer.role is Role.PREFILL for peer in members)
+            engine_evidence["colocated_load"] = measured
+            profile = replace(
+                profile,
+                colocated_group=colocation.group,
+                colocated_target_role=spec.role.value,
+                colocated_prefill_engines=prefill_engines,
+                colocated_decode_engines=len(members) - prefill_engines,
+                colocated_prefill_rps=float(measured["prefill_rps"]),
+                colocated_decode_rps=float(measured["decode_rps"]),
+            )
+        current = await read_generation(cfg, spec, timeout_s=timeout_s, key=self.key)
+        if generation.process_digest != current.process_digest:
+            raise ValueError(f"{spec.iid}: engine generation changed during profiling")
+        profile = replace(profile, generation_digest=generation.digest)
+        problems = decode_evidence_problems(
+            profile,
+            max_fit_mape=cfg.profile_validation.max_decode_fit_mape,
+            max_cv_mape=cfg.profile_validation.max_decode_cv_mape,
+        )
+        if problems:
+            raise RuntimeError("profile rejected: " + "; ".join(problems))
+        return profile
+
+    async def _record_failure(
+        self,
+        spec: EngineSpec,
+        engine_evidence: dict[str, object],
+        load: NeighbourLoad | None,
+        exc: Exception,
+    ) -> None:
+        """Write the evidence of a failed engine, with the neighbour load measured so far."""
+        if load is not None and load.tasks:
+            await cancel_tasks(load.tasks)
+            engine_evidence["colocated_load"] = load.evidence()
+        engine_evidence["error"] = f"{type(exc).__name__}: {exc}"
+        self.evidence_rows[spec.iid] = engine_evidence
+        self.evidence_path.parent.mkdir(parents=True, exist_ok=True)
+        mode = "x" if len(self.evidence_rows) == 1 and not self.overwrite else "w"
+        with self.evidence_path.open(mode, encoding="utf-8") as output:
+            output.write(json.dumps(self.measurement_record, indent=2) + "\n")
+
+    def _record_profile(
+        self, spec: EngineSpec, profile: Profile, engine_evidence: dict[str, object]
+    ) -> None:
+        """Store the profile, write the evidence file and print the fit."""
+        engine_evidence["profile"] = asdict(profile)
+        self.evidence_rows[spec.iid] = engine_evidence
+        self.done.append(spec.iid)
+        self.evidence_path.parent.mkdir(parents=True, exist_ok=True)
+        first = len(self.evidence_rows) == 1
+        if first and not self.overwrite:
+            # Exclusive creation reserves the store against another default-mode profiler.
+            with self.store.path.open("x", encoding="utf-8"):
+                pass
+        mode = "w" if self.overwrite or not first else "x"
+        with self.evidence_path.open(mode, encoding="utf-8") as output:
+            output.write(json.dumps(self.measurement_record, indent=2) + "\n")
+        self.store.put(profile)
+        print(
+            f"  {spec.iid} fit: ttft = {profile.ttft_a:.3e}n^2 + {profile.ttft_b:.3e}n "
+            f"+ {profile.ttft_c:.4f}"
+        )
+        print(
+            f"         tpot = {profile.tpot_request_slope:.3e}q + "
+            f"{profile.tpot_slope:.3e}b + {profile.tpot_intercept:.4f}"
+        )
+        cv = (
+            f"{profile.decode_cv_mape:.1%}" if profile.decode_cv_mape is not None else "unavailable"
+        )
+        fit_error = profile.decode_fit_mape if profile.decode_fit_mape is not None else 0.0
+        print(f"         decode fit MAPE {fit_error:.1%}; cross-validation {cv}")
+
+
+@dataclass
+class _Colocation:
+    """The shared-device group a colocated sweep loads around its target; empty otherwise."""
+
+    group: str | None = None
+    members: list[EngineSpec] = field(default_factory=list)
+    partner: EngineSpec | None = None
+    load: NeighbourLoad | None = None
+    # A paired backend's neighbours serve without a KV peer, in their own roles.
+    peerless: bool = False
 
 
 class _KeptRoles:

@@ -8,9 +8,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from narwhal.deployment import deploy
-from narwhal.deployment.cache_groups import EVIDENCE, derive, signature, static_inputs
-from narwhal.dev.cli import main
+from narwhal.command import main
+from narwhal.deployment.capacity.cache_groups import EVIDENCE, derive, signature, static_inputs
+from narwhal.deployment.ssh.target import deployment as deploy
 from tests.deployment.fixtures import launch_document, runtime
 
 MODEL = "c" * 64

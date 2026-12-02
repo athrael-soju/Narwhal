@@ -3,9 +3,11 @@ import unittest
 
 import yaml
 
-from narwhal.deployment import fleet_resource
+from narwhal.deployment.spec.fleet_resource import crd
+from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from tests.deployment.chart_fixtures import defaults
-from tests.deployment.test_helm_chart import CHART, HELM, ROOT
+from tests.deployment.chart_rendering import CHART, ROOT
+from tests.tools import HELM, needs_helm
 
 CRDS = CHART / "crds"
 
@@ -16,13 +18,13 @@ class Directory(unittest.TestCase):
         self.assertEqual(path.name, f"{fleet_resource.PLURAL}.yaml")
         text = path.read_text()
         self.assertNotIn("{{", text)
-        self.assertEqual(yaml.safe_load(text), fleet_resource.crd())
+        self.assertEqual(yaml.safe_load(text), crd.crd())
 
     def test_the_crd_names_no_release_and_carries_its_schema_digest(self):
         metadata = yaml.safe_load((CRDS / f"{fleet_resource.PLURAL}.yaml").read_text())["metadata"]
         self.assertEqual(metadata["labels"], fleet_resource.CRD_LABELS)
         self.assertEqual(
-            metadata["annotations"], {fleet_resource.SCHEMA_SHA256: fleet_resource.schema_digest()}
+            metadata["annotations"], {fleet_resource.SCHEMA_SHA256: crd.schema_digest()}
         )
 
     def test_no_crd_chart_remains(self):
@@ -30,7 +32,7 @@ class Directory(unittest.TestCase):
         self.assertFalse((CHART / "templates" / f"{fleet_resource.PLURAL}.yaml").exists())
 
 
-@unittest.skipUnless(HELM, "needs helm")
+@needs_helm
 class Rendering(unittest.TestCase):
     def render(self, *flags: str) -> list[dict]:
         assert HELM is not None
@@ -45,9 +47,9 @@ class Rendering(unittest.TestCase):
 
     def test_an_install_applies_the_crd_before_the_templates(self):
         documents = self.render("--include-crds")
-        self.assertEqual(documents[0], fleet_resource.crd())
+        self.assertEqual(documents[0], crd.crd())
         crds = [d for d in documents if d["kind"] == "CustomResourceDefinition"]
-        self.assertEqual(crds, [fleet_resource.crd()])
+        self.assertEqual(crds, [crd.crd()])
 
     def test_the_templates_render_no_crd(self):
         kinds = {document["kind"] for document in self.render()}

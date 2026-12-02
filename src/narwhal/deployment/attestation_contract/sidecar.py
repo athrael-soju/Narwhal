@@ -20,6 +20,8 @@ from urllib.parse import SplitResult, urlsplit
 
 import httpx
 
+from narwhal.files import digest, write_private
+
 from ...engines.attestation import (
     EVIDENCE_PATH,
     AttestationDocument,
@@ -27,7 +29,7 @@ from ...engines.attestation import (
     fetch_engine_identity,
     verify_attestation,
 )
-from ...engines.attestation import main as attest_main
+from ...engines.attestation_server import main as attest_main
 from ...engines.pod_identity import (
     ENGINE_CONTAINER,
     START_TOLERANCE_S,
@@ -47,7 +49,6 @@ from ..launch_engine.plan import (
     launch_headers,
     read_env,
 )
-from ..launch_engine.runtime import digest, write_private
 from . import pod_evidence as evidence_files
 from .capture import PUBLISHED, REFUSED, capture, published_attempt, require_pod_evidence
 from .document import attested

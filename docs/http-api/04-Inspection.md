@@ -95,7 +95,7 @@ During a [whole-wave hold](../operate/03-Restart-Engines.md#restart-an-engine-wa
 
 ## `GET /metrics`
 
-Returns the [Narwhal metrics](../telemetry/03-Metrics-and-Control.md#prometheus-metrics) in Prometheus exposition format `0.0.4`.
+Returns the [Narwhal metrics](../telemetry/03-Metrics-and-Control.md#prometheus-metrics) in Prometheus exposition format `0.0.4`. Label values escape backslashes, double quotes and newlines as `\\`, `\"` and `\n`.
 
 ## `GET /narwhal/targets`
 

@@ -10,12 +10,12 @@ from importlib import metadata
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+from narwhal import command as dev
 from narwhal import command_results as results
 from narwhal.config import FleetConfig
 from narwhal.contracts import COMMAND_RESULT, ContractVersionError, manifest, validate_document
-from narwhal.deployment import stages
 from narwhal.deployment.launch_engine import cli as engine_cli
-from narwhal.dev import cli as dev
+from narwhal.deployment.pipeline import stages
 from narwhal.dev import target as local_target
 from narwhal.diagnostics.check import cli as check_cli
 from narwhal.diagnostics.check import preflight
@@ -217,6 +217,86 @@ class CommandResultTests(unittest.TestCase):
         for value in (secret, "user:pass", "querysecret", "bearer-secret"):
             self.assertNotIn(value, rendered)
         self.assertIn("REDACTED", rendered)
+
+    def test_results_redact_every_credential_form(self):
+        environment = {
+            "SITE_PASSWD": "passwd-value",
+            "SITE_AUTHORIZATION": "authorization-value",
+            "ENGINE_SECRET_FILE": "referenced-value",
+        }
+
+        def operation(argv):
+            results.set_data(
+                {
+                    "engineKey": "field-value",
+                    "secret_env": "ENGINE_SECRET_FILE",
+                    "argv": ["serve", "--api-key", "argument-value"],
+                    "header": "Authorization: Basic basic-value",
+                    "url": "https://example.org/x?credential=query-value",
+                    "line": "NARWHAL_ENGINE_API_KEY='assigned-value' started",
+                    "credentials": ["list-value"],
+                    "token": 87654321,
+                    "headers": [["Authorization", "Basic header-value"]],
+                    "call": "connect(api_key='call-value')",
+                }
+            )
+            return 0
+
+        with patch.dict(os.environ, environment):
+            document, _ = call(lambda argv: results.invoke("test", argv, operation), [])
+        rendered = json.dumps(document)
+        for value in (
+            "passwd-value",
+            "authorization-value",
+            "referenced-value",
+            "field-value",
+            "argument-value",
+            "basic-value",
+            "query-value",
+            "assigned-value",
+            "list-value",
+            "87654321",
+            "header-value",
+            "call-value",
+        ):
+            self.assertNotIn(value, rendered)
+        self.assertEqual(document["data"]["secret_env"], "ENGINE_SECRET_FILE")
+        self.assertEqual(document["data"]["argv"][:2], ["serve", "--api-key"])
+        self.assertEqual(document["data"]["call"], "connect(api_key='[REDACTED]')")
+
+    def test_results_keep_values_that_only_resemble_credentials(self):
+        data = {
+            "chars_per_token": 3.8,
+            "max_tokens": 16,
+            "gpu_visibility_env": "CUDA_VISIBLE_DEVICES",
+            "devices": "0,1",
+            "argv": ["serve", "--max-num-batched-tokens=8192", "--max_tokens=1"],
+            "note": "a basic check passed with tokens=12/16 and chars_per_token=3.8",
+            "enabled_token": True,
+            "api_key": None,
+        }
+
+        def operation(argv):
+            results.set_data(data)
+            return 0
+
+        with patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": "0"}):
+            document, _ = call(lambda argv: results.invoke("test", argv, operation), [])
+        self.assertEqual(document["data"], data)
+
+    def test_an_assigned_credential_is_redacted_whole_however_it_is_quoted(self):
+        lines = {
+            "DB_PASSWORD=pa'ss\"word1 next=1": "DB_PASSWORD=[REDACTED] next=1",
+            "DB_PASSWORD='pa'ss next=1": "DB_PASSWORD=[REDACTED] next=1",
+            'DB_PASSWORD="pa\\"ss" next=1': 'DB_PASSWORD="[REDACTED]" next=1',
+        }
+
+        def operation(argv):
+            results.set_data({"lines": list(lines)})
+            return 0
+
+        document, _ = call(lambda argv: results.invoke("test", argv, operation), [])
+        self.assertEqual(document["data"]["lines"], list(lines.values()))
 
     def test_redaction_preserves_wire_identifiers_and_nested_contracts(self):
         from narwhal.contracts import EFFECTIVE_CONFIG, versioned

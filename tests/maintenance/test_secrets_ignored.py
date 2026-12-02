@@ -7,7 +7,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
 from narwhal.deployment.cli import RUNS
-from narwhal.deployment.deploy_init import FLEET_FILE, secrets_path
+from narwhal.deployment.spec.deploy_init import FLEET_FILE, secrets_path
 
 ROOT = Path(__file__).resolve().parents[2]
 

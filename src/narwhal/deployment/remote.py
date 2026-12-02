@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
 import re
 import shlex
 import subprocess
@@ -16,7 +15,10 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
 
-from .hosts import HOST_CAUSE, SSH, Host, write_private
+from narwhal.files import digest as file_digest
+from narwhal.files import write_private
+
+from .spec.hosts import HOST_CAUSE, SSH, Host
 
 FILE = "narwhal-file "
 FILE_GZ = "narwhal-file-gz "
@@ -41,6 +43,7 @@ class StepFailed(RuntimeError):
 # is elsewhere, is not supported: the image refuses its remapped user namespace.
 DOCKER_SOCKET = "/var/run/docker.sock"
 EVENTS_ROOT = "/tmp/narwhal-"
+SHM_MOUNT = "/dev/shm:rw,nosuid,nodev,size=64m"
 _GPUS = ("cuda", "rocm", "auto")
 _NO_SOCKET = (
     f"{DOCKER_SOCKET} is not a socket; the host steps run in the narwhal-host image through "
@@ -89,6 +92,8 @@ def options(container: Container, *, home: str | None = None) -> str:
         'set -- --network host --userns host --user "$uid:$gid" '
         f'--group-add "$(stat -c %g {socket})" -e HOME="$home" '
         f'-v {socket}:{socket} -v /dev:/dev:ro -v "$root:$root"',
+        # The read-only /dev bind covers /dev/shm, where Python's multiprocessing makes its locks.
+        f'set -- "$@" --tmpfs {SHM_MOUNT}',
         # The host's /dev device number, which the image's entry point checks the bind against
         # where the host's /dev is no devtmpfs. Every coreutils release prints `%d`.
         'set -- "$@" -e NARWHAL_HOST_DEV="$(stat -c %d /dev 2>/dev/null || true)"',
@@ -175,7 +180,7 @@ def supervised_argv(
     stop_timeout_s: int,
 ) -> tuple[str, ...]:
     """Return the host command that runs `argv` as the supervised container `name`."""
-    from .supervision import RUN_LABEL
+    from .pipeline.supervision import RUN_LABEL
 
     script = (
         f"fail() {{ printf '{HOST_CAUSE}%s\\n' \"$1\" >&2; exit 4; }}\n"
@@ -334,7 +339,7 @@ printf '{LAST}%s\\n' "$cause"
 
 def upload(ssh: SSH, host: Host, stage: str, source: Path, target: str) -> None:
     """Copy `source` to `target` on `host`, a new file checked against the source's SHA-256."""
-    expected = hashlib.sha256(source.read_bytes()).hexdigest()
+    expected = file_digest(source)
     path = shlex.quote(target)
     temporary = shlex.quote(f"{target}.part-{expected[:16]}")
     script = f"""set -eu
@@ -353,7 +358,7 @@ ln "$temporary" {path} || fail {shlex.quote(f"{target} already exists")}
 
 def replace(ssh: SSH, host: Host, stage: str, source: Path, target: str) -> None:
     """Copy `source` over `target` on `host`, checked against its SHA-256."""
-    expected = hashlib.sha256(source.read_bytes()).hexdigest()
+    expected = file_digest(source)
     path = shlex.quote(target)
     temporary = shlex.quote(f"{target}.part-{expected[:16]}")
     script = f"""set -eu
@@ -447,10 +452,10 @@ class ImageShell:
 
     def sample(self, plan: Any, where: str, sample: Any) -> bytes:
         """Run one fabric sample: the server on the destination, the client on the source."""
-        from . import fabric
+        from .capacity import fabric
 
         for host in (sample.source.host, sample.destination.host):
-            fabric._listeners(plan, self, where, host)  # type: ignore[arg-type]
+            fabric._listeners(plan, self, where, host)
         server, client = fabric._client_argv(plan, sample)
         window = fabric.SERVER_WINDOW_S + fabric.TCP_OMIT_S
         window += max(fabric.TCP_DURATION_S, fabric.RDMA_DURATION_S)
