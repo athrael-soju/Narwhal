@@ -31,8 +31,6 @@ from . import (
     feasibility,
     fleet_resource,
     fleet_spec,
-    kubernetes_cli,
-    kubernetes_target,
     listen_ports,
     model_fetch,
     progress,
@@ -47,7 +45,9 @@ from . import deploy as stage_run
 from . import trial as capacity
 from .deploy_graph import DEPLOY_GRAPH
 from .hosts import SSH, Host, RemoteError, RemoteTimeout, SignalStop, load_hosts
-from .kubernetes_graph import KUBERNETES_GRAPH
+from .kubernetes import cli as kubernetes_cli
+from .kubernetes import target as kubernetes_target
+from .kubernetes.graph import KUBERNETES_GRAPH
 from .launch_engine.plan import launch_dtype, unloadable_dtype
 from .role_env import read_environment
 from .runner import (

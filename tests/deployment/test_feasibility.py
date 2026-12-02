@@ -15,8 +15,9 @@ import yaml
 
 from narwhal.config import SLO
 from narwhal.deployment import cli as deploy_cli
-from narwhal.deployment import deploy, feasibility, kubernetes_target, model_fetch, topology
+from narwhal.deployment import deploy, feasibility, model_fetch, topology
 from narwhal.deployment.feasibility import ModelShape, Settings, estimate, slo_targets
+from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.launch_engine import checkpoint
 from narwhal.deployment.release_manifest import HOST
 from narwhal.diagnostics.check.profiles import gate_slo

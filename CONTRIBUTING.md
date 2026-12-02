@@ -421,14 +421,14 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/launch_engine/engine_set.py` | The engine StatefulSet's values, from every engine's Kubernetes launch plan |
 | `deployment/launch_engine/cli.py` | `narwhal-engine` |
 | `deployment/fleet_resource.py` | The `NarwhalFleet` names derived from the API group, CRD schema and printer columns, and the variables a fleet's spec gives |
-| `deployment/kubernetes_graph.py` | The Kubernetes stage graph |
-| `deployment/kubernetes_target.py` | The Kubernetes stages' actions, live checks, Job adoption and stop |
-| `deployment/kubernetes_objects.py` | The engine, gate Job, router and HAProxy objects the controller derives, and their pruning |
+| `deployment/kubernetes/graph.py` | The Kubernetes stage graph |
+| `deployment/kubernetes/target.py` | The Kubernetes stages' actions, live checks, Job adoption and stop |
+| `deployment/kubernetes/objects.py` | The engine, gate Job, router and HAProxy objects the controller derives, and their pruning |
 | `deployment/kubernetes_gate.py` | What a gate Job runs around its command, and the files its log returns |
-| `deployment/kubernetes_export.py` | Export Jobs that copy a fleet's evidence out of the state volume |
+| `deployment/kubernetes/export.py` | Export Jobs that copy a fleet's evidence out of the state volume |
 | `deployment/kubernetes_controller.py` | The fleet controller: its loop, Lease, status and stop, run with `python -m` |
-| `deployment/kubernetes_fleet.py` | Fleet requests: the `fleet-request` annotation and the controller's answers |
-| `deployment/kubernetes_cli.py` | The workstation side of `narwhal deploy --target kubernetes` |
+| `deployment/kubernetes/fleet.py` | Fleet requests: the `fleet-request` annotation and the controller's answers |
+| `deployment/kubernetes/cli.py` | The workstation side of `narwhal deploy --target kubernetes` |
 | `deployment/attestation_contract/evidence.py` | Matches the live engine to its checked plan, and reads model dimensions |
 | `deployment/attestation_contract/document.py` | Engine attestation document assembly |
 | `deployment/attestation_contract/capture.py` | One engine's attestation captures, in attempts, and the published one |

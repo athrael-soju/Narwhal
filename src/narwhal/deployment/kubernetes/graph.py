@@ -7,8 +7,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from . import deploy_graph
-from .deploy_graph import (
+from .. import deploy_graph
+from ..deploy_graph import (
     CACHE_CAPTURE,
     EDGE,
     ENGINE,
@@ -17,7 +17,7 @@ from .deploy_graph import (
     TRANSFER_MEASUREMENT,
     WORKSTATION,
 )
-from .graph import INPUT, LIVE, PRODUCT, Fact, Relation, Rerun, Scope, Stage, StageGraph
+from ..graph import INPUT, LIVE, PRODUCT, Fact, Relation, Rerun, Scope, Stage, StageGraph
 
 PAGE = "deploy/Kubernetes.md"
 

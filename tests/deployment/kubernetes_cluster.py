@@ -24,13 +24,10 @@ from unittest.mock import patch
 
 import httpx2
 
-from narwhal.deployment import (
-    fleet_resource,
-    kubernetes_gate,
-    kubernetes_objects,
-    kubernetes_target,
-)
+from narwhal.deployment import fleet_resource, kubernetes_gate
 from narwhal.deployment.hosts import Host, write_private
+from narwhal.deployment.kubernetes import objects as kubernetes_objects
+from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.role_env import helpers, write_environment

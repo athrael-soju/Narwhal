@@ -41,9 +41,11 @@ import gateway_crds
 import operator_schemas
 
 from narwhal.config.loading import load as load_fleet
-from narwhal.deployment import fleet_resource, kubernetes_cli, kubernetes_target
-from narwhal.deployment import kubernetes_objects as objects
+from narwhal.deployment import fleet_resource
 from narwhal.deployment.direct_engine_set import direct_values, fleet_engines
+from narwhal.deployment.kubernetes import cli as kubernetes_cli
+from narwhal.deployment.kubernetes import objects
+from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.role_env import read_environment
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from narwhal.runtime.lease import holder_router

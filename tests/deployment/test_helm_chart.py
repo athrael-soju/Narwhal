@@ -14,9 +14,9 @@ import yaml
 
 from narwhal.backends import load as load_backend
 from narwhal.deployment import direct_engine_set, fleet_resource, release_manifest
-from narwhal.deployment import kubernetes_objects as objects
 from narwhal.deployment.direct_start import DirectEngine
 from narwhal.deployment.fleet_resource import VolumePolicy
+from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes_controller import Settings
 from narwhal.deployment.launch_engine import engine_set
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes

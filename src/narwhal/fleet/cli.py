@@ -21,7 +21,7 @@ import httpx
 
 from .. import command_results as results
 from ..cli_support import failure, positive_seconds
-from ..deployment.kubernetes_fleet import MAX_DEADLINE_SECONDS
+from ..deployment.kubernetes.fleet import MAX_DEADLINE_SECONDS
 from ..runtime.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
 from . import actions, record
 from .routers import NoController, RouterClient
@@ -424,7 +424,9 @@ def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
 
 
 def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
-    from ..deployment import fleet_resource, fleet_spec, kubernetes_cli, kubernetes_target
+    from ..deployment import fleet_resource, fleet_spec
+    from ..deployment.kubernetes import cli as kubernetes_cli
+    from ..deployment.kubernetes import target as kubernetes_target
     from ..deployment.runner import check_directory
 
     env = fleet_spec.workstation(os.environ)
@@ -609,7 +611,8 @@ def run(args: argparse.Namespace) -> int:
     context = f"fleet {args.action}"
     timeout = args.timeout or TIMEOUT_SECONDS
     started = datetime.now(UTC).isoformat()
-    from ..deployment import kubernetes_cli, kubernetes_target
+    from ..deployment.kubernetes import cli as kubernetes_cli
+    from ..deployment.kubernetes import target as kubernetes_target
     from ..deployment.runner import RunLocked
 
     try:

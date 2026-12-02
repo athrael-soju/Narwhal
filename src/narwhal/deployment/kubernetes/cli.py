@@ -30,15 +30,8 @@ from narwhal.runtime.kubernetes_api import (
     Unavailable,
 )
 
-from . import (
-    fleet_resource,
-    kubernetes_export,
-    kubernetes_fleet,
-    release_manifest,
-    run_record,
-)
-from . import kubernetes_target as target
-from .fleet_resource import (
+from .. import fleet_resource, release_manifest, run_record
+from ..fleet_resource import (
     API_VERSION,
     CLI_MANAGER,
     FABRIC_IMAGE_ENV,
@@ -53,14 +46,14 @@ from .fleet_resource import (
     VolumePolicy,
     stage_condition,
 )
-from .inputs import InputError
-from .kubernetes_graph import KUBERNETES_GRAPH
-from .kubernetes_target import FLEET, Cluster, KubectlCluster, KubernetesDeployment
-from .launch_engine.kubernetes import (
-    MODEL_VOLUME_SOURCES,
-    SIDECAR_IMAGE_ENV,
-)
-from .runner import Decision, check_directory, stage_result
+from ..inputs import InputError
+from ..launch_engine.kubernetes import MODEL_VOLUME_SOURCES, SIDECAR_IMAGE_ENV
+from ..runner import Decision, check_directory, stage_result
+from . import export as kubernetes_export
+from . import fleet as kubernetes_fleet
+from . import target
+from .graph import KUBERNETES_GRAPH
+from .target import FLEET, Cluster, KubectlCluster, KubernetesDeployment
 
 FLEET_FILE = "kubernetes-fleet.json"
 KUBECTL_LOGS = "kubectl"

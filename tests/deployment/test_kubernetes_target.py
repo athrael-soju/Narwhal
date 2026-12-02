@@ -19,12 +19,14 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import patch
 
+import narwhal
 from narwhal.deployment import cli as deploy_cli
-from narwhal.deployment import fabric, fleet_resource, kubernetes_gate, kubernetes_target, reuse
-from narwhal.deployment import kubernetes_objects as objects
+from narwhal.deployment import fabric, fleet_resource, kubernetes_gate, reuse
 from narwhal.deployment.fleet_resource import VolumePolicy
 from narwhal.deployment.hosts import Host
-from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
+from narwhal.deployment.kubernetes import objects
+from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.launch_engine.accelerators import HCA_COUNTERS_MISSING
 from narwhal.deployment.launch_engine.plan import model_facts
@@ -2318,7 +2320,7 @@ class CredentialTests(KubernetesTest):
         script = kubernetes_target._KEY_HMAC.replace(
             "/tmp/narwhal-in/salt", str(folder / "salt")
         ).replace("/tmp/narwhal-key.json", str(folder / "key.json"))
-        source = str(Path(kubernetes_target.__file__).resolve().parents[2])
+        source = str(Path(narwhal.__file__).resolve().parents[1])
         for key, weak in (("ab" * 32, False), ("x" * 43, False), ("ab" * 31, True), ("", True)):
             with self.subTest(key=key):
                 subprocess.run(

@@ -50,16 +50,7 @@ from narwhal.runtime.kubernetes_api import (
 from narwhal.runtime.kubernetes_lease import KubernetesLease
 
 from ..fleet import record as fleet_record
-from . import (
-    fleet_resource,
-    kubernetes_export,
-    kubernetes_fleet,
-    kubernetes_objects,
-    kubernetes_target,
-    release_manifest,
-    run_record,
-    stages,
-)
+from . import fleet_resource, release_manifest, run_record, stages
 from .deploy_graph import ENGINE
 from .fleet_resource import (
     CONTROLLER_LEASE,
@@ -78,11 +69,23 @@ from .fleet_resource import (
     state_exports,
 )
 from .inputs import InputError
-from .kubernetes_export import EXPORT_REQUEST
-from .kubernetes_fleet import FLEET_REQUEST
-from .kubernetes_graph import KUBERNETES_GRAPH
-from .kubernetes_objects import Owner, controlled
-from .kubernetes_target import FLEET, Cluster, EngineNodes, KubernetesDeployment
+from .kubernetes import (
+    export as kubernetes_export,
+)
+from .kubernetes import (
+    fleet as kubernetes_fleet,
+)
+from .kubernetes import (
+    objects as kubernetes_objects,
+)
+from .kubernetes import (
+    target as kubernetes_target,
+)
+from .kubernetes.export import EXPORT_REQUEST
+from .kubernetes.fleet import FLEET_REQUEST
+from .kubernetes.graph import KUBERNETES_GRAPH
+from .kubernetes.objects import Owner, controlled
+from .kubernetes.target import FLEET, Cluster, EngineNodes, KubernetesDeployment
 from .remote import StepFailed
 from .run_record import (
     CANCELLED,

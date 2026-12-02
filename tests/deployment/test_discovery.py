@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.backends.sglang import discovery as sglang_discovery
-from narwhal.deployment import fleet_resource, inspection_probe, kubernetes_target
+from narwhal.deployment import fleet_resource, inspection_probe
 from narwhal.deployment.discovery import (
     PROBE,
     build_records,
@@ -32,6 +32,7 @@ from narwhal.deployment.discovery import (
 from narwhal.deployment.engine_launch import load_launches
 from narwhal.deployment.hosts import load_hosts
 from narwhal.deployment.images import write_roles
+from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.launch_engine.accelerators import (
     HCA_COUNTERS_MISSING,
     hca_counter_errors,

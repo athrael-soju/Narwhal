@@ -16,16 +16,18 @@ import httpx
 import httpx2
 
 from narwhal import command
-from narwhal.deployment import (
-    fleet_resource,
-    kubernetes_cli,
-    kubernetes_controller,
-    kubernetes_fleet,
-    kubernetes_target,
-    runner,
-)
+from narwhal.deployment import fleet_resource, kubernetes_controller, runner
 from narwhal.deployment.fleet_resource import CLI_MANAGER
 from narwhal.deployment.host_http import fleet as host_fleet
+from narwhal.deployment.kubernetes import (
+    cli as kubernetes_cli,
+)
+from narwhal.deployment.kubernetes import (
+    fleet as kubernetes_fleet,
+)
+from narwhal.deployment.kubernetes import (
+    target as kubernetes_target,
+)
 from narwhal.fleet import record
 from narwhal.fleet import routers as fleet_routers
 from narwhal.runtime.kubernetes_api import ApiClient, Connection, WatchEvent

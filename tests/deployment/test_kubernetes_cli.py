@@ -22,19 +22,20 @@ import httpx2
 import yaml
 
 from narwhal import command
-from narwhal.deployment import (
-    fleet_resource,
-    fleet_spec,
-    kubernetes_cli,
-    kubernetes_export,
-    kubernetes_gate,
-    kubernetes_target,
-    run_record,
-)
-from narwhal.deployment import kubernetes_objects as objects
+from narwhal.deployment import fleet_resource, fleet_spec, kubernetes_gate, run_record
 from narwhal.deployment.fleet_resource import CLI_MANAGER, VolumePolicy
 from narwhal.deployment.inputs import InputError
-from narwhal.deployment.kubernetes_target import FLEET, ApiCluster
+from narwhal.deployment.kubernetes import (
+    cli as kubernetes_cli,
+)
+from narwhal.deployment.kubernetes import (
+    export as kubernetes_export,
+)
+from narwhal.deployment.kubernetes import objects
+from narwhal.deployment.kubernetes import (
+    target as kubernetes_target,
+)
+from narwhal.deployment.kubernetes.target import FLEET, ApiCluster
 from narwhal.runtime.kubernetes_api import ApiClient, Connection, Kind, KubernetesError, Listing
 from tests.deployment import chart_fixtures, env_fleets, fleet_files, fleet_fixtures
 from tests.deployment.kubernetes_cluster import (

@@ -7,13 +7,7 @@ from pathlib import Path
 
 import yaml
 
-from narwhal.deployment import (
-    discovery,
-    fleet_resource,
-    kubernetes_target,
-    release_manifest,
-    stages,
-)
+from narwhal.deployment import discovery, fleet_resource, release_manifest, stages
 from narwhal.deployment.fleet_resource import (
     GROUP,
     LAUNCH_REFUSED,
@@ -22,6 +16,7 @@ from narwhal.deployment.fleet_resource import (
     spec_env,
 )
 from narwhal.deployment.inputs import InputError
+from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.launch_engine.kubernetes import MODEL_VOLUME_SOURCES
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from narwhal.runtime import kubernetes_lease

@@ -22,13 +22,13 @@ from narwhal.deployment import (
     fleet_resource,
     fleet_spec,
     inputs,
-    kubernetes_cli,
     release_manifest,
     router_settings,
     topology,
 )
 from narwhal.deployment.hosts import write_private
 from narwhal.deployment.inputs import InputError
+from narwhal.deployment.kubernetes import cli as kubernetes_cli
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 from tests.deployment import env_fleets, fleet_files, fleet_fixtures, test_release_manifest

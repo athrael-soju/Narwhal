@@ -16,14 +16,9 @@ from pathlib import Path
 from typing import Any, ClassVar
 from unittest.mock import patch
 
-from narwhal.deployment import (
-    fleet_resource,
-    kubernetes_controller,
-    kubernetes_target,
-    release_manifest,
-    run_record,
-)
-from narwhal.deployment import kubernetes_objects as objects
+from narwhal.deployment import fleet_resource, kubernetes_controller, release_manifest, run_record
+from narwhal.deployment.kubernetes import objects
+from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.kubernetes_controller import (
     VALIDATING_ADMISSION_POLICY,
     VALIDATING_ADMISSION_POLICY_BINDING,

@@ -14,13 +14,14 @@ from typing import Any
 
 from narwhal.contracts import ContractVersionError
 from narwhal.deployment import cli as deploy_cli
-from narwhal.deployment import deploy, kubernetes_cli, reuse, run_record
+from narwhal.deployment import deploy, reuse, run_record
 from narwhal.deployment.attestation_contract.document import planned_launch
 from narwhal.deployment.deploy_graph import CAPABILITIES, DEPLOY_GRAPH
 from narwhal.deployment.discovery import build_records, derive_hosts
 from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.graph import INPUT, LIVE, PRODUCT, Fact, Rerun, Scope, Stage, StageGraph
-from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
+from narwhal.deployment.kubernetes import cli as kubernetes_cli
+from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine.plan import load, prepare
 from narwhal.deployment.runner import (
     Adoptable,

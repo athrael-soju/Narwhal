@@ -15,7 +15,7 @@ from narwhal.deployment.graph import (
     Stage,
     StageGraph,
 )
-from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
+from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from tests.fixtures import ROOT
 from tools.maintenance import stage_graph_doc
 

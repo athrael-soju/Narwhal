@@ -24,14 +24,14 @@ from narwhal.deployment import (
     deploy,
     fleet_resource,
     inputs,
-    kubernetes_objects,
     model_fetch,
     model_host,
     release_manifest,
 )
 from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
 from narwhal.deployment.hosts import write_private
-from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
+from narwhal.deployment.kubernetes import objects as kubernetes_objects
+from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine import checkpoint
 from narwhal.deployment.model_fetch import FetchError, Source
 from tests.deployment import chart_live, deploy_hosts

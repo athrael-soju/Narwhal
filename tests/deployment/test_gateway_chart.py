@@ -3,7 +3,7 @@ import json
 import unittest
 
 from narwhal.deployment import balancer
-from narwhal.deployment import kubernetes_objects as objects
+from narwhal.deployment.kubernetes import objects
 from tests import source_tree
 from tests.deployment import chart_fixtures
 from tests.deployment.test_helm_chart import CHART, Rendering, pod_templates, rules

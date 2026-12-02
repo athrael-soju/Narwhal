@@ -16,7 +16,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from narwhal.deployment import fleet_resource, kubernetes_objects
+from narwhal.deployment import fleet_resource
+from narwhal.deployment.kubernetes import objects as kubernetes_objects
 from narwhal.deployment.launch_engine.kubernetes import CHECKED_ANNOTATION, MODEL_VOLUME_SOURCES
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 

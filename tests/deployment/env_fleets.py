@@ -11,7 +11,6 @@ from typing import Any
 import yaml
 
 from narwhal.deployment import discovery, fabric, fleet_resource, fleet_spec, model_fetch
-from narwhal.deployment import kubernetes_target as target
 from narwhal.deployment.fleet_resource import (
     API_VERSION,
     CONTROL_TOKEN_SECRET_ENV,
@@ -31,7 +30,8 @@ from narwhal.deployment.fleet_resource import (
 )
 from narwhal.deployment.fleet_spec import PASSWORDS, SECRET_KEYS
 from narwhal.deployment.inputs import CALIBRATION, MARGIN, PROFILE, SLO, InputError
-from narwhal.deployment.kubernetes_cli import Built, _derived_problems
+from narwhal.deployment.kubernetes import target
+from narwhal.deployment.kubernetes.cli import Built, _derived_problems
 from narwhal.deployment.launch_engine.kubernetes import (
     API_KEY_SECRET_ENV,
     SIDECAR_IMAGE_ENV,
