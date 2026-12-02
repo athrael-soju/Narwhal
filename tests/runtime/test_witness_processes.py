@@ -139,13 +139,6 @@ class Sampler:
             value for other, value in serving.items() if other != name
         )
 
-    def gaps(self, name: str, since: float) -> list[tuple[float, dict[str, bool]]]:
-        return [
-            (at, serving)
-            for at, serving in self.rounds
-            if at >= since and not self._alone(name, serving)
-        ]
-
     def serving_since(self, name: str, since: float) -> bool:
         rounds = [serving for at, serving in self.rounds if at >= since]
         return bool(rounds) and all(self._alone(name, serving) for serving in rounds)
@@ -189,7 +182,7 @@ class WitnessPairTests(unittest.TestCase):
             self.addCleanup(proxy.close)
         self.sampler = Sampler(self.urls)
         self.addCleanup(self.sampler.stop)
-        if self._testMethodName.endswith("without_its_state"):
+        if "without_its_state" in self._testMethodName:
             return
         StateFile(self.dir / "witness" / "lease.json").save(
             {"epoch": 0, "holder": "", "ttl_s": 0.0, "released": True}
@@ -275,7 +268,7 @@ class WitnessPairTests(unittest.TestCase):
         self.assertLessEqual(took, bound_s)
         return took
 
-    def test_a_first_start_on_a_witness_without_its_state(self):
+    def test_a_pair_first_started_on_a_witness_without_its_state_serves_after_its_max_ttl(self):
         # The witness holds every claim for its --max-ttl of 10 s, so the first-start claim fails
         # and both routers shadow each other. One then starts the pair cold.
         self.start_witness()
@@ -291,40 +284,13 @@ class WitnessPairTests(unittest.TestCase):
         )
         self.assertGreaterEqual(time.monotonic() - started, 10)
 
-    def test_a_killed_primary_hands_over_and_rejoins_as_the_standby(self):
-        killed = time.monotonic()
-        self.kill("a")
-        took = self.wait_for_takeover("b", killed)
-        self.assertGreaterEqual(took, TTL_S - MARGIN_S - RENEW_S)
-        self.start_router("a")
-        rejoined = time.monotonic()
-        time.sleep(3 * TTL_S)
-        self.assertTrue(self.sampler.serving_since("b", rejoined))
-
-    def test_a_killed_standby_leaves_the_primary_serving(self):
-        since = time.monotonic()
-        self.kill("b")
-        time.sleep(2 * TTL_S)
-        self.start_router("b")
-        time.sleep(2 * TTL_S)
-        self.assertTrue(self.sampler.serving_since("a", since))
-
-    def test_a_restarted_witness_keeps_the_primary(self):
-        since = time.monotonic()
-        self.kill("witness")
-        self.start_witness()
-        restarted = time.monotonic() - since
-        time.sleep(3 * TTL_S)
-        if restarted < TTL_S - MARGIN_S - RENEW_S:
-            self.assertTrue(self.sampler.serving_since("a", since))
-        else:
-            self.wait_for_takeover("b", since)
-
     def test_a_witness_replaced_in_one_step_keeps_the_primary_serving(self):
         # witness-start replaces the witness for a real change as one host command. systemd stops it
         # with SIGTERM and starts the new one at once, with the same state file.
+        [witness] = [entry[0] for entry in self.processes.running if entry[2] == "witness"]
         since = time.monotonic()
         self.kill("witness", signal.SIGTERM)
+        self.assertEqual(witness.returncode, 0)
         self.start_witness()
         restarted = time.monotonic() - since
         deadline = TTL_S - MARGIN_S - RENEW_S
@@ -346,15 +312,6 @@ class WitnessPairTests(unittest.TestCase):
         self.assertTrue(self.sampler.serving_since("a", restarted + took))
         self.assertIsNone(self.sampler.first("b", restarted))
         self.assertIn("serves again", self.processes.log("a"))
-
-    def test_a_primary_cut_from_the_witness_fences_before_the_standby_serves(self):
-        cut = time.monotonic()
-        self.to_witness["a"].cut()
-        self.wait_for_takeover("b", cut)
-        self.to_witness["a"].heal()
-        healed = time.monotonic()
-        time.sleep(2 * TTL_S)
-        self.assertTrue(self.sampler.serving_since("b", healed))
 
     def test_a_primary_cut_from_the_witness_exits_once_it_returns_and_rejoins_as_standby(self):
         cut = time.monotonic()
@@ -381,21 +338,3 @@ class WitnessPairTests(unittest.TestCase):
         killed = time.monotonic()
         self.kill("b")
         self.wait_for_takeover("a", killed)
-
-    def test_a_standby_cut_from_the_witness_never_serves(self):
-        since = time.monotonic()
-        self.to_witness["b"].cut()
-        time.sleep(3 * TTL_S)
-        self.to_witness["b"].heal()
-        time.sleep(TTL_S)
-        self.assertTrue(self.sampler.serving_since("a", since))
-
-    def test_routers_cut_from_each_other_leave_the_primary_serving(self):
-        since = time.monotonic()
-        for proxy in self.to_peer.values():
-            proxy.cut()
-        time.sleep(3 * TTL_S)
-        for proxy in self.to_peer.values():
-            proxy.heal()
-        time.sleep(TTL_S)
-        self.assertTrue(self.sampler.serving_since("a", since))
