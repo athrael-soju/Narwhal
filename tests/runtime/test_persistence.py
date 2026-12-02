@@ -2,6 +2,7 @@ import asyncio
 import copy
 import json
 import tempfile
+import threading
 import time
 import unittest
 from dataclasses import replace
@@ -72,6 +73,28 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
         handoffs.write(late, {**self.doc, "run": "late"})
         handoffs.write(early, {**self.doc, "run": "early"})
         self.assertEqual(state.load(self.router.cfg.state_path)["run"], "late")
+        self.assertEqual(written, [self.doc["run"]])
+
+    async def test_a_cancelled_publish_returns_after_its_write_finishes(self):
+        started, release = threading.Event(), threading.Event()
+        written = []
+        real = state.write
+
+        def blocked(path, doc):
+            started.set()
+            release.wait(5)
+            real(path, doc)
+            written.append(doc["run"])
+
+        with patch.object(state, "write", side_effect=blocked):
+            publishing = asyncio.create_task(state.publish(self.router))
+            await asyncio.to_thread(started.wait, 5)
+            publishing.cancel()
+            await asyncio.sleep(0.05)
+            self.assertFalse(publishing.done())
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await publishing
         self.assertEqual(written, [self.doc["run"]])
 
     def test_missing_and_torn_files_return_an_absent_handoff(self):
