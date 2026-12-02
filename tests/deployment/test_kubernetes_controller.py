@@ -32,9 +32,9 @@ from narwhal.deployment.kubernetes_controller import (
 )
 from narwhal.observability.metrics.deployment import read_status, render_deployment
 from narwhal.runtime import kubernetes_lease
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from narwhal.runtime.kubernetes_api import ApiClient, Connection
 from narwhal.runtime.kubernetes_lease import KubernetesLease
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import chart_live, kubernetes_cluster, test_release_manifest
 from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,

@@ -3,7 +3,7 @@ from __future__ import annotations
 from importlib import resources
 from typing import TYPE_CHECKING
 
-from ...runtime.fabric import FabricLifecycle
+from ...engines.fabric import FabricLifecycle
 from .. import EngineBackend
 from .connector import MooncakeConnector
 from .dialect import SglangDialect

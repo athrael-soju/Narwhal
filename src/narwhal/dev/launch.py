@@ -52,7 +52,7 @@ from narwhal.deployment.supervision import ProcessGroup, ProcessGroups, ProcessS
 from narwhal.engines.attestation import AttestationDocument, launch_digest
 from narwhal.profiling.model import nominal_profile
 from narwhal.profiling.store import ProfileStore
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV, token_problem
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV, token_problem
 
 from . import direct, lifecycle
 from .template import _check_free_ports, starts_directly

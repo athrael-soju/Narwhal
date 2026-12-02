@@ -29,7 +29,7 @@ from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.launch_engine.accelerators import HCA_COUNTERS_MISSING
 from narwhal.deployment.launch_engine.plan import model_facts
 from narwhal.deployment.runner import Stop
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import fleet_files
 from tests.deployment import kubernetes_cluster as cluster_kinds
 from tests.deployment.kubernetes_cluster import (

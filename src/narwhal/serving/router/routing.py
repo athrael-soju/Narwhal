@@ -16,6 +16,7 @@ from ...config import EngineSpec, FleetConfig
 from ...contracts import STATE, versioned
 from ...engines.attestation import attested_launch
 from ...engines.client import EngineClient, client_options
+from ...engines.role_switch import ROLE_SWITCH_TIMEOUT_S
 from ...engines.trust import EngineTrust
 from ...engines.wire import Dial, dial_tcp
 from ...observability.journal import RunJournal
@@ -28,7 +29,6 @@ from ...runtime.lifecycle.manager import LifecycleManager
 from ...runtime.monitoring import MonitoringLedger
 from ...runtime.release import PeerRelease
 from ...runtime.residency import ResidencySubscriptions
-from ...runtime.role_switch import ROLE_SWITCH_TIMEOUT_S
 from ...runtime.standby import lease_role
 from ...runtime.standby import ready as router_ready
 from ...runtime.transfer_refresh import TransferRefresh

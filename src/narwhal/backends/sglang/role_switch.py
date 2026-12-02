@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 
-from ...runtime.role_switch import ROLE_SWITCH_TIMEOUT_S, EngineHeldRoles
+from ...engines.role_switch import ROLE_SWITCH_TIMEOUT_S, EngineHeldRoles
 from ...types import Role
 from .identity import server_info
 from .plan import ROLE_SWITCH_CONNECTORS

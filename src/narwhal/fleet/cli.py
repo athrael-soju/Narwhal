@@ -7,7 +7,6 @@ import asyncio
 import contextlib
 import dataclasses
 import json
-import math
 import os
 import re
 import sys
@@ -21,9 +20,9 @@ from urllib.parse import urlsplit
 import httpx
 
 from .. import command_results as results
-from ..cli_errors import failure
+from ..cli_support import failure, positive_seconds
 from ..deployment.kubernetes_fleet import MAX_DEADLINE_SECONDS
-from ..serving.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
+from ..runtime.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
 from . import actions, record
 from .routers import NoController, RouterClient
 from .watch import READ_SECONDS, Reader
@@ -52,18 +51,8 @@ OUTCOMES: dict[str, tuple[str, int, str | None]] = {
 }
 
 
-def _seconds(value: str) -> float:
-    try:
-        seconds = float(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError("Use a number of seconds") from None
-    if not (math.isfinite(seconds) and 0 < seconds < 10**7):
-        raise argparse.ArgumentTypeError("Use a positive number of seconds")
-    return seconds
-
-
 def _deadline(value: str) -> float:
-    seconds = _seconds(value)
+    seconds = positive_seconds(value)
     # A Kubernetes request holds the same bound, so a deadline means the same on either target.
     if seconds > MAX_DEADLINE_SECONDS:
         raise argparse.ArgumentTypeError(f"Use at most {MAX_DEADLINE_SECONDS:g} seconds")
@@ -132,7 +121,7 @@ def add_commands(commands: Any) -> None:
         if name == "watch":
             verb.add_argument(
                 "--interval",
-                type=_seconds,
+                type=positive_seconds,
                 default=1.0,
                 metavar="SECONDS",
                 help="seconds between redraws (default: %(default)s)",
@@ -164,7 +153,7 @@ def add_commands(commands: Any) -> None:
             )
         verb.add_argument(
             "--timeout",
-            type=_seconds,
+            type=positive_seconds,
             metavar="SECONDS",
             help=f"how long each request, wait or controller answer may take (default: "
             f"{TIMEOUT_SECONDS:g})",
@@ -262,7 +251,7 @@ def run_variables(directory: Path) -> dict[str, str]:
 def _loaded(args: argparse.Namespace) -> dict[str, str]:
     """Return the variables the fleet file gives its target, or {} without one."""
     from ..deployment import fleet_spec
-    from ..deployment.deploy import InputError
+    from ..deployment.inputs import InputError
 
     if args.fleet is None:
         return {}

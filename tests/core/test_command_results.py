@@ -10,12 +10,12 @@ from importlib import metadata
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+from narwhal import command as dev
 from narwhal import command_results as results
 from narwhal.config import FleetConfig
 from narwhal.contracts import COMMAND_RESULT, ContractVersionError, manifest, validate_document
 from narwhal.deployment import stages
 from narwhal.deployment.launch_engine import cli as engine_cli
-from narwhal.dev import cli as dev
 from narwhal.dev import target as local_target
 from narwhal.diagnostics.check import cli as check_cli
 from narwhal.diagnostics.check import preflight

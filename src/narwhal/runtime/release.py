@@ -6,9 +6,9 @@ import logging
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
+from ..engines.fabric import FabricLifecycle
 from ..engines.validation import can_consume, can_produce
 from ..types import LEG_CONNECTION
-from .fabric import FabricLifecycle
 
 if TYPE_CHECKING:
     from ..serving.router.routing import NarwhalRouter

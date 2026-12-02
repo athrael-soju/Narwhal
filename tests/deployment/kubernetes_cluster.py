@@ -34,8 +34,8 @@ from narwhal.deployment.hosts import Host, write_private
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.role_env import helpers, write_environment
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV, token_problem
 from narwhal.runtime.kubernetes_api import ApiClient, Connection
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV, token_problem
 
 
 def _clone(value: Any) -> Any:

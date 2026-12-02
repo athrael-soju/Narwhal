@@ -12,7 +12,6 @@ import yaml
 
 from narwhal.deployment import discovery, fabric, fleet_resource, fleet_spec, model_fetch
 from narwhal.deployment import kubernetes_target as target
-from narwhal.deployment.deploy import CALIBRATION, MARGIN, PROFILE, SLO, InputError
 from narwhal.deployment.fleet_resource import (
     API_VERSION,
     CONTROL_TOKEN_SECRET_ENV,
@@ -31,6 +30,7 @@ from narwhal.deployment.fleet_resource import (
     stage_timeout_env,
 )
 from narwhal.deployment.fleet_spec import PASSWORDS, SECRET_KEYS
+from narwhal.deployment.inputs import CALIBRATION, MARGIN, PROFILE, SLO, InputError
 from narwhal.deployment.kubernetes_cli import Built, _derived_problems
 from narwhal.deployment.launch_engine.kubernetes import (
     API_KEY_SECRET_ENV,
@@ -38,7 +38,7 @@ from narwhal.deployment.launch_engine.kubernetes import (
     api_key_secret,
 )
 from narwhal.deployment.launch_engine.plan import API_KEY_ENV
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 
 DEFAULT_SECRETS = "config/fleet-secrets.yaml"
 _NODE = re.compile(r"NARWHAL_NODE_([1-9][0-9]*)_(.+)")

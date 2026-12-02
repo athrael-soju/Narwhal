@@ -38,7 +38,7 @@ from narwhal.deployment.launch_engine.accelerators import (
 )
 from narwhal.deployment.launch_engine.plan import build, conv_state_layers, image_environment
 from narwhal.deployment.role_env import select_values
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 
 KNOWN_HOSTS = "host1.invalid ssh-ed25519 synthetic-public-key\n"

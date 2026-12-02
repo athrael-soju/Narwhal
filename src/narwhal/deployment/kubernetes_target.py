@@ -48,7 +48,7 @@ from narwhal.runtime.kubernetes_api import (
 from narwhal.runtime.lease import holder_router
 
 from ..redaction import redact_secrets
-from ..serving.control_token import BASE64URL_CHARACTERS, GENERATE, HEX_DIGITS, ROUTER_TOKEN_ENV
+from ..runtime.control_token import BASE64URL_CHARACTERS, GENERATE, HEX_DIGITS, ROUTER_TOKEN_ENV
 from . import (
     cache_groups,
     deployment_status,
@@ -66,8 +66,6 @@ from . import (
     topology,
 )
 from .attestation_contract.pod_engine import CONTAINERS
-from .deploy import InputError, limits_slo, settings
-from .deploy import recovery_url as recovery_url
 from .deploy_graph import CACHE_CAPTURE, EDGE, ENGINE, GROUP, MODEL_FETCH, TRANSFER_MEASUREMENT
 from .engine_launch import check_hardware, load_launches, profiling_limits
 from .fleet_resource import (
@@ -90,7 +88,9 @@ from .fleet_resource import (
 )
 from .fleet_resource import MAX_ENGINES as MAX_NODE_COUNT
 from .graph import INPUT as INPUT_FACT
-from .hosts import HOST_CAUSE, SSH, Host, replace_private, write_private
+from .hosts import HOST_CAUSE, SSH, Host
+from .inputs import InputError, limits_slo, settings
+from .inputs import recovery_url as recovery_url
 from .inspection_probe import SHARED
 from .kubernetes_graph import KUBERNETES_GRAPH
 from .kubernetes_objects import GateJob, Owner, controlled
@@ -120,6 +120,7 @@ from .launch_engine.kubernetes import (
     sidecar_user,
 )
 from .launch_engine.plan import API_KEY_ENV, gpu_transport
+from .private_files import replace_private, write_private
 from .reuse import Read, host_fingerprint
 from .role_env import HELPER_DIRECTORY, helpers, read_environment, select_values, write_environment
 from .run_record import PASSED, key
@@ -275,7 +276,7 @@ CREDENTIAL_FILE = "credential.json"
 HEX64 = re.compile(r"[0-9a-f]{64}")
 ENGINE_KEY_WEAK = "engine_key_weak"
 _KEY_HMAC = f"""import hashlib, hmac, json, os
-from narwhal.serving.control_token import token_problem
+from narwhal.runtime.control_token import token_problem
 salt = bytes.fromhex(open('/tmp/narwhal-in/salt').read().strip())
 names = {{"hmac_sha256": {API_KEY_ENV!r}, "control_hmac_sha256": {ROUTER_TOKEN_ENV!r}}}
 digests = {{

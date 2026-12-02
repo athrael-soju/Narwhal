@@ -1245,7 +1245,7 @@ class SshTests(unittest.TestCase):
         inventory = self.root / "hosts.json"
         router = {"id": "node-1", "ssh_env": "NODE_2_SSH", "roles": ["router", "engine-1"]}
         inventory.write_text(json.dumps({"hosts": [router]}))
-        program = "import sys; from narwhal.dev.cli import main; sys.exit(main())"
+        program = "import sys; from narwhal.command import main; sys.exit(main())"
         fleet, _ = fleet_files.write(environment(self.root), self.root / "fleet-file")
         tunnel = [sys.executable, "-c", program, "deploy", "tunnel", "--hosts", str(inventory)]
         tunnel += ["--fleet", str(fleet)]

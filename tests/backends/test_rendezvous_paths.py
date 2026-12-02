@@ -19,13 +19,13 @@ from narwhal.engines.attestation import (
     PROCESS_PATH,
     AttestationDocument,
     EngineIdentity,
-    build_app,
 )
+from narwhal.engines.attestation_server import build_app
 from narwhal.engines.client import EngineClient, InferenceProbe, ProbeLeg
 from narwhal.engines.engine_key import EngineKey
 from narwhal.observability.tools import ToolActivity
-from narwhal.profiling import calibration
 from narwhal.profiling.generation import GenerationEvidence
+from narwhal.profiling.probe import calibrate
 from narwhal.profiling.probe import fleet as fleet_probe
 from narwhal.profiling.probe import pairing as pairing_probe
 from narwhal.profiling.probe.instance import profile_instance
@@ -122,7 +122,7 @@ class SglangPreflightTests(PairedEngines):
     async def test_calibration_step_measures_each_pair(self):
         pairs = [("e0", "e3"), ("e3", "e0")]
         async with httpx.AsyncClient() as sizing:
-            lockstep = calibration._Lockstep(
+            lockstep = calibrate._Lockstep(
                 self.cfg,
                 self.client,
                 sizing,
@@ -249,7 +249,7 @@ class VllmPreflightTests(PairedEngines):
 class RoundTests(unittest.TestCase):
     def test_switching_engines_serve_one_leg_per_round(self):
         pairs = [("a", "b"), ("b", "a"), ("a", "c"), ("c", "b")]
-        rounds = calibration.exclusive_rounds(pairs, {"a": "a", "b": "b", "c": "c"})
+        rounds = calibrate.exclusive_rounds(pairs, {"a": "a", "b": "b", "c": "c"})
         self.assertEqual(sorted(pair for members in rounds for pair in members), sorted(pairs))
         for members in rounds:
             engines = [iid for pair in members for iid in pair]
@@ -258,7 +258,7 @@ class RoundTests(unittest.TestCase):
     def test_each_phase_keeps_every_engine_in_one_role(self):
         engines = [f"n{i}" for i in range(1, 9)]
         pairs = [(src, dst) for src in engines for dst in engines if src != dst]
-        phases = calibration.role_phases(pairs)
+        phases = calibrate.role_phases(pairs)
         self.assertEqual(sorted(pair for phase in phases for pair in phase), sorted(pairs))
         self.assertEqual(len(phases), 6)
         for phase in phases:

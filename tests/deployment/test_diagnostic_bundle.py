@@ -14,8 +14,8 @@ from unittest.mock import patch
 import httpx
 
 from narwhal import redaction
+from narwhal.command import main
 from narwhal.deployment import deploy_init
-from narwhal.dev.cli import main
 from narwhal.diagnostics import bundle
 from narwhal.serving.app import create_app
 from tests.fixtures import fleet

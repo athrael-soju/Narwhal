@@ -37,8 +37,8 @@ from narwhal.deployment.native_engine import start_shared
 from narwhal.engines.attestation import EngineIdentity, fetch_engine_identity
 from narwhal.engines.client import EngineClient, InferenceProbe, ProbeLeg
 from narwhal.engines.connector import KvConnector, PrefillResult, RendezvousConnector
+from narwhal.engines.role_switch import FixedRoles, RoleSwitcher, restore_roles
 from narwhal.engines.stream import sse_token_bearing
-from narwhal.runtime.role_switch import FixedRoles, RoleSwitcher, restore_roles
 from narwhal.serving.completion import completion_body_error
 from narwhal.types import Role, RoleModel
 from tests.backends.contract import (

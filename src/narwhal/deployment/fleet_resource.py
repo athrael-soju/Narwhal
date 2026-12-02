@@ -12,10 +12,10 @@ from typing import Any
 from ..contracts import API_GROUP as GROUP
 from ..observability.stack.make_targets import DEFAULT_FLEET
 from ..profiling.calibration import MIN_SAMPLES_PER_GROUP
-from . import fabric, model_fetch, router_settings, topology
-from .deploy import CALIBRATION, MARGIN, PROFILE, SLO
+from . import fabric_budget, model_fetch, router_settings, topology
+from .commands import STAGE_LIMITS
 from .deploy_graph import DEPLOY_GRAPH
-from .hosts import STAGE_LIMITS
+from .inputs import CALIBRATION, MARGIN, PROFILE, SLO
 from .kubernetes_graph import KUBERNETES_GRAPH
 from .launch_engine.kubernetes import (
     API_KEY_SECRET_ENV,
@@ -2076,12 +2076,12 @@ def spec_env(
     fabric_block = _block(spec, "fabric")
     workload = _block(fabric_block, "workload")
     for (_, name, _), field in zip(
-        fabric.WORKLOAD,
+        fabric_budget.WORKLOAD,
         ("promptTokens", "handoffsPerS", "burst", "transferBudgetS", "headroom"),
         strict=True,
     ):
         _set(env, name, workload, field)
-    _set(env, fabric.TEST_PORT, fabric_block, "testPort")
+    _set(env, fabric_budget.TEST_PORT, fabric_block, "testPort")
 
     if picker_margin is not None:
         check_router_margin(fleet, picker_margin)
@@ -2123,9 +2123,9 @@ VARIABLE_FACTS: tuple[tuple[str, str | None], ...] = (
     # Only router-start runs HAProxy; the fabric image stays under discovery, whose interface
     # probe runs it.
     (HAPROXY_IMAGE_ENV, "router"),
-    (fabric.TEST_PORT, "fabric_test"),
+    (fabric_budget.TEST_PORT, "fabric_test"),
     (r"NARWHAL_(NODE_[1-9][0-9]*_)?RDMA_(GID_INDEX|ROCE_MODE)", "fabric_test"),
-    *((name, "fabric_workload") for _, name, _ in fabric.WORKLOAD),
+    *((name, "fabric_workload") for _, name, _ in fabric_budget.WORKLOAD),
     *((name, "slo") for name in SLO),
     (MARGIN, "deadline_margin"),
     (router_settings.ENV, "slo"),

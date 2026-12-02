@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 import httpx
 
-from narwhal.dev import ask, cli, lifecycle
+from narwhal import command
+from narwhal.dev import ask, lifecycle
 from tests.deployment.test_dev_direct import DirectInstance
 
 
@@ -149,7 +150,7 @@ class AskTests(DirectInstance):
         self.assertEqual(sorted(prompts), sorted([*ask.PROMPTS, *ask.PROMPTS[:2]]))
         with patch.object(ask, "run", return_value=result):
             arguments = ["dev", "ask", "--run", str(self.root), "--repeat", "14"]
-            self.assertEqual(cli._main(arguments), 1)
+            self.assertEqual(command._main(arguments), 1)
 
     def test_repeat_sends_the_given_prompt_and_rounds_its_figures(self):
         result = self.ask(prompt="Name a colour.", repeat=3)
@@ -193,10 +194,10 @@ class AskTests(DirectInstance):
             ["x", "--max-tokens", "0"],
         ):
             with self.subTest(arguments=arguments), self.assertRaises(SystemExit) as stopped:
-                cli._main(["dev", "ask", "--run", str(self.folder / "absent"), *arguments])
+                command._main(["dev", "ask", "--run", str(self.folder / "absent"), *arguments])
             self.assertEqual(stopped.exception.code, 2)
         with contextlib.redirect_stderr(io.StringIO()) as errors:
-            code = cli._main(["dev", "ask", "--instance", str(self.root), "x"])
+            code = command._main(["dev", "ask", "--instance", str(self.root), "x"])
         self.assertEqual(code, 2)
         self.assertIn(
             f"--instance is retired; name the run directory with --run {self.root}",

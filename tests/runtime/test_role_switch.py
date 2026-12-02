@@ -4,7 +4,7 @@ import unittest
 
 import httpx
 
-from narwhal.runtime.role_switch import EngineHeldRoles, restore_roles
+from narwhal.engines.role_switch import EngineHeldRoles, restore_roles
 from narwhal.types import Role
 
 LAUNCH = {"bootstrap": {"bootstrap_port": 5600}}

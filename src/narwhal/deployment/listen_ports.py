@@ -36,7 +36,7 @@ from ..observability.stack.start.stack import (
 from ..runtime.witness import SIGNATURE_WINDOW_S
 from . import images, remote, run_record, supervision
 from .discovery import value
-from .fabric import TEST_PORT
+from .fabric_budget import TEST_PORT
 from .hosts import SSH, Host
 from .model_fetch import SOURCE_ENV
 from .topology import default_ports

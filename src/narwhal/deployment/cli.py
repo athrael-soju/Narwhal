@@ -20,7 +20,7 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 from .. import command_results as results
-from ..cli_errors import failure
+from ..cli_support import failure, positive_seconds
 from ..dev import target as local_target
 from . import (
     cache_groups,
@@ -129,17 +129,6 @@ def forward_ports(value: str) -> tuple[int, int]:
     if not all(1 <= port <= 65535 for port in (local, remote)):
         raise argparse.ArgumentTypeError("Ports must be between 1 and 65535")
     return local, remote
-
-
-def _seconds(value: str) -> float:
-    """Parse a positive number of seconds."""
-    try:
-        seconds = float(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError("Use a number of seconds") from None
-    if not 0 < seconds < 10**7:
-        raise argparse.ArgumentTypeError("Use a positive number of seconds")
-    return seconds
 
 
 def _concurrency(value: str) -> int:
@@ -268,7 +257,7 @@ def add_commands(commands: Any) -> None:
             if name in ("run", "down"):
                 action.add_argument(
                     "--timeout",
-                    type=_seconds,
+                    type=positive_seconds,
                     metavar="SECONDS",
                     help="with --target kubernetes, how long run follows the fleet until it is "
                     "ready, and how long down waits until it stops (default: "

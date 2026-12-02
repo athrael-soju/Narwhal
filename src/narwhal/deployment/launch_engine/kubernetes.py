@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from ...contracts import API_GROUP
 from ...engines.pod_identity import SERVICE_ACCOUNT
-from ...serving.control_token import ROUTER_TOKEN_ENV
+from ...runtime.control_token import ROUTER_TOKEN_ENV
 from .. import stages
 from . import checkpoint as checkpoint_module
 from . import pod

@@ -14,21 +14,22 @@ from unittest.mock import patch
 
 import yaml
 
+from narwhal import command
 from narwhal.config import FleetConfig
 from narwhal.deployment import (
     deploy,
     discovery,
     fleet_resource,
     fleet_spec,
+    inputs,
     kubernetes_cli,
     release_manifest,
     router_settings,
     topology,
 )
-from narwhal.deployment.deploy import InputError
 from narwhal.deployment.hosts import write_private
-from narwhal.dev import cli
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.deployment.inputs import InputError
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 from tests.deployment import env_fleets, fleet_files, fleet_fixtures, test_release_manifest
 from tests.deployment.deploy_hosts import environment
@@ -367,7 +368,7 @@ class Files(unittest.TestCase):
         loaded = fleet_spec.load(self.path, target="ssh")
         launch = {item["name"] for item in self.document["spec"]["engines"].get("launch", [])}
         names = {n for n in loaded.env if n.startswith("NARWHAL_") and n not in launch}
-        names |= set(deploy._claimed())
+        names |= set(inputs._claimed())
         names |= {
             "NARWHAL_WITNESS_SSH",
             "NARWHAL_WITNESS_URL",
@@ -393,7 +394,7 @@ class Files(unittest.TestCase):
         document["spec"]["engines"]["gpusPerEngine"] = 2
         env = fleet_spec.load(self.write(document), target="ssh").env
         self.assertEqual(env[topology.GPUS_PER_ENGINE], "2")
-        self.assertIsNone(deploy.claimed_by(topology.GPUS_PER_ENGINE))
+        self.assertIsNone(inputs.claimed_by(topology.GPUS_PER_ENGINE))
         document["spec"]["engines"]["launch"] = [{"name": "NARWHAL_NODE_2_GPU_IDS", "value": "1"}]
         with self.assertRaises(InputError) as caught:
             fleet_spec.load(self.write(document), target="ssh")
@@ -521,7 +522,7 @@ class Files(unittest.TestCase):
                 ):
                     run = str(self.root / "run")
                     fleet = ["--run", run, "--fleet", str(self.path)]
-                    code = cli.main(["deploy", words[0], *fleet, *words[1:]])
+                    code = command.main(["deploy", words[0], *fleet, *words[1:]])
                 self.assertEqual(code, 2, err.getvalue())
                 shown = out.getvalue() + err.getvalue()
                 self.assertNotIn(HIDDEN, shown)
@@ -829,7 +830,7 @@ class EnvironmentRefusal(unittest.TestCase):
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            code = cli.main(
+            code = command.main(
                 [
                     "deploy",
                     "plan",

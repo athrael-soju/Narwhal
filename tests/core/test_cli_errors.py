@@ -4,7 +4,7 @@ from contextlib import redirect_stderr
 
 import httpx
 
-from narwhal.cli_errors import failure
+from narwhal.cli_support import failure
 
 
 class FailureTests(unittest.TestCase):

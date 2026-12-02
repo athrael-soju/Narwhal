@@ -14,7 +14,7 @@ from pathlib import Path
 
 from ..backends import DEFAULT_BACKEND
 from ..observability.stack.start import services
-from ..serving.control_token import ROUTER_TOKEN_ENV
+from ..runtime.control_token import ROUTER_TOKEN_ENV
 from . import release_manifest
 from .engine_launch import check_hardware, expose_colocated_gpus, load_launches, profiling_limits
 from .hosts import HOST_CAUSE, ROUTER_ROLES, SSH, Host, write_private

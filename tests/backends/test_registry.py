@@ -10,14 +10,14 @@ from narwhal.deployment.launch_engine.backend import EngineLauncher
 from narwhal.engines.attestation import EngineIdentityReader
 from narwhal.engines.connector import KvHandoff
 from narwhal.engines.dialect import EngineDialect
+from narwhal.engines.fabric import FabricLifecycle
 from narwhal.engines.kv_events import KvEventDecoder
 from narwhal.engines.metrics import EngineMetrics
-from narwhal.runtime.fabric import FabricLifecycle
-from narwhal.runtime.role_switch import RoleSwitcher
+from narwhal.engines.role_switch import RoleSwitcher
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/maintenance"))
-import check_backend_boundary  # noqa: E402
+import check_boundary  # noqa: E402
 
 
 class RegistryTests(unittest.TestCase):
@@ -98,7 +98,89 @@ class BoundaryTests(unittest.TestCase):
             ):
                 path.write_text(source)
                 with self.subTest(source=source):
-                    self.assertEqual(check_backend_boundary.coupled(path), expected)
+                    self.assertEqual(check_boundary.coupled(path), expected)
 
     def test_repository_respects_the_boundary(self):
-        self.assertEqual(check_backend_boundary.main(), 0)
+        self.assertEqual(check_boundary.main(), 0)
+
+    def planted(self, files: dict[str, str]) -> list[str]:
+        """Return the boundary violations of a package that holds only `files`."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        source = Path(folder.name) / "narwhal"
+        for name, text in files.items():
+            path = source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        return check_boundary.violations(source)
+
+    def test_each_import_rule_fails_on_a_planted_import(self):
+        cases = {
+            "profiling/ and diagnostics/ do not import runtime/": {
+                "runtime/lease.py": "x = 1\n",
+                "diagnostics/check/gate.py": "def run():\n    from ...runtime import lease\n",
+            },
+            "runtime/ imports serving/ at run time only for Membership in runtime/state.py": {
+                "serving/app.py": "x = 1\n",
+                "runtime/witness.py": "from ..serving import app\n",
+            },
+            "scheduling/control.py and serving/policy.py load no router construction": {
+                "serving/router/routing.py": "x = 1\n",
+                "serving/retry.py": "from .router.routing import x\n",
+                "serving/policy.py": "from .retry import x\n",
+            },
+            "the stage runner, deploy inputs and CRD schema load no SSH client": {
+                "deployment/hosts.py": "SSH = 1\n",
+                "deployment/fabric.py": "from .hosts import SSH\n",
+                "deployment/fleet_resource.py": "from . import fabric\n",
+            },
+            "the router loads no profiling probe": {
+                "profiling/probe/calibrate.py": "x = 1\n",
+                "profiling/calibration.py": "from .probe.calibrate import x\n",
+                "serving/app.py": "from ..profiling.calibration import x\n",
+            },
+        }
+        for name, files in cases.items():
+            with self.subTest(rule=name):
+                found = [line for line in self.planted(files) if line.endswith(name)]
+                self.assertEqual(len(found), 1, found)
+
+    def test_type_checking_and_allowed_imports_pass_the_rules(self):
+        found = self.planted(
+            {
+                "serving/router/membership.py": "x = 1\n",
+                "serving/router/routing.py": "x = 1\n",
+                "runtime/state.py": "def load():\n    from ..serving.router.membership import x\n",
+                "runtime/standby.py": (
+                    "from typing import TYPE_CHECKING\n"
+                    "if TYPE_CHECKING:\n"
+                    "    from ..serving.router.routing import x\n"
+                ),
+            }
+        )
+        self.assertEqual([line for line in found if "runtime/" in line], [])
+
+    def test_a_standalone_module_fails_on_any_import_outside_the_standard_library(self):
+        for source in ("import httpx\n", "def f():\n    from .plan import x\n"):
+            with self.subTest(source=source):
+                found = self.planted({"deployment/launch_engine/verdict.py": source})
+                self.assertIn(
+                    "narwhal/deployment/launch_engine/verdict.py imports "
+                    + ("httpx" if "httpx" in source else ".plan")
+                    + ": standalone modules import only the standard library",
+                    found,
+                )
+
+    def test_a_name_comes_from_the_subpackage_module_that_defines_it(self):
+        files = {
+            "profiling/probe/engine.py": "from .sweep import grid\n",
+            "profiling/probe/sweep.py": "def grid():\n    pass\n",
+            "profiling/store.py": "from .probe.engine import grid\n",
+        }
+        self.assertIn(
+            "narwhal.profiling.store imports grid from narwhal.profiling.probe.engine, "
+            "which does not define it",
+            self.planted(files),
+        )
+        files["profiling/store.py"] = "from .probe.sweep import grid\n"
+        self.assertNotIn("does not define", " ".join(self.planted(files)))

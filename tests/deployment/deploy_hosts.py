@@ -21,7 +21,7 @@ from narwhal.deployment import deploy, listen_ports, release_manifest, remote, s
 from narwhal.deployment.hosts import Host, RemoteError, stage_limit, write_private
 from narwhal.deployment.role_env import write_environment
 from narwhal.deployment.supervision import DockerContainer, Observation, Supervisor
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 
 SHA = "c" * 64

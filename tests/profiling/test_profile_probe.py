@@ -16,6 +16,7 @@ import httpx
 
 from narwhal.backends import load as load_backend
 from narwhal.config.model import SharedDeviceAllocation
+from narwhal.engines.role_switch import RoleSwitcher
 from narwhal.profiling.fitting import fit_prefill_slowdown
 from narwhal.profiling.generation import GenerationEvidence
 from narwhal.profiling.model import CACHED_PROFILE_FIELDS
@@ -34,7 +35,6 @@ from narwhal.profiling.probe.pairing import PairedTransport
 from narwhal.profiling.probe.prefill import probe_prefill
 from narwhal.profiling.probe.sweep import Sweep, bounded_sweep, load_sequence_limits
 from narwhal.profiling.store import ProfileStore
-from narwhal.runtime.role_switch import RoleSwitcher
 from narwhal.types import Role
 from tests.fixtures import fleet, invalid_token_choices, profile
 from tests.profiling.fixtures import patched_profile_sweeps
