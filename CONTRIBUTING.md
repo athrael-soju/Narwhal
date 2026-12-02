@@ -419,7 +419,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/launch_engine/plan.py` | Launch plan building and loading |
 | `deployment/launch_engine/settings.py` | Runtime fields that become engine launch flags |
 | `deployment/launch_engine/docker.py` | Docker commands, interrupted-command reconciliation and the running serving container |
-| `deployment/launch_engine/check.py` | Runtime check, the launch wrapper's probe and the plan fields a cache layout carries |
+| `deployment/launch_engine/check.py` | Runtime check, the launch wrapper's probe and the check that a cache layout matches its plan |
 | `deployment/launch_engine/verdict.py` | Verdict on runtime probe output, also run in a Kubernetes engine pod |
 | `deployment/launch_engine/inspection.py` | Engine host inspection before launch |
 | `deployment/launch_engine/probe.py` | Live HTTP probe of a started engine |
@@ -443,7 +443,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/kubernetes/fleet.py` | Fleet requests: the `fleet-request` annotation and the controller's answers |
 | `deployment/kubernetes/cli.py` | The workstation side of `narwhal deploy --target kubernetes` |
 | `deployment/kubernetes/commands.py` | The `narwhal deploy --target kubernetes` commands: plan, run, status and down |
-| `deployment/attestation_contract/evidence.py` | Matches the live engine to its checked plan, captures its server fields, and reads model dimensions |
+| `deployment/attestation_contract/evidence.py` | Matches the live engine to its checked plan, captures and reads its server fields, and reads model dimensions |
 | `deployment/attestation_contract/document.py` | Engine attestation document assembly |
 | `deployment/attestation_contract/capture.py` | One engine's attestation captures, in attempts, and the published one |
 | `deployment/attestation_contract/sidecar.py` | Attestation sidecar serving and verification |

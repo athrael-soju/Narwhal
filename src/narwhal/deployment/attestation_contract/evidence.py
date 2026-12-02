@@ -5,7 +5,7 @@ import re
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -19,6 +19,9 @@ from ..launch_engine.kubernetes import UID
 from ..launch_engine.plan import env_file_name, launch_headers, read_env
 from ..native_engine import native_identity, process_identity
 from .pod_engine import PodEngine, live_pod, model_config
+
+if TYPE_CHECKING:
+    from .document import AttestationContext
 
 LiveEngine = str | dict | PodEngine
 
@@ -325,3 +328,16 @@ def capture_server(
     }
     write_private_json(destination, record)
     return destination
+
+
+def recorded_server(context: AttestationContext) -> tuple[Path, dict[str, Any]]:
+    """Return the attempt's server evidence file and its server fields, bound to the live engine."""
+    path = context.attempt / "server-info.json"
+    captured = read_json(path)
+    require_binding(
+        captured,
+        "Server evidence",
+        plan_sha256=context.plan_hash,
+        **live_binding(context.plan, context.checked, context.identity),
+    )
+    return path, captured["server"]

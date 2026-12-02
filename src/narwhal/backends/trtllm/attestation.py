@@ -9,11 +9,6 @@ import httpx
 from ...deployment.attestation_contract import evidence
 from ...deployment.attestation_contract.capture import Capture, CaptureContext
 from ...deployment.attestation_contract.document import AttestationContext, AttestationEvidence
-from ...deployment.attestation_contract.evidence import (
-    live_binding,
-    read_json,
-    require_binding,
-)
 from ...deployment.launch_engine.plan import option
 from .identity import SERVER_INFO_PATH, VERSION_PATH
 from .plan import CONFIG_FILE
@@ -39,6 +34,7 @@ def server_fields(client: httpx.Client, base: str, checked: dict) -> dict[str, A
 
 
 def capture_server(run: Path, out: Path) -> Path:
+    """Capture the live engine's server evidence of the launch in `run` into `out`."""
     return evidence.capture_server(run, out, server_fields)
 
 
@@ -48,16 +44,8 @@ def attestation_captures(context: CaptureContext) -> list[Capture]:
 
 
 def attestation_evidence(context: AttestationContext) -> AttestationEvidence:
-    run, plan, checked = context.run, context.plan, context.checked
-    server_path = context.attempt / "server-info.json"
-    captured = read_json(server_path)
-    require_binding(
-        captured,
-        "Server evidence",
-        plan_sha256=context.plan_hash,
-        **live_binding(plan, checked, context.identity),
-    )
-    server = captured["server"]
+    run, plan = context.run, context.plan
+    server_path, server = evidence.recorded_server(context)
     config = json.loads(plan["config_files"][CONFIG_FILE])
     blocks = config.get("kv_cache_config", {}).get("tokens_per_block")
     if blocks is not None and server.get("tokens_per_block") != blocks:

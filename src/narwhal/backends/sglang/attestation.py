@@ -12,9 +12,6 @@ from ...deployment.attestation_contract.capture import Capture, CaptureContext
 from ...deployment.attestation_contract.document import AttestationContext, AttestationEvidence
 from ...deployment.attestation_contract.evidence import (
     engine_environment,
-    live_binding,
-    read_json,
-    require_binding,
 )
 from ...deployment.launch_engine.plan import option
 from .identity import SERVER_INFO_PATH, server_version
@@ -52,6 +49,7 @@ def server_fields(client: httpx.Client, base: str, checked: dict) -> dict[str, A
 
 
 def capture_server(run: Path, out: Path) -> Path:
+    """Capture the live engine's server evidence of the launch in `run` into `out`."""
     return evidence.capture_server(run, out, server_fields)
 
 
@@ -76,17 +74,9 @@ def check_request_cap(args: list[str], startup_log: str) -> None:
 
 
 def attestation_evidence(context: AttestationContext) -> AttestationEvidence:
-    run, plan, checked = context.run, context.plan, context.checked
+    run, plan = context.run, context.plan
     check_request_cap(plan["args"], context.startup_log.read_text())
-    server_path = context.attempt / "server-info.json"
-    captured = read_json(server_path)
-    require_binding(
-        captured,
-        "Server evidence",
-        plan_sha256=context.plan_hash,
-        **live_binding(plan, checked, context.identity),
-    )
-    server = captured["server"]
+    server_path, server = evidence.recorded_server(context)
     transfer = plan["connector"]
     if server.get("disaggregation_transfer_backend") != transfer["transfer_backend"]:
         raise ValueError("Live transfer backend differs from the launch plan")

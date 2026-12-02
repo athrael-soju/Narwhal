@@ -13,7 +13,7 @@ from ...deployment.attestation_contract.pod_engine import (
     recorded_inspection,
 )
 from ...deployment.launch_engine import pod as pod_steps
-from ...deployment.launch_engine.check import cache_layout_binding, read_checked, require_checked
+from ...deployment.launch_engine.check import read_checked, require_cache_binding, require_checked
 from ...deployment.launch_engine.docker import docker, run_runtime_script, serving_container
 from ...deployment.launch_engine.plan import container_options
 from .inspections import (
@@ -241,9 +241,7 @@ def capture_cache(run: Path, plan: dict) -> None:
 
 def require_live_layout(record: dict, run: Path, plan: dict) -> None:
     """Require a cache layout that the serving engine's hook wrote to belong to the plan."""
-    expected = cache_layout_binding(run, plan)
-    if any(record.get(key) != value for key, value in expected.items()):
-        raise ValueError("live cache capture differs from the checked serving plan")
+    require_cache_binding(record, run, plan)
     tp = int(plan["args"][plan["args"].index("--tensor-parallel-size") + 1])
     ranks = record["ranks"]
     if sorted(rank["rank"] for rank in ranks) != list(range(tp)):

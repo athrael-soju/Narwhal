@@ -5,7 +5,7 @@ from pathlib import Path
 
 from narwhal.files import write_private
 
-from ...deployment.launch_engine.check import cache_layout_binding, require_checked
+from ...deployment.launch_engine.check import require_cache_binding, require_checked
 from ...deployment.launch_engine.docker import docker, serving_container
 from . import plan as policy
 
@@ -26,7 +26,6 @@ def capture_cache(run: Path, plan: dict) -> None:
         raise ValueError("cache layout capture exists; retain it and use a fresh plan")
     native = plan.get("backend") == "native"
     cid = "" if native else serving_container(run, "cache-capture.log")
-    expected = cache_layout_binding(run, plan)
     merged: dict | None = None
     for rank in range(tensor_parallel_size(plan)):
         if native:
@@ -46,8 +45,7 @@ def capture_cache(run: Path, plan: dict) -> None:
             pending.chmod(0o600)
             record = json.loads(pending.read_text())
             pending.unlink()
-        if any(record.get(key) != value for key, value in expected.items()):
-            raise ValueError("live cache capture differs from the checked serving plan")
+        require_cache_binding(record, run, plan)
         if "unsupported" in record:
             raise ValueError(f"rank {rank} could not size its cache: {record['unsupported']}")
         ranks = record["ranks"]

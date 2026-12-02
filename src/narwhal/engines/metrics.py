@@ -60,6 +60,7 @@ class EngineMetrics(ABC):
         return values.pop() if len(values) == 1 and min(values) > 0 else None
 
     def prefix_cache_hits(self, metrics: str) -> int | None:
+        """Return the prompt tokens the prefix cache served, or None where none are reported."""
         values = _read(self.prefix_hits_series, metrics)
         return round(sum(values)) if values else None
 

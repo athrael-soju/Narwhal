@@ -50,9 +50,9 @@ class CheckContext:
         return ValueError(f"{message}; inspect {self.run / self.log}")
 
 
-def cache_layout_binding(run: Path, plan: dict) -> dict:
-    """Return the plan fields that a live cache layout record must carry unchanged."""
-    return {
+def require_cache_binding(record: dict, run: Path, plan: dict) -> None:
+    """Raise unless a live cache layout `record` carries the plan's identifying fields unchanged."""
+    expected = {
         "image": plan["image"],
         "expected_packages": plan["expected_packages"],
         "revision": plan["revision"],
@@ -62,6 +62,8 @@ def cache_layout_binding(run: Path, plan: dict) -> dict:
         "launcher_sha256": plan["launcher_sha256"],
         "cache_capture_sha256": plan["cache_capture_sha256"],
     }
+    if any(record.get(key) != value for key, value in expected.items()):
+        raise ValueError("live cache capture differs from the checked serving plan")
 
 
 def launcher_probe(context: CheckContext) -> list[str]:
