@@ -551,8 +551,8 @@ class CommandTests(unittest.TestCase):
 
     def test_tunnel_selects_shared_router_host_and_checks_local_ports(self):
         with (
-            patch("narwhal.deployment.cli.load_hosts", return_value=self.hosts),
-            patch("narwhal.deployment.cli.SSH") as ssh,
+            patch("narwhal.deployment.ssh.commands.load_hosts", return_value=self.hosts),
+            patch("narwhal.deployment.ssh.commands.SSH") as ssh,
             contextlib.redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(
@@ -589,8 +589,8 @@ class CommandTests(unittest.TestCase):
 
     def test_interactive_actions_refuse_a_command_result(self):
         with (
-            patch("narwhal.deployment.cli.load_hosts", return_value=self.hosts),
-            patch("narwhal.deployment.cli.SSH") as ssh,
+            patch("narwhal.deployment.ssh.commands.load_hosts", return_value=self.hosts),
+            patch("narwhal.deployment.ssh.commands.SSH") as ssh,
             contextlib.redirect_stdout(io.StringIO()) as stdout,
             contextlib.redirect_stderr(io.StringIO()),
         ):
@@ -603,8 +603,8 @@ class CommandTests(unittest.TestCase):
 
     def test_access_reports_each_host_and_a_remote_failure_names_it(self):
         with (
-            patch("narwhal.deployment.cli.load_hosts", return_value=self.hosts),
-            patch("narwhal.deployment.cli.SSH") as ssh,
+            patch("narwhal.deployment.ssh.commands.load_hosts", return_value=self.hosts),
+            patch("narwhal.deployment.ssh.commands.SSH") as ssh,
             contextlib.redirect_stdout(io.StringIO()) as stdout,
         ):
             self.assertEqual(main(["deploy", "access"]), 0)
@@ -622,8 +622,8 @@ class CommandTests(unittest.TestCase):
                 "narwhal: deploy access: node-2: blocked at management access", stderr.getvalue()
             )
         with (
-            patch("narwhal.deployment.cli.load_hosts", return_value=self.hosts),
-            patch("narwhal.deployment.cli.SSH") as ssh,
+            patch("narwhal.deployment.ssh.commands.load_hosts", return_value=self.hosts),
+            patch("narwhal.deployment.ssh.commands.SSH") as ssh,
             contextlib.redirect_stdout(io.StringIO()) as stdout,
             contextlib.redirect_stderr(io.StringIO()),
         ):

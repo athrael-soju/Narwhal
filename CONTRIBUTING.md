@@ -382,6 +382,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/estimate.py` | The first-token estimate that `plan` prints, from the model's `config.json` |
 | `deployment/command_rows.py` | The result rows and refusals that every target's deploy commands report |
 | `deployment/ssh/target.py` | The SSH target: its stage actions, live checks and topology |
+| `deployment/ssh/commands.py` | The `narwhal deploy --target ssh` commands: init, plan, run, status, down and the host tools |
 | `deployment/ssh/inputs.py` | The SSH target's inputs, the router pair they describe, and their checks |
 | `deployment/supervision.py` | Long-lived processes a deployment leaves running |
 | `deployment/balancer.py` | The SSH router pair's load balancer |

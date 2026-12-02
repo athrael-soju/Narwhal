@@ -678,7 +678,7 @@ class CommandTests(FabricTestCase):
     def invoke(self, fleet, *arguments, action="fabric", **changes):
         with (
             patch.dict(os.environ, {**fleet.env, **changes}),
-            patch("narwhal.deployment.cli.load_hosts", return_value=fleet.hosts),
+            patch("narwhal.deployment.ssh.commands.load_hosts", return_value=fleet.hosts),
             patch(
                 "narwhal.deployment.ssh.target.Deployment.recorded_package",
                 return_value=(
@@ -687,7 +687,7 @@ class CommandTests(FabricTestCase):
                     fleet.run,
                 ),
             ),
-            patch("narwhal.deployment.cli.SSH", return_value=fleet.ssh),
+            patch("narwhal.deployment.ssh.commands.SSH", return_value=fleet.ssh),
             patch("narwhal.deployment.remote.ImageShell", lambda ssh, containers: ssh),
             contextlib.redirect_stdout(io.StringIO()) as stdout,
             contextlib.redirect_stderr(io.StringIO()) as stderr,

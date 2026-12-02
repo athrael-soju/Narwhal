@@ -33,6 +33,7 @@ from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.launch_engine.accelerators import HCA_COUNTERS_MISSING
 from narwhal.deployment.launch_engine.plan import model_facts
 from narwhal.deployment.runner import Stop
+from narwhal.deployment.ssh import commands as ssh_commands
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import fleet_files
 from tests.deployment import kubernetes_cluster as cluster_kinds
@@ -159,7 +160,7 @@ class KubernetesTest(unittest.TestCase):
         stack.enter_context(self.rig.patched())
         stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
         stack.enter_context(patch.dict(deploy_cli.CLUSTER_COMMANDS, deploy_cli.STAGE_COMMANDS))
-        stack.enter_context(patch.dict(deploy_cli.TARGETS, kubernetes=kubernetes_target))
+        stack.enter_context(patch.dict(ssh_commands.TARGETS, kubernetes=kubernetes_target))
 
     def deploy(self, action: str, *args: str) -> tuple[int, dict]:
         out = io.StringIO()

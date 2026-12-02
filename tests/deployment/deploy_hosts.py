@@ -16,10 +16,10 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from narwhal.deployment import cli as deploy_cli
 from narwhal.deployment import listen_ports, release_manifest, remote, supervision
 from narwhal.deployment.hosts import Host, RemoteError, stage_limit, write_private
 from narwhal.deployment.role_env import write_environment
+from narwhal.deployment.ssh import commands as ssh_commands
 from narwhal.deployment.ssh import target as deploy
 from narwhal.deployment.supervision import DockerContainer, Observation, Supervisor
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
@@ -719,7 +719,7 @@ class Fleet:
                 (deploy.remote, "upload", self.upload),
                 (deploy.remote, "replace", self.upload),
                 (deploy, "SSH", self.ssh),
-                (deploy_cli, "SSH", self.ssh),
+                (ssh_commands, "SSH", self.ssh),
                 (deploy, "load_hosts", lambda path, env: deploy.discovery.derive_hosts(env)),
                 (deploy.Deployment, "supervisor", lambda _, *args: self.supervisor(*args)),
                 (deploy.supervision, "check_docker_host", lambda runner: []),

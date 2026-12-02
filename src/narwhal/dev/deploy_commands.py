@@ -27,7 +27,7 @@ from . import target as local_target
 # Kubernetes stages share the SSH stages' names; `install` exists only on Kubernetes.
 
 
-def _local(args: argparse.Namespace) -> int:
+def local_command(args: argparse.Namespace) -> int:
     """One stage command, or init, with --target local."""
     directory = (args.run or local_target.DEFAULT_RUN).expanduser().absolute()
     try:

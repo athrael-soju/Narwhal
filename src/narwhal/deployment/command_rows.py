@@ -11,7 +11,9 @@ from typing import Any
 
 from .. import command_results as results
 from . import (
+    deploy_init,
     deployment_status,
+    fleet_spec,
     progress,
     run_record,
 )
@@ -160,3 +162,32 @@ def degraded(checks: Any, *, unobserved: bool = False) -> bool:
     """
     fine = ("holds", "restarted and checked", *(("not observed",) if unobserved else ()))
     return any(check.state not in fine for check in checks)
+
+
+RUNS = Path(".narwhal/runs")
+
+
+def default_run(args: argparse.Namespace) -> Path:
+    """Return `RUNS/<name>`, the run directory by default.
+
+    On SSH hosts the name is the fleet's `spec.ssh.monitoring.fleetName`, else its namespace.
+    """
+    if args.fleet is None:
+        raise ValueError("--run: name the run directory that holds the run record")
+    try:
+        document = fleet_spec.read_document(args.fleet)
+    except FileNotFoundError:
+        raise ValueError(
+            f"--fleet {args.fleet}: no such file; write it with narwhal deploy init, or name "
+            "the fleet file"
+        ) from None
+    except (OSError, ValueError):
+        return RUNS / deploy_init.FLEET_NAME
+    if getattr(args, "target", "ssh") == "kubernetes":
+        name = (document.get("metadata") or {}).get("namespace")
+    else:
+        spec = document.get("spec") or {}
+        name = ((spec.get("ssh") or {}).get("monitoring") or {}).get("fleetName")
+    if isinstance(name, str) and deploy_init.FLEET_LABEL.fullmatch(name):
+        return RUNS / name
+    return RUNS / deploy_init.FLEET_NAME
