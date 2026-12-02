@@ -69,6 +69,7 @@ from .fleet_resource import (
     state_exports,
 )
 from .inputs import InputError
+from .kubernetes import cluster as cluster_client
 from .kubernetes import (
     export as kubernetes_export,
 )
@@ -81,11 +82,12 @@ from .kubernetes import (
 from .kubernetes import (
     target as kubernetes_target,
 )
+from .kubernetes.cluster import Cluster
 from .kubernetes.export import EXPORT_REQUEST
 from .kubernetes.fleet import FLEET_REQUEST
 from .kubernetes.graph import KUBERNETES_GRAPH
 from .kubernetes.objects import Owner, controlled
-from .kubernetes.target import FLEET, Cluster, EngineNodes, KubernetesDeployment
+from .kubernetes.target import FLEET, EngineNodes, KubernetesDeployment
 from .remote import StepFailed
 from .run_record import (
     CANCELLED,
@@ -433,7 +435,7 @@ def fenced_client(
     )
 
 
-class FencedCluster(kubernetes_target.ApiCluster):
+class FencedCluster(cluster_client.ApiCluster):
     """The target's cluster, reading through `client` and writing through `writer`."""
 
     def __init__(self, client: ApiClient, writer: ApiClient) -> None:
@@ -1914,7 +1916,7 @@ class Controller:
     def _stop(self, directory: Path, uid: str) -> None:
         """Delete the routers, HAProxy, the engines and the Jobs, keeping volumes and record."""
         _private_dirs(directory)
-        env = {kubernetes_target.NAMESPACE: self.namespace, kubernetes_target.FLEET_UID: uid}
+        env = {cluster_client.NAMESPACE: self.namespace, kubernetes_target.FLEET_UID: uid}
         deployment = self._deployment(directory, env)
         deployment.progress = self.progress
         with run_record.locked(directory):

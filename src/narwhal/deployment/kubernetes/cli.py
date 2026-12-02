@@ -49,11 +49,12 @@ from ..fleet_resource import (
 from ..inputs import InputError
 from ..launch_engine.kubernetes import MODEL_VOLUME_SOURCES, SIDECAR_IMAGE_ENV
 from ..runner import Decision, check_directory, stage_result
+from . import cluster, target
 from . import export as kubernetes_export
 from . import fleet as kubernetes_fleet
-from . import target
+from .cluster import Cluster, KubectlCluster
 from .graph import KUBERNETES_GRAPH
-from .target import FLEET, Cluster, KubectlCluster, KubernetesDeployment
+from .target import FLEET, KubernetesDeployment
 
 FLEET_FILE = "kubernetes-fleet.json"
 KUBECTL_LOGS = "kubectl"
@@ -174,7 +175,7 @@ class KubectlWorkstation(KubectlCluster):
             )
         except subprocess.TimeoutExpired:
             target.write_private(log, f"$ {shlex.join(argv)}\ntimed out\n".encode())
-            raise target._kubectl_error(argv, 124, "timed out", log, write=write) from None
+            raise cluster.kubectl_error(argv, 124, "timed out", log, write=write) from None
         target.write_private(
             log, f"$ {shlex.join(argv)}\nexit {result.returncode}\n".encode() + result.stderr
         )
@@ -192,20 +193,20 @@ class KubectlWorkstation(KubectlCluster):
             raise Conflict(409, "Conflict", " ".join(cause.split("Please review")[0].split()))
         if " is invalid" in cause:
             raise KubernetesError(422, "Invalid", cause.strip().removeprefix("Error from server"))
-        raise target._kubectl_error(argv, result.returncode, cause, log, write=write)
+        raise cluster.kubectl_error(argv, result.returncode, cause, log, write=write)
 
     def log(self, pod: str, container: str) -> bytes:
         """Return the container's log byte for byte, as the export's digest needs it."""
         context = ["--context", self.context] if self.context else []
         argv = [self.kubectl_path, "logs", *context, "--namespace", self.namespace]
-        argv += [f"pod/{pod}", "--container", container, f"--limit-bytes={target.LOG_BYTES + 1}"]
+        argv += [f"pod/{pod}", "--container", container, f"--limit-bytes={cluster.LOG_BYTES + 1}"]
         result, log = self._call(argv, None, 120, write=False)
         if result.returncode:
             cause = result.stderr.decode(errors="replace")
-            raise target._kubectl_error(argv, result.returncode, cause, log, write=False)
-        if len(result.stdout) > target.LOG_BYTES:
+            raise cluster.kubectl_error(argv, result.returncode, cause, log, write=False)
+        if len(result.stdout) > cluster.LOG_BYTES:
             raise LogTooLarge(
-                0, "LogTooLarge", f"pod {pod} logged more than {target.LOG_BYTES} bytes"
+                0, "LogTooLarge", f"pod {pod} logged more than {cluster.LOG_BYTES} bytes"
             )
         return result.stdout
 

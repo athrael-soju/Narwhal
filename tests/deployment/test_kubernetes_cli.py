@@ -28,6 +28,7 @@ from narwhal.deployment.inputs import InputError
 from narwhal.deployment.kubernetes import (
     cli as kubernetes_cli,
 )
+from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import (
     export as kubernetes_export,
 )
@@ -35,7 +36,8 @@ from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import (
     target as kubernetes_target,
 )
-from narwhal.deployment.kubernetes.target import FLEET, ApiCluster
+from narwhal.deployment.kubernetes.cluster import ApiCluster
+from narwhal.deployment.kubernetes.target import FLEET
 from narwhal.runtime.kubernetes_api import ApiClient, Connection, Kind, KubernetesError, Listing
 from tests.deployment import chart_fixtures, env_fleets, fleet_files, fleet_fixtures
 from tests.deployment.kubernetes_cluster import (
@@ -1481,7 +1483,7 @@ class RbacTests(WorkstationTest):
         self.assertEqual(self.deploy("down", "--delete")[0], 0)
         used = set()
         for verb, group, resource in self.requests:
-            for needed in kubernetes_target.VERBS[verb]:
+            for needed in cluster_client.VERBS[verb]:
                 used.add((needed, group, resource))
         self.assertLessEqual(used, self.granted())
         self.assertEqual(self.granted() - used, set())
@@ -1555,9 +1557,9 @@ class KubectlWorkstationTests(unittest.TestCase):
 
     def workstation(self) -> kubernetes_cli.KubectlWorkstation:
         env = {
-            kubernetes_target.NAMESPACE: NAMESPACE,
-            kubernetes_target.KUBECTL: str(self.kubectl),
-            kubernetes_target.CONTEXT: "admin@cluster",
+            cluster_client.NAMESPACE: NAMESPACE,
+            cluster_client.KUBECTL: str(self.kubectl),
+            cluster_client.CONTEXT: "admin@cluster",
         }
         return kubernetes_cli.KubectlWorkstation(env, self.root / "logs")
 
@@ -1566,8 +1568,8 @@ class KubectlWorkstationTests(unittest.TestCase):
 
     def test_each_command_logs_its_kubectl_calls_apart_from_the_last_ones(self):
         env = {
-            kubernetes_target.NAMESPACE: NAMESPACE,
-            kubernetes_target.KUBECTL: str(self.kubectl),
+            cluster_client.NAMESPACE: NAMESPACE,
+            cluster_client.KUBECTL: str(self.kubectl),
         }
         run = self.root / "run"
         for _ in range(2):

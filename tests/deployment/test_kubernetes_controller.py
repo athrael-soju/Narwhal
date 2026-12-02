@@ -17,6 +17,7 @@ from typing import Any, ClassVar
 from unittest.mock import patch
 
 from narwhal.deployment import fleet_resource, kubernetes_controller, release_manifest, run_record
+from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.kubernetes_controller import (
@@ -796,7 +797,7 @@ class ReconcileTests(ControllerTest):
             if (verb, group, resource) == ("patch", "coordination.k8s.io", "leases"):
                 verbs: tuple[str, ...] = ("update",)
             else:
-                verbs = kubernetes_target.VERBS[verb]
+                verbs = cluster_client.VERBS[verb]
             used |= {(needed, group, resource) for needed in verbs}
         self.assertLessEqual(used, granted)
         resources = {resource for _, _, resource in self.rig.requests}

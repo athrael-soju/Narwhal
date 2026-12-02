@@ -46,6 +46,7 @@ from . import trial as capacity
 from .deploy_graph import DEPLOY_GRAPH
 from .hosts import SSH, Host, RemoteError, RemoteTimeout, SignalStop, load_hosts
 from .kubernetes import cli as kubernetes_cli
+from .kubernetes import cluster as cluster_client
 from .kubernetes import target as kubernetes_target
 from .kubernetes.graph import KUBERNETES_GRAPH
 from .launch_engine.plan import launch_dtype, unloadable_dtype
@@ -2556,7 +2557,7 @@ def _fleet_status(directory: Path, env: dict[str, str]) -> int:
 
     It only reads the fleet: nothing is written to the cluster or the run directory.
     """
-    namespace = env.get(kubernetes_target.NAMESPACE)
+    namespace = env.get(cluster_client.NAMESPACE)
     logs = _access_logs() / kubernetes_cli.KUBECTL_LOGS
     live = kubernetes_cli.Session(directory, env, logs=logs).live()
     if live is None:
@@ -2701,7 +2702,7 @@ def _cluster_down(args: argparse.Namespace, env: dict[str, str]) -> int:
         live = session.live()
         if live is None:
             print(
-                f"{env.get(kubernetes_target.NAMESPACE)} holds no {fleet_resource.KIND}; "
+                f"{env.get(cluster_client.NAMESPACE)} holds no {fleet_resource.KIND}; "
                 "nothing to stop"
             )
             results.set_data({**data, "fleet": None, "processes": []})
@@ -2898,7 +2899,7 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
                 ],
             )
             return None
-        env[kubernetes_target.NAMESPACE] = namespace
+        env[cluster_client.NAMESPACE] = namespace
         return env
     if args.action == "tunnel" and args.fleet is None and Path(deploy_init.FLEET_FILE).is_file():
         args.fleet = Path(deploy_init.FLEET_FILE)
@@ -2940,7 +2941,7 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
             _invalid(args.action, [fleet_spec.terms(problem) for problem in problems])
             return None
     attached = args.action in ATTACH_ACTIONS and args.namespace
-    if attached and args.namespace != env.get(kubernetes_target.NAMESPACE):
+    if attached and args.namespace != env.get(cluster_client.NAMESPACE):
         _invalid(
             args.action,
             [

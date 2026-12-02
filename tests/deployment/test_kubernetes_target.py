@@ -24,6 +24,7 @@ from narwhal.deployment import cli as deploy_cli
 from narwhal.deployment import fabric, fleet_resource, kubernetes_gate, reuse
 from narwhal.deployment.fleet_resource import VolumePolicy
 from narwhal.deployment.hosts import Host
+from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
@@ -1754,7 +1755,7 @@ class AdoptionTests(KubernetesTest):
                     if all(pod["metadata"]["labels"].get(k) == v for k, v in labels.items())
                 ]
 
-        found = deployment.job_pods(cast(kubernetes_target.Cluster, Pods()), job)
+        found = deployment.job_pods(cast(cluster_client.Cluster, Pods()), job)
         self.assertEqual([pod["metadata"]["name"] for pod in found], ["labelled"])
         self.assertEqual(selectors, [{kubernetes_target.CONTROLLER_UID_LABEL: "uid-x"}])
 
@@ -3524,7 +3525,7 @@ class RbacTests(KubernetesTest):
         }
         used = set()
         for verb, group, resource in self.rig.requests:
-            for needed in kubernetes_target.VERBS[verb]:
+            for needed in cluster_client.VERBS[verb]:
                 used.add((needed, group, resource))
         self.assertLessEqual(used, granted)
         resources = {resource for _, _, resource in self.rig.requests}
@@ -3644,13 +3645,13 @@ class KubectlClusterTests(unittest.TestCase):
         self.kubectl.write_text(script)
         self.kubectl.chmod(stat.S_IRWXU)
 
-    def cluster(self) -> kubernetes_target.KubectlCluster:
+    def cluster(self) -> cluster_client.KubectlCluster:
         env = {
-            kubernetes_target.NAMESPACE: NAMESPACE,
-            kubernetes_target.KUBECTL: str(self.kubectl),
-            kubernetes_target.CONTEXT: "admin@cluster",
+            cluster_client.NAMESPACE: NAMESPACE,
+            cluster_client.KUBECTL: str(self.kubectl),
+            cluster_client.CONTEXT: "admin@cluster",
         }
-        return kubernetes_target.KubectlCluster(env, self.root / "logs")
+        return cluster_client.KubectlCluster(env, self.root / "logs")
 
     def last(self) -> str:
         return self.calls.read_text().splitlines()[-1]

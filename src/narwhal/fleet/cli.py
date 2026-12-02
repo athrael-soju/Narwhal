@@ -21,6 +21,7 @@ import httpx
 
 from .. import command_results as results
 from ..cli_support import failure, positive_seconds
+from ..deployment.kubernetes import cluster as cluster_client
 from ..deployment.kubernetes.fleet import MAX_DEADLINE_SECONDS
 from ..runtime.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
 from . import actions, record
@@ -426,11 +427,10 @@ def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
 def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
     from ..deployment import fleet_resource, fleet_spec
     from ..deployment.kubernetes import cli as kubernetes_cli
-    from ..deployment.kubernetes import target as kubernetes_target
     from ..deployment.runner import check_directory
 
     env = fleet_spec.workstation(os.environ)
-    namespace = _loaded(args).get(kubernetes_target.NAMESPACE)
+    namespace = _loaded(args).get(cluster_client.NAMESPACE)
     if args.namespace and namespace and args.namespace != namespace:
         raise ValueError(
             f"--namespace {args.namespace} differs from the fleet file's metadata.namespace; "
@@ -441,7 +441,7 @@ def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
     if args.run is not None:
         directory = args.run.resolve()
         check_directory(directory)
-        followed = kubernetes_cli.Session(directory, {**env, kubernetes_target.NAMESPACE: ""})
+        followed = kubernetes_cli.Session(directory, {**env, cluster_client.NAMESPACE: ""})
         bound = followed.binding()
         if bound is None:
             raise ValueError(
@@ -449,12 +449,12 @@ def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
                 "directory narwhal deploy run --target kubernetes made"
             )
         namespace = namespace or str(bound.get("namespace") or "")
-        session = kubernetes_cli.Session(directory, {**env, kubernetes_target.NAMESPACE: namespace})
+        session = kubernetes_cli.Session(directory, {**env, cluster_client.NAMESPACE: namespace})
         session.check_bound(session.live())
     else:
         logs = Path("runs") / f"access-{uuid.uuid4().hex}" / kubernetes_cli.KUBECTL_LOGS
         session = kubernetes_cli.Session(
-            Path("runs"), {**env, kubernetes_target.NAMESPACE: str(namespace)}, logs=logs.resolve()
+            Path("runs"), {**env, cluster_client.NAMESPACE: str(namespace)}, logs=logs.resolve()
         )
     request, document = session.fleet_request(
         args.action,
