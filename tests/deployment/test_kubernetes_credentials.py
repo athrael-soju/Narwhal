@@ -17,7 +17,8 @@ import narwhal
 from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes.target import credentials, routers
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.spec import fleet_resource
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
@@ -135,7 +136,7 @@ class CredentialTests(KubernetesTest):
         limits = self.run / self.record()["stages"]["fleet-limits"]["directory"]
         self.assertEqual(
             unpacked(held),
-            {name: (limits / name).read_bytes() for name in kubernetes_target.ROUTER_FILES},
+            {name: (limits / name).read_bytes() for name in routers.ROUTER_FILES},
         )
         self.assertEqual(container["image"], NARWHAL_IMAGE)
 
@@ -171,7 +172,7 @@ class CredentialTests(KubernetesTest):
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
         (folder / "salt").write_text("00" * 32)
-        script = kubernetes_target._KEY_HMAC.replace(
+        script = credentials._KEY_HMAC.replace(
             "/tmp/narwhal-in/salt", str(folder / "salt")
         ).replace("/tmp/narwhal-key.json", str(folder / "key.json"))
         source = str(Path(narwhal.__file__).resolve().parents[1])
@@ -183,7 +184,7 @@ class CredentialTests(KubernetesTest):
                     check=True,
                 )
                 reported = json.loads((folder / "key.json").read_text())
-                self.assertIs(reported[kubernetes_target.ENGINE_KEY_WEAK], weak)
+                self.assertIs(reported[credentials.ENGINE_KEY_WEAK], weak)
                 self.assertNotIn(key or "-", json.dumps(reported))
 
     def test_an_environment_that_holds_the_key_is_refused(self):
@@ -253,12 +254,12 @@ class ControlTokenTests(KubernetesTest):
 
     def test_a_token_edited_in_place_restarts_only_the_routers(self):
         self.assertEqual(self.deploy("run")[0], 0)
-        kept = json.loads((self.run / kubernetes_target.CREDENTIAL_FILE).read_text())
+        kept = json.loads((self.run / credentials.CREDENTIAL_FILE).read_text())
         self.rig.set_key("d4" * 32, self.rig.control_secret)
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         self.assertEqual(set(result["data"]["ran"]), {"router-start"})
-        now = json.loads((self.run / kubernetes_target.CREDENTIAL_FILE).read_text())
+        now = json.loads((self.run / credentials.CREDENTIAL_FILE).read_text())
         self.assertEqual((now["salt"], now["hmac"]), (kept["salt"], kept["hmac"]))
         self.assertNotEqual(now["control_hmac"], kept["control_hmac"])
         self.assertEqual(self.deploy("run")[1]["data"]["ran"], [])

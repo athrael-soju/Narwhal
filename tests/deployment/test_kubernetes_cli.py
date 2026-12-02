@@ -32,10 +32,9 @@ from narwhal.deployment.kubernetes import (
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
 from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes import objects
-from narwhal.deployment.kubernetes import (
-    target as kubernetes_target,
-)
-from narwhal.deployment.kubernetes.target import FLEET
+from narwhal.deployment.kubernetes.target import credentials, gate_runs
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.kubernetes.target.deployment import FLEET
 from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.spec import fleet_env, fleet_resource, fleet_spec
 from narwhal.deployment.spec.fleet_env import VolumePolicy
@@ -588,9 +587,9 @@ class ExportTests(WorkstationTest):
 
     def test_no_export_reaches_the_salts_or_the_key_checks_hmacs(self):
         controller = self.controller_files()
-        self.assertIn(kubernetes_target.CREDENTIAL_FILE, controller)
-        salt = json.loads(controller[kubernetes_target.CREDENTIAL_FILE])["salt"]
-        self.assertNotIn(kubernetes_target.CREDENTIAL_FILE, self.mirrored())
+        self.assertIn(credentials.CREDENTIAL_FILE, controller)
+        salt = json.loads(controller[credentials.CREDENTIAL_FILE])["salt"]
+        self.assertNotIn(credentials.CREDENTIAL_FILE, self.mirrored())
         self.assertIn(run_record.SALT, controller)
         self.assertNotIn(run_record.SALT, self.mirrored())
         key = controller[run_record.SALT]
@@ -599,7 +598,7 @@ class ExportTests(WorkstationTest):
             self.assertNotIn(salt, export["log"])
             mounts = export["pod"]["spec"]["containers"][0]["volumeMounts"]
             for mount in mounts:
-                for secret in (run_record.SALT, kubernetes_target.CREDENTIAL_FILE):
+                for secret in (run_record.SALT, credentials.CREDENTIAL_FILE):
                     self.assertFalse(mount["subPath"].endswith(secret), mount)
                 self.assertNotRegex(mount["subPath"], r"^runs/[^/]+/[^/]+$")
 
@@ -954,7 +953,7 @@ class ExportTests(WorkstationTest):
         kubelet = self.store.kubelet
 
         def held(pod: dict) -> Any:
-            if pod["metadata"].get("labels", {}).get(kubernetes_target.JOB_NAME_LABEL) in names:
+            if pod["metadata"].get("labels", {}).get(gate_runs.JOB_NAME_LABEL) in names:
                 return Run()
             return kubelet(pod)
 

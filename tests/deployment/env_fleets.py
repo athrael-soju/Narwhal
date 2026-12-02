@@ -12,9 +12,10 @@ import yaml
 
 from narwhal.deployment import model_fetch
 from narwhal.deployment.capacity import fabric_budget
+from narwhal.deployment.kubernetes import inputs
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
-from narwhal.deployment.kubernetes import target
 from narwhal.deployment.kubernetes.cli import Built, _derived_problems
+from narwhal.deployment.kubernetes.target import deployment as target
 from narwhal.deployment.launch_engine.kubernetes import (
     API_KEY_SECRET_ENV,
     SIDECAR_IMAGE_ENV,
@@ -452,9 +453,9 @@ _FIELDS = (
     *fleet_resource.FETCH_VARIABLES,
     fleet_resource.MODEL_TOKEN_SECRET_ENV,
     target.MODEL_VOLUME,
-    target.GPU_RESOURCE,
+    inputs.GPU_RESOURCE,
     target.RDMA_RESOURCE,
-    target.RUNTIME_CLASS,
+    inputs.RUNTIME_CLASS,
     *(f"NARWHAL_{name}" for _, name in fleet_resource.PORT_FIELDS),
     API_KEY_SECRET_ENV,
     CONTROL_TOKEN_SECRET_ENV,
@@ -530,9 +531,9 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
     _put(engines, "model", model)
     _put(engines, "modelVolume", _object(env, target.MODEL_VOLUME, problems))
     resources: dict[str, Any] = {}
-    _put(resources, "gpu", env.get(target.GPU_RESOURCE))
+    _put(resources, "gpu", env.get(inputs.GPU_RESOURCE))
     _put(resources, "rdma", env.get(target.RDMA_RESOURCE))
-    _put(resources, "runtimeClassName", env.get(target.RUNTIME_CLASS))
+    _put(resources, "runtimeClassName", env.get(inputs.RUNTIME_CLASS))
     _put(engines, "resources", resources)
 
     def port_fields(prefix: str) -> dict[str, Any]:

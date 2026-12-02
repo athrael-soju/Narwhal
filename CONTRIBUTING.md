@@ -424,7 +424,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/ssh/trial_run.py` | The capacity trial on SSH hosts: offered rates, reconciled with the routers' journals |
 | `deployment/ssh/reconcile.py` | Join of client offers to router journals and counters |
 | `deployment/kubernetes/graph.py` | The Kubernetes stage graph |
-| `deployment/kubernetes/target.py` | The Kubernetes stages' actions, live checks, Job adoption and stop |
+| `deployment/kubernetes/target/deployment.py` | The Kubernetes stages' actions, live checks, Job adoption and stop |
 | `deployment/kubernetes/jobs.py` | Gate Jobs: their commands, spec digest, results, pod failure causes and limits |
 | `deployment/kubernetes/placement.py` | Engine nodes: where each role runs, the risk of losing a node, and node inspection scripts |
 | `deployment/kubernetes/rollout.py` | Release images, chart values and the rollout state of the fleet's workloads |

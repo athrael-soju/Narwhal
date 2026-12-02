@@ -23,11 +23,9 @@ from narwhal.deployment.kubernetes import (
 )
 from narwhal.deployment.kubernetes import inputs as kubernetes_inputs
 from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
-from narwhal.deployment.kubernetes import (
-    target as kubernetes_target,
-)
 from narwhal.deployment.kubernetes.cluster import ApiCluster
-from narwhal.deployment.kubernetes.target import FLEET
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.kubernetes.target.deployment import FLEET
 from narwhal.deployment.spec import fleet_env, fleet_resource
 from narwhal.deployment.spec.fleet_env import VolumePolicy
 from narwhal.deployment.spec.fleet_resource import CLI_MANAGER

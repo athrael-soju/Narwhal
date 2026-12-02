@@ -25,9 +25,9 @@ from narwhal.deployment.kubernetes import (
     fleet as kubernetes_fleet,
 )
 from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
-from narwhal.deployment.kubernetes import (
-    target as kubernetes_target,
-)
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.kubernetes.target import routers as kubernetes_routers
+from narwhal.deployment.launch_engine.evidence import write_json
 from narwhal.deployment.pipeline import runner
 from narwhal.deployment.spec import fleet_resource
 from narwhal.deployment.spec.fleet_resource import CLI_MANAGER
@@ -57,7 +57,7 @@ class FleetRequestTest(ControllerTest):
         deployment = kubernetes_target.KubernetesDeployment(
             self.directory(), kubernetes_rollout.settings_env(self.fleet(), self.rig.settings)
         )
-        self.urls = deployment.router_urls()
+        self.urls = deployment.routers.router_urls()
         self.engines = [entry("n1", "prefill"), entry("n2")]
         limits = deployment.recorded("fleet-limits") / "fleet.json"
         limits.write_text(json.dumps({"model": "served-model", "engines": self.engines}))
@@ -229,7 +229,7 @@ class WorkstationTests(FleetRequestTest):
         run = self.root / "workstation-run"
         run.mkdir(mode=0o700)
         live = self.fleet()["metadata"]
-        kubernetes_target._private(
+        write_json(
             run / kubernetes_cli.FLEET_FILE,
             {"namespace": NAMESPACE, "name": live["name"], "uid": live["uid"], "context": ""},
         )
@@ -410,9 +410,7 @@ class ControllerTests(FleetRequestTest):
                 def interrupted(*args: Any, error: Exception = error) -> Any:
                     raise error
 
-                with patch.object(
-                    kubernetes_target.KubernetesDeployment, "fleet_request", interrupted
-                ):
+                with patch.object(kubernetes_routers.Routers, "fleet_request", interrupted):
                     self.acting.fleet_once()
                 [answer] = [a for a in self.answers() if a["nonce"] == nonce]
                 self.assertEqual(answer["verb"], verb)
@@ -455,7 +453,7 @@ class ControllerTests(FleetRequestTest):
         started = self.store.clock()
         code, result, _ = self.fleet_command("drain", "n2", "--deadline", "60")
         self.assertEqual((code, result["status"]), (0, "success"), result)
-        self.assertLess(self.store.clock() - started, kubernetes_target.CONTROL_SECONDS)
+        self.assertLess(self.store.clock() - started, kubernetes_routers.CONTROL_SECONDS)
         self.assertEqual(self.fleet_state.states["n2"], "drained")
         [answer] = self.answers()
         self.assertEqual((answer["verb"], answer["outcome"]), ("drain", "ok"))

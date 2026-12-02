@@ -17,7 +17,14 @@ from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
 from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes import objects
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes.target import (
+    contexts,
+    credentials,
+    gate_runs,
+    job_shell,
+    routers,
+)
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.pipeline.runner import Interrupted, Stop
 from narwhal.deployment.spec import fleet_resource
 from narwhal.deployment.spec.hosts import Host
@@ -64,12 +71,12 @@ class AdoptionTests(KubernetesTest):
             return found
 
         with patch.object(cluster, "get", get):
-            self.assertFalse(deployment.create_job(cluster, job))
+            self.assertFalse(deployment.gates.create_job(cluster, job))
         [copied] = copies
         live = self.rig.store.get(JOB, NAMESPACE, "probe")
         self.assertNotEqual(live["metadata"]["uid"], copied["metadata"]["uid"])
-        self.assertEqual(deployment.replaced("probe", live), "")
-        self.assertNotEqual(deployment.replaced("probe", copied), "")
+        self.assertEqual(deployment.gates.replaced("probe", live), "")
+        self.assertNotEqual(deployment.gates.replaced("probe", copied), "")
 
     def test_a_restart_mid_job_adopts_the_running_job_and_does_not_stall(self):
         self.rig.hold = {"profile"}
@@ -118,9 +125,7 @@ class AdoptionTests(KubernetesTest):
                 name = job["metadata"]["name"]
                 lost["job"] = name
                 for pod in self.rig.store.live(POD, NAMESPACE):
-                    if (pod["metadata"].get("labels") or {}).get(
-                        kubernetes_target.JOB_NAME_LABEL
-                    ) == name:
+                    if (pod["metadata"].get("labels") or {}).get(gate_runs.JOB_NAME_LABEL) == name:
                         self.rig.store.remove(POD, NAMESPACE, pod["metadata"]["name"])
                 failed = copy.deepcopy(job)
                 failed["status"] = {
@@ -280,7 +285,7 @@ class AdoptionTests(KubernetesTest):
             return [
                 pod
                 for pod in self.rig.store.live(POD, NAMESPACE)
-                if pod["metadata"]["labels"].get(kubernetes_target.JOB_NAME_LABEL) == job
+                if pod["metadata"]["labels"].get(gate_runs.JOB_NAME_LABEL) == job
             ]
 
         def cancel() -> None:
@@ -372,7 +377,7 @@ class AdoptionTests(KubernetesTest):
                 "metadata": {
                     "name": "labelled",
                     "creationTimestamp": "1",
-                    "labels": {kubernetes_target.CONTROLLER_UID_LABEL: "uid-x"},
+                    "labels": {gate_runs.CONTROLLER_UID_LABEL: "uid-x"},
                     "ownerReferences": [owned],
                 }
             },
@@ -381,8 +386,8 @@ class AdoptionTests(KubernetesTest):
                     "name": "named",
                     "creationTimestamp": "2",
                     "labels": {
-                        kubernetes_target.JOB_NAME_LABEL: "gate-x",
-                        kubernetes_target.CONTROLLER_UID_LABEL: "uid-y",
+                        gate_runs.JOB_NAME_LABEL: "gate-x",
+                        gate_runs.CONTROLLER_UID_LABEL: "uid-y",
                     },
                     "ownerReferences": [{**owned, "uid": "uid-y"}],
                 }
@@ -391,7 +396,7 @@ class AdoptionTests(KubernetesTest):
                 "metadata": {
                     "name": "unowned",
                     "creationTimestamp": "3",
-                    "labels": {kubernetes_target.CONTROLLER_UID_LABEL: "uid-x"},
+                    "labels": {gate_runs.CONTROLLER_UID_LABEL: "uid-x"},
                     "ownerReferences": [{**owned, "controller": False}],
                 }
             },
@@ -407,9 +412,9 @@ class AdoptionTests(KubernetesTest):
                     if all(pod["metadata"]["labels"].get(k) == v for k, v in labels.items())
                 ]
 
-        found = deployment.job_pods(cast(cluster_client.Cluster, Pods()), job)
+        found = deployment.gates.job_pods(cast(cluster_client.Cluster, Pods()), job)
         self.assertEqual([pod["metadata"]["name"] for pod in found], ["labelled"])
-        self.assertEqual(selectors, [{kubernetes_target.CONTROLLER_UID_LABEL: "uid-x"}])
+        self.assertEqual(selectors, [{gate_runs.CONTROLLER_UID_LABEL: "uid-x"}])
 
     def test_a_job_of_the_name_another_owner_controls_is_refused(self):
         uid = self.rig.env[kubernetes_target.FLEET_UID]
@@ -435,7 +440,7 @@ class AdoptionTests(KubernetesTest):
         self.assertIn("another owner controls it", result["errors"][0]["message"])
         deployment = self.deployment()
         with self.assertRaisesRegex(ValueError, "another owner controls it"):
-            deployment.adopt({"stage": "discover", "instance": "", "jobs": [name]})
+            deployment.gates.adopt({"stage": "discover", "instance": "", "jobs": [name]})
 
 
 def swap(rig: Rig, name: str) -> dict:
@@ -450,7 +455,7 @@ def swap(rig: Rig, name: str) -> dict:
         if "controller-uid" in label:
             del labels[label]
     for pod in rig.store.live(POD, NAMESPACE):
-        if (pod["metadata"].get("labels") or {}).get(kubernetes_target.JOB_NAME_LABEL) == name:
+        if (pod["metadata"].get("labels") or {}).get(gate_runs.JOB_NAME_LABEL) == name:
             rig.store.remove(POD, NAMESPACE, pod["metadata"]["name"])
     rig.store.remove(JOB, NAMESPACE, name)
     made = rig.store.create(forged)
@@ -518,7 +523,7 @@ class ReviewTests(KubernetesTest):
                 self.rig.calls["logs refused"] += 1
                 self.rig.hold = set()
                 self.rig.store.fail(
-                    "logs", POD, code=403, message="forbidden", times=kubernetes_target.LOG_TRIES
+                    "logs", POD, code=403, message="forbidden", times=gate_runs.LOG_TRIES
                 )
 
         self.rig.on_tick = refuse_logs
@@ -565,13 +570,11 @@ class ReviewTests(KubernetesTest):
         self.assertEqual(code, 4, result)
         self.assertEqual(result["data"]["failed_stage"], "router-start")
         self.assertIn("no node can schedule the pod", result["errors"][0]["message"])
-        self.assertGreater(
-            self.rig.store.clock() - start, kubernetes_target.ROUTER_UNSCHEDULABLE_SECONDS
-        )
+        self.assertGreater(self.rig.store.clock() - start, routers.ROUTER_UNSCHEDULABLE_SECONDS)
 
     def test_a_key_edited_in_place_reruns_the_engines_and_the_routers(self):
         self.assertEqual(self.deploy("run")[0], 0)
-        kept = json.loads((self.run / kubernetes_target.CREDENTIAL_FILE).read_text())
+        kept = json.loads((self.run / credentials.CREDENTIAL_FILE).read_text())
         self.assertEqual(set(kept), {"salt", "hmac", "control_hmac"})
         self.rig.set_key("rotated-in-place-" + "r" * 30)
         code, result = self.deploy("plan")
@@ -584,10 +587,10 @@ class ReviewTests(KubernetesTest):
         self.assertTrue({f"engine-prepare[{role}]" for role in ENGINES} <= ran)
         self.assertIn("router-start", ran)
         self.assertFalse({"access", "discover"} & ran)
-        now = json.loads((self.run / kubernetes_target.CREDENTIAL_FILE).read_text())
+        now = json.loads((self.run / credentials.CREDENTIAL_FILE).read_text())
         self.assertEqual(now["salt"], kept["salt"])
         self.assertNotEqual(now["hmac"], kept["hmac"])
-        stored = (self.run / kubernetes_target.CREDENTIAL_FILE).read_text()
+        stored = (self.run / credentials.CREDENTIAL_FILE).read_text()
         for key in (SECRET, "rotated-in-place-" + "r" * 30):
             self.assertNotIn(key, stored)
             self.assertNotIn(hashlib.sha256(key.encode()).hexdigest(), stored)
@@ -612,9 +615,9 @@ class ReviewTests(KubernetesTest):
         sample = fabric.Sample(
             endpoints["engine-1"], endpoints["engine-2"], ("engine-1",), ("engine-2",)
         )
-        context = kubernetes_target._LiveContext(self.run)
+        context = contexts.LiveContext(self.run)
         first = self.deployment()
-        kubernetes_target.JobShell(first, context).sample(plan, "e", sample)  # type: ignore[arg-type]
+        job_shell.JobShell(first, context).sample(plan, "e", sample)  # type: ignore[arg-type]
         server, client = [e["name"] for e in self.rig.created if e["kind"].startswith("fabric-")][
             -2:
         ]
@@ -625,7 +628,7 @@ class ReviewTests(KubernetesTest):
         shutil.rmtree(context.directory)
         again = self.deployment()
         with self.assertRaisesRegex(Interrupted, "window passed"):
-            kubernetes_target.JobShell(again, context).sample(plan, "e", sample)  # type: ignore[arg-type]
+            job_shell.JobShell(again, context).sample(plan, "e", sample)  # type: ignore[arg-type]
         self.rig.settle()
         self.assertIsNone(self.rig.store._objects[JOB].get((NAMESPACE, server)))
 

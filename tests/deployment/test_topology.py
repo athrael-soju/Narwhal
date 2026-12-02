@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from narwhal.deployment.capacity import fabric
 from narwhal.deployment.kubernetes import placement as kubernetes_placement
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.provision import discovery
 from narwhal.deployment.spec import topology
 from narwhal.deployment.spec.role_env import read_environment, write_environment

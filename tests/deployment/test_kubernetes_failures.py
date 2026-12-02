@@ -16,7 +16,9 @@ from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import placement as kubernetes_placement
 from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes.target import contexts, engines, gate_runs
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.kubernetes.target import nodes as kubernetes_nodes
 from narwhal.deployment.pipeline.runner import Interrupted
 from tests.deployment import kubernetes_cluster as cluster_kinds
 from tests.deployment.kubernetes_cluster import (
@@ -72,13 +74,13 @@ class NodeLossTests(KubernetesTest):
         self.assertEqual(self.deploy("run")[0], 0)
         self.set_ready("gpu-b", "Unknown")
         deployment = self.deployment()
-        context = kubernetes_target._LiveContext(self.run)
+        context = contexts.LiveContext(self.run)
         gate = kubernetes_jobs.Gate(
             "fabric-probe", "gpu-b-probe", ["sh", "-c", "true"], node="gpu-b", plain=True
         )
         start = self.rig.store.clock()
         with self.assertRaisesRegex(kubernetes_placement.NodeLost, "node gpu-b is Ready Unknown"):
-            deployment.gate(context, gate)
+            deployment.gates.gate(context, gate)
         self.assertLess(self.rig.store.clock() - start, kubernetes_jobs.JOB_SECONDS["fabric-probe"])
         self.rig.settle()
         [made] = [entry for entry in self.rig.created if entry.get("node") == "gpu-b"][-1:]
@@ -90,9 +92,9 @@ class NodeLossTests(KubernetesTest):
         gate = kubernetes_jobs.Gate(
             "fabric-probe", "gpu-b-probe", ["sh", "-c", "true"], node="gpu-b", plain=True
         )
-        first = self.deployment().gate(kubernetes_target._LiveContext(self.run), gate)
+        first = self.deployment().gates.gate(contexts.LiveContext(self.run), gate)
         self.rig.listening["gpu-b"] = (8001,)
-        again = self.deployment().gate(kubernetes_target._LiveContext(self.run), gate)
+        again = self.deployment().gates.gate(contexts.LiveContext(self.run), gate)
         self.assertEqual(again.name, first.name)
         self.assertEqual(again.log, first.log)
         self.assertEqual(again.log.read_text(), again.output)
@@ -130,7 +132,7 @@ class NodeLossTests(KubernetesTest):
         entry = self.record()["stages"][stage]
         self.assertEqual(entry["status"], "interrupted", entry)
         self.assertIn("node gpu-b is Ready Unknown", entry["failure"]["message"])
-        self.assertLess(self.rig.store.clock() - start, kubernetes_target.GONE_SECONDS)
+        self.assertLess(self.rig.store.clock() - start, gate_runs.GONE_SECONDS)
         self.set_ready("gpu-b", "True")
         code, result = self.deploy("run", "--until", "engine-prepare")
         self.assertEqual(code, 0, result)
@@ -251,7 +253,7 @@ class NodeLossTests(KubernetesTest):
         entry = self.record()["stages"]["engine-start[engine-2]"]
         self.assertEqual(entry["status"], "interrupted")
         self.assertIn("node gpu-b is Ready Unknown", entry["failure"]["message"])
-        self.assertLess(self.rig.store.clock() - start, kubernetes_target.START_SECONDS)
+        self.assertLess(self.rig.store.clock() - start, engines.START_SECONDS)
         self.set_ready("gpu-b", "True")
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
@@ -494,7 +496,7 @@ class DiscoveryFailureTests(KubernetesTest):
         message = result["errors"][0]["message"]
         self.assertIn("did not finish within its time limit", message)
         self.assertTrue(message.endswith(kubernetes_placement.ENGINES_STOPPED), message)
-        self.assertEqual(len(self.discovery_jobs()), 2 + 2 * kubernetes_target.DISCOVERY_TRIES)
+        self.assertEqual(len(self.discovery_jobs()), 2 + 2 * kubernetes_nodes.DISCOVERY_TRIES)
         self.assertFalse(self.serving())
 
     def test_the_stage_time_limit_bounds_the_tries(self):
@@ -555,7 +557,7 @@ class DiscoveryFailureTests(KubernetesTest):
         self.assertEqual(self.deploy("run")[0], 0)
         deployment = self.deployment()
         cluster = deployment.cluster()
-        deployment._nodes_hold(cluster, ["gpu-a"])
+        deployment.nodes._nodes_hold(cluster, ["gpu-a"])
         self.set_ready("gpu-b", "Unknown")
         with self.assertRaisesRegex(
             kubernetes_placement.NodeLost,
@@ -563,9 +565,9 @@ class DiscoveryFailureTests(KubernetesTest):
             "holds the engine pod engine-2. .* delete its Node object once you know the node "
             "is off, and take its engines out of spec.engines.nodes",
         ):
-            deployment._nodes_hold(cluster, ["gpu-a"])
+            deployment.nodes._nodes_hold(cluster, ["gpu-a"])
         self.rig.store.remove(cluster_kinds.NODE, None, "gpu-b")
-        deployment._nodes_hold(cluster, ["gpu-a"])
+        deployment.nodes._nodes_hold(cluster, ["gpu-a"])
 
     def test_a_named_node_that_is_gone_fails_access_and_stops_no_engine(self):
         code, result = self.upgrade(
@@ -589,15 +591,13 @@ class DiscoveryFailureTests(KubernetesTest):
         self.assertNotIn("StatefulSet", {d.kind for d in self.rig.store.deletes})
 
     def test_engine_pods_that_outlast_the_wait_still_say_the_fleet_is_down(self):
-        stop = kubernetes_target.KubernetesDeployment.stop_engines
+        stop = kubernetes_nodes.Nodes.stop_engines
 
-        def lose_a_node_then_stop(deployment, cluster, stopped=None):
+        def lose_a_node_then_stop(nodes, cluster, stopped=None):
             self.set_ready("gpu-b", "Unknown")
-            return stop(deployment, cluster, stopped)
+            return stop(nodes, cluster, stopped)
 
-        patched = patch.object(
-            kubernetes_target.KubernetesDeployment, "stop_engines", lose_a_node_then_stop
-        )
+        patched = patch.object(kubernetes_nodes.Nodes, "stop_engines", lose_a_node_then_stop)
         self.addCleanup(patched.stop)
         code, result = self.upgrade(patched.start)
         self.assertNotEqual(code, 0, result)

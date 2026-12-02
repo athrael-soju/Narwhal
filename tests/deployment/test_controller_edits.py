@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import objects
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.kubernetes_controller import (
     Controller,
 )

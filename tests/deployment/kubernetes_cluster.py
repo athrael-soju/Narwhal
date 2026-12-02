@@ -29,7 +29,11 @@ from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import objects as kubernetes_objects
 from narwhal.deployment.kubernetes import placement as kubernetes_placement
 from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes.target import credentials
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.kubernetes.target import engines as kubernetes_engines
+from narwhal.deployment.kubernetes.target import nodes as kubernetes_nodes
+from narwhal.deployment.kubernetes.target import routers as target_routers
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.pipeline import target_stages
@@ -3400,7 +3404,7 @@ class Rig:
 
     def _elect(self) -> None:
         running = {}
-        for name in kubernetes_target.ROUTERS:
+        for name in target_routers.ROUTERS:
             pod = self.store._objects[POD].get((NAMESPACE, name))
             identity = kubernetes_rollout.container_identity(pod or {}, "router")
             if pod is not None and identity is not None and _pod_ready(pod):
@@ -3507,7 +3511,7 @@ class Rig:
 
     def gate_outcome(self, entry: Mapping[str, Any]) -> Exit:
         routers = all(
-            name in self.pods and _pod_ready(self.pods[name]) for name in kubernetes_target.ROUTERS
+            name in self.pods and _pod_ready(self.pods[name]) for name in target_routers.ROUTERS
         )
         unreachable = entry["kind"] == "router-check" and not routers
         unauthorized = not self._keyed(entry)
@@ -3630,7 +3634,7 @@ class Rig:
     def key_hmacs(self, entry: Mapping[str, Any]) -> dict[str, Any]:
         salt = bytes.fromhex(self.files(entry)["salt"].decode())
         reported: dict[str, Any] = {"hmac_sha256": self.secret_hmac(self.secret, salt)}
-        reported[kubernetes_target.ENGINE_KEY_WEAK] = token_problem(self.secret_value()) is not None
+        reported[credentials.ENGINE_KEY_WEAK] = token_problem(self.secret_value()) is not None
         reference = (entry["env"].get(ROUTER_TOKEN_ENV) or {}).get("valueFrom", {})
         if reference.get("secretKeyRef") == self.control_secret:
             reported["control_hmac_sha256"] = self.secret_hmac(self.control_secret, salt)
@@ -3703,20 +3707,18 @@ class Rig:
                 )
             )
             stack.enter_context(
-                patch.object(target.KubernetesDeployment, "_write_records", _write_records)
+                patch.object(kubernetes_nodes.Nodes, "_write_records", _write_records)
             )
             stack.enter_context(
                 patch.object(target.engine_set, "statefulset_values", self.statefulset_values)
             )
-            engine_objects = target.KubernetesDeployment.engine_objects
+            engine_objects = kubernetes_engines.Engines.engine_objects
 
-            def engines(deployment: target.KubernetesDeployment) -> list[dict]:
-                self.engine_image = deployment.env.get("NARWHAL_ENGINE_IMAGE") or IMAGE
-                return engine_objects(deployment)
+            def engines(stages: kubernetes_engines.Engines) -> list[dict]:
+                self.engine_image = stages.deployment.env.get("NARWHAL_ENGINE_IMAGE") or IMAGE
+                return engine_objects(stages)
 
-            stack.enter_context(
-                patch.object(target.KubernetesDeployment, "engine_objects", engines)
-            )
+            stack.enter_context(patch.object(kubernetes_engines.Engines, "engine_objects", engines))
             stack.enter_context(patch.object(target.cache_groups, "derive", self.derive))
             stack.enter_context(patch.object(target.fabric, "load", self.load_fabric))
             stack.enter_context(patch.object(target.fabric, "budget", self.budget))
@@ -3762,7 +3764,7 @@ class Rig:
                 "initContainers": [],
                 "containers": [
                     {
-                        "name": kubernetes_target.ENGINE_CONTAINER,
+                        "name": kubernetes_engines.ENGINE_CONTAINER,
                         "image": None,
                         "resources": None,
                         "env": [{"name": "VLLM_API_KEY", "valueFrom": key}],
@@ -3773,7 +3775,7 @@ class Rig:
                         },
                     },
                     {
-                        "name": kubernetes_target.SIDECAR_CONTAINER,
+                        "name": kubernetes_engines.SIDECAR_CONTAINER,
                         "image": NARWHAL_IMAGE,
                         "env": [{"name": "NARWHAL_ENGINE_KEY", "valueFrom": key}],
                         "securityContext": {
@@ -3863,7 +3865,7 @@ def placed_routers(
     return documents
 
 
-def _write_records(self: kubernetes_target.KubernetesDeployment, context, observations) -> None:
+def _write_records(self: kubernetes_nodes.Nodes, context, observations) -> None:
     config = context.directory / "config"
     config.mkdir(mode=0o700)
     package = context.directory / "package"

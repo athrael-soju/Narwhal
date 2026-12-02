@@ -15,8 +15,10 @@ from narwhal.deployment.kubernetes import cluster as cluster_client
 from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import placement as kubernetes_placement
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.kubernetes.target import engines, gate_runs
 from narwhal.deployment.spec import fleet_resource
+from narwhal.runtime import kubernetes_api
 from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,
     JOB,
@@ -93,7 +95,7 @@ class KubectlClusterTests(unittest.TestCase):
         self.answer("", "Unable to connect to the server: i/o timeout", 1)
         with self.assertRaises(kubernetes_target.OutcomeUnknown):
             cluster.create(JOB, {"kind": "Job"})
-        with self.assertRaises(kubernetes_target.Unavailable):
+        with self.assertRaises(kubernetes_api.Unavailable):
             cluster.get(JOB, "gate")
         self.answer("", "error: You must be logged in", 1)
         with self.assertRaisesRegex(kubernetes_target.ClusterError, "logged in"):
@@ -243,7 +245,7 @@ class StubClusterTests(unittest.TestCase):
                 "kind": "Pod",
                 "metadata": {"name": "engine-1", "namespace": NAMESPACE},
                 "spec": {
-                    "schedulingGates": [{"name": kubernetes_target.PLACEMENT_GATE}],
+                    "schedulingGates": [{"name": engines.PLACEMENT_GATE}],
                     "containers": [{"name": "engine", "image": "x"}],
                 },
             }
@@ -321,8 +323,8 @@ class GateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             keep = Path(folder) / "jobs" / "one"
             missing = subprocess.run(
-                ["sh", "-c", kubernetes_target._KEEP, "sh", "true"],
-                env={**os.environ, kubernetes_target.KEEP_ENV: str(keep)},
+                ["sh", "-c", gate_runs._KEEP, "sh", "true"],
+                env={**os.environ, gate_runs.KEEP_ENV: str(keep)},
                 check=False,
             )
             self.assertEqual(missing.returncode, 4)
@@ -346,8 +348,8 @@ class GateTests(unittest.TestCase):
                 "echo said; exit 3",
             ]
             result = subprocess.run(
-                ["sh", "-c", kubernetes_target._KEEP, "sh", *inner],
-                env={**os.environ, kubernetes_target.KEEP_ENV: str(keep)},
+                ["sh", "-c", gate_runs._KEEP, "sh", *inner],
+                env={**os.environ, gate_runs.KEEP_ENV: str(keep)},
                 capture_output=True,
                 text=True,
                 check=False,

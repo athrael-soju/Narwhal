@@ -15,7 +15,8 @@ from unittest.mock import patch
 
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes.objects import Fleet, GateJob, Routers
-from narwhal.deployment.kubernetes.target import ROUTER_HOME, ROUTERS
+from narwhal.deployment.kubernetes.target.measurement import ROUTER_HOME
+from narwhal.deployment.kubernetes.target.routers import ROUTERS
 from narwhal.deployment.spec import fleet_resource
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import source_tree

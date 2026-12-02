@@ -614,7 +614,7 @@ def run(args: argparse.Namespace) -> int:
     timeout = args.timeout or TIMEOUT_SECONDS
     started = datetime.now(UTC).isoformat()
     from ..deployment.kubernetes import cli as kubernetes_cli
-    from ..deployment.kubernetes import target as kubernetes_target
+    from ..deployment.kubernetes.target import deployment as kubernetes_target
     from ..deployment.pipeline.run_record import RunLocked
 
     try:

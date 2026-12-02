@@ -22,12 +22,15 @@ from narwhal.deployment.kubernetes import inputs as kubernetes_inputs
 from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
-from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
+from narwhal.deployment.kubernetes.target import contexts, job_shell, routers
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.kubernetes.target import engines as kubernetes_engines
+from narwhal.deployment.kubernetes.target import nodes as kubernetes_nodes
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.pipeline import target_stages
 from narwhal.deployment.provision import reuse
-from narwhal.deployment.spec import fleet_resource
+from narwhal.deployment.spec import fleet_resource, inputs
 from narwhal.deployment.spec.fleet_env import VolumePolicy
 from narwhal.deployment.spec.hosts import Host
 from tests.deployment import fleet_files
@@ -290,7 +293,7 @@ class KubernetesDeployTests(KubernetesTest):
         for entry in checks:
             script = entry["command"][-1]
             self.assertIn(
-                f"host_http control {kubernetes_target.CONTROL_SECONDS} {' '.join(ROUTER_URLS)})",
+                f"host_http control {routers.CONTROL_SECONDS} {' '.join(ROUTER_URLS)})",
                 script,
             )
             self.assertNotIn("haproxy", script)
@@ -300,11 +303,13 @@ class KubernetesDeployTests(KubernetesTest):
         sent = []
         result = kubernetes_jobs.GateResult("check", self.root / "log", "", {}, {})
         with (
-            patch.object(deployment, "gate", lambda context, gate: sent.append(gate) or result),
-            patch.object(deployment, "router_urls", lambda: bases),
+            patch.object(
+                deployment.gates, "gate", lambda context, gate: sent.append(gate) or result
+            ),
+            patch.object(deployment.routers, "router_urls", lambda: bases),
         ):
             context = SimpleNamespace(stage="router-start", directory=self.root / "attempt")
-            deployment._host_http(context, "readmit", "readmit", "120", "n2")  # type: ignore[arg-type]
+            deployment.routers._host_http(context, "readmit", "readmit", "120", "n2")  # type: ignore[arg-type]
         [gate] = sent
         return list(gate.command)
 
@@ -353,7 +358,7 @@ class KubernetesDeployTests(KubernetesTest):
         self.assertEqual(code, 0, result)
         [engines] = [obj for obj in self.derived() if obj["metadata"]["name"] == "engine"]
         template = engines["spec"]["template"]["spec"]
-        self.assertEqual(template["schedulingGates"], [{"name": kubernetes_target.PLACEMENT_GATE}])
+        self.assertEqual(template["schedulingGates"], [{"name": kubernetes_engines.PLACEMENT_GATE}])
         for role, node in NODES.items():
             pod = self.rig.pods[role]
             self.assertEqual(pod["spec"]["nodeName"], node)
@@ -363,7 +368,7 @@ class KubernetesDeployTests(KubernetesTest):
             ]["nodeSelectorTerms"]
             self.assertEqual(terms[0]["matchFields"][0]["values"], [node])
             annotations = pod["metadata"]["annotations"]
-            self.assertEqual(annotations[kubernetes_target.ATTESTATION_PORT], "8200")
+            self.assertEqual(annotations[kubernetes_engines.ATTESTATION_PORT], "8200")
         deleted = [d for d in self.rig.store.deletes if d.kind == "Pod"]
         self.assertEqual([(d.name, d.propagation) for d in deleted], [("engine-2", "Background")])
 
@@ -443,8 +448,8 @@ class KubernetesDeployTests(KubernetesTest):
             endpoints["engine-1"], endpoints["engine-2"], ("engine-1",), ("engine-2",)
         )
         deployment = self.deployment()
-        context = kubernetes_target._LiveContext(self.run)
-        shell = kubernetes_target.JobShell(deployment, context)  # type: ignore[arg-type]
+        context = contexts.LiveContext(self.run)
+        shell = job_shell.JobShell(deployment, context)  # type: ignore[arg-type]
         before = len(self.rig.jobs)
         self.rig.hold = {"fabric-server"}
         report = shell.sample(plan, "gpu-a-to-gpu-b", sample)
@@ -545,7 +550,7 @@ class KubernetesDeployTests(KubernetesTest):
         self.assertEqual(result["data"]["failed_stage"], "engine-start[engine-1]")
         self.assertEqual(
             self.rig.pods["engine-1"]["spec"]["schedulingGates"],
-            [{"name": "example.com/other"}, {"name": kubernetes_target.PLACEMENT_GATE}],
+            [{"name": "example.com/other"}, {"name": kubernetes_engines.PLACEMENT_GATE}],
         )
         pod = copy.deepcopy(self.rig.pods["engine-1"])
         pod["spec"]["schedulingGates"].pop(0)
@@ -811,12 +816,12 @@ class InputTests(KubernetesTest):
                 {"hostPath": {"path": "/srv/models", "type": "Directory"}}
             ),
         }
-        with self.assertRaises(kubernetes_target.InputError) as raised:
+        with self.assertRaises(inputs.InputError) as raised:
             k8s_inputs.inputs(host)
         self.assertTrue(any("modelVolumeSources" in p for p in raised.exception.problems))
         allowed = VolumePolicy(sources=("hostPath",), host_path_prefixes=("/srv/models",))
         k8s_inputs.inputs(host, policy=allowed)
-        with self.assertRaises(kubernetes_target.InputError):
+        with self.assertRaises(inputs.InputError):
             k8s_inputs.inputs(
                 {**host, "NARWHAL_KUBERNETES_MODEL_VOLUME": '{"hostPath": {"path": "/etc"}}'},
                 policy=allowed,
@@ -925,7 +930,7 @@ class ColocatedTests(KubernetesTest):
         ):
             with self.subTest(ports=ports):
                 self.colocate(ports)
-                with self.assertRaisesRegex(kubernetes_target.InputError, overlap):
+                with self.assertRaisesRegex(inputs.InputError, overlap):
                     k8s_inputs.inputs(self.rig.env)
 
     def test_a_port_in_the_engines_own_ucx_port_range_is_refused(self):
@@ -942,7 +947,7 @@ class ColocatedTests(KubernetesTest):
                     fleet["spec"]["engines"]["ports"]["engine"] = 8000
                 env = kubernetes_rollout.settings_env(fleet, self.rig.settings)
                 with self.assertRaisesRegex(
-                    kubernetes_target.InputError,
+                    inputs.InputError,
                     f"engine-2: its {what} lies in its UCX TCP port range",
                 ):
                     k8s_inputs.inputs(env)
@@ -950,7 +955,7 @@ class ColocatedTests(KubernetesTest):
     def test_a_port_the_fabric_jobs_listen_on_is_refused(self):
         self.colocate({**OWN_PORTS, "engine": 5201})
         with self.assertRaisesRegex(
-            kubernetes_target.InputError, "engine port holds NARWHAL_FABRIC_TEST_PORT 5201"
+            inputs.InputError, "engine port holds NARWHAL_FABRIC_TEST_PORT 5201"
         ):
             k8s_inputs.inputs(self.rig.env)
 
@@ -993,7 +998,7 @@ class StageTimeoutTests(KubernetesTest):
         code, result = self.deploy("run")
         self.assertEqual(code, 4, result)
         self.assertEqual(self.record()["stages"]["engine-start[engine-1]"]["status"], "timeout")
-        self.assertLess(self.rig.store.clock() - start, kubernetes_target.START_SECONDS)
+        self.assertLess(self.rig.store.clock() - start, kubernetes_engines.START_SECONDS)
 
 
 class ReleaseTests(KubernetesTest):
@@ -1018,7 +1023,7 @@ class ReleaseTests(KubernetesTest):
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         with (
-            patch.object(kubernetes_target.KubernetesDeployment, "stop_engines"),
+            patch.object(kubernetes_nodes.Nodes, "stop_engines"),
             patch.object(kubernetes_target.provenance, "source_digest", return_value="9" * 64),
         ):
             code, result = self.deploy("run")
@@ -1093,7 +1098,7 @@ class WalkthroughTests(KubernetesTest):
             def patch(self, kind, name, operations):
                 patched.append(operations)
 
-        give = kubernetes_target.KubernetesDeployment._give_check
+        give = kubernetes_engines.Engines._give_check
         give(None, Cluster("u1", None), "engine-1", "u1", "{}")
         give(None, Cluster("u1", {"a": "b"}), "engine-1", "u1", "{}")
         self.assertEqual(patched[0][0], {"op": "test", "path": "/metadata/uid", "value": "u1"})
@@ -1134,7 +1139,7 @@ class WalkthroughTests(KubernetesTest):
         limits = self.run / self.record()["stages"]["fleet-limits"]["directory"]
         sources = re.findall(r"^cp (/narwhal-state/\S+) \S+/(\S+)$", script, re.M)
         self.assertEqual(
-            sorted(name for _, name in sources), sorted(kubernetes_target.LIMITS_FILES[1:])
+            sorted(name for _, name in sources), sorted(target_stages.LIMITS_FILES[1:])
         )
         for source, name in sources:
             copy = self.state / Path(source).relative_to("/narwhal-state")
@@ -1218,9 +1223,9 @@ class WalkthroughTests(KubernetesTest):
         sample = fabric.Sample(
             endpoints["engine-1"], endpoints["engine-2"], ("engine-1",), ("engine-2",)
         )
-        shell = kubernetes_target.JobShell(
+        shell = job_shell.JobShell(
             self.deployment(),
-            kubernetes_target._LiveContext(self.run),  # type: ignore[arg-type]
+            contexts.LiveContext(self.run),  # type: ignore[arg-type]
         )
         before = len(self.rig.jobs)
         self.rig.hold = {"fabric-server"}

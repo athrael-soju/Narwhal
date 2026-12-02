@@ -29,6 +29,7 @@ from narwhal.runtime.kubernetes_api import (
     Unavailable,
 )
 
+from ..launch_engine.evidence import write_json
 from ..launch_engine.kubernetes import MODEL_VOLUME_SOURCES, SIDECAR_IMAGE_ENV
 from ..pipeline import run_record
 from ..pipeline.runner import Decision, check_directory, stage_result
@@ -50,13 +51,15 @@ from ..spec.fleet_resource import (
     stage_condition,
 )
 from ..spec.inputs import InputError
-from . import cluster, jobs, placement, rollout, target
+from . import cluster, jobs, placement, rollout
 from . import export as kubernetes_export
 from . import fleet as kubernetes_fleet
 from . import inputs as k8s_inputs
 from .cluster import Cluster, KubectlCluster
 from .graph import KUBERNETES_GRAPH
-from .target import FLEET, KubernetesDeployment
+from .target import credentials, gate_runs
+from .target import deployment as target
+from .target.deployment import FLEET, KubernetesDeployment
 
 FLEET_FILE = "kubernetes-fleet.json"
 KUBECTL_LOGS = "kubectl"
@@ -65,7 +68,7 @@ LOCAL_ONLY = (FLEET_FILE, "kubernetes-export.json", run_record.LOCK, KUBECTL_LOG
 NEVER_EXPORTED = (
     run_record.LOCK,
     run_record.SALT,
-    target.CREDENTIAL_FILE,
+    credentials.CREDENTIAL_FILE,
     "controller-key-check.json",
 )
 RUNS = "runs"
@@ -80,7 +83,7 @@ _PLACEHOLDER_UID = "00000000-0000-4000-8000-000000000000"
 EXPORT_LOG_BYTES = kubernetes_export.EXPORT_LOG_BYTES
 EXPORT_RESERVE = kubernetes_export.EXPORT_RESERVE
 EXPORT_SECONDS = kubernetes_export.EXPORT_SECONDS
-EXPORT_WAIT_SECONDS = EXPORT_SECONDS + 2 * target.GRACE_SECONDS
+EXPORT_WAIT_SECONDS = EXPORT_SECONDS + 2 * gate_runs.GRACE_SECONDS
 # Seconds the annotation may hold another nonce before the request counts as replaced.
 REPLACED_SECONDS = 30.0
 REPLACED = "another request replaced this one before the controller took it"
@@ -529,7 +532,7 @@ class Session:
             "uid": metadata["uid"],
             "context": self.env.get(k8s_inputs.CONTEXT, ""),
         }
-        target._private(self.directory / FLEET_FILE, document)
+        write_json(self.directory / FLEET_FILE, document)
 
     def live(self) -> dict[str, Any] | None:
         return self.ws.get(FLEET, NAME)
@@ -896,7 +899,7 @@ class Session:
                 and reference.get("controller") is True
                 for reference in metadata.get("ownerReferences") or []
             )
-            or (metadata.get("labels") or {}).get(target.JOB_NAME_LABEL) != name
+            or (metadata.get("labels") or {}).get(gate_runs.JOB_NAME_LABEL) != name
         ):
             raise ExportError(f"pod {pod_name} is not the pod of export Job {name}")
         log = self.ws.log(pod_name, kubernetes_export.EXPORT)

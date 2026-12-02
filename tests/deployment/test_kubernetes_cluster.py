@@ -9,7 +9,7 @@ from typing import ClassVar
 import httpx2
 
 from narwhal.deployment.kubernetes import objects as kubernetes_objects
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.spec import fleet_resource
 from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,

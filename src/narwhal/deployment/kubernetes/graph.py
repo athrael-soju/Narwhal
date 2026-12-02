@@ -276,3 +276,5 @@ FACTS = (
 )
 
 KUBERNETES_GRAPH = StageGraph(SCOPES, RELATIONS, STAGES, FACTS)
+
+LAST_STAGE = "router-start"

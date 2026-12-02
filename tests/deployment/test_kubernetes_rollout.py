@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes.target import routers as target_routers
 from tests.deployment.kubernetes_cluster import (
     DEPLOYMENT,
     NAMESPACE,
@@ -55,7 +55,7 @@ class RolloutTests(KubernetesTest):
         return released
 
     def routers(self) -> dict[str, str]:
-        return {name: self.rig.pods[name]["metadata"]["uid"] for name in kubernetes_target.ROUTERS}
+        return {name: self.rig.pods[name]["metadata"]["uid"] for name in target_routers.ROUTERS}
 
     def test_router_start_passes_on_the_router_pods_of_a_new_fleet_file(self):
         self.assertEqual(self.deploy("run")[0], 0)
@@ -73,7 +73,7 @@ class RolloutTests(KubernetesTest):
         router = self.rig.store.get(STATEFUL_SET, NAMESPACE, objects.ROUTER_SET)
         revision = router["status"]["updateRevision"]
         self.assertEqual(router["status"]["currentRevision"], revision)
-        for name in kubernetes_target.ROUTERS:
+        for name in target_routers.ROUTERS:
             labels = self.rig.pods[name]["metadata"]["labels"]
             self.assertEqual(labels["controller-revision-hash"], revision)
 
@@ -90,7 +90,7 @@ class RolloutTests(KubernetesTest):
         elected: list[bool] = []
 
         def elect() -> None:
-            pods = [self.rig.pods.get(name) for name in kubernetes_target.ROUTERS]
+            pods = [self.rig.pods.get(name) for name in target_routers.ROUTERS]
             rolled = all(
                 pod is not None
                 and pod["metadata"]["uid"] != stale[1]

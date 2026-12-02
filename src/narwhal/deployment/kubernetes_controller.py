@@ -57,6 +57,7 @@ from .kubernetes import (
 from .kubernetes import (
     fleet as kubernetes_fleet,
 )
+from .kubernetes import graph
 from .kubernetes import inputs as k8s_inputs
 from .kubernetes import jobs as kubernetes_jobs
 from .kubernetes import (
@@ -64,16 +65,16 @@ from .kubernetes import (
 )
 from .kubernetes import placement as kubernetes_placement
 from .kubernetes import rollout as kubernetes_rollout
-from .kubernetes import (
-    target as kubernetes_target,
-)
 from .kubernetes.cluster import Cluster
 from .kubernetes.export import EXPORT_REQUEST
 from .kubernetes.fleet import FLEET_REQUEST
 from .kubernetes.graph import KUBERNETES_GRAPH
 from .kubernetes.objects import Owner, controlled
 from .kubernetes.placement import EngineNodes
-from .kubernetes.target import FLEET, KubernetesDeployment
+from .kubernetes.target import credentials, gate_runs
+from .kubernetes.target import deployment as kubernetes_target
+from .kubernetes.target import nodes as target_nodes
+from .kubernetes.target.deployment import FLEET, KubernetesDeployment
 from .pipeline import run_record, stages
 from .pipeline.deploy_graph import ENGINE
 from .pipeline.run_record import (
@@ -559,7 +560,7 @@ def progress(
         entry["status"] == PASSED for entry in entries if entry["stage"] in order
     ) and bool(entries)
     checked = len(_checked(record, engines_stopped_at))
-    router = [entry for entry in entries if entry["stage"] == kubernetes_target.LAST_STAGE]
+    router = [entry for entry in entries if entry["stage"] == graph.LAST_STAGE]
     serves = (PASSED, RUNNING) if was_serving else (PASSED,)
     serving = (
         not stopped
@@ -1301,7 +1302,7 @@ class Controller:
                 deployment = self._deployment(directory, self._env(fleet))
                 self._fleet_answer(fleet, {"nonce": request.nonce, "verb": request.verb})
                 started = datetime.now(UTC).isoformat()
-                document = deployment.fleet_request(
+                document = deployment.routers.fleet_request(
                     request.nonce, request.verb, request.engines, request.deadline_s
                 )
             except (
@@ -1411,7 +1412,7 @@ class Controller:
         """
         pods = [
             pod
-            for pod in self.client.list(POD, labels={kubernetes_target.JOB_NAME_LABEL: name}).items
+            for pod in self.client.list(POD, labels={gate_runs.JOB_NAME_LABEL: name}).items
             if any(
                 reference.get("kind") == "Job"
                 and reference.get("uid") == uid
@@ -1966,7 +1967,7 @@ class Controller:
                     reuse_from=self._reuse_source(spec, uid),
                 )
             finally:
-                if deployment.key_checked_at is not None and directory.exists():
+                if deployment.credentials.key_checked_at is not None and directory.exists():
                     _write_private(
                         directory,
                         KEY_CHECK_FILE,
@@ -1996,7 +1997,7 @@ class Controller:
             return _Outcome(retrying=str(exc))
         except RunLocked as exc:
             return _Outcome(retrying=str(exc))
-        except kubernetes_target.KeyRefused as exc:
+        except credentials.KeyRefused as exc:
             message = "; ".join(exc.problems)
             self._key_refused[uid] = (generation, _requested(fleet), message)
             return _Outcome(stalled=(INPUT_REFUSED, message))
@@ -2018,11 +2019,11 @@ class Controller:
         A failed write keeps what was there, and the next pass writes it again.
         """
         try:
-            deployment.publish_deployment_status(self.settings.fleet)
+            deployment.routers.publish_deployment_status(self.settings.fleet)
         except (KubernetesError, OSError, ValueError, LookupError, TypeError) as exc:
             log.warning("the deployment status was not written: %s", exc)
         try:
-            deployment.publish_sidecar_targets()
+            deployment.routers.publish_sidecar_targets()
         except (KubernetesError, OSError, ValueError, LookupError, TypeError) as exc:
             log.warning("the sidecar targets were not written: %s", exc)
 
@@ -2116,10 +2117,8 @@ class Controller:
             stalled = _condition(STALLED, False, "Ready", "every stage passed")
             reconciling = _condition(RECONCILING, False, "Ready", "every stage passed")
             message = f"every stage up to {found.stage} passed"
-            if spec.get("until") and spec["until"] != kubernetes_target.LAST_STAGE:
-                message += (
-                    f"; spec.until stops the run there, before {kubernetes_target.LAST_STAGE}"
-                )
+            if spec.get("until") and spec["until"] != graph.LAST_STAGE:
+                message += f"; spec.until stops the run there, before {graph.LAST_STAGE}"
             ready_condition = _condition(READY, True, "Passed", message)
         else:
             stalled = _condition(STALLED, False, "Reconciling", "a pass is under way")
@@ -2208,7 +2207,7 @@ class Controller:
         """Return the tree discover pinned for a fleet that sets none, or None."""
         if directory is None or (spec.get("engines") or {}).get("model", {}).get("treeSha256"):
             return None
-        found = _read_private(directory / kubernetes_target.TREE_PIN_FILE)
+        found = _read_private(directory / target_nodes.TREE_PIN_FILE)
         tree = (found or {}).get("tree_sha256")
         return tree if isinstance(tree, str) and kubernetes_target.HEX64.fullmatch(tree) else None
 

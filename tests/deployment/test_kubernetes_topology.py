@@ -18,12 +18,14 @@ from unittest.mock import patch
 
 from narwhal.deployment.capacity import fabric
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
+from narwhal.deployment.kubernetes import inputs as kubernetes_inputs
 from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import placement as kubernetes_placement
 from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
-from narwhal.deployment.kubernetes import target as kubernetes_target
 from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.kubernetes.target import nodes as kubernetes_nodes
 from narwhal.deployment.launch_engine.accelerators import HCA_COUNTERS_MISSING
 from narwhal.deployment.launch_engine.plan import model_facts
 from narwhal.deployment.spec import fleet_resource
@@ -42,7 +44,7 @@ from tests.deployment.kubernetes_cluster import (
 from tests.deployment.kubernetes_deploys import DERIVED, KubernetesTest
 
 # The rig replaces the records that discover writes, so a test calls the method itself.
-WRITE_RECORDS = kubernetes_target.KubernetesDeployment._write_records
+WRITE_RECORDS = kubernetes_nodes.Nodes._write_records
 
 
 class PodProbeTests(unittest.TestCase):
@@ -108,7 +110,7 @@ class TransportTests(unittest.TestCase):
 
     def problems(self, env: dict[str, str]) -> list[str]:
         env = kubernetes_target.target_env(env)
-        return kubernetes_target.transport_problems(env, kubernetes_target.engine_nodes(env))
+        return kubernetes_inputs.transport_problems(env, kubernetes_target.engine_nodes(env))
 
     def test_engines_on_one_node_take_ucx_tcp_and_need_no_rdma_resource(self):
         env = kubernetes_target.target_env(self.env(("gpu-a", "gpu-a")))
@@ -228,7 +230,7 @@ class DerivedTopologyTests(KubernetesTest):
             f"engine-{n}.{fleet_resource.ENGINE_SERVICE}.{NAMESPACE}.svc:{9000 + n}"
             for n in (1, 2, 3)
         ]
-        self.assertEqual(deployment.publish_sidecar_targets(), addresses)
+        self.assertEqual(deployment.routers.publish_sidecar_targets(), addresses)
         live = self.rig.store.get(CONFIG_MAP, NAMESPACE, objects.SIDECAR_TARGETS)
         self.assertEqual(
             json.loads(live["data"][objects.SIDECAR_TARGETS_KEY]), [{"targets": addresses}]
@@ -472,7 +474,7 @@ class DerivedTopologyTests(KubernetesTest):
         access = json.loads(self.record_file("access", "access.json"))
         self.assertEqual(access["gpu_resource"], GPU)
         derived = self.record_file("discover", f"config/{kubernetes_placement.TOPOLOGY_ENV}")
-        self.assertIn(f"{kubernetes_target.GPU_RESOURCE}={GPU}", derived)
+        self.assertIn(f"{kubernetes_inputs.GPU_RESOURCE}={GPU}", derived)
 
     def test_the_engines_request_the_gpu_resource_access_found(self):
         self.without_gpu_resource()
@@ -480,7 +482,7 @@ class DerivedTopologyTests(KubernetesTest):
         self.assertEqual(code, 0, result)
         for entry in self.entries("prepare"):
             role = unpack(self.rig.inputs[entry["name"]])[".env"]
-            self.assertIn(f"export {kubernetes_target.GPU_RESOURCE}={GPU}\n".encode(), role)
+            self.assertIn(f"export {kubernetes_inputs.GPU_RESOURCE}={GPU}\n".encode(), role)
 
     def test_nodes_that_offer_two_gpu_resources_need_the_fleet_to_name_one(self):
         found = copy.deepcopy(self.rig.store.get(cluster_kinds.NODE, None, "gpu-c"))
@@ -537,12 +539,12 @@ class DerivedTopologyTests(KubernetesTest):
         stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
         code, result = self.deploy("run", "--until", "discover")
         self.assertEqual(code, 0, result)
-        pin = json.loads((self.run / kubernetes_target.TREE_PIN_FILE).read_text())
+        pin = json.loads((self.run / kubernetes_nodes.TREE_PIN_FILE).read_text())
         self.assertEqual(pin["tree_sha256"], TREE)
         derived = self.topology()["derived"]
         for n in range(1, 5):
             self.assertEqual(derived[f"NARWHAL_NODE_{n}_MODEL_TREE_SHA256"], TREE)
-        self.assertEqual(self.deployment().pinned_tree(), TREE)
+        self.assertEqual(self.deployment().nodes.pinned_tree(), TREE)
         self.trees({"gpu-b": "1" * 64})
         with patch.object(kubernetes_target.provenance, "source_digest", return_value="9" * 64):
             code, result = self.deploy("run", "--until", "discover")
@@ -565,7 +567,7 @@ class DerivedTopologyTests(KubernetesTest):
             ),
             self.assertRaisesRegex(RuntimeError, "stop"),
         ):
-            WRITE_RECORDS(deployment, SimpleNamespace(directory=self.root), {})
+            WRITE_RECORDS(deployment.nodes, SimpleNamespace(directory=self.root), {})
         self.assertEqual(said, ["discover: " + skipped[0]])
 
     def test_discover_pins_no_tree_the_nodes_disagree_on(self):
@@ -581,7 +583,7 @@ class DerivedTopologyTests(KubernetesTest):
         code, result = self.deploy("run", "--until", "discover")
         self.assertNotEqual(code, 0)
         self.assertIn("the engine nodes hold different checkpoint trees", json.dumps(result))
-        self.assertFalse((self.run / kubernetes_target.TREE_PIN_FILE).exists())
+        self.assertFalse((self.run / kubernetes_nodes.TREE_PIN_FILE).exists())
 
     def test_a_discover_that_fails_after_inspecting_the_tree_pins_none(self):
         self.without_nodes(nodeCount=2)
@@ -596,12 +598,12 @@ class DerivedTopologyTests(KubernetesTest):
         code, result = self.deploy("run", "--until", "discover")
         self.assertNotEqual(code, 0)
         self.assertIn("already in use on node gpu-b", json.dumps(result))
-        self.assertFalse((self.run / kubernetes_target.TREE_PIN_FILE).exists())
+        self.assertFalse((self.run / kubernetes_nodes.TREE_PIN_FILE).exists())
         self.rig.listening.clear()
         self.trees({"gpu-a": "1" * 64, "gpu-b": "1" * 64})
         code, result = self.deploy("run", "--until", "discover")
         self.assertEqual(code, 0, result)
-        self.assertEqual(self.deployment().pinned_tree(), "1" * 64)
+        self.assertEqual(self.deployment().nodes.pinned_tree(), "1" * 64)
 
 
 MODEL_TOKEN = "hf_model_token_value_for_the_job_only"

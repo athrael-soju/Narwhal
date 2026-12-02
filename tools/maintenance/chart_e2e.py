@@ -40,7 +40,7 @@ from narwhal.config.loading import load as load_fleet
 from narwhal.deployment.kubernetes import cli as kubernetes_cli
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import placement as kubernetes_placement
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.provision.direct_engine_set import direct_values, fleet_engines
 from narwhal.deployment.spec import fleet_env, fleet_resource
 from narwhal.deployment.spec.role_env import read_environment

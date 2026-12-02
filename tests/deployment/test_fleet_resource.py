@@ -7,9 +7,11 @@ from pathlib import Path
 
 import yaml
 
+from narwhal.deployment.kubernetes import inputs
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
 from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
+from narwhal.deployment.launch_engine import kubernetes
 from narwhal.deployment.launch_engine.kubernetes import MODEL_VOLUME_SOURCES
 from narwhal.deployment.pipeline import stages
 from narwhal.deployment.provision import discovery
@@ -843,7 +845,7 @@ class ControllerDefaultTests(unittest.TestCase):
 
         env = self.env(change)
         self.assertEqual(env[fleet_resource.CONTROL_TOKEN_SECRET_ENV], "narwhal-router-token/token")
-        self.assertEqual(env[kubernetes_target.API_KEY_SECRET_ENV], "narwhal-engine-key/key")
+        self.assertEqual(env[kubernetes.API_KEY_SECRET_ENV], "narwhal-engine-key/key")
         self.assertEqual(
             kubernetes_rollout.generated_secrets(env), list(fleet_resource.GENERATED_SECRETS)
         )
@@ -878,12 +880,10 @@ class ControllerDefaultTests(unittest.TestCase):
 
         env = self.env(change)
         self.assertEqual(env[fleet_resource.NODE_COUNT_ENV], "2")
-        self.assertEqual(
-            kubernetes_target.node_choice(env), (2, {"example.com/zone": "a", "pool": "gpu"})
-        )
+        self.assertEqual(inputs.node_choice(env), (2, {"example.com/zone": "a", "pool": "gpu"}))
         for name in (fleet_resource.NODE_COUNT_ENV, fleet_resource.NODE_SELECTOR_ENV):
             self.assertEqual(k8s_inputs.fact_of(name), "cluster")
-        self.assertEqual(kubernetes_target.node_choice(self.env(lambda d: None)), (None, {}))
+        self.assertEqual(inputs.node_choice(self.env(lambda d: None)), (None, {}))
 
     def test_nodes_and_a_node_choice_are_refused_together(self) -> None:
         rule = "!has(self.nodes) || !(has(self.nodeCount) || has(self.nodeSelector))"
@@ -900,9 +900,9 @@ class ControllerDefaultTests(unittest.TestCase):
         for selector in ({"bad key!": "a"}, {"pool": "-a"}, {"a/b/c": "x"}):
             env = {fleet_resource.NODE_SELECTOR_ENV: json.dumps(selector)}
             with self.subTest(selector), self.assertRaisesRegex(ValueError, "nodeSelector"):
-                kubernetes_target.node_choice(env)
+                inputs.node_choice(env)
         with self.assertRaisesRegex(ValueError, "nodeCount"):
-            kubernetes_target.node_choice({fleet_resource.NODE_COUNT_ENV: "0"})
+            inputs.node_choice({fleet_resource.NODE_COUNT_ENV: "0"})
 
     def test_tolerations_reach_the_controller_and_rerun_access(self) -> None:
         tolerations = [

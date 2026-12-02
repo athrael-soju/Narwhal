@@ -12,7 +12,7 @@ from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import inputs as kubernetes_inputs
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.kubernetes_controller import (
     VALIDATING_ADMISSION_POLICY_BINDING,
     Settings,

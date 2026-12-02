@@ -10,10 +10,10 @@ from unittest.mock import patch
 
 from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import cluster as cluster_client
+from narwhal.deployment.kubernetes import graph, objects
 from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
-from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import placement as kubernetes_placement
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.kubernetes_controller import (
     Controller,
     Settings,
@@ -455,7 +455,7 @@ class ReconcileTests(ControllerTest):
         self.assertEqual(
             ready["message"],
             "every stage up to fleet-limits passed; spec.until stops the run there, before "
-            f"{kubernetes_target.LAST_STAGE}",
+            f"{graph.LAST_STAGE}",
         )
         self.assertEqual(self.status()["stage"], "fleet-limits")
         preflight = self.condition(fleet_resource.stage_condition("preflight"))

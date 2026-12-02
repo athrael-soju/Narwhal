@@ -18,9 +18,10 @@ from ..dev.deploy_commands import local_command
 from . import remote
 from .capacity import fabric
 from .kubernetes import cli as kubernetes_cli
-from .kubernetes import target as kubernetes_target
+from .kubernetes import graph
 from .kubernetes.commands import CLUSTER_COMMANDS
 from .kubernetes.graph import KUBERNETES_GRAPH
+from .kubernetes.target import deployment as kubernetes_target
 from .pipeline import action_env, run_record, supervision
 from .pipeline.action_env import ATTACH_ACTIONS
 from .pipeline.command_rows import RUNS, default_run, invalid
@@ -296,7 +297,7 @@ def add_commands(commands: Any) -> None:
                     metavar="STAGE",
                     help=f"stop after this stage (default: {stage_run.LAST_STAGE}, "
                     f"{TRIAL_STAGE} with --trial, or "
-                    f"{kubernetes_target.LAST_STAGE} with --target kubernetes)",
+                    f"{graph.LAST_STAGE} with --target kubernetes)",
                 )
                 action.add_argument(
                     "--trial",

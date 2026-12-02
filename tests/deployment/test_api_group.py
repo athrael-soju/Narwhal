@@ -29,9 +29,7 @@ from narwhal.deployment.kubernetes import (
 from narwhal.deployment.kubernetes import (
     objects as kubernetes_objects,
 )
-from narwhal.deployment.kubernetes import (
-    target as kubernetes_target,
-)
+from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.spec import fleet_resource
 from narwhal.runtime import kubernetes_lease

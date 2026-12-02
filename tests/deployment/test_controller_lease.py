@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from narwhal.deployment import kubernetes_controller
 from narwhal.deployment.kubernetes import objects
-from narwhal.deployment.kubernetes import target as kubernetes_target
+from narwhal.deployment.kubernetes.target import gate_runs
 from narwhal.deployment.kubernetes_controller import (
     VALIDATING_ADMISSION_POLICY_BINDING,
     Controller,
@@ -424,7 +424,7 @@ class LeaseTests(ControllerTest):
                 self.rig.calls["logs refused"] += 1
                 self.rig.hold = set()
                 self.store.fail(
-                    "logs", POD, code=403, message="forbidden", times=kubernetes_target.LOG_TRIES
+                    "logs", POD, code=403, message="forbidden", times=gate_runs.LOG_TRIES
                 )
 
         self.rig.on_tick = refuse_logs
