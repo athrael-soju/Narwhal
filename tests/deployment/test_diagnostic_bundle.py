@@ -474,6 +474,16 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn(b"endpoint-credential", result)
         self.assertIn(b"CUSTOM_VALUE", result)
 
+    def test_a_bundle_redacts_more_than_a_command_result(self):
+        with patch.dict(os.environ, {"CUSTOM_VALUE": "endpoint-credential"}):
+            result = bundle.Redactor(True).body(
+                b'{"x_env":"CUSTOM_VALUE","detail":"endpoint-credential","ratio_token":3.8,'
+                b'"note":"sent basic header-value"}'
+            )
+        for value in (b"endpoint-credential", b"3.8", b"header-value"):
+            self.assertNotIn(value, result)
+        self.assertIn(b"CUSTOM_VALUE", result)
+
     def test_known_secret_cannot_disable_sensitive_field_detection(self):
         with patch.dict(os.environ, {"TEST_TOKEN": "password"}):
             redactor = bundle.Redactor(True)

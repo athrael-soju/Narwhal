@@ -17,9 +17,13 @@ from narwhal.observability.stack.start.services import PROMETHEUS_IMAGE, PROMETH
 from tests.tools import required
 
 MAJOR = PROMETHEUS_VERSION.split(".")[0]
+CHECK_TIMEOUT_S = 30
 RUN_TIMEOUT_S = 120
 UNAVAILABLE = f"the {PROMETHEUS_IMAGE} image and a promtool {MAJOR}.x are unavailable"
-STALLED = f"Docker stalled checking or running {PROMETHEUS_IMAGE}"
+STALLED = (
+    f"Docker did not check {PROMETHEUS_IMAGE} within {CHECK_TIMEOUT_S} seconds "
+    f"or run promtool within {RUN_TIMEOUT_S} seconds"
+)
 
 # The shipped alert rules, as the rule tests that load them name them.
 ALERT_FILES = {"alerts.yml": artifacts.BASE / "prometheus-alerts.yml"}
@@ -37,7 +41,7 @@ def _docker_image() -> bool:
             ["docker", "image", "inspect", PROMETHEUS_IMAGE],
             capture_output=True,
             check=False,
-            timeout=30,
+            timeout=CHECK_TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:
         STALL["stalled"] = True
@@ -61,7 +65,10 @@ def _local_promtool() -> str | None:
 
 def _source() -> str | None:
     if "promtool" not in FOUND:
-        FOUND["promtool"] = "docker" if _docker_image() else _local_promtool()
+        if _docker_image():
+            FOUND["promtool"] = "docker"
+        else:
+            FOUND["promtool"] = None if STALL["stalled"] else _local_promtool()
     return FOUND["promtool"]
 
 

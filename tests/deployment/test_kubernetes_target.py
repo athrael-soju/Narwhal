@@ -4318,6 +4318,25 @@ class FailureReportTests(unittest.TestCase):
         self.assertNotIn("hunter2", cause)
         self.assertNotIn("abc", cause)
 
+    def test_a_tool_line_redacts_values_assigned_to_credential_names(self):
+        for assignment in (
+            "SECRET_KEY=v-1",
+            "PGPASSWORD=v-1",
+            "HF_KEY=v-1",
+            "accessToken=v-1",
+            "clientSecret=v-1",
+            "DB_PASSWORD=pa'ss\"v-1",
+            "DB_PASSWORD='v'-1",
+        ):
+            with self.subTest(assignment=assignment):
+                cause = kubernetes_target.failure_cause(
+                    f"Error: {assignment} rejected\nnarwhal-gate: sh exited with status 1\n"
+                )
+                assert cause is not None
+                self.assertNotIn("v-1", cause)
+                self.assertNotIn("-1", cause)
+                self.assertIn("[REDACTED] rejected", cause)
+
     def test_a_failed_profile_names_its_fit_error_not_the_wrappers_exit(self):
         output = (
             "narwhal-profile: profile fleet /narwhal-state/fleet.json: n2: prefill median fit "

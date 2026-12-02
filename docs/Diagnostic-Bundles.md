@@ -73,7 +73,7 @@ By default, the bundle excludes `journal.jsonl` and `completion.json`. It replac
 In either mode, credential redaction covers the values in:
 
 - recognised credential fields in snake case or camel case, such as `engine_key` and `engineKey`, authorization headers, URL credentials, credential query parameters, and launch arguments
-- values assigned to credential names, such as `NARWHAL_ENGINE_API_KEY=<value>`
+- values assigned to names that end in a credential word, such as `NARWHAL_ENGINE_API_KEY=<value>` or `PGPASSWORD=<value>`
 - `*_env` references in selected JSON sources
 - environment variables whose names identify credentials, matching a value shorter than four characters only as a whole word
 

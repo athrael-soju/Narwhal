@@ -19,12 +19,20 @@ _CREDENTIAL_FIELD = re.compile(rf"(?:^|[_-]){_CREDENTIAL_WORD}$", re.I)
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _URL_CREDENTIALS = re.compile(r"(?i)(https?://)[^/@\s]+@")
 _BEARER = re.compile(r"(?i)\b(bearer\s+)[^\s\"']+")
-_BASIC = re.compile(r"(?i)\b(authorization[\"']?\s*[:=]\s*[\"']?basic\s+)[^\s\"']+")
-_QUERY = re.compile(r"(?i)([?&](?:api[_-]?key|token|password|secret|credential)=)[^&\s\"']+")
-# A name that ends in a credential word, then `=` and a value, quoted or up to whitespace.
-_ASSIGNED = re.compile(
-    rf"(?i)(?<![\w-])((?:[\w-]*[_-])?{_CREDENTIAL_WORD}=)(?:\"([^\"]*)\"|'([^']*)'|(\S+))"
+# A basic value follows an authorization label or a capitalised `Basic`, so prose keeps "basic".
+_BASIC = re.compile(
+    r"(?i:(\bauthorization[\"']?\s*[:=,]\s*[\"']?basic\s+))[^\s\"']+|(\b(?:Basic|BASIC)\s+)[^\s\"']+"
 )
+_QUERY = re.compile(r"(?i)([?&](?:api[_-]?key|token|password|secret|credential)=)[^&\s\"']+")
+# A name ending in a credential word, in any case and with or without a separator, then `=`
+# and a value. A plural such as `max_tokens` is no credential name.
+_ASSIGNED = re.compile(
+    r"(?i)(?<![\w-])([\w-]*?(?:key|token|passwords?|passwd|secret|credentials?|authorization)=)"
+    r"((?:\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s\"']|[\"'])+)"
+)
+_QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
+_NUMBER = re.compile(r"\d+\.\d+")
+_CLOSING = re.compile(r"[)\]},;]*")
 # A secret this short also appears inside ordinary words, so only a whole word is one.
 _SHORT = 4
 
@@ -40,8 +48,19 @@ def credential_field(name: str) -> bool:
 
 
 def _assigned(match: re.Match[str]) -> str:
-    quote = '"' if match[2] is not None else "'" if match[3] is not None else ""
-    return f"{match[1]}{quote}{REDACTED}{quote}"
+    value = match[2]
+    if _NUMBER.fullmatch(value):
+        # A ratio such as `chars_per_token=3.8`; a credential field keeps a float too.
+        return match[0]
+    quoted = _QUOTED.match(value)
+    if quoted and _CLOSING.fullmatch(value[quoted.end() :]):
+        # A quoted value ends at its quote, before the brackets or commas that close it.
+        return f"{match[1]}{value[0]}{REDACTED}{value[0]}{value[quoted.end() :]}"
+    return match[1] + REDACTED
+
+
+def _basic(match: re.Match[str]) -> str:
+    return (match[1] or match[2]) + REDACTED
 
 
 class Redactor:
@@ -53,7 +72,8 @@ class Redactor:
 
     # Whether every `*_env` field names a credential, or only one whose name says so.
     every_env_reference = False
-    # Whether a credential field holds a credential whatever its type, or only as text.
+    # Whether a credential field's float or boolean is a credential too, as in a ratio such
+    # as `chars_per_token`.
     every_field_type = False
 
     def __init__(self, extra: Iterable[str] = ()) -> None:
@@ -92,14 +112,15 @@ class Redactor:
                 value = value.replace(secret, REDACTED)
         value = _URL_CREDENTIALS.sub(r"\1" + REDACTED + "@", value)
         value = _BEARER.sub(r"\1" + REDACTED, value)
-        value = _BASIC.sub(r"\1" + REDACTED, value)
+        value = _BASIC.sub(_basic, value)
         value = _QUERY.sub(r"\1" + REDACTED, value)
         return _ASSIGNED.sub(_assigned, value)
 
     def value(self, value: Any, keep: Callable[[str, str], bool] | None = None) -> Any:
         """Return the document `value` with its credentials redacted.
 
-        A credential field and the argument after a credential option become `[REDACTED]`, and
+        A credential field, unless it holds a float or a boolean, and the argument after a
+        credential option become `[REDACTED]`, and
         every other string passes through `text`. A `*_env` field keeps the variable's name,
         and so does a string field for which `keep(key, text)` is true.
         """
@@ -111,7 +132,7 @@ class Redactor:
                 ):
                     result[key] = item
                 elif credential_field(str(key)) and (
-                    self.every_field_type or isinstance(item, str)
+                    self.every_field_type or not isinstance(item, float | bool)
                 ):
                     result[key] = REDACTED
                 else:
