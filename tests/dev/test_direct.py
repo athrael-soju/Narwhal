@@ -21,7 +21,7 @@ from narwhal.deployment.direct_start import DirectEngine, NominalFigures, measur
 from narwhal.dev import direct, launch, lifecycle, template
 from narwhal.dev.template import _check_free_ports
 from narwhal.profiling.store import ProfileStore
-from tests.deployment.dev_instances import DirectInstance, Simulated, free_port_base
+from tests.dev.instances import DirectInstance, Simulated, free_port_base
 
 VERSION = "version: 1.0.0-dev (build 12365, commit ae93877c8)\nbuilt with a compiler\n"
 
