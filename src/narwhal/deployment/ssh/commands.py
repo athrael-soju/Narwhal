@@ -74,6 +74,7 @@ from . import target as stage_run
 from . import trial as capacity
 
 # On Kubernetes the fleet controller runs the graph, so only the SSH target runs it in this process.
+TARGETS: dict[str, Any] = {"ssh": stage_run}
 
 
 FIRST_RUN = (
@@ -395,7 +396,7 @@ def check_signature(args: argparse.Namespace) -> None:
 
 
 def _until(args: argparse.Namespace) -> str:
-    return until_stage(args, str(stage_run.LAST_STAGE))
+    return until_stage(args, str(TARGETS[args.target].LAST_STAGE))
 
 
 def _deployment(args: argparse.Namespace, env: dict[str, str], *, dry: bool = False) -> Any:
@@ -408,7 +409,7 @@ def _deployment(args: argparse.Namespace, env: dict[str, str], *, dry: bool = Fa
         return stage_run.Deployment(
             directory, env, dry=dry, trial=trial, release=release, concurrency=concurrency
         )
-    return stage_run.Deployment(directory, env, dry=dry)
+    return TARGETS[args.target].Deployment(directory, env, dry=dry)
 
 
 def _inputs(args: argparse.Namespace, env: dict[str, str]) -> dict[str, Any] | None:
@@ -420,9 +421,9 @@ def _inputs(args: argparse.Namespace, env: dict[str, str]) -> dict[str, Any] | N
                 args.trial_snapshot = capacity.snapshot(args.trial) if args.trial else None
             except ValueError as error:
                 raise deploy_inputs.InputError([str(error)]) from None
-            inputs: dict[str, Any] = ssh_inputs.inputs(env, args.trial_snapshot)
+            inputs: dict[str, Any] = stage_run.inputs(env, args.trial_snapshot)
         else:
-            inputs = ssh_inputs.inputs(env)
+            inputs = TARGETS[args.target].inputs(env)
         return inputs
     except deploy_inputs.InputError as error:
         terms = fleet_spec.terms if args.target == "ssh" else fleet_resource.fleet_terms
@@ -1078,9 +1079,10 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
 def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
     directory = args.run.resolve()
     locked = False
+    target = TARGETS[args.target]
     console = _console(args)
     said: list[str] = []
-    deployment = stage_run.Deployment(directory, env)
+    deployment = target.Deployment(directory, env)
     checking = None
     if console is not None:
         deployment.announce = said.append
@@ -1100,7 +1102,7 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
     except RunLocked as error:
         locked = True
         print(f"{error}; reporting without recording restarts", file=sys.stderr)
-        deployment = stage_run.Deployment(directory, env, dry=True)
+        deployment = target.Deployment(directory, env, dry=True)
         if console is not None:
             deployment.announce = said.append
         record, checks = inspect(deployment, False)
@@ -1158,9 +1160,10 @@ def _strays(deployment: Any) -> tuple[list[dict[str, Any]] | None, list[str]]:
 
 def _down(args: argparse.Namespace, env: dict[str, str]) -> int:
     directory = args.run.resolve()
-    deployment = stage_run.Deployment(
-        directory, env, concurrency=args.concurrency or stage_run.CONCURRENCY
+    options = (
+        {"concurrency": args.concurrency or stage_run.CONCURRENCY} if args.target == "ssh" else {}
     )
+    deployment = TARGETS[args.target].Deployment(directory, env, **options)
     if (console := _console(args)) is not None:
         deployment.reporter = stopping = progress.Stopping(console)
         with stopping.shown():

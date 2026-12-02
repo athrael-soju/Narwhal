@@ -155,6 +155,7 @@ from .inputs import (
     tolerations,
     transport_problems,
 )
+from .inputs import inputs as inputs
 from .objects import GateJob, Owner, controlled
 
 TARGET = "kubernetes"

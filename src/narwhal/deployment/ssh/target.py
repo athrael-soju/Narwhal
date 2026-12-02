@@ -91,6 +91,7 @@ from ..runner import (
 )
 from . import trial as capacity
 from .inputs import DESTINATIONS, Pair, pair, paired, placed
+from .inputs import inputs as inputs
 
 LAST_STAGE = "monitoring"
 # `hosts.STARTUPS` keeps logins under sshd's MaxStartups, whatever this value is.
