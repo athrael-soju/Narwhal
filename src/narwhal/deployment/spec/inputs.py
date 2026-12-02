@@ -21,7 +21,7 @@ from ...profiling.calibration import MIN_SAMPLES_PER_GROUP
 from .. import model_fetch
 from ..capacity import feasibility
 from ..capacity.fabric_budget import WORKLOAD
-from ..pipeline.runner import StageContext
+from ..pipeline.runner.context import StageContext
 from . import router_settings
 from .role_env import ROUTER_OPTIONAL
 

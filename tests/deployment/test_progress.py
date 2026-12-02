@@ -23,7 +23,8 @@ from narwhal.deployment.pipeline.deploy_graph import (
     TRANSFER_MEASUREMENT,
     WORKSTATION,
 )
-from narwhal.deployment.pipeline.runner import Decision, Observer, Runner, StageFailed
+from narwhal.deployment.pipeline.runner.contract import Decision, Observer, StageFailed
+from narwhal.deployment.pipeline.runner.runner import Runner
 from narwhal.deployment.ssh.target import routers
 from tests.deployment import fleet_files, runner_harness
 from tests.deployment.deploy_hosts import Fleet, one_host

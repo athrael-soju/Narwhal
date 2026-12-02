@@ -25,8 +25,8 @@ from narwhal.deployment.kubernetes import objects as kubernetes_objects
 from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine import checkpoint
 from narwhal.deployment.model_fetch import FetchError, Source
-from narwhal.deployment.pipeline import runner
 from narwhal.deployment.pipeline.deploy_graph import DEPLOY_GRAPH
+from narwhal.deployment.pipeline.runner import contract
 from narwhal.deployment.spec import fleet_resource, inputs, release_manifest
 from narwhal.deployment.spec import inputs as deploy_inputs
 from narwhal.deployment.ssh.target import deployment as deploy
@@ -826,10 +826,10 @@ class StageTests(unittest.TestCase):
         deployment.release = deploy_hosts.manifest()
         host_image = deployment.release.images[release_manifest.HOST].digest
 
-        def images(self: deploy.Deployment, context: Any) -> runner.Outcome:
+        def images(self: deploy.Deployment, context: Any) -> contract.Outcome:
             found = {"host": context.instance, "images": {release_manifest.HOST: host_image}}
             write_private(context.directory / deploy.images.EVIDENCE, json.dumps(found).encode())
-            return runner.Outcome({"host_images": found})
+            return contract.Outcome({"host_images": found})
 
         wrap = getattr(self, "wrap", None) or patch.object(
             deploy.remote, "in_image", lambda container, script: script

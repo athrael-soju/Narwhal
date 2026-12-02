@@ -17,10 +17,8 @@ from ...pipeline import target_stages
 from ...pipeline.deploy_graph import (
     ROUTER,
 )
-from ...pipeline.runner import (
-    Outcome,
-    StageContext,
-)
+from ...pipeline.runner.context import StageContext
+from ...pipeline.runner.contract import Outcome
 from ...spec.inputs import (
     node_number,
     settings,

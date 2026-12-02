@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ...pipeline import run_record, stages
-from ...pipeline.runner import check_directory
+from ...pipeline.runner.contract import check_directory
 from .log import log
 
 RUNS = "runs"

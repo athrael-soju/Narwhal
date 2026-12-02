@@ -16,7 +16,8 @@ from ..launch_engine.backend import cache_capture, launcher, transfer_measuremen
 from ..spec import router_settings
 from ..spec.inputs import Settings, limits_slo, node_number
 from .deploy_graph import CACHE_CAPTURE, MODEL_FETCH, TRANSFER_MEASUREMENT
-from .runner import Outcome, StageContext
+from .runner.context import StageContext
+from .runner.contract import Outcome
 
 # The files fleet-limits writes for the routers: the fleet file, then what it names.
 LIMITS_FILES = (

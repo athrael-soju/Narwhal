@@ -11,10 +11,8 @@ from narwhal.files import write_private
 from ... import balancer, remote
 from ...pipeline import supervision
 from ...pipeline.commands import RemoteError
-from ...pipeline.runner import (
-    Outcome,
-    StageContext,
-)
+from ...pipeline.runner.context import StageContext
+from ...pipeline.runner.contract import Outcome
 from ...provision import images
 from ...spec.inputs import (
     MONITORING,

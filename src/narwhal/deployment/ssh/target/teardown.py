@@ -9,9 +9,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from ...pipeline import supervision
-from ...pipeline.runner import (
-    check_directory,
-)
+from ...pipeline.runner.contract import check_directory
 from ...provision import images
 from ...spec.hosts import SSH, Host, parallel
 

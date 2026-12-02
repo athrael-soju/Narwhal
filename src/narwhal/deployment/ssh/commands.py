@@ -47,7 +47,8 @@ from ..pipeline.command_rows import until as until_stage
 from ..pipeline.commands import RemoteError, RemoteTimeout
 from ..pipeline.deploy_graph import DEPLOY_GRAPH, TRIAL_STAGE
 from ..pipeline.run_record import RunLocked
-from ..pipeline.runner import RunCancelled, StageFailed, check_source, stage_result, stale_notice
+from ..pipeline.runner.contract import RunCancelled, StageFailed, check_source, stage_result
+from ..pipeline.runner.run import stale_notice
 from ..provision import discovery
 from ..spec import deploy_init, fleet_env, fleet_spec, topology
 from ..spec import inputs as deploy_inputs

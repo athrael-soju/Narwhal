@@ -14,9 +14,7 @@ from ...pipeline import supervision
 from ...pipeline.deploy_graph import (
     ROUTER,
 )
-from ...pipeline.runner import (
-    StageContext,
-)
+from ...pipeline.runner.context import StageContext
 from ...remote import ImageShell
 from ...spec.hosts import ROUTER_ROLES, SSH, Host
 from ..inputs import paired

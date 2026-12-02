@@ -20,10 +20,8 @@ from ...launch_engine.backend import (
 )
 from ...launch_engine.evidence import write_json
 from ...pipeline import target_stages
-from ...pipeline.runner import (
-    Outcome,
-    StageContext,
-)
+from ...pipeline.runner.context import StageContext
+from ...pipeline.runner.contract import Outcome
 from ...spec.inputs import settings
 from ...spec.role_env import (
     HELPER_DIRECTORY,

@@ -37,7 +37,7 @@ from ..launch_engine.backend import engine_backend
 from ..launch_engine.plan import API_KEY_ENV as ENGINE_KEY_ENV
 from ..pipeline import supervision
 from ..pipeline.commands import stage_limit
-from ..pipeline.runner import Input
+from ..pipeline.runner.contract import Input
 from ..provision import discovery
 from ..spec import router_settings
 from ..spec.hosts import Host

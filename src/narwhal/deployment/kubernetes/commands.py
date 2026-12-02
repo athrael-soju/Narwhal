@@ -25,7 +25,7 @@ from ..pipeline.command_rows import (
     until,
 )
 from ..pipeline.run_record import RunLocked
-from ..pipeline.runner import check_directory
+from ..pipeline.runner.contract import check_directory
 from ..spec import fleet_env as spec_fleet_env
 from ..spec import fleet_resource
 from ..spec import inputs as deploy_inputs

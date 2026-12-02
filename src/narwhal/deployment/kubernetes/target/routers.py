@@ -24,12 +24,8 @@ from ...capacity import fabric
 from ...launch_engine.evidence import write_json
 from ...pipeline import deployment_status, run_record, target_stages
 from ...pipeline.run_record import PASSED
-from ...pipeline.runner import (
-    Held,
-    Outcome,
-    StageContext,
-    Unobserved,
-)
+from ...pipeline.runner.context import StageContext
+from ...pipeline.runner.contract import Held, Outcome, Unobserved
 from ...spec.fleet_resource import ROUTERS_ENV
 from .. import jobs, placement, rollout
 from .. import objects as kubernetes_objects

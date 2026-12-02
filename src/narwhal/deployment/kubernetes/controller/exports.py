@@ -20,7 +20,7 @@ from narwhal.runtime.kubernetes_api import (
 )
 
 from ...pipeline import run_record
-from ...pipeline.runner import check_directory
+from ...pipeline.runner.contract import check_directory
 from ...spec import fleet_resource
 from .. import export as kubernetes_export
 from .. import jobs as kubernetes_jobs

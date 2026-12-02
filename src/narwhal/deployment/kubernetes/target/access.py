@@ -12,9 +12,7 @@ from narwhal.runtime.kubernetes_api import (
 
 from ... import kubernetes_gate, model_fetch
 from ...launch_engine.evidence import write_json
-from ...pipeline.runner import (
-    StageContext,
-)
+from ...pipeline.runner.context import StageContext
 from ...provision import discovery
 from ...spec import fleet_resource, topology
 from .. import jobs

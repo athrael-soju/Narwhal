@@ -23,11 +23,8 @@ from ...launch_engine.evidence import CheckFailed
 from ...pipeline import deployment_status, supervision, target_stages
 from ...pipeline.commands import RemoteError, RemoteTimeout
 from ...pipeline.run_record import PASSED
-from ...pipeline.runner import (
-    Outcome,
-    Refreshed,
-    StageContext,
-)
+from ...pipeline.runner.context import StageContext
+from ...pipeline.runner.contract import Outcome, Refreshed
 from ...spec import router_settings
 from ...spec.hosts import ROUTER_ROLES, SSH, Host
 from ...spec.inputs import (

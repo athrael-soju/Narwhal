@@ -34,12 +34,8 @@ from ...launch_engine.kubernetes import (
     SIDECAR_IMAGE_ENV,
 )
 from ...launch_engine.plan import API_KEY_ENV, gpu_transport
-from ...pipeline.runner import (
-    Cancelled,
-    Interrupted,
-    Outcome,
-    StageContext,
-)
+from ...pipeline.runner.context import StageContext
+from ...pipeline.runner.contract import Cancelled, Interrupted, Outcome
 from ...provision import discovery
 from ...provision.engine_launch import check_hardware, load_launches, profiling_limits
 from ...spec import fleet_env, fleet_resource, topology

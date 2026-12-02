@@ -29,10 +29,8 @@ from ...launch_engine.kubernetes import (
     CHECKED_ANNOTATION,
     POD_RECORDS,
 )
-from ...pipeline.runner import (
-    Outcome,
-    StageContext,
-)
+from ...pipeline.runner.context import StageContext
+from ...pipeline.runner.contract import Outcome
 from ...spec import fleet_resource
 from ...spec.inputs import node_number
 from ...spec.role_env import (

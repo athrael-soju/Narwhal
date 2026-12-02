@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
-from ...pipeline.runner import Stop
+from ...pipeline.runner.contract import Stop
 
 MESSAGE_MAX = 32768
 

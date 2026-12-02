@@ -27,13 +27,9 @@ from ...pipeline.deploy_graph import (
     ROUTER_PAIR,
 )
 from ...pipeline.run_record import PASSED, key
-from ...pipeline.runner import (
-    Input,
-    Runner,
-    StageContext,
-    Unobserved,
-    check_directory,
-)
+from ...pipeline.runner.context import StageContext
+from ...pipeline.runner.contract import Input, Unobserved, check_directory
+from ...pipeline.runner.runner import Runner
 from ...provision import discovery, images
 from ...provision.reuse import Read, host_fingerprint
 from ...remote import Container, ImageShell

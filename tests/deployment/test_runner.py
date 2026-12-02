@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.contracts import ContractVersionError, manifest
-from narwhal.deployment.pipeline import run_record, runner
+from narwhal.deployment.pipeline import run_record
 from narwhal.deployment.pipeline.deploy_graph import DEPLOY_GRAPH
 from narwhal.deployment.pipeline.graph import (
     INPUT,
@@ -27,17 +27,17 @@ from narwhal.deployment.pipeline.graph import (
     Stage,
     StageGraph,
 )
-from narwhal.deployment.pipeline.run_record import key
-from narwhal.deployment.pipeline.runner import (
+from narwhal.deployment.pipeline.run_record import RunLocked, key
+from narwhal.deployment.pipeline.runner import contract, run, runner
+from narwhal.deployment.pipeline.runner.contract import (
     Command,
     Input,
     Outcome,
     RunCancelled,
-    RunLocked,
-    Runner,
     StageFailed,
     StaticTopology,
 )
+from narwhal.deployment.pipeline.runner.runner import Runner
 from narwhal.deployment.spec.hosts import SSH, Host, RemoteTimeout
 from tests.deployment import runner_harness
 from tests.deployment.runner_harness import ran
@@ -382,7 +382,7 @@ class RunnerTests(unittest.TestCase):
             if fact != "sidecar_identity":
                 return probes(fact)
             return lambda instance, recorded: (
-                runner.Refreshed(restarted) if instance == "engine-1" else recorded
+                contract.Refreshed(restarted) if instance == "engine-1" else recorded
             )
 
         with patch.object(self.fleet, "probe", refreshing):
@@ -421,7 +421,7 @@ class RunnerTests(unittest.TestCase):
         build = self.fleet.runner(self.directory)
         sidecar = build.probes["sidecar_identity"]
         build.probes["sidecar_identity"] = lambda instance, recorded: (
-            runner.Refreshed({"new": instance})
+            contract.Refreshed({"new": instance})
             if instance == "engine-2"
             else sidecar(instance, recorded)
         )
@@ -508,7 +508,7 @@ class RunnerTests(unittest.TestCase):
 
                 def refreshed(probed, recorded, fact=fact, instance=instance, value=restarted):
                     if probed == instance and recorded != value:
-                        return runner.Refreshed(value)
+                        return contract.Refreshed(value)
                     return self.fleet.live.get((fact, probed))
 
                 planned, _ = self.assert_plan_matches_run({fact: refreshed})
@@ -780,7 +780,7 @@ class RunnerTests(unittest.TestCase):
         stub = self.fleet.runner(self.directory)
         stub.actions["access"] = start
         with (
-            patch.object(runner._Run, "_outputs", side_effect=KeyboardInterrupt),
+            patch.object(run.Run, "outputs", side_effect=KeyboardInterrupt),
             self.assertRaises(RunCancelled),
         ):
             stub.run(self.fleet.inputs, until="access")
@@ -1131,7 +1131,7 @@ class ConcurrentStageTests(unittest.TestCase):
         self.assertEqual(stages["together[engine-4]"]["status"], "passed")
 
     def test_a_stop_request_lets_the_running_instances_finish_and_starts_no_other(self):
-        stop = runner.Stop()
+        stop = contract.Stop()
         both = threading.Barrier(2, timeout=10)
         action = self.engines.action("together")
 
@@ -1159,14 +1159,14 @@ class ConcurrentStageTests(unittest.TestCase):
         )
 
     def test_a_stop_cancel_cancels_every_running_instance(self):
-        stop = runner.Stop()
+        stop = contract.Stop()
         started = threading.Barrier(3, timeout=10)
 
         def together(context):
             started.wait()
             while not context.cancelled:
                 time.sleep(0.01)
-            raise runner.Cancelled
+            raise contract.Cancelled
 
         def cancel():
             started.wait()
@@ -1544,7 +1544,7 @@ class HeldHandlerTests(unittest.TestCase):
         with (
             patch.object(signal, "signal", injecting),
             self.assertRaises(KeyboardInterrupt),
-            runner._held(),
+            run.signals_held(),
         ):
             pass
         for held in (signal.SIGINT, signal.SIGTERM):

@@ -14,7 +14,7 @@ from ..capacity import fabric
 from ..launch_engine.accelerators import HCA_COUNTERS_MISSING
 from ..pipeline import run_record
 from ..pipeline.run_record import PASSED, key
-from ..pipeline.runner import Interrupted
+from ..pipeline.runner.contract import Interrupted
 from ..provision import discovery
 from ..spec import topology
 from ..spec.hosts import HOST_CAUSE

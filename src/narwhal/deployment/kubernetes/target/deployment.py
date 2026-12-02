@@ -39,15 +39,9 @@ from ...launch_engine.plan import API_KEY_ENV
 from ...pipeline import run_record, target_stages
 from ...pipeline.deploy_graph import EDGE, ENGINE, GROUP
 from ...pipeline.run_record import PASSED, key
-from ...pipeline.runner import (
-    Input,
-    Outcome,
-    Runner,
-    RunResult,
-    StageContext,
-    Stop,
-    check_directory,
-)
+from ...pipeline.runner.context import StageContext
+from ...pipeline.runner.contract import Input, Outcome, RunResult, Stop, check_directory
+from ...pipeline.runner.runner import Runner
 from ...pipeline.stages import StageTimeout
 from ...provision import discovery, reuse
 from ...provision.reuse import Read, host_fingerprint

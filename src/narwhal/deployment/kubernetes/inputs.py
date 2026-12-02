@@ -28,7 +28,7 @@ from ..launch_engine.kubernetes import (
 )
 from ..launch_engine.plan import API_KEY_ENV
 from ..pipeline.graph import INPUT as INPUT_FACT
-from ..pipeline.runner import Input
+from ..pipeline.runner.contract import Input
 from ..provision import discovery
 from ..spec import fleet_env, fleet_resource, router_settings
 from ..spec.fleet_env import VolumePolicy, check_model_volume, variable_fact

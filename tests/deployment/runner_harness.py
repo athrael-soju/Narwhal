@@ -10,7 +10,9 @@ from pathlib import Path
 
 from narwhal.deployment.pipeline import stages
 from narwhal.deployment.pipeline.graph import INPUT, Fact, Rerun, Scope, Stage, StageGraph
-from narwhal.deployment.pipeline.runner import Input, Outcome, Runner, StageContext, StaticTopology
+from narwhal.deployment.pipeline.runner.context import StageContext
+from narwhal.deployment.pipeline.runner.contract import Input, Outcome, StaticTopology
+from narwhal.deployment.pipeline.runner.runner import Runner
 
 GRAPH = StageGraph(
     scopes=(Scope("W", "run", "Once per run", single=True), Scope("E", "engine", "Each engine")),

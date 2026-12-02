@@ -32,7 +32,7 @@ from narwhal.runtime.kubernetes_api import (
 from ..launch_engine.evidence import write_json
 from ..launch_engine.kubernetes import MODEL_VOLUME_SOURCES, SIDECAR_IMAGE_ENV
 from ..pipeline import run_record
-from ..pipeline.runner import Decision, check_directory, stage_result
+from ..pipeline.runner.contract import Decision, check_directory, stage_result
 from ..spec import fleet_env as spec_fleet_env
 from ..spec import fleet_resource, release_manifest
 from ..spec.fleet_env import VolumePolicy

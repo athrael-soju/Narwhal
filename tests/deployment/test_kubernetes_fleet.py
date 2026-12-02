@@ -30,7 +30,7 @@ from narwhal.deployment.kubernetes.controller import passes
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.kubernetes.target import routers as kubernetes_routers
 from narwhal.deployment.launch_engine.evidence import write_json
-from narwhal.deployment.pipeline import runner
+from narwhal.deployment.pipeline.runner import contract
 from narwhal.deployment.spec import fleet_resource
 from narwhal.deployment.spec.fleet_resource import CLI_MANAGER
 from narwhal.fleet import record
@@ -399,8 +399,8 @@ class ControllerTests(FleetRequestTest):
 
     def test_a_request_whose_job_is_interrupted_is_answered_with_why(self):
         for verb, engines, error in (
-            ("drain", ["n1"], runner.Interrupted("Job x finished and no pod of it is left")),
-            ("status", [], runner.Cancelled("fleet was cancelled")),
+            ("drain", ["n1"], contract.Interrupted("Job x finished and no pod of it is left")),
+            ("status", [], contract.Cancelled("fleet was cancelled")),
         ):
             with self.subTest(verb=verb):
                 self.store.clock.advance(kubernetes_fleet.REQUEST_INTERVAL_SECONDS)

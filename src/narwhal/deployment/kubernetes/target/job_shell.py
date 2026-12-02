@@ -14,10 +14,8 @@ from narwhal.runtime.kubernetes_api import (
 
 from ... import kubernetes_gate, remote
 from ...capacity import fabric
-from ...pipeline.runner import (
-    Interrupted,
-    StageContext,
-)
+from ...pipeline.runner.context import StageContext
+from ...pipeline.runner.contract import Interrupted
 from ...spec.hosts import Host
 from .. import jobs, placement
 from .contexts import LiveContext

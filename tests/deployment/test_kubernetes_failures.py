@@ -19,7 +19,7 @@ from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
 from narwhal.deployment.kubernetes.target import contexts, engines, gate_runs
 from narwhal.deployment.kubernetes.target import deployment as kubernetes_target
 from narwhal.deployment.kubernetes.target import nodes as kubernetes_nodes
-from narwhal.deployment.pipeline.runner import Interrupted
+from narwhal.deployment.pipeline.runner.contract import Interrupted
 from tests.deployment import kubernetes_cluster as cluster_kinds
 from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,

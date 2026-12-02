@@ -23,7 +23,7 @@ from ...launch_engine.evidence import CheckFailed
 from ...pipeline import stages
 from ...pipeline.commands import stage_limit
 from ...pipeline.deploy_graph import ROUTER
-from ...pipeline.runner import StageContext
+from ...pipeline.runner.context import StageContext
 from .. import trial as capacity
 from ..inputs import pair, paired
 from ..reconcile import reconcile

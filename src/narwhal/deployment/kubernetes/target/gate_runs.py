@@ -21,11 +21,8 @@ from narwhal.runtime.kubernetes_api import (
 
 from ... import kubernetes_gate, remote
 from ...pipeline.run_record import key
-from ...pipeline.runner import (
-    Cancelled,
-    Interrupted,
-    StageContext,
-)
+from ...pipeline.runner.context import StageContext
+from ...pipeline.runner.contract import Cancelled, Interrupted
 from ...spec.topology import GONE
 from .. import jobs, placement, rollout
 from .. import objects as kubernetes_objects

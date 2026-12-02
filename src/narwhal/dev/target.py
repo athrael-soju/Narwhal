@@ -17,7 +17,7 @@ import yaml
 from narwhal.config.loading import load as load_fleet
 from narwhal.contracts import canonical_digest
 from narwhal.deployment.pipeline import run_record
-from narwhal.deployment.pipeline.runner import RunResult
+from narwhal.deployment.pipeline.runner.contract import RunResult
 from narwhal.deployment.spec import fleet_env, fleet_resource, router_settings
 from narwhal.deployment.spec.fleet_spec import read_document
 from narwhal.deployment.spec.inputs import InputError

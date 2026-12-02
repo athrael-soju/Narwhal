@@ -24,7 +24,7 @@ from ...pipeline.run_record import (
     TIMEOUT,
     RunLocked,
 )
-from ...pipeline.runner import StageFailed, check_directory
+from ...pipeline.runner.contract import StageFailed, check_directory
 from ...spec import fleet_resource
 from ...spec.fleet_resource import (
     KIND,

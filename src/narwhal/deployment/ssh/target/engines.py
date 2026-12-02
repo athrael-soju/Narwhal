@@ -16,11 +16,8 @@ from ...launch_engine.start import USED_RECORDS
 from ...pipeline import supervision
 from ...pipeline.commands import stage_limit
 from ...pipeline.run_record import key
-from ...pipeline.runner import (
-    Outcome,
-    Spent,
-    StageContext,
-)
+from ...pipeline.runner.context import StageContext
+from ...pipeline.runner.contract import Outcome, Spent
 from ...provision import images
 from ...spec.hosts import SSH, Host
 from ...spec.inputs import (

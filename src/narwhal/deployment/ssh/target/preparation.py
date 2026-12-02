@@ -12,10 +12,8 @@ from typing import TYPE_CHECKING, Any
 from narwhal.files import write_private
 
 from ... import model_fetch, remote
-from ...pipeline.runner import (
-    Outcome,
-    StageContext,
-)
+from ...pipeline.runner.context import StageContext
+from ...pipeline.runner.contract import Outcome
 from ...provision import discovery, images
 from ...spec import topology
 from ...spec.hosts import Host, parallel

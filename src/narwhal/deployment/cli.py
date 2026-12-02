@@ -27,7 +27,8 @@ from .pipeline.command_rows import RUNS, default_run, invalid
 from .pipeline.commands import RemoteError, RemoteTimeout
 from .pipeline.deploy_graph import DEPLOY_GRAPH, TRIAL_STAGE
 from .pipeline.run_record import RunLocked
-from .pipeline.runner import HelpersSurvived, stale_notice
+from .pipeline.runner.contract import HelpersSurvived
+from .pipeline.runner.run import stale_notice
 from .spec import deploy_init, fleet_resource, release_manifest
 from .ssh import commands as ssh_commands
 from .ssh.commands import (

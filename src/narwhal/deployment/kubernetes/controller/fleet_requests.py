@@ -16,7 +16,7 @@ from narwhal.runtime.kubernetes_api import (
 
 from ....fleet import record as fleet_record
 from ...pipeline import run_record
-from ...pipeline.runner import Cancelled, Interrupted, check_directory
+from ...pipeline.runner.contract import Cancelled, Interrupted, check_directory
 from ...remote import StepFailed
 from ...spec.inputs import InputError
 from .. import fleet as kubernetes_fleet
