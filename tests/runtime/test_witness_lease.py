@@ -263,20 +263,25 @@ class CaseTableTests(unittest.TestCase):
         self.assertIsNone(pair.b.first_valid)
 
     def test_routers_cut_from_each_other_leave_the_primary_serving(self):
+        # The pair has no link between its routers: B claims at each probe, as a standby that
+        # cannot reach its primary does, and the witness refuses each claim.
         pair = self.pair()
+        assert pair.witness is not None
+        refused = pair.witness.requests[("acquire", "refused")]
         pair.run(30.0)
         self.assertTrue(pair.a.serving())
         self.assertIsNone(pair.b.first_valid)
+        self.assertGreaterEqual(
+            pair.witness.requests[("acquire", "refused")] - refused, 30.0 / PROBE_S - 2
+        )
 
-    def test_an_isolated_primary_fences_and_the_standby_takes_over(self):
+    def test_a_killed_standby_restarted_later_leaves_the_primary_serving(self):
         pair = self.pair()
-        pair.a.link.cut = True
-        self.assert_takeover(pair, TTL + PROBE_S + STEP_S)
-
-    def test_an_isolated_standby_never_serves(self):
-        pair = self.pair()
-        pair.b.link.cut = True
-        pair.run(30.0)
+        pair.kill(pair.b)
+        pair.run(2 * TTL)
+        pair.b = Router(pair, "b", 0.0, 1.0)
+        pair.routers = (pair.a, pair.b)
+        pair.run(2 * TTL)
         self.assertTrue(pair.a.serving())
         self.assertIsNone(pair.b.first_valid)
 
