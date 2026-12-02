@@ -15,9 +15,6 @@ from . import (
     feasibility,
 )
 
-# Kubernetes stages share the SSH stages' names; `install` exists only on Kubernetes.
-
-
 ESTIMATE_FIELDS = {
     "NARWHAL_TTFT_S": "spec.slo.ttftS",
     "NARWHAL_CALIBRATION_INPUT_TOKENS": "spec.calibration.inputTokens",

@@ -19,19 +19,20 @@ ENTRYPOINTS = (
     "narwhal.deployment.host_http",
     "narwhal.deployment.host_image",
     "narwhal.deployment.kubernetes_gate",
+    "narwhal.deployment.launch_engine.checkpoint",
     "narwhal.deployment.load_trial",
     "narwhal.deployment.model_fetch",
 )
-STRING_FORM = re.compile(r"python3? -m (narwhal(?:\.\w+)+)")
+STRING_FORM = re.compile(r"python3?(?: -[A-Za-z]+)* -m (narwhal(?:\.\w+)+)")
 LIST_FORM = re.compile(r"""["']-m["'],\s*["'](narwhal(?:\.\w+)+)["']""")
 
 
 def referenced() -> set[str]:
-    """Return every `narwhal` module the source tree and the chart run with `python -m`."""
+    """Return every `narwhal` module the source, the chart and the docs run with `python -m`."""
     found: set[str] = set()
-    for directory in ("src", "deploy"):
+    for directory in ("src", "deploy", "docs"):
         for path in (ROOT / directory).rglob("*"):
-            if path.suffix not in (".py", ".yaml", ".tpl", ".sh") or not path.is_file():
+            if path.suffix not in (".py", ".yaml", ".tpl", ".sh", ".md") or not path.is_file():
                 continue
             text = path.read_text(errors="replace")
             found.update(STRING_FORM.findall(text))

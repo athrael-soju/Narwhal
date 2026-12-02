@@ -73,9 +73,6 @@ from ..runner import (
 from . import inputs as ssh_inputs
 from . import target as stage_run
 
-# Kubernetes stages share the SSH stages' names; `install` exists only on Kubernetes.
-
-
 # On Kubernetes the fleet controller runs the graph, so only the SSH target runs it in this process.
 TARGETS: dict[str, Any] = {"ssh": stage_run}
 

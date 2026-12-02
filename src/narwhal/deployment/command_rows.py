@@ -17,10 +17,7 @@ from . import (
     progress,
     run_record,
 )
-from .deploy_graph import DEPLOY_GRAPH
-from .ssh.target import TRIAL_STAGE
-
-# Kubernetes stages share the SSH stages' names; `install` exists only on Kubernetes.
+from .deploy_graph import DEPLOY_GRAPH, TRIAL_STAGE
 
 
 def access_logs() -> Path:

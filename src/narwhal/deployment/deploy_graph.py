@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from .graph import INPUT, LIVE, PRODUCT, Fact, Relation, Rerun, Scope, Stage, StageGraph
 
+TRIAL_STAGE = "trial"
+
 WORKSTATION = "W"
 HOST = "H"
 ENGINE = "E"

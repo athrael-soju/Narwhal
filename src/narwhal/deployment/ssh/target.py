@@ -59,6 +59,7 @@ from ..deploy_graph import (
     ROUTER_PAIR,
     TRANSFER_MEASUREMENT,
 )
+from ..deploy_graph import TRIAL_STAGE as TRIAL_STAGE
 from ..hosts import ROUTER_ROLES, SSH, Host, load_hosts, parallel
 from ..inputs import (
     MONITORING,
@@ -93,7 +94,6 @@ from .inputs import DESTINATIONS, Pair, pair, paired, placed
 from .inputs import inputs as inputs
 
 LAST_STAGE = "monitoring"
-TRIAL_STAGE = "trial"
 # `hosts.STARTUPS` keeps logins under sshd's MaxStartups, whatever this value is.
 CONCURRENCY = 8
 Item = TypeVar("Item")

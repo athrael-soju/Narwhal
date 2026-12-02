@@ -24,8 +24,6 @@ from ..deployment.command_rows import (
 from ..deployment.ssh import target as stage_run
 from . import target as local_target
 
-# Kubernetes stages share the SSH stages' names; `install` exists only on Kubernetes.
-
 
 def local_command(args: argparse.Namespace) -> int:
     """One stage command, or init, with --target local."""

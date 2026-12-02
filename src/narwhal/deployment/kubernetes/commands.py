@@ -43,8 +43,6 @@ from . import cluster as cluster_client
 from . import target as kubernetes_target
 from .graph import KUBERNETES_GRAPH
 
-# Kubernetes stages share the SSH stages' names; `install` exists only on Kubernetes.
-
 
 def _own(managers: list[str]) -> str:
     """Return the field managers as the subject of "own": "helm (Update) owns", "a and b own"."""

@@ -21,8 +21,6 @@ import httpx
 
 from .. import command_results as results
 from ..cli_support import failure, positive_seconds
-from ..deployment import command_rows
-from ..deployment.kubernetes import cluster as cluster_client
 from ..deployment.kubernetes.fleet import MAX_DEADLINE_SECONDS
 from ..runtime.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
 from . import actions, record
@@ -164,7 +162,7 @@ def add_commands(commands: Any) -> None:
 
 def _defaults(args: argparse.Namespace) -> None:
     """Set the fleet file and run directory that narwhal deploy uses by default."""
-    from ..deployment import deploy_init
+    from ..deployment import command_rows, deploy_init
 
     named = args.router or getattr(args, "namespace", None) or args.run is not None
     if args.fleet is None and not named and Path(deploy_init.FLEET_FILE).is_file():
@@ -427,6 +425,7 @@ def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
 def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
     from ..deployment import fleet_resource, fleet_spec
     from ..deployment.kubernetes import cli as kubernetes_cli
+    from ..deployment.kubernetes import cluster as cluster_client
     from ..deployment.runner import check_directory
 
     env = fleet_spec.workstation(os.environ)
