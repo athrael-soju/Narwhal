@@ -15,10 +15,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import product
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from narwhal.contracts import canonical_digest
 
+from . import deployment_status, private_files
 from .cache_groups import SCHEMA as CACHE_GROUPS_SCHEMA
 from .commands import Shell
 from .fabric_budget import TEST_PORT as TEST_PORT
@@ -38,6 +39,9 @@ from .hosts import HOST_CAUSE, PID_PATTERN, Host
 from .inputs import node_number
 from .launch_engine.backend import cache_capture, launcher, transfer_measurement
 from .role_env import read_environment
+
+if TYPE_CHECKING:
+    from .runner import StageContext
 
 TRANSFER_MEASURE = "transfer-measure"
 FABRIC_BUDGET = "fabric-budget"
@@ -601,8 +605,6 @@ emit model-config.json "$NARWHAL_MODEL_DIR/config.json"
 emit engine-launch.json "$NARWHAL_ENGINE_LAUNCH_CONFIG"
 """
     )
-    transfer = fabric.transfers.get(group.name, {})
-    layout = fabric.layouts.get(group.name)
     files = _fetch(ssh, engine.host, FABRIC_BUDGET, f"{group.name} budget inputs", script, names)
     if files["engine-launch.json"] != engine.launch.read_bytes():
         raise FabricFailure(
@@ -611,10 +613,25 @@ emit engine-launch.json "$NARWHAL_ENGINE_LAUNCH_CONFIG"
             "the host's launch record differs from the one the roles stage wrote; run the "
             "roles stage again",
         )
+    return write_budget(
+        fabric, group, files["model-config.json"], files["engine-launch.json"], directory
+    )
+
+
+def write_budget(
+    fabric: Fabric, group: Group, model: bytes, launch: bytes, directory: Path
+) -> dict:
+    """Size `group`'s source budget and write it to `directory` beside the inputs it read.
+
+    The inputs are the representative's model configuration and launch record, its cache layout
+    and its transfer record.
+    """
+    transfer = fabric.transfers.get(group.name, {})
+    layout = fabric.layouts.get(group.name)
     try:
         result = budget(
-            files["model-config.json"],
-            files["engine-launch.json"],
+            model,
+            launch,
             fabric.workload,
             runtime_layout=layout,
             transfer=transfer.get("transfer.json"),
@@ -623,7 +640,7 @@ emit engine-launch.json "$NARWHAL_ENGINE_LAUNCH_CONFIG"
         raise FabricFailure(FABRIC_BUDGET, group.name, str(error)) from None
     result["cache_group"] = list(group.roles)
     directory.mkdir(mode=0o700, parents=True)
-    copies = {name: files[name] for name in names}
+    copies = {"model-config.json": model, "engine-launch.json": launch}
     if layout is not None:
         copies["cache-layout.json"] = layout
     for name, data in {**copies, **transfer}.items():
@@ -1224,3 +1241,27 @@ def qualify(fabric: Fabric, ssh: Shell, out: Path, retained: Path | None = None)
     finally:
         write_private(out / "fabric.json", summary)
     return summary
+
+
+def edge_stage(
+    fabric: Fabric, shell: Shell, context: StageContext, run_directory: Path
+) -> dict[str, Any]:
+    """Run `fabric-edge` for the edge `context` names, and return the stage's link digests.
+
+    A rerun reads the evidence the stage's previous attempt kept in `run_directory`.
+    """
+    edge = next(edge for edge in fabric.edges() if edge.name == context.instance)
+    budgets = {
+        role: context.outputs("fabric-budget", fabric.group(role).name) / "budget" / "budget.json"
+        for role in fabric.engines
+    }
+    retained = None
+    if context.previous is not None:
+        earlier = run_directory / context.previous["directory"] / "edge"
+        retained = earlier if earlier.is_dir() else None
+    results = qualify_edge(fabric, shell, edge, budgets, context.directory / "edge", retained)
+    private_files.write_private(
+        context.directory / deployment_status.EDGE_RESULTS,
+        (json.dumps(results, indent=2) + "\n").encode(),
+    )
+    return {"link": {result["sample"]: result["link_sha256"] for result in results}}

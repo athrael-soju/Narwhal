@@ -974,15 +974,9 @@ class Deployment:
 
     def cache_groups(self, context: StageContext) -> None:
         env, _, package = self.package_of(context)
-        backend = launcher(env.get("NARWHAL_ENGINE_BACKEND"))
-        layouts, transfers = {}, {}
-        for role in self.engines():
-            if cache_capture(backend) is not None:
-                layouts[role] = context.outputs("cache-capture", role) / "cache-layout.json"
-            if transfer_measurement(backend) is not None:
-                transfers[role] = (
-                    context.outputs("transfer-measure", role) / "transfer" / "transfer.json"
-                )
+        layouts, transfers = cache_groups.captured(
+            context, env.get("NARWHAL_ENGINE_BACKEND"), self.engines()
+        )
         cache_groups.derive(
             Path(env["NARWHAL_LAUNCH_CONFIG"]), layouts, transfers, package, context.directory
         )
@@ -1000,21 +994,8 @@ class Deployment:
 
     def fabric_edge(self, context: StageContext) -> Outcome:
         plan, env = self._fabric_of(context)
-        edge = next(edge for edge in plan.edges() if edge.name == context.instance)
-        budgets = {
-            role: context.outputs("fabric-budget", plan.group(role).name) / "budget" / "budget.json"
-            for role in plan.engines
-        }
-        retained = None
-        if context.previous is not None:
-            earlier = self.directory / context.previous["directory"] / "edge"
-            retained = earlier if earlier.is_dir() else None
         shell = self.image_ssh(context, env, rdma=True)
-        results = fabric.qualify_edge(
-            plan, shell, edge, budgets, context.directory / "edge", retained
-        )
-        _private(context.directory / deployment_status.EDGE_RESULTS, results)
-        return Outcome({"link": {result["sample"]: result["link_sha256"] for result in results}})
+        return Outcome(fabric.edge_stage(plan, shell, context, self.directory))
 
     def fleet_inventory(self, context: StageContext) -> None:
         """Check that the router's fleet names every engine and resolves each of its URLs."""
@@ -1070,7 +1051,7 @@ class Deployment:
         launch = self.launch(context, role)
         quoted = shlex.quote(launch)
         argument = ""
-        if (layout := self._representative_layout(context, role)) is not None:
+        if (layout := cache_groups.representative_layout(context, role)) is not None:
             argument = f" --representative-layout {shlex.quote(layout)}"
         cli = "python -m narwhal.deployment.attestation_contract.cli"
         command = f"{{ test -e {quoted}/{PUBLISHED} || {cli} capture --run {quoted}{argument}; }}"
@@ -1104,22 +1085,6 @@ class Deployment:
         return Outcome(
             {"binding": launch_digest(contract, document.launch), "engine_contract": contract}
         )
-
-    def _representative_layout(self, context: StageContext, role: str) -> str | None:
-        groups = _json(context.outputs("cache-groups") / cache_groups.EVIDENCE)["groups"]
-        group = next(group for group in groups if role in group["roles"])
-        representative = group["representative"]
-        if representative == role:
-            return None
-        try:
-            source = context.outputs("cache-capture", representative) / "cache-layout.json"
-        except KeyError:
-            return None
-        names = {rank.get("kv_cache_layout") for rank in _json(source)["ranks"]}
-        names.discard(None)
-        if len(names) != 1:
-            return None
-        return str(names.pop())
 
     def supervisor(self, ssh: SSH, host: Host, stage: str, run_id: str) -> supervision.Containers:
         return supervision.Containers(run_id, remote.SSHRunner(ssh, host, stage))

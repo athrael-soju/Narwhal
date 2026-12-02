@@ -510,6 +510,8 @@ class KubernetesDeployTests(KubernetesTest):
         with (
             patch.object(target, "cache_capture", lambda backend: None),
             patch.object(target, "transfer_measurement", lambda backend: object()),
+            patch.object(target.cache_groups, "cache_capture", lambda backend: None),
+            patch.object(target.cache_groups, "transfer_measurement", lambda backend: object()),
             patch.object(target.fabric, "measure_handoffs", lambda *a: (engines, peers, 4096)),
         ):
             code, result = self.deploy("run")

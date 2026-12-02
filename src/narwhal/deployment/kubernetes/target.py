@@ -3435,15 +3435,9 @@ class KubernetesDeployment:
         return Outcome({"handoff_geometry": digest})
 
     def cache_groups(self, context: StageContext) -> None:
-        backend = launcher(self.env.get("NARWHAL_ENGINE_BACKEND"))
-        layouts, transfers = {}, {}
-        for role in self.engines():
-            if cache_capture(backend) is not None:
-                layouts[role] = context.outputs("cache-capture", role) / "cache-layout.json"
-            if transfer_measurement(backend) is not None:
-                transfers[role] = (
-                    context.outputs("transfer-measure", role) / "transfer" / "transfer.json"
-                )
+        layouts, transfers = cache_groups.captured(
+            context, self.env.get("NARWHAL_ENGINE_BACKEND"), self.engines()
+        )
         cache_groups.derive(
             self.recorded("discover") / "config" / "engine-launch.json",
             layouts,
@@ -3470,46 +3464,11 @@ class KubernetesDeployment:
         group = next(group for group in plan.groups if group.name == context.instance)
         launch = plan.engines[group.name].launch.read_bytes()
         model = _model_config(self, group.name)
-        layout = plan.layouts.get(group.name)
-        transfer = plan.transfers.get(group.name, {})
-        try:
-            result = fabric.budget(
-                model,
-                launch,
-                plan.workload,
-                runtime_layout=layout,
-                transfer=transfer.get("transfer.json"),
-            )
-        except (ValueError, KeyError, TypeError) as error:
-            raise fabric.FabricFailure(fabric.FABRIC_BUDGET, group.name, str(error)) from None
-        result["cache_group"] = list(group.roles)
-        directory = context.directory / "budget"
-        directory.mkdir(mode=0o700)
-        write_private(directory / "engine-launch.json", launch)
-        write_private(directory / "model-config.json", model)
-        if layout is not None:
-            write_private(directory / "cache-layout.json", layout)
-        for name, data in transfer.items():
-            write_private(directory / name, data)
-        _private(directory / "budget.json", result)
+        fabric.write_budget(plan, group, model, launch, context.directory / "budget")
 
     def fabric_edge(self, context: StageContext) -> Outcome:
         plan = self.fabric_plan()
-        edge = next(edge for edge in plan.edges() if edge.name == context.instance)
-        budgets = {
-            role: context.outputs("fabric-budget", plan.group(role).name) / "budget" / "budget.json"
-            for role in plan.engines
-        }
-        retained = None
-        if context.previous is not None:
-            earlier = self.directory / context.previous["directory"] / "edge"
-            retained = earlier if earlier.is_dir() else None
-        shell = JobShell(self, context)
-        results = fabric.qualify_edge(
-            plan, shell, edge, budgets, context.directory / "edge", retained
-        )
-        _private(context.directory / deployment_status.EDGE_RESULTS, results)
-        return Outcome({"link": {result["sample"]: result["link_sha256"] for result in results}})
+        return Outcome(fabric.edge_stage(plan, JobShell(self, context), context, self.directory))
 
     def attest_capture(self, context: StageContext) -> Outcome:
         role = context.instance
@@ -3525,26 +3484,9 @@ class KubernetesDeployment:
             {"binding": launch_digest(contract, document.launch), "engine_contract": contract}
         )
 
-    def _representative_layout(self, context: StageContext, role: str) -> str | None:
-        """Return the KV cache layout the representative of `role`'s cache group resolved."""
-        groups = _json(context.outputs("cache-groups") / cache_groups.EVIDENCE)["groups"]
-        group = next(group for group in groups if role in group["roles"])
-        representative = group["representative"]
-        if representative == role:
-            return None
-        try:
-            source = context.outputs("cache-capture", representative) / "cache-layout.json"
-        except KeyError:
-            return None
-        names = {rank.get("kv_cache_layout") for rank in _json(source)["ranks"]}
-        names.discard(None)
-        if len(names) != 1:
-            return None
-        return str(names.pop())
-
     def _representative_check(self, context: StageContext, role: str) -> None:
         """Refuse an attestation whose live cache layout differs from its group's."""
-        expected = self._representative_layout(context, role)
+        expected = cache_groups.representative_layout(context, role)
         if expected is None:
             return
         plan = _json(self.recorded("engine-prepare", role) / "launch" / "launch.json")
