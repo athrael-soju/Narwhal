@@ -103,6 +103,8 @@ A test that compares output with a record calls `assert_golden` from `tests/char
 
 A fake, fixture or base case that more than one test module uses lives in a helper module without the `test_` prefix, in the directory of the tests that use it most, such as `tests/serving/http_harness.py` or `tests/deployment/deploy_hosts.py`. No module under `tests/` imports a `test_*` module; `tests/maintenance/test_test_layout.py` fails when one does. A base case may hold tests that its subclasses in a `test_*` module run, as `tests/backends/contract_cases.py` does for `test_contract.py`. What a tool in `tools/` shares with the tests lives in `tools/maintenance/`, such as `fleet_fixtures.py` and `fake_cluster.py`, since tools do not import the test tree.
 
+`tests/__init__.py` isolates each test from process state that the code under test changes. A test fails when a process it started still runs after its cleanups, and each test starts at the umask the run started with, since entry points such as `launch_engine/cli.py` set it to 0077.
+
 Run `make chart-check` after a change to any of these:
 
 - the chart under `deploy/helm/narwhal`
