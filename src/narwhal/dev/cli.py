@@ -1,3 +1,5 @@
+"""`narwhal dev`: exercise a fleet that `narwhal deploy run --target local` runs."""
+
 from __future__ import annotations
 
 import argparse
@@ -7,61 +9,19 @@ import subprocess
 import sys
 from importlib import metadata
 from pathlib import Path
+from typing import Any
 
 import httpx
 
 from .. import command_results as results
-from ..cli_errors import failure
-from ..cli_support import add_version_argument
-from ..deployment.deploy import InputError
+from ..cli_support import failure
+from ..deployment.inputs import InputError
 from . import ask, demo, lifecycle, watch
 from . import target as local_target
 
 
-def main(argv: list[str] | None = None) -> int:
-    arguments = list(sys.argv[1:] if argv is None else argv)
-    selected, _ = results.output_arguments(arguments)
-    return results.invoke(
-        "narwhal",
-        arguments,
-        _main,
-        operation="dev",
-        capture_child_stdout=selected[:1] not in (["config"], ["diagnostics"]),
-    )
-
-
-def _main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(
-        prog="narwhal",
-        description="Deploy a fleet to SSH hosts, a Kubernetes cluster or this workstation. Act on "
-        "a deployed fleet. Exercise a workstation's fleet. Inspect fleet files and collect "
-        "diagnostics",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=(
-            "Documentation: https://athrael-soju.github.io/Narwhal/CLI-Reference/\n\n"
-            "Installed commands:\n"
-            "  narwhal          Deploy and act on a fleet, exercise a workstation's fleet, inspect "
-            "fleet files and collect diagnostics\n"
-            "  narwhal-engine   Prepare and launch checked engine processes\n"
-            "  narwhal-check    Run deployment preflight gates\n"
-            "  narwhal-attest   Serve engine identity and attestation for one engine\n"
-            "  narwhal-serve    Run a Narwhal router\n"
-            "  narwhal-profile  Measure engine service curves and write router profiles\n"
-            "  narwhal-witness  Hold the lease a router pair on SSH hosts elects through"
-        ),
-    )
-    add_version_argument(parser)
-    results.add_format(parser)
-    commands = parser.add_subparsers(dest="command", required=True)
-    from ..config import cli as config_cli
-    from ..deployment import cli as deploy_cli
-    from ..diagnostics import bundle
-    from ..fleet import cli as fleet_cli
-
-    config_cli.configure_parser(commands.add_parser("config", help="Inspect fleet files offline"))
-    bundle.add_commands(commands)
-    deploy_cli.add_commands(commands)
-    fleet_cli.add_commands(commands)
+def add_commands(commands: Any) -> None:
+    """Add `narwhal dev` and its retired subcommands to the root command's subparsers."""
     dev = commands.add_parser(
         "dev",
         help="Exercise a fleet that narwhal deploy runs on this workstation",
@@ -173,30 +133,27 @@ def _main(argv: list[str]) -> int:
             add_help=False,
         )
         retired.add_argument("rest", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
-    if (found := _retired_action(argv)) is not None:
-        return _retired(*found)
-    args = parser.parse_args(argv)
-    watching = args.command == "dev" and args.action in ("watch", "demo")
-    if watching and not (math.isfinite(args.interval) and args.interval > 0):
+
+
+def check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Exit through the root `parser` with a usage error for `narwhal dev` values out of range."""
+    if args.action in ("watch", "demo") and not (
+        math.isfinite(args.interval) and args.interval > 0
+    ):
         parser.error("--interval must be a positive number")
-    demoing = args.command == "dev" and args.action == "demo"
-    if demoing and not (
+    if args.action == "demo" and not (
         args.concurrency >= 1 and math.isfinite(args.phase_seconds) and args.phase_seconds > 0
     ):
         parser.error("--concurrency and --phase-seconds must be positive")
-    if args.command == "dev" and args.action == "ask":
+    if args.action == "ask":
         if args.prompt is None and args.repeat is None:
             parser.error("dev ask takes a prompt, --repeat for the built-in prompts, or both")
         if min(1 if args.repeat is None else args.repeat, args.concurrency, args.max_tokens) < 1:
             parser.error("--repeat, --concurrency and --max-tokens must be positive")
-    if args.command == "config":
-        return config_cli.run(args)
-    if args.command == "diagnostics":
-        return bundle.run(args)
-    if args.command == "deploy":
-        return deploy_cli.run(args)
-    if args.command == "fleet":
-        return fleet_cli.run(args)
+
+
+def run(args: argparse.Namespace) -> int:
+    """Run the `narwhal dev` action that `args` names."""
     results.set_operation("dev " + args.action)
     if args.instance is not None:
         return _refused(
@@ -276,6 +233,12 @@ def _main(argv: list[str]) -> int:
         return failure("narwhal", context, exc, 1)
 
 
+def retired(argv: list[str]) -> int | None:
+    """Refuse a retired `narwhal dev` subcommand, naming its replacement. None for any other."""
+    found = _retired_action(argv)
+    return None if found is None else _retired(*found)
+
+
 RETIRED = {
     "setup": "narwhal deploy init --target local",
     "init": "narwhal deploy init --target local --template NAME",
@@ -349,7 +312,3 @@ def _demo(root: Path, args: argparse.Namespace) -> dict:
     return demo.run(
         root, seconds=args.phase_seconds, concurrency=args.concurrency, interval=args.interval
     )
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

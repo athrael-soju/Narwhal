@@ -3,6 +3,8 @@ import io
 import json
 import random
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from collections import Counter
@@ -24,6 +26,7 @@ from narwhal.engines.validation import validation_pairs
 from narwhal.observability.tools import ToolActivity
 from narwhal.profiling import calibration
 from narwhal.profiling.generation import GenerationEvidence
+from narwhal.profiling.probe import calibrate
 from narwhal.profiling.probe.fleet import device_key
 from narwhal.types import Role
 from tests.fixtures import ROOT, DescriptorHandoffs, calibration_document
@@ -129,7 +132,7 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
     def _round_numbers(self):
         pairs = validation_pairs(self.cfg.engines, mesh=True)
         slots = {spec.iid: device_key(spec) for spec in self.cfg.engines}
-        rounds = calibration.calibration_rounds(pairs, slots)
+        rounds = calibrate.calibration_rounds(pairs, slots)
         return {pair: number for number, members in enumerate(rounds, 1) for pair in members}
 
     def _canonical(self, input_tokens, samples):
@@ -191,7 +194,7 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
             key = ("e0", "e3", 8)
             for name in ("groups", "attempts"):
                 document[name] = [
-                    row for row in document[name] if calibration._group_key(row) != key
+                    row for row in document[name] if calibration.group_key(row) != key
                 ]
 
         cases = {
@@ -401,23 +404,23 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
 
         output = Path(self.folder.name) / "calibration.json"
         with (
-            patch.object(calibration, "EngineClient", FakeClient),
+            patch.object(calibrate, "EngineClient", FakeClient),
             patch.object(
-                calibration,
+                calibrate,
                 "read_generation",
                 new=AsyncMock(
                     return_value=GenerationEvidence("g", {}, 100.0),
                     side_effect=generations,
                 ),
             ),
-            patch.object(calibration, "engine_context_limit", new=AsyncMock(return_value=1000)),
+            patch.object(calibrate, "engine_context_limit", new=AsyncMock(return_value=1000)),
             patch.object(
-                calibration,
+                calibrate,
                 "make_prompt",
                 new=AsyncMock(return_value=("hello", 8), side_effect=sizing_error),
             ),
         ):
-            code = await calibration.calibrate(
+            code = await calibrate.calibrate(
                 self.cfg,
                 input_tokens=(8,),
                 samples_per_group=samples,
@@ -443,9 +446,9 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
         client.slots = {spec.url: device_key(spec) for spec in self.cfg.engines}
         digests = dict(digests)
         with (
-            patch.object(calibration, "EngineClient", client),
+            patch.object(calibrate, "EngineClient", client),
             patch.object(
-                calibration,
+                calibrate,
                 "read_generation",
                 new=AsyncMock(
                     side_effect=lambda cfg, spec, **kwargs: GenerationEvidence(
@@ -453,9 +456,9 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
                     )
                 ),
             ),
-            patch.object(calibration, "engine_context_limit", new=AsyncMock(return_value=1000)),
+            patch.object(calibrate, "engine_context_limit", new=AsyncMock(return_value=1000)),
             patch.object(
-                calibration,
+                calibrate,
                 "make_prompt",
                 new=AsyncMock(
                     side_effect=lambda client, url, model, target, *args, **kwargs: (
@@ -465,7 +468,7 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
                 ),
             ),
         ):
-            code = await calibration.calibrate(
+            code = await calibrate.calibrate(
                 self.cfg,
                 input_tokens=input_tokens,
                 samples_per_group=samples,
@@ -486,9 +489,9 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
         roles = {spec.url: (Role.PREFILL, None) for spec in self.cfg.engines}
         with (
             patch.object(EngineBackend, "role_switcher", return_value=switcher),
-            patch.object(calibration, "attested_launches", new=AsyncMock(return_value={})),
-            patch.object(calibration, "current_roles", new=AsyncMock(return_value=roles)),
-            patch.object(calibration, "restore_roles", new=restore),
+            patch.object(calibrate, "attested_launches", new=AsyncMock(return_value={})),
+            patch.object(calibrate, "current_roles", new=AsyncMock(return_value=roles)),
+            patch.object(calibrate, "restore_roles", new=restore),
         ):
             code, document = await self._run_with_decode(decode, samples=100)
         restore.assert_awaited_once()
@@ -854,14 +857,14 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
 
         output = Path(self.folder.name) / "boundary.json"
         with (
-            engine_clients(calibration, handle),
+            engine_clients(calibrate, handle),
             patch.object(
-                calibration,
+                calibrate,
                 "read_generation",
                 new=AsyncMock(return_value=GenerationEvidence("g", {}, 100.0)),
             ),
             patch.object(
-                calibration,
+                calibrate,
                 "engine_context_limit",
                 new=AsyncMock(
                     side_effect=lambda client, url, *args, **kwargs: (
@@ -869,9 +872,9 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
                     )
                 ),
             ),
-            patch.object(calibration, "make_prompt", new=make_prompt),
+            patch.object(calibrate, "make_prompt", new=make_prompt),
         ):
-            code = await calibration.calibrate(
+            code = await calibrate.calibrate(
                 self.cfg,
                 input_tokens=(128, 1021, 1022),
                 samples_per_group=1,
@@ -881,7 +884,7 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(
                 ValueError, "e3: requested 1023 input tokens plus 2 output tokens"
             ):
-                await calibration.calibrate(
+                await calibrate.calibrate(
                     self.cfg,
                     input_tokens=(1023,),
                     samples_per_group=1,
@@ -1035,7 +1038,7 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
         refuse = AsyncMock(side_effect=RuntimeError("refusing to measure engines"))
         client = RecordingClient()
         with (
-            patch.object(calibration, "refuse_undrained", new=refuse),
+            patch.object(calibrate, "refuse_undrained", new=refuse),
             self.assertRaisesRegex(RuntimeError, "refusing to measure"),
         ):
             await self._run_recorded(
@@ -1058,7 +1061,7 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
         generations = {spec.iid: "g" for spec in self.cfg.engines}
         base = calibration_document(self.cfg, generations, dict.fromkeys(generations, 100.0))
         groups, _ = self._canonical((8,), 100)
-        kept = calibration.reusable_groups(self.cfg, base, groups, (8,), 100, generations)
+        kept = calibrate.reusable_groups(self.cfg, base, groups, (8,), 100, generations)
         self.assertEqual(set(kept), set(groups))
         self.assertTrue(all(at == base["captured_at_unix"] for _, at in kept.values()))
 
@@ -1075,7 +1078,7 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
                     self.cfg, generations, dict.fromkeys(generations, 100.0)
                 )
                 base[field] = value
-                kept = calibration.reusable_groups(self.cfg, base, groups, (8,), 100, generations)
+                kept = calibrate.reusable_groups(self.cfg, base, groups, (8,), 100, generations)
                 self.assertEqual(set(kept), {group for group in groups if "e1" not in group[:2]})
 
     async def test_refuses_a_base_from_a_different_run(self):
@@ -1167,7 +1170,7 @@ class CalibrationRoundTests(unittest.TestCase):
     def _rounds(specs):
         pairs = validation_pairs(specs, mesh=True)
         slots = {spec.iid: device_key(spec) for spec in specs}
-        return pairs, slots, calibration.calibration_rounds(pairs, slots)
+        return pairs, slots, calibrate.calibration_rounds(pairs, slots)
 
     def _assert_rounds(self, pairs, slots, rounds):
         flat = [pair for members in rounds for pair in members]
@@ -1230,7 +1233,7 @@ class CalibrationRoundTests(unittest.TestCase):
 
     def test_rounds_are_deterministic(self):
         pairs, slots, rounds = self._rounds(engines(8, shared={"n2", "n5"}))
-        self.assertEqual(calibration.calibration_rounds(list(pairs), dict(slots)), rounds)
+        self.assertEqual(calibrate.calibration_rounds(list(pairs), dict(slots)), rounds)
 
 
 class DeadlineValidationTests(unittest.TestCase):
@@ -1256,3 +1259,16 @@ class DeadlineValidationTests(unittest.TestCase):
             cfg.save(path)
             loaded = FleetConfig.load(path)
         self.assertEqual(loaded.first_token_calibration_path, cfg.first_token_calibration_path)
+
+
+class RouterImportTests(unittest.TestCase):
+    def test_the_router_checks_calibration_without_loading_the_probes(self):
+        script = (
+            "import sys\n"
+            "import narwhal.cli, narwhal.serving.app\n"
+            "print(sorted(m for m in sys.modules if m.startswith('narwhal.profiling.probe')))"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, timeout=60, check=True
+        )
+        self.assertEqual(result.stdout.strip(), "[]")

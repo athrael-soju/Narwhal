@@ -28,7 +28,7 @@ from typing import Any
 
 from ..cli_support import add_version_argument
 from ..contracts import WITNESS, ContractVersionError, validate_document, versioned
-from ..serving.control_token import read_token, signature_matches
+from .control_token import read_token, signature_matches
 from .lease import FENCE_CLOCK, holder_router
 
 log = logging.getLogger("narwhal.witness")

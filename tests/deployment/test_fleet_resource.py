@@ -14,7 +14,6 @@ from narwhal.deployment import (
     release_manifest,
     stages,
 )
-from narwhal.deployment.deploy import InputError
 from narwhal.deployment.fleet_resource import (
     GROUP,
     LAUNCH_REFUSED,
@@ -22,6 +21,7 @@ from narwhal.deployment.fleet_resource import (
     STAGES,
     spec_env,
 )
+from narwhal.deployment.inputs import InputError
 from narwhal.deployment.launch_engine.kubernetes import MODEL_VOLUME_SOURCES
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from narwhal.runtime import kubernetes_lease

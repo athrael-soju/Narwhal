@@ -15,12 +15,12 @@ from narwhal.config import EngineSpec
 from narwhal.config.model import SharedDeviceAllocation
 from narwhal.engines.client import EngineError
 from narwhal.engines.connector import PrefillResult
+from narwhal.engines.role_switch import EngineHeldRoles
 from narwhal.observability.metrics.render import render
 from narwhal.runtime import state as handoff_state
 from narwhal.runtime.lifecycle.records import DrainRecord
 from narwhal.runtime.monitoring import monitor_once, sweep_liveness
 from narwhal.runtime.release import PeerRelease
-from narwhal.runtime.role_switch import EngineHeldRoles
 from narwhal.scheduling.control import Flip
 from narwhal.scheduling.monitor import Instance
 from narwhal.serving import app as serving_app

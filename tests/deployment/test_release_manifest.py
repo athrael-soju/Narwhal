@@ -9,9 +9,9 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from narwhal import command
 from narwhal.deployment import fleet_resource, release_manifest
 from narwhal.deployment.release_manifest import ManifestError
-from narwhal.dev import cli
 
 INDEX = "sha256:" + "a" * 64
 PLATFORM_MANIFEST = "sha256:" + "b" * 64
@@ -414,7 +414,7 @@ class CommandTests(unittest.TestCase):
         err = io.StringIO()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             try:
-                code = cli.main(words)
+                code = command.main(words)
             except SystemExit as error:
                 code = int(error.code or 0)
         return code, err.getvalue()

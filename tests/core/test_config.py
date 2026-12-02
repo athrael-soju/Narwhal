@@ -6,13 +6,14 @@ import re
 import tempfile
 import unittest
 from contextlib import redirect_stderr
-from dataclasses import replace
+from dataclasses import MISSING, fields, replace
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from narwhal.config import FleetConfig
+from narwhal.config import EngineContract, EngineSpec, FleetConfig
 from narwhal.config.serialization import document
 from narwhal.diagnostics.check import cli as check_cli
+from narwhal.scheduling.control import SLO
 from narwhal.serving.policy import ServingPolicy
 from tests.fixtures import ROOT
 
@@ -35,6 +36,31 @@ class ConfigTests(unittest.TestCase):
             target = target[key] if isinstance(target, list) else target.setdefault(key, {})
         target[path[-1]] = value
         return raw
+
+    def test_loader_defaults_are_the_dataclass_defaults(self):
+        minimal = {
+            "schema": self.raw["schema"],
+            "schema_version": self.raw["schema_version"],
+            "model": "test-model",
+            "engines": [{"iid": "e0", "url": "http://engine-0.invalid:8000"}],
+            "slo": {"ttft_s": 1.0, "tpot_s": 0.1},
+        }
+        expected = FleetConfig(
+            model="test-model",
+            engines=[EngineSpec("e0", "http://engine-0.invalid:8000")],
+            slo=SLO(ttft_s=1.0, tpot_s=0.1),
+        )
+        loaded = self.load(minimal)
+        expected.validate(str(self.path))
+        self.assertEqual(loaded, expected)
+        required = {"engine_version": "1.0.0", "image_digest": "sha256:" + "0" * 64}
+        contract = self.load({**minimal, "engine_contract": required}).engine_contract
+        assert contract is not None
+        for field in fields(EngineContract):
+            if field.name not in (*required, "connector", "enforce_handshake_compat"):
+                with self.subTest(field=field.name):
+                    self.assertIsNot(field.default, MISSING)
+                    self.assertEqual(getattr(contract, field.name), field.default)
 
     def test_save_load_preserves_effective_configuration(self):
         for source in ("tests/data/fleet.json", "config/fleet.example.json"):

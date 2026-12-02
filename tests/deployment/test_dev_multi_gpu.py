@@ -19,11 +19,11 @@ from narwhal.config.loading import read_engine_spec
 from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.launch_engine.plan import option
 from narwhal.dev import launch, lifecycle, template
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV, token_problem
 from narwhal.runtime.lifecycle import leave
 from narwhal.runtime.lifecycle.join import join_refusal
 from narwhal.runtime.lifecycle.leave import begin_leave, leave_refusal
 from narwhal.serving.app import create_app
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV, token_problem
 from tests import CONTROL_HEADERS, CONTROL_TOKEN
 from tests.runtime import test_join
 

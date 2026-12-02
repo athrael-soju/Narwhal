@@ -45,6 +45,26 @@ def error_table_rows(text):
         yield cells[columns[0]], cells[columns[1]]
 
 
+def contributing_modules(text):
+    """Return the Python paths that CONTRIBUTING.md's tables list.
+
+    A bare file name in a cell lies in the directory of the cell's last path.
+    """
+    listed = set()
+    for line in text.splitlines():
+        if not line.startswith("|"):
+            continue
+        for cell in line.strip().strip("|").split("|"):
+            directory = ""
+            for item in re.findall(r"`([^`]+\.py)`", cell):
+                if "/" in item:
+                    directory = item.rpartition("/")[0] + "/"
+                    listed.add(item)
+                else:
+                    listed.add(directory + item)
+    return listed
+
+
 class DocumentationContractTests(unittest.TestCase):
     def test_configuration_literal_defaults(self):
         engine = asdict(EngineSpec("e0", "http://stub"))
@@ -84,6 +104,19 @@ class DocumentationContractTests(unittest.TestCase):
                     self.assertEqual(actual, expected)
                 checked += 1
         self.assertGreaterEqual(checked, 85)
+
+    def test_contributing_tables_list_every_module_at_its_path(self):
+        source = ROOT / "src/narwhal"
+        listed = contributing_modules((ROOT / "CONTRIBUTING.md").read_text())
+        relative = {item.removeprefix("src/narwhal/") for item in listed}
+        for path in sorted(source.rglob("*.py")):
+            if path.name == "__init__.py" and not path.read_text().strip().count("\n"):
+                continue
+            with self.subTest(module=path.relative_to(ROOT)):
+                self.assertIn(path.relative_to(source).as_posix(), relative)
+        for item in sorted(listed):
+            with self.subTest(listed=item):
+                self.assertTrue((ROOT / item).is_file() or (source / item).is_file())
 
     def test_the_install_page_counts_every_installed_command(self):
         scripts = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["scripts"]

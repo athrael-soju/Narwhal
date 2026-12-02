@@ -10,8 +10,12 @@ from pathlib import Path
 import httpx
 
 from ... import command_results as results
-from ...cli_errors import failure
-from ...cli_support import add_tool_metrics_argument, add_version_argument, tool_metrics_url
+from ...cli_support import (
+    add_tool_metrics_argument,
+    add_version_argument,
+    failure,
+    tool_metrics_url,
+)
 from ...config import FleetConfig
 from ...observability.tools import ToolActivity, serve_tool_metrics
 from ..fitting import cached_fit_possible

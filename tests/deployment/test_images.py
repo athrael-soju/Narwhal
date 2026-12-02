@@ -19,7 +19,7 @@ from narwhal.deployment.cli import forward_ports
 from narwhal.deployment.hosts import HOST_CAUSE, Host, RemoteError, SignalStop
 from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.role_env import ENGINE_FIELDS, helpers
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 from tests.deployment.fixtures import cuda_engine, launch_document, runtime
 from tests.deployment.fleet_files import main

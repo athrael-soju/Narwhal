@@ -15,6 +15,7 @@ from importlib import metadata, resources
 from pathlib import Path
 from typing import Any
 
+from narwhal import provenance
 from narwhal.config.loading import load as load_fleet
 from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.launch_engine.backend import launcher
@@ -553,7 +554,7 @@ def materialize(
                     "ucx_range": ports["ucx_range"],
                     "ports": ports,
                     "engine_count": count,
-                    "narwhal_version": metadata.version("narwhal-inference"),
+                    "narwhal_version": provenance.installed_version(),
                     "python_executable": sys.executable,
                     **(recorded or {}),
                 },

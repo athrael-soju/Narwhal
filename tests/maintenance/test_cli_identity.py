@@ -11,7 +11,7 @@ from importlib import metadata
 from pathlib import Path
 from unittest import mock
 
-from narwhal import cli_support
+from narwhal import provenance
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMANDS = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["scripts"]
@@ -34,8 +34,18 @@ class CLIIdentityTests(unittest.TestCase):
                     self.assertIn("usage:", result.stdout)
                     self.assertEqual(result.stderr, "")
 
+    def test_root_command_and_attestation_server_entry_points_import(self):
+        for command, entry in (
+            ("narwhal", "narwhal.command:main"),
+            ("narwhal-attest", "narwhal.engines.attestation_server:main"),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(COMMANDS[command], entry)
+                module, function = entry.split(":")
+                self.assertTrue(callable(getattr(importlib.import_module(module), function)))
+
     def test_root_help_lists_every_installed_command_with_its_purpose(self):
-        from narwhal.dev.cli import main
+        from narwhal.command import main
 
         output = io.StringIO()
         with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as stopped:
@@ -67,7 +77,7 @@ class CLIIdentityTests(unittest.TestCase):
                         PackageNotFoundError=metadata.PackageNotFoundError,
                     )
                     with (
-                        mock.patch.object(cli_support, "metadata", reader),
+                        mock.patch.object(provenance, "metadata", reader),
                         mock.patch(
                             "narwhal.config.FleetConfig.load",
                             side_effect=AssertionError("version read a fleet"),
@@ -101,11 +111,11 @@ class CLIIdentityTests(unittest.TestCase):
             + '"}}'
         )
         distribution = mock.Mock(read_text=mock.Mock(return_value=recorded))
-        with mock.patch("narwhal.cli_support.metadata.distribution", return_value=distribution):
-            self.assertEqual(cli_support._commit(), " (fb3821b2)")
+        with mock.patch("narwhal.provenance.metadata.distribution", return_value=distribution):
+            self.assertEqual(provenance.install_commit(), " (fb3821b2)")
         distribution.read_text.return_value = '{"dir_info": {"editable": true}}'
-        with mock.patch("narwhal.cli_support.metadata.distribution", return_value=distribution):
-            self.assertEqual(cli_support._commit(), "")
+        with mock.patch("narwhal.provenance.metadata.distribution", return_value=distribution):
+            self.assertEqual(provenance.install_commit(), "")
 
     def test_help_and_version_import_each_entry_point_on_cpu(self):
         script = """

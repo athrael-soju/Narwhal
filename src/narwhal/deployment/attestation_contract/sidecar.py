@@ -27,7 +27,7 @@ from ...engines.attestation import (
     fetch_engine_identity,
     verify_attestation,
 )
-from ...engines.attestation import main as attest_main
+from ...engines.attestation_server import main as attest_main
 from ...engines.pod_identity import (
     ENGINE_CONTAINER,
     START_TOLERANCE_S,

@@ -8,10 +8,10 @@ import math
 import os
 import sys
 import tempfile
-from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+from narwhal import provenance
 from narwhal.backends import load as load_backend
 from narwhal.config.loading import load as load_fleet
 from narwhal.deployment.direct_start import DirectStart
@@ -216,7 +216,7 @@ def materialize(
             "ports": ports,
             "engine_count": count,
             "accelerated": accelerated is not False,
-            "narwhal_version": metadata.version("narwhal-inference"),
+            "narwhal_version": provenance.installed_version(),
             "python_executable": sys.executable,
             **(recorded or {}),
         }

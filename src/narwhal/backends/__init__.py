@@ -12,10 +12,10 @@ if TYPE_CHECKING:
     from ..engines.attestation import EngineIdentityReader
     from ..engines.connector import KvHandoff
     from ..engines.dialect import EngineDialect
+    from ..engines.fabric import FabricLifecycle
     from ..engines.kv_events import KvEventDecoder
     from ..engines.metrics import EngineMetrics
-    from ..runtime.fabric import FabricLifecycle
-    from ..runtime.role_switch import RoleSwitcher
+    from ..engines.role_switch import RoleSwitcher
 
 GROUP = "narwhal.backends"
 DEFAULT_BACKEND = "vllm"
@@ -45,7 +45,7 @@ class EngineBackend:
     launch_defaults: tuple[tuple[str, str], ...] = ()
 
     def role_switcher(self, connector: str) -> RoleSwitcher:
-        from ..runtime.role_switch import FixedRoles
+        from ..engines.role_switch import FixedRoles
 
         switcher = self.role_switch
         if switcher.connectors is not None and connector not in switcher.connectors:

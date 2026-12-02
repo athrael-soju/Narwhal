@@ -13,8 +13,8 @@ from ...config import FleetConfig
 from ...engines.attestation import attested_launches
 from ...engines.client import EngineClient, client_options
 from ...engines.engine_key import EngineKey
+from ...engines.role_switch import RoleSwitcher, current_roles, restore_roles
 from ...observability.tools import ToolActivity
-from ...runtime.role_switch import RoleSwitcher, current_roles, restore_roles
 from ...types import Role
 from .engines import (
     colocated_restart_risk,

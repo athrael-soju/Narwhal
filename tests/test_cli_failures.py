@@ -12,7 +12,7 @@ import httpx
 from narwhal import cli
 from narwhal.deployment.launch_engine import cli as engine_cli
 from narwhal.diagnostics.check import cli as check_cli
-from narwhal.engines import attestation
+from narwhal.engines import attestation_server
 from narwhal.profiling.probe import cli as profile_cli
 
 
@@ -79,18 +79,18 @@ class CliFailureTests(unittest.TestCase):
     def test_attestation_file_and_http_failures_use_separate_categories(self):
         args = ["--document", "missing.json", "--engine-base", "http://127.0.0.1:1"]
         with contextlib.redirect_stderr(io.StringIO()) as stderr:
-            self.assertEqual(attestation.main(args), 2)
+            self.assertEqual(attestation_server.main(args), 2)
         self.assertIn("load document missing.json", stderr.getvalue())
         with (
-            patch.object(attestation.AttestationDocument, "load"),
+            patch.object(attestation_server.AttestationDocument, "load"),
             patch.object(
-                attestation,
+                attestation_server,
                 "fetch_engine_identity",
                 AsyncMock(side_effect=httpx.ConnectError("connection refused")),
             ),
             contextlib.redirect_stderr(io.StringIO()) as stderr,
         ):
-            self.assertEqual(attestation.main(args), 1)
+            self.assertEqual(attestation_server.main(args), 1)
         self.assertIn("attest engine http://127.0.0.1:1", stderr.getvalue())
 
     def test_engine_configuration_failures_keep_the_input_field_or_path(self):

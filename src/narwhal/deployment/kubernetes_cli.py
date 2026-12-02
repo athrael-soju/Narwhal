@@ -38,7 +38,6 @@ from . import (
     run_record,
 )
 from . import kubernetes_target as target
-from .deploy import InputError
 from .fleet_resource import (
     API_VERSION,
     CLI_MANAGER,
@@ -54,6 +53,7 @@ from .fleet_resource import (
     VolumePolicy,
     stage_condition,
 )
+from .inputs import InputError
 from .kubernetes_graph import KUBERNETES_GRAPH
 from .kubernetes_target import FLEET, Cluster, KubectlCluster, KubernetesDeployment
 from .launch_engine.kubernetes import (

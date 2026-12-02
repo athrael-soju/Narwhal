@@ -4,11 +4,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from narwhal.deployment import deploy, images
+from narwhal.deployment import deploy, images, inputs
 from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
 from narwhal.deployment.hosts import Host
 from narwhal.deployment.role_env import ROUTER_OPTIONAL, helpers, read_environment
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests.deployment.deploy_hosts import Fleet
 from tests.deployment.fixtures import launch_document, runtime
 from tests.deployment.test_images import SYNTHETIC_HARDWARE
@@ -134,7 +134,7 @@ class RoleInputTests(unittest.TestCase):
         stale = []
         for name, sources in sorted(self.sources().items()):
             for source in sorted(sources):
-                facts = ("release",) if source == RELEASE else deploy.digested_by(source)
+                facts = ("release",) if source == RELEASE else inputs.digested_by(source)
                 if not any(reruns_roles(fact) for fact in facts):
                     stale.append(f"{name} from {source} ({', '.join(facts) or 'no input'})")
         self.assertEqual(
@@ -146,7 +146,7 @@ class RoleInputTests(unittest.TestCase):
         )
 
     def test_a_changed_role_setting_changes_the_inputs_that_digest_it(self):
-        self.assertEqual(set(CHANGED), set(deploy.ROLE_SETTINGS), "give each setting a value")
+        self.assertEqual(set(CHANGED), set(inputs.ROLE_SETTINGS), "give each setting a value")
         (self.root / "fleet").mkdir()
         env = Fleet(self.root / "fleet").env
         before = deploy.inputs(env)
@@ -154,7 +154,7 @@ class RoleInputTests(unittest.TestCase):
             self.assertNotEqual(env.get(name), value, name)
             after = deploy.inputs({**env, name: value})
             changed = {fact for fact in before if before[fact].digest != after[fact].digest}
-            self.assertEqual(changed, set(deploy.digested_by(name)), name)
+            self.assertEqual(changed, set(inputs.digested_by(name)), name)
             self.assertIn("role_settings", changed, name)
 
 

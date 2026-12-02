@@ -7,10 +7,10 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV, authorized, token_problem
 from narwhal.serving import app as serving_app
 from narwhal.serving import engines_api
 from narwhal.serving.app import create_app
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV, authorized, token_problem
 from narwhal.serving.router.routing import NarwhalRouter
 from tests import CONTROL_HEADERS, CONTROL_TOKEN
 from tests.fixtures import fleet

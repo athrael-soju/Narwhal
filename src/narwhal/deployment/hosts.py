@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import re
-import secrets
 import shlex
 import shutil
 import signal
@@ -23,43 +21,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, TypeVar
 
+from .commands import MIN_STAGE_LIMIT_S as MIN_STAGE_LIMIT_S
+from .commands import STAGE_LIMITS as STAGE_LIMITS
+from .commands import (
+    CommandCancelled,
+    Interruption,
+    RemoteError,
+    RemoteTimeout,
+    current_interruption,
+    interruptible,
+    stage_limit,
+)
+from .private_files import replace_private as replace_private
+from .private_files import write_private
+
 ROLE = re.compile(r"router|standby-router|load-balancer|witness|engine-[1-9][0-9]*")
 ROUTER_ROLES = ("router", "standby-router")
-# NARWHAL_STAGE_<STAGE>_TIMEOUT_SECONDS and NARWHAL_STAGE_TIMEOUT_SECONDS override these seconds.
-STAGE_LIMITS = {
-    "access": 60.0,
-    "model": 21600.0,
-    "discover": 3600.0,
-    "images": 1800.0,
-    "roles": 600.0,
-    "engine-inspect": 300.0,
-    "engine-prepare": 300.0,
-    "engine-check": 1800.0,
-    "engine-start": 1800.0,
-    "engine-probe": 300.0,
-    "cache-capture": 600.0,
-    "transfer-measure": 900.0,
-    "fabric-budget": 300.0,
-    "fabric-edge": 300.0,
-    "fleet-inventory": 60.0,
-    "attest-capture": 900.0,
-    "sidecar-start": 300.0,
-    "sidecar-verify": 300.0,
-    "finalize-fleet": 300.0,
-    "profile": 7200.0,
-    "calibrate": 7200.0,
-    "fleet-limits": 300.0,
-    "preflight": 3600.0,
-    "witness-start": 300.0,
-    "router-start": 600.0,
-    "load-balancer": 300.0,
-    "monitoring": 600.0,
-    "trial": 3600.0,
-    "down": 300.0,
-    "deployment-status": 60.0,
-}
-# `timeout` reads a zero duration as no limit, and `bounded` passes milliseconds.
-MIN_STAGE_LIMIT_S = 0.001
 CONNECT_TIMEOUT_S = 30
 KILL_AFTER_S = 5
 HOST_GRACE_S = 30.0
@@ -133,48 +110,6 @@ def load_hosts(path: Path, env: Mapping[str, str]) -> list[Host]:
     if "router" not in roles or not any(role.startswith("engine-") for role in roles):
         raise ValueError("Inventory needs a router and at least one engine role")
     return hosts
-
-
-def write_private(path: Path, data: bytes) -> None:
-    """Write `data` to a new file at `path` that only its owner can read.
-
-    An existing file or symbolic link at `path` is refused.
-    """
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "wb") as stream:
-        stream.write(data)
-
-
-def replace_private(path: Path, data: bytes) -> None:
-    """Write `data` to `path` as `write_private` does, replacing any file already there.
-
-    A symbolic link at `path` is replaced, never followed.
-    """
-    pending = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(8)}")
-    write_private(pending, data)
-    try:
-        os.replace(pending, path)
-    except BaseException:
-        pending.unlink(missing_ok=True)
-        raise
-
-
-def stage_limit(env: Mapping[str, str], stage: str) -> float:
-    """Return the seconds one remote command of `stage` may run."""
-    default = STAGE_LIMITS[stage]
-    for name in (
-        "NARWHAL_STAGE_" + re.sub(r"[^A-Z0-9]", "_", stage.upper()) + "_TIMEOUT_SECONDS",
-        "NARWHAL_STAGE_TIMEOUT_SECONDS",
-    ):
-        if name in env:
-            try:
-                value = float(env[name])
-            except ValueError:
-                value = math.nan
-            if not math.isfinite(value) or value < MIN_STAGE_LIMIT_S:
-                raise ValueError(f"{name} must be finite and at least {MIN_STAGE_LIMIT_S:g}")
-            return value
-    return default
 
 
 def trust_options(store: Path) -> list[str]:
@@ -284,31 +219,6 @@ def stop_script(token: str) -> str:
     )
 
 
-class RemoteError(RuntimeError):
-    """A remote command failed on the named host."""
-
-    def __init__(self, host: str, stage: str, operation: str, log: Path, cause: str = ""):
-        self.stage = stage
-        self.context = {"host": host, "operation": operation, "log": str(log)}
-        super().__init__(f"{host}: blocked at {operation}{cause}; inspect {log}")
-
-
-class RemoteTimeout(TimeoutError):
-    """A remote command exceeded its stage's time limit on the named host."""
-
-    def __init__(self, host: str, stage: str, operation: str, log: Path, limit: float):
-        self.stage = stage
-        self.context = {
-            "host": host,
-            "operation": operation,
-            "log": str(log),
-            "budget_seconds": limit,
-        }
-        super().__init__(
-            f"{host}: {operation} exceeded the {limit:g}s {stage} time limit; inspect {log}"
-        )
-
-
 class SignalStop(KeyboardInterrupt):
     """SIGTERM or SIGHUP stopped an interactive command, as Ctrl+C would."""
 
@@ -339,57 +249,6 @@ def _kill_group(process: subprocess.Popen[bytes]) -> None:
     """Kill the process group of a local `ssh`, which may already have exited."""
     with suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGKILL)
-
-
-class CommandCancelled(KeyboardInterrupt):
-    """Another thread interrupted this thread's host command through its `Interruption`."""
-
-
-class Interruption:
-    """A handle that lets another thread interrupt the host commands one thread runs.
-
-    A thread runs its commands under `interruptible(interruption)`.
-    """
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._pending = False
-        self._running: set[str] = set()
-        self._hit: set[str] = set()
-
-    def interrupt(self) -> None:
-        with self._lock:
-            if not self._running:
-                self._pending = True
-            self._hit |= self._running
-
-    def _take(self) -> bool:
-        """Whether an interruption waits for the next command, which takes it."""
-        with self._lock:
-            pending, self._pending = self._pending, False
-            return pending
-
-    def _enter(self, token: str) -> None:
-        with self._lock:
-            self._running.add(token)
-            if self._pending:
-                self._pending = False
-                self._hit.add(token)
-
-    def _interrupted(self, token: str) -> bool:
-        """Return whether an interruption reached the command `token` names."""
-        with self._lock:
-            if token in self._hit:
-                self._hit.discard(token)
-                return True
-            return False
-
-    def _leave(self, token: str) -> None:
-        with self._lock:
-            self._running.discard(token)
-            if token in self._hit:
-                self._hit.discard(token)
-                self._pending = True
 
 
 class _Output:
@@ -470,26 +329,6 @@ def _await(
                 return
         if interruption is not None and interruption._interrupted(token):
             raise CommandCancelled(reached)
-
-
-_THREAD = threading.local()
-
-
-def current_interruption() -> Interruption | None:
-    """Return the `Interruption` this thread's host commands run under, if any."""
-    found: Interruption | None = getattr(_THREAD, "interruption", None)
-    return found
-
-
-@contextmanager
-def interruptible(interruption: Interruption | None) -> Iterator[None]:
-    """Run this thread's host commands under `interruption` until the block ends."""
-    previous = current_interruption()
-    _THREAD.interruption = interruption
-    try:
-        yield
-    finally:
-        _THREAD.interruption = previous
 
 
 def _end(process: subprocess.Popen[bytes]) -> None:

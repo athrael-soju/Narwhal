@@ -17,7 +17,7 @@ from typing import Any
 from narwhal.deployment import fleet_resource, kubernetes_cli, kubernetes_export
 from narwhal.deployment import kubernetes_objects as objects
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 
 FLEETS = (fleet_resource.GROUP, fleet_resource.PLURAL)
 CONTROLLER_RULES: frozenset[tuple[str, str, str, str]] = frozenset(

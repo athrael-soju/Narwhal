@@ -17,8 +17,8 @@ from pathlib import Path
 import httpx
 
 from narwhal.profiling.store import ProfileStore
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from narwhal.runtime.state import SIGNATURE_HEADER, sign
-from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from narwhal.serving.ingress import CONTROL_BODY_LIMIT
 from tests import CONTROL_HEADERS, CONTROL_TOKEN
 from tests.fixtures import ROOT, profile
@@ -146,7 +146,7 @@ def start_simulated_engines(processes, root, roles):
         port = free_port()
         sidecar = processes.start(
             [
-                *(sys.executable, "-m", "narwhal.engines.attestation"),
+                *(sys.executable, "-m", "narwhal.engines.attestation_server"),
                 *("--document", str(document), "--engine-base", ready["url"]),
                 *("--backend", "vllm", "--port", str(port)),
             ],

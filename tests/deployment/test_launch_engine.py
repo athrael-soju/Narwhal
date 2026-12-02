@@ -1091,7 +1091,7 @@ class EngineLauncherTests(unittest.TestCase):
                 socket_dir.chmod(0o700)
 
     def test_sidecar_connects_to_the_socket_names_the_launcher_binds(self):
-        from narwhal.engines.attestation import EVENTS_SOCKET, REPLAY_SOCKET
+        from narwhal.engines.attestation_server import EVENTS_SOCKET, REPLAY_SOCKET
 
         self.assertEqual(
             launch_plan.KV_EVENTS_SOCKETS,

@@ -18,6 +18,7 @@ from narwhal.engines.attestation import (
     EngineIdentity,
     make_attestation,
 )
+from narwhal.engines.role_switch import RoleSwitcher
 from narwhal.engines.stream import parse_event
 from narwhal.profiling import generation
 from narwhal.profiling.store import ProfileStore
@@ -26,7 +27,6 @@ from narwhal.runtime.lifecycle import identity, leave, readmission
 from narwhal.runtime.lifecycle.join import join_engine
 from narwhal.runtime.lifecycle.leave import begin_leave
 from narwhal.runtime.lifecycle.records import DrainRecord
-from narwhal.runtime.role_switch import RoleSwitcher
 from narwhal.serving.app import create_app
 from narwhal.types import Role, RoleModel
 from tests.fixtures import calibration_document, fleet, profile

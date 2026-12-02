@@ -3,11 +3,10 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import fields
+from dataclasses import MISSING, fields
 from pathlib import Path
 from typing import Any, NoReturn
 
-from ..backends import DEFAULT_BACKEND
 from ..backends import load as load_backend
 from ..contracts import FLEET, ContractVersionError, validate_document
 from ..scheduling.control import SLO, Thresholds
@@ -25,6 +24,19 @@ from .model import (
     attested_contract_fields,
     checks_handshake,
 )
+
+
+def _defaults(model: type) -> dict[str, Any]:
+    """Return the default of each field of the dataclass `model` that has a plain default."""
+    return {field.name: field.default for field in fields(model) if field.default is not MISSING}
+
+
+_SLO = _defaults(SLO)
+_THRESHOLDS = _defaults(Thresholds)
+_PROFILE_VALIDATION = _defaults(ProfileValidationPolicy)
+_CONTRACT = _defaults(EngineContract)
+_FLEET = _defaults(FleetConfig)
+_ENGINE = _defaults(EngineSpec)
 
 
 def load(path: str | Path) -> FleetConfig:
@@ -59,9 +71,11 @@ def load(path: str | Path) -> FleetConfig:
             ttft_s=_read_float(problems, "slo.ttft_s", slo_raw.get("ttft_s")),
             tpot_s=_read_float(problems, "slo.tpot_s", slo_raw.get("tpot_s")),
             router_overhead_s=_read_float(
-                problems, "slo.router_overhead_s", slo_raw.get("router_overhead_s", 0.0)
+                problems,
+                "slo.router_overhead_s",
+                slo_raw.get("router_overhead_s", _SLO["router_overhead_s"]),
             ),
-            origin=_read_str(problems, "slo.origin", slo_raw.get("origin", "configured")),
+            origin=_read_str(problems, "slo.origin", slo_raw.get("origin", _SLO["origin"])),
         )
     controller_raw = _read_section(problems, raw, "controller")
     serving_raw = _read_section(problems, raw, "serving")
@@ -77,24 +91,36 @@ def load(path: str | Path) -> FleetConfig:
     thr_raw = _read_nested_section(problems, controller_raw, "thresholds", "controller.thresholds")
     _check_unknown(problems, "controller.thresholds", thr_raw, _THRESHOLD_KEYS)
     thresholds = Thresholds(
-        expand=_read_float(problems, "controller.thresholds.expand", thr_raw.get("expand", 1.0)),
-        shrink=_read_float(problems, "controller.thresholds.shrink", thr_raw.get("shrink", 0.5)),
+        expand=_read_float(
+            problems, "controller.thresholds.expand", thr_raw.get("expand", _THRESHOLDS["expand"])
+        ),
+        shrink=_read_float(
+            problems, "controller.thresholds.shrink", thr_raw.get("shrink", _THRESHOLDS["shrink"])
+        ),
         cooldown_s=_read_float(
-            problems, "controller.thresholds.cooldown_s", thr_raw.get("cooldown_s", 10.0)
+            problems,
+            "controller.thresholds.cooldown_s",
+            thr_raw.get("cooldown_s", _THRESHOLDS["cooldown_s"]),
         ),
         sustained_intervals=_read_int(
             problems,
             "controller.thresholds.sustained_intervals",
-            thr_raw.get("sustained_intervals", 3),
+            thr_raw.get("sustained_intervals", _THRESHOLDS["sustained_intervals"]),
         ),
-        dwell_s=_read_float(problems, "controller.thresholds.dwell_s", thr_raw.get("dwell_s", 0.0)),
+        dwell_s=_read_float(
+            problems,
+            "controller.thresholds.dwell_s",
+            thr_raw.get("dwell_s", _THRESHOLDS["dwell_s"]),
+        ),
         panic_ratio=_read_float(
-            problems, "controller.thresholds.panic_ratio", thr_raw.get("panic_ratio", 0.0)
+            problems,
+            "controller.thresholds.panic_ratio",
+            thr_raw.get("panic_ratio", _THRESHOLDS["panic_ratio"]),
         ),
         flip_resident_guard=_read_int(
             problems,
             "controller.thresholds.flip_resident_guard",
-            thr_raw.get("flip_resident_guard", 0),
+            thr_raw.get("flip_resident_guard", _THRESHOLDS["flip_resident_guard"]),
         ),
     )
     reactive_raw = _read_nested_section(problems, controller_raw, "reactive", "controller.reactive")
@@ -112,21 +138,25 @@ def load(path: str | Path) -> FleetConfig:
         serving.validate()
     except ValueError as exc:
         problems.append(str(exc))
-    advisory = _read_bool(problems, "controller.advisory", controller_raw.get("advisory", False))
-    min_prefill = _read_int(
-        problems, "controller.min_prefill", controller_raw.get("min_prefill", 1)
+    advisory = _read_bool(
+        problems, "controller.advisory", controller_raw.get("advisory", _FLEET["advisory"])
     )
-    min_decode = _read_int(problems, "controller.min_decode", controller_raw.get("min_decode", 1))
+    min_prefill = _read_int(
+        problems, "controller.min_prefill", controller_raw.get("min_prefill", _FLEET["min_prefill"])
+    )
+    min_decode = _read_int(
+        problems, "controller.min_decode", controller_raw.get("min_decode", _FLEET["min_decode"])
+    )
     profile_validation = ProfileValidationPolicy(
         max_decode_fit_mape=_read_float(
             problems,
             "profiles.max_decode_fit_mape",
-            profiles_raw.get("max_decode_fit_mape", 0.05),
+            profiles_raw.get("max_decode_fit_mape", _PROFILE_VALIDATION["max_decode_fit_mape"]),
         ),
         max_decode_cv_mape=_read_float(
             problems,
             "profiles.max_decode_cv_mape",
-            profiles_raw.get("max_decode_cv_mape", 0.13),
+            profiles_raw.get("max_decode_cv_mape", _PROFILE_VALIDATION["max_decode_cv_mape"]),
         ),
     )
     hardware_raw = raw.get("hardware")
@@ -158,7 +188,7 @@ def load(path: str | Path) -> FleetConfig:
     engine_contract: EngineContract | None = None
     if contract_raw is not None:
         _check_unknown(problems, "engine_contract", contract_raw, _ENGINE_CONTRACT_KEYS)
-        attested = attested_contract_fields(str(engine_raw.get("backend", DEFAULT_BACKEND)))
+        attested = attested_contract_fields(str(engine_raw.get("backend", _FLEET["backend"])))
         # A backend without a handshake check leaves the field null.
         handshake_checked = checks_handshake(attested)
         handshake_raw = contract_raw.get("enforce_handshake_compat", handshake_checked or None)
@@ -173,49 +203,59 @@ def load(path: str | Path) -> FleetConfig:
                 problems.append(f"engine_contract.{name} must be a boolean or null")
         engine_contract = EngineContract(
             engine_version=_read_str(
-                problems, "engine_contract.engine_version", contract_raw.get("engine_version", "")
+                problems,
+                "engine_contract.engine_version",
+                contract_raw.get("engine_version", _CONTRACT["engine_version"]),
             ),
             image_digest=_read_str(
-                problems, "engine_contract.image_digest", contract_raw.get("image_digest", "")
+                problems,
+                "engine_contract.image_digest",
+                contract_raw.get("image_digest", _CONTRACT["image_digest"]),
             ),
             transfer_version=_read_str(
                 problems,
                 "engine_contract.transfer_version",
-                contract_raw.get("transfer_version", ""),
+                contract_raw.get("transfer_version", _CONTRACT["transfer_version"]),
             ),
             connector_version=_read_int(
                 problems,
                 "engine_contract.connector_version",
-                contract_raw.get("connector_version", 0),
+                contract_raw.get("connector_version", _CONTRACT["connector_version"]),
             ),
             model_architecture=_read_str(
                 problems,
                 "engine_contract.model_architecture",
-                contract_raw.get("model_architecture", ""),
+                contract_raw.get("model_architecture", _CONTRACT["model_architecture"]),
             ),
             model_dtype=_read_str(
-                problems, "engine_contract.model_dtype", contract_raw.get("model_dtype", "")
+                problems,
+                "engine_contract.model_dtype",
+                contract_raw.get("model_dtype", _CONTRACT["model_dtype"]),
             ),
             kv_heads=_read_int(
-                problems, "engine_contract.kv_heads", contract_raw.get("kv_heads", 0)
+                problems,
+                "engine_contract.kv_heads",
+                contract_raw.get("kv_heads", _CONTRACT["kv_heads"]),
             ),
             head_size=_read_int(
-                problems, "engine_contract.head_size", contract_raw.get("head_size", 0)
+                problems,
+                "engine_contract.head_size",
+                contract_raw.get("head_size", _CONTRACT["head_size"]),
             ),
             hidden_layers=_read_int(
                 problems,
                 "engine_contract.hidden_layers",
-                contract_raw.get("hidden_layers", 0),
+                contract_raw.get("hidden_layers", _CONTRACT["hidden_layers"]),
             ),
             attention_backend=_read_str(
                 problems,
                 "engine_contract.attention_backend",
-                contract_raw.get("attention_backend", ""),
+                contract_raw.get("attention_backend", _CONTRACT["attention_backend"]),
             ),
             kv_cache_dtype=_read_str(
                 problems,
                 "engine_contract.kv_cache_dtype",
-                contract_raw.get("kv_cache_dtype", ""),
+                contract_raw.get("kv_cache_dtype", _CONTRACT["kv_cache_dtype"]),
             ),
             cross_layers_blocks=contract_raw.get("cross_layers_blocks"),
             hybrid_kv_cache_manager=contract_raw.get("hybrid_kv_cache_manager"),
@@ -224,16 +264,20 @@ def load(path: str | Path) -> FleetConfig:
                 "engine_contract.connector",
                 contract_raw.get("connector", _contract_connector(engine_raw)),
             ),
-            kv_role=_read_str(problems, "engine_contract.kv_role", contract_raw.get("kv_role", "")),
+            kv_role=_read_str(
+                problems,
+                "engine_contract.kv_role",
+                contract_raw.get("kv_role", _CONTRACT["kv_role"]),
+            ),
             transfer_mode=_read_str(
                 problems,
                 "engine_contract.transfer_mode",
-                contract_raw.get("transfer_mode", ""),
+                contract_raw.get("transfer_mode", _CONTRACT["transfer_mode"]),
             ),
             speculative_config=_read_str(
                 problems,
                 "engine_contract.speculative_config",
-                contract_raw.get("speculative_config", ""),
+                contract_raw.get("speculative_config", _CONTRACT["speculative_config"]),
             ),
             enforce_handshake_compat=handshake,
         )
@@ -250,208 +294,250 @@ def load(path: str | Path) -> FleetConfig:
         monitor_interval_s=_read_float(
             problems,
             "controller.monitor_interval_s",
-            controller_raw.get("monitor_interval_s", 1.0),
+            controller_raw.get("monitor_interval_s", _FLEET["monitor_interval_s"]),
         ),
         monitor_failure_limit=_read_int(
             problems,
             "controller.monitor_failure_limit",
-            controller_raw.get("monitor_failure_limit", 5),
+            controller_raw.get("monitor_failure_limit", _FLEET["monitor_failure_limit"]),
         ),
         advisory=advisory,
         admission=_read_str(
-            problems, "serving.admission", serving_raw.get("admission", "predictive")
+            problems, "serving.admission", serving_raw.get("admission", _FLEET["admission"])
         ),
         admission_margin=_read_float(
-            problems, "serving.admission_margin", serving_raw.get("admission_margin", 0.0)
+            problems,
+            "serving.admission_margin",
+            serving_raw.get("admission_margin", _FLEET["admission_margin"]),
         ),
         reactive_window_s=_read_float(
-            problems, "controller.reactive.window_s", reactive_raw.get("window_s", 120.0)
+            problems,
+            "controller.reactive.window_s",
+            reactive_raw.get("window_s", _FLEET["reactive_window_s"]),
         ),
         reactive_evidence_span_s=_read_float(
             problems,
             "controller.reactive.evidence_span_s",
-            reactive_raw.get("evidence_span_s", 60.0),
+            reactive_raw.get("evidence_span_s", _FLEET["reactive_evidence_span_s"]),
         ),
         reactive_evidence_max_span_s=_read_float(
             problems,
             "controller.reactive.evidence_max_span_s",
-            reactive_raw.get("evidence_max_span_s", 120.0),
+            reactive_raw.get("evidence_max_span_s", _FLEET["reactive_evidence_max_span_s"]),
         ),
         reactive_evidence_min_arrivals=_read_int(
             problems,
             "controller.reactive.evidence_min_arrivals",
-            reactive_raw.get("evidence_min_arrivals", 10),
+            reactive_raw.get("evidence_min_arrivals", _FLEET["reactive_evidence_min_arrivals"]),
         ),
         reactive_demand_rise_tolerance=_read_float(
             problems,
             "controller.reactive.demand_rise_tolerance",
-            reactive_raw.get("demand_rise_tolerance", 0.25),
+            reactive_raw.get("demand_rise_tolerance", _FLEET["reactive_demand_rise_tolerance"]),
         ),
         reactive_confirmations=_read_int(
             problems,
             "controller.reactive.confirmations",
-            reactive_raw.get("confirmations", 2),
+            reactive_raw.get("confirmations", _FLEET["reactive_confirmations"]),
         ),
         reactive_utilization=_read_float(
             problems,
             "controller.reactive.utilization",
-            reactive_raw.get("utilization", 0.8),
+            reactive_raw.get("utilization", _FLEET["reactive_utilization"]),
         ),
         reactive_min_arrivals=_read_int(
             problems,
             "controller.reactive.min_arrivals",
-            reactive_raw.get("min_arrivals", 10),
+            reactive_raw.get("min_arrivals", _FLEET["reactive_min_arrivals"]),
         ),
         reactive_demand_floor=_read_float(
             problems,
             "controller.reactive.demand_floor",
-            reactive_raw.get("demand_floor", 0.5),
+            reactive_raw.get("demand_floor", _FLEET["reactive_demand_floor"]),
         ),
         reactive_movement_margin=_read_float(
             problems,
             "controller.reactive.movement_margin",
-            reactive_raw.get("movement_margin", 0.05),
+            reactive_raw.get("movement_margin", _FLEET["reactive_movement_margin"]),
         ),
         reactive_step_s=_read_float(
-            problems, "controller.reactive.step_s", reactive_raw.get("step_s", 5.0)
+            problems,
+            "controller.reactive.step_s",
+            reactive_raw.get("step_s", _FLEET["reactive_step_s"]),
         ),
         reactive_decode_correction_min=_read_float(
             problems,
             "controller.reactive.decode_correction_min",
-            reactive_raw.get("decode_correction_min", 0.5),
+            reactive_raw.get("decode_correction_min", _FLEET["reactive_decode_correction_min"]),
         ),
         reactive_decode_correction_max=_read_float(
             problems,
             "controller.reactive.decode_correction_max",
-            reactive_raw.get("decode_correction_max", 2.0),
+            reactive_raw.get("decode_correction_max", _FLEET["reactive_decode_correction_max"]),
         ),
         reactive_decode_correction_alpha=_read_float(
             problems,
             "controller.reactive.decode_correction_alpha",
-            reactive_raw.get("decode_correction_alpha", 0.2),
+            reactive_raw.get("decode_correction_alpha", _FLEET["reactive_decode_correction_alpha"]),
         ),
         reactive_decode_correction_min_samples=_read_int(
             problems,
             "controller.reactive.decode_correction_min_samples",
-            reactive_raw.get("decode_correction_min_samples", 8),
+            reactive_raw.get(
+                "decode_correction_min_samples", _FLEET["reactive_decode_correction_min_samples"]
+            ),
         ),
         reactive_decode_recovery=_read_bool(
             problems,
             "controller.reactive.decode_recovery",
-            reactive_raw.get("decode_recovery", False),
+            reactive_raw.get("decode_recovery", _FLEET["reactive_decode_recovery"]),
         ),
         health_window_s=_read_float(
-            problems, "recovery.health.window_s", health_raw.get("window_s", 30.0)
+            problems,
+            "recovery.health.window_s",
+            health_raw.get("window_s", _FLEET["health_window_s"]),
         ),
         health_drift_band=_read_float(
-            problems, "recovery.health.drift_band", health_raw.get("drift_band", 2.0)
+            problems,
+            "recovery.health.drift_band",
+            health_raw.get("drift_band", _FLEET["health_drift_band"]),
         ),
         health_min_samples=_read_int(
-            problems, "recovery.health.min_samples", health_raw.get("min_samples", 3)
+            problems,
+            "recovery.health.min_samples",
+            health_raw.get("min_samples", _FLEET["health_min_samples"]),
         ),
         health_probation_windows=_read_int(
             problems,
             "recovery.health.probation_windows",
-            health_raw.get("probation_windows", 3),
+            health_raw.get("probation_windows", _FLEET["health_probation_windows"]),
         ),
         health_evict_windows=_read_int(
-            problems, "recovery.health.evict_windows", health_raw.get("evict_windows", 5)
+            problems,
+            "recovery.health.evict_windows",
+            health_raw.get("evict_windows", _FLEET["health_evict_windows"]),
         ),
         health_recovery_windows=_read_int(
             problems,
             "recovery.health.recovery_windows",
-            health_raw.get("recovery_windows", 3),
+            health_raw.get("recovery_windows", _FLEET["health_recovery_windows"]),
         ),
         health_probation_penalty_s=_read_float(
             problems,
             "recovery.health.probation_penalty_s",
-            health_raw.get("probation_penalty_s", 1.5),
+            health_raw.get("probation_penalty_s", _FLEET["health_probation_penalty_s"]),
         ),
         health_relative_band=_read_float(
             problems,
             "recovery.health.relative_band",
-            health_raw.get("relative_band", 1.5),
+            health_raw.get("relative_band", _FLEET["health_relative_band"]),
         ),
-        eject_after=_read_int(problems, "recovery.eject_after", recovery_raw.get("eject_after", 3)),
+        eject_after=_read_int(
+            problems, "recovery.eject_after", recovery_raw.get("eject_after", _FLEET["eject_after"])
+        ),
         readmit_every=_read_int(
-            problems, "recovery.readmit_every", recovery_raw.get("readmit_every", 10)
+            problems,
+            "recovery.readmit_every",
+            recovery_raw.get("readmit_every", _FLEET["readmit_every"]),
         ),
         liveness_every=_read_int(
-            problems, "recovery.liveness_every", recovery_raw.get("liveness_every", 10)
+            problems,
+            "recovery.liveness_every",
+            recovery_raw.get("liveness_every", _FLEET["liveness_every"]),
         ),
         liveness_misses=_read_int(
-            problems, "recovery.liveness_misses", recovery_raw.get("liveness_misses", 2)
+            problems,
+            "recovery.liveness_misses",
+            recovery_raw.get("liveness_misses", _FLEET["liveness_misses"]),
         ),
         engine_restart_policy=_read_str(
             problems,
             "recovery.engine_restart_policy",
-            recovery_raw.get("engine_restart_policy", "individual"),
+            recovery_raw.get("engine_restart_policy", _FLEET["engine_restart_policy"]),
         ),
         tokenize_timeout_s=_read_float(
-            problems, "engine.tokenize_timeout_s", engine_raw.get("tokenize_timeout_s", 2.0)
+            problems,
+            "engine.tokenize_timeout_s",
+            engine_raw.get("tokenize_timeout_s", _FLEET["tokenize_timeout_s"]),
         ),
         max_connections=_read_int(
-            problems, "serving.max_connections", serving_raw.get("max_connections", 768)
+            problems,
+            "serving.max_connections",
+            serving_raw.get("max_connections", _FLEET["max_connections"]),
         ),
         serving=serving,
         control_connections=_read_int(
             problems,
             "engine.control_connections",
-            engine_raw.get("control_connections", 0),
+            engine_raw.get("control_connections", _FLEET["control_connections"]),
         ),
         pool_timeout_s=_read_float(
-            problems, "engine.pool_timeout_s", engine_raw.get("pool_timeout_s", 5.0)
+            problems,
+            "engine.pool_timeout_s",
+            engine_raw.get("pool_timeout_s", _FLEET["pool_timeout_s"]),
         ),
         connect_timeout_s=_read_float(
-            problems, "engine.connect_timeout_s", engine_raw.get("connect_timeout_s", 10.0)
+            problems,
+            "engine.connect_timeout_s",
+            engine_raw.get("connect_timeout_s", _FLEET["connect_timeout_s"]),
         ),
         health_timeout_s=_read_float(
-            problems, "engine.health_timeout_s", engine_raw.get("health_timeout_s", 5.0)
+            problems,
+            "engine.health_timeout_s",
+            engine_raw.get("health_timeout_s", _FLEET["health_timeout_s"]),
         ),
         flip_history=_read_int(
-            problems, "controller.flip_history", controller_raw.get("flip_history", 1000)
+            problems,
+            "controller.flip_history",
+            controller_raw.get("flip_history", _FLEET["flip_history"]),
         ),
         graceful_timeout_s=_read_float(
             problems,
             "serving.graceful_timeout_s",
-            serving_raw.get("graceful_timeout_s", 30.0),
+            serving_raw.get("graceful_timeout_s", _FLEET["graceful_timeout_s"]),
         ),
         profiles_path=Path(
-            _read_str(problems, "profiles.path", profiles_raw.get("path", "runs/profiles.json"))
+            _read_str(
+                problems, "profiles.path", profiles_raw.get("path", str(_FLEET["profiles_path"]))
+            )
         ),
         request_timeout_s=_read_float(
             problems,
             "serving.request_timeout_s",
-            serving_raw.get("request_timeout_s", 600.0),
+            serving_raw.get("request_timeout_s", _FLEET["request_timeout_s"]),
         ),
         prefill_timeout_s=_read_float(
             problems,
             "serving.prefill_timeout_s",
-            serving_raw.get("prefill_timeout_s", 120.0),
+            serving_raw.get("prefill_timeout_s", _FLEET["prefill_timeout_s"]),
         ),
         chars_per_token=_read_float(
-            problems, "engine.chars_per_token", engine_raw.get("chars_per_token", 3.8)
+            problems,
+            "engine.chars_per_token",
+            engine_raw.get("chars_per_token", _FLEET["chars_per_token"]),
         ),
-        tokenize=_read_bool(problems, "engine.tokenize", engine_raw.get("tokenize", True)),
+        tokenize=_read_bool(
+            problems, "engine.tokenize", engine_raw.get("tokenize", _FLEET["tokenize"])
+        ),
         engine_api_key_env=_read_str(
             problems,
             "engine.engine_api_key_env",
-            engine_raw.get("engine_api_key_env", ""),
+            engine_raw.get("engine_api_key_env", _FLEET["engine_api_key_env"]),
         ),
         failure_quarantine_s=_read_float(
             problems,
             "recovery.failure_quarantine_s",
-            recovery_raw.get("failure_quarantine_s", 0.0),
+            recovery_raw.get("failure_quarantine_s", _FLEET["failure_quarantine_s"]),
         ),
         decode_read_timeout_s=_read_float(
             problems,
             "engine.decode_read_timeout_s",
-            engine_raw.get("decode_read_timeout_s", 10.0),
+            engine_raw.get("decode_read_timeout_s", _FLEET["decode_read_timeout_s"]),
         ),
         first_token_timeout_s=_read_float(
             problems,
             "engine.first_token_timeout_s",
-            engine_raw.get("first_token_timeout_s", 2.5),
+            engine_raw.get("first_token_timeout_s", _FLEET["first_token_timeout_s"]),
         ),
         first_token_calibration_path=Path(calibration_path_value)
         if calibration_path_value
@@ -460,15 +546,19 @@ def load(path: str | Path) -> FleetConfig:
             _read_str(
                 problems,
                 "recovery.state_path",
-                recovery_raw.get("state_path", "runs/state.json"),
+                recovery_raw.get("state_path", str(_FLEET["state_path"])),
             )
         ),
-        resume=_read_bool(problems, "recovery.resume", recovery_raw.get("resume", False)),
+        resume=_read_bool(
+            problems, "recovery.resume", recovery_raw.get("resume", _FLEET["resume"])
+        ),
         min_prefill=min_prefill,
         min_decode=min_decode,
-        backend=_read_str(problems, "engine.backend", engine_raw.get("backend", DEFAULT_BACKEND)),
-        connector=_read_str(problems, "engine.connector", engine_raw.get("connector", "")),
-        dialect=_read_str(problems, "engine.dialect", engine_raw.get("dialect", "")),
+        backend=_read_str(problems, "engine.backend", engine_raw.get("backend", _FLEET["backend"])),
+        connector=_read_str(
+            problems, "engine.connector", engine_raw.get("connector", _FLEET["connector"])
+        ),
+        dialect=_read_str(problems, "engine.dialect", engine_raw.get("dialect", _FLEET["dialect"])),
         engine_contract=engine_contract,
         hardware=hardware,
         profile_validation=profile_validation,
@@ -538,13 +628,13 @@ def _read_engine(
     problems.extend(f"{label} is missing {key!r}" for key in missing)
     if missing:
         return None
-    pin = e.get("pin", False)
+    pin = e.get("pin", _ENGINE["pin"])
     if not isinstance(pin, bool):
         problems.append(f"{label}.pin must be a boolean")
         return None
     iid = _read_str(problems, f"{label}.iid", e["iid"])
     url = _read_endpoint(problems, f"{label}.url", e["url"])
-    role_name = _read_str(problems, f"{label}.role", e.get("role", "decode"))
+    role_name = _read_str(problems, f"{label}.role", e.get("role", _ENGINE["role"].value))
     try:
         role = Role(role_name)
     except ValueError:
@@ -556,7 +646,9 @@ def _read_engine(
         role=role,
         pin=pin,
         attestation_url=_read_endpoint(
-            problems, f"{label}.attestation_url", e.get("attestation_url", "")
+            problems,
+            f"{label}.attestation_url",
+            e.get("attestation_url", _ENGINE["attestation_url"]),
         ),
         shared_device=_read_shared_device(problems, label, e.get("shared_device")),
     )
@@ -660,7 +752,7 @@ _HARDWARE_KEYS = {"accelerator", "accelerators_per_engine", "tensor_parallel"}
 
 def _contract_connector(engine_raw: dict[str, Any]) -> str:
     try:
-        backend = load_backend(str(engine_raw.get("backend", DEFAULT_BACKEND)))
+        backend = load_backend(str(engine_raw.get("backend", _FLEET["backend"])))
         name = str(engine_raw.get("connector", backend.default_connector))
         return backend.connector(name).contract_name
     except ValueError:

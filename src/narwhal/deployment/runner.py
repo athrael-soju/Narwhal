@@ -25,8 +25,8 @@ from narwhal import __version__
 from narwhal.contracts import canonical_digest
 
 from . import reuse, run_record, stages
+from .commands import Interruption, RemoteTimeout, interruptible
 from .graph import INPUT, LIVE, PRODUCT, Fact, Rerun, Stage, StageGraph
-from .hosts import Interruption, RemoteTimeout, interruptible
 from .launch_engine.evidence import CheckFailed
 from .launch_engine.runtime import SALT_BYTES, regular_file_digest
 from .reuse import Check as ReuseCheck

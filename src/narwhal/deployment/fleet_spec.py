@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from ..backends import RETIRED_SIDE_CHANNEL_PORTS
-from ..serving.control_token import ROUTER_TOKEN_ENV
+from ..runtime.control_token import ROUTER_TOKEN_ENV
 from . import (
     fabric,
     fleet_resource,
@@ -26,7 +26,6 @@ from . import (
     router_settings,
     topology,
 )
-from .deploy import CALIBRATION, MARGIN, PROFILE, SLO, InputError, claimed_by
 from .fleet_resource import (
     API_VERSION,
     KIND,
@@ -37,6 +36,7 @@ from .fleet_resource import (
     structural_problems,
     with_defaults,
 )
+from .inputs import CALIBRATION, MARGIN, PROFILE, SLO, InputError, claimed_by
 from .launch_engine.plan import API_KEY_ENV
 
 SECRET_KEYS = {

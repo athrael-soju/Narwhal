@@ -15,9 +15,9 @@ import time
 import uvicorn
 from uvicorn.config import STARTUP_FAILURE
 
-from .cli_errors import failure
-from .cli_support import add_version_argument
+from .cli_support import add_version_argument, failure
 from .config import FleetConfig
+from .runtime.control_token import read_token
 from .runtime.lease import (
     DEFAULT_SAFETY_MARGIN_S,
     FLAG_NAMES,
@@ -29,7 +29,6 @@ from .runtime.lease import (
 from .runtime.listeners import check_http_bind
 from .runtime.standby import MAX_HANDOFF_AGE_S
 from .serving.app import create_app
-from .serving.control_token import read_token
 
 server_log = logging.getLogger("uvicorn.error")
 

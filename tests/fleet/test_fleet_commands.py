@@ -16,10 +16,10 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import yaml
 
+from narwhal import command
 from narwhal.deployment import run_record
 from narwhal.deployment.hosts import write_private
 from narwhal.deployment.role_env import write_environment
-from narwhal.dev import cli
 from narwhal.fleet import cli as fleet_cli
 from narwhal.fleet import record
 from narwhal.fleet.routers import RouterClient
@@ -151,7 +151,7 @@ class FleetCommandTest(unittest.TestCase):
     def fleet_command(self, *argv: str) -> tuple[int, dict[str, Any], str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(["fleet", *self.with_fleet(argv), "--format", "json"])
+            code = command.main(["fleet", *self.with_fleet(argv), "--format", "json"])
         result = json.loads(out.getvalue())
         self.assertEqual(result["exit_code"], code)
         return code, result, err.getvalue()
@@ -159,13 +159,13 @@ class FleetCommandTest(unittest.TestCase):
     def text(self, *argv: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(["fleet", *self.with_fleet(argv)])
+            code = command.main(["fleet", *self.with_fleet(argv)])
         return code, out.getvalue(), err.getvalue()
 
     def _bare(self, *argv: str) -> tuple[int, dict[str, Any], str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(["fleet", *argv, "--format", "json"])
+            code = command.main(["fleet", *argv, "--format", "json"])
         return code, json.loads(out.getvalue()), err.getvalue()
 
     def logged(self) -> list[dict[str, Any]]:

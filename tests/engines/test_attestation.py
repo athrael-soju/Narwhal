@@ -16,19 +16,18 @@ from narwhal.backends import load as load_backend
 from narwhal.backends.vllm.identity import parse_process_start
 from narwhal.config import FleetConfig
 from narwhal.contracts import ATTESTATION, versioned
-from narwhal.engines import attestation
+from narwhal.engines import attestation, attestation_server
 from narwhal.engines.attestation import (
     AttestationDocument,
     EngineIdentity,
-    HcaPort,
     _payload_digest,
-    build_app,
     fetch_engine_identity,
     launch_digest,
     make_attestation,
     read_hca_counters,
     verify_attestation,
 )
+from narwhal.engines.attestation_server import HcaPort, build_app
 from narwhal.engines.kv_events import StoredBlocks
 from narwhal.engines.residency import ResidencyIndex
 from tests.fixtures import ROOT, vllm_identity_engine
@@ -336,8 +335,8 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
             boot = Path(folder) / "boot_id"
             boot.write_text("boot-a\n")
             with (
-                patch.object(attestation, "INFINIBAND", Path(folder)),
-                patch.object(attestation, "BOOT_ID", boot),
+                patch.object(attestation_server, "INFINIBAND", Path(folder)),
+                patch.object(attestation_server, "BOOT_ID", boot),
             ):
                 reading = HcaPort("mlx5_0", 1, host="node-a").counters()
                 self.assertNotIn("host", HcaPort("mlx5_0", 1).counters())
@@ -400,8 +399,8 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
                 ),
             }
             with (
-                patch.object(attestation, "INFINIBAND", root),
-                patch.object(attestation, "BOOT_ID", boot),
+                patch.object(attestation_server, "INFINIBAND", root),
+                patch.object(attestation_server, "BOOT_ID", boot),
             ):
                 async with (
                     httpx.AsyncClient(
@@ -564,16 +563,18 @@ class KeyedEngineSidecarTests(unittest.TestCase):
         served = {}
         with (
             patch.object(attestation.AttestationDocument, "load", return_value=self.document),
-            patch.object(attestation, "process_clock", return_value=clock),
+            patch.object(attestation_server, "process_clock", return_value=clock),
             patch.object(
-                attestation.httpx,
+                attestation_server.httpx,
                 "AsyncClient",
                 lambda **options: client(**{**options, "transport": transport}),
             ),
-            patch.object(attestation.uvicorn, "run", lambda app, **_: served.update(app=app)),
+            patch.object(
+                attestation_server.uvicorn, "run", lambda app, **_: served.update(app=app)
+            ),
             contextlib.redirect_stderr(io.StringIO()) as stderr,
         ):
-            status = attestation.main(
+            status = attestation_server.main(
                 [
                     "--document",
                     "document.json",
