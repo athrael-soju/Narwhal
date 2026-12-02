@@ -43,6 +43,7 @@ class StepFailed(RuntimeError):
 # is elsewhere, is not supported: the image refuses its remapped user namespace.
 DOCKER_SOCKET = "/var/run/docker.sock"
 EVENTS_ROOT = "/tmp/narwhal-"
+SHM_MOUNT = "/dev/shm:rw,nosuid,nodev,size=64m"
 _GPUS = ("cuda", "rocm", "auto")
 _NO_SOCKET = (
     f"{DOCKER_SOCKET} is not a socket; the host steps run in the narwhal-host image through "
@@ -91,6 +92,8 @@ def options(container: Container, *, home: str | None = None) -> str:
         'set -- --network host --userns host --user "$uid:$gid" '
         f'--group-add "$(stat -c %g {socket})" -e HOME="$home" '
         f'-v {socket}:{socket} -v /dev:/dev:ro -v "$root:$root"',
+        # The read-only /dev bind covers /dev/shm, where Python's multiprocessing makes its locks.
+        f'set -- "$@" --tmpfs {SHM_MOUNT}',
         # The host's /dev device number, which the image's entry point checks the bind against
         # where the host's /dev is no devtmpfs. Every coreutils release prints `%d`.
         'set -- "$@" -e NARWHAL_HOST_DEV="$(stat -c %d /dev 2>/dev/null || true)"',
