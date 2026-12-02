@@ -206,6 +206,7 @@ class Nodes:
         )
 
     def discover(self, context: StageContext) -> Outcome:
+        """Inspect the nodes and write the deployment package: the `discover` stage."""
         cluster = self.deployment.cluster(context)
         try:
             return self._discover(context, cluster)
@@ -290,6 +291,7 @@ class Nodes:
         return self.access_again()
 
     def gpu_resource(self) -> str:
+        """Return the GPU resource name the fleet sets, or the one `access` found."""
         return self.deployment.env.get(GPU_RESOURCE) or str(
             placement.read_json(self.deployment.recorded("access") / "access.json")["gpu_resource"]
         )

@@ -49,6 +49,7 @@ class Settings:
 
     @classmethod
     def of(cls, values: Mapping[str, Any]) -> Settings:
+        """Return the settings `values` describe, or raise ValueError listing each problem."""
         problems = [
             f"{name} must name a Kubernetes object"
             for name in ("stateClaim", "engineServiceAccount", "admissionPolicy")
@@ -147,6 +148,7 @@ class Settings:
 
     @classmethod
     def load(cls, path: Path) -> Settings:
+        """Return the settings in the JSON file `path`."""
         try:
             values = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:

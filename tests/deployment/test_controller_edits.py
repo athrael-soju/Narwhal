@@ -130,7 +130,7 @@ class EditTests(ControllerTest):
                 if len(profiles) == 1:
                     self.edit({"profiling": {"warmupRequests": 9}})
                     with (
-                        patch.object(controller, "_interrupt", failing),
+                        patch.object(controller, "interrupt", failing),
                         self.assertRaises(RuntimeError),
                     ):
                         controller.pump()

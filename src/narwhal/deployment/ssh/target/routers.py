@@ -83,6 +83,7 @@ class Routers:
         upload: Mapping[str, Path] | None = None,
         host_id: str | None = None,
     ) -> None:
+        """Run `command` on a router host in the attempt's directory, uploading `upload` first."""
         env, remote_dir, _ = self.deployment.package_of(context)
         host = self.deployment.host(host_id or context.instance)
         work = self.deployment.remote(context)
@@ -107,6 +108,7 @@ class Routers:
         )
 
     def preflight(self, context: StageContext) -> None:
+        """Run narwhal-check against the fleet limits: the `preflight` stage."""
         work = self.deployment.remote(context)
         self.router_step(
             context,
@@ -612,6 +614,7 @@ class Routers:
         )
 
     def link_now(self, instance: str, recorded: Any) -> Any:
+        """Return the fabric edge's current sample fingerprints."""
         plan = self.deployment.recorded_fabric()
         edge = next(edge for edge in plan.edges() if edge.name == instance)
         return {
@@ -626,6 +629,7 @@ class Routers:
         verify: Callable[[SSH, Host], None],
         instance: str = "",
     ) -> Any:
+        """Return the recorded process while its container runs and `verify` passes, else None."""
         host = self.deployment.host(str(recorded["host"]))
         ssh = self.deployment.live_ssh(instance)
         units = self.deployment.supervised.supervisor(ssh, host, stage, self.deployment.run_id())

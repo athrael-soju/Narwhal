@@ -20,10 +20,12 @@ RUNS = "runs"
 
 
 def run_directory(state: Path, namespace: str, uid: str) -> Path:
+    """Return the run directory of fleet `uid` in `namespace`."""
     return state / RUNS / namespace / uid
 
 
 def read_record(directory: Path) -> dict[str, Any] | None:
+    """Return the run record in `directory`, or None when it is missing or unreadable."""
     try:
         return run_record.read(directory) if (directory / run_record.RECORD).is_file() else None
     except (OSError, ValueError) as exc:

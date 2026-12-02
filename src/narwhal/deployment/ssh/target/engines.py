@@ -55,6 +55,7 @@ class Engines:
         )
 
     def engine_inspect(self, context: StageContext) -> None:
+        """Inspect the engine host: the `engine-inspect` stage."""
         role = context.instance
         work = self.deployment.remote(context)
         self._release_role(context, role)
@@ -104,6 +105,7 @@ class Engines:
                 )
 
     def engine_prepare(self, context: StageContext) -> Outcome:
+        """Write the engine's launch plan on its host: the `engine-prepare` stage."""
         role = context.instance
         launch = f"{self.deployment.remote(context)}/launch"
         self.deployment.step(
@@ -125,6 +127,7 @@ class Engines:
         )
 
     def engine_check(self, context: StageContext) -> None:
+        """Check the engine image against the launch plan: the `engine-check` stage."""
         role = context.instance
         launch = self.deployment.launch(context, role)
         self.deployment.step(
@@ -140,6 +143,7 @@ class Engines:
         )
 
     def engine_start(self, context: StageContext) -> Outcome:
+        """Start the engine container and wait for it to be ready: the `engine-start` stage."""
         role = context.instance
         host = self.deployment.owner(role)
         launch = shlex.quote(self.deployment.launch(context, role))
@@ -257,6 +261,7 @@ class Engines:
         return identity if output == f"true {identity['started_at']}" else None
 
     def engine_probe(self, context: StageContext) -> None:
+        """Probe the live engine: the `engine-probe` stage."""
         role = context.instance
         launch = shlex.quote(self.deployment.launch(context, role))
         work = self.deployment.remote(context)
@@ -313,6 +318,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         return recorded if output[2:3] == [f"true {start.get('started_at')}"] else None
 
     def engine_running(self, instance: str, recorded: Any) -> Any:
+        """Return the recorded engine container while it still runs, else None."""
         return self.container_state(
             self.deployment.live_ssh(instance),
             self.deployment.host(recorded["host"]),
@@ -321,6 +327,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         )
 
     def sidecar_start(self, context: StageContext) -> Outcome:
+        """Start the engine's attestation sidecar under supervision: the `sidecar-start` stage."""
         role = context.instance
         host = self.deployment.owner(role)
         _, _, package = self.deployment.package_of(context)
@@ -350,6 +357,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         )
 
     def sidecar_verify(self, context: StageContext) -> None:
+        """Verify the sidecar against the live engine: the `sidecar-verify` stage."""
         role = context.instance
         launch = shlex.quote(self.deployment.launch(context, role))
         work = shlex.quote(self.deployment.remote(context))

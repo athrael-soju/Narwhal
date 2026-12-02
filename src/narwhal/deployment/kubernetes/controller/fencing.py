@@ -23,13 +23,17 @@ class Leadership(Protocol):
     """What the controller needs of its Lease: `KubernetesLease`."""
 
     @property
-    def owned(self) -> bool: ...
+    def owned(self) -> bool:
+        """Return whether this controller holds the Lease."""
 
-    def valid(self) -> bool: ...
+    def valid(self) -> bool:
+        """Return whether the held Lease is still within its renew deadline."""
 
-    def claim(self) -> bool: ...
+    def claim(self) -> bool:
+        """Try to take the Lease; return whether this controller holds it."""
 
-    def renew(self) -> bool: ...
+    def renew(self) -> bool:
+        """Renew the held Lease; return whether it was renewed."""
 
 
 class LeaseLost(BaseException):
@@ -53,6 +57,7 @@ class FencedTransport(httpx2.BaseTransport):
         self._lost = lost
 
     def handle_request(self, request: httpx2.Request) -> httpx2.Response:
+        """Send `request`, refusing every write once the Lease is lost."""
         if request.method != "GET" and not self._allowed():
             log.error("%s %s refused: the controller Lease is lost", request.method, request.url)
             self._lost()
@@ -60,6 +65,7 @@ class FencedTransport(httpx2.BaseTransport):
         return self._inner.handle_request(request)
 
     def close(self) -> None:
+        """Close the wrapped transport."""
         self._inner.close()
 
     def __deepcopy__(self, memo: dict[int, Any]) -> FencedTransport:
@@ -97,15 +103,19 @@ class FencedCluster(cluster_client.ApiCluster):
         self.writer = writer
 
     def create(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        """Create `obj` through the fenced writer."""
         return self.writer.create(kind, obj)
 
     def apply(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        """Server-side apply `obj` through the fenced writer, forcing ownership."""
         return self.writer.apply(kind, obj, force=True)
 
     def patch(
         self, kind: Kind, name: str, operations: Sequence[Mapping[str, Any]]
     ) -> dict[str, Any]:
+        """Patch object `name` through the fenced writer."""
         return self.writer.patch(kind, name, operations)
 
     def delete(self, kind: Kind, name: str, *, uid: str | None = None) -> bool:
+        """Delete object `name` through the fenced writer, in the background."""
         return self.writer.delete(kind, name, propagation=kubernetes_objects.BACKGROUND, uid=uid)

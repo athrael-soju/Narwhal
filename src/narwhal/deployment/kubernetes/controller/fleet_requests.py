@@ -255,6 +255,7 @@ class FleetRequests:
             self.controller.written[uid] = dict(written.get("status") or {})
 
     def fleet_work(self, stop: threading.Event) -> None:
+        """Run fleet request passes until `stop` is set, retrying after a failed pass."""
         while not stop.is_set():
             self._fleet_wake.wait(controller_module.WORK_WAIT_SECONDS)
             try:

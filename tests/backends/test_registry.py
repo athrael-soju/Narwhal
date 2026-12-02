@@ -129,7 +129,10 @@ class BoundaryTests(unittest.TestCase):
                 "serving/retry.py": "from .router.routing import x\n",
                 "serving/policy.py": "from .retry import x\n",
             },
-            "the stage runner, deploy inputs and CRD schema load no SSH client": {
+            (
+                "the stage runner, deploy inputs, CRD schema and fleet environment load no SSH "
+                "client"
+            ): {
                 "deployment/spec/hosts.py": "SSH = 1\n",
                 "deployment/capacity/fabric.py": "from ..spec.hosts import SSH\n",
                 "deployment/spec/fleet_resource/identity.py": "from ...capacity import fabric\n",

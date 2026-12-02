@@ -247,6 +247,7 @@ class Controller:
             running.stop.request()
 
     def env(self, fleet: Mapping[str, Any]) -> dict[str, str]:
+        """Return the deployment environment of `fleet` under the controller settings."""
         return kubernetes_rollout.settings_env(fleet, self.settings.values)
 
     def _digests(self, fleet: Mapping[str, Any]) -> dict[str, str]:

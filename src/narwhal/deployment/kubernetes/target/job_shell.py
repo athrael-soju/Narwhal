@@ -81,6 +81,7 @@ class JobShell:
         payload: Path | None = None,
         reason: str | None = None,
     ) -> str:
+        """Run `script` for `host` in a gate Job and return its output."""
         del stage, operation, payload, reason
         context = self.context
         if context is None:
@@ -88,6 +89,7 @@ class JobShell:
         return self.deployment.gates.gate(context, self._gate(host, script)).output
 
     def sample(self, plan: fabric.Fabric, where: str, sample: fabric.Sample) -> bytes:
+        """Measure one fabric sample between two nodes in gate Jobs; return the client's output."""
         context = self._context()
         deployment = self.deployment
         for host in (sample.source.host, sample.destination.host):

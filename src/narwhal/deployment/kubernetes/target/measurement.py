@@ -49,6 +49,7 @@ class Measurement:
         self._fabric: tuple[str, fabric.Fabric] | None = None
 
     def cache_capture(self, context: StageContext) -> Outcome:
+        """Copy the published cache layout and record its geometry: the `cache-capture` stage."""
         role = context.instance
         self.deployment.engine_stages.published(context, role, "published")
         source = context.directory / "published" / "cache-layout.json"
@@ -91,6 +92,7 @@ class Measurement:
         return Outcome({"handoff_geometry": digest})
 
     def cache_groups(self, context: StageContext) -> None:
+        """Group the engines by captured cache layouts and transfers: the `cache-groups` stage."""
         layouts, transfers = cache_groups.captured(
             context, self.deployment.env.get("NARWHAL_ENGINE_BACKEND"), self.deployment.engines()
         )
@@ -103,6 +105,7 @@ class Measurement:
         )
 
     def fabric_plan(self) -> fabric.Fabric:
+        """Return the fabric plan for the recorded cache groups, loaded once per groups file."""
         groups = self.deployment.recorded("cache-groups") / cache_groups.EVIDENCE
         cache = file_digest(groups)
         if self._fabric is None or self._fabric[0] != cache:
@@ -129,6 +132,7 @@ class Measurement:
         fabric.write_budget(plan, group, model, launch, context.directory / "budget")
 
     def fabric_edge(self, context: StageContext) -> Outcome:
+        """Measure one fabric edge in gate Jobs: the `fabric-edge` stage."""
         plan = self.fabric_plan()
         return Outcome(
             fabric.edge_stage(
@@ -140,6 +144,7 @@ class Measurement:
         )
 
     def attest_capture(self, context: StageContext) -> Outcome:
+        """Copy the engine's published attestation and check it: the `attest-capture` stage."""
         role = context.instance
         self.deployment.engine_stages.published(context, role, "attestation")
         self._representative_check(context, role)
@@ -173,6 +178,7 @@ class Measurement:
             )
 
     def finalize_fleet(self, context: StageContext) -> None:
+        """Finalize the fleet contract in a gate Job: the `finalize-fleet` stage."""
         work = self.deployment.state_dir(context)
         fleet = (self.deployment.package() / "fleet.json").read_bytes()
         self.deployment.gates.narwhal_gate(
@@ -187,6 +193,7 @@ class Measurement:
         )
 
     def profile(self, context: StageContext) -> None:
+        """Profile the fleet's engines in a gate Job: the `profile` stage."""
         values = settings(self.deployment.env)
         work = self.deployment.state_dir(context)
         fleet = target_stages.profile_fleet(
@@ -215,6 +222,7 @@ class Measurement:
         )
 
     def calibrate(self, context: StageContext) -> None:
+        """Calibrate the first-token deadline in a gate Job: the `calibrate` stage."""
         values = settings(self.deployment.env)
         work = self.deployment.state_dir(context)
         source = context.outputs("profile") / "host" / "fleet.json"

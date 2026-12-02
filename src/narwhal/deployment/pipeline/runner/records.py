@@ -46,6 +46,7 @@ class Records:
         *,
         resume: bool = False,
     ) -> None:
+        """Record a new attempt of `instance` of `spec`, run it and record how it ended."""
         name = key(spec.name, instance)
         entry = self.entry(spec, instance, previous, reasons, resume=resume)
         attempt = entry["attempt"]

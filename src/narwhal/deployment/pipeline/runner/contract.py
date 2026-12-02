@@ -35,10 +35,12 @@ class Input:
 
     @classmethod
     def value(cls, value: Any, source: str) -> Input:
+        """Return the input of `value`, by its canonical digest."""
         return cls(canonical_digest(value), source)
 
     @classmethod
     def file(cls, path: Path) -> Input:
+        """Return the input of the regular file `path`, by its digest."""
         return cls("sha256:" + regular_file_digest(path), str(path))
 
 
@@ -125,20 +127,24 @@ class Stop:
         self._cancelled: set[str] = set()
 
     def request(self) -> None:
+        """Ask the run to stop at the next boundary between stage instances."""
         with self._lock:
             self._requested = True
 
     def cancel(self, *names: str) -> None:
+        """Cancel the stages `names` and ask the run to stop."""
         with self._lock:
             self._cancelled.update(names)
             self._requested = True
 
     @property
     def requested(self) -> bool:
+        """Return whether a stop was asked for."""
         with self._lock:
             return self._requested
 
     def cancelled(self, stage: str) -> bool:
+        """Return whether `stage` was cancelled."""
         with self._lock:
             return stage in self._cancelled
 
@@ -203,11 +209,14 @@ class Topology(Protocol):
     A topology may define `known(scope) -> bool`, true when the run's inputs decide the instances.
     """
 
-    def instances(self, scope: str) -> Sequence[str]: ...
+    def instances(self, scope: str) -> Sequence[str]:
+        """Return the instances of `scope`."""
 
-    def capable(self, capability: str, instance: str) -> bool: ...
+    def capable(self, capability: str, instance: str) -> bool:
+        """Return whether `instance` has `capability`."""
 
-    def related(self, relation: str, instance: str) -> Sequence[str]: ...
+    def related(self, relation: str, instance: str) -> Sequence[str]:
+        """Return the instances `relation` ties to `instance`."""
 
 
 @dataclass(frozen=True)
@@ -219,19 +228,23 @@ class StaticTopology:
     capabilities: Mapping[str, Sequence[str]] = field(default_factory=dict)
 
     def instances(self, scope: str) -> Sequence[str]:
+        """Return the instances of `scope`."""
         if scope not in self.scopes:
             raise ValueError(f"topology has no instances for scope {scope}")
         return tuple(self.scopes[scope])
 
     def known(self, scope: str) -> bool:
+        """Return True: a static topology knows every scope."""
         return True
 
     def capable(self, capability: str, instance: str) -> bool:
+        """Return whether `instance` has `capability`."""
         if capability not in self.capabilities:
             raise ValueError(f"topology does not describe capability {capability}")
         return instance in self.capabilities[capability]
 
     def related(self, relation: str, instance: str) -> Sequence[str]:
+        """Return the instances `relation` ties to `instance`."""
         if instance not in self.relations.get(relation, {}):
             raise ValueError(f"topology relation {relation} has no entry for {instance}")
         return tuple(self.relations[relation][instance])
@@ -285,6 +298,8 @@ class Observer:
 
 @dataclass(frozen=True)
 class RunResult:
+    """What a run or plan did: its ID, decisions, stale lock and notes."""
+
     run_id: str
     decisions: tuple[Decision, ...]
     stale_lock: Mapping[str, Any] | None

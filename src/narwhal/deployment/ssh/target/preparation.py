@@ -45,6 +45,7 @@ class Preparation:
         self.deployment = deployment
 
     def access(self, context: StageContext) -> None:
+        """Log in to the host and record its hostname: the `access` stage."""
         host = self.deployment.host(context.instance)
         name = ssh_target.SSH(self.deployment.env, context.directory / "logs").run(
             host, "access", "management access", "hostname"
@@ -140,6 +141,7 @@ class Preparation:
         return Outcome({"staged_model": staged})
 
     def discover(self, context: StageContext) -> Outcome:
+        """Inspect the hosts and write the deployment package: the `discover` stage."""
         config = context.directory / "config"
         config.mkdir(mode=0o700)
         env = {

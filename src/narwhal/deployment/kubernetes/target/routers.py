@@ -72,6 +72,7 @@ class Routers:
         self.deployment = deployment
 
     def preflight(self, context: StageContext) -> None:
+        """Run narwhal-check against the fleet limits in a gate Job: the `preflight` stage."""
         work = self.deployment.state_dir(context)
         self.deployment.gates.narwhal_gate(
             context,
@@ -143,6 +144,7 @@ class Routers:
         return [*kubernetes_objects.routers(fleet, settings), *kubernetes_objects.haproxy(fleet)]
 
     def router_start(self, context: StageContext) -> Outcome:
+        """Apply the router objects and record what they serve: the `router-start` stage."""
         cluster = self.deployment.cluster(context)
         fleet_path = self.deployment.measurement.limits_file(context)
         limits = context.outputs("fleet-limits")
@@ -375,9 +377,11 @@ class Routers:
         )
 
     def routers_running(self, instance: str, recorded: Any) -> Any:
+        """Return the recorded routers while the cluster still runs them, else None."""
         return recorded if self._routers(self.deployment.cluster()) == recorded else None
 
     def link_now(self, instance: str, recorded: Any) -> Any:
+        """Return the edge's current fingerprints, or hold the record while a node is lost."""
         if self.deployment.dry:
             return Unobserved(recorded)
         plan = self.deployment.measurement.fabric_plan()

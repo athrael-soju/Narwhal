@@ -52,6 +52,7 @@ class Freshness:
         self.run = run
 
     def reasons(self, spec: Stage, instance: str, previous: Mapping[str, Any] | None) -> list[str]:
+        """Return why `instance` of `spec` needs an attempt; empty when its passed attempt holds."""
         if previous is None:
             return ["no attempt yet"]
         if previous["status"] == INVALIDATED:

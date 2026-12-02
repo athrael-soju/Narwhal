@@ -196,6 +196,7 @@ class KeyedRunner(Runner):
         stop: Stop | None = None,
         reuse_from: Path | None = None,
     ) -> RunResult:
+        """Run the stages with the credentials keyed into the inputs, observing an unchecked key."""
         deployment = self.deployment
         recorded = deployment.credentials.recorded_credential() or {}
         held = {"control_hmac", *(["hmac"] if api_key_secret(deployment.env) else [])}
@@ -212,6 +213,7 @@ class KeyedRunner(Runner):
         until: str | None = None,
         reuse_from: Path | None = None,
     ) -> RunResult:
+        """Plan the stages with the credentials keyed into the inputs, without observing the key."""
         keyed = self.deployment.credentials.located(
             self.deployment.credentials.keyed(inputs, observe=False)
         )
@@ -255,6 +257,7 @@ class KubernetesDeployment:
         self.routers = routers.Routers(self)
 
     def runner(self) -> KeyedRunner:
+        """Return the runner with each stage's action and live check bound to this deployment."""
         actions = {
             "access": self.access.access,
             "model": self.access.model,
@@ -330,12 +333,15 @@ class KubernetesDeployment:
         return topology.overlay(self.env, self.derived_topology)
 
     def engines(self) -> list[str]:
+        """Return the engine roles the topology places."""
         return list(engine_nodes(self.topology_env()))
 
     def node(self, role: str) -> str:
+        """Return the node that runs engine `role`."""
         return engine_nodes(self.topology_env())[role]
 
     def attestation_url(self, role: str) -> str:
+        """Return the attestation URL discovery gave engine `role`."""
         return discovery.value(self.topology_env(), node_number(role), "ATTESTATION_URL")
 
     def recorded(self, stage: str, instance: str = "") -> Path:
@@ -368,9 +374,11 @@ class KubernetesDeployment:
         return topology.overlay(self.env, read_environment(config / "deployment.env"))
 
     def package(self) -> Path:
+        """Return the deployment package that `discover` wrote."""
         return self.recorded("discover") / "package"
 
     def cluster(self, context: StageContext | None = None) -> Cluster:
+        """Return a cluster client that logs into the attempt's directory, or the live directory."""
         logs = context.directory / "logs" if context is not None else self.directory / "live"
         cluster = self._cluster(self.env, logs)
         return cluster if self.progress is None else Answered(cluster, self.progress)
@@ -387,6 +395,7 @@ class KubernetesDeployment:
         return f"{STATE}/deploy/{context.run_id}/{relative}"
 
     def owner(self) -> Owner:
+        """Return the owner reference that ties derived objects to the fleet."""
         return Owner(fleet_resource.NAME, self.env[FLEET_UID], self.env[NAMESPACE])
 
     def fleet(self) -> kubernetes_objects.Fleet:
@@ -641,6 +650,7 @@ class Topology:
         self.deployment = deployment
 
     def instances(self, scope: str) -> Sequence[str]:
+        """Return the instances of `scope`: engines, cache group representatives or fabric edges."""
         if scope == ENGINE:
             return self.deployment.engines()
         if scope == GROUP:
@@ -650,9 +660,11 @@ class Topology:
         raise ValueError(f"the Kubernetes topology has no scope {scope}")
 
     def capable(self, capability: str, instance: str) -> bool:
+        """Return whether the fleet has `capability`."""
         return capable(self.deployment.env, capability)
 
     def related(self, relation: str, instance: str) -> Sequence[str]:
+        """Return the instances `relation` ties to `instance`: its group or the group's edges."""
         group = cache_groups.group_of(self.deployment.recorded("cache-groups"), instance)
         if relation == "group":
             return [group["representative"]]

@@ -51,10 +51,12 @@ class Supervised:
         self.deployment = deployment
 
     def supervisor(self, ssh: SSH, host: Host, stage: str, run_id: str) -> supervision.Containers:
+        """Return the supervised containers of run `run_id` on `host`."""
         return supervision.Containers(run_id, remote.SSHRunner(ssh, host, stage))
 
     @staticmethod
     def home(ssh: SSH, host: Host, stage: str) -> str:
+        """Return the SSH user's home directory on `host`."""
         return ssh.run(host, stage, "home directory", "cd && pwd")
 
     def supervise(

@@ -12,7 +12,8 @@ class FleetReferenceDocTests(unittest.TestCase):
         self.assertEqual(
             fleet_reference_doc.render(text),
             text,
-            "run tools/maintenance/fleet_reference_doc.py after changing fleet_resource.schema.SCHEMA",
+            "run tools/maintenance/fleet_reference_doc.py after changing "
+            "fleet_resource.schema.SCHEMA",
         )
 
     def test_every_field_of_the_schema_has_a_row(self):

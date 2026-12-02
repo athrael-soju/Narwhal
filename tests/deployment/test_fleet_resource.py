@@ -1451,7 +1451,8 @@ class Generated(unittest.TestCase):
         self.assertEqual(
             crd_schema.stale(),
             [],
-            "run tools/maintenance/crd_schema.py after changing the fleet_resource schema or the dashboard",
+            "run tools/maintenance/crd_schema.py after changing the fleet_resource schema or the "
+            "dashboard",
         )
 
     def test_the_crd_file_is_plain_yaml_of_the_crd(self):

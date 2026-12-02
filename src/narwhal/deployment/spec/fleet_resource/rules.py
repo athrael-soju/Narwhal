@@ -9,6 +9,7 @@ from .patterns import DECIMAL, DOT_SEGMENT, HOST_PATH_REFUSED, NORMALISED
 
 
 def cel_rule(rule: str, message: str) -> dict:
+    """Return a CEL validation rule with its message."""
     return {"rule": rule, "message": message}
 
 
@@ -30,6 +31,7 @@ def string_field(
     rules: Sequence[dict] = (),
     format: str | None = None,
 ) -> dict:
+    """Return a string field schema with its limits and rules."""
     node: dict[str, Any] = {"type": "string", "description": description, "maxLength": max_length}
     if min_length is not None:
         node["minLength"] = min_length
@@ -49,6 +51,7 @@ def string_field(
 def integer_field(
     description: str, minimum: int, maximum: int, *, default: int | None = None
 ) -> dict:
+    """Return an integer field schema within `minimum` and `maximum`."""
     node: dict[str, Any] = {
         "type": "integer",
         "description": description,
@@ -63,6 +66,7 @@ def integer_field(
 def boolean_field(
     description: str, *, default: bool | None = None, rules: Sequence[dict] = ()
 ) -> dict:
+    """Return a boolean field schema."""
     node: dict[str, Any] = {"type": "boolean", "description": description}
     if default is not None:
         node["default"] = default
@@ -79,6 +83,7 @@ def object_field(
     rules: Sequence[dict] = (),
     default: Mapping[str, Any] | None = None,
 ) -> dict:
+    """Return an object field schema with its properties."""
     node: dict[str, Any] = {
         "type": "object",
         "description": description,
@@ -102,6 +107,7 @@ def array_field(
     map_keys: Sequence[str] = (),
     rules: Sequence[dict] = (),
 ) -> dict:
+    """Return an array field schema, a map list when `map_keys` is given."""
     node: dict[str, Any] = {"type": "array", "description": description, "items": items}
     if min_items is not None:
         node["minItems"] = min_items
@@ -123,6 +129,7 @@ def decimal_field(
     at_least_one: bool = False,
     default: str | None = None,
 ) -> dict:
+    """Return a decimal string field schema, positive or at least 1."""
     rules = []
     if at_least_one:
         rules.append(cel_rule("double(self) >= 1.0", "must be at least 1"))
@@ -132,6 +139,7 @@ def decimal_field(
 
 
 def lengths_field(description: str, *, default: Sequence[int] | None = None) -> dict:
+    """Return a field schema for a list of token counts."""
     node = array_field(description, integer_field("A token count", 1, 10_000_000), 64, min_items=1)
     if default is not None:
         node["default"] = list(default)
@@ -145,6 +153,7 @@ UNRESERVED = cel_rule(
 
 
 def read_only_field() -> dict:
+    """Return the model volume's read-only field, which must be true."""
     return boolean_field(
         "Always true: engines read the model and never write it",
         default=True,
@@ -153,6 +162,7 @@ def read_only_field() -> dict:
 
 
 def absolute_path_field(description: str, *, host: bool = False) -> dict:
+    """Return a normalised absolute path field; with `host`, one outside node system directories."""
     rules = [cel_rule("!" + cel_match(DOT_SEGMENT), "must not hold a . or .. segment")]
     if host:
         rules.append(

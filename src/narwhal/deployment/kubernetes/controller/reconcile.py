@@ -125,6 +125,7 @@ class Reconciler:
         self._key_refused.pop(uid, None)
 
     def reconcile(self, object_key: str) -> None:
+        """Reconcile the fleet stored under `object_key`."""
         fleet = self.controller.informer.get(object_key)
         if fleet is None:
             # Owner references take every derived object with it, so there is no finalizer to hold.
@@ -395,6 +396,7 @@ class Reconciler:
         return directory
 
     def deployment(self, directory: Path, env: Mapping[str, str]) -> KubernetesDeployment:
+        """Return the fleet's deployment in `directory`, announcing to the controller log."""
         deployment = KubernetesDeployment(
             directory, env, cluster=self._cluster, max_age=MAX_AGE, state_root=self.controller.state
         )

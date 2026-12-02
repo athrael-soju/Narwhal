@@ -107,6 +107,7 @@ class Engines:
         return "".join(lines).encode()
 
     def engine_prepare(self, context: StageContext) -> Outcome:
+        """Write the engine's launch plan in a gate Job: the `engine-prepare` stage."""
         role = context.instance
         package = self.deployment.package()
         host = self.deployment.node(role)
@@ -177,6 +178,7 @@ class Engines:
         write_json(context.directory / "statefulset.json", statefulset.get("status", {}))
 
     def engine_start(self, context: StageContext) -> Outcome:
+        """Roll the engine pod and record its checked identity: the `engine-start` stage."""
         role = context.instance
         cluster = self.deployment.cluster(context)
         launch = context.product("launch", role)
@@ -468,6 +470,7 @@ class Engines:
         )
 
     def engine_running(self, instance: str, recorded: Any) -> Any:
+        """Return the recorded engine identity while its container still runs, else None."""
         pod = self.deployment.cluster().get(POD, recorded["pod"])
         if pod is None or pod["metadata"].get("uid") != recorded["pod_uid"]:
             return None
@@ -477,6 +480,7 @@ class Engines:
         return recorded
 
     def sidecar_start(self, context: StageContext) -> Outcome:
+        """Wait for the engine pod's sidecar and record its identity: the `sidecar-start` stage."""
         role = context.instance
         engine = context.product("engine_identity", role)
         cluster = self.deployment.cluster(context)
@@ -512,6 +516,7 @@ class Engines:
         )
 
     def sidecar_verify(self, context: StageContext) -> None:
+        """Verify the sidecar against the live engine in a gate Job: the `sidecar-verify` stage."""
         role = context.instance
         identity = context.product("engine_identity", role)
         files = {f"launch/{name}": data for name, data in self._launch_files(role).items()}
@@ -538,6 +543,7 @@ class Engines:
         )
 
     def sidecar_running(self, instance: str, recorded: Any) -> Any:
+        """Return the recorded sidecar identity while its container still runs, else None."""
         pod = self.deployment.cluster().get(POD, recorded["pod"])
         if pod is None or pod["metadata"].get("uid") != recorded["pod_uid"]:
             return None

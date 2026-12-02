@@ -281,6 +281,7 @@ class Exports:
         log.log.info("deleted export Job %s", name)
 
     def export_work(self, stop: threading.Event) -> None:
+        """Run export passes until `stop` is set, retrying after a failed pass."""
         while not stop.is_set():
             self._export_wake.wait(controller_module.WORK_WAIT_SECONDS)
             try:

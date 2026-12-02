@@ -275,6 +275,7 @@ class GateRuns:
     def gate_job_at(
         gate: jobs.Gate, name: str, keep: str, run: str | None, seconds: int | None = None
     ) -> GateJob:
+        """Return the Job that runs `gate` as `name`, keeping `keep`, within `seconds`."""
         return GateJob(
             name=name,
             kind=gate.kind,
@@ -586,6 +587,7 @@ class GateRuns:
     def gate(
         self, context: StageContext, gate: jobs.Gate, into: Path | None = None
     ) -> jobs.GateResult:
+        """Run one gate and return its result."""
         return self.gates(context, [gate], into)[0]
 
     def narwhal_gate(

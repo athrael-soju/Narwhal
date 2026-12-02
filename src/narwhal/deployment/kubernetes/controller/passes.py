@@ -11,6 +11,7 @@ MESSAGE_MAX = 32768
 
 
 def message(text: str) -> str:
+    """Return `text` cut to the status message limit."""
     return text if len(text) <= MESSAGE_MAX else text[: MESSAGE_MAX - 3] + "..."
 
 

@@ -47,6 +47,7 @@ def crd_spec() -> dict:
 
 
 def canonical(document: Any) -> bytes:
+    """Return `document` as compact JSON with sorted keys."""
     return json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
 
 

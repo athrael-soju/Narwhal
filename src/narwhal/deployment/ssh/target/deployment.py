@@ -246,6 +246,7 @@ class Deployment:
         return Topology(self)
 
     def runner(self) -> Runner:
+        """Return the runner with each stage's action and live check bound to this deployment."""
         actions = {
             "access": self.preparation.access,
             "model": self.preparation.model,
@@ -338,15 +339,19 @@ class Deployment:
         return probed
 
     def hosts(self) -> list[Host]:
+        """Return the hosts the deployment inputs name."""
         return discovery.derive_hosts(self.env)
 
     def host(self, identifier: str) -> Host:
+        """Return the host with id `identifier`."""
         return next(host for host in self.hosts() if host.id == identifier)
 
     def owner(self, role: str) -> Host:
+        """Return the host that runs `role`."""
         return next(host for host in self.hosts() if role in host.roles)
 
     def engines(self) -> list[str]:
+        """Return the engine roles in node order."""
         roles = [role for host in self.hosts() for role in host.roles if role.startswith("engine-")]
         return sorted(roles, key=node_number)
 
@@ -401,6 +406,7 @@ class Deployment:
         )
 
     def recorded_package(self) -> tuple[dict[str, str], str, Path]:
+        """Return the environment, remote directory and package of the recorded roles."""
         first = Topology(self).instances(HOST)[0]
         return self.layout(self.recorded("discover"), self.recorded("roles", first), self.run_id())
 
@@ -468,11 +474,13 @@ class Deployment:
         )
 
     def live_image_ssh(self, **options: Any) -> ImageShell:
+        """Return a shell that runs commands in the host image container, for live checks."""
         return remote.ImageShell(self.live_ssh(), lambda host: self.live_container(host, **options))
 
     def fabric_plan(
         self, env: Mapping[str, str], remote_dir: str, roles: Path, groups: Path
     ) -> fabric.Fabric:
+        """Return the fabric plan for `roles` and `groups`, loaded once per pair."""
         cache = (str(roles), file_digest(groups))
         if self._fabric is None or self._fabric[0] != cache:
             hosts = load_hosts(Path(env["NARWHAL_HOSTS"]), env)
@@ -481,6 +489,7 @@ class Deployment:
         return self._fabric[1]
 
     def recorded_fabric(self) -> fabric.Fabric:
+        """Return the fabric plan of the recorded package and cache groups."""
         env, remote_dir, roles = self.recorded_package()
         groups = self.recorded("cache-groups") / cache_groups.EVIDENCE
         return self.fabric_plan(env, remote_dir, roles, groups)
@@ -492,6 +501,7 @@ class Deployment:
         return f"runs/deploy/{context.run_id}/{relative}"
 
     def ssh(self, context: StageContext, env: Mapping[str, str] | None = None) -> SSH:
+        """Return an SSH client that logs into the attempt's directory."""
         return SSH(env or self.env, context.directory / "logs")
 
     def live_ssh(self, instance: str = "") -> SSH:
@@ -499,14 +509,17 @@ class Deployment:
         return SSH(self.env, self.directory / "live" / instance)
 
     def run_id(self) -> str:
+        """Return the run record's run ID."""
         from ...pipeline import run_record
 
         return str(run_record.read(self.directory)["run_id"])
 
     def role_env(self, package: Path, role: str) -> dict[str, str]:
+        """Return the environment file of `role` in `package`."""
         return read_environment(package / self.owner(role).id / f".env.{role}")
 
     def launch(self, context: StageContext, role: str) -> str:
+        """Return the remote launch directory `engine-prepare` recorded for `role`."""
         return str(context.product("launch", role)["directory"])
 
     def step(
@@ -542,8 +555,6 @@ class Deployment:
             ),
             context.directory,
         )
-
-    # Live checks return the recorded value, `Refreshed` after a passed restart, None once gone.
 
     def publish_status(self) -> list[str]:
         """Write and upload the run's status; return a warning for each host it missed."""
@@ -604,6 +615,7 @@ class Topology:
         self.deployment = deployment
 
     def instances(self, scope: str) -> Sequence[str]:
+        """Return the instances of `scope`: hosts, engines, routers, groups or edges."""
         hosts = self.deployment.hosts()
         if scope == HOST:
             return [host.id for host in sorted(hosts, key=lambda h: "engine-1" not in h.roles)]
@@ -622,6 +634,7 @@ class Topology:
         return scope not in (GROUP, EDGE)
 
     def capable(self, capability: str, instance: str) -> bool:
+        """Return whether the fleet has `capability`."""
         if capability == ROUTER_PAIR:
             return paired(self.deployment.env)
         found = target_stages.capable(self.deployment.env, capability)
@@ -630,6 +643,7 @@ class Topology:
         raise ValueError(f"the deployment topology has no capability {capability}")
 
     def related(self, relation: str, instance: str) -> Sequence[str]:
+        """Return the instances `relation` ties to `instance`: its group or the group's edges."""
         group = cache_groups.group_of(self.deployment.recorded("cache-groups"), instance)
         if relation == "group":
             return [group["representative"]]

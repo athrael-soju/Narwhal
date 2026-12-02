@@ -83,6 +83,7 @@ class Status:
         return warnings
 
     def recorded_entry(self, stage: str, instance: str) -> dict[str, Any]:
+        """Return the run record's entry for `stage` and `instance`."""
         from ...pipeline import run_record
 
         entry: dict[str, Any] = run_record.read(self.deployment.directory)["stages"][

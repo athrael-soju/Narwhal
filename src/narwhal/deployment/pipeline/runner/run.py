@@ -111,11 +111,13 @@ class Ordered:
                 self._writers.pop(thread, None)
 
     def finished(self, slot: int) -> None:
+        """Mark `slot` finished and release the output held behind it."""
         with self._lock:
             self._finished[slot] = True
             self._advance()
 
     def write(self, stream: TextIO, text: str) -> None:
+        """Write `text` now for the head slot, or hold it until its slot is the head."""
         with self._lock:
             slot = self._writers.get(threading.get_ident())
             if slot is None or slot == self._head:
@@ -235,6 +237,7 @@ class Run:
         self.reuser = reusing.Reuse(self)
 
     def execute(self) -> RunResult:
+        """Run or plan the stages and return the result."""
         if self.dry:
             return self._plan()
         stale = None
@@ -371,6 +374,7 @@ class Run:
             run_record.key_digests(record, salt, inputs)
 
     def keyed_digest(self, digest: str) -> str:
+        """Return `digest` keyed with the run's salt."""
         if digest not in self.keyed:
             self.keyed[digest] = run_record.keyed(self.salt, digest)
         return self.keyed[digest]
@@ -481,6 +485,7 @@ class Run:
             self.adopted.add(name)
 
     def instances(self, scope: str) -> tuple[str, ...]:
+        """Return the checked instances of `scope`."""
         if self.graph.scopes[scope].single:
             return ("",)
         if scope not in self.scopes:
@@ -516,6 +521,7 @@ class Run:
         return {spec.name: self.instances_of(spec) for spec in stages if known(spec.scope)}
 
     def fact_instances(self, fact: Fact) -> tuple[str, ...]:
+        """Return the instances of the stage that produces `fact`."""
         return self.instances_of(self.graph.stages[self.graph.producer(fact.name)])
 
     def _sweep(self, spec: Stage) -> None:
@@ -592,6 +598,7 @@ class Run:
         return value
 
     def execute_action(self, action: Action, context: StageContext, entry: dict) -> Outcome | None:
+        """Run `action` for `context`, recording a command's argv and exit code in `entry`."""
         if not isinstance(action, Command):
             return action(context)
         argv = [str(part) for part in action.argv(context)]
@@ -633,6 +640,7 @@ class Run:
     def outputs(
         self, directory: Path, live: AbstractSet[Path] = frozenset()
     ) -> list[dict[str, Any]]:
+        """Return the record of each regular file under `directory`, skipping `live` directories."""
         outputs = []
         for root, directories, files in os.walk(directory):
             # A live directory's files belong to the processes that write them.
@@ -669,6 +677,7 @@ class Run:
             run_record.write(self.directory, self.record)
 
     def finish(self, spec: Stage, entry: dict, status: str, error: BaseException) -> None:
+        """Record that `entry` ended with `status` because of `error`."""
         context = getattr(error, "context", {})
         with self.writing():
             entry.update(

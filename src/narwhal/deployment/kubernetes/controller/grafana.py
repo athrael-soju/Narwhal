@@ -128,6 +128,7 @@ class GrafanaAdmin:
 
     def grafana_admin_work(self, stop: threading.Event) -> None:
         # Its own thread, so a pass that waits on its Jobs does not hold the Secret back.
+        """Run Grafana admin passes until `stop` is set."""
         while not stop.is_set():
             try:
                 self.grafana_admin_once()
