@@ -358,11 +358,21 @@ def save(router: NarwhalRouter, doc: dict[str, Any]) -> None:
 async def publish(router: NarwhalRouter, doc: dict[str, Any] | None = None) -> None:
     """Write `doc` in a worker thread, so that a slow disk never stalls the event loop.
 
-    `doc` defaults to the router's snapshot taken at the call.
+    `doc` defaults to the router's snapshot taken at the call. A cancelled call returns once the
+    write finishes, so no write outlives the task that started it.
     """
     handoffs = writer(router)
     sequence = handoffs.take()
-    await asyncio.to_thread(handoffs.write, sequence, snapshot(router) if doc is None else doc)
+    written = asyncio.ensure_future(
+        asyncio.to_thread(handoffs.write, sequence, snapshot(router) if doc is None else doc)
+    )
+    try:
+        await asyncio.shield(written)
+    except asyncio.CancelledError:
+        await asyncio.wait([written])
+        if not written.cancelled() and written.exception() is not None:
+            log.warning("handoff write to %s failed: %s", handoffs.path, written.exception())
+        raise
 
 
 def persist(router: NarwhalRouter) -> None:
