@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from ..types import Instance, Role
 from .demand import Demand, OutputEstimates, rounded
-from .scoring import PrefillProjection, SplitScore, decision_details
+from .scoring import PrefillProjection, SplitScore, SplitSnapshot, decision_details
 
 if TYPE_CHECKING:
+    from .consolidation import ConsolidationEvidence
     from .controller import DecodeRecovery, PrefillRecovery, ReactiveController
 
 Evaluation = tuple[SplitScore, float, float, bool, bool, bool, bool]
@@ -114,32 +115,8 @@ class ReactivePolicy:
             controller.monitor.pool(role) and not controller.scheduler.live_instances(role)
             for role in (Role.PREFILL, Role.DECODE)
         ):
-            if not decode_urgent:
-                self.proposal, self.confirmations = None, 0
-                self._release(controller, self.drain)
-                self.drain = None
-                self.settled_since = self.balanced_since = None
-            current_p = len(controller.monitor.pool(Role.PREFILL))
-            n = len(controller.monitor.instances)
-            proposed_p = (
-                min(max(current_p + urgent_heading, 0), n) if urgent is not None else current_p
-            )
-            health_details = None
-            if urgent is not None:
-                health_details = {
-                    **urgent.details(now),
-                    "current_prefill": current_p,
-                    "current_decode": n - current_p,
-                    "decision_basis": urgent_rule,
-                    "eligibility_rule": urgent_rule,
-                }
-            controller.scheduler.roles.record_decision(
-                prefill=proposed_p,
-                decode=n - proposed_p,
-                by="reactive",
-                reason="fleet health is changing",
-                result="held",
-                details=health_details,
+            self._hold_unlive(
+                controller, now, urgent, urgent_heading, urgent_rule, decode_urgent=decode_urgent
             )
             return None
 
@@ -169,7 +146,6 @@ class ReactivePolicy:
         current_p = snapshot.current_prefill
         current = snapshot.score(current_p)
         recovery = not demand.complete
-        observed_prefill, observed_decode = observed_load
         recovery_prefill = snapshot.prefill_recovery_ratio
         recovery_ready = (
             max(recovery_prefill, snapshot.decode_pressure) >= controller.scheduler.th.expand
@@ -186,52 +162,16 @@ class ReactivePolicy:
                 or (recovery and not recovery_ready)
             )
         ):
-            if not decode_urgent:
-                self.proposal, self.confirmations = None, 0
-                self._release(controller, self.drain)
-                self.drain = None
-            if urgent is None:
-                self.settled_since = self.balanced_since = None
-            details: dict[str, object] = {
-                "prefill_work": rounded(demand.prefill_engines),
-                "decode_work": rounded(demand.decode_engines),
-                "arrivals": demand.arrivals,
-                "output_observations": demand.output_observations,
-                "demand_complete": demand.complete,
-                "arrivals_beyond_profile": demand.arrivals_beyond_profile,
-                "unsized_offers": demand.unsized_offers,
-                "observed_prefill_ratio": rounded(observed_prefill),
-                "recovery_prefill_ratio": rounded(recovery_prefill),
-                "queued_prefill_s": rounded(snapshot.queued_prefill_s),
-                "observed_decode_ratio": rounded(observed_decode),
-                "recovery_decode_ratio": rounded(snapshot.decode_pressure),
-            }
-            if urgent is not None:
-                details.update(urgent.details(now))
-                details["current_prefill"] = current_p
-                details["current_decode"] = n - current_p
-                details["decision_basis"] = urgent_rule
-                details["eligibility_rule"] = urgent_rule
-            proposed_p = (
-                min(max(current_p + urgent_heading, 0), n) if urgent is not None else current_p
-            )
-            controller.scheduler.roles.record_decision(
-                prefill=proposed_p,
-                decode=n - proposed_p,
-                by="reactive",
-                reason=(
-                    "projected TTFT recovery requires fleet profiles"
-                    if prefill_recovery is not None
-                    else "early decode recovery requires fleet profiles"
-                    if decode_recovery is not None
-                    else (
-                        "incomplete demand requires observed phase pressure and fleet profiles"
-                        if recovery
-                        else "insufficient demand history"
-                    )
-                ),
-                result="held",
-                details=details,
+            self._hold_unready(
+                controller,
+                now,
+                demand,
+                snapshot,
+                observed_load,
+                prefill_recovery,
+                decode_recovery,
+                urgent_heading,
+                urgent_rule,
             )
             return None
 
@@ -241,32 +181,8 @@ class ReactivePolicy:
         confirmation_s = controller.step_s * max(
             controller.confirmations_needed, th.sustained_intervals
         )
-        steady_work: tuple[float, float] | None = None
-        if urgent is None:
-            if not recovery:
-                steady_work = controller._demand(
-                    now, horizon_s=confirmation_s, estimates=estimates, correction=correction
-                )
-            tolerance = controller.safety.demand_rise_tolerance
-            if steady_work is None or any(
-                outside_tolerance(recent, window, tolerance)
-                for recent, window in (
-                    (steady_work[0], demand.prefill_engines),
-                    (steady_work[1], demand.decode_engines),
-                )
-            ):
-                self.balanced_since = None
-            elif self.balanced_since is None:
-                self.balanced_since = now
-        steady_s = (
-            now - self.balanced_since
-            if self.balanced_since is not None and urgent is None
-            else None
-        )
-        steady = (
-            evidence.closed
-            and steady_s is not None
-            and steady_s >= controller.safety.evidence_span_s
+        steady_work, steady_s, steady = self._steady(
+            controller, now, urgent, demand, evidence, estimates, correction, confirmation_s
         )
         candidate_prefills = (
             (current_p + urgent_heading,) if urgent is not None else (current_p - 1, current_p + 1)
@@ -322,28 +238,11 @@ class ReactivePolicy:
         if departure is not None:
             horizons["departure_age_s"] = rounded(now - departure.started_at)
             horizons["departure_reverses"] = departure.reverses
-
-        urgent_candidate: PrefillProjection | None = None
-        if urgent_ready and recovery_projection is not None:
-            focus = controller.monitor.waiting.get(recovery_projection.rid)
-            projections = [
-                projection
-                for donor in controller.scheduler.live_instances(Role.DECODE)
-                if (
-                    projection := controller.scorer.project_prefill(
-                        now,
-                        focus,
-                        additional_prefill=(donor,),
-                    )
-                )
-                is not None
-            ]
-            if projections:
-                # The worst donor projection applies; the scheduler's guards choose the donor.
-                urgent_candidate = max(
-                    projections,
-                    key=lambda projection: projection.projected_ttft_s,
-                )
+        urgent_candidate = (
+            _urgent_candidate(controller, now, recovery_projection)
+            if urgent_ready and recovery_projection is not None
+            else None
+        )
 
         # Short-horizon prefill demand holds a move to decode that a rising burst would reverse.
         short_ttft = {p: score.ttft_ratio for p, score in (short.adjacent if short else {}).items()}
@@ -359,92 +258,6 @@ class ReactivePolicy:
             and max(current.ttft_ratio, short_current.ttft_ratio) > th.expand
             and (departure is None or departure.heading < 0)
         )
-
-        def surge_move(row: Evaluation) -> bool:
-            return prefill_surge and row[0].prefill > current_p and row[1] <= th.expand
-
-        def evaluate(candidate: SplitScore, base: SplitScore) -> Evaluation:
-            return (
-                candidate,
-                (
-                    max(candidate.tpot_ratio, candidate.decode_queue_ratio)
-                    if candidate.prefill > current_p
-                    else max(candidate.ttft_ratio, short_ttft.get(candidate.prefill, 0.0))
-                ),
-                base.objective - candidate.objective,
-                (
-                    candidate.decode_kv_capacity_tokens is None
-                    or candidate.decode_tokens_per_engine <= candidate.decode_kv_capacity_tokens
-                    or candidate.prefill < current_p
-                ),
-                candidate.decode_profile_covered,
-                base is current
-                and (
-                    (
-                        candidate.prefill > current_p
-                        and max(candidate.tpot_ratio, candidate.decode_queue_ratio)
-                        > controller.scheduler.th.shrink
-                        and (recovery_prefill >= controller.scheduler.th.expand or urgent_ready)
-                    )
-                    or (
-                        departure is None
-                        and candidate.prefill < current_p
-                        # Source load above shrink; a rising burst past expand holds.
-                        and (
-                            candidate.ttft_ratio > controller.scheduler.th.shrink
-                            or controller.scheduler.th.shrink
-                            < short_ttft.get(candidate.prefill, 0.0)
-                            <= controller.scheduler.th.expand
-                        )
-                        and (decode_need >= controller.scheduler.th.expand or decode_ready)
-                    )
-                ),
-                controller.within_floors(candidate.prefill),
-            )
-
-        window_rows = {c.prefill: evaluate(c, current) for c in adjacent}
-        # A leading departure prices moves on the confirmation span unless pressure is mixed.
-        departure_moves = {
-            p: score
-            for p, score in (short.adjacent.items() if short is not None else ())
-            if departure is not None
-            and departure.leading
-            and (
-                not departure.moved
-                or departure.reverses
-                or now - departure.started_at >= controller.safety.evidence_span_s
-            )
-            and p - current_p == departure.heading
-            and p in window_rows
-            and not window_rows[p][5]
-        }
-        evaluations: list[Evaluation] = [
-            evaluate(departure_moves[p], short_current) if p in departure_moves else row
-            for p, row in window_rows.items()
-        ]
-
-        def rule(row: Evaluation) -> str:
-            candidate, source_ratio, mixed = row[0], row[1], row[5]
-            if urgent_ready or decode_ready:
-                return urgent_rule
-            if mixed:
-                return "mixed_pressure"
-            if candidate.prefill in departure_moves:
-                return (
-                    "source_shrink"
-                    if departure is not None and departure.moved
-                    else "settled_departure"
-                )
-            if steady and th.shrink < source_ratio <= th.expand:
-                return "steady_demand"
-            return "source_shrink"
-
-        def decode_ratio(score: SplitScore) -> float:
-            return max(score.tpot_ratio, score.decode_queue_ratio)
-
-        def source_safe(row: Evaluation) -> bool:
-            return row[1] <= th.shrink or row[5] or rule(row) == "steady_demand" or surge_move(row)
-
         # For one confirmation span, moves to prefill and early decode moves hold each other.
         reverses_prefill_move = decode_ready and any(
             flip.to is Role.PREFILL and now - flip.at < confirmation_s
@@ -453,103 +266,38 @@ class ReactivePolicy:
         early_decode_recent = (
             self.early_decode_at is not None and now - self.early_decode_at < confirmation_s
         )
-
-        def reverses_early_decode(row: Evaluation) -> bool:
-            return (
-                early_decode_recent
-                and row[0].prefill > current_p
-                and rule(row) == "source_shrink"
-                and not surge_move(row)
-            )
-
-        def admitted(row: Evaluation) -> bool:
-            candidate, source_ratio, improvement, capacity_safe, covered, mixed, floors = row
-            if not (
-                capacity_safe
-                and covered
-                and floors
-                and (candidate.prefill < current_p or evidence.allowed or prefill_relief)
-                and (candidate.prefill not in held_reverse or surge_move(row))
-                and not reverses_early_decode(row)
-            ):
-                return False
-            if urgent_ready and recovery_projection is not None:
-                ttft_improvement = (
-                    recovery_projection.projected_ttft_s - urgent_candidate.projected_ttft_s
-                    if urgent_candidate is not None
-                    else 0.0
-                )
-                return ttft_improvement > 0.0 and (
-                    (mixed and improvement > 0.0)
-                    or (not mixed and source_ratio <= controller.scheduler.th.shrink)
-                )
-            if decode_ready:
-                return (
-                    not reverses_prefill_move and decode_ratio(candidate) < decode_ratio(current)
-                ) and (
-                    (mixed and improvement > 0.0)
-                    or (not mixed and source_ratio <= controller.scheduler.th.shrink)
-                )
-            return (
-                source_safe(row)
-                and improvement >= controller.movement_margin
-                and (not mixed or improvement > 0.0)
-                and (not mixed or snapshot.profiles_complete)
-            )
-
-        def describe(row: Evaluation) -> dict[str, object]:
-            candidate, _, _, capacity_safe, _, _, floors_safe = row
-            departure_move = candidate.prefill in departure_moves
-            details = (
-                decision_details(short_current, candidate, short_demand)
-                if departure_move
-                else decision_details(
-                    current,
-                    candidate,
-                    envelope_demand if candidate.prefill > current_p else demand,
-                )
-            )
-            if candidate.prefill > current_p:
-                details.update(evidence.details())
-            details["eligibility_rule"] = rule(row)
-            details["demand_horizon_s"] = rounded(
-                confirmation_s if departure_move else controller.window_s
-            )
-            details.update(horizons)
-            details["observed_prefill_ratio"] = rounded(observed_prefill)
-            details["recovery_prefill_ratio"] = rounded(recovery_prefill)
-            details["queued_prefill_s"] = rounded(snapshot.queued_prefill_s)
-            details["observed_decode_ratio"] = rounded(observed_decode)
-            details["decode_capacity_safe"] = capacity_safe
-            details["role_floors_safe"] = floors_safe
-            details["source_pressure_safe"] = source_safe(row)
-            if prefill_recovery is not None:
-                details.update(prefill_recovery.details(now))
-                details["decision_basis"] = "projected_ttft_recovery"
-                if urgent_candidate is not None:
-                    details.update(
-                        {
-                            "candidate_projected_ttft_s": rounded(
-                                urgent_candidate.projected_ttft_s
-                            ),
-                            "candidate_projected_ttft_ratio": rounded(urgent_candidate.ratio),
-                            "projected_ttft_improvement_s": rounded(
-                                prefill_recovery.projection.projected_ttft_s
-                                - urgent_candidate.projected_ttft_s
-                            ),
-                        }
-                    )
-            if decode_recovery is not None:
-                details.update(decode_recovery.details(now))
-                details["decision_basis"] = "early_decode_recovery"
-                details["current_decode_ratio"] = rounded(decode_ratio(current))
-                details["candidate_decode_ratio"] = rounded(decode_ratio(candidate))
-                details["projected_decode_improvement"] = rounded(
-                    decode_ratio(current) - decode_ratio(candidate)
-                )
-            return details
-
-        eligible = [row for row in evaluations if admitted(row)]
+        choice = _Choice(
+            controller=controller,
+            now=now,
+            current=current,
+            demand=demand,
+            envelope_demand=envelope_demand,
+            short_current=short_current,
+            short_demand=short_demand,
+            snapshot=snapshot,
+            evidence=evidence,
+            departure=departure,
+            held_reverse=held_reverse,
+            horizons=horizons,
+            short_ttft=short_ttft,
+            decode_need=decode_need,
+            observed_load=observed_load,
+            recovery=recovery,
+            steady=steady,
+            prefill_relief=prefill_relief,
+            prefill_surge=prefill_surge,
+            urgent_rule=urgent_rule,
+            urgent_ready=urgent_ready,
+            decode_ready=decode_ready,
+            prefill_recovery=prefill_recovery,
+            decode_recovery=decode_recovery,
+            urgent_candidate=urgent_candidate,
+            reverses_prefill_move=reverses_prefill_move,
+            early_decode_recent=early_decode_recent,
+            confirmation_s=confirmation_s,
+        )
+        evaluations = choice.price(adjacent, short)
+        eligible = [row for row in evaluations if choice.admitted(row)]
         # An approval's donor stays held only while each pass asks for the move.
         approved = self.drain
         drain = (
@@ -560,96 +308,221 @@ class ReactivePolicy:
         if drain is not None:
             eligible = [row for row in evaluations if row[0].prefill == drain.prefill]
         if not eligible:
-            if not decode_urgent:
-                self._release(controller, approved)
-                if controller.scheduler.held_for_switch():
-                    controller.scheduler.renew_draining_holds()
-                else:
-                    self.proposal, self.confirmations = None, 0
-            held: Evaluation = (
-                min(evaluations, key=lambda row: (row[0].objective, row[0].prefill))
-                if evaluations
+            self._hold_ineligible(controller, choice, evaluations, approved, decode_urgent)
+            return None
+        return self._move(controller, choice, eligible, drain, approved, decode_urgent)
+
+    def _hold_unlive(
+        self,
+        controller: ReactiveController,
+        now: float,
+        urgent: PrefillRecovery | DecodeRecovery | None,
+        urgent_heading: int,
+        urgent_rule: str,
+        *,
+        decode_urgent: bool,
+    ) -> None:
+        """Record a held decision while a role has engines but none live."""
+        if not decode_urgent:
+            self.proposal, self.confirmations = None, 0
+            self._release(controller, self.drain)
+            self.drain = None
+            self.settled_since = self.balanced_since = None
+        current_p = len(controller.monitor.pool(Role.PREFILL))
+        n = len(controller.monitor.instances)
+        proposed_p = min(max(current_p + urgent_heading, 0), n) if urgent is not None else current_p
+        health_details = None
+        if urgent is not None:
+            health_details = {
+                **urgent.details(now),
+                "current_prefill": current_p,
+                "current_decode": n - current_p,
+                "decision_basis": urgent_rule,
+                "eligibility_rule": urgent_rule,
+            }
+        controller.scheduler.roles.record_decision(
+            prefill=proposed_p,
+            decode=n - proposed_p,
+            by="reactive",
+            reason="fleet health is changing",
+            result="held",
+            details=health_details,
+        )
+
+    def _hold_unready(
+        self,
+        controller: ReactiveController,
+        now: float,
+        demand: Demand,
+        snapshot: SplitSnapshot,
+        observed_load: tuple[float, float],
+        prefill_recovery: PrefillRecovery | None,
+        decode_recovery: DecodeRecovery | None,
+        urgent_heading: int,
+        urgent_rule: str,
+    ) -> None:
+        """Record a held decision while demand or profiles cannot support a move."""
+        urgent = prefill_recovery or decode_recovery
+        decode_urgent = decode_recovery is not None
+        recovery = not demand.complete
+        observed_prefill, observed_decode = observed_load
+        recovery_prefill = snapshot.prefill_recovery_ratio
+        n = snapshot.current_prefill + snapshot.current_decode
+        current_p = snapshot.current_prefill
+        if not decode_urgent:
+            self.proposal, self.confirmations = None, 0
+            self._release(controller, self.drain)
+            self.drain = None
+        if urgent is None:
+            self.settled_since = self.balanced_since = None
+        details: dict[str, object] = {
+            "prefill_work": rounded(demand.prefill_engines),
+            "decode_work": rounded(demand.decode_engines),
+            "arrivals": demand.arrivals,
+            "output_observations": demand.output_observations,
+            "demand_complete": demand.complete,
+            "arrivals_beyond_profile": demand.arrivals_beyond_profile,
+            "unsized_offers": demand.unsized_offers,
+            "observed_prefill_ratio": rounded(observed_prefill),
+            "recovery_prefill_ratio": rounded(recovery_prefill),
+            "queued_prefill_s": rounded(snapshot.queued_prefill_s),
+            "observed_decode_ratio": rounded(observed_decode),
+            "recovery_decode_ratio": rounded(snapshot.decode_pressure),
+        }
+        if urgent is not None:
+            details.update(urgent.details(now))
+            details["current_prefill"] = current_p
+            details["current_decode"] = n - current_p
+            details["decision_basis"] = urgent_rule
+            details["eligibility_rule"] = urgent_rule
+        proposed_p = min(max(current_p + urgent_heading, 0), n) if urgent is not None else current_p
+        controller.scheduler.roles.record_decision(
+            prefill=proposed_p,
+            decode=n - proposed_p,
+            by="reactive",
+            reason=(
+                "projected TTFT recovery requires fleet profiles"
+                if prefill_recovery is not None
+                else "early decode recovery requires fleet profiles"
+                if decode_recovery is not None
                 else (
-                    current,
-                    0.0,
-                    0.0,
-                    True,
-                    current.decode_profile_covered,
-                    False,
-                    # Without a split one decode engine larger, the prefill floor holds the move.
-                    not decode_urgent,
+                    "incomplete demand requires observed phase pressure and fleet profiles"
+                    if recovery
+                    else "insufficient demand history"
                 )
-            )
-            (
-                candidate,
-                _,
-                improvement,
-                capacity_safe,
-                profile_covered,
-                mixed_pressure,
-                floors_safe,
-            ) = held
-            if not floors_safe:
-                floor = "min_decode" if candidate.prefill > current_p else "min_prefill"
-                reason = f"{floor} blocks the adjacent split"
-            elif candidate.prefill in held_reverse and not surge_move(held):
-                toward = "decode" if candidate.prefill > current_p else "prefill"
-                reason = f"departure toward {toward} holds the reverse move"
-            elif reverses_prefill_move:
-                reason = "early decode recovery holds the reverse of a recent move to prefill"
-            elif reverses_early_decode(held):
-                reason = "a recent early decode recovery move holds the reverse move to prefill"
-            elif candidate.prefill > current_p and not (evidence.allowed or prefill_relief):
-                reason = evidence.reason
-            elif mixed_pressure and not snapshot.profiles_complete:
-                reason = "mixed pressure requires fleet profiles"
-            elif (
-                urgent_ready
-                and recovery_projection is not None
-                and (
-                    urgent_candidate is None
-                    or urgent_candidate.projected_ttft_s >= recovery_projection.projected_ttft_s
+            ),
+            result="held",
+            details=details,
+        )
+
+    def _steady(
+        self,
+        controller: ReactiveController,
+        now: float,
+        urgent: PrefillRecovery | DecodeRecovery | None,
+        demand: Demand,
+        evidence: ConsolidationEvidence,
+        estimates: OutputEstimates,
+        correction: float,
+        confirmation_s: float,
+    ) -> tuple[tuple[float, float] | None, float | None, bool]:
+        """Track the balanced run; return the confirmation-span work, its age and steadiness."""
+        recovery = not demand.complete
+        steady_work: tuple[float, float] | None = None
+        if urgent is None:
+            if not recovery:
+                steady_work = controller._demand(
+                    now, horizon_s=confirmation_s, estimates=estimates, correction=correction
+                )
+            tolerance = controller.safety.demand_rise_tolerance
+            if steady_work is None or any(
+                outside_tolerance(recent, window, tolerance)
+                for recent, window in (
+                    (steady_work[0], demand.prefill_engines),
+                    (steady_work[1], demand.decode_engines),
                 )
             ):
-                reason = "projected TTFT recovery requires a strict prefill improvement"
-            elif decode_ready and decode_ratio(candidate) >= decode_ratio(current):
-                reason = "early decode recovery requires a strict decode improvement"
-            elif not profile_covered:
-                reason = "decode profile does not cover proposed work"
-            elif not capacity_safe:
-                reason = "projected decode work exceeds KV capacity"
-            elif (urgent_ready or decode_ready) and mixed_pressure and improvement <= 0.0:
-                reason = "mixed pressure requires a lower projected objective"
-            elif not source_safe(held):
-                source = "decode" if candidate.prefill > current_p else "prefill"
-                reason = f"projected {source} pressure blocks consolidation"
-            elif improvement < controller.movement_margin or (mixed_pressure and improvement <= 0):
-                reason = "projected improvement is below the movement margin"
-            else:
-                reason = "operator constraints leave no adjacent split"
-            controller.scheduler.roles.record_decision(
-                prefill=candidate.prefill,
-                decode=candidate.decode,
-                by="reactive",
-                reason=reason,
-                result="held",
-                details=describe(held),
-            )
-            return None
+                self.balanced_since = None
+            elif self.balanced_since is None:
+                self.balanced_since = now
+        steady_s = (
+            now - self.balanced_since
+            if self.balanced_since is not None and urgent is None
+            else None
+        )
+        steady = (
+            evidence.closed
+            and steady_s is not None
+            and steady_s >= controller.safety.evidence_span_s
+        )
+        return steady_work, steady_s, steady
 
+    def _hold_ineligible(
+        self,
+        controller: ReactiveController,
+        choice: _Choice,
+        evaluations: list[Evaluation],
+        approved: SwitchDrain | None,
+        decode_urgent: bool,
+    ) -> None:
+        """Record why no adjacent split qualifies, releasing a drain no longer asked for."""
+        current = choice.current
+        if not decode_urgent:
+            self._release(controller, approved)
+            if controller.scheduler.held_for_switch():
+                controller.scheduler.renew_draining_holds()
+            else:
+                self.proposal, self.confirmations = None, 0
+        held: Evaluation = (
+            min(evaluations, key=lambda row: (row[0].objective, row[0].prefill))
+            if evaluations
+            else (
+                current,
+                0.0,
+                0.0,
+                True,
+                current.decode_profile_covered,
+                False,
+                # Without a split one decode engine larger, the prefill floor holds the move.
+                not decode_urgent,
+            )
+        )
+        candidate = held[0]
+        controller.scheduler.roles.record_decision(
+            prefill=candidate.prefill,
+            decode=candidate.decode,
+            by="reactive",
+            reason=choice.held_reason(held),
+            result="held",
+            details=choice.describe(held),
+        )
+
+    def _move(
+        self,
+        controller: ReactiveController,
+        choice: _Choice,
+        eligible: list[Evaluation],
+        drain: SwitchDrain | None,
+        approved: SwitchDrain | None,
+        decode_urgent: bool,
+    ) -> Instance | None:
+        """Confirm the best eligible split and flip an engine toward it once confirmed."""
+        now, th, current, current_p = choice.now, choice.th, choice.current, choice.current_p
+        recovery, departure = choice.recovery, choice.departure
+        departure_moves, held_reverse = choice.departure_moves, choice.held_reverse
         chosen = min(eligible, key=lambda row: (row[0].objective, row[0].prefill))
         candidate = chosen[0]
-        eligibility_rule = rule(chosen) if drain is None else drain.rule
+        eligibility_rule = choice.rule(chosen) if drain is None else drain.rule
         candidate_p = candidate.prefill
         direction = 1 if candidate_p > current_p else -1
-        details = describe(chosen)
+        details = choice.describe(chosen)
         details["eligibility_rule"] = eligibility_rule
-        destination_ratio = current.ttft_ratio if direction > 0 else decode_need
+        destination_ratio = current.ttft_ratio if direction > 0 else choice.decode_need
         # A move from a source above shrink requires repeated pressure, even with complete demand.
         confirmations = (
             1
-            if urgent_ready
-            or decode_ready
+            if choice.urgent_ready
+            or choice.decode_ready
             or eligibility_rule == "settled_departure"
             or (
                 not recovery
@@ -910,3 +783,310 @@ class ReactivePolicy:
             self.unsettled_since = None
             if self.settled_since is None:
                 self.settled_since = now
+
+
+def _decode_ratio(score: SplitScore) -> float:
+    return max(score.tpot_ratio, score.decode_queue_ratio)
+
+
+def _urgent_candidate(
+    controller: ReactiveController, now: float, projection: PrefillProjection
+) -> PrefillProjection | None:
+    """Return the worst projection of the TTFT focus with one more prefill engine."""
+    focus = controller.monitor.waiting.get(projection.rid)
+    projections = [
+        candidate
+        for donor in controller.scheduler.live_instances(Role.DECODE)
+        if (
+            candidate := controller.scorer.project_prefill(
+                now,
+                focus,
+                additional_prefill=(donor,),
+            )
+        )
+        is not None
+    ]
+    if not projections:
+        return None
+    # The worst donor projection applies; the scheduler's guards choose the donor.
+    return max(projections, key=lambda candidate: candidate.projected_ttft_s)
+
+
+@dataclass
+class _Choice:
+    """One reactive pass's view of the adjacent splits: their prices, rules and admission."""
+
+    controller: ReactiveController
+    now: float
+    current: SplitScore
+    demand: Demand
+    envelope_demand: Demand
+    short_current: SplitScore
+    short_demand: Demand
+    snapshot: SplitSnapshot
+    evidence: ConsolidationEvidence
+    departure: Departure | None
+    held_reverse: set[int]
+    horizons: dict[str, object]
+    short_ttft: dict[int, float]
+    decode_need: float
+    observed_load: tuple[float, float]
+    recovery: bool
+    steady: bool
+    prefill_relief: bool
+    prefill_surge: bool
+    urgent_rule: str
+    urgent_ready: bool
+    decode_ready: bool
+    prefill_recovery: PrefillRecovery | None
+    decode_recovery: DecodeRecovery | None
+    urgent_candidate: PrefillProjection | None
+    reverses_prefill_move: bool
+    early_decode_recent: bool
+    confirmation_s: float
+    # Adjacent splits a leading departure prices on the confirmation span.
+    departure_moves: dict[int, SplitScore] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.th = self.controller.scheduler.th
+        self.current_p = self.current.prefill
+        self.recovery_prefill = self.snapshot.prefill_recovery_ratio
+        self.recovery_projection = (
+            self.prefill_recovery.projection if self.prefill_recovery is not None else None
+        )
+
+    def price(self, adjacent: list[SplitScore], short: ShortView | None) -> list[Evaluation]:
+        """Return the evaluation of each adjacent split, on the departure's span where it leads."""
+        current_p, departure = self.current_p, self.departure
+        window_rows = {c.prefill: self.evaluate(c, self.current) for c in adjacent}
+        # A leading departure prices moves on the confirmation span unless pressure is mixed.
+        self.departure_moves = {
+            p: score
+            for p, score in (short.adjacent.items() if short is not None else ())
+            if departure is not None
+            and departure.leading
+            and (
+                not departure.moved
+                or departure.reverses
+                or self.now - departure.started_at >= self.controller.safety.evidence_span_s
+            )
+            and p - current_p == departure.heading
+            and p in window_rows
+            and not window_rows[p][5]
+        }
+        return [
+            self.evaluate(self.departure_moves[p], self.short_current)
+            if p in self.departure_moves
+            else row
+            for p, row in window_rows.items()
+        ]
+
+    def surge_move(self, row: Evaluation) -> bool:
+        return self.prefill_surge and row[0].prefill > self.current_p and row[1] <= self.th.expand
+
+    def evaluate(self, candidate: SplitScore, base: SplitScore) -> Evaluation:
+        current_p, th = self.current_p, self.th
+        return (
+            candidate,
+            (
+                max(candidate.tpot_ratio, candidate.decode_queue_ratio)
+                if candidate.prefill > current_p
+                else max(candidate.ttft_ratio, self.short_ttft.get(candidate.prefill, 0.0))
+            ),
+            base.objective - candidate.objective,
+            (
+                candidate.decode_kv_capacity_tokens is None
+                or candidate.decode_tokens_per_engine <= candidate.decode_kv_capacity_tokens
+                or candidate.prefill < current_p
+            ),
+            candidate.decode_profile_covered,
+            base is self.current
+            and (
+                (
+                    candidate.prefill > current_p
+                    and max(candidate.tpot_ratio, candidate.decode_queue_ratio) > th.shrink
+                    and (self.recovery_prefill >= th.expand or self.urgent_ready)
+                )
+                or (
+                    self.departure is None
+                    and candidate.prefill < current_p
+                    # Source load above shrink; a rising burst past expand holds.
+                    and (
+                        candidate.ttft_ratio > th.shrink
+                        or th.shrink < self.short_ttft.get(candidate.prefill, 0.0) <= th.expand
+                    )
+                    and (self.decode_need >= th.expand or self.decode_ready)
+                )
+            ),
+            self.controller.within_floors(candidate.prefill),
+        )
+
+    def rule(self, row: Evaluation) -> str:
+        candidate, source_ratio, mixed = row[0], row[1], row[5]
+        if self.urgent_ready or self.decode_ready:
+            return self.urgent_rule
+        if mixed:
+            return "mixed_pressure"
+        if candidate.prefill in self.departure_moves:
+            return (
+                "source_shrink"
+                if self.departure is not None and self.departure.moved
+                else "settled_departure"
+            )
+        if self.steady and self.th.shrink < source_ratio <= self.th.expand:
+            return "steady_demand"
+        return "source_shrink"
+
+    def source_safe(self, row: Evaluation) -> bool:
+        return (
+            row[1] <= self.th.shrink
+            or row[5]
+            or self.rule(row) == "steady_demand"
+            or self.surge_move(row)
+        )
+
+    def reverses_early_decode(self, row: Evaluation) -> bool:
+        return (
+            self.early_decode_recent
+            and row[0].prefill > self.current_p
+            and self.rule(row) == "source_shrink"
+            and not self.surge_move(row)
+        )
+
+    def admitted(self, row: Evaluation) -> bool:
+        candidate, source_ratio, improvement, capacity_safe, covered, mixed, floors = row
+        shrink = self.th.shrink
+        if not (
+            capacity_safe
+            and covered
+            and floors
+            and (candidate.prefill < self.current_p or self.evidence.allowed or self.prefill_relief)
+            and (candidate.prefill not in self.held_reverse or self.surge_move(row))
+            and not self.reverses_early_decode(row)
+        ):
+            return False
+        if self.urgent_ready and self.recovery_projection is not None:
+            ttft_improvement = (
+                self.recovery_projection.projected_ttft_s - self.urgent_candidate.projected_ttft_s
+                if self.urgent_candidate is not None
+                else 0.0
+            )
+            return ttft_improvement > 0.0 and (
+                (mixed and improvement > 0.0) or (not mixed and source_ratio <= shrink)
+            )
+        if self.decode_ready:
+            return (
+                not self.reverses_prefill_move
+                and _decode_ratio(candidate) < _decode_ratio(self.current)
+            ) and ((mixed and improvement > 0.0) or (not mixed and source_ratio <= shrink))
+        return (
+            self.source_safe(row)
+            and improvement >= self.controller.movement_margin
+            and (not mixed or improvement > 0.0)
+            and (not mixed or self.snapshot.profiles_complete)
+        )
+
+    def describe(self, row: Evaluation) -> dict[str, object]:
+        candidate, _, _, capacity_safe, _, _, floors_safe = row
+        current, current_p, now = self.current, self.current_p, self.now
+        departure_move = candidate.prefill in self.departure_moves
+        details = (
+            decision_details(self.short_current, candidate, self.short_demand)
+            if departure_move
+            else decision_details(
+                current,
+                candidate,
+                self.envelope_demand if candidate.prefill > current_p else self.demand,
+            )
+        )
+        if candidate.prefill > current_p:
+            details.update(self.evidence.details())
+        details["eligibility_rule"] = self.rule(row)
+        details["demand_horizon_s"] = rounded(
+            self.confirmation_s if departure_move else self.controller.window_s
+        )
+        details.update(self.horizons)
+        observed_prefill, observed_decode = self.observed_load
+        details["observed_prefill_ratio"] = rounded(observed_prefill)
+        details["recovery_prefill_ratio"] = rounded(self.recovery_prefill)
+        details["queued_prefill_s"] = rounded(self.snapshot.queued_prefill_s)
+        details["observed_decode_ratio"] = rounded(observed_decode)
+        details["decode_capacity_safe"] = capacity_safe
+        details["role_floors_safe"] = floors_safe
+        details["source_pressure_safe"] = self.source_safe(row)
+        prefill_recovery, urgent_candidate = self.prefill_recovery, self.urgent_candidate
+        if prefill_recovery is not None:
+            details.update(prefill_recovery.details(now))
+            details["decision_basis"] = "projected_ttft_recovery"
+            if urgent_candidate is not None:
+                details.update(
+                    {
+                        "candidate_projected_ttft_s": rounded(urgent_candidate.projected_ttft_s),
+                        "candidate_projected_ttft_ratio": rounded(urgent_candidate.ratio),
+                        "projected_ttft_improvement_s": rounded(
+                            prefill_recovery.projection.projected_ttft_s
+                            - urgent_candidate.projected_ttft_s
+                        ),
+                    }
+                )
+        if self.decode_recovery is not None:
+            details.update(self.decode_recovery.details(now))
+            details["decision_basis"] = "early_decode_recovery"
+            details["current_decode_ratio"] = rounded(_decode_ratio(current))
+            details["candidate_decode_ratio"] = rounded(_decode_ratio(candidate))
+            details["projected_decode_improvement"] = rounded(
+                _decode_ratio(current) - _decode_ratio(candidate)
+            )
+        return details
+
+    def held_reason(self, held: Evaluation) -> str:
+        """Return why `held`, the best split that did not qualify, holds."""
+        controller, current, current_p = self.controller, self.current, self.current_p
+        evidence, snapshot = self.evidence, self.snapshot
+        recovery_projection = (
+            self.prefill_recovery.projection if self.prefill_recovery is not None else None
+        )
+        urgent_ready, decode_ready = self.urgent_ready, self.decode_ready
+        urgent_candidate = self.urgent_candidate
+        candidate, _, improvement, capacity_safe, profile_covered, mixed_pressure, floors_safe = (
+            held
+        )
+        if not floors_safe:
+            floor = "min_decode" if candidate.prefill > current_p else "min_prefill"
+            reason = f"{floor} blocks the adjacent split"
+        elif candidate.prefill in self.held_reverse and not self.surge_move(held):
+            toward = "decode" if candidate.prefill > current_p else "prefill"
+            reason = f"departure toward {toward} holds the reverse move"
+        elif self.reverses_prefill_move:
+            reason = "early decode recovery holds the reverse of a recent move to prefill"
+        elif self.reverses_early_decode(held):
+            reason = "a recent early decode recovery move holds the reverse move to prefill"
+        elif candidate.prefill > current_p and not (evidence.allowed or self.prefill_relief):
+            reason = evidence.reason
+        elif mixed_pressure and not snapshot.profiles_complete:
+            reason = "mixed pressure requires fleet profiles"
+        elif (
+            urgent_ready
+            and recovery_projection is not None
+            and (
+                urgent_candidate is None
+                or urgent_candidate.projected_ttft_s >= recovery_projection.projected_ttft_s
+            )
+        ):
+            reason = "projected TTFT recovery requires a strict prefill improvement"
+        elif decode_ready and _decode_ratio(candidate) >= _decode_ratio(current):
+            reason = "early decode recovery requires a strict decode improvement"
+        elif not profile_covered:
+            reason = "decode profile does not cover proposed work"
+        elif not capacity_safe:
+            reason = "projected decode work exceeds KV capacity"
+        elif (urgent_ready or decode_ready) and mixed_pressure and improvement <= 0.0:
+            reason = "mixed pressure requires a lower projected objective"
+        elif not self.source_safe(held):
+            source = "decode" if candidate.prefill > current_p else "prefill"
+            reason = f"projected {source} pressure blocks consolidation"
+        elif improvement < controller.movement_margin or (mixed_pressure and improvement <= 0):
+            reason = "projected improvement is below the movement margin"
+        else:
+            reason = "operator constraints leave no adjacent split"
+        return reason

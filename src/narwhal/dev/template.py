@@ -265,25 +265,7 @@ def materialize(
     if spec.get("schema") != "narwhal.dev-template" or spec.get("schema_version") != 1:
         raise ValueError("Narwhal dev template requires schema version 1")
     if starts_directly(spec):
-        from . import direct
-
-        refused = [
-            field
-            for field, value in (
-                ("tokenizer directory", model_dir),
-                ("GPU", gpu_uuid),
-                ("GPUs", gpu_uuids),
-                ("interface", fabric_interface),
-                ("memory fractions", gpu_memory_utilization or device_allowance),
-                ("memory in MiB", engine_memory_mib or device_memory_mib),
-            )
-            if value is not None
-        ]
-        if refused:
-            raise ValueError(
-                f"a template that starts its engines directly takes no {', '.join(refused)}"
-            )
-        return direct.materialize(
+        return _materialize_direct(
             output,
             spec,
             engine_binary=engine_binary,
@@ -292,18 +274,113 @@ def materialize(
             port_base=port_base,
             accelerated=accelerated,
             recorded=recorded,
+            refused=(
+                ("tokenizer directory", model_dir),
+                ("GPU", gpu_uuid),
+                ("GPUs", gpu_uuids),
+                ("interface", fabric_interface),
+                ("memory fractions", gpu_memory_utilization or device_allowance),
+                ("memory in MiB", engine_memory_mib or device_memory_mib),
+            ),
         )
     if engine_binary is not None or accelerated is not None:
         raise ValueError(
             "a template that launches its engines takes no engine binary or accelerator"
         )
-    allocation = {
-        "engine_count": engine_count,
-        "gpu_memory_utilization": gpu_memory_utilization,
-        "device_allowance": device_allowance,
-        "engine_memory_mib": engine_memory_mib,
-        "device_memory_mib": device_memory_mib,
+    _apply_settings(
+        spec,
+        {
+            "engine_count": engine_count,
+            "gpu_memory_utilization": gpu_memory_utilization,
+            "device_allowance": device_allowance,
+            "engine_memory_mib": engine_memory_mib,
+            "device_memory_mib": device_memory_mib,
+        },
+        port_base,
+    )
+    fabric_interface = fabric_interface if fabric_interface is not None else "eth0"
+    model_dir, model_path, config_path = _check_model(spec["model"], model_dir, model_path)
+    count = spec["allocation"]["engine_count"]
+    ports, used_ports = _port_layout(spec, count)
+    gpus = _allocate_gpus(spec, gpu_uuid, gpu_uuids, count)
+    fraction = spec["allocation"]["gpu_memory_utilization"]
+    allowance = spec["allocation"]["device_allowance"]
+    ready = spec["runtime"].get("ready_seconds", 1)
+    if type(ready) is not int or ready < 1:
+        raise ValueError("runtime.ready_seconds must be a positive integer")
+    engine = launcher(spec["runtime"].get("backend"))
+    _check_packages(spec["runtime"]["expected_packages"])
+    engine.check_dev_imports(spec["runtime"])
+    engine.check_dev_files(spec["runtime"])
+    address = _address(fabric_interface)
+    _check_free_ports(used_ports, "127.0.0.1")
+    shared = (
+        {
+            "group": f"{socket.gethostname()}:{gpus[0]['uuid']}",
+            "gpu_uuid": gpus[0]["uuid"],
+            "device_allowance": allowance,
+            "gpu_memory_utilization": fraction,
+        }
+        if gpu_uuids is None
+        else None
+    )
+    runtime = engine.dev_runtime(spec["runtime"], model_dir, fraction)
+    engine.validate_runtime(runtime)
+    launch, fleet = _documents(output, spec, runtime, gpus, shared, ports, count, fabric_interface)
+    router_url = f"http://127.0.0.1:{ports['router']}"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="narwhal-dev-check-") as temporary:
+        trial = Path(temporary) / "fleet.json"
+        trial.write_text(json.dumps(fleet))
+        load_fleet(trial)
+    output.mkdir(mode=0o700, exist_ok=True)
+    instance = {
+        "schema": "narwhal.dev-instance",
+        "schema_version": 1,
+        "backend": "native",
+        "model_dir": str(model_dir),
+        "model_path": str(model_path),
+        "model_revision": spec["model"]["revision"],
+        "model_config_sha256": digest(config_path),
+        **(
+            {"gpu_uuid": gpus[0]["uuid"]}
+            if shared is not None
+            else {"gpu_uuids": [gpu["uuid"] for gpu in gpus]}
+        ),
+        "fabric_interface": fabric_interface,
+        "fabric_address": address,
+        "router_url": router_url,
+        "ucx_range": ports["ucx_range"],
+        "ports": ports,
+        "engine_count": count,
+        "narwhal_version": provenance.installed_version(),
+        "python_executable": sys.executable,
+        **(recorded or {}),
     }
+    _write_instance(output, spec, fleet, launch, instance)
+    return output
+
+
+def _materialize_direct(
+    output: Path,
+    spec: dict,
+    *,
+    refused: tuple[tuple[str, object], ...],
+    **settings: Any,
+) -> Path:
+    """Write an instance whose engines start directly; refuse the launched-engine settings."""
+    from . import direct
+
+    refused_names = [field for field, value in refused if value is not None]
+    if refused_names:
+        raise ValueError(
+            f"a template that starts its engines directly takes no {', '.join(refused_names)}"
+        )
+    return direct.materialize(output, spec, **settings)
+
+
+def _apply_settings(spec: dict, allocation: dict[str, Any], port_base: int | None) -> None:
+    """Write the given engine sizes and port base over the template's own."""
     given = {
         kind: [name for name in names if allocation[name] is not None]
         for kind, names in (("fractions", _FRACTIONS), ("mib", _MIB))
@@ -325,8 +402,13 @@ def materialize(
             router=port_base,
             **{key: port_base + offset for key, offset in _PORT_RANGE_OFFSETS.items()},
         )
+
+
+def _check_model(
+    model: dict, model_dir: Path | None, model_path: Path | None
+) -> tuple[Path, Path, Path]:
+    """Return the tokenizer directory, model path and model config, checked against the pins."""
     hub = Path.home() / ".cache/huggingface/hub"
-    model = spec["model"]
     snapshot = hub / ("models--" + model["repository"].replace("/", "--")) / "snapshots"
     model_path = model_path or snapshot / model["revision"] / model.get("filename", "")
     model_dir = (
@@ -336,7 +418,6 @@ def materialize(
         / "snapshots"
         / model["tokenizer_revision"]
     )
-    fabric_interface = fabric_interface if fabric_interface is not None else "eth0"
     model_dir = model_dir.expanduser().resolve(strict=True)
     # Hugging Face snapshot files are often symlinks to blobs.
     model_path = model_path.expanduser().absolute()
@@ -355,11 +436,16 @@ def materialize(
     config_path = model_dir / "config.json"
     if not config_path.is_file():
         raise ValueError("model directory requires config.json")
-    for name, expected in spec["model"].get("tokenizer_sha256", {}).items():
+    for name, expected in model.get("tokenizer_sha256", {}).items():
         if digest(model_dir / name) != expected:
             raise ValueError(f"tokenizer file {name} differs from the pinned revision")
-    count = spec["allocation"]["engine_count"]
-    ports, used_ports = _port_layout(spec, count)
+    return model_dir, model_path, config_path
+
+
+def _allocate_gpus(
+    spec: dict, gpu_uuid: str | None, gpu_uuids: list[str] | None, count: int
+) -> list[dict[str, str]]:
+    """Return the GPUs the engines use, with the allocation sized and checked against them."""
     if gpu_uuids is not None:
         _check_gpu_list(gpu_uuids, count)
     per_gpu = count if gpu_uuids is None else 1
@@ -412,27 +498,20 @@ def materialize(
                 ("GPU VRAM" if gpu_uuids is None else f"GPU {uuid} VRAM")
                 + f" reserve failed: {available} MiB free, {required} MiB required"
             )
-    ready = spec["runtime"].get("ready_seconds", 1)
-    if type(ready) is not int or ready < 1:
-        raise ValueError("runtime.ready_seconds must be a positive integer")
-    engine = launcher(spec["runtime"].get("backend"))
-    _check_packages(spec["runtime"]["expected_packages"])
-    engine.check_dev_imports(spec["runtime"])
-    engine.check_dev_files(spec["runtime"])
-    address = _address(fabric_interface)
-    _check_free_ports(used_ports, "127.0.0.1")
-    shared = (
-        {
-            "group": f"{socket.gethostname()}:{gpus[0]['uuid']}",
-            "gpu_uuid": gpus[0]["uuid"],
-            "device_allowance": allowance,
-            "gpu_memory_utilization": fraction,
-        }
-        if gpu_uuids is None
-        else None
-    )
-    runtime = engine.dev_runtime(spec["runtime"], model_dir, fraction)
-    engine.validate_runtime(runtime)
+    return gpus
+
+
+def _documents(
+    output: Path,
+    spec: dict,
+    runtime: dict,
+    gpus: list[dict[str, str]],
+    shared: dict | None,
+    ports: dict[str, int],
+    count: int,
+    fabric_interface: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return the engine launch record and fleet file of the instance."""
     launch: dict[str, Any] = {
         "schema": "narwhal.engine-launch",
         "schema_version": 1,
@@ -507,13 +586,13 @@ def materialize(
             }
         )
         selected_launch(launch, name, {})
-    router_url = f"http://127.0.0.1:{ports['router']}"
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="narwhal-dev-check-") as temporary:
-        trial = Path(temporary) / "fleet.json"
-        trial.write_text(json.dumps(fleet))
-        load_fleet(trial)
-    output.mkdir(mode=0o700, exist_ok=True)
+    return launch, fleet
+
+
+def _write_instance(
+    output: Path, spec: dict, fleet: dict, launch: dict, instance: dict[str, Any]
+) -> None:
+    """Write the instance files, removing those already written when one fails."""
     written: list[Path] = []
     try:
         for name, document in (
@@ -525,36 +604,9 @@ def materialize(
             written.append(output / name)
         write_private(
             output / "instance.json",
-            json.dumps(
-                {
-                    "schema": "narwhal.dev-instance",
-                    "schema_version": 1,
-                    "backend": "native",
-                    "model_dir": str(model_dir),
-                    "model_path": str(model_path),
-                    "model_revision": spec["model"]["revision"],
-                    "model_config_sha256": digest(config_path),
-                    **(
-                        {"gpu_uuid": gpus[0]["uuid"]}
-                        if shared is not None
-                        else {"gpu_uuids": [gpu["uuid"] for gpu in gpus]}
-                    ),
-                    "fabric_interface": fabric_interface,
-                    "fabric_address": address,
-                    "router_url": router_url,
-                    "ucx_range": ports["ucx_range"],
-                    "ports": ports,
-                    "engine_count": count,
-                    "narwhal_version": provenance.installed_version(),
-                    "python_executable": sys.executable,
-                    **(recorded or {}),
-                },
-                indent=2,
-            )
-            + "\n",
+            json.dumps(instance, indent=2) + "\n",
         )
     except BaseException:
         for path in written:
             path.unlink(missing_ok=True)
         raise
-    return output
