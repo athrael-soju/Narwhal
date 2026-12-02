@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import contextlib
 import json
-import math
 import posixpath
 import re
 import shlex
-import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -21,10 +19,6 @@ from narwhal import provenance
 from narwhal.files import digest as file_digest
 from narwhal.files import write_private
 
-from ...observability.stack.start.services import (
-    DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
-    parse_prometheus_listener,
-)
 from ...runtime.lease import DEFAULT_SAFETY_MARGIN_S, holder_router
 from ...runtime.standby import MAX_HANDOFF_AGE_S
 from ...runtime.witness import DEFAULT_MAX_TTL_S
@@ -33,7 +27,7 @@ from ..attestation_contract.capture import PUBLISHED
 from ..capacity import cache_groups, fabric
 from ..launch_engine.evidence import CheckFailed
 from ..launch_engine.start import USED_RECORDS
-from ..pipeline import deployment_status, progress, stages, supervision, target_stages
+from ..pipeline import deployment_status, progress, supervision, target_stages
 from ..pipeline.commands import RemoteError, RemoteTimeout, stage_limit
 from ..pipeline.deploy_graph import (
     DEPLOY_GRAPH,
@@ -72,9 +66,9 @@ from ..spec.inputs import (
 )
 from ..spec.role_env import read_environment
 from . import trial as capacity
+from . import trial_run
 from .inputs import DESTINATIONS, Pair, pair, paired, placed
 from .inputs import inputs as inputs
-from .reconcile import reconcile
 
 LAST_STAGE = "monitoring"
 # `hosts.STARTUPS` keeps logins under sshd's MaxStartups, whatever this value is.
@@ -82,7 +76,6 @@ CONCURRENCY = 8
 Item = TypeVar("Item")
 Result = TypeVar("Result")
 # Three Prometheus scrape intervals, in seconds, that the series window also covers.
-SERIES_MARGIN_S = 15
 HEALTH_SECONDS = 60
 # Outside any run, so a restarted witness or a later run keeps the lease and its epoch.
 WITNESS_STATE = "witness/lease.json"
@@ -233,11 +226,11 @@ def host_fingerprints(read: Read) -> dict[str, Any]:
     }
 
 
-def _json(path: Path) -> Any:
+def read_json(path: Path) -> Any:
     return json.loads(path.read_text())
 
 
-def _private(path: Path, document: Any) -> None:
+def write_json(path: Path, document: Any) -> None:
     write_private(path, (json.dumps(document, indent=2) + "\n").encode())
 
 
@@ -265,6 +258,14 @@ class Deployment:
         self.reporter: progress.Reporter = progress.Reporter(lambda line: self.announce(line))
         self._gone: set[str] = set()
         self._gone_lock = threading.Lock()
+
+    def pause(self, seconds: float) -> None:
+        """Wait `seconds`; the module's `_pause` does the waiting, so tests can replace it."""
+        _pause(seconds)
+
+    def topology(self) -> Topology:
+        """Return the deployment's instances, as the stage runner sees them."""
+        return Topology(self)
 
     def runner(self) -> Runner:
         actions = {
@@ -426,7 +427,7 @@ class Deployment:
         return self.layout(self.recorded("discover"), self.recorded("roles", first), self.run_id())
 
     def _host_image(self, imaged: Path, host: Host) -> str:
-        found = _json(imaged / images.EVIDENCE)
+        found = read_json(imaged / images.EVIDENCE)
         return str(found["images"][release_manifest.HOST])
 
     def container(
@@ -647,7 +648,7 @@ class Deployment:
         for (host, directory), status in parallel(ssh, stage, self.model_targets(), 4):
             hosts.setdefault(host.id, {})[directory] = status
         staged = {"tree_sha256": expected, "hosts": hosts}
-        _private(context.directory / "staged.json", staged)
+        write_json(context.directory / "staged.json", staged)
         return Outcome({"staged_model": staged})
 
     def discover(self, context: StageContext) -> Outcome:
@@ -667,7 +668,7 @@ class Deployment:
                 login, lambda host: self.container_of(context, host, gpus="auto")
             ),
         )
-        return Outcome({"topology": topology.product(_json(out / "topology.json"))})
+        return Outcome({"topology": topology.product(read_json(out / "topology.json"))})
 
     def images(self, context: StageContext) -> Outcome:
         """Pull and check the release images this host runs."""
@@ -683,7 +684,7 @@ class Deployment:
         platform, found = images.found_images(output)
         images.check(host, platform, found, wanted)
         pulled = {name: found[name] for name in sorted(wanted)}
-        _private(
+        write_json(
             context.directory / images.EVIDENCE,
             {
                 "host": host.id,
@@ -730,7 +731,7 @@ class Deployment:
     def _accelerators(self, context: StageContext, role: str) -> str:
         """Return the accelerators `role`'s inspection sees."""
         _, _, roles = self.package_of(context)
-        launch = _json(roles / self.owner(role).id / f"engine-launch.{role}.json")
+        launch = read_json(roles / self.owner(role).id / f"engine-launch.{role}.json")
         return "rocm" if launch.get("gpu_visibility_env") == "ROCR_VISIBLE_DEVICES" else "cuda"
 
     def _release_role(self, context: StageContext, role: str) -> None:
@@ -827,7 +828,7 @@ class Deployment:
             },
             on_failure=cleanup,
         )
-        record = _json(context.directory / "container-start.json")
+        record = read_json(context.directory / "container-start.json")
         identity = {
             "host": host.id,
             "container_id": record["container_id"],
@@ -981,7 +982,7 @@ class Deployment:
         env, remote_dir, package = self.package_of(context)
         host = self.host(context.instance)
         fleet_path = package / host.id / "fleet.local.json"
-        fleet = _json(fleet_path)
+        fleet = read_json(fleet_path)
         router = read_environment(package / host.id / f".env.{self.router_role(host.id)}")
         problems = []
         engines = {f"n{node_number(role)}" for role in self.engines()}
@@ -1015,7 +1016,7 @@ class Deployment:
             )
         if problems:
             raise ValueError("; ".join(problems))
-        _private(
+        write_json(
             context.directory / "inventory.json",
             {
                 "engines": sorted(listed),
@@ -1260,7 +1261,7 @@ class Deployment:
             returns={"check/": f"{self.remote(context)}/check"},
         )
 
-    def _router_step(
+    def router_step(
         self,
         context: StageContext,
         operation: str,
@@ -1293,7 +1294,7 @@ class Deployment:
 
     def finalize_fleet(self, context: StageContext) -> None:
         work = shlex.quote(self.remote(context))
-        self._router_step(
+        self.router_step(
             context,
             "finalize the fleet contract",
             "{ "
@@ -1312,7 +1313,7 @@ class Deployment:
             context.outputs("finalize-fleet", self.primary()) / "host" / "fleet.json", work
         )
         draft = context.directory / "fleet.json"
-        _private(draft, fleet)
+        write_json(draft, fleet)
         env, _, _ = self.package_of(context)
         args = target_stages.profile_args(
             values,
@@ -1320,7 +1321,7 @@ class Deployment:
             "runs/deployment/profiling-limits.json",
             env.get("NARWHAL_ENGINE_BACKEND"),
         )
-        self._router_step(
+        self.router_step(
             context,
             "profile the idle engines",
             shlex.join(args),
@@ -1332,7 +1333,7 @@ class Deployment:
         values = settings(self.env)
         source = context.outputs("profile") / "host" / "fleet.json"
         work = self.remote(context)
-        self._router_step(
+        self.router_step(
             context,
             "calibrate the first-token deadline",
             shlex.join(
@@ -1359,7 +1360,7 @@ class Deployment:
             context, values, self.env, work, f"{work}/router-state.json"
         )
         engine = fleet["engine"]
-        _private(context.directory / "fleet.json", fleet)
+        write_json(context.directory / "fleet.json", fleet)
         folders = {"first-token-calibration.json": calibrated}
         copies = {
             name: folders.get(name, profiled) / name for name in target_stages.LIMITS_FILES[1:]
@@ -1382,21 +1383,21 @@ class Deployment:
             f"calibrated candidate {candidate}s; {targets.text()}"
         )
 
-    def _limits(self, context: StageContext) -> str:
+    def limits_path(self, context: StageContext) -> str:
         """Return the host path of the fleet file that fleet-limits wrote."""
         relative = context.outputs("fleet-limits").relative_to(context.run_directory)
         return f"runs/deploy/{context.run_id}/{relative}/fleet.json"
 
     def preflight(self, context: StageContext) -> None:
         work = self.remote(context)
-        self._router_step(
+        self.router_step(
             context,
             "run preflight",
             shlex.join(
                 [
                     "narwhal-check",
                     "--fleet",
-                    self._limits(context),
+                    self.limits_path(context),
                     "--evidence-out",
                     f"{work}/preflight-evidence.json",
                 ]
@@ -1438,14 +1439,14 @@ class Deployment:
             try:
                 read = ssh.run(reader, context.stage, "read the witness lease", script)
             except RemoteError as error:
-                _private(context.directory / "witness.json", evidence)
+                write_json(context.directory / "witness.json", evidence)
                 raise CheckFailed(
                     f"{reader.id} cannot read the lease at {routers.witness_url}: {error}; let "
                     f"both router hosts reach the witness port on {host.id}, as in "
                     + recovery_url("deploy/07-Serve-and-Measure.md#starting-the-lease-witness")
                 ) from error
             evidence["reads"][reader.id] = json.loads(read)
-        _private(context.directory / "witness.json", evidence)
+        write_json(context.directory / "witness.json", evidence)
         state = evidence["reads"][self.primary()]
         self.announce(
             f"witness-start: {host.id}'s witness answers both router hosts; the lease is at "
@@ -1528,7 +1529,7 @@ class Deployment:
         argv = [
             "narwhal-serve",
             "--fleet",
-            "{root}/" + self._limits(context),
+            "{root}/" + self.limits_path(context),
             "--host",
             str(address.hostname),
             "--port",
@@ -1555,7 +1556,7 @@ class Deployment:
             self._router_stop_timeout(fleet),
         )
         journal = self.remote(context) + "/journal.jsonl"
-        _private(
+        write_json(
             context.directory / "router.json",
             {**state, "url": url, "lease": lease, "journal": journal},
         )
@@ -1572,7 +1573,7 @@ class Deployment:
         if record is None or not record.get("directory"):
             return
         earlier = self.directory / record["directory"] / "router.json"
-        settings_before = _json(earlier).get("settings") if earlier.is_file() else None
+        settings_before = read_json(earlier).get("settings") if earlier.is_file() else None
         if isinstance(settings_before, dict) and settings_before.get("lease") == list(
             lease_options
         ):
@@ -1595,7 +1596,7 @@ class Deployment:
 
         It is the drain its fleet file allows the requests in flight, plus the stop grace.
         """
-        return supervision.stop_timeout(router_settings.drain_seconds(_json(fleet)))
+        return supervision.stop_timeout(router_settings.drain_seconds(read_json(fleet)))
 
     def _single_router(
         self,
@@ -1620,7 +1621,7 @@ class Deployment:
         argv = [
             "narwhal-serve",
             "--fleet",
-            "{root}/" + self._limits(context),
+            "{root}/" + self.limits_path(context),
             "--host",
             str(address.hostname),
             "--port",
@@ -1642,7 +1643,7 @@ class Deployment:
             self._router_stop_timeout(fleet),
         )
         journal = self.remote(context) + "/journal.jsonl"
-        _private(
+        write_json(
             context.directory / "router.json",
             {**state, "url": url, "lease": None, "journal": journal},
         )
@@ -1714,7 +1715,7 @@ class Deployment:
 
         The limit is NARWHAL_ROUTER_OVERHEAD_S.
         """
-        fleet = _json(context.outputs("fleet-limits") / "fleet.json")
+        fleet = read_json(context.outputs("fleet-limits") / "fleet.json")
         body = json.dumps({"model": fleet["model"], "prompt": _COMPLETION_PROMPT, "max_tokens": 32})
         script = _host_http(
             remote_dir,
@@ -1736,7 +1737,7 @@ class Deployment:
         ssh = self.image_ssh(context, env)
         output = ssh.run(host, context.stage, "measure the router overhead", script)
         remote.write(context.directory, remote.files(output))
-        measured = _json(context.directory / "overhead.json")
+        measured = read_json(context.directory / "overhead.json")
         if measured.get("problem"):
             raise CheckFailed(f"{measured['problem']}; the terms are in overhead.json")
         rounds = ", ".join(f"{r['overhead_seconds']:.4f}s" for r in measured["rounds"])
@@ -1764,7 +1765,7 @@ class Deployment:
         recorded = previous["products"].get("router_identity")
         if not earlier.is_file() or recorded is None:
             return None
-        before = _json(earlier)
+        before = read_json(earlier)
         if before["fleet_sha256"] != state["fleet_sha256"]:
             return None
         if before.get("settings") != state["settings"]:
@@ -1812,7 +1813,7 @@ class Deployment:
             remote.write(context.directory, remote.files(output))
         else:
             self.announce("router-start: no router of the pair controls the fleet; readmits none")
-        _private(context.directory / "router.json", {**before, **state})
+        write_json(context.directory / "router.json", {**before, **state})
         current = observation.identity
         assert current is not None
         kept = {"host": host.id, **current.record()}
@@ -1833,7 +1834,7 @@ class Deployment:
 
         With `serving`, `url` is the load balancer, which forwards only the serving routes.
         """
-        fleet = _json(context.outputs("fleet-limits") / "fleet.json")
+        fleet = read_json(context.outputs("fleet-limits") / "fleet.json")
         body = json.dumps({"model": fleet["model"], "prompt": _COMPLETION_PROMPT, "max_tokens": 32})
         args = ["responses", url] + (["--completion", body] if completion else [])
         args += ["--serving"] if serving else []
@@ -1972,311 +1973,6 @@ class Deployment:
                 services[service] = container
         identity = {"host": host.id, "containers": dict(sorted(services.items()))}
         return Outcome({"monitoring_identity": identity}, ())
-
-    def trial(self, context: StageContext) -> None:
-        """Run the capacity trial through the router pair, from the workstation."""
-        if self.trial_snapshot is None:
-            raise ValueError("the trial stage runs only with --trial")
-        definition = capacity.load(self.trial_snapshot)
-        write_private(context.directory / "trial.json", self.trial_snapshot.data)
-        result: dict[str, Any] = {"passed": False, "rates": [], "series": [], "ring": None}
-        try:
-            self._trial(context, definition, result)
-        except Exception as error:
-            result["failure"] = str(error)
-            raise
-        finally:
-            _private(context.directory / "trial-result.json", result)
-
-    def _trial(self, context: StageContext, definition: capacity.Definition, result: dict) -> None:
-        checked = {
-            role: _json(context.outputs("engine-check", role) / "checked.json")
-            for role in self.engines()
-        }
-        _private(
-            context.directory / "prefix-caching.json",
-            {role: record.get("prefix_caching") for role, record in checked.items()},
-        )
-        if found := capacity.caching_problems(checked):
-            raise CheckFailed("; ".join(found))
-        limits = context.outputs("fleet-limits")
-        fleet = _json(limits / "fleet.json")
-        store = _json(limits / "profiles.json")
-        rows = store.get("profiles", []) if isinstance(store, dict) else []
-        if found := capacity.domain_problems(definition, rows):
-            raise CheckFailed(
-                "the trial workload is outside the profiled domain: "
-                + "; ".join(found)
-                + "; profile a range that covers it, or change the trial"
-            )
-        forwards: dict[str, dict[str, tuple[str, int]]] = {}
-        routers = Topology(self).instances(ROUTER)
-        for router in routers:
-            origin = urlsplit(self.router_url(router))
-            forwards.setdefault(router, {})[router] = (
-                _reachable(origin.hostname),
-                int(origin.port or 80),
-            )
-        if paired(self.env):
-            balancer = urlsplit(pair(self.env).balancer_url)
-            forwards.setdefault(self.owner("load-balancer").id, {})["load-balancer"] = (
-                _reachable(balancer.hostname),
-                int(balancer.port or 80),
-            )
-        listener = parse_prometheus_listener(
-            self.env.get("NARWHAL_PROMETHEUS_LISTEN_ADDRESS", DEFAULT_PROMETHEUS_LISTEN_ADDRESS)
-        )
-        forwards.setdefault(self.primary(), {})["prometheus"] = (
-            _reachable(listener.host),
-            listener.port,
-        )
-        ssh = self.ssh(context)
-        with contextlib.ExitStack() as stack:
-            held = [
-                stack.enter_context(ssh.forward(self.host(host_id), context.stage, ports))
-                for host_id, ports in forwards.items()
-            ]
-            sockets = {name: path for item in held for name, path in item.sockets.items()}
-
-            def alive() -> None:
-                """Fail the stage once any forward's `ssh` has exited."""
-                for item in held:
-                    item.check()
-
-            client = sockets["load-balancer" if paired(self.env) else self.primary()]
-            # The series window must not start before Prometheus has scraped every target once.
-            scraping = capacity.prometheus_started(sockets["prometheus"]) + capacity.FIRST_SCRAPES_S
-            if (wait := scraping - time.time()) > 0:
-                self.announce(f"trial: waiting {wait:.0f}s for Prometheus's first scrapes")
-                _pause(wait)
-            self.announce("trial: offering load through SSH forwards from the workstation")
-            started = time.time()
-            self._offer(
-                context,
-                definition,
-                fleet,
-                client,
-                {router: sockets[router] for router in routers},
-                result,
-                alive,
-            )
-            restarted = capacity.prometheus_started(sockets["prometheus"])
-            if restarted + capacity.FIRST_SCRAPES_S != scraping:
-                raise CheckFailed(
-                    "Prometheus started again during the trial, so its series cannot cover the "
-                    "trial; run the trial again"
-                )
-            window = max(1, math.ceil(time.time() - max(started - SERIES_MARGIN_S, scraping)))
-            iids = [str(engine["iid"]) for engine in fleet["engines"]]
-            with capacity.prometheus_at(sockets["prometheus"]) as query:
-                series, found = capacity.check_series(
-                    query, self.env["NARWHAL_FLEET_NAME"], window, iids
-                )
-            alive()
-            _private(context.directory / "series.json", series)
-            result["series"] = [{key: row[key] for key in ("series", "passed")} for row in series]
-            if found:
-                raise CheckFailed("; ".join(found) + "; the queries and samples are in series.json")
-        work = shlex.quote(self.remote(context))
-        self._router_step(
-            context,
-            "run the post-load KV ring",
-            f"narwhal-check --fleet {shlex.quote(self._limits(context))} --ring --format json "
-            f"> {work}/ring.json",
-            host_id=self.primary(),
-        )
-        result.update(ring="passed", passed=True)
-        self.announce("trial: every rate, the reconciliation, the series and the KV ring passed")
-
-    def _offer(
-        self,
-        context: StageContext,
-        definition: capacity.Definition,
-        fleet: Mapping[str, Any],
-        client: Path,
-        routers: Mapping[str, Path],
-        result: dict,
-        alive: Callable[[], None],
-    ) -> None:
-        """Prepare the workload, then offer each rate and reconcile it.
-
-        Stop at the first rate that misses its thresholds, sees control move, or does not reconcile.
-        """
-        limit = stage_limit(self.env, context.stage)
-        workload = context.directory / "workload"
-        common = [
-            "--base",
-            capacity.LOCAL_ORIGIN,
-            "--unix-socket",
-            str(client),
-            "--timeout",
-            f"{definition.timeout_s:g}",
-        ]
-        prepared = _load_client(
-            [
-                *_LOAD_CLIENT,
-                "prepare",
-                *common,
-                "--input-tokens",
-                str(definition.input_tokens),
-                "--output-tokens",
-                str(definition.output_tokens),
-                "--seed",
-                str(definition.seed),
-                "--out",
-                str(workload),
-            ],
-            context.directory / "workload.log",
-            limit,
-        )
-        alive()
-        if prepared:
-            raise RuntimeError(
-                f"the load client exited {prepared} preparing the workload; inspect "
-                f"{context.directory / 'workload.log'}"
-            )
-
-        def sample() -> tuple[list[dict[str, Any]], dict[str, Any] | None, str]:
-            """Sample every router, and read which router controls the fleet."""
-            taken = [capacity.sample_router(path, router) for router, path in routers.items()]
-            return taken, *capacity.control(taken)
-
-        for rate in definition.rates_rps:
-            name = capacity.rate_name(rate)
-            out = context.directory / name
-            log = context.directory / f"{name}.log"
-            samples, before, unknown_before = sample()
-            # The load balancer forwards only serving routes: read the drain state from the router.
-            state: list[str] = []
-            if client not in routers.values():
-                if before is None:
-                    _private(context.directory / f"{name}-samples-before.json", samples)
-                    raise CheckFailed(
-                        f"{name}: the fleet's control is not one router throughout: "
-                        f"{unknown_before} before the rate; a failover invalidates the rate. The "
-                        f"router samples are in {context.directory / f'{name}-samples-before.json'}"
-                    )
-                state = ["--state-socket", str(routers[str(before["router"])])]
-            code = _load_client(
-                [
-                    *_LOAD_CLIENT,
-                    "run",
-                    *common,
-                    *state,
-                    "--workload",
-                    str(workload / "workload.json"),
-                    "--expected-model",
-                    str(fleet["model"]),
-                    "--rate",
-                    f"{rate:g}",
-                    "--requests",
-                    str(definition.requests),
-                    "--ttft",
-                    f"{definition.ttft_s:g}",
-                    "--tpot",
-                    f"{definition.tpot_s:g}",
-                    "--attainment",
-                    f"{definition.attainment:g}",
-                    "--max-inflight",
-                    str(definition.max_inflight),
-                    "--max-lag",
-                    f"{definition.max_lag_s:g}",
-                    "--out",
-                    str(out),
-                ],
-                log,
-                limit,
-            )
-            alive()
-            after_samples, after, unknown_after = sample()
-            samples += after_samples
-            alive()
-            if code not in (0, 2):
-                raise RuntimeError(f"{name}: the load client exited {code}; inspect {log}")
-            summary = _json(out / "summary.json")
-            row = {
-                "rate_rps": rate,
-                **{key: summary[key] for key in _SUMMARY},
-                "passed": code == 0,
-            }
-            row["control"] = {"before": before, "after": after}
-            result["rates"].append(row)
-            joined = self._reconcile(context, name, out, samples)
-            row["reconciled"] = not joined["diagnostics"]
-            moved = (
-                capacity.control_problem(before, after)
-                if before is not None and after is not None
-                else ""
-            )
-            if unknown := unknown_before or unknown_after or moved:
-                when = (
-                    "before the rate"
-                    if unknown_before
-                    else "after the rate"
-                    if unknown_after
-                    else "during the rate"
-                )
-                raise CheckFailed(
-                    f"{name}: the fleet's control is not one router throughout: {unknown} "
-                    f"{when}; a failover invalidates the rate. The router samples are in "
-                    f"{out / 'samples.json'}"
-                )
-            self.announce(
-                f"trial: {name}: {summary['within_candidate_limits']} of "
-                f"{summary['offered']} offers within the limits"
-            )
-            if code:
-                cause = (
-                    "the client missed its schedule"
-                    if not summary["client_schedule_valid"]
-                    else f"attainment {summary['attainment']:g} is below {definition.attainment:g}"
-                )
-                raise CheckFailed(f"{name}: {cause}; the offers are in {out}")
-            if joined["diagnostics"]:
-                kinds = sorted({item["kind"] for item in joined["diagnostics"]})
-                raise CheckFailed(
-                    f"{name}: the offers do not reconcile with the routers ({', '.join(kinds)})"
-                    f"; all router traffic must be trial traffic. See {out / 'reconcile.json'}"
-                )
-
-    def _reconcile(
-        self, context: StageContext, name: str, out: Path, samples: list[dict[str, Any]]
-    ) -> dict[str, Any]:
-        """Join one rate's offers to the routers' journals and counter samples."""
-        run_id = str(_json(out / "manifest.json")["run_id"])
-        journal = self._journal(context, run_id)
-        _private(out / "journal-rows.json", journal)
-        _private(out / "samples.json", samples)
-        rows = [
-            json.loads(line) for line in (out / "requests.jsonl").read_text().splitlines() if line
-        ]
-        rows.append({**_json(out / "warmup.json"), "benchmark_warmup": True})
-        span = max(samples[-1]["monotonic"] - samples[0]["monotonic"], 1.0)
-        joined = reconcile(name, rows, journal, samples, span)
-        _private(out / "reconcile.json", joined)
-        return joined
-
-    def _journal(self, context: StageContext, run_id: str) -> list[dict[str, Any]]:
-        """Return the journal rows of every router whose client request ID carries `run_id`."""
-        env, remote_dir, _ = self.package_of(context)
-        ssh = self.ssh(context, env)
-        rows = []
-        for router in Topology(self).instances(ROUTER):
-            started = _json(context.outputs("router-start", router) / "router.json")
-            journal = started.get("journal")
-            if not isinstance(journal, str):
-                raise ValueError(
-                    f"router-start[{router}] recorded no journal path; start its router again"
-                )
-            output = ssh.run(
-                self.host(router),
-                context.stage,
-                "read the router journal",
-                f"cd {shlex.quote(remote_dir)} && "
-                f"{{ grep -F -- {shlex.quote(run_id)} {shlex.quote(journal)} || test $? -eq 1; }}",
-            )
-            rows += [json.loads(line) for line in output.splitlines() if line.strip()]
-        return rows
 
     # Live checks return the recorded value, `Refreshed` after a passed restart, None once gone.
 
@@ -2499,7 +2195,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
             return []
         local = self.directory / deployment_status.LOCAL_NAME
         try:
-            previous = _json(local) if local.is_file() else None
+            previous = read_json(local) if local.is_file() else None
             last = TRIAL_STAGE if record.get("until") == TRIAL_STAGE else LAST_STAGE
             status = deployment_status.build(
                 record,
@@ -2514,7 +2210,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
             return [f"the deployment status could not be built: {error}"]
         staged = local.with_name(local.name + ".tmp")
         staged.unlink(missing_ok=True)
-        _private(staged, status)
+        write_json(staged, status)
         staged.replace(local)
         try:
             remote_dir = images.remote_dir(record["run_id"])
@@ -2866,17 +2562,8 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         hosts = self.hosts()
         return [item for found in _at_once(ssh, search, hosts, self.concurrency) for item in found]
 
-
-_LOAD_CLIENT = (sys.executable, "-m", "narwhal.deployment.load_trial")
-_SUMMARY = (
-    "offered",
-    "within_candidate_limits",
-    "attainment",
-    "required_attainment",
-    "client_schedule_valid",
-    "ttft_s",
-    "tpot_s",
-)
+    def trial(self, context: StageContext) -> None:
+        return trial_run.TrialRun(self).trial(context)
 
 
 def _at_once(
@@ -2959,18 +2646,6 @@ def _sends(data: bytes) -> Callable[[Any], None]:
         output.write(data)
 
     return feed
-
-
-def _load_client(argv: Sequence[str], log: Path, limit: float) -> int:
-    """Run the load client in its attempt directory and return its exit code."""
-    return stages.run(list(argv), stage="trial", log=log, cwd=log.parent, timeout=limit).returncode
-
-
-def _reachable(address: str | None) -> str:
-    """Return the address a host reaches a listener on: loopback for one bound to every address."""
-    if address in (None, "", "0.0.0.0"):
-        return "127.0.0.1"
-    return "::1" if address == "::" else str(address)
 
 
 def _host_http(remote_dir: str, *args: str, role: str | None = None) -> str:

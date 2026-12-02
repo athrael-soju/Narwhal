@@ -1,0 +1,389 @@
+"""The capacity trial on SSH hosts: offered rates, reconciled with the routers' journals."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import math
+import shlex
+import sys
+import time
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
+
+from narwhal.files import write_private
+
+from ...observability.stack.start.services import (
+    DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
+    parse_prometheus_listener,
+)
+from ..launch_engine.evidence import CheckFailed
+from ..pipeline import stages
+from ..pipeline.commands import stage_limit
+from ..pipeline.deploy_graph import (
+    ROUTER,
+)
+from ..pipeline.runner import (
+    StageContext,
+)
+from . import target as ssh_target
+from . import trial as capacity
+from .inputs import inputs as inputs
+from .inputs import pair, paired
+from .reconcile import reconcile
+
+if TYPE_CHECKING:
+    from .target import Deployment
+
+SERIES_MARGIN_S = 15
+_LOAD_CLIENT = (sys.executable, "-m", "narwhal.deployment.load_trial")
+_SUMMARY = (
+    "offered",
+    "within_candidate_limits",
+    "attainment",
+    "required_attainment",
+    "client_schedule_valid",
+    "ttft_s",
+    "tpot_s",
+)
+
+
+def _load_client(argv: Sequence[str], log: Path, limit: float) -> int:
+    """Run the load client in its attempt directory and return its exit code."""
+    return stages.run(list(argv), stage="trial", log=log, cwd=log.parent, timeout=limit).returncode
+
+
+def _reachable(address: str | None) -> str:
+    """Return the address a host reaches a listener on: loopback for one bound to every address."""
+    if address in (None, "", "0.0.0.0"):
+        return "127.0.0.1"
+    return "::1" if address == "::" else str(address)
+
+
+class TrialRun:
+    """One capacity trial of a deployment: offer each rate, reconcile it, check the series."""
+
+    def __init__(self, deployment: Deployment) -> None:
+        self.deployment = deployment
+
+    def trial(self, context: StageContext) -> None:
+        """Run the capacity trial through the router pair, from the workstation."""
+        if self.deployment.trial_snapshot is None:
+            raise ValueError("the trial stage runs only with --trial")
+        definition = capacity.load(self.deployment.trial_snapshot)
+        write_private(context.directory / "trial.json", self.deployment.trial_snapshot.data)
+        result: dict[str, Any] = {"passed": False, "rates": [], "series": [], "ring": None}
+        try:
+            self._trial(context, definition, result)
+        except Exception as error:
+            result["failure"] = str(error)
+            raise
+        finally:
+            ssh_target.write_json(context.directory / "trial-result.json", result)
+
+    def _trial(self, context: StageContext, definition: capacity.Definition, result: dict) -> None:
+        checked = {
+            role: ssh_target.read_json(context.outputs("engine-check", role) / "checked.json")
+            for role in self.deployment.engines()
+        }
+        ssh_target.write_json(
+            context.directory / "prefix-caching.json",
+            {role: record.get("prefix_caching") for role, record in checked.items()},
+        )
+        if found := capacity.caching_problems(checked):
+            raise CheckFailed("; ".join(found))
+        limits = context.outputs("fleet-limits")
+        fleet = ssh_target.read_json(limits / "fleet.json")
+        store = ssh_target.read_json(limits / "profiles.json")
+        rows = store.get("profiles", []) if isinstance(store, dict) else []
+        if found := capacity.domain_problems(definition, rows):
+            raise CheckFailed(
+                "the trial workload is outside the profiled domain: "
+                + "; ".join(found)
+                + "; profile a range that covers it, or change the trial"
+            )
+        forwards: dict[str, dict[str, tuple[str, int]]] = {}
+        routers = self.deployment.topology().instances(ROUTER)
+        for router in routers:
+            origin = urlsplit(self.deployment.router_url(router))
+            forwards.setdefault(router, {})[router] = (
+                _reachable(origin.hostname),
+                int(origin.port or 80),
+            )
+        if paired(self.deployment.env):
+            balancer = urlsplit(pair(self.deployment.env).balancer_url)
+            forwards.setdefault(self.deployment.owner("load-balancer").id, {})["load-balancer"] = (
+                _reachable(balancer.hostname),
+                int(balancer.port or 80),
+            )
+        listener = parse_prometheus_listener(
+            self.deployment.env.get(
+                "NARWHAL_PROMETHEUS_LISTEN_ADDRESS", DEFAULT_PROMETHEUS_LISTEN_ADDRESS
+            )
+        )
+        forwards.setdefault(self.deployment.primary(), {})["prometheus"] = (
+            _reachable(listener.host),
+            listener.port,
+        )
+        ssh = self.deployment.ssh(context)
+        with contextlib.ExitStack() as stack:
+            held = [
+                stack.enter_context(
+                    ssh.forward(self.deployment.host(host_id), context.stage, ports)
+                )
+                for host_id, ports in forwards.items()
+            ]
+            sockets = {name: path for item in held for name, path in item.sockets.items()}
+
+            def alive() -> None:
+                """Fail the stage once any forward's `ssh` has exited."""
+                for item in held:
+                    item.check()
+
+            client = sockets[
+                "load-balancer" if paired(self.deployment.env) else self.deployment.primary()
+            ]
+            # The series window must not start before Prometheus has scraped every target once.
+            scraping = capacity.prometheus_started(sockets["prometheus"]) + capacity.FIRST_SCRAPES_S
+            if (wait := scraping - time.time()) > 0:
+                self.deployment.announce(
+                    f"trial: waiting {wait:.0f}s for Prometheus's first scrapes"
+                )
+                self.deployment.pause(wait)
+            self.deployment.announce(
+                "trial: offering load through SSH forwards from the workstation"
+            )
+            started = time.time()
+            self._offer(
+                context,
+                definition,
+                fleet,
+                client,
+                {router: sockets[router] for router in routers},
+                result,
+                alive,
+            )
+            restarted = capacity.prometheus_started(sockets["prometheus"])
+            if restarted + capacity.FIRST_SCRAPES_S != scraping:
+                raise CheckFailed(
+                    "Prometheus started again during the trial, so its series cannot cover the "
+                    "trial; run the trial again"
+                )
+            window = max(1, math.ceil(time.time() - max(started - SERIES_MARGIN_S, scraping)))
+            iids = [str(engine["iid"]) for engine in fleet["engines"]]
+            with capacity.prometheus_at(sockets["prometheus"]) as query:
+                series, found = capacity.check_series(
+                    query, self.deployment.env["NARWHAL_FLEET_NAME"], window, iids
+                )
+            alive()
+            ssh_target.write_json(context.directory / "series.json", series)
+            result["series"] = [{key: row[key] for key in ("series", "passed")} for row in series]
+            if found:
+                raise CheckFailed("; ".join(found) + "; the queries and samples are in series.json")
+        work = shlex.quote(self.deployment.remote(context))
+        self.deployment.router_step(
+            context,
+            "run the post-load KV ring",
+            f"narwhal-check --fleet {shlex.quote(self.deployment.limits_path(context))} "
+            "--ring --format json "
+            f"> {work}/ring.json",
+            host_id=self.deployment.primary(),
+        )
+        result.update(ring="passed", passed=True)
+        self.deployment.announce(
+            "trial: every rate, the reconciliation, the series and the KV ring passed"
+        )
+
+    def _offer(
+        self,
+        context: StageContext,
+        definition: capacity.Definition,
+        fleet: Mapping[str, Any],
+        client: Path,
+        routers: Mapping[str, Path],
+        result: dict,
+        alive: Callable[[], None],
+    ) -> None:
+        """Prepare the workload, then offer each rate and reconcile it.
+
+        Stop at the first rate that misses its thresholds, sees control move, or does not reconcile.
+        """
+        limit = stage_limit(self.deployment.env, context.stage)
+        workload = context.directory / "workload"
+        common = [
+            "--base",
+            capacity.LOCAL_ORIGIN,
+            "--unix-socket",
+            str(client),
+            "--timeout",
+            f"{definition.timeout_s:g}",
+        ]
+        prepared = _load_client(
+            [
+                *_LOAD_CLIENT,
+                "prepare",
+                *common,
+                "--input-tokens",
+                str(definition.input_tokens),
+                "--output-tokens",
+                str(definition.output_tokens),
+                "--seed",
+                str(definition.seed),
+                "--out",
+                str(workload),
+            ],
+            context.directory / "workload.log",
+            limit,
+        )
+        alive()
+        if prepared:
+            raise RuntimeError(
+                f"the load client exited {prepared} preparing the workload; inspect "
+                f"{context.directory / 'workload.log'}"
+            )
+
+        def sample() -> tuple[list[dict[str, Any]], dict[str, Any] | None, str]:
+            """Sample every router, and read which router controls the fleet."""
+            taken = [capacity.sample_router(path, router) for router, path in routers.items()]
+            return taken, *capacity.control(taken)
+
+        for rate in definition.rates_rps:
+            name = capacity.rate_name(rate)
+            out = context.directory / name
+            log = context.directory / f"{name}.log"
+            samples, before, unknown_before = sample()
+            # The load balancer forwards only serving routes: read the drain state from the router.
+            state: list[str] = []
+            if client not in routers.values():
+                if before is None:
+                    ssh_target.write_json(
+                        context.directory / f"{name}-samples-before.json", samples
+                    )
+                    raise CheckFailed(
+                        f"{name}: the fleet's control is not one router throughout: "
+                        f"{unknown_before} before the rate; a failover invalidates the rate. The "
+                        f"router samples are in {context.directory / f'{name}-samples-before.json'}"
+                    )
+                state = ["--state-socket", str(routers[str(before["router"])])]
+            code = _load_client(
+                [
+                    *_LOAD_CLIENT,
+                    "run",
+                    *common,
+                    *state,
+                    "--workload",
+                    str(workload / "workload.json"),
+                    "--expected-model",
+                    str(fleet["model"]),
+                    "--rate",
+                    f"{rate:g}",
+                    "--requests",
+                    str(definition.requests),
+                    "--ttft",
+                    f"{definition.ttft_s:g}",
+                    "--tpot",
+                    f"{definition.tpot_s:g}",
+                    "--attainment",
+                    f"{definition.attainment:g}",
+                    "--max-inflight",
+                    str(definition.max_inflight),
+                    "--max-lag",
+                    f"{definition.max_lag_s:g}",
+                    "--out",
+                    str(out),
+                ],
+                log,
+                limit,
+            )
+            alive()
+            after_samples, after, unknown_after = sample()
+            samples += after_samples
+            alive()
+            if code not in (0, 2):
+                raise RuntimeError(f"{name}: the load client exited {code}; inspect {log}")
+            summary = ssh_target.read_json(out / "summary.json")
+            row = {
+                "rate_rps": rate,
+                **{key: summary[key] for key in _SUMMARY},
+                "passed": code == 0,
+            }
+            row["control"] = {"before": before, "after": after}
+            result["rates"].append(row)
+            joined = self._reconcile(context, name, out, samples)
+            row["reconciled"] = not joined["diagnostics"]
+            moved = (
+                capacity.control_problem(before, after)
+                if before is not None and after is not None
+                else ""
+            )
+            if unknown := unknown_before or unknown_after or moved:
+                when = (
+                    "before the rate"
+                    if unknown_before
+                    else "after the rate"
+                    if unknown_after
+                    else "during the rate"
+                )
+                raise CheckFailed(
+                    f"{name}: the fleet's control is not one router throughout: {unknown} "
+                    f"{when}; a failover invalidates the rate. The router samples are in "
+                    f"{out / 'samples.json'}"
+                )
+            self.deployment.announce(
+                f"trial: {name}: {summary['within_candidate_limits']} of "
+                f"{summary['offered']} offers within the limits"
+            )
+            if code:
+                cause = (
+                    "the client missed its schedule"
+                    if not summary["client_schedule_valid"]
+                    else f"attainment {summary['attainment']:g} is below {definition.attainment:g}"
+                )
+                raise CheckFailed(f"{name}: {cause}; the offers are in {out}")
+            if joined["diagnostics"]:
+                kinds = sorted({item["kind"] for item in joined["diagnostics"]})
+                raise CheckFailed(
+                    f"{name}: the offers do not reconcile with the routers ({', '.join(kinds)})"
+                    f"; all router traffic must be trial traffic. See {out / 'reconcile.json'}"
+                )
+
+    def _reconcile(
+        self, context: StageContext, name: str, out: Path, samples: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Join one rate's offers to the routers' journals and counter samples."""
+        run_id = str(ssh_target.read_json(out / "manifest.json")["run_id"])
+        journal = self._journal(context, run_id)
+        ssh_target.write_json(out / "journal-rows.json", journal)
+        ssh_target.write_json(out / "samples.json", samples)
+        rows = [
+            json.loads(line) for line in (out / "requests.jsonl").read_text().splitlines() if line
+        ]
+        rows.append({**ssh_target.read_json(out / "warmup.json"), "benchmark_warmup": True})
+        span = max(samples[-1]["monotonic"] - samples[0]["monotonic"], 1.0)
+        joined = reconcile(name, rows, journal, samples, span)
+        ssh_target.write_json(out / "reconcile.json", joined)
+        return joined
+
+    def _journal(self, context: StageContext, run_id: str) -> list[dict[str, Any]]:
+        """Return the journal rows of every router whose client request ID carries `run_id`."""
+        env, remote_dir, _ = self.deployment.package_of(context)
+        ssh = self.deployment.ssh(context, env)
+        rows = []
+        for router in self.deployment.topology().instances(ROUTER):
+            started = ssh_target.read_json(context.outputs("router-start", router) / "router.json")
+            journal = started.get("journal")
+            if not isinstance(journal, str):
+                raise ValueError(
+                    f"router-start[{router}] recorded no journal path; start its router again"
+                )
+            output = ssh.run(
+                self.deployment.host(router),
+                context.stage,
+                "read the router journal",
+                f"cd {shlex.quote(remote_dir)} && "
+                f"{{ grep -F -- {shlex.quote(run_id)} {shlex.quote(journal)} || test $? -eq 1; }}",
+            )
+            rows += [json.loads(line) for line in output.splitlines() if line.strip()]
+        return rows
