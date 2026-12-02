@@ -15,6 +15,7 @@ from unittest.mock import patch
 import httpx
 import httpx2
 
+from narwhal import command
 from narwhal.deployment import (
     fleet_resource,
     kubernetes_cli,
@@ -25,7 +26,6 @@ from narwhal.deployment import (
 )
 from narwhal.deployment.fleet_resource import CLI_MANAGER
 from narwhal.deployment.host_http import fleet as host_fleet
-from narwhal.dev import cli
 from narwhal.fleet import record
 from narwhal.fleet import routers as fleet_routers
 from narwhal.runtime.kubernetes_api import ApiClient, Connection, WatchEvent
@@ -131,7 +131,7 @@ class FleetRequestTest(ControllerTest):
     def fleet_command(self, *argv: str) -> tuple[int, dict[str, Any], str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(
+            code = command.main(
                 [
                     "fleet",
                     *argv,

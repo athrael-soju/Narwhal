@@ -15,8 +15,7 @@ import time
 import uvicorn
 from uvicorn.config import STARTUP_FAILURE
 
-from .cli_errors import failure
-from .cli_support import add_version_argument
+from .cli_support import add_version_argument, failure
 from .config import FleetConfig
 from .runtime.control_token import read_token
 from .runtime.lease import (

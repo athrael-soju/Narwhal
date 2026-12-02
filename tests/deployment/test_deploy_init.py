@@ -15,11 +15,11 @@ from unittest.mock import PropertyMock, patch
 import yaml
 
 import narwhal
+from narwhal import command
 from narwhal.deployment import cli as deploy_cli
 from narwhal.deployment import deploy_init, fleet_resource, release_manifest, run_record, topology
 from narwhal.deployment.deploy_init import Model
 from narwhal.deployment.hosts import Host, RemoteError
-from narwhal.dev import cli
 from narwhal.runtime.control_token import token_problem
 from tests.deployment import deploy_hosts, fleet_files, test_deploy, test_release_manifest
 from tests.deployment.kubernetes_cluster import GPU, RDMA
@@ -350,7 +350,7 @@ class KubernetesInitTests(unittest.TestCase):
     def test_init_writes_no_kubernetes_fleet(self):
         err = io.StringIO()
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as caught:
-            cli.main(["deploy", "init", "--target", "kubernetes", "--out", "fleet.yaml"])
+            command.main(["deploy", "init", "--target", "kubernetes", "--out", "fleet.yaml"])
         self.assertEqual(caught.exception.code, 2)
         self.assertIn("invalid choice: 'kubernetes'", err.getvalue())
         for name in ("kubernetes_init", "derive_kubernetes", "secret_text", "cluster_nodes"):
@@ -1108,7 +1108,7 @@ class DeployDefaultsTests(unittest.TestCase):
     def test_plan_without_a_fleet_file_names_init(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = cli.main(["deploy", "plan", "--format", "json"])
+            code = command.main(["deploy", "plan", "--format", "json"])
         self.assertEqual(code, 2)
         message = json.loads(out.getvalue())["errors"][0]["message"]
         self.assertIn("narwhal-fleet.yaml, which does not exist", message)
@@ -1125,7 +1125,7 @@ class DeployDefaultsTests(unittest.TestCase):
             with self.subTest(argv=argv):
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-                    code = cli.main(["deploy", *argv, "--format", "json"])
+                    code = command.main(["deploy", *argv, "--format", "json"])
                 self.assertEqual(code, 2)
                 message = json.loads(out.getvalue())["errors"][0]["message"]
                 self.assertIn("narwhal-fleet.yaml, which does not exist", message)

@@ -18,8 +18,8 @@ from unittest.mock import patch
 import yaml
 
 import narwhal
+from narwhal import command
 from narwhal.deployment import deploy_init, release_manifest, topology
-from narwhal.dev import cli
 from tests.deployment import test_release_manifest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -187,7 +187,7 @@ def initialize(layout: Layout) -> str:
         argv += ["--model", MODEL, "--engine-key"]
         err = io.StringIO()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
-            code = cli.main(argv)
+            code = command.main(argv)
         if code:
             raise RuntimeError(f"init for {layout.name} exited {code}: {err.getvalue()}")
         return (work / deploy_init.FLEET_FILE).read_text()

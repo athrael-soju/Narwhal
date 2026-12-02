@@ -74,7 +74,7 @@ gateway = [
 ]
 
 [project.scripts]
-narwhal = "narwhal.dev.cli:main"
+narwhal = "narwhal.command:main"
 narwhal-engine = "narwhal.deployment.launch_engine.cli:main"
 narwhal-check = "narwhal.diagnostics.check.cli:main"
 narwhal-attest = "narwhal.engines.attestation_server:main"

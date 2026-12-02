@@ -170,7 +170,7 @@ def _main(argv: list[str]) -> int:
     if args.evidence_out is not None:
         results.add_artifact("directed_kv_evidence", args.evidence_out)
     metrics_url = tool_metrics_url(ap, args.metrics_url) if args.verify_evidence is None else None
-    from ...cli_errors import failure
+    from ...cli_support import failure
 
     try:
         cfg = FleetConfig.load(args.fleet)

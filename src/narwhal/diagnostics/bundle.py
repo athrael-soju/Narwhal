@@ -24,7 +24,7 @@ import httpx
 
 from .. import redaction
 from ..contracts import DIAGNOSTIC_BUNDLE, versioned
-from ..provenance import _version, source_digest
+from ..provenance import source_digest, version
 
 SNAPSHOTS = (
     ("health", "/health"),
@@ -237,7 +237,7 @@ async def collect(
             "started_at": _now(),
             "package": {
                 "name": "narwhal-inference",
-                "version": _version(),
+                "version": version(),
                 "source": source_digest(),
             },
             "policy": {

@@ -392,7 +392,7 @@ def main(
         if hca is None or not args.hca_host.strip():
             parser.error("--hca-host names the host of --hca's port")
         hca = dataclasses.replace(hca, host=args.hca_host)
-    from ..cli_errors import failure
+    from ..cli_support import failure
 
     backend = load_backend(args.backend)
     process = None

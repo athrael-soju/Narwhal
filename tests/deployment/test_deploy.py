@@ -22,6 +22,7 @@ from unittest.mock import ANY, patch
 
 import yaml
 
+from narwhal import command
 from narwhal.deployment import (
     deploy,
     discovery,
@@ -35,7 +36,6 @@ from narwhal.deployment import (
     supervision,
 )
 from narwhal.deployment.launch_engine.runtime import digest
-from narwhal.dev import cli
 from narwhal.observability.stack.start import cli as stack_cli
 from narwhal.profiling.calibration import MIN_SAMPLES_PER_GROUP
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
@@ -2388,7 +2388,7 @@ class DeployTests(unittest.TestCase):
         os.environ["NARWHAL_DEPLOYMENT_REVISION"] = "b" * 40
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = cli.main(
+            code = command.main(
                 ["deploy", "plan", "--run", str(self.run), "--fleet", str(path), "--format", "json"]
             )
         result = json.loads(out.getvalue())

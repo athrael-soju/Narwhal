@@ -1,4 +1,4 @@
-"""Build metadata embedded in journal and benchmark files."""
+"""The installed distribution's version, and the build metadata in journal and benchmark files."""
 
 from __future__ import annotations
 
@@ -12,12 +12,29 @@ from typing import Any
 
 from .contracts import versioned
 
+DISTRIBUTION = "narwhal-inference"
+
+
+def installed_version() -> str:
+    """Return the installed distribution's version. Raise PackageNotFoundError without one."""
+    return metadata.version(DISTRIBUTION)
+
+
+def install_commit() -> str:
+    """Return the Git commit pip recorded for a repository install, as ` (abc12345)`."""
+    try:
+        recorded = metadata.distribution(DISTRIBUTION).read_text("direct_url.json")
+        commit = json.loads(recorded or "{}").get("vcs_info", {}).get("commit_id")
+    except (metadata.PackageNotFoundError, OSError, ValueError, AttributeError):
+        return ""
+    return f" ({commit[:8]})" if isinstance(commit, str) and commit else ""
+
 
 def stamp(extra: dict[str, Any] | None = None, *, contract: str | None = None) -> dict[str, Any]:
     """Return package and source version metadata with optional run fields."""
     meta = {
-        "package": "narwhal-inference",
-        "version": _version(),
+        "package": DISTRIBUTION,
+        "version": version(),
         "git": _describe(),
         "source": source_digest(),
     }
@@ -53,9 +70,10 @@ def stamp_line(extra: dict[str, Any] | None = None, *, contract: str | None = No
 
 
 @functools.cache
-def _version() -> str:
+def version() -> str:
+    """Return the installed distribution's version, or `unknown` without one."""
     try:
-        return metadata.version("narwhal-inference")
+        return installed_version()
     except metadata.PackageNotFoundError:
         return "unknown"
 

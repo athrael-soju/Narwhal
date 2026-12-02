@@ -21,6 +21,7 @@ from unittest.mock import patch
 import httpx2
 import yaml
 
+from narwhal import command
 from narwhal.deployment import (
     fleet_resource,
     fleet_spec,
@@ -34,7 +35,6 @@ from narwhal.deployment import kubernetes_objects as objects
 from narwhal.deployment.fleet_resource import CLI_MANAGER, VolumePolicy
 from narwhal.deployment.inputs import InputError
 from narwhal.deployment.kubernetes_target import FLEET, ApiCluster
-from narwhal.dev import cli
 from narwhal.runtime.kubernetes_api import ApiClient, Connection, Kind, KubernetesError, Listing
 from tests.deployment import chart_fixtures, env_fleets, fleet_files, fleet_fixtures
 from tests.deployment.kubernetes_cluster import (
@@ -1356,9 +1356,9 @@ class StatusTests(WorkstationTest):
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
         ):
-            code = cli.main([*argv, "--namespace", NAMESPACE, "--format", "json"])
-            missing = cli.main([*argv, "--format", "json"])
-            ssh = cli.main(["deploy", "status", "--run", str(self.run_dir), "--format", "json"])
+            code = command.main([*argv, "--namespace", NAMESPACE, "--format", "json"])
+            missing = command.main([*argv, "--format", "json"])
+            ssh = command.main(["deploy", "status", "--run", str(self.run_dir), "--format", "json"])
         self.assertEqual(code, 0, err.getvalue())
         results = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
         self.assertEqual(results[0]["data"]["fleet"]["conditions"][0]["status"], "True")

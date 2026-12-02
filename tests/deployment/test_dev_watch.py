@@ -6,7 +6,8 @@ from unittest.mock import patch
 
 import httpx
 
-from narwhal.dev import cli, lifecycle, watch
+from narwhal import command
+from narwhal.dev import lifecycle, watch
 from tests.deployment.test_dev_direct import DirectInstance
 
 STATE = {
@@ -133,7 +134,7 @@ class WatchTests(DirectInstance):
                 "--interval",
                 "0.01",
             ]
-            self.assertEqual(cli._main(arguments), 0)
+            self.assertEqual(command._main(arguments), 0)
 
     def test_a_restarted_router_starts_the_figures_again(self):
         self.readings = [
@@ -358,7 +359,7 @@ class WatchTests(DirectInstance):
             with self.assertRaisesRegex(ValueError, "--interval must be a positive number"):
                 watch.run(self.root, interval=interval, fetch=self.fetch)
         with self.assertRaises(SystemExit) as stopped:
-            cli._main(["dev", "watch", "--run", str(self.root), "--interval", "inf"])
+            command._main(["dev", "watch", "--run", str(self.root), "--interval", "inf"])
         self.assertEqual(stopped.exception.code, 2)
         self.phase("stopped")
         with self.assertRaisesRegex(

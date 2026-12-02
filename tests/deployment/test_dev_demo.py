@@ -7,7 +7,8 @@ from unittest.mock import patch
 
 import httpx
 
-from narwhal.dev import cli, demo, lifecycle, target
+from narwhal import command
+from narwhal.dev import demo, lifecycle, target
 from tests.deployment.test_dev_ask import chat_stream
 from tests.deployment.test_dev_direct import DirectInstance
 from tests.deployment.test_dev_watch import STATE, metrics
@@ -94,7 +95,7 @@ class DemoTests(DirectInstance):
         with self.assertRaisesRegex(ValueError, "requires a launched instance"):
             demo.run(self.root)
         with self.assertRaises(SystemExit) as stopped:
-            cli._main(["dev", "demo", "--run", str(self.root), "--concurrency", "0"])
+            command._main(["dev", "demo", "--run", str(self.root), "--concurrency", "0"])
         self.assertEqual(stopped.exception.code, 2)
 
     def demo_command(self, *flags, prepared=True, status="ready"):
@@ -110,7 +111,7 @@ class DemoTests(DirectInstance):
             patch.object(demo, "run", return_value=outcome) as ran,
             contextlib.redirect_stderr(io.StringIO()) as errors,
         ):
-            code = cli._main(["dev", "demo", "--run", str(self.root), *flags])
+            code = command._main(["dev", "demo", "--run", str(self.root), *flags])
         return code, init, started, ran, errors.getvalue()
 
     def test_the_command_writes_the_fleet_file_starts_the_fleet_and_fails_on_failed_requests(
@@ -183,7 +184,7 @@ class DemoTests(DirectInstance):
             contextlib.redirect_stdout(io.StringIO()) as output,
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            code = cli.main(["--format", "json", "dev", "demo", "--run", str(self.root)])
+            code = command.main(["--format", "json", "dev", "demo", "--run", str(self.root)])
         document = json.loads(output.getvalue().strip().splitlines()[-1])
         self.assertEqual(code, document["exit_code"], document)
         self.assertEqual(document["data"]["status"], "completed")

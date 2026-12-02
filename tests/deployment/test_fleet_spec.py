@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import yaml
 
+from narwhal import command
 from narwhal.config import FleetConfig
 from narwhal.deployment import (
     deploy,
@@ -28,7 +29,6 @@ from narwhal.deployment import (
 )
 from narwhal.deployment.hosts import write_private
 from narwhal.deployment.inputs import InputError
-from narwhal.dev import cli
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 from tests.deployment import env_fleets, fleet_files, fleet_fixtures, test_release_manifest
@@ -522,7 +522,7 @@ class Files(unittest.TestCase):
                 ):
                     run = str(self.root / "run")
                     fleet = ["--run", run, "--fleet", str(self.path)]
-                    code = cli.main(["deploy", words[0], *fleet, *words[1:]])
+                    code = command.main(["deploy", words[0], *fleet, *words[1:]])
                 self.assertEqual(code, 2, err.getvalue())
                 shown = out.getvalue() + err.getvalue()
                 self.assertNotIn(HIDDEN, shown)
@@ -830,7 +830,7 @@ class EnvironmentRefusal(unittest.TestCase):
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            code = cli.main(
+            code = command.main(
                 [
                     "deploy",
                     "plan",
