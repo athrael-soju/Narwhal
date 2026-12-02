@@ -9,6 +9,7 @@ from typing import ClassVar
 from unittest.mock import patch
 
 from narwhal.deployment import kubernetes_controller
+from narwhal.deployment.kubernetes import inputs as kubernetes_inputs
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
 from narwhal.deployment.kubernetes import target as kubernetes_target
@@ -369,7 +370,7 @@ class ReleaseImageTests(ControllerTest):
     ENGINE = "registry.example/release-engine@sha256:" + "3" * 64
 
     def manifest(self, **images: str) -> bytes:
-        backend = kubernetes_target.engine_backend_name(self.rig.env)
+        backend = kubernetes_inputs.engine_backend_name(self.rig.env)
         references = {
             "narwhal": "ghcr.io/athrael-soju/narwhal@"
             + kubernetes_rollout.image_digest(NARWHAL_IMAGE),

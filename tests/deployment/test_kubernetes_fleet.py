@@ -24,6 +24,7 @@ from narwhal.deployment.kubernetes import (
 from narwhal.deployment.kubernetes import (
     fleet as kubernetes_fleet,
 )
+from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
 from narwhal.deployment.kubernetes import (
     target as kubernetes_target,
 )
@@ -54,7 +55,7 @@ class FleetRequestTest(ControllerTest):
         super().setUp()
         self.acting = self.ready()
         deployment = kubernetes_target.KubernetesDeployment(
-            self.directory(), kubernetes_target.settings_env(self.fleet(), self.rig.settings)
+            self.directory(), kubernetes_rollout.settings_env(self.fleet(), self.rig.settings)
         )
         self.urls = deployment.router_urls()
         self.engines = [entry("n1", "prefill"), entry("n2")]

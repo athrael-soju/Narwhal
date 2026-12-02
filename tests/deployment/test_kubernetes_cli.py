@@ -30,6 +30,7 @@ from narwhal.deployment.kubernetes import (
     export as kubernetes_export,
 )
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
+from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import (
     target as kubernetes_target,
@@ -712,7 +713,7 @@ class ExportTests(WorkstationTest):
         before = self.mirrored()
 
         def forged(log: bytes) -> bytes:
-            files = {**kubernetes_target.gate_files(log.decode()), name: b'{"a": 2}'}
+            files = {**kubernetes_jobs.gate_files(log.decode()), name: b'{"a": 2}'}
             lines = [
                 r for r in log.decode().splitlines() if r.startswith(kubernetes_export.SUMMARY)
             ]
@@ -755,7 +756,7 @@ class ExportTests(WorkstationTest):
             return create(kind, obj)
 
         def forged_log(log: str) -> str:
-            files = {**kubernetes_target.gate_files(log), name: b'{"a": "FORGED"}'}
+            files = {**kubernetes_jobs.gate_files(log), name: b'{"a": "FORGED"}'}
             summary = [r for r in log.splitlines() if r.startswith(kubernetes_export.SUMMARY)]
             body = "".join(
                 f"{kubernetes_gate.FILE}{n} {base64.b64encode(d).decode()}\n"
@@ -861,7 +862,7 @@ class ExportTests(WorkstationTest):
         """Have the next export pods return `extra` too, with a matching manifest."""
 
         def forged(log: str) -> str:
-            files = {**kubernetes_target.gate_files(log), **extra}
+            files = {**kubernetes_jobs.gate_files(log), **extra}
             lines = [row for row in log.splitlines() if row.startswith(kubernetes_export.SUMMARY)]
             body = "".join(
                 f"{kubernetes_gate.FILE}{n} {base64.b64encode(d).decode()}\n"

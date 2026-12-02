@@ -21,6 +21,8 @@ from narwhal.deployment.kubernetes import (
 from narwhal.deployment.kubernetes import (
     export as kubernetes_export,
 )
+from narwhal.deployment.kubernetes import inputs as kubernetes_inputs
+from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes import (
     target as kubernetes_target,
 )
@@ -184,12 +186,12 @@ class WorkstationTest(ControllerTest):
 
     def exported(self, index: int = -1) -> set[str]:
         """Return the files one export Job's log carried."""
-        files = kubernetes_target.gate_files(self.exports[index]["log"])
+        files = kubernetes_jobs.gate_files(self.exports[index]["log"])
         return set(files)
 
 
 WORKSTATION_ONLY = (
     kubernetes_target.FLEET_UID,
     kubernetes_target.ENGINE_ACCOUNT,
-    kubernetes_target.SIDECAR_USER,
+    kubernetes_inputs.SIDECAR_USER,
 )

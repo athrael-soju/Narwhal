@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 from narwhal.deployment.capacity import fabric
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
+from narwhal.deployment.kubernetes import inputs as kubernetes_inputs
 from narwhal.deployment.kubernetes import jobs as kubernetes_jobs
 from narwhal.deployment.kubernetes import objects
 from narwhal.deployment.kubernetes import rollout as kubernetes_rollout
@@ -836,7 +837,7 @@ def edit(name: str, value: str) -> str:
         return "9" * 64
     if name.endswith("TRANSFER_TRANSPORT"):
         return "ucx_rdma" if value == "ucx_tcp" else "ucx_tcp"
-    if name in (kubernetes_target.RUN_AS_USER, kubernetes_target.RUN_AS_GROUP):
+    if name in (kubernetes_inputs.RUN_AS_USER, kubernetes_inputs.RUN_AS_GROUP):
         return str(int(value) + 1000)
     if re.fullmatch(r"[0-9]+-[0-9]+", value):
         low, high = value.split("-")
