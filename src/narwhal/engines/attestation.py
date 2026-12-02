@@ -82,6 +82,48 @@ class EngineIdentityReader(ABC):
     def kv_lease(self, attestation: Any) -> int | None: ...
 
 
+class HostStartReader(EngineIdentityReader):
+    """An identity reader for an engine that publishes no process start; the caller reads it."""
+
+    reports_process_start: ClassVar[bool] = False
+    engine_name: ClassVar[str]
+
+    async def read(
+        self,
+        client: httpx.AsyncClient,
+        base: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        process_start: float | None = None,
+    ) -> EngineIdentity:
+        if process_start is None:
+            raise ValueError(
+                f"{self.engine_name} publishes no process start; read it on the engine host"
+            )
+        return EngineIdentity(await self.version(client, base, headers), process_start)
+
+
+def string_field(payload: Any, key: str, path: str) -> str:
+    """Return the non-empty string `key` of an engine's JSON object from `path`, stripped."""
+    value = payload.get(key) if isinstance(payload, dict) else None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{path} returned no {key}")
+    return value.strip()
+
+
+async def read_string(
+    client: httpx.AsyncClient,
+    base: str,
+    path: str,
+    key: str,
+    headers: Mapping[str, str] | None = None,
+) -> str:
+    """Return the non-empty string `key` of the JSON object that `base` serves at `path`."""
+    response = await client.get(f"{base.rstrip('/')}{path}", headers=headers)
+    response.raise_for_status()
+    return string_field(response.json(), key, path)
+
+
 @dataclass(frozen=True)
 class AttestationDocument:
     contract: EngineContract

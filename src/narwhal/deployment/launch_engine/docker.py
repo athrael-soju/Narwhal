@@ -188,6 +188,17 @@ def docker(command: list[str], run: Path, log: str, *, include_stderr: bool = Fa
     return (result.stdout + result.stderr if include_stderr else result.stdout).strip()
 
 
+def serving_container(run: Path, log: str) -> str:
+    """Return the recorded serving container's ID; raise unless that container is running."""
+    cid = (run / "container.id").read_text().strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", cid):
+        raise ValueError("container.id must contain the recorded serving container")
+    state = json.loads(docker(["inspect", "--format", "{{json .State}}", cid], run, log))
+    if not state["Running"]:
+        raise ValueError("serving container exited; inspect its launch log before cache capture")
+    return cid
+
+
 def run_runtime_script(run: Path, plan: dict, script: str, arguments: list[str], log: str) -> str:
     if plan.get("backend") != "native":
         return docker(

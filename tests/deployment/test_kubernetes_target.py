@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from narwhal.deployment import fabric, fleet_resource, reuse
+from narwhal.deployment import fabric, fleet_resource, reuse, target_stages
 from narwhal.deployment.fleet_resource import VolumePolicy
 from narwhal.deployment.hosts import Host
 from narwhal.deployment.kubernetes import inputs as k8s_inputs
@@ -390,8 +390,8 @@ class KubernetesDeployTests(KubernetesTest):
         peers = {"engine-1": "engine-2", "engine-2": "engine-1"}
         target = kubernetes_target
         with (
-            patch.object(target, "cache_capture", lambda backend: None),
-            patch.object(target, "transfer_measurement", lambda backend: object()),
+            patch.object(target_stages, "cache_capture", lambda backend: None),
+            patch.object(target_stages, "transfer_measurement", lambda backend: object()),
             patch.object(target.cache_groups, "cache_capture", lambda backend: None),
             patch.object(target.cache_groups, "transfer_measurement", lambda backend: object()),
             patch.object(target.fabric, "measure_handoffs", lambda *a: (engines, peers, 4096)),

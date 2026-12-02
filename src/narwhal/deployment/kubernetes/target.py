@@ -6,7 +6,6 @@ import copy
 import functools
 import hashlib
 import json
-import math
 import os
 import re
 import secrets
@@ -24,7 +23,6 @@ from urllib.parse import urlsplit
 
 from narwhal import provenance
 from narwhal.contracts import canonical_digest
-from narwhal.engines.attestation import AttestationDocument, launch_digest
 from narwhal.files import digest as file_digest
 from narwhal.files import replace_private, write_private
 from narwhal.runtime.kubernetes_api import (
@@ -58,12 +56,12 @@ from .. import (
     release_manifest,
     remote,
     reuse,
-    router_settings,
     run_record,
+    target_stages,
     topology,
 )
 from ..attestation_contract.pod_engine import CONTAINERS
-from ..deploy_graph import CACHE_CAPTURE, EDGE, ENGINE, GROUP, MODEL_FETCH, TRANSFER_MEASUREMENT
+from ..deploy_graph import EDGE, ENGINE, GROUP
 from ..engine_launch import check_hardware, load_launches, profiling_limits
 from ..fleet_resource import (
     CONTROL_TOKEN_SECRET_ENV,
@@ -77,7 +75,7 @@ from ..fleet_resource import (
     spec_env,
 )
 from ..hosts import HOST_CAUSE, Host
-from ..inputs import InputError, limits_slo, node_number, settings
+from ..inputs import InputError, node_number, settings
 from ..inspection_probe import SHARED
 from ..launch_engine import checkpoint as checkpoint_manifest
 from ..launch_engine import engine_set
@@ -85,11 +83,9 @@ from ..launch_engine.accelerators import HCA_COUNTERS_MISSING
 from ..launch_engine.backend import (
     CacheRegistration,
     ModelFormats,
-    cache_capture,
     engine_backend,
     launcher,
     plan_launcher,
-    transfer_measurement,
 )
 from ..launch_engine.kubernetes import (
     API_KEY_SECRET_ENV,
@@ -171,12 +167,7 @@ FLEET = Kind(
 INPUT = "/narwhal-input"
 ROUTER_HOME = "/narwhal-router"
 ROUTERS = kubernetes_objects.ROUTER_PODS
-LIMITS_FILES = (
-    "fleet.json",
-    "first-token-calibration.json",
-    "profiles.json",
-    "profiles.samples.json",
-)
+LIMITS_FILES = target_stages.LIMITS_FILES
 # The first three LIMITS_FILES: a router reads no profile sample.
 ROUTER_FILES = LIMITS_FILES[:3]
 ROUTER_COMPONENT = "router"
@@ -3470,14 +3461,8 @@ class KubernetesDeployment:
         role = context.instance
         self._published(context, role, "attestation")
         self._representative_check(context, role)
-        document = AttestationDocument.load(
-            context.directory / "attestation" / "engine-attestation.json"
-        )
-        if document.launch is None:
-            raise ValueError(f"{role}: the attestation holds no launch evidence")
-        contract = document.contract.fields()
-        return Outcome(
-            {"binding": launch_digest(contract, document.launch), "engine_contract": contract}
+        return target_stages.attestation_outcome(
+            context.directory / "attestation" / "engine-attestation.json", role
         )
 
     def _representative_check(self, context: StageContext, role: str) -> None:
@@ -3579,25 +3564,15 @@ class KubernetesDeployment:
     def profile(self, context: StageContext) -> None:
         values = settings(self.env)
         work = self.state_dir(context)
-        fleet = _json(context.outputs("finalize-fleet") / "host" / "fleet.json")
-        fleet["profiles"]["path"] = f"{work}/profiles.json"
-        args = [
-            "narwhal-profile",
-            "--fleet",
+        fleet = target_stages.profile_fleet(
+            context.outputs("finalize-fleet") / "host" / "fleet.json", work
+        )
+        args = target_stages.profile_args(
+            values,
             f"{work}/fleet.json",
-            "--limits",
             f"{work}/profiling-limits.json",
-            "--prefill-lens",
-            values.prefill_lens,
-            "--decode-input-lens",
-            values.decode_input_lens,
-            "--warmup-requests",
-            str(values.warmup_requests),
-        ]
-        if values.decode_concurrency:
-            args += ["--decode-concurrency", values.decode_concurrency]
-        if transfer_measurement(launcher(self.env.get("NARWHAL_ENGINE_BACKEND"))) is not None:
-            args.append("--no-router")
+            self.env.get("NARWHAL_ENGINE_BACKEND"),
+        )
         self.narwhal_gate(
             context,
             "profile",
@@ -3616,20 +3591,9 @@ class KubernetesDeployment:
         values = settings(self.env)
         work = self.state_dir(context)
         source = context.outputs("profile") / "host" / "fleet.json"
-        args = [
-            "narwhal-check",
-            "--fleet",
-            f"{work}/fleet.json",
-            "--calibrate-first-token",
-            "--input-tokens",
-            values.input_tokens,
-            "--samples",
-            str(values.samples),
-            "--observation-timeout-s",
-            f"{values.observation_timeout_s:g}",
-            "--calibration-out",
-            f"{work}/first-token-calibration.json",
-        ]
+        args = target_stages.calibrate_args(
+            values, f"{work}/fleet.json", f"{work}/first-token-calibration.json"
+        )
         self.narwhal_gate(
             context,
             "calibrate",
@@ -3645,19 +3609,11 @@ class KubernetesDeployment:
         values = settings(self.env)
         profiled = context.outputs("profile") / "host"
         calibrated = context.outputs("calibrate") / "host"
-        artifact = _json(calibrated / "first-token-calibration.json")
-        candidate = artifact.get("candidate_deadline_s")
-        if not isinstance(candidate, (int, float)) or not math.isfinite(candidate):
-            raise ValueError("the first-token calibration names no candidate deadline")
         work = self.state_dir(context)
-        fleet = _json(calibrated / "fleet.json")
-        engine = fleet.setdefault("engine", {})
-        engine["first_token_timeout_s"] = round(candidate + values.margin_s, 6)
-        limits_slo(values, fleet, artifact, profiled / "profiles.json", context)
-        engine["first_token_calibration_path"] = f"{work}/first-token-calibration.json"
-        fleet["profiles"]["path"] = f"{work}/profiles.json"
-        router_settings.merge(fleet, router_settings.read(self.env))
-        fleet.setdefault("recovery", {})["state_path"] = f"{ROUTER_HOME}/router-state.json"
+        fleet, candidate, _ = target_stages.limits_fleet(
+            context, values, self.env, work, f"{ROUTER_HOME}/router-state.json"
+        )
+        engine = fleet["engine"]
         _private(context.directory / "fleet.json", fleet)
         files = {"fleet.json": (context.directory / "fleet.json").read_bytes()}
         folders = {"first-token-calibration.json": calibrated}
@@ -3868,15 +3824,9 @@ class KubernetesDeployment:
             or self._routers(cluster) != recorded
         ):
             return None
-        restarted = sorted(
-            role
-            for role, engine in state["engines"].items()
-            if before["engines"].get(role) != engine
+        iids, engines = target_stages.restarted_engines(
+            self.directory / previous["directory"], before, state
         )
-        iids = [f"n{node_number(role)}" for role in restarted]
-        lifecycle = self.directory / previous["directory"] / "router" / "lifecycle.json"
-        starts = _json(lifecycle).get("process_starts", {}) if lifecycle.is_file() else {}
-        engines = [f"{iid}={starts[iid]!r}" if iid in starts else iid for iid in iids]
         self.announce(f"router-start: readmitting {', '.join(iids) or 'no engines'}")
         self._host_http(context, "readmit", "readmit", "120", *engines)
         _private(context.directory / "router.json", state)
@@ -4352,13 +4302,9 @@ class _FleetContext(_LiveContext):
 
 def capable(env: Mapping[str, str], capability: str) -> bool:
     """Return whether the fleet `env` describes has `capability`."""
-    backend = launcher(env.get("NARWHAL_ENGINE_BACKEND"))
-    if capability == CACHE_CAPTURE:
-        return cache_capture(backend) is not None
-    if capability == TRANSFER_MEASUREMENT:
-        return transfer_measurement(backend) is not None
-    if capability == MODEL_FETCH:
-        return model_fetch.enabled(env)
+    found = target_stages.capable(env, capability)
+    if found is not None:
+        return found
     raise ValueError(f"the Kubernetes topology has no capability {capability}")
 
 
@@ -4372,8 +4318,7 @@ class Topology:
         if scope == ENGINE:
             return self.deployment.engines()
         if scope == GROUP:
-            path = self.deployment.recorded("cache-groups") / cache_groups.EVIDENCE
-            return [group["representative"] for group in _json(path)["groups"]]
+            return cache_groups.representatives(self.deployment.recorded("cache-groups"))
         if scope == EDGE:
             return [edge.name for edge in self.deployment.fabric_plan().edges()]
         raise ValueError(f"the Kubernetes topology has no scope {scope}")
@@ -4382,8 +4327,7 @@ class Topology:
         return capable(self.deployment.env, capability)
 
     def related(self, relation: str, instance: str) -> Sequence[str]:
-        path = self.deployment.recorded("cache-groups") / cache_groups.EVIDENCE
-        group = next(g for g in _json(path)["groups"] if instance in g["roles"])
+        group = cache_groups.group_of(self.deployment.recorded("cache-groups"), instance)
         if relation == "group":
             return [group["representative"]]
         if relation == "group_edges":

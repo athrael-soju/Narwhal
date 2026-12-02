@@ -7,7 +7,12 @@ from typing import Any
 
 import httpx
 
-from ...engines.attestation import EngineIdentity, EngineIdentityReader, attested_option
+from ...engines.attestation import (
+    EngineIdentity,
+    EngineIdentityReader,
+    attested_option,
+    read_string,
+)
 from ...observability.metrics.exposition import parse, values
 
 
@@ -27,12 +32,7 @@ class VllmIdentity(EngineIdentityReader):
     async def version(
         self, client: httpx.AsyncClient, base: str, headers: Mapping[str, str] | None = None
     ) -> str:
-        response = await client.get(f"{base.rstrip('/')}/version", headers=headers)
-        response.raise_for_status()
-        version = response.json().get("version")
-        if not isinstance(version, str) or not version.strip():
-            raise ValueError("/version returned no version")
-        return version.strip()
+        return await read_string(client, base, "/version", "version", headers)
 
     async def read(
         self,

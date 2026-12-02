@@ -297,7 +297,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `engines/dialect.py` | `EngineDialect`: the interface of an engine API dialect |
 | `engines/connector.py` | `KvHandoff` and the KV connector interfaces |
 | `engines/handoff.py` | One request's prefill and decode legs |
-| `engines/metrics.py` | `EngineMetrics`: the interface of an engine's metrics |
+| `engines/metrics.py` | `EngineMetrics`: an engine's metrics, read through the `Series` each backend names |
 | `engines/kv_events.py` | KV cache events and their decoders |
 | `engines/residency.py` | `ResidencyIndex`: an engine's resident prefix blocks |
 | `engines/residency_feed.py` | The KV event subscription that feeds a `ResidencyIndex` |
@@ -309,7 +309,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `engines/engine_key.py` | The engine key of one tool run and the process check of its connections |
 | `engines/host_process.py` | Start times of an engine container or process on its host |
 | `engines/pod_identity.py` | The live identity of an engine container in a Kubernetes pod |
-| `engines/attestation.py` | Engine identity and attestation documents, their checks and their reads from a sidecar |
+| `engines/attestation.py` | Engine identity and attestation documents, their checks and their reads from a sidecar, and the identity read of an engine that publishes no process start |
 | `engines/attestation_server.py` | `narwhal-attest`: the attestation sidecar of one engine |
 | `runtime/state.py` | Router state snapshots and signed handoffs |
 | `runtime/control_token.py` | The router's control token and its signatures, with the standard library only |
@@ -382,6 +382,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/release_manifest.py` | The release manifest: every image and chart of a release, by digest |
 | `deployment/fleet_spec.py` | The fleet file, on SSH hosts and on Kubernetes |
 | `deployment/router_settings.py` | The router sections of a `NarwhalFleet` |
+| `deployment/target_stages.py` | Stage computations that the deploy targets share: the profile, calibrate and fleet-limits files, the attestation outcome and the engines a router readmits |
 | `deployment/deploy_init.py` | `narwhal deploy init` for SSH hosts |
 | `deployment/hosts.py` | Host inventory and SSH commands against pinned host keys |
 | `deployment/remote.py` | Host steps that run in the release's `narwhal-host` image |
@@ -420,8 +421,8 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/launch_engine/accelerators.py` | GPU inventory, also run by discovery on engine hosts |
 | `deployment/launch_engine/plan.py` | Launch plan building and loading |
 | `deployment/launch_engine/settings.py` | Runtime fields that become engine launch flags |
-| `deployment/launch_engine/docker.py` | Docker commands and interrupted-command reconciliation |
-| `deployment/launch_engine/check.py` | Runtime check |
+| `deployment/launch_engine/docker.py` | Docker commands, interrupted-command reconciliation and the running serving container |
+| `deployment/launch_engine/check.py` | Runtime check, the launch wrapper's probe and the check that a cache layout matches its plan |
 | `deployment/launch_engine/verdict.py` | Verdict on runtime probe output, also run in a Kubernetes engine pod |
 | `deployment/launch_engine/inspection.py` | Engine host inspection before launch |
 | `deployment/launch_engine/probe.py` | Live HTTP probe of a started engine |
@@ -445,7 +446,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `deployment/kubernetes/fleet.py` | Fleet requests: the `fleet-request` annotation and the controller's answers |
 | `deployment/kubernetes/cli.py` | The workstation side of `narwhal deploy --target kubernetes` |
 | `deployment/kubernetes/commands.py` | The `narwhal deploy --target kubernetes` commands: plan, run, status and down |
-| `deployment/attestation_contract/evidence.py` | Matches the live engine to its checked plan, and reads model dimensions |
+| `deployment/attestation_contract/evidence.py` | Matches the live engine to its checked plan, captures and reads its server fields, and reads model dimensions |
 | `deployment/attestation_contract/document.py` | Engine attestation document assembly |
 | `deployment/attestation_contract/capture.py` | One engine's attestation captures, in attempts, and the published one |
 | `deployment/attestation_contract/sidecar.py` | Attestation sidecar serving and verification |
@@ -483,7 +484,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `backends/vllm/launch.py`, `backends/sglang/launch.py`, `backends/trtllm/launch.py` | The backend's `EngineLauncher` |
 | `backends/vllm/plan.py`, `backends/sglang/plan.py`, `backends/trtllm/plan.py` | Runtime validation and the engine's serve arguments |
 | `backends/vllm/runtime.py`, `backends/sglang/runtime.py`, `backends/trtllm/runtime.py` | The launcher that each launch copies, run with the engine image's Python |
-| `backends/vllm/check.py`, `backends/sglang/check.py`, `backends/trtllm/check.py` | The runtime check probe |
+| `backends/vllm/check.py` | vLLM's runtime check probe. SGLang and TensorRT-LLM run `launch_engine/check.launcher_probe` |
 | `backends/vllm/probe_reader.py`, `backends/sglang/probe_reader.py`, `backends/trtllm/probe_reader.py` | The runtime probe's output reader, run with the engine image's Python |
 | `backends/vllm/discovery.py`, `backends/sglang/discovery.py`, `backends/trtllm/discovery.py` | The discovered runtime and sequence limit |
 | `backends/vllm/attestation.py`, `backends/sglang/attestation.py`, `backends/trtllm/attestation.py` | Attestation captures and evidence |

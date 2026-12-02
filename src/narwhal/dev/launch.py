@@ -21,7 +21,7 @@ from narwhal import provenance
 from narwhal.backends import DEFAULT_BACKEND
 from narwhal.backends import load as load_backend
 from narwhal.config import FleetConfig
-from narwhal.deployment import native_engine, router_settings
+from narwhal.deployment import native_engine, router_settings, target_stages
 from narwhal.deployment.attestation_contract.capture import PUBLISHED, published_attempt
 from narwhal.deployment.attestation_contract.fleet import finalize_fleet
 from narwhal.deployment.direct_start import DirectEngine, measure
@@ -47,7 +47,6 @@ from narwhal.deployment.runner import (
     stale_notice,
 )
 from narwhal.deployment.supervision import ProcessGroup, ProcessGroups, ProcessSpec, stop_timeout
-from narwhal.engines.attestation import AttestationDocument, launch_digest
 from narwhal.files import digest, write_private
 from narwhal.profiling.model import nominal_profile
 from narwhal.profiling.store import ProfileStore
@@ -675,14 +674,8 @@ class _Launch:
                 ["capture", "--run", str(engine_run)],
                 f"attest-{self.engines.index(context.instance) + 1}",
             )
-        document = AttestationDocument.load(
-            published_attempt(engine_run) / "engine-attestation.json"
-        )
-        if document.launch is None:
-            raise ValueError(f"{context.instance}: the attestation holds no launch evidence")
-        contract = document.contract.fields()
-        return Outcome(
-            {"binding": launch_digest(contract, document.launch), "engine_contract": contract}
+        return target_stages.attestation_outcome(
+            published_attempt(engine_run) / "engine-attestation.json", context.instance
         )
 
     def start_sidecar(self, context: StageContext) -> Outcome:
