@@ -1121,7 +1121,7 @@ class DiscoveryTests(unittest.TestCase):
                 discover(env, root / "discovery")
             self.assertFalse(Path(env["NARWHAL_FLEET"]).exists())
 
-    def test_remote_probe_is_valid_standalone_python(self):
+    def test_remote_probe_compiles_as_python(self):
         compile(PROBE, "remote discovery probe", "exec")
 
     def test_probe_applies_the_launcher_convolutional_state_rule(self):
