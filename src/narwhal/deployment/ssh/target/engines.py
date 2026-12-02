@@ -22,7 +22,7 @@ from ...pipeline.runner import (
     StageContext,
 )
 from ...provision import images
-from ...spec.hosts import SSH, Host, load_hosts
+from ...spec.hosts import SSH, Host
 from ...spec.inputs import (
     RELEASE,
     node_number,
@@ -45,7 +45,7 @@ class Engines:
     def roles(self, context: StageContext) -> None:
         """Write every host's role files from discovery's configuration, then copy this host's."""
         env = self.deployment.stage_env(context.outputs("discover"))
-        hosts = load_hosts(Path(env["NARWHAL_HOSTS"]), env)
+        hosts = ssh_target.load_hosts(Path(env["NARWHAL_HOSTS"]), env)
         host = next(h for h in hosts if h.id == context.instance)
         roles = context.directory / images.ROLES
         images.write_roles(hosts, env, roles, env[RELEASE[1]])

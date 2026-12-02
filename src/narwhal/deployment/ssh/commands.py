@@ -1152,12 +1152,12 @@ def _down(args: argparse.Namespace, env: dict[str, str]) -> int:
     if (console := _console(args)) is not None:
         deployment.reporter = stopping = progress.Stopping(console)
         with stopping.shown():
-            stopped = deployment.teardown.down()
+            stopped = deployment.down()
         for line in progress.stopped_lines(stopped) or ["Nothing of this run was running"]:
             console.print(line, soft_wrap=True, markup=False)
         results.set_data({"run": str(directory), "processes": stopped})
         return 0
-    stopped = deployment.teardown.down()
+    stopped = deployment.down()
     for process in stopped:
         state = "stopped" if process["stopped"] else "not running"
         if process.get("host_left"):

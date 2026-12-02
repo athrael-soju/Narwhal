@@ -549,6 +549,10 @@ class Deployment:
 
     # Live checks return the recorded value, `Refreshed` after a passed restart, None once gone.
 
+    def down(self) -> list[dict[str, Any]]:
+        """Stop what this run started, newest first, and return what stopped."""
+        return self.teardown.down()
+
     def trial(self, context: StageContext) -> None:
         """Run the capacity trial through the router pair, from the workstation."""
         return trial_run.TrialRun(self).trial(context)

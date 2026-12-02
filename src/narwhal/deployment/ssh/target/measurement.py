@@ -21,7 +21,6 @@ from ...pipeline.runner import (
     Outcome,
     StageContext,
 )
-from ...spec.hosts import SSH, load_hosts
 from ...spec.inputs import (
     node_number,
     settings,
@@ -63,7 +62,7 @@ class Measurement:
 
     def transfer_measure(self, context: StageContext) -> Outcome:
         env, remote_dir, package = self.deployment.package_of(context)
-        hosts = load_hosts(Path(env["NARWHAL_HOSTS"]), env)
+        hosts = ssh_target.load_hosts(Path(env["NARWHAL_HOSTS"]), env)
         location = {"remote_dir": remote_dir}
         engines, peers, prompt = fabric.measure_handoffs(hosts, location, package, env)
         role = context.instance
@@ -127,7 +126,7 @@ class Measurement:
                         f"{engine['iid']} {field} {reference[1]} is unset in .env.router"
                     )
         installed = (
-            SSH(env, context.directory / "logs")
+            ssh_target.SSH(env, context.directory / "logs")
             .run(
                 host,
                 context.stage,

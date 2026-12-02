@@ -18,7 +18,7 @@ from ...pipeline.runner import (
 )
 from ...provision import discovery, images
 from ...spec import topology
-from ...spec.hosts import SSH, Host, parallel
+from ...spec.hosts import Host, parallel
 from ...spec.inputs import (
     node_number,
 )
@@ -48,7 +48,7 @@ class Preparation:
 
     def access(self, context: StageContext) -> None:
         host = self.deployment.host(context.instance)
-        name = SSH(self.deployment.env, context.directory / "logs").run(
+        name = ssh_target.SSH(self.deployment.env, context.directory / "logs").run(
             host, "access", "management access", "hostname"
         )
         write_private(context.directory / "hostname.txt", (name + "\n").encode())
