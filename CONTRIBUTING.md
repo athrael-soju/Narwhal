@@ -99,6 +99,8 @@ The source distribution leaves out the image build files and the dev container, 
 
 Place tests under `tests/` by component, assert a named failure or invariant, and reuse the synthetic profiles and fleets in `tests/fixtures.py`.
 
+Only `test_*.py` modules hold tests. A fake, fixture or base case that more than one module uses lives in a helper module without the `test_` prefix, beside the tests that use it, such as `tests/serving/http_harness.py` or `tests/deployment/deploy_hosts.py`. A test module never imports another test module; `tests/maintenance/test_test_layout.py` fails when one does. What a tool in `tools/` shares with the tests lives in `tools/maintenance/`, such as `fleet_fixtures.py` and `fake_cluster.py`, since tools do not import the test tree.
+
 Run `make chart-check` after a change to any of these:
 
 - the chart under `deploy/helm/narwhal`
