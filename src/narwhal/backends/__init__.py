@@ -19,7 +19,6 @@ if TYPE_CHECKING:
 
 GROUP = "narwhal.backends"
 DEFAULT_BACKEND = "vllm"
-RETIRED_SIDE_CHANNEL_PORTS = ("NIXL_SIDE_CHANNEL_PORT", "SGLANG_BOOTSTRAP_PORT")
 
 
 @dataclass(frozen=True)

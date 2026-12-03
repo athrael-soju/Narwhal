@@ -56,8 +56,6 @@ def _main(argv: list[str]) -> int:
     deploy_cli.add_commands(commands)
     fleet_cli.add_commands(commands)
     dev_cli.add_commands(commands)
-    if (refused := dev_cli.retired(argv)) is not None:
-        return refused
     args = parser.parse_args(argv)
     if args.command == "dev":
         dev_cli.check_arguments(parser, args)

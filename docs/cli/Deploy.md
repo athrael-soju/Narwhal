@@ -33,11 +33,9 @@ With `--target local`, `init`, `plan`, `run`, `status` and `down` run a developm
 
 `--fleet` takes a NarwhalFleet manifest in YAML or JSON. A file that is not valid YAML is refused with the line where the parser stopped, such as `narwhal-fleet.yaml is not valid YAML at line 4: mapping values are not allowed here`. On SSH hosts it needs `spec.ssh` and `spec.release`. `narwhal deploy` refuses a secrets file that is not a regular file you own, or that other users can read or write. Keep it at mode 0600. The [NarwhalFleet reference](../deploy/NarwhalFleet.md) lists every field, the target that reads it and its default.
 
-`narwhal deploy` reads no `.env` and no deployment variable from the environment. This is a breaking change from 0.13.0:
+A `--fleet` that is not a NarwhalFleet document is refused with exit code `2` and error code `invalid_input`. The error names `narwhal deploy init`, which writes one.
 
-- A `--fleet` that holds `NAME=value` lines is refused with exit code `2` and error code `invalid_input`. The first error names `init`, which writes a fleet file from the hosts. Each further error names one variable and the field that replaces it, such as `NARWHAL_TTFT_S is retired: set spec.slo.ttftS`.
-- `plan` and `run` refuse, the same way, an environment that still sets a deployment variable. Unset them before you run either.
-- The environment keeps only what the workstation itself uses. These are `NARWHAL_KUBERNETES_CONTEXT`, `NARWHAL_KUBECTL` and `NARWHAL_KUBERNETES_STATE_CLAIM` for reaching a cluster. They also include `NARWHAL_STAGE_CLEANUP_GRACE_SECONDS` and `NARWHAL_STAGE_KILL_GRACE_SECONDS` for the stage runner, and the `NARWHAL_TRIAL_` variables of the measurement pages.
+`narwhal deploy` reads no deployment variable from the environment. It reads only the variables the workstation itself uses: `NARWHAL_KUBERNETES_CONTEXT`, `NARWHAL_KUBECTL` and `NARWHAL_KUBERNETES_STATE_CLAIM` for reaching a cluster, `NARWHAL_STAGE_CLEANUP_GRACE_SECONDS` and `NARWHAL_STAGE_KILL_GRACE_SECONDS` for the stage runner, and the `NARWHAL_TRIAL_` variables of the measurement pages.
 
 The other subcommands run one stage, or the stages of one gate, alone. `transfer-measure`, `cache-groups`, `fabric` and `shell --run` need a run directory whose `roles` stage passed, because it holds every host's role files:
 

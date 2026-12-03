@@ -8,7 +8,7 @@ description: The fleet file's deployment inputs, the secrets file, generated art
 
 `narwhal deploy` reads its inputs from one [NarwhalFleet](../deploy/NarwhalFleet.md) file, which `--fleet` names, and its secrets from the file that `spec.ssh.secretsFile` names. The [reference](../deploy/NarwhalFleet.md#fields) lists every field with its target and default. `plan` and `run` name the field of each input that is missing or malformed before they reach a host.
 
-`narwhal deploy` reads no `.env`. It refuses a `--fleet` that holds `NAME=value` lines. `plan` and `run` refuse an environment that sets a deployment variable, and each names the field that replaces the variable. [Moving from an .env to a fleet file](../operate/04-Upgrade-and-Validate.md#moving-from-an-env-to-a-fleet-file) maps every variable to its field.
+`narwhal deploy` reads no deployment variable from the environment, and refuses a `--fleet` that is not a NarwhalFleet document.
 
 The commands that read these trust inputs refuse to run without them:
 

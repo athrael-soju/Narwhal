@@ -1,4 +1,4 @@
-"""Test reading a fleet file and a secrets file, and the retired `.env` variables."""
+"""Test reading a fleet file and a secrets file."""
 
 from __future__ import annotations
 
@@ -13,37 +13,16 @@ def test_read_document_returns_the_fleet_a_yaml_file_holds(ssh_fleet, write_yaml
     assert fleet_spec.read_document(write_yaml(ssh_fleet)) == ssh_fleet
 
 
-def test_read_document_refuses_an_env_file_naming_each_variable_and_its_field(write_yaml):
-    path = write_yaml("# old inputs\nexport NARWHAL_TTFT_S=2\nNARWHAL_NODE_2_ENGINE_PORT='8002'\n")
-
-    with pytest.raises(fleet_spec.EnvFileRefused) as raised:
-        fleet_spec.read_document(path)
-
-    first, *problems = raised.value.problems
-    assert str(path) in first
-    assert "narwhal deploy init" in first
-    assert problems == [
-        "NARWHAL_NODE_2_ENGINE_PORT is retired: set spec.engines.nodes[1].ports.engine",
-        "NARWHAL_TTFT_S is retired: set spec.slo.ttftS",
-    ]
-
-
-def test_read_document_refuses_an_env_file_that_sets_no_deployment_variable(write_yaml):
-    path = write_yaml("PATH=/usr/bin\n")
-
-    with pytest.raises(fleet_spec.EnvFileRefused, match="sets no deployment variable"):
-        fleet_spec.read_document(path)
-
-
 @pytest.mark.parametrize(
     ("content", "cause"),
     [
         (b"\xff\xfe\x00binary", "is not a text file"),
         ("spec: [unclosed\n", "is not valid YAML at line 2"),
-        ("- a list\n- of items\n", "holds no NarwhalFleet"),
-        ("model: m\nengines: []\n", "holds no NarwhalFleet"),
+        ("- a list\n- of items\n", "narwhal deploy init"),
+        ("model: m\nengines: []\n", "narwhal deploy init"),
+        ("export NARWHAL_TTFT_S=2\nNARWHAL_GPU_IDS=0,1\n", "narwhal deploy init"),
     ],
-    ids=["binary", "malformed-yaml", "list", "mapping-without-kind"],
+    ids=["binary", "malformed-yaml", "list", "mapping-without-kind", "name-value-lines"],
 )
 def test_read_document_refuses_a_file_that_holds_no_fleet(write_yaml, content, cause):
     path = write_yaml(content)
@@ -54,47 +33,24 @@ def test_read_document_refuses_a_file_that_holds_no_fleet(write_yaml, content, c
     assert str(path) in str(raised.value)
 
 
-def test_parse_env_reads_values_as_the_shell_sets_them():
-    text = "# comment\n\nexport A=1\nB='two words'  # trailing\nC=\"x=y\"\nD=\n"
-
-    assert fleet_spec.parse_env(text) == {"A": "1", "B": "two words", "C": "x=y", "D": ""}
-
-
-@pytest.mark.parametrize(
-    "line", ["A=1 B=2", "just-words", "1A=1", "A='unclosed"], ids=["two", "bare", "name", "quote"]
-)
-def test_parse_env_refuses_a_line_that_sets_no_single_variable(line):
-    with pytest.raises(ValueError, match=r"inputs line 2"):
-        fleet_spec.parse_env(f"OK=1\n{line}\n", "inputs")
-
-
 @pytest.mark.parametrize(
     ("name", "field"),
     [
-        ("NARWHAL_TTFT_S", "set spec.slo.ttftS"),
+        ("NARWHAL_TTFT_S", "spec.slo.ttftS"),
         ("NARWHAL_NODE_2_SSH", "spec.engines.nodes[1].node"),
-        ("NARWHAL_NODE_3_ENGINE_PORT", "set spec.engines.nodes[2].ports.engine"),
-        ("NARWHAL_NIXL_SIDE_CHANNEL_PORT", "set spec.engines.ports.sideChannel"),
-        ("NARWHAL_STAGE_ENGINE_CHECK_TIMEOUT_SECONDS", "set spec.timeouts.stages.engine-check"),
-        ("NARWHAL_NODE_2_GPU_IDS", "set the spec.engines.launch entry NARWHAL_NODE_2_GPU_IDS"),
-        ("NARWHAL_ROUTER_TOKEN", "set routerToken in the secrets file"),
-        ("NARWHAL_LEASE_PATH", "spec.ssh.lease.witnessHost"),
-        ("NARWHAL_WHEEL_SHA256", "the hosts run the release's images"),
+        ("NARWHAL_NODE_3_ENGINE_PORT", "spec.engines.nodes[2].ports.engine"),
+        ("NARWHAL_STAGE_ENGINE_CHECK_TIMEOUT_SECONDS", "spec.timeouts.stages.engine-check"),
+        ("NARWHAL_NODE_2_GPU_IDS", "the spec.engines.launch entry NARWHAL_NODE_2_GPU_IDS"),
+        ("NARWHAL_ROUTER_TOKEN", "routerToken in the secrets file"),
     ],
 )
-def test_retired_names_the_field_that_replaces_each_variable(name, field):
-    [problem] = fleet_spec.retired({name: "1"})
-
-    assert problem.startswith(f"{name} is retired: ")
-    assert field in problem
+def test_field_of_names_the_fleet_field_that_sets_a_variable(name, field):
+    assert field in str(fleet_spec.field_of(name))
 
 
-@pytest.mark.parametrize(
-    "name",
-    ["PATH", "NARWHAL_KUBECTL", "NARWHAL_KUBERNETES_CONTEXT", "NARWHAL_TRIAL_RATE", "NARWHAL_NEW"],
-)
-def test_retired_ignores_workstation_settings_and_unknown_variables(name):
-    assert fleet_spec.retired({name: "1"}) == []
+@pytest.mark.parametrize("name", ["PATH", "NARWHAL_KUBECTL", "NARWHAL_HOSTS", "NARWHAL_NEW"])
+def test_field_of_returns_none_for_a_variable_no_field_sets(name):
+    assert fleet_spec.field_of(name) is None
 
 
 def test_terms_names_the_field_of_each_variable_a_message_names():

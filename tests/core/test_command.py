@@ -48,9 +48,8 @@ def test_json_format_reports_a_missing_subcommand_as_invalid_arguments(capsys):
         (["deploy", "status", "--run", "{tmp}/run"], "deploy status"),
         (["fleet", "status", "--run", "{tmp}/run"], "fleet status"),
         (["dev", "ask", "--run", "{tmp}/run", "hello"], "dev ask"),
-        (["dev", "up"], "narwhal deploy run --target local"),
     ],
-    ids=["diagnostics", "deploy", "fleet", "dev", "retired-dev"],
+    ids=["diagnostics", "deploy", "fleet", "dev"],
 )
 def test_each_subcommand_runs_in_the_package_that_owns_it(tmp_path, capsys, argv, named):
     status = command.main([part.replace("{tmp}", str(tmp_path)) for part in argv])

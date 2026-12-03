@@ -68,7 +68,7 @@ When the manifests are identical, installed-release documents pass validation on
 
 An interface's schema version, including the [command result](../Command-Results.md) envelope, changes when a field is renamed, removed or retyped. The metrics version also changes when an existing series gains a label or counts something different. The handoff version also changes when a standby requires something new of the handoff, as version `2` requires its signature.
 
-Router state handoff version `2` is a handoff that the primary signs under the router control token. It has the fields of version `1`, which release 0.13.0 writes unsigned. A version `2` standby refuses the handoff of a version `1` primary as `incompatible handoff version` and never takes over from it. A router started with `--resume` refuses a version `1` handoff at its state path. Upgrade both routers of a pair together, as [Upgrading from 0.13.0](../operate/04-Upgrade-and-Validate.md#upgrading-from-0130) describes.
+Router state handoff version `2` is a handoff that the primary signs under the router control token. It has the fields of version `1`, which release 0.13.0 writes unsigned. A version `2` standby refuses the handoff of a version `1` primary as `incompatible handoff version` and never takes over from it. A router started with `--resume` refuses a version `1` handoff at its state path. Upgrade both routers of a pair together, as [Upgrading across a handoff-version change](../operate/04-Upgrade-and-Validate.md#upgrading-across-a-handoff-version-change) describes.
 
 Deployment run record version `7`: a version `7` runner reads no earlier record and a release that writes an earlier version refuses a version `7` record. See [Deployment run record](06-Deployment-Runs.md).
 

@@ -21,15 +21,14 @@ from . import target as local_target
 
 
 def add_commands(commands: Any) -> None:
-    """Add `narwhal dev` and its retired subcommands to the root command's subparsers."""
+    """Add `narwhal dev` and its subcommands to the root command's subparsers."""
     dev = commands.add_parser(
         "dev",
         help="Exercise a fleet that narwhal deploy runs on this workstation",
         description="Exercise a fleet that narwhal deploy run --target local runs on this "
         "workstation. ask sends prompts through the router of the fleet. watch shows the role and "
         "load of each engine. demo writes the fleet file, starts the fleet if it is not up and "
-        "shows roles change under load. setup, init, up, verify, status and down are retired. "
-        "Each names the narwhal deploy command that replaces it and exits 2.",
+        "shows roles change under load.",
         epilog="Documentation: https://athrael-soju.github.io/Narwhal/cli/Dev/",
     )
     actions = dev.add_subparsers(dest="action", required=True)
@@ -53,9 +52,6 @@ def add_commands(commands: Any) -> None:
             type=Path,
             default=local_target.DEFAULT_RUN,
             help="the fleet's run directory (default: %(default)s)",
-        )
-        action.add_argument(
-            "--instance", type=Path, help="retired: name the run directory with --run"
         )
         if name == "demo":
             action.add_argument(
@@ -125,14 +121,6 @@ def add_commands(commands: Any) -> None:
                 default=128,
                 help="output token limit of each request (default: %(default)s)",
             )
-    for name, replacement in RETIRED.items():
-        retired = actions.add_parser(
-            name,
-            help=f"Retired: use {replacement}",
-            description=f"Retired. Use {replacement}.",
-            add_help=False,
-        )
-        retired.add_argument("rest", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
 
 
 def check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
@@ -155,11 +143,6 @@ def check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -
 def run(args: argparse.Namespace) -> int:
     """Run the `narwhal dev` action that `args` names."""
     results.set_operation("dev " + args.action)
-    if args.instance is not None:
-        return _refused(
-            args.action,
-            f"--instance is retired; name the run directory with --run {args.instance}",
-        )
     root = args.run.expanduser().absolute()
     results.set_data({"run": str(root)})
     for name in ("instance.json", "lifecycle.json", "fleet.json"):
@@ -231,54 +214,6 @@ def run(args: argparse.Namespace) -> int:
         if results.json_mode():
             raise
         return failure("narwhal", context, exc, 1)
-
-
-def retired(argv: list[str]) -> int | None:
-    """Refuse a retired `narwhal dev` subcommand, naming its replacement. None for any other."""
-    found = _retired_action(argv)
-    return None if found is None else _retired(*found)
-
-
-RETIRED = {
-    "setup": "narwhal deploy init --target local",
-    "init": "narwhal deploy init --target local --template NAME",
-    "up": "narwhal deploy run --target local",
-    "verify": "narwhal deploy run --target local, whose last stage verifies the fleet",
-    "status": "narwhal deploy status --target local",
-    "down": "narwhal deploy down --target local",
-}
-
-
-def _retired_action(argv: list[str]) -> tuple[str, list[str]] | None:
-    """Return a retired `narwhal dev` subcommand and the arguments after it, or None.
-
-    Only the --format option of the root command may come before `dev`.
-    """
-    if "dev" not in argv:
-        return None
-    start = argv.index("dev")
-    if not set(argv[:start]) <= {"--format", "json", "text"} or start + 1 >= len(argv):
-        return None
-    action = argv[start + 1]
-    return (action, argv[start + 2 :]) if action in RETIRED else None
-
-
-def _refused(action: str, message: str) -> int:
-    results.record_error("invalid_input", message)
-    results.set_status("invalid_input")
-    print(f"narwhal: dev {action}: {message}", file=sys.stderr)
-    return 2
-
-
-def _retired(action: str, rest: list[str]) -> int:
-    """Name the command that replaces a retired subcommand, and refuse it."""
-    results.set_operation("dev " + action)
-    replacement = RETIRED[action]
-    if action == "down" and "--remove" in rest:
-        replacement += " --delete"
-    if "--instance" in rest and rest.index("--instance") + 1 < len(rest):
-        replacement += f" --run {rest[rest.index('--instance') + 1]}"
-    return _refused(action, f"narwhal dev {action} is retired; run {replacement}")
 
 
 def _demo(root: Path, args: argparse.Namespace) -> dict:

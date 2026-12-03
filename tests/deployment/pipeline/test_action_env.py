@@ -24,26 +24,30 @@ def args(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("action", "options", "environ", "problem"),
+    ("action", "options", "problem"),
     [
-        pytest.param("run", {}, {"NARWHAL_TTFT_S": "1"}, "no longer reads", id="retired"),
-        pytest.param("status", {}, {}, "--fleet: on SSH hosts", id="attach-ssh"),
-        pytest.param("down", {"target": "kubernetes"}, {}, "--namespace", id="attach-kubernetes"),
-        pytest.param("plan", {}, {}, "narwhal-fleet.yaml, which does not exist", id="no-fleet"),
+        pytest.param("status", {}, "--fleet: on SSH hosts", id="attach-ssh"),
+        pytest.param("down", {"target": "kubernetes"}, "--namespace", id="attach-kubernetes"),
+        pytest.param("plan", {}, "narwhal-fleet.yaml, which does not exist", id="no-fleet"),
     ],
 )
-def test_environment_refuses_inputs_the_action_cannot_read(
-    args, capsys, action, options, environ, problem
-):
-    assert action_env.environment(args(action, **options), environ) is None
+def test_environment_refuses_inputs_the_action_cannot_read(args, capsys, action, options, problem):
+    assert action_env.environment(args(action, **options), {}) is None
     assert problem in capsys.readouterr().err
 
 
-def test_environment_names_each_problem_of_the_fleet_file(args, tmp_path, capsys):
-    (tmp_path / "fleet.yaml").write_text("plain: text\n")
+@pytest.mark.parametrize(
+    "text",
+    ["plain: text\n", "NARWHAL_TTFT_S=1\nNARWHAL_GPU_IDS=0,1\n"],
+    ids=["mapping", "name-value-lines"],
+)
+def test_environment_refuses_a_file_that_is_not_a_fleet_document(args, tmp_path, capsys, text):
+    (tmp_path / "fleet.yaml").write_text(text)
 
     assert action_env.environment(args("plan", fleet=tmp_path / "fleet.yaml"), {}) is None
-    assert "holds no" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "is not a NarwhalFleet document" in err
+    assert "write one with narwhal deploy init" in err
 
 
 def test_environment_attaches_to_the_namespace_the_run_directory_follows(args, tmp_path):
