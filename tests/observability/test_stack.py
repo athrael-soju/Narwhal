@@ -98,8 +98,7 @@ def test_retire_others_removes_the_containers_of_other_projects_of_this_stack(
     rows = [
         f"c1\tnarwhal-observability-default\t{here}",
         f"c2\tnarwhal-observability-old\t{here}",
-        "c3\tobservability\t/home/u/narwhal/tools/observability",
-        "c4\tother\t/srv/other",
+        "c3\tother\t/srv/other",
         "",
     ]
     fp.register(["docker", "ps", fp.any()], stdout="\n".join(rows))
@@ -107,10 +106,8 @@ def test_retire_others_removes_the_containers_of_other_projects_of_this_stack(
 
     compose().retire_others()
 
-    assert removed.last_call.args[3:] == ["c2", "c3"]
-    err = capsys.readouterr().err
-    assert "narwhal-observability-old" in err
-    assert "observability, which ran this stack from /home/u" in err
+    assert removed.last_call.args[3:] == ["c2"]
+    assert "narwhal-observability-old" in capsys.readouterr().err
 
 
 def ps(fp, *ids):

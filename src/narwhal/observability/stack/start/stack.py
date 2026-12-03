@@ -43,8 +43,6 @@ PROJECT_PREFIX = "narwhal-observability-"
 PROJECT_LABEL = "com.docker.compose.project"
 WORKING_DIR_LABEL = "com.docker.compose.project.working_dir"
 LISTED_LABELS = (PROJECT_LABEL, WORKING_DIR_LABEL)
-LEGACY_PROJECT = "observability"
-LEGACY_DIRECTORY = Path("tools") / "observability"
 
 
 def project_name(fleet: str) -> str:
@@ -168,7 +166,7 @@ class ComposeStack:
             project, _, working_dir = rest.partition("\t")
             if not cid or project == self.project:
                 continue
-            if working_dir == directory or _legacy(project, working_dir):
+            if working_dir == directory:
                 retired[cid] = (project, working_dir)
         if not retired:
             return
@@ -256,10 +254,6 @@ class ComposeStack:
             restarting=bool(state.get("Restarting", False)),
             listener=configured_listener(config, service),
         )
-
-
-def _legacy(project: str, working_dir: str) -> bool:
-    return project == LEGACY_PROJECT and Path(working_dir).parts[-2:] == LEGACY_DIRECTORY.parts
 
 
 def config_digest(paths: Sequence[Path]) -> str:
