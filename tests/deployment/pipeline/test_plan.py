@@ -1,4 +1,4 @@
-"""Test `Runner.plan` decisions."""
+"""Test what `Runner.plan` decides without running a stage."""
 
 from __future__ import annotations
 

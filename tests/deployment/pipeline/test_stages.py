@@ -1,4 +1,4 @@
-"""Test stage time limits and the helper supervisor."""
+"""Test stage time limits, the helper supervisor and its evidence."""
 
 from __future__ import annotations
 
