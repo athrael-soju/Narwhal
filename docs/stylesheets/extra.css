@@ -44,16 +44,6 @@
   background: #101a20;
 }
 
-.md-footer-meta__inner {
-  justify-content: center;
-}
-
-.md-copyright {
-  margin: auto;
-  text-align: center;
-  width: 100%;
-}
-
 @media screen and (min-width: 76.25em) {
   [data-md-color-scheme="slate"] .md-nav__title {
     background: transparent;
@@ -246,6 +236,16 @@
 
 .md-footer-meta {
   background: var(--narwhal-ink);
+}
+
+.md-footer-meta__inner {
+  justify-content: center;
+}
+
+.md-copyright {
+  margin: auto;
+  text-align: center;
+  width: 100%;
 }
 
 /* Whole-card links for grid cards */
