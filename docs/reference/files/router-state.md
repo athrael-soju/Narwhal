@@ -18,7 +18,7 @@ Every document on this page starts with `schema` and `schema_version`. For the v
 
 The router writes the handoff at the end of every monitoring pass, after a role change between passes, after each drain, readmission, join and leave request, and when it shuts down while its lease is valid. It writes a temporary file beside the target and renames it over the target. A standby router writes the handoff that it receives from the primary to the same path.
 
-`narwhal-serve --resume` restores the roles, ejections, lifecycle state and counters from the file.
+`narwhal-serve --resume`, or `recovery.resume` in the router fleet file, restores the membership, roles, ejections, lifecycle state and counters from the file.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ The router writes the handoff at the end of every monitoring pass, after a role 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `iid` | string | Engine ID. |
-| `state` | string | State of the engine in its drain. |
+| `state` | string | State of the engine in its drain: `draining`, `drained`, `deadline_exceeded`, `blocked`, `validating` or `active`. |
 | `requested_at` | float | Time of the drain request. |
 | `deadline_at` | float | Drain deadline. |
 | `restart_required` | boolean | Whether the engine must restart before readmission. |
@@ -66,7 +66,7 @@ The router writes the handoff at the end of every monitoring pass, after a role 
 
 ### Signature
 
-The primary sends the handoff to its standby with the header `X-Narwhal-Handoff-Signature: sha256=<hex>`. The value is the HMAC-SHA256, under the control token, of a JSON list of the handoff contract name, `epoch`, `holder` and `at`, a newline and the body. The standby refuses a handoff whose signature does not match, and one whose `schema_version` it cannot read. The file on disk carries no signature.
+The standby reads the handoff from `GET /narwhal/handoff` of the primary, which answers with the header `X-Narwhal-Handoff-Signature: sha256=<hex>`. The value is the HMAC-SHA256, under the control token, of a JSON list of the handoff contract name, `epoch`, `holder` and `at`, a newline and the body. The standby refuses a handoff whose signature does not match, and one whose `schema_version` it cannot read. The file on disk carries no signature.
 
 ## Lease file
 
@@ -94,7 +94,7 @@ The lease directory can also hold `.<name>.<pid>.<hex>.tmp` and `.<name>.<pid>.<
 | | |
 | --- | --- |
 | Schema | `narwhal.witness-lease`, version 1 |
-| Path | `narwhal-witness --state`. On SSH hosts, `witness/lease.json` in the directory of the run on the witness host. See [Run directory](run-directory.md). |
+| Path | `narwhal-witness --state`. On SSH hosts, `~/Narwhal-deploy/<run_id>/witness/lease.json` on the witness host. See [Run directory](run-directory.md). |
 | Written by | The lease witness |
 
 The witness writes and syncs the file before it answers each grant of a new epoch, each grant with a changed TTL and each release. A renewal does not write it.
@@ -117,7 +117,7 @@ For the witness routes, see [Witness routes](../http-api/witness.md).
 | Schema | `narwhal.lifecycle`, version 1 |
 | Returned by | `/narwhal/lifecycle` and the drain and readmit routes. See [Control routes](../http-api/control.md). |
 
-The router builds the document on each request and does not write it to disk. Local fleets and diagnostic bundles save copies of it.
+The router builds the document on each request and does not write it to disk. Diagnostic bundles and the router stages of `narwhal deploy run` save copies of it.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -150,7 +150,7 @@ Each entry of `engines` holds these fields:
 | `old_process_start`, `new_process_start` | float or null | Process starts before and after the restart. |
 | `checks` | list of strings | Validation checks that the engine passed. |
 | `error` | string | Latest error. |
-| `relaunch` | boolean | Whether validation blocked the engine with fabric failures only, so that a relaunch of the engine can clear them. |
+| `relaunch` | boolean | Whether validation blocked the engine with fabric failures only and the engine needs no restart, so that a relaunch of the engine can clear them. |
 
 ## Membership document
 

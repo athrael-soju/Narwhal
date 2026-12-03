@@ -80,7 +80,7 @@ A backend can add fields of its own to the record.
 | | |
 | --- | --- |
 | Schema | `narwhal.directed-kv-evidence`, version 1 |
-| Written by | `narwhal-check --evidence-out PATH` after a full-mesh preflight. The `preflight` stage on SSH hosts writes `preflight-evidence.json`. |
+| Written by | `narwhal-check --evidence-out PATH` after a full-mesh preflight. The `preflight` stage writes `preflight-evidence.json`. |
 | Read by | `narwhal-check --verify-evidence PATH` |
 
 See [Running preflight and calibration](../../measure/preflight.md).
@@ -96,7 +96,7 @@ See [Running preflight and calibration](../../measure/preflight.md).
 | `repeats` | integer | Transfers of each pair, at least 1. |
 | `pairs` | list | One record for each transfer. |
 | `failed`, `skipped` | list of strings | Failed and skipped gates of the preflight. |
-| `hca_unchecked` | list | Same-host pairs whose HCA traffic was not checked. |
+| `hca_unchecked` | list of strings | Engines with a same-host peer whose HCA has no counter files. Their same-host KV traffic was not checked. |
 | `status` | string | `passed` when `failed` and `skipped` are empty, `failed` otherwise. |
 
 Each record of `pairs` holds these fields:
@@ -114,7 +114,7 @@ Each record of `pairs` holds these fields:
 | `transfer_seconds` | float | Increase of the consumer's transfer time, above zero. |
 | `output_tokens` | integer | Tokens that the consumer produced. |
 | `hca_transmitted_bytes` | integer | Bytes that left the producer's HCA port during a same-host transfer. |
-| `failure_kind`, `error` | string | Kind and text of a failure: `deadline_exceeded`, `request_deadline_exceeded` or `transfer_failed`. |
+| `failure_kind`, `error` | string | Kind and text of a failure: `deadline_exceeded`, `request_deadline_exceeded` or `transfer_failed`. A failure outside the transfer holds only `error`. |
 
 A passed record also holds the handoff parameters that the connector reports for diagnostics.
 
@@ -131,9 +131,13 @@ Each process snapshot holds `iid`, `engine_version`, `process_start_time_seconds
 | `schema_version` | integer | `1`. |
 | `sizing` | string | `runtime_padded_page_upper_bound`. |
 | `image` | string | Engine image of the launch plan. |
+| `expected_packages` | object | Pinned package versions of the launch plan. |
+| `revision` | string | Deployment revision of the launch plan. |
 | `model_config_sha256` | string | SHA-256 of the model configuration. |
 | `launch_config_sha256` | string | SHA-256 of the launch settings of the engine. |
 | `plan_sha256` | string | SHA-256 of the launch plan. |
+| `launcher_sha256` | string | SHA-256 of the launcher of the plan. |
+| `cache_capture_sha256` | string | SHA-256 of the cache capture hook. Written by a capture from a serving engine. |
 | `ranks` | list | One entry for each tensor-parallel rank: `rank`, `layers` and, when the engine names one, `kv_cache_layout`. |
 | `ranks[].layers` | list | One entry for each cache layer: `layer`, `block_tokens`, `page_bytes` and `extra_blocks`. |
 
@@ -169,7 +173,7 @@ Engines with equal static inputs and equal cache geometry form one cache group a
 | `inputs` | object | Static inputs: `image_id`, `model_config_sha256`, `accelerator`, `tensor_parallel_size`, `gpu_visibility_env`, `runtime` and `transport`. |
 | `runtime_source`, `runtime_source_sha256` | string | Path and SHA-256 of the runtime observation of the engine. |
 | `launch`, `launch_sha256` | string | Path and SHA-256 of the role's launch file. |
-| `geometry_source`, `geometry_source_sha256` | string | Path and SHA-256 of the cache layout or the transfer record. |
+| `geometry_source`, `geometry_source_sha256` | string | Path and SHA-256 of the cache layout or the transfer record. Written when the engine has a geometry. |
 | `geometry` | object or null | `kind` is `cache_layout` with the `ranks` of the layout, or `transfer_record` with `series`, `prompt_tokens` and `payload_bytes_per_handoff`. |
 | `group` | string | ID of the engine's group. |
 
@@ -253,7 +257,7 @@ The stage reuses a retained sample when the link record is unchanged and every v
 | `source_route`, `destination_route` | string | Route of each host to the other, as JSON text. |
 | `transport` | string | `ucx_tcp` or `ucx_rdma`. |
 | `tool_version` | string | Versions of the test tool on the two hosts, joined by ` / `. |
-| `test_parameters` | object | Over TCP: `port`, `parallel`, `omit_s` and `duration_s`. Over RDMA: `port`, the device, port, GID index and GID of each side, `roce_mode`, `message_bytes` and `duration_s`. |
+| `test_parameters` | object | Over TCP: `port`, `parallel`, `omit_s` and `duration_s`. Over RDMA: `port`, `source_device`, `source_port`, `source_gid_index`, `source_gid`, the same four `destination_` fields, `roce_mode`, `message_bytes` and `duration_s`. |
 
 The link fingerprint is the SHA-256 of the link record in canonical JSON.
 

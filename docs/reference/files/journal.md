@@ -8,11 +8,12 @@ The router appends one JSON object per line to its request journal: a metadata r
 
 ## Path
 
-`narwhal-serve --journal PATH` sets the file. Without the option, the router writes `journal.jsonl` in the directory of the profile store that `profiles.path` names in the [router fleet file](../configuration/router-fleet-file.md).
+`narwhal-serve --journal PATH` sets the file. Without the option, the router writes `journal.jsonl` beside the profiles file that `profiles.path` names in the [router fleet file](../configuration/router-fleet-file.md).
 
 | Target | Journal file |
 | --- | --- |
-| SSH hosts | `journal.jsonl` in the attempt directory of the `router-start` stage on each router host. `router.json` of that stage records the path in `journal`. |
+| SSH hosts | `journal.jsonl` in the attempt directory of the `router-start` stage, under `~/Narwhal-deploy/<run_id>/` on each router host. The `journal` field of that stage's `router.json` records the path relative to `~/Narwhal-deploy/<run_id>/`. |
+| Kubernetes | `/narwhal-router/journal.jsonl` in each router pod, on the `router-state` volume. |
 | Local | `journal.jsonl` in the `run-<id>` directory of the [run directory](run-directory.md). |
 
 The router creates the parent directory, opens the file for appending and writes each row as it happens. It never rotates or truncates the file.
@@ -56,7 +57,7 @@ The router writes one request row when a client request ends, whatever its outco
 | `ttft_s` | float or null | Time from arrival to the end of prefill. The router compares it with `slo.ttft_s`. |
 | `tpot_s` | float or null | Time from the end of prefill to the last token, divided by `output_len - 1`. Null for fewer than two output tokens. |
 | `first_byte_s` | float or null | Time from arrival to the first output token. |
-| `decode_tpot_s` | float or null | Time from the first to the last output token, divided by `output_len - 1`. |
+| `decode_tpot_s` | float or null | Time from the first to the last output token, divided by `output_len - 1`. Null for fewer than two output tokens. |
 | `queue_wait_s` | float | Time waited in all queues. |
 | `queue_waits` | object | Time waited in each of the `admission`, `prefill` and `decode` queues. A stage the request never waited in is null. |
 | `admission_price` | object or null | Latest TTFT price that admission computed. See [Admission price](#admission-price). |
@@ -115,6 +116,8 @@ For the status codes and error types of each outcome, see [Completion routes](..
 | `elapsed_s` | float | Time since arrival when the router priced the request. |
 | `handoff_s` | float | KV handoff time that the scheduler adds. |
 | `price_s` | float or null | Placement price plus `elapsed_s` plus `handoff_s`. Null when no engine has a price. |
+| `slot_wait_s` | float | Projected wait for a decode slot. Written when the decode admission check ran. |
+| `slot_headroom_s` | float | Headroom that the decode check added to `slot_wait_s`. `0.0` when `slot_wait_s` is zero. Written with `slot_wait_s`. |
 
 ### Attempt failures
 
@@ -158,9 +161,9 @@ Each event row holds `event`, the time `at` and the fields of its event. `at` is
 | `engine_lifecycle` | `action` and the fields in [Lifecycle actions](#lifecycle-actions) | A drain, restart, readmission, join or leave changes state. |
 | `engine_ejected` | `iid`, `cause` | The router removes an engine from placement. |
 | `engine_readmitted` | `iid`, `evidence` | An ejected engine returns to placement. |
-| `engine_hold_started` | `iid`, `kind`, `duration_s` | A hold starts. `kind` is the hold kind. `duration_s` is null for a hold that lasts until inference verification. |
+| `engine_hold_started` | `iid`, `kind`, `duration_s` | A hold starts. `kind` is `timed`, or `inference` for a hold that lasts until inference verification. `duration_s` is null for an `inference` hold. |
 | `engine_hold_ended` | `iid`, `kind`, `cause`, `held_s` | A hold ends. |
-| `engine_probe` | `iid`, `kind`, `outcome` and, for some outcomes, `reason`, `prefill_class` or `decode_class` | A verification probe of a suspect engine ends. `kind` is `verify_health` or `verify_inference`. |
+| `engine_probe` | `iid`, `kind`, `outcome` and the fields below | A verification probe of a suspect engine ends. `kind` is `verify_health` or `verify_inference`. |
 | `below_floor` | `live_prefill`, `min_prefill`, `ejected`, `quarantined` | Live prefill engines fall below `min_prefill`. |
 | `below_floor_recovered` | `duration_s`, `live_prefill`, `min_prefill` | Live prefill engines reach `min_prefill` again. |
 | `decode_floor_restored` | `iid`, `live_decode`, `min_decode` | The router moves a prefill engine to decode to restore `min_decode`. |
@@ -168,6 +171,13 @@ Each event row holds `event`, the time `at` and the fields of its event. `at` is
 | `monitoring_stage_failure` | `stage`, `class`, `consecutive` | A stage of the monitoring pass raises. `class` is the exception class. |
 | `monitoring_degraded` | `stage`, `class`, `core_consecutive` | Consecutive failed monitoring passes reach the failure limit. |
 | `monitoring_recovered` | | A monitoring pass succeeds after monitoring was degraded. |
+
+A `verify_health` probe has the `outcome` `passed`, `failed` or `inconclusive`. A `verify_inference` probe has `passed`, `failed`, `inconclusive`, `unavailable`, `producer_failed` or `consumer_failed`, and adds these fields:
+
+- **`producer`, `recorded_producer`**: The prefill engine of the probe and the one recorded for the suspect, when the suspect is probed as a decode engine.
+- **`consumer`**: The decode engine of the probe, when the suspect is probed as a prefill engine.
+- **`reason`**: `no_producer` or `no_consumer`, when no live peer was available.
+- **`prefill_class`, `decode_class`, `producer_class`, `consumer_class`**: The failure class of each failed leg.
 
 For ejections, holds and probes, see [Engine health](../../concepts/engine-health.md). For controller decisions, see [Role control](../../concepts/role-control.md).
 

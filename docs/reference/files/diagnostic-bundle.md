@@ -100,7 +100,7 @@ Each row of `sources` holds these fields:
 | `error` | The read failed. |
 | `write_error` | The bundle file could not be written. |
 
-The command exits with status 0 for a `success` bundle and 3 for a `partial` one.
+The command exits with status 0 for a `success` bundle and 3 for a `partial` one. It exits with status 2, and writes no manifest, when an option is invalid, `--out` exists or its parent is missing, and with status 4 on another file system error.
 
 ## Redaction
 
@@ -125,11 +125,11 @@ In text, it removes:
 - Each known secret
 - The user and password of an `http` or `https` URL
 - The value after `Bearer` and after `Basic`
-- The value of a `key`, `token`, `password`, `secret` or `credential` query parameter
+- The value of an `api_key`, `api-key`, `apikey`, `token`, `password`, `secret` or `credential` query parameter
 - The value of an assignment whose name ends in `key`, `token`, `password`, `passwd`, `secret`, `credential` or `authorization`, except a decimal number
 - Everything from the first credential word followed by `:` or `=` to the end of the string
 
-A source that is not one JSON document is redacted line by line. Each line that parses as JSON follows the JSON rules. On the first other line that holds a credential assignment, the command cuts the line there and drops the rest of the source.
+A source that is not one JSON document is redacted line by line. Each line that parses as JSON follows the JSON rules. On the first other line that holds a credential word followed by `:` or `=`, or request content when the bundle excludes it, the command cuts the line there and drops the rest of the source.
 
 ### Request content
 

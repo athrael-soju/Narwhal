@@ -12,7 +12,7 @@ description: Fields of profiles.json, its .samples.json sidecar, first-token-cal
 | --- | --- |
 | Schema | `narwhal.profiles`, version 1 |
 | Path | `profiles.path` of the [router fleet file](../configuration/router-fleet-file.md), or `narwhal-profile --out` |
-| Written by | `narwhal-profile`, once for each profile that it adds. See [Profiling engines](../../measure/profiling.md). |
+| Written by | `narwhal-profile`, once for each profile that it adds. See [Profiling engines](../../measure/profiling.md). The `profile` stage of a local fleet whose engines start directly writes nominal rows. |
 | Read by | The router, `narwhal-check` and `narwhal-profile` |
 
 | Field | Type | Meaning |
@@ -25,7 +25,7 @@ A reader rejects any other top-level field, a non-finite number, an unknown row 
 
 ### Profile row
 
-`iid`, `ttft_a`, `ttft_b`, `ttft_c`, `tpot_slope` and `tpot_intercept` are required. Every other field is optional and is `null` when unset, unless the table says otherwise. Integer fields are at least 1.
+`iid`, `ttft_a`, `ttft_b`, `ttft_c`, `tpot_slope` and `tpot_intercept` are required. Every other field is optional and is `null` when unset, unless the table says otherwise. Integer fields are at least 1, and every other number is zero or greater. Each `min` field is at most its `max` field.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ A reader rejects any other top-level field, a non-finite number, an unknown row 
 
 The nine `cached_*` fields are set together. The six `colocated_*` fields are set together.
 
-The row gives these predictions, with `x` the prompt length in tokens, `p` the cached prefix and `s` the uncached suffix:
+The row gives these predictions, with `x` the prompt length in tokens raised to at least `prefill_min_tokens`, `p` the cached prefix and `s` the uncached suffix. A negative prediction counts as zero:
 
 ```text
 prefill_time(x)       = ttft_a * x^2 + ttft_b * x + ttft_c + split_step(x)
@@ -69,9 +69,9 @@ The cached prediction applies only inside the measured prefix and suffix ranges.
 
 ## `profiles.samples.json`
 
-The sample sidecar holds the measurements behind the store. Its path is the store path with the suffix `.samples.json`. It has no `schema` field. `narwhal-profile` refuses to merge or copy a store row that has no matching `profile` in the sidecar.
+The sample sidecar holds the measurements behind the store. Its path is the store path with its suffix replaced by `.samples.json`. It has no `schema` field. `narwhal-profile` refuses to merge or copy a store row that has no matching `profile` in the sidecar.
 
-A live sweep and `--copy-from` write `method_version` 2:
+A live sweep, `--refit-samples` and `--copy-from` write `method_version` 2:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -80,6 +80,7 @@ A live sweep and `--copy-from` write `method_version` 2:
 | `model` | string | Served model name. Written by a live sweep. |
 | `sweep` | object | Sweep that was asked for: `prefill_lens`, `decode_concurrency`, `decode_tokens`, `prefill_repeats`, `decode_input_lens`, `decode_repeats`, `cached_prefix_lens`, `cached_suffix_lens`, `cached_repeats`, and `warmup_requests` when above zero. Written by a live sweep. |
 | `observation_timeout_s` | float or null | Observation timeout of the sweep. Written by a live sweep. |
+| `prefill_refit_source` | string | Sidecar whose prefill samples `--refit-samples` refitted. Written by a refit, which keeps the other fields of that sidecar. |
 | `engines` | object | Evidence of each engine, by engine ID. |
 
 Each entry of `engines` holds these fields:
@@ -95,7 +96,7 @@ Each entry of `engines` holds these fields:
 | `prefill_fit_points`, `prefill_fit_mape`, `prefill_block_tokens` | list, float, integer or null | Points, error and block size of the cold prefill fit. |
 | `decode`, `decode_intervals` | list | Decode samples and the token intervals behind them. |
 | `decode_skipped` | list | Decode points that were skipped. Written when any were. |
-| `prefix_cache_hit_tokens` | integer | Prefix cache hits observed during the cold sweep. |
+| `prefix_cache_hit_tokens` | integer or null | Prompt tokens served from the prefix cache during the cold sweep. Null when the engine exports no hit counter. |
 | `prefill_share` | object | `samples` with `slowdown` and `max_share`, or with the `reason` the share was left unfitted. |
 | `cached_prefill` | object | `samples` with the cached fit, or with the `reason` the engine kept a cold fit. |
 | `colocated_load` | object | Neighbour load of a shared-device measurement. |
@@ -142,18 +143,18 @@ Each entry of `groups` holds `producer`, `consumer`, `target_input_tokens`, `act
 candidate_deadline_s = max(maximum_seconds, 1.2 * p99_seconds) + 0.5
 ```
 
-Each entry of `attempts` holds `producer`, `consumer`, `target_input_tokens`, `requested_output_tokens`, `attempt`, `round` and `status`. An attempt that reached the engines also holds `actual_input_tokens`, `prefill_seconds` and `first_token_seconds`.
+Each entry of `attempts` holds `producer`, `consumer`, `target_input_tokens`, `requested_output_tokens`, `attempt`, `round` and `status`. An attempt that reached the engines also holds `actual_input_tokens`, `prefill_seconds` and `first_token_seconds`. `status` is `completed`, `request_expired`, `observation_expired`, `failed_sizing`, `failed_prefill` or `failed_transfer`. A failed attempt also holds `error`.
 
 `status` is `complete` when `samples_per_group` is at least 100, no group is unmeasured, every attempt of every group completed, no engine process changed, every generation was read, and the candidate deadline is below `serving.request_timeout_s`.
 
-A reader accepts the file when it is `complete`, its model, contract fingerprint and engine URLs match the fleet, it covers every directed pair at every prompt length, its group values match its attempts, and `engine.first_token_timeout_s` is above `candidate_deadline_s`.
+A reader accepts the file when it is `complete`, its model, contract fingerprint and engine URLs match the fleet, it covers every directed pair at every prompt length, its group values match its attempts, and `engine.first_token_timeout_s` is above `candidate_deadline_s`. The router and `narwhal-check` also require the process generation of each running engine to equal its entry in `generations`.
 
 ## `profiling-limits.json`
 
 | | |
 | --- | --- |
 | Schema | `narwhal.profiling-limits`, version 1 |
-| Path | `runs/deployment/profiling-limits.json` on each router host of an SSH fleet. See [Run directory](run-directory.md). |
+| Path | `~/Narwhal-deploy/<run_id>/runs/deployment/profiling-limits.json` on each router host of an SSH fleet, and `package/profiling-limits.json` in the attempt directory of the Kubernetes `discover` stage. See [Run directory](run-directory.md). |
 | Written by | The `roles` stage on SSH hosts and the `discover` stage on Kubernetes |
 | Read by | `narwhal-profile --limits` |
 

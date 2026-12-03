@@ -37,6 +37,7 @@ The stage refuses a trial before it offers load in these cases:
 
 - `checked.json` of an engine does not show `prefix_caching` as `false`.
 - `input_tokens` or `output_tokens` is outside the profiled range of an engine, or the two together exceed its `decode_max_kv_tokens`. See [Profile and calibration files](profiles.md#profile-row).
+- The profile store of the `fleet-limits` stage holds no profiles.
 
 ## Files of the `trial` stage
 
@@ -51,7 +52,7 @@ The stage writes these files to its attempt directory in the [run directory](run
 | `workload.log` | Log of `load_trial prepare`. |
 | `rate-<rate>/` | Output of `load_trial run` at one rate, with the three reconciliation files. `<rate>` is the rate in `%g` form. |
 | `rate-<rate>.log` | Log of `load_trial run` at that rate. |
-| `rate-<rate>-samples-before.json` | Router samples, written only when no single router controlled the fleet before the rate. |
+| `rate-<rate>-samples-before.json` | Router samples, written only for a router pair when no single router controlled the fleet before the rate. |
 | `series.json` | Prometheus query, samples and verdict of each required series. |
 | `host/ring.json` | Result of `narwhal-check --ring --format json` on the primary router host after the load. |
 
@@ -110,7 +111,7 @@ Both commands write `manifest.json` first.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `host` | string | Host name of the client. |
-| `narwhal_version`, `revision`, `source_sha256` | string | Version, `git describe` output and source digest of the Narwhal build. |
+| `narwhal_version`, `revision`, `source_sha256` | string | Version, `git describe` output and source digest of the Narwhal build. `revision` is null outside a Narwhal checkout. |
 | `helper_sha256` | string | SHA-256 of the `load_trial` module file. |
 | `python`, `httpx` | string | Versions of Python and httpx. |
 | `command` | list of strings | Command line. |
@@ -137,7 +138,7 @@ Both commands write `manifest.json` first.
 | `prefix_tokens` | integer | Shared-prefix workload only: tokens of the prefix, at least 1 and below `input_tokens`. |
 | `families` | integer | Shared-prefix workload only: number of distinct prefixes. `0` gives every prompt its own prefix. |
 
-Each request is a streamed `/v1/completions` call whose prompt is a list of `input_tokens` token IDs, with `max_tokens` and `min_tokens` set to `output_tokens`, `ignore_eos` true and temperature 0. A `synthetic-token-length` prompt draws each token with `random.Random(seed + sequence).choice(token_pool)`.
+Each request is a streamed `/v1/completions` call whose prompt is a list of `input_tokens` token IDs, with `max_tokens` and `min_tokens` set to `output_tokens`, `ignore_eos` true, `add_special_tokens` false, `return_token_ids` true, usage in the stream and temperature 0. A `synthetic-token-length` prompt draws each token with `random.Random(seed + sequence).choice(token_pool)`. A `shared-prefix-token-ids` prompt is a prefix of `prefix_tokens` tokens and a suffix, each drawn from the pool with the seeds that `recipe` names.
 
 ### Files of `run`
 
@@ -175,11 +176,13 @@ Each request is a streamed `/v1/completions` call whose prompt is a list of `inp
 | `batched_token_events` | integer | Events that carried more than one token. Written when any did. |
 | `input_tokens` | integer or null | Prompt tokens that the usage of the stream reports. |
 | `ttft_s` | float or null | Seconds from the start of the request to the first token. |
-| `tpot_s` | float or null | Seconds from the first to the last token, divided by `output_tokens - 1`. |
+| `tpot_s` | float or null | Seconds from the first to the last token, divided by `output_tokens - 1`. Null for fewer than two tokens. |
 | `elapsed_s` | float | Duration of the request. |
-| `error` | string | Error text of a failed request. |
+| `error` | string | Error text of a failed request, at most 4096 characters. |
 | `error_body` | string | First 4096 characters of an error response or a stream error. |
-| `invalid_token_event` | object | Keys of a stream event that carried no token IDs. |
+| `invalid_token_event` | object | `choice_keys`: the keys of each choice of a stream event that carried no token IDs. |
+
+A `client_schedule_miss` record holds only `sequence`, `client_rid`, `scheduled_mono`, `scheduled_at`, `schedule_lag_s`, `sent`, `outcome`, `status`, `output_tokens`, `ttft_s` and `tpot_s`.
 
 | `outcome` | Meaning |
 | --- | --- |
@@ -215,4 +218,4 @@ Each request is a streamed `/v1/completions` call whose prompt is a list of `inp
 | `client_cpu_s` | float | CPU seconds of the client process during the load. |
 | `client_max_rss_kib` | integer | Peak resident memory of the client process. |
 
-`run` exits with status 0 when `candidate_pass` is true and with status 2 otherwise.
+`run` exits with status 0 when `candidate_pass` is true and with status 2 otherwise. Both commands exit with status 1 on an error and with status 130 on an interrupt.

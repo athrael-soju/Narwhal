@@ -16,6 +16,8 @@ A run directory holds the run record of one fleet and the evidence that each dep
 | Kubernetes | `.narwhal/runs/<namespace>`, where `<namespace>` is `metadata.namespace` |
 | Local | `runs/dev` |
 
+When the fleet file sets no valid fleet name or namespace, the default on SSH hosts and Kubernetes is `.narwhal/runs/first-fleet`.
+
 A run directory serves one target. The runner refuses a directory that holds files but no run record, and a record of another target.
 
 ## Common layout
@@ -48,6 +50,7 @@ The run directory is on the workstation.
 | --- | --- |
 | `deployment-status.json` | The deployment status document. |
 | `live/<instance>/<host>.log` | SSH log of the live probes that `plan`, `status` and `run` make outside a stage. |
+| `logs/<host>.log` | SSH log of `narwhal deploy shell --run`. |
 | `stages/.../attempt-<n>/logs/<host>.log` | SSH log of every command that the attempt ran on a host. |
 
 Each host holds the files of the run under `Narwhal-deploy/<run id>/` in the home directory of the SSH user:
@@ -116,16 +119,16 @@ The run directory on the workstation follows one fleet. The `narwhal deploy` com
 | `live/` | Logs of live probes. |
 | `run.json`, `stages/` | Copied from the state volume. |
 
-`run.lock`, `run.salt` and `credential.json` never leave the state volume.
+`run.lock`, `run.salt`, `credential.json` and `controller-key-check.json` never leave the state volume.
 
-The run directory on the state volume also holds `deployment-status.json`.
+The run directory on the state volume also holds `deployment-status.json`, `model-tree.json` with the checkpoint tree digest that the first `discover` pinned, and `stale-inventory.json`.
 
 ### Files of each stage
 
 | Stage | Files in the attempt directory |
 | --- | --- |
 | `access` | `access.json` |
-| `discover` | `inspection/` with `topology.json`, `<role>.json` and `<role>-checkpoint.json`; `config/` with `fleet.json`, `engine-launch.json`, `engine-launch.sources.json`, `deployment.env` and `topology.env`; `package/` with `fleet.json`, `profiling-limits.json` and, for each node, `.env.<role>` and `engine-launch.<role>.json` |
+| `discover` | `inspection/` with `topology.json`, and for each role `<role>.json`, `<role>-checkpoint.json` and `<role>/` with the files of its inspection Job; `config/` with `fleet.json`, `engine-launch.json`, `engine-launch.sources.json`, `deployment.env` and `topology.env`; `package/` with `fleet.json`, `profiling-limits.json` and, for each node, `<node>/` with `.env.<role>`, `engine-launch.<role>.json` and the helper scripts |
 | `engine-prepare` | `launch/` with `launch.json` and `kubernetes.json` |
 | `install` | `objects.json`, the applied objects with their credentials redacted; `statefulset.json` |
 | `engine-start` | `pod.json` |
@@ -135,11 +138,13 @@ The run directory on the state volume also holds `deployment-status.json`.
 | `cache-groups` | `cache-groups.json` |
 | `fabric-budget` | `budget/` |
 | `fabric-edge` | `edge-results.json`, `edge/` |
-| `attest-capture` | `attestation/` with `engine-attestation.json` |
+| `attest-capture` | `attestation/` with `engine-attestation.json` and the captures behind it |
+| `sidecar-verify` | `verify/`, the sidecar's verification evidence |
 | `finalize-fleet` | `host/fleet.json` |
 | `profile`, `calibrate` | `host/` |
 | `fleet-limits` | `fleet.json` with the profile and calibration files |
-| `router-start` | `objects.json`, `router.json` |
+| `preflight` | `host/preflight-evidence.json` |
+| `router-start` | `objects.json`, `router.json`, `router/` with the router's responses, and `readmit/` when the routers readmit restarted engines |
 
 A stage that runs a gate Job keeps the Job's log in `logs/<job>.log`.
 
@@ -154,6 +159,7 @@ A stage that runs a gate Job keeps the Job's log in `logs/<job>.log`.
 | `lifecycle.lock` | | Lock of the fleet's lifecycle commands. |
 | `instance.json`, `template.json`, `fleet.json`, `engine-launch.json` | `deploy run` | Resolved settings of the instance, the dev template, the router fleet file and the engine launch file. |
 | `lifecycle.json` | `deploy run`, `deploy down` | State of the fleet: `schema_version`, the current `run` directory, `phase` and the started `processes`. |
+| `router-token` | `deploy run` | Router control token, written when `NARWHAL_ROUTER_TOKEN` is unset. |
 | `run-<id>/` | `deploy run` | Files of one start. |
 
 A `run-<id>` directory holds these entries:
@@ -173,11 +179,13 @@ A fleet of llama.cpp engines deletes its earlier `run-<id>` directories when it 
 | --- | --- |
 | `package` | `fleet.json`, and `<engine>.selected.json` for each launched engine |
 | `engine-prepare` | `<engine>/`, the launch directory with `launch.json` |
-| `engine-start` | `<name>.log` and `<name>.command.json` of each process; `slot-files/` for llama.cpp engines |
-| `attest-capture` | The attestation is in the launch directory of the engine |
+| `engine-check` | `<engine>.log`, `<engine>.command.json` |
+| `engine-start` | `native-start.log` or `native-start-shared.log`, with its `.command.json`. For llama.cpp engines, `<engine>.log` and `<engine>.command.json` of each engine and `slot-files/` |
+| `attest-capture` | `attest-<number>.log` and `attest-<number>.command.json` when the stage captured the attestation. The attestation is in the launch directory of the engine |
+| `sidecar-start` | `sidecar-<number>.log`, `sidecar-<number>.command.json` |
 | `finalize-fleet` | `fleet.json` |
-| `profile` | `fleet.json`, `profiles.json` |
+| `profile` | `fleet.json`, `profiles.json`. For launched engines, also `profile-<p>p<d>d.fleet.json` and `profiles-<p>p<d>d.json` for each measured split of prefill and decode engines, with the log and command record of each run |
 | `router-start` | `router.log`, `router.command.json` |
-| `verify` | `routed.json` for llama.cpp engines. Otherwise `kv.json`, `completion.json` and `<name>-metrics.txt` |
+| `verify` | `routed.json` for llama.cpp engines. Otherwise `kv.json`, `preflight.log`, `preflight.command.json`, `completion.json` and `<name>-metrics.txt` |
 
 `narwhal deploy down --target local --delete` deletes the whole directory.

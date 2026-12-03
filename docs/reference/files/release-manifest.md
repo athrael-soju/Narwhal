@@ -14,7 +14,7 @@ A release manifest pins the container images and the Helm chart of one Narwhal r
 | Published at | `https://github.com/athrael-soju/Narwhal/releases/download/v<version>/` |
 | Size limit | 1 MiB for the manifest and for the bundle |
 
-`narwhal deploy` reads the manifest from the GitHub release of `spec.release.version` over HTTPS, or from the file that `--release-manifest` names. It refuses a redirect to a URL that is not HTTPS.
+`narwhal deploy plan` and `narwhal deploy run` read the manifest from the GitHub release of `spec.release.version` over HTTPS, or from the file that `--release-manifest` names. The download refuses a redirect to a URL that is not HTTPS. On Kubernetes, the controller reads the manifest from the chart value `releaseManifest`.
 
 ## Fields
 
@@ -25,7 +25,7 @@ A release manifest pins the container images and the Helm chart of one Narwhal r
 | `version` | yes | string | Release version, `MAJOR.MINOR.PATCH`. |
 | `images` | yes | object | The six images of the release, by name. |
 | `engines` | no | object | Tested engine image of each backend, by backend name. |
-| `charts` | no | object | Charts of the release, by name. The only name is `narwhal`. |
+| `charts` | yes | object | Charts of the release, by name. It holds the one name `narwhal`. |
 
 A reader rejects any other top-level field.
 
@@ -33,7 +33,7 @@ A reader rejects any other top-level field.
 
 | Name | Image |
 | --- | --- |
-| `narwhal` | Narwhal image that runs the routers and the controller. |
+| `narwhal` | Narwhal image that the Helm chart runs. |
 | `narwhal-host` | Host image that runs the stage commands on SSH hosts. |
 | `haproxy` | HAProxy load balancer. |
 | `prometheus` | Prometheus. |
@@ -63,15 +63,19 @@ Each entry of `charts` holds these fields and no other:
 
 ## Checks
 
-A NarwhalFleet pins a manifest in `spec.release`. See [NarwhalFleet](../configuration/narwhalfleet.md). `narwhal deploy` applies these checks in order and stops at the first that fails:
+A NarwhalFleet pins a manifest in `spec.release`. See [NarwhalFleet](../configuration/narwhalfleet.md). `narwhal deploy plan` and `narwhal deploy run` apply these checks in order and stop at the first that fails:
 
 1. `--release`, when given, equals `spec.release.version`.
 2. The SHA-256 of the manifest bytes equals `spec.release.manifestSha256`.
 3. The manifest parses and passes the field rules above.
 4. `version` equals `spec.release.version`.
-5. The signature verifies. `narwhal deploy` checks the signature for the SSH target.
+5. The signature verifies. `plan` and `run` check the signature for the SSH target only.
 
 When `spec.release` is unset and the command line names a manifest, the command stops and prints the `version` and `manifestSha256` to set.
+
+`narwhal deploy init` for the SSH target reads the manifest of `--release`, or of the installed Narwhal version, and stops when the `version` of the manifest differs from the installed version. It checks the signature and writes `spec.release` to the fleet file.
+
+The controller applies checks 2 to 4 to the `releaseManifest` value. For the image checks of the controller, see [Verifying a release](../../deploy/release.md).
 
 ## Signature
 
@@ -88,4 +92,4 @@ cosign verify-blob narwhal-release-manifest.json \
 
 The check passes when `cosign` exits with status 0. The signing certificate must name the `release.yml` workflow of the Narwhal repository on `main`, issued by the GitHub Actions OIDC issuer.
 
-`--skip-signature-check` needs `--release-manifest`. It deploys that file without this check and prints a note. The digest check against `spec.release.manifestSha256` still applies.
+`--skip-signature-check` applies to the SSH target only and needs `--release-manifest`. `init`, `plan` and `run` then read that file without this check and print a note. The digest check against `spec.release.manifestSha256` still applies.

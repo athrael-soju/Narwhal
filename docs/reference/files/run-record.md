@@ -4,17 +4,17 @@ description: Every field of the narwhal.deployment-run record in run.json and of
 
 # Run record and deployment status
 
-`narwhal deploy run` records every stage attempt in `run.json` of the run directory and summarises the run in `deployment-status.json`. This page lists the fields of both documents. For the other files of a run, see [Run directory](run-directory.md). For when a stage runs again, see [Deployment stages and reuse](../../concepts/deployment-stages.md).
+`narwhal deploy run` records every stage attempt in `run.json` of the run directory. On SSH hosts and on Kubernetes it also summarises the run in `deployment-status.json`. This page lists the fields of both documents. For the other files of a run, see [Run directory](run-directory.md). For when a stage runs again, see [Deployment stages and reuse](../../concepts/deployment-stages.md).
 
 ## Run record
 
 | | |
 | --- | --- |
 | Schema | `narwhal.deployment-run`, version 7 |
-| Path | `run.json` in the run directory |
-| Written by | The stage runner of `narwhal deploy run`, and the Kubernetes controller for a cluster fleet |
+| Path | `run.json` in the run directory, or `launch/run.json` for the local target |
+| Written by | The stage runner of `narwhal deploy run`, the Kubernetes controller for a cluster fleet, and `narwhal deploy status` on SSH hosts |
 
-The runner holds an exclusive `flock` on `run.lock` while it runs. It rewrites `run.json` when the run opens, when a stage attempt starts and when it ends. The file has mode `0600`.
+The runner holds an exclusive `flock` on `run.lock` while it runs, and a second runner on the same directory stops. The runner rewrites `run.json` when it opens the run, when a stage attempt starts or ends, when an attempt records a Kubernetes Job, and when it releases the run. `narwhal deploy status` on SSH hosts takes the same lock and rewrites the file when it finds a restarted process. The file has mode `0600`.
 
 This build reads version 7 only. For a record of an earlier version, start a new run directory, which runs every stage again.
 
@@ -29,18 +29,18 @@ A record holds exactly these fields beside `schema` and `schema_version`:
 | `narwhal_version` | string | Narwhal version of the latest runner. |
 | `revision` | string | `sha256:` digest of the Narwhal source of the latest runner. |
 | `graph_sha256` | string | `sha256:` digest of the stage graph. |
-| `created_at`, `updated_at` | float | Creation time and the time the latest runner opened or released the run, in seconds since the epoch. |
+| `created_at`, `updated_at` | float | Creation time and the time of the latest update, in seconds since the epoch. A runner sets `updated_at` when it opens and when it releases the run. A status read sets it when it records the new identity of a restarted process. |
 | `lock` | object or null | Runner that holds the run: `owner` and `acquired_at`. Null once the runner releases the run. |
 | `stale_locks` | list | Locks of runners that stopped without releasing the run. Each holds `owner`, `acquired_at` and `found_at`. |
 | `inputs` | object | Input facts of the run, by name. Each holds a keyed `digest` and its `source`. |
-| `until` | string or null | Stage that the latest run was told to stop after. Null for a run of every stage. |
+| `until` | string or null | Last stage of the latest run. On SSH hosts it is always set: `--until`, `trial` with `--trial`, or `monitoring`. Null on the local target, and on Kubernetes when `spec.until` is unset. |
 | `stages` | object | One entry for each stage instance. |
 
 `owner` holds `pid`, `boot_id`, `start_ticks`, `hostname`, `user` and `argv` of the runner process.
 
 ### Digests
 
-The run directory holds a secret salt in `run.salt`. The record stores each input digest and each output digest keyed with the salt, so that the file does not reveal the digest of a secret input. A keyed digest compares only with other digests of the same run directory.
+The run directory holds a secret salt in `run.salt`, with mode `0600`. The record stores the digest of each input fact, in `inputs` and in `input_digests`, and the digest of each output file in keyed form: `hmac-sha256:` followed by the HMAC-SHA256 of the `sha256:` digest under the salt. The digest of a fact that a stage produced stays a `sha256:` digest. A keyed digest compares only with other digests of the same run directory.
 
 ### Stage entries
 
@@ -53,18 +53,18 @@ The key of an entry is the stage name, or `<stage>[<instance>]` for a stage that
 | `instance` | string | Instance name. Empty for a stage that runs once. |
 | `status` | string | State of the latest attempt. See [Status values](#status-values). |
 | `attempt` | integer | Number of the latest attempt, from 1. |
-| `directory` | string | Attempt directory, relative to the run directory: `stages/<stage>/<instance>/attempt-<n>`. |
+| `directory` | string | Attempt directory, relative to the run directory: `stages/<stage>/attempt-<n>`, or `stages/<stage>/<instance>/attempt-<n>` for a stage with instances. |
 | `definition` | string | `sha256:` digest of the stage's definition in the graph. |
 | `input_digests` | object | Digest of each fact that the stage depends on, at the time of the attempt. |
-| `outputs` | list | Every file of the attempt directory outside the live outputs: `path`, `hmac_sha256`, `size` and `mode`. |
+| `outputs` | list | Every file of the attempt directory outside the live outputs: `path` relative to the run directory, keyed `hmac_sha256`, `size` in bytes and `mode` as four octal digits. |
 | `live_outputs` | list of strings | Paths that a running process keeps writing, which the record does not digest. |
 | `products` | object | Facts that the stage produced, by name. |
 | `processes` | list | Identity of each process that the stage started. |
-| `command` | object or null | For a stage that runs one local command: `argv`, `cwd`, `exit_code` and `log`. |
+| `command` | object or null | For a stage that runs one local command: `argv`, `cwd`, `exit_code` and `log`. `exit_code` is null while the command runs. |
 | `started_at` | float | Start of the attempt. |
 | `ended_at` | float or null | End of the attempt. Null while it runs. |
 | `failure` | object or null | Failure of the attempt: `message`, `recovery` and `context`. |
-| `invalidation` | string or null | Why a passed attempt no longer holds. |
+| `invalidation` | string or null | Why the attempt no longer holds. |
 | `jobs` | list of strings | Kubernetes Jobs that the attempt created. |
 | `job_uids` | object | UID of each of those Jobs. |
 | `stale_jobs` | list of strings | Jobs of earlier attempts that are not deleted yet. |
@@ -72,7 +72,7 @@ The key of an entry is the stage name, or `<stage>[<instance>]` for a stage that
 | `observed_at` | object | For each live product, the time the runner last observed it. |
 | `reused` | object or null | Source of an attempt that was taken from another run. |
 
-`failure.recovery` names the documentation section of the stage. `failure.context` holds what the failed action recorded, such as the lock owner and the helper processes of an interrupted attempt.
+`failure.recovery` names the documentation page of the stage. `failure.context` holds what the failed action recorded, such as the lock owner and the helper processes of an interrupted attempt.
 
 `reused` holds `run_id` and `run` of the source run, the `attempt` of its entry, the time `measured_at` of the original measurement and the `digests` that matched. See [Rerunning a deployment](../../deploy/rerun.md).
 
@@ -85,8 +85,8 @@ The key of an entry is the stage name, or `<stage>[<instance>]` for a stage that
 | `failed` | The action raised an error. | set | set |
 | `timeout` | The stage passed its time limit. | set | set |
 | `cancelled` | An interrupt or a stop request ended the attempt. | set | set |
-| `interrupted` | A later runner found the attempt still `running` after its runner ended. | set | set |
-| `invalidated` | A passed attempt no longer holds, because a fact that it produced changed or was spent. | set | null |
+| `interrupted` | A later runner found the attempt still `running` after its runner ended, or the action stopped part-way. | set | set |
+| `invalidated` | A passed or interrupted attempt no longer holds: the output of an earlier stage changed, a product of another instance of the stage changed, or a fact that the attempt produced was spent. | set | null |
 
 Only an `invalidated` entry holds `invalidation`. Only a `passed` or `invalidated` entry can hold `reused`.
 
@@ -98,7 +98,7 @@ Only an `invalidated` entry holds `invalidation`. Only a `passed` or `invalidate
 | Path in the run directory | `deployment-status.json` |
 | Read by | The router, through `narwhal-serve --deployment-status`, on every scrape of `/metrics` |
 
-The deployment builds the document from the run record. On SSH hosts it also uploads the file to `runs/deployment/deployment-status.json` on each router host, once the `roles` stage passed on every host. On Kubernetes it also writes the document to the `deployment-status` ConfigMap under the key `deployment-status.json`.
+`narwhal deploy run` on SSH hosts builds the document from the run record when the run ends, whether it passed, failed or was cancelled. It uploads the file to `~/Narwhal-deploy/<run_id>/runs/deployment/deployment-status.json` on each router host once the `roles` stage passed on every host. On Kubernetes the controller builds the document before and after each run and also writes it to the `deployment-status` ConfigMap under the key `deployment-status.json`.
 
 For the metrics that the router derives from it, see [Deployment and process metrics](../telemetry/process-metrics.md).
 
@@ -113,11 +113,11 @@ For the metrics that the router derives from it, see [Deployment and process met
 | `profiled_at` | float or null | Time of the latest passed `profile`. |
 | `calibrated_at` | float or null | Time of the latest passed `calibrate`. |
 | `stages` | list | One row for each covered stage entry, in stage order. |
-| `fabric` | list | One row for each passed `fabric-edge` entry, sorted by edge. |
+| `fabric` | list | One row for each passed `fabric-edge` entry whose attempt directory holds `edge-results.json`, sorted by edge. |
 | `engines` | list | One row for each passed `attest-capture` entry, sorted by engine ID. |
 | `engine_nodes` | list | Kubernetes only: `iid`, `node` and `ready` of each engine, sorted by engine ID. |
 
-The covered stages are those up to the last stage of the run: `monitoring` on SSH hosts, or `trial` for a run with `--until trial`. On Kubernetes it is the stage in `until` of the record, or the last stage of the graph.
+The covered stages are those up to the last stage of the run: `monitoring` on SSH hosts, or `trial` for a run with `--until trial`. On Kubernetes they are the stages up to `until` of the record, or up to `router-start` when `until` is null.
 
 For a reused stage, `qualified_at`, `profiled_at` and `calibrated_at` take `measured_at` of the source, so they give the time of the measurement.
 
