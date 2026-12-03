@@ -1,0 +1,283 @@
+"""Test the completion refusals before engine dispatch."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+
+import pytest
+
+from narwhal.profiling.store import ProfileStore
+from narwhal.serving.admission import PlacementRefused
+from narwhal.serving.lifecycle import RequestLifecycle
+from narwhal.serving.policy import ServingPolicy
+from narwhal.serving.records import refuse_request
+
+from .conftest import MODEL, hold, profile
+
+pytestmark = pytest.mark.anyio
+
+PROMPT = {"prompt": "hi", "max_tokens": 4}
+
+
+@pytest.mark.parametrize(
+    ("body", "param"),
+    [
+        (b"{", None),
+        (b"\xff", None),
+        (b"[1]", None),
+        (b'{"model": 1}', "model"),
+        (b'{"stream": "yes"}', "stream"),
+        (b'{"max_tokens": 1.5}', "max_tokens"),
+        (b'{"n": true}', "n"),
+        (b'{"prompt": 3}', "prompt"),
+        (b'{"messages": {}}', "messages"),
+        (b'{"messages": ["hi"]}', "messages"),
+        (b'{"vllm_xargs": {"kv_transfer_params": {}}}', "vllm_xargs"),
+        (b'{"audio": {"voice": "x"}}', "audio"),
+        (b'{"modalities": ["audio"]}', "modalities"),
+        (b'{"tools": {}}', "tools"),
+        (b'{"tools": [{"type": "retrieval"}]}', "tools"),
+    ],
+    ids=[
+        "truncated-json",
+        "not-utf8",
+        "array",
+        "model",
+        "stream",
+        "max-tokens",
+        "boolean-n",
+        "prompt",
+        "messages-object",
+        "messages-item",
+        "reserved-field",
+        "audio",
+        "modalities",
+        "tools-object",
+        "tool-type",
+    ],
+)
+async def test_an_invalid_body_answers_400_naming_the_field(client, journal, body, param):
+    response = await client.post("/v1/completions", content=body)
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert (error["type"], error["param"], error["code"]) == ("invalid_request_error", param, None)
+    [row] = journal()
+    assert row["terminal"] == "invalid"
+
+
+@pytest.mark.parametrize("field", ["n", "best_of"])
+async def test_a_sampling_width_above_one_answers_400(client, field):
+    response = await client.post("/v1/completions", json={**PROMPT, field: 2})
+
+    assert response.status_code == 400
+    assert field in response.json()["error"]["message"]
+
+
+async def test_a_streamed_tool_request_reaches_the_engine(client, engines):
+    tools = [{"type": "retrieval"}]
+    body = {**PROMPT, "stream": True, "tools": tools}
+
+    response = await client.post("/v1/completions", json=body)
+
+    assert response.status_code == 200
+    assert engines.legs("d0")[0]["tools"] == tools
+
+
+async def test_another_model_answers_404_model_not_found(client):
+    response = await client.post("/v1/completions", json={**PROMPT, "model": "other"})
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "model_not_found"
+
+
+async def test_the_configured_model_by_name_is_served(client):
+    response = await client.post("/v1/completions", json={**PROMPT, "model": MODEL})
+
+    assert response.status_code == 200
+
+
+async def test_a_body_over_max_request_bytes_answers_413(build, connect, make_config, journal):
+    client = await connect(build(make_config(serving=ServingPolicy(max_request_bytes=16))))
+
+    response = await client.post("/v1/completions", json={"prompt": "x" * 32})
+
+    assert response.status_code == 413
+    assert response.json()["error"]["type"] == "request_too_large"
+    assert journal()[0]["terminal"] == "invalid"
+
+
+@pytest.mark.parametrize(
+    ("state", "error_type", "reason"),
+    [
+        ("standby", "standby", "standby: the primary router is serving"),
+        ("fenced", "standby", "lease renewal failed"),
+        ("wave", "not_ready", "whole-wave drain w1"),
+        ("degraded", "not_ready", "monitoring degraded: health RuntimeError"),
+        ("no-engines", "backend_unavailable", "no available engines"),
+    ],
+)
+async def test_a_router_that_is_not_ready_refuses_with_its_reason(
+    client, router, journal, state, error_type, reason
+):
+    hold(router, state)
+
+    response = await client.post("/v1/chat/completions", json=PROMPT)
+
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "1"
+    error = response.json()["error"]
+    assert (error["type"], error["code"], error["reason"]) == (error_type, error_type, reason)
+    [row] = journal()
+    assert (row["terminal"], row["reason"], row["readiness_reason"]) == (
+        "rejected",
+        "not_ready",
+        reason,
+    )
+
+
+async def test_a_standby_that_saw_its_primary_counts_refusals_apart(client, router):
+    hold(router, "standby")
+    router.primary_seen = True
+
+    await client.post("/v1/completions", json=PROMPT)
+
+    state = await client.get("/narwhal/state", headers={"X-Narwhal-Diagnostic": "true"})
+    admission = state.json()["admission"]
+    assert admission["standby_refusals"]["not_ready"] == 1
+    assert (state.json()["offered"], admission["rejected"]) == (0, 0)
+
+
+async def test_a_saturated_router_answers_429(client, router, journal):
+    router.loop_lag_s = 1.0
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "1"
+    assert journal()[0]["reason"] == "saturated"
+
+
+async def test_the_in_flight_limit_answers_429_while_a_request_holds_the_seat(
+    build, connect, engines, journal
+):
+    client = await connect(build(max_concurrent=1))
+    engines.queue("p0", "hang")
+    first = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(1)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 429
+    assert response.json()["error"]["message"] == "router in-flight limit reached"
+    first.cancel()
+    await asyncio.gather(first, return_exceptions=True)
+    rows = {row["terminal"]: row for row in journal()}
+    assert rows["rejected"]["reason"] == "inflight_limit"
+    assert rows["cancelled"]["cancelled_phase"] == "prefill"
+
+
+async def test_a_queued_request_is_served_once_the_seat_frees(build, connect, make_config, engines):
+    cfg = make_config(serving=ServingPolicy(queue_capacity=1, queue_timeout_s=5.0))
+    client = await connect(build(cfg, max_concurrent=1))
+    gate = asyncio.Event()
+    engines.queue("p0", gate)
+    first = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(1)
+    second = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+
+    gate.set()
+
+    assert [r.status_code for r in await asyncio.gather(first, second)] == [200, 200]
+
+
+async def test_a_queue_wait_past_queue_timeout_answers_504_queue_expired(
+    build, connect, make_config, engines, journal
+):
+    cfg = make_config(serving=ServingPolicy(queue_capacity=1, queue_timeout_s=0.05))
+    client = await connect(build(cfg, max_concurrent=1))
+    gate = asyncio.Event()
+    engines.queue("p0", gate)
+    first = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(1)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    gate.set()
+    await first
+    assert response.status_code == 504
+    assert response.json()["error"]["type"] == "queue_expired"
+    assert any(row["reason"] == "queue_timeout" for row in journal())
+
+
+async def test_a_prompt_whose_own_prefill_exceeds_the_budget_is_refused(
+    build, connect, make_config, journal
+):
+    cfg = make_config(admission="predictive")
+    store = ProfileStore(cfg.profiles_path)
+    store.put(dataclasses.replace(profile("p0"), ttft_c=5.0))
+    client = await connect(build(cfg))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 429
+    assert "retry-after" not in response.headers
+    assert "shorten the prompt" in response.json()["error"]["message"]
+    [row] = journal()
+    assert (row["terminal"], row["reason"]) == ("refused", "prompt")
+
+
+@pytest.mark.parametrize("queue_capacity", [0, 2], ids=["no-queue", "queue"])
+async def test_predictive_admission_serves_a_request_inside_the_budget(
+    build, connect, make_config, journal, queue_capacity
+):
+    serving = ServingPolicy(queue_capacity=queue_capacity, queue_timeout_s=1.0)
+    client = await connect(build(make_config(admission="predictive", serving=serving)))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+    assert journal()[0]["admission_price"]["own_prefill_s"] == pytest.approx(0.0101)
+
+
+@pytest.mark.parametrize(
+    ("cause", "retry_after", "refused_cause", "words"),
+    [
+        ("queue", "2", "queue", "cheapest placement prices TTFT at 3.50s"),
+        ("prompt", None, "prompt", "shorten the prompt"),
+        ("aggregate_unpriced", "1", "aggregate_unpriced", "zero resident decode work"),
+        ("slot_wait", "1", "decode", "retry as decode work drains"),
+        ("kv_capacity", "1", "decode", "measured decode concurrency"),
+        ("tpot", "1", "decode", "TPOT budget"),
+    ],
+)
+async def test_a_predictive_refusal_explains_its_cause(
+    router, journal, cause, retry_after, refused_cause, words
+):
+    state = RequestLifecycle.offered(router, {})
+
+    response = refuse_request(state, PlacementRefused(3.5, cause=cause))
+
+    assert response.status_code == 429
+    assert response.headers.get("retry-after") == retry_after
+    assert words in json.loads(response.body)["error"]["message"]
+    [row] = journal()
+    assert (row["terminal"], row["reason"], row["refused_cause"]) == (
+        "refused",
+        cause,
+        refused_cause,
+    )
+
+
+async def test_prefill_on_decode_keeps_a_queued_prefill_on_its_producer(
+    build, connect, make_config, journal
+):
+    serving = ServingPolicy(prefill_on_decode=True, queue_capacity=2, queue_timeout_s=1.0)
+    client = await connect(build(make_config(admission="predictive", serving=serving)))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+    assert (journal()[0]["prefill_iid"], journal()[0]["prefill_role"]) == ("p0", "prefill")
