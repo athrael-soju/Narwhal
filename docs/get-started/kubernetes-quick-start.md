@@ -10,7 +10,7 @@ This page installs the `narwhal` chart in a namespace, deploys a first fleet fro
 
 - Complete [Installation](installation.md) on the workstation.
 - Install `kubectl` and `helm` on the workstation, and select the context of the cluster. The `narwhal deploy` commands call `kubectl`.
-- Check the cluster against the requirements in [Helm chart installation](../deploy/helm-chart.md). The chart needs Kubernetes 1.35 or later.
+- Check the cluster against the requirements in [Helm chart installation](../deploy/helm-chart.md).
 
 ## Install the chart
 
@@ -21,11 +21,9 @@ helm install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <versio
   --namespace narwhal --create-namespace
 ```
 
-The chart installs the NarwhalFleet CRD, the fleet controller, the state claim, and Prometheus and Grafana. With the default values, the state claim takes 200Gi from the default StorageClass of the cluster.
-
 ## Stage the checkpoint
 
-Create a PersistentVolumeClaim in the `narwhal` namespace and copy the checkpoint to it. The fleet file in the next step names the claim `models`. For the layout of the model volume, see [Deploying to Kubernetes](../deploy/kubernetes.md).
+Stage the checkpoint on a PersistentVolumeClaim named `models` in the `narwhal` namespace, as [Deploying to Kubernetes](../deploy/kubernetes.md) describes. By default, the chart allows only a PersistentVolumeClaim as the model volume.
 
 ## Write the fleet file
 
@@ -46,7 +44,7 @@ spec:
         claimName: models
 ```
 
-The controller derives the rest. It places the engines on every Ready, schedulable node that offers the GPU resource, pins the tree digest of the checkpoint, derives the SLO targets and generates the Secrets of the router token and the engine key. For every field, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+The controller derives every other input. It places the engines on every Ready, schedulable node that offers the GPU resource, pins the tree digest of the checkpoint, derives the SLO targets and generates the Secrets of the router token and the engine key. For every field, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 ## Deploy the fleet
 
@@ -61,10 +59,10 @@ When you interrupt `run`, the controller keeps running the fleet. Run the comman
 ## Check the fleet
 
 ```bash
-narwhal deploy status --target kubernetes
+narwhal deploy status --target kubernetes --run .narwhal/runs/narwhal
 ```
 
-`status` prints the state and evidence of each stage from the run record and whether each process that the run started still runs.
+`status` prints the state and evidence of each stage from the run record and checks whether each process that the run started still runs.
 
 ## Send a request
 
@@ -87,7 +85,7 @@ The router returns the completion as one JSON object. For the request and respon
 ## Stop the fleet
 
 ```bash
-narwhal deploy down --target kubernetes
+narwhal deploy down --target kubernetes --run .narwhal/runs/narwhal
 ```
 
 `down` stops the fleet through the controller and keeps its volumes. A later `narwhal deploy run --target kubernetes` starts the fleet again. To delete the NarwhalFleet after it stops, add `--delete`.
