@@ -9,7 +9,7 @@ from collections.abc import (
     Iterator,
     Mapping,
 )
-from contextlib import AsyncExitStack, aclosing, contextmanager
+from contextlib import AsyncExitStack, aclosing, contextmanager, suppress
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeGuard, TypeVar
@@ -80,6 +80,7 @@ STREAM_SILENCE_DETAIL = "engine went silent between tokens"
 STREAM_UNTERMINATED_DETAIL = "stream ended before the [DONE] terminator"
 STREAM_EMPTY_DETAIL = "stream ended with [DONE] before any token arrived"
 NO_HANDOFF_DETAIL = "no handoff"
+PREFILL_FAILED_DETAIL = "the concurrent prefill leg failed before the first token"
 LATE_TIMEOUT_FACTOR = 1.5
 
 _PROBE_ENDPOINT = "/v1/completions"
@@ -588,9 +589,11 @@ class EngineClient:
             first_token_timeout_s=handoff.first_token_bound(first_token_timeout_s),
             rendezvous=handoff.rendezvous,
         )
-        # Only a trailer read passes the flag, so a decode without one keeps its signature.
-        decode = leg(trailer=True) if trailer else leg()
         task = handoff.task
+        # Only a trailer read or a concurrent prefill passes its argument, so a decode without
+        # either keeps its signature.
+        extra: dict[str, Any] = {} if task is None else {"prefill": task}
+        decode = leg(trailer=True, **extra) if trailer else leg(**extra)
         if task is None:
             try:
                 async for batch in decode:
@@ -665,11 +668,14 @@ class EngineClient:
         request_id: str | None = None,
         rendezvous: dict[str, Any] | None = None,
         trailer: bool = False,
+        prefill: asyncio.Future[Any] | None = None,
     ) -> AsyncGenerator[list[SseEvent], None]:
         """Stream a decode leg.
 
         With `trailer`, the stream also yields the events the engine sends after its [DONE]
-        terminator, until the engine closes the response.
+        terminator, until the engine closes the response. `prefill` is a concurrent prefill leg:
+        the first-token deadline starts when it finishes, and until then the connector's
+        `decode_wait_s` bounds the wait.
         """
         try:
             leg = self.kv.decode_body(
@@ -677,9 +683,45 @@ class EngineClient:
             )
         except (ValueError, TypeError) as exc:
             raise EngineError("decode", url, 502, f"invalid continuation: {exc}") from exc
+        loop = asyncio.get_running_loop()
         budget_s = first_token_timeout_s or 0.0
-        deadline = asyncio.get_running_loop().time() + budget_s if budget_s > 0 else None
+        waiting = prefill is not None and not prefill.done()
+        wait_s = getattr(self.kv, "decode_wait_s", 0.0) if waiting else 0.0
+        if waiting:
+            deadline = loop.time() + wait_s if wait_s > 0 else None
+        else:
+            deadline = loop.time() + budget_s if budget_s > 0 else None
         first = True
+
+        def prefill_finished(leg: asyncio.Future[Any]) -> None:
+            nonlocal waiting, deadline
+            if leg.cancelled() or leg.exception() is not None:
+                raise EngineError("decode", url, 502, PREFILL_FAILED_DETAIL)
+            waiting = False
+            deadline = loop.time() + budget_s if budget_s > 0 else None
+
+        async def first_batch(batches: AsyncIterator[list[SseEvent]]) -> list[SseEvent]:
+            pending = asyncio.ensure_future(anext(batches))
+            try:
+                while True:
+                    remaining = None if deadline is None else deadline - loop.time()
+                    if remaining is not None and remaining <= 0:
+                        raise TimeoutError
+                    watched: set[asyncio.Future[Any]] = {pending}
+                    if waiting and prefill is not None:
+                        watched.add(prefill)
+                    await asyncio.wait(
+                        watched, timeout=remaining, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if pending.done():
+                        return pending.result()
+                    if waiting and prefill is not None and prefill.done():
+                        prefill_finished(prefill)
+            finally:
+                if not pending.done():
+                    pending.cancel()
+                    with suppress(asyncio.CancelledError, StopAsyncIteration, httpx.HTTPError):
+                        await pending
 
         def gap() -> float | None:
             return None if first and deadline is not None else self._read_timeout
@@ -726,11 +768,8 @@ class EngineClient:
             metadata = 0
             while True:
                 try:
-                    if first and deadline is not None:
-                        remaining = deadline - asyncio.get_running_loop().time()
-                        if remaining <= 0:
-                            raise TimeoutError
-                        batch = await asyncio.wait_for(anext(batches), timeout=remaining)
+                    if first and (deadline is not None or waiting):
+                        batch = await first_batch(batches)
                     else:
                         try:
                             batch = await anext(batches)
@@ -751,7 +790,7 @@ class EngineClient:
                         "decode",
                         url,
                         504,
-                        _first_token_detail(budget_s, metadata),
+                        _first_token_detail(wait_s if waiting else budget_s, metadata),
                     ) from exc
                 relayed: list[SseEvent] = []
                 for event in batch:

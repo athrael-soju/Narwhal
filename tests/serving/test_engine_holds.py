@@ -475,9 +475,7 @@ class DroppedConnectionTests(HeldEngineTests):
                         failed_engines={"prefill": set(), "decode": set()},
                     )
                     with patch.object(router.verifier, "start") as start:
-                        _failed_leg(
-                            state, router.monitor.instances[iid], exc, decode=decode, started=0.0
-                        )
+                        _failed_leg(state, router.monitor.instances[iid], exc, decode=decode)
                     start.assert_called_once_with(iid, "verify_health")
                     self.assertEqual(router.state()["breaker"]["failures"][iid]["timeout"], 1)
                     self.assertNotIn(iid, router.scheduler.inference_suspects)

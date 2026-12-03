@@ -23,7 +23,13 @@ from ..spec import release_manifest
 from ..spec.hosts import HOST_CAUSE, ROUTER_ROLES, SSH, Host
 from ..spec.inputs import node_number
 from ..spec.role_env import HELPER_DIRECTORY, helpers, select_values, write_environment
-from .engine_launch import check_hardware, expose_colocated_gpus, load_launches, profiling_limits
+from .engine_launch import (
+    check_hardware,
+    expose_colocated_gpus,
+    load_launches,
+    profiling_limits,
+    select_intra_host_transport,
+)
 
 STAGE = "images"
 DEPLOY_ROOT = "Narwhal-deploy"
@@ -109,6 +115,7 @@ def write_roles(hosts: list[Host], env: Mapping[str, str], output: Path, revisio
     )
     check_hardware(fleet, launches)
     expose_colocated_gpus(launches, [list(host.roles) for host in hosts])
+    select_intra_host_transport(launches, [list(host.roles) for host in hosts])
     selected_helpers = helpers(launcher(fleet.get("engine", {}).get("backend")))
     snapshots = {helper.name: helper.source.read_bytes() for helper in selected_helpers}
     for helper in selected_helpers:

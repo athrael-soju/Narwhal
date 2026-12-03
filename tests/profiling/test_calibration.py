@@ -30,7 +30,7 @@ from narwhal.profiling.probe import calibrate
 from narwhal.profiling.probe.fleet import device_key
 from narwhal.types import Role
 from tests.fixtures import ROOT, DescriptorHandoffs, calibration_document
-from tests.wire import engine_clients
+from tests.wire import FakeRendezvous, engine_clients
 
 TOKEN = 'data: {"choices":[{"text":"x","token_ids":[1]}]}'
 
@@ -428,6 +428,50 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
                 out=output,
             )
         return code, json.loads(output.read_text())
+
+    async def test_a_concurrent_handoff_times_its_first_token_from_the_end_of_prefill(self):
+        self.cfg.first_token_timeout_s = 0.3
+
+        class ConcurrentClient(DescriptorHandoffs):
+            kv = FakeRendezvous()
+
+            def __init__(self, **kwargs):
+                pass
+
+            async def run_prefill(self, url, endpoint, body, headers, rendezvous):
+                await asyncio.sleep(0.6)
+
+            async def decode(self, url, endpoint, body, headers, handoff, **kwargs):
+                await kwargs["prefill"]
+                yield [parse_event(TOKEN)]
+                yield [parse_event("data: [DONE]")]
+
+            async def aclose(self):
+                pass
+
+        output = Path(self.folder.name) / "concurrent.json"
+        with (
+            patch.object(calibrate, "EngineClient", ConcurrentClient),
+            patch.object(
+                calibrate,
+                "read_generation",
+                new=AsyncMock(return_value=GenerationEvidence("g", {}, 100.0)),
+            ),
+            patch.object(calibrate, "engine_context_limit", new=AsyncMock(return_value=1000)),
+            patch.object(calibrate, "make_prompt", new=AsyncMock(return_value=("hello", 8))),
+            patch.object(calibrate, "attested_launches", new=AsyncMock(return_value={})),
+        ):
+            await calibrate.calibrate(
+                self.cfg,
+                input_tokens=(8,),
+                samples_per_group=1,
+                observation_timeout_s=5.0,
+                out=output,
+            )
+        timings = [row["first_token_seconds"] for row in json.loads(output.read_text())["attempts"]]
+        self.assertTrue(timings)
+        # Prefill took 0.6 s, which a timing from the decode leg's start would include.
+        self.assertTrue(all(0 <= seconds < 0.3 for seconds in timings), timings)
 
     async def _run_recorded(
         self,

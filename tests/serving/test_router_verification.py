@@ -12,6 +12,7 @@ import httpx
 
 from narwhal.engines.client import (
     FIRST_OUTPUT_DETAIL,
+    STREAM_SILENCE_DETAIL,
     EngineError,
     InferenceProbe,
     ProbeLeg,
@@ -406,6 +407,7 @@ class OverloadVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.timeout = EngineError(
             "decode", "http://engine", 504, f"{FIRST_OUTPUT_DETAIL} 1.5s: no frames at all"
         )
+        self.silent = EngineError("decode", "http://engine", 504, STREAM_SILENCE_DETAIL)
         self.failed = InferenceProbe(ProbeLeg(), ProbeLeg(failed="stream"))
 
     def router(self, *, pinned=False):
@@ -416,58 +418,37 @@ class OverloadVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(router.engines.aclose)
         return router
 
-    def test_first_token_timeouts_count_as_overload_while_the_engine_produces_output(self):
-        router = self.router()
-        with patch.object(router.verifier, "start") as start:
-            router.verifier.leg_failed(
-                "e3", self.timeout, prefill_iid="e0", decode_leg=True, progressed=True
-            )
-            start.assert_called_once_with("e3", "verify_health")
-            self.assertNotIn("e3", router.scheduler.inference_suspects)
-            router.verifier.leg_failed(
-                "e3", self.timeout, prefill_iid="e0", decode_leg=True, progressed=False
-            )
-            start.assert_called_with("e3", "verify_inference")
-        self.assertIn("e3", router.scheduler.inference_suspects)
-
-    def test_failed_legs_report_output_after_the_leg_started(self):
-        router = self.router()
-        inst = router.monitor.instances["e3"]
-        request = Request("r", 10, phase=Phase.DECODE)
-        other = Request("o", 10, phase=Phase.DECODE)
-        state = SimpleNamespace(
+    def lifecycle(self, router):
+        return SimpleNamespace(
             router=router,
             prefill_iid="e0",
-            request=request,
+            request=Request("r", 10, phase=Phase.DECODE),
             output_started=False,
             failed_engines={"prefill": set(), "decode": set()},
         )
-        router.monitor.dispatched("e3", request)
-        router.monitor.dispatched("e3", other)
-        started = router._clock()
-        with patch.object(router.verifier, "leg_failed") as leg:
-            _failed_leg(state, inst, self.timeout, decode=True, started=started)
-            self.assertIs(leg.call_args.kwargs["progressed"], False)
-            router.monitor.output_token("e3", "o")
-            _failed_leg(state, inst, self.timeout, decode=True, started=started)
-            self.assertIs(leg.call_args.kwargs["progressed"], True)
 
-    def test_a_hung_engine_with_resident_work_reaches_inference_verification(self):
+    async def test_a_healthy_engine_that_misses_first_token_deadlines_stays_in_placement(self):
         router = self.router()
         inst = router.monitor.instances["e3"]
-        request = Request("r", 10, phase=Phase.DECODE)
-        state = SimpleNamespace(
-            router=router,
-            prefill_iid="e0",
-            request=request,
-            output_started=False,
-            failed_engines={"prefill": set(), "decode": set()},
-        )
-        router.monitor.dispatched("e3", request)
+        # Resident work that emits nothing is what a loaded SGLang decode engine shows.
         router.monitor.dispatched("e3", Request("stuck", 10, phase=Phase.DECODE))
-        with patch.object(router.verifier, "start") as start:
-            _failed_leg(state, inst, self.timeout, decode=True, started=router._clock())
-        start.assert_called_once_with("e3", "verify_inference")
+        with patch.object(router.engines, "healthy", new=AsyncMock(return_value=True)):
+            for _ in range(3):
+                _failed_leg(self.lifecycle(router), inst, self.timeout, decode=True)
+                await asyncio.gather(*router.verifier.tasks)
+        self.assertNotIn("e3", router.scheduler.quarantined)
+        self.assertNotIn("e3", router.scheduler.ejected)
+        self.assertNotIn("e3", router.scheduler.inference_suspects)
+        self.assertIn("e3", {i.iid for i in router.scheduler.live_instances()})
+
+    async def test_an_engine_that_stops_answering_leaves_placement(self):
+        router = self.router()
+        inst = router.monitor.instances["e3"]
+        with patch.object(router.engines, "healthy", new=AsyncMock(return_value=False)):
+            _failed_leg(self.lifecycle(router), inst, self.timeout, decode=True)
+            await asyncio.gather(*router.verifier.tasks)
+        self.assertIn("e3", router.scheduler.ejected)
+        self.assertNotIn("e3", {i.iid for i in router.scheduler.live_instances()})
 
     def test_a_sole_role_engine_leaves_its_hold_after_a_failed_probe(self):
         router = self.router(pinned=True)
@@ -491,7 +472,7 @@ class OverloadVerificationTests(unittest.IsolatedAsyncioTestCase):
     def test_the_only_engine_for_a_pinned_role_stays_live(self):
         router = self.router(pinned=True)
         with patch.object(router.verifier, "start"):
-            router.verifier.leg_failed("e3", self.timeout, prefill_iid="e0", decode_leg=True)
+            router.verifier.leg_failed("e3", self.silent, prefill_iid="e0", decode_leg=True)
         self.assertIn("e3", router.scheduler.inference_suspects)
         self.assertNotIn("e3", router.scheduler.quarantined)
         self.assertFalse(router.verifier._resolve_inference_probe("e3", self.failed))
@@ -500,7 +481,7 @@ class OverloadVerificationTests(unittest.IsolatedAsyncioTestCase):
     def test_unpinned_fleets_hold_and_eject_a_failed_engine(self):
         router = self.router()
         with patch.object(router.verifier, "start"):
-            router.verifier.leg_failed("e3", self.timeout, prefill_iid="e0", decode_leg=True)
+            router.verifier.leg_failed("e3", self.silent, prefill_iid="e0", decode_leg=True)
         self.assertEqual(router.scheduler.quarantined["e3"], math.inf)
         self.assertFalse(router.verifier._resolve_inference_probe("e3", self.failed))
         self.assertIn("e3", router.scheduler.ejected)

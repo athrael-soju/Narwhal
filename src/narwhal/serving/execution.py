@@ -104,9 +104,7 @@ def _status_of(exc: BaseException) -> int:
     return 502
 
 
-def _failed_leg(
-    state: RequestLifecycle, inst: Instance, exc: Exception, *, decode: bool, started: float
-) -> None:
+def _failed_leg(state: RequestLifecycle, inst: Instance, exc: Exception, *, decode: bool) -> None:
     if isinstance(exc, RequestExpired | ResponseLimitExceeded):
         return
     router = state.router
@@ -129,10 +127,10 @@ def _failed_leg(
         exc,
         prefill_iid=state.prefill_iid if decode else None,
         decode_leg=decode,
-        progressed=router.monitor.output_since(inst.iid, started),
     )
     if decode and first_output_timeout(exc):
         router.controller.safety.note_risk_event("first_token_timeout")
+        return
     if reason is not None and reason != "local_pool":
         router.scheduler.quarantine(inst.iid, router.cfg.failure_quarantine_s)
 
@@ -325,7 +323,7 @@ async def _run_prefill(
     try:
         result = await state.wait(call)
     except Exception as exc:
-        _failed_leg(state, prefill, exc, decode=False, started=began)
+        _failed_leg(state, prefill, exc, decode=False)
         raise
     finally:
         state.record_upstream_time("prefill", began)
@@ -613,6 +611,7 @@ async def _decode_attempt(
         first_token_timeout_s=handoff.first_token_bound(router.cfg.first_token_timeout_s),
         request_id=state.leg_id("decode"),
         rendezvous=handoff.rendezvous,
+        prefill=handoff.task,
     )
     metadata: list[str] = []
     held: list[SseEvent] = []
@@ -696,7 +695,7 @@ async def _decode_attempt(
         if isinstance(cause, Exception):
             state.phase = "prefill"
             raise cause from exc
-        _failed_leg(state, prepared.decode, exc, decode=True, started=began)
+        _failed_leg(state, prepared.decode, exc, decode=True)
         raise
     finally:
         try:

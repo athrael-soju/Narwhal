@@ -189,7 +189,7 @@ When an engine's attestation records no `kv_lease_duration`, the router applies 
 
 A TensorRT-LLM producer's lease is `kv_transfer_timeout_ms` in the `engine.json` of its attested launch, rounded down to whole seconds. The router derives the handoff bound as `lease - lease // 6`. At the launcher's default lease of 60 seconds, the bound is 50 seconds.
 
-The router caps an SGLang decode leg's wait for its first token at 30 seconds, the prefill engine's bootstrap timeout.
+Until the prefill leg responds, the router caps an SGLang decode leg's wait at 30 seconds, the prefill engine's bootstrap timeout. A failed prefill leg ends the decode leg at once.
 
 When `serving.max_attempts` is greater than 1, the router retries an attempt that fails before visible output with any of these:
 
@@ -343,7 +343,7 @@ A prefill, tokenization, or health call ends at the first of its phase, connecti
 
 ### First-token deadline and calibration
 
-The `engine.first_token_timeout_s` window runs from before the decode HTTP stream opens to the first generated token.
+The `engine.first_token_timeout_s` window runs from before the decode HTTP stream opens to the first generated token. On SGLang, whose prefill and decode legs run at once, it runs from the prefill leg's response instead, so time in the prefill engine's queue does not count against it, as on vLLM and TensorRT-LLM. `calibrate` times the same window.
 
 The budget for each inference probe leg, prefill and decode, is the larger of `engine.first_token_timeout_s` and `engine.health_timeout_s`.
 

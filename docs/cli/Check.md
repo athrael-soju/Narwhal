@@ -74,7 +74,7 @@ A KV probe sends the prompt `"benchmark " * 64` and asks for four output tokens 
 
 On vLLM, `produce` runs a prefill on each engine and checks that it returns handoff parameters. `consume` then moves KV from producer to consumer. It uses every ordered pair that role pins permit. With `--ring`, it uses rotating pairs that give every consumer a producer. On SGLang, `produce` defers to `consume`, which checks each pair's whole transfer.
 
-A probe passes when the consumer produces at least one token within `serving.request_timeout_s`. The first token must arrive within `engine.first_token_timeout_s`. On SGLang, it must arrive within the smaller of that value and 30 seconds. When the first token misses its deadline, `narwhal-check` fails the pair and reports the deadline. Run [first-token calibration](#first-token-calibration) after a miss.
+A probe passes when the consumer produces at least one token within `serving.request_timeout_s`. The first token must arrive within `engine.first_token_timeout_s`. On SGLang, that deadline runs from the prefill leg's response, and the decode leg waits at most 30 seconds for that response. When the first token misses its deadline, `narwhal-check` fails the pair and reports the deadline. Run [first-token calibration](#first-token-calibration) after a miss.
 
 ### Same-host HCA path
 

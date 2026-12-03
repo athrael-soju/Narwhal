@@ -463,6 +463,24 @@ class DiscoveryTests(unittest.TestCase):
             {"n1": "prefill", "n2": "decode", "n3": "decode", "n4": "decode"},
         )
 
+    def test_launch_records_name_the_gpus_their_engine_reaches_over_nvlink(self):
+        env = environment(Path("/synthetic"))
+        hosts = derive_hosts(env)
+        observations = {f"engine-{i}": observation(address=f"10.0.0.{i}") for i in (1, 2)}
+        _, launches, _, _ = build_records(hosts, env, observations, Path("/synthetic"))
+        self.assertNotIn("nvlink_peers", launches["engines"]["engine-1"])
+        for observed in observations.values():
+            for gpu in observed["gpus"]:
+                gpu["uuid"] = f"GPU-{gpu['id']}"
+                gpu["nvlink"] = [str(n) for n in range(4) if str(n) != gpu["id"]]
+        _, launches, _, _ = build_records(hosts, env, observations, Path("/synthetic"))
+        record = launches["engines"]["engine-1"]
+        reached = set.intersection(*(set(map(str, range(4))) - {gpu} for gpu in record["gpu_ids"]))
+        self.assertEqual(
+            sorted(record["nvlink_peers"]),
+            sorted([*reached, *(f"GPU-{gpu}" for gpu in reached)]),
+        )
+
     def test_checkpoint_records_name_no_model_file(self):
         env = environment(Path("/synthetic"))
         hosts = derive_hosts(env)
