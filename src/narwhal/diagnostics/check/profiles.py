@@ -1,3 +1,5 @@
+"""Preflight gates for engine profiles: validity, profile generation and SLO targets."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -21,6 +23,7 @@ from .report import Report
 
 
 def _bind_configured_mix(store: ProfileStore, cfg: FleetConfig) -> ProfileStore:
+    """Bind the profile store to the configured role mix of each shared GPU group."""
     groups = {
         spec.iid: spec.shared_device.group for spec in cfg.engines if spec.shared_device is not None
     }
@@ -41,11 +44,7 @@ def _bind_configured_mix(store: ProfileStore, cfg: FleetConfig) -> ProfileStore:
 
 @dataclass(frozen=True)
 class _Recorded:
-    """What the evidence that measured a profile records about its decode sweep.
-
-    `limit` is the sequence limit, `limits_path` the limits file it came from, and `kv_bound`
-    whether the sweep skipped cohorts that exceed the engine's KV cache.
-    """
+    """Sequence limit, limits file and KV bound recorded with a profile's measured evidence."""
 
     limit: int | None
     limits_path: str | None
@@ -53,7 +52,7 @@ class _Recorded:
 
 
 def _recorded(entries: list[dict[str, object]], row: Profile) -> _Recorded | None:
-    """Return what the evidence that measured `row` records, or None when none matches it."""
+    """Measured evidence recorded for a profile."""
     for evidence in entries:
         if evidence_matches(evidence.get("profile"), row):
             value = evidence.get("max_num_seqs")
@@ -70,7 +69,7 @@ def _recorded(entries: list[dict[str, object]], row: Profile) -> _Recorded | Non
 def _below_limit(
     iid: str, row: Profile, limit: int, source: str, recorded: _Recorded | None
 ) -> str | None:
-    """Describe a profile whose decode coverage stops below `limit`, with the fix that applies."""
+    """Warning and remedy for a profile whose decode sweep stops below a sequence limit."""
     measured = row.decode_max_requests
     if measured is None or measured >= limit:
         return None
@@ -104,6 +103,7 @@ def _below_limit(
 
 
 def gate_profile(cfg: FleetConfig, rep: Report) -> ProfileStore:
+    """Check that each configured engine has a valid profile and return the profile store."""
     print("profile")
     store = _bind_configured_mix(ProfileStore(cfg.profiles_path), cfg)
     policy = cfg.profile_validation
@@ -180,6 +180,7 @@ async def gate_profile_generation(
     *,
     key: EngineKey | None = None,
 ) -> set[str]:
+    """Check each profile against its live engine's generation and return the engines that fail."""
     unsafe: set[str] = set()
     key = key or EngineKey(cfg, transport=transport)
     identity = load_backend(cfg.backend).identity
@@ -233,7 +234,7 @@ def gate_slo(
     rep: Report,
     calibration: CalibrationCheck | None = None,
 ) -> None:
-    """Check each engine's profile against the SLO targets, then the first-token budget."""
+    """Check that each profiled engine can meet the TPOT and TTFT targets."""
     print("slo")
     for spec in cfg.engines:
         p = store.get(spec.iid)
@@ -267,6 +268,7 @@ def gate_slo(
 def _first_token_budget(
     cfg: FleetConfig, store: ProfileStore, calibration: CalibrationCheck, rep: Report
 ) -> None:
+    """Check that the first-token deadline, slowest prefill and router overhead fit slo.ttft_s."""
     longest = calibration.longest_input_tokens
     if calibration.status not in ("measured", "reused") or longest is None:
         return

@@ -1,4 +1,4 @@
-"""Test completions served across a prefill and a decode engine."""
+"""Tests for served completions: responses, streams, engine faults, retries and prompt sizing."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ CHAT = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 4}
 
 
 def events(text: str) -> list[object]:
+    """Payloads of an SSE body, parsed except for [DONE]."""
     payloads = [line.removeprefix("data: ") for line in text.split("\n\n") if line]
     return [p if p == "[DONE]" else json.loads(p) for p in payloads]
 
@@ -380,12 +381,13 @@ async def test_a_token_id_prompt_is_sized_locally(build, connect, make_config, e
 
 
 def _serving(**fields):
+    """Serving policy with 1 ms retry delays."""
     return ServingPolicy(**{"retry_base_s": 0.001, "retry_cap_s": 0.001, **fields})
 
 
 @pytest.fixture
 def router_two_prefills(make_config):
-    """Build a fleet config with two prefill engines and one decode engine."""
+    """Fleet configuration with two prefill engines and one decode engine."""
     return make_config(
         engines=[("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE)],
         serving=_serving(),

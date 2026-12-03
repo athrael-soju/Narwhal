@@ -1,4 +1,4 @@
-"""The router's drain state of the engines a role-switching sweep uses."""
+"""Router drain check for the engines used by a sweep."""
 
 from __future__ import annotations
 
@@ -12,9 +12,11 @@ import httpx
 from ...config import EngineSpec
 from ...contracts import LIFECYCLE, MEMBERSHIP, validate_document
 
+DRAIN_PAGE = "https://athrael-soju.github.io/Narwhal/concepts/engine-lifecycle/#drain"
+
 
 async def _endpoints(url: str, timeout_s: float) -> set[tuple[str, int]]:
-    """Return the addresses and port that `url` reaches, plus its host and port."""
+    """Host and resolved addresses of a URL, each with its port."""
     parsed = httpx.URL(url)
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     named = {(parsed.host, port)}
@@ -46,7 +48,6 @@ async def _document(client: httpx.AsyncClient, url: str, name: str) -> dict[str,
 
 
 def _refusal(response: httpx.Response) -> str:
-    """Return `: <message> (<reason>)` for a router's error body, such as a standby's refusal."""
     try:
         error = response.json()["error"]
         message, reason = error["message"], error.get("reason")
@@ -56,12 +57,11 @@ def _refusal(response: httpx.Response) -> str:
 
 
 def _held(record: Mapping[str, Any]) -> bool:
-    """Whether the router keeps the engine out of placement and sends it nothing."""
+    """Whether a lifecycle record shows an engine drained, or blocked and idle."""
     resident = record.get("resident")
     idle = isinstance(resident, Mapping) and not any(resident.values())
     if record.get("state") == "drained":
         return record.get("ready_to_stop") is True
-    # A readmission that failed its checks holds the engine until an operator acts.
     return (
         record.get("state") == "blocked"
         and record.get("accepts_new") is False
@@ -79,7 +79,7 @@ async def refuse_undrained(
     colocated: bool = False,
     action: str = "switch",
 ) -> None:
-    """Raise unless every engine in `engines` is drained or outside the router's fleet."""
+    """Raise RuntimeError when the router still serves an engine used by the sweep."""
     base = router_url.rstrip("/")
     async with httpx.AsyncClient(timeout=timeout_s) as client:
         membership = await _document(client, f"{base}/narwhal/engines", MEMBERSHIP)
@@ -135,8 +135,7 @@ async def refuse_undrained(
             f"refusing to {action} engines that the router at {base} has not drained: "
             + ", ".join(serving)
             + ". Drain each one with POST /narwhal/lifecycle/drain and wait until "
-            "GET /narwhal/lifecycle reports it ready_to_stop, as in Joining and removing engines."
-            + hint
+            f"GET /narwhal/lifecycle reports it ready_to_stop, as {DRAIN_PAGE} describes." + hint
         )
     if outside:
         print(f"  router {base} has no member with the ID or URL of: {', '.join(outside)}")

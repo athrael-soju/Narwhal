@@ -1,7 +1,4 @@
-"""Read the SGLang runtime probe's output.
-
-The engine image's Python runs this module, so it imports only the standard library.
-"""
+"""Reader of the output of the SGLang runtime check."""
 
 from __future__ import annotations
 
@@ -12,7 +9,7 @@ SETTINGS_TAG = "NARWHAL_IMAGE_RUNTIME="
 
 
 def probe_result(plan: dict, environment: dict[str, str], output: str) -> dict:
-    """Return the probe's version and cache settings. Raise an error for a failed probe."""
+    """Version and cache settings from the output of the runtime check."""
     records = [
         json.loads(line.removeprefix(SETTINGS_TAG))
         for line in output.splitlines()

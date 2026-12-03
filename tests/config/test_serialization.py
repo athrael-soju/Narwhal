@@ -1,4 +1,4 @@
-"""Test fleet documents, saved fleet files and `inspect_config`."""
+"""Tests for the fleet file document and the effective configuration."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from narwhal.config.inspection import inspect_config
 from narwhal.config.loading import load
 from narwhal.config.serialization import document
 
-# Keys a fleet document omits while they hold their defaults.
 OMITTED_AT_DEFAULT = (
     *("hardware", "engine_contract", "slo.router_overhead_s", "slo.origin"),
     *("engines.*.pin", "engines.*.attestation_url", "engines.*.shared_device"),
@@ -23,7 +22,7 @@ DERIVED_LIMITS = (
 
 
 def layout(node: object, prefix: str = "") -> set[str]:
-    """List the dotted key paths of a fleet document, with `*` for list items."""
+    """Dotted key paths of a document, with `*` for list items."""
     if isinstance(node, list):
         return set().union(*(layout(item, f"{prefix}*.") for item in node))
     if isinstance(node, dict):

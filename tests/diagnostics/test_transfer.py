@@ -1,4 +1,4 @@
-"""Test the `hca` and `consume` preflight gates."""
+"""Tests for the HCA gate and the consume gate."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from narwhal.diagnostics.check.transfer import gate_consume, gate_hca
 
 
 def hca(host: str | None = "node-a", counter: int | None = 10, **fields) -> dict:
-    """Build a sidecar HCA reading for port `mlx5_0:1`."""
+    """HCA counter reading published by an attestation sidecar."""
     answer = {"device": "mlx5_0", "port": 1, "boot_id": "boot-1", "port_xmit_data": counter}
     return answer | ({} if host is None else {"host": host}) | fields
 

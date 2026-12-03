@@ -1,4 +1,4 @@
-"""Test `narwhal fleet` reports, exit codes and argument checks."""
+"""Tests for the output, exit statuses and options of `narwhal fleet`."""
 
 from __future__ import annotations
 

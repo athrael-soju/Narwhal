@@ -1,4 +1,4 @@
-"""Tests for the deploy plan first-token estimate."""
+"""Tests for the first-token budget estimate reported by the deploy commands."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from tests.deployment.capacity.test_feasibility import CONFIG, ENV
 
 
 def run(ttft, config=CONFIG, basis=""):
-    """First-token estimate of `config` against `ttft`."""
+    """Estimate of the test configuration against a TTFT target."""
     arguments = argparse.Namespace(run=None)
     return estimate(arguments, ENV | {"NARWHAL_TTFT_S": ttft}, config, "no model", basis=basis)
 

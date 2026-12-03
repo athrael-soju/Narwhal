@@ -1,4 +1,4 @@
-"""Test the `narwhal dev demo` load against a launched fleet."""
+"""Tests for the load phases and the report of `narwhal dev demo`."""
 
 from __future__ import annotations
 
@@ -15,12 +15,12 @@ SPLIT = {"pools": {"prefill": ["n1"], "decode": ["n2", "n3"]}, "control": {"flip
 
 
 def fetch(url):
-    """Answer with a 1P:2D split after four role switches."""
+    """Fixed router state and empty metrics."""
     return SPLIT, metrics()
 
 
 def served(body: dict) -> httpx.Response:
-    """Answer with one token."""
+    """Streamed reply of one token."""
     return httpx.Response(200, content=stream(token("a")))
 
 

@@ -1,4 +1,4 @@
-"""Test that `Reader` reads the state and metrics of the lease holder."""
+"""Tests for the state and metrics reader of `narwhal fleet watch`."""
 
 from __future__ import annotations
 

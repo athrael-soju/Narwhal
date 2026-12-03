@@ -1,4 +1,4 @@
-"""Test sweep grids bounded by live engine limits, and the sequence limits file."""
+"""Tests for sweep bounds, warm cases and sequence limits."""
 
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ def test_sweep_record_holds_a_warm_up_count_above_zero():
 
 
 def write_limits(tmp_path, engines):
-    """Write a profiling limits file for `engines`."""
+    """Write a profiling limits file."""
     path = tmp_path / "limits.json"
     path.write_text(
         json.dumps({"schema": "narwhal.profiling-limits", "schema_version": 1, "engines": engines})

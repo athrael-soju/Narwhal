@@ -1,4 +1,4 @@
-"""Test the supervised process specs, identities and supervisors."""
+"""Tests for the supervision of Docker containers and process groups."""
 
 from __future__ import annotations
 
@@ -31,12 +31,12 @@ NAME = f"narwhal-{RUN_ID}-router"
 
 
 def done(code=0, stdout="", stderr=""):
-    """Build a finished command result."""
+    """Completed process with an exit code and output."""
     return subprocess.CompletedProcess([], code, stdout, stderr)
 
 
 class Docker:
-    """Answer `docker` commands from a table of containers."""
+    """Fake Docker command runner over a table of containers."""
 
     def __init__(self):
         self.containers = {}
@@ -46,6 +46,7 @@ class Docker:
         self.started = {}
 
     def add(self, name, **state):
+        """Add a running container of this run, with the given state changes."""
         self.containers[name] = {
             "id": "c" * 64,
             "image": "sha256:image",
@@ -59,10 +60,12 @@ class Docker:
         }
 
     def find(self, target):
+        """Container with a name or an ID."""
         found = self.containers.get(target)
         return found or next((c for c in self.containers.values() if c["id"] == target), None)
 
     def __call__(self, argv, *, input=None):
+        """Answer a Docker command from the table of containers."""
         argv = list(argv)
         self.calls.append(argv)
         if input is not None:
@@ -96,24 +99,24 @@ class Docker:
 
 @pytest.fixture
 def docker():
-    """Docker host with no containers."""
+    """Fake Docker with no containers."""
     return Docker()
 
 
 @pytest.fixture
 def containers(docker):
-    """Container supervisor of run `RUN_ID` on `docker`."""
+    """Container supervisor of the test run over the fake Docker."""
     return Containers(RUN_ID, runner=docker)
 
 
 @pytest.fixture
 def recorded():
-    """Build the recorded identity of the router container."""
+    """Recorded identity of the router container with one restart."""
     return DockerContainer(NAME, "c" * 64, "sha256:image", "2026-01-01T00:00:00Z", 1)
 
 
 def spec(tmp_path, **fields):
-    """Build the process spec of the router container."""
+    """Process spec of the router container."""
     values = {
         "name": "router",
         "argv": ("docker", "run", "-d", "--name", NAME, "image"),

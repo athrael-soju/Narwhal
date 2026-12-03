@@ -1,3 +1,5 @@
+"""Monitoring loop of the router: role control, health, readmission, liveness and handoff."""
+
 from __future__ import annotations
 
 import asyncio
@@ -24,7 +26,6 @@ if TYPE_CHECKING:
     from ..serving.router.routing import NarwhalRouter
 
 log = logging.getLogger("narwhal.monitoring_loop")
-# Monitor intervals between identity checks when `recovery.liveness_every` is 0; they eject nothing.
 IDENTITY_EVERY = 10
 
 MONITOR_STAGES = (
@@ -43,7 +44,7 @@ MONITOR_STAGES = (
 
 @dataclass
 class MonitoringStage:
-    """State, metrics and the journal carry the exception class without its message."""
+    """Failure counts of one monitoring stage."""
 
     failures: int = 0
     consecutive: int = 0
@@ -52,10 +53,7 @@ class MonitoringStage:
 
 
 class MonitoringLedger:
-    """The count of consecutive failed monitoring passes.
-
-    After `monitor_failure_limit` consecutive failed passes, the router admits no new request.
-    """
+    """Failure record of the monitoring stages and the degraded state of the loop."""
 
     def __init__(
         self,
@@ -69,7 +67,6 @@ class MonitoringLedger:
         self.stages = {name: MonitoringStage() for name in MONITOR_STAGES}
         self.core_consecutive = 0
         self.core_failures = 0
-        # The degraded reason pins the first failure of the streak, as `<class>:<stage>`.
         self.degraded = ""
         self._streak_first: tuple[str, str] | None = None
         self._pass_failures: list[tuple[str, str]] = []
@@ -78,14 +75,14 @@ class MonitoringLedger:
         self.event_loop_busy_s = 0.0
 
     def observe_event_loop_lag(self, lag_s: float) -> None:
-        """Record delay beyond one scheduled monitoring deadline."""
+        """Record how late a monitoring pass started."""
         self.event_loop_lag_s = max(0.0, lag_s)
         self.event_loop_lag_high_water_s = max(
             self.event_loop_lag_high_water_s, self.event_loop_lag_s
         )
 
     def observe_event_loop_busy(self, busy_s: float) -> None:
-        """Record event-loop thread CPU seconds since monitoring started."""
+        """Record the CPU time used by the event loop thread."""
         self.event_loop_busy_s = busy_s
 
     def _event(self, row: dict[str, Any]) -> None:
@@ -97,9 +94,11 @@ class MonitoringLedger:
             log.exception("monitoring journal event write failed")
 
     def ok(self, stage: str) -> None:
+        """Clear the consecutive failures of a stage."""
         self.stages[stage].consecutive = 0
 
     def fail(self, stage: str, exc: BaseException) -> None:
+        """Record a failure of a stage and journal it."""
         record = self.stages[stage]
         klass = type(exc).__name__
         record.failures += 1
@@ -120,6 +119,7 @@ class MonitoringLedger:
 
     @contextlib.contextmanager
     def stage(self, name: str) -> Iterator[None]:
+        """Run a stage and record whether it passed or failed."""
         try:
             yield
         except Exception as exc:
@@ -128,6 +128,7 @@ class MonitoringLedger:
             self.ok(name)
 
     def finish_pass(self, limit: int) -> None:
+        """Close a monitoring pass and mark monitoring degraded after a run of failed passes."""
         failed = self._pass_failures
         self._pass_failures = []
         if not failed:
@@ -157,6 +158,7 @@ class MonitoringLedger:
                 self._on_degraded()
 
     def snapshot(self) -> dict[str, Any]:
+        """Monitoring health, event loop load and failure counts of each stage."""
         return {
             "degraded": bool(self.degraded),
             "reason": self.degraded or None,
@@ -178,7 +180,7 @@ class MonitoringLedger:
 
 
 async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
-    """Probe the engines due for readmission and return those readmitted."""
+    """Probe the engines due for readmission, validate the healthy ones and return those back."""
     if not controls_fleet(router):
         return []
     if router.cfg.engine_restart_policy == "whole_wave" and router.scheduler.ejected:
@@ -204,7 +206,6 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
         if set(due) != set(router.membership.ids):
             return []
     elif router.cfg.engine_contract is not None:
-        # Engines a failed recovery holds out are tried again with backoff.
         due += [iid for iid in router.lifecycle.due_retries() if iid not in due]
     if not due:
         return []
@@ -212,7 +213,6 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
         *(router.engines.healthy(router.monitor.instances[iid].url) for iid in due),
         return_exceptions=True,
     )
-    # None is an inconclusive probe.
     healthy = [iid for iid, ok in zip(due, answers, strict=True) if ok is True]
     if router.cfg.engine_contract is not None:
         healthy = await attested(router, healthy)
@@ -232,7 +232,6 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
                 if iid not in router.scheduler.ejected:
                     back.append(iid)
                 continue
-            # Clears the health-evidence classes only; inference classes wait on other evidence.
             if not await allow_profile_recovery(router, iid):
                 continue
             router.scheduler.record_answer(iid, "health")
@@ -277,6 +276,7 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
 
 
 async def attested(router: NarwhalRouter, engines: list[str]) -> list[str]:
+    """Engines whose attestation sidecar answers."""
     urls = {spec.iid: spec.attestation_url for spec in router.membership}
     async with httpx.AsyncClient(
         timeout=router.cfg.health_timeout_s, transport=router.lifecycle_transport
@@ -296,10 +296,7 @@ async def attested(router: NarwhalRouter, engines: list[str]) -> list[str]:
 
 
 async def sweep_liveness(router: NarwhalRouter, *, eject: bool = True) -> list[str]:
-    """Probe each placed engine's health, then check the identities of those that answered.
-
-    Without `eject`, a silent engine counts no miss and stays.
-    """
+    """Probe every engine in service and return those ejected for silence or a changed process."""
     misses = router.scheduler.liveness_misses
     live = [
         iid
@@ -330,7 +327,6 @@ async def sweep_liveness(router: NarwhalRouter, *, eject: bool = True) -> list[s
             router.scheduler.record_answer(iid, "health")
             continue
         if ok is None:
-            # Pool exhaustion leaves the engine's miss counter unchanged.
             log.info("liveness %s: probe waited out the control pool; sweep skipped", iid)
             continue
         if not eject:
@@ -366,10 +362,7 @@ def run_controller(
     urgent: bool = False,
     scheduled: bool = True,
 ) -> Instance | None:
-    """Run one controller step and return the engine whose role it changed, if any.
-
-    An urgent evaluation keeps the periodic demand-sampling cadence.
-    """
+    """Run one role control step and return the engine that changed role."""
     below_floor = router.scheduler.decode_live() < router.scheduler.min_decode
     out: Instance | None = None
     if below_floor:
@@ -384,6 +377,7 @@ def run_controller(
 
 
 async def urgent_control_once(router: NarwhalRouter) -> Instance | None:
+    """Run a role control step between monitoring passes and publish a role change."""
     flipped: Instance | None = None
     with router.monitoring.stage("controller"):
         flipped = run_controller(router, urgent=True, scheduled=False)
@@ -398,6 +392,7 @@ async def urgent_control_once(router: NarwhalRouter) -> Instance | None:
 
 
 async def monitor_once(router: NarwhalRouter, *, urgent: bool = False) -> Instance | None:
+    """Run one monitoring pass over every stage and return the engine that changed role."""
     interval = router.cfg.monitor_interval_s
     flipped: Instance | None = None
 
@@ -421,7 +416,6 @@ async def monitor_once(router: NarwhalRouter, *, urgent: bool = False) -> Instan
             refresh_consumers(router)
     every = router.cfg.liveness_every
     if not every and router.cfg.engine_contract is not None:
-        # A process that replaced an attested one keeps the engine key until a check sees it.
         every = IDENTITY_EVERY
     if every and router.scheduler.sweep_due(interval * every):
         with router.monitoring.stage("liveness"):
@@ -440,7 +434,6 @@ async def monitor_once(router: NarwhalRouter, *, urgent: bool = False) -> Instan
             n_decode,
             router.scheduler.unserved,
         )
-    # A degraded primary still publishes a handoff every pass.
     with router.monitoring.stage("handoff"):
         await handoff_state.publish(router)
     router.monitoring.finish_pass(router.cfg.monitor_failure_limit)
@@ -452,6 +445,7 @@ async def monitor_once(router: NarwhalRouter, *, urgent: bool = False) -> Instan
 
 
 async def residency_loop(router: NarwhalRouter) -> None:
+    """Refresh the cache residency views every monitoring interval on the primary."""
     interval = router.cfg.monitor_interval_s
     while True:
         await asyncio.sleep(interval)
@@ -464,7 +458,7 @@ async def residency_loop(router: NarwhalRouter) -> None:
 async def monitor_loop(
     router: NarwhalRouter, *, cpu_time: Callable[[], float] = time.thread_time
 ) -> None:
-    """`cpu_time` reads CPU seconds of the calling thread, which is the event-loop thread."""
+    """Run a monitoring pass every interval and a role control step on each wakeup."""
     loop = asyncio.get_running_loop()
     interval = router.cfg.monitor_interval_s
     next_pass = loop.time() + interval
@@ -485,7 +479,6 @@ async def monitor_loop(
             while next_pass <= loop.time():
                 next_pass += interval
         if not controls_fleet(router) or router.lifecycle_blocked:
-            # Only the lease holder acts on engines; a whole wave freezes roles.
             router.controller.reactive.interrupt()
             continue
         if due:

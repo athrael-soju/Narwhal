@@ -1,4 +1,4 @@
-"""The `NarwhalFleet` names: API group and kind, keys, conditions, environment names and limits."""
+"""Names, annotations, environment variables and limits of the NarwhalFleet resource."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ NAME = "fleet"
 
 
 def qualified(name: str) -> str:
-    """Return a label, annotation or scheduling gate key in the fleet's group: `<GROUP>/<name>`."""
+    """Name qualified by the Narwhal API group."""
     return f"{GROUP}/{name}"
 
 
@@ -34,13 +34,8 @@ SCHEMA_SHA256 = qualified("schema-sha256")
 REQUESTED_AT = qualified("requested-at")
 EXPORT_REQUEST = qualified("export-request")
 FLEET_REQUEST = qualified("fleet-request")
-# Lease names are DNS subdomains, so the group can follow a label.
 CONTROLLER_LEASE = f"controller.{GROUP}"
-# The field manager of `narwhal deploy`. The CLI follows a fleet whose spec another manager
-# owns and never writes to it.
 CLI_MANAGER = "narwhal-cli"
-# The CRD's labels. Helm installs it from the narwhal chart's crds/ directory, which it never
-# templates, upgrades or deletes, so they name no release.
 CRD_LABELS = {"app.kubernetes.io/name": "narwhal", "app.kubernetes.io/part-of": "narwhal"}
 
 READY = "Ready"
@@ -58,13 +53,12 @@ TIMEOUT_STAGES = (
 
 
 def stage_condition(stage: str) -> str:
-    """Return the condition type that reports `stage`."""
+    """Condition type that reports a stage of the Kubernetes graph."""
     if stage not in STAGES:
         raise ValueError(f"{stage} is not a stage of the Kubernetes graph")
     return STAGE_CONDITION + stage
 
 
-# The engine pods' headless Service. Engine n answers at engine-<n>.<ENGINE_SERVICE>.<ns>.svc.
 ENGINE_SERVICE = "engines"
 ATTESTATION_PATH = "/v1/attestation"
 MODEL_MOUNT = "/model"
@@ -74,9 +68,6 @@ HAPROXY_IMAGE_ENV = "NARWHAL_KUBERNETES_HAPROXY_IMAGE"
 FABRIC_IMAGE_ENV = "NARWHAL_KUBERNETES_FABRIC_IMAGE"
 ROUTERS_ENV = "NARWHAL_KUBERNETES_ROUTERS"
 CONTROL_TOKEN_SECRET_ENV = "NARWHAL_KUBERNETES_CONTROL_TOKEN_SECRET"
-# The Secrets the controller generates, each owned by the fleet, for a fleet that names no
-# controlTokenSecret or engines.apiKeySecret. The narwhal chart's Role lets the controller get
-# these names alone.
 ROUTER_TOKEN_SECRET = {"name": "narwhal-router-token", "key": "token"}
 ENGINE_KEY_SECRET = {"name": "narwhal-engine-key", "key": "key"}
 GENERATED_SECRETS = (ROUTER_TOKEN_SECRET, ENGINE_KEY_SECRET)
@@ -89,9 +80,6 @@ GPUS_PER_ENGINE_ENV = topology.GPUS_PER_ENGINE
 MAX_GPUS_PER_ENGINE = 64
 GPU_IDS_ENTRY = r"NARWHAL_(NODE_[0-9]+_)?GPU_IDS"
 MODEL_TOKEN_SECRET_ENV = "NARWHAL_KUBERNETES_MODEL_TOKEN_SECRET"
-# The variable each field of spec.engines.model.fetch sets. On SSH hosts the same variables
-# come from the inputs file, with NARWHAL_MODEL_SOURCE_TOKEN_ENV naming the token's variable
-# in place of tokenSecret.
 FETCH_FIELDS = {
     model_fetch.SOURCE_ENV: "source",
     model_fetch.REVISION_ENV: "revision",
@@ -99,8 +87,6 @@ FETCH_FIELDS = {
     model_fetch.REGION_ENV: "region",
 }
 FETCH_VARIABLES = tuple(FETCH_FIELDS)
-# The engines hold their key, so the control token in the same Secret key would let an engine
-# change the fleet.
 SHARED_SECRET = (
     "controlTokenSecret names the Secret and key of engines.apiKeySecret; keep the control "
     "token in its own Secret"
@@ -111,8 +97,6 @@ ROUTER_CLAIM_SIZE = "spec.routers.size is required with spec.routers.storageClas
 HAPROXY_REPLICAS = 2
 TIMEOUT_ENV = "NARWHAL_STAGE_TIMEOUT_SECONDS"
 
-# and any name that looks like a credential. The same expression runs in the API server's CEL
-# rule and in `spec_env`, so it uses only syntax that Python and RE2 share.
 LAUNCH_REFUSED = (
     r"^NARWHAL_(NODE_[0-9]+_)?("
     r"KUBERNETES_.*|KUBECTL|HELM|ENGINE_(IMAGE|MODEL_NAME|PORT|LAUNCH_CONFIG)|ATTEST_PORT"

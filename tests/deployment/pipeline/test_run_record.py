@@ -1,4 +1,4 @@
-"""Test the run record fields, keyed digests and the run lock."""
+"""Tests for the run record file, its validation, digest keying and lock."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ DIGEST = "sha256:" + "2" * 64
 
 
 def stage_entry() -> dict[str, Any]:
-    """Build the passed record of the `fetch` stage."""
+    """Valid entry of a passed fetch stage."""
     return {
         "stage": "fetch",
         "scope": "W",
@@ -56,7 +56,7 @@ def stage_entry() -> dict[str, Any]:
 
 @pytest.fixture
 def body() -> dict[str, Any]:
-    """Build a valid run record with one stage."""
+    """Valid run record body with one passed stage."""
     return {
         "run_id": "a" * 32,
         "target": "ssh",
@@ -74,7 +74,7 @@ def body() -> dict[str, Any]:
 
 
 def set_dotted(document: dict[str, Any], dotted: str, value: object) -> None:
-    """Set the value at a dotted path such as `stages.fetch.attempt`."""
+    """Set the value at a dotted path of a document."""
     *parents, name = dotted.split(".")
     node: Any = document
     for part in parents:

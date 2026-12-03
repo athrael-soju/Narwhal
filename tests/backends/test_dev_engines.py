@@ -1,4 +1,4 @@
-"""Test the llama.cpp direct start and the dev engine file checks."""
+"""Tests for the direct llama.cpp start, the vLLM plugin check and the TensorRT-LLM cache hook."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ RUNTIME = {"build": 4567, "slots": 4, "context_tokens": 2048, "extra_args": ["--
 
 
 def direct():
+    """Direct start of the llama.cpp backend."""
     return load("llamacpp").direct_start()
 
 
@@ -110,7 +111,7 @@ def test_llamacpp_figures_require_positive_timings(timings, name):
 
 @pytest.fixture
 def gguf_plugin(distribution):
-    """Install a GGUF plugin package with its sources and CUDA extension."""
+    """Installed GGUF plugin package with sources and an extension."""
     package = distribution("vllm-gguf-plugin", "1.0") / "vllm_gguf_plugin"
     (package / "ops").mkdir(parents=True)
     (package / "__init__.py").write_text("VERSION = 1\n")
@@ -120,6 +121,7 @@ def gguf_plugin(distribution):
 
 
 def plugin_pins(package):
+    """Digests of a GGUF plugin package."""
     return load("vllm").engine_launcher().dev.gguf_plugin_digests(package)
 
 
@@ -144,6 +146,7 @@ def test_vllm_dev_files_skip_a_runtime_without_plugin_pins():
 
 
 def manager(name="KVCacheManager", **fields):
+    """Fake cache manager with 32 tokens in a block and 64 bytes for each token."""
     fields = {"tokens_per_block": 32, "get_cache_bytes_per_token": lambda self: 64, **fields}
     return type(name, (), fields)()
 

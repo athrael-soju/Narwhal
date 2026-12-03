@@ -1,4 +1,4 @@
-"""Tests for engine breakers, ejection, holds, drains and readmission."""
+"""Tests for engine failure verdicts, ejection, holds and readmission."""
 
 from __future__ import annotations
 
@@ -12,18 +12,18 @@ from narwhal.types import FAILURE_CLASSES, Role
 
 @pytest.fixture
 def events():
-    """Availability journal events."""
+    """Empty list that collects availability events."""
     return []
 
 
 @pytest.fixture
 def scheduler(build, events):
-    """Four-engine scheduler with ejection after two failures."""
+    """Scheduler over two prefill and two decode engines that ejects after 2 failures."""
     return build("PPDD", eject_after=2, on_availability_event=events.append)
 
 
 def live(scheduler, role=None):
-    """Names of the live engines in a role."""
+    """Ids of the live engines, optionally in one role."""
     return [inst.iid for inst in scheduler.live_instances(role)]
 
 

@@ -1,4 +1,4 @@
-"""Test the downloads of the files pinned by a dev template."""
+"""Tests for the downloads of pinned engine builds and model files."""
 
 from __future__ import annotations
 

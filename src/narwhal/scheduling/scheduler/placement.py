@@ -1,3 +1,5 @@
+"""Request placement and the scheduler state shared with role control."""
+
 from __future__ import annotations
 
 import logging
@@ -22,6 +24,8 @@ log = logging.getLogger("narwhal.scheduler")
 
 
 class GlobalScheduler:
+    """Scheduler that places each request on the cheapest engine for its phase."""
+
     def __init__(
         self,
         monitor: InstanceMonitor,
@@ -53,27 +57,20 @@ class GlobalScheduler:
         self.min_decode = max(1, min_decode)
         self.advisory = advisory
         self.prefill_on_decode = prefill_on_decode
-        # Returns the controller's output estimator; the router sets it.
         self.output_estimator: Callable[[], Callable[[Request], int]] = lambda: lambda r: 0
         self.on_floor_event = on_floor_event
         self.on_control_event = on_control_event
         self.on_eject: Callable[[str], None] | None = None
-        # Set when engines change roles engine-side: a donor must be idle.
         self.switch_requires_idle = False
         self.on_flip: Callable[[Instance, Role], None] | None = None
-        # Busy donors held out for an engine-side switch, by when the controller last asked.
         self.switch_holds: dict[str, float] = {}
         self.switch_hold_s = 15.0
-        # Whether a consumer must refresh before it takes a handoff from a producer.
         self.stale_handoff: Callable[[str, str], bool] | None = None
-        # Refreshes a request's cache evidence older than the given seconds from current residency.
         self.recheck_cache_evidence: Callable[[Request, float], None] | None = None
         self.roles = RoleChanges(self, flip_history)
-        # Placements with no SLO-eligible candidate; refused role changes count separately.
         self.unserved = 0
         self.outcomes = OutcomeWindow(clock, outcome_bucket_s, outcome_retained_s)
         self.slot_headroom = SlotWaitHeadroom(clock)
-        # Requests refused for their slot wait count as decode demand.
         self.slot_refusals = SlotRefusals(clock)
         self.availability = EngineAvailability(
             monitor,
@@ -94,7 +91,7 @@ class GlobalScheduler:
         )
 
     def forget(self, iid: str) -> None:
-        """Drop the scheduling state of an engine that left the fleet."""
+        """Drop all scheduling state of an engine that left the fleet."""
         self.switch_holds.pop(iid, None)
         self.roles.forget(iid)
         if self.health is not None:
@@ -107,6 +104,7 @@ class GlobalScheduler:
 
     @property
     def pinned(self) -> frozenset[str]:
+        """Engines whose role is fixed."""
         return self.availability.pinned
 
     @pinned.setter
@@ -115,75 +113,94 @@ class GlobalScheduler:
 
     @property
     def ejected(self) -> dict[str, float]:
-        """Latest probe time by ejected endpoint."""
+        """Ejected engines, each with the time of its ejection or last probe."""
         return self.availability.ejected
 
     @property
     def draining(self) -> set[str]:
+        """Engines that are draining."""
         return self.availability.draining
 
     @property
     def quarantined(self) -> dict[str, float]:
-        """Hold expiry by endpoint; infinite for an inference hold."""
+        """Engines on hold, each with the time its hold ends."""
         return self.availability.quarantined
 
     @property
     def liveness_misses(self) -> dict[str, int]:
+        """Consecutive missed liveness checks of each engine."""
         return self.availability.liveness_misses
 
     @property
     def verifying(self) -> set[tuple[str, str]]:
+        """Engines with a verification in progress, each with its kind."""
         return self.availability.verifying
 
     @property
     def inference_suspects(self) -> set[str]:
+        """Engines that need inference verification before readmission."""
         return self.availability.inference_suspects
 
     def record_failure(self, iid: str, klass: str = LEG_CONNECTION) -> str | None:
+        """Count a failed leg against an engine and return the verdict at the failure limit."""
         return self.availability.record_failure(iid, klass)
 
     def quarantine(self, iid: str, seconds: float) -> bool:
+        """Hold an engine out of placement for a time, or until inference verification."""
         return self.availability.quarantine(iid, seconds)
 
     def quarantine_list(self) -> list[str]:
+        """Engines on hold."""
         return self.availability.quarantine_list()
 
     def eject(self, iid: str, cause: str) -> bool:
+        """Remove an engine from placement until it is readmitted."""
         return self.availability.eject(iid, cause)
 
     def release_hold(self, iid: str, cause: str) -> bool:
+        """End the hold on an engine."""
         return self.availability.release_hold(iid, cause)
 
     def holds_snapshot(self) -> dict[str, list[dict[str, Any]]]:
+        """Engines on hold by kind, with the time held and the time remaining."""
         return self.availability.holds_snapshot()
 
     def drain(self, iid: str) -> None:
+        """Exclude an engine from new placements while it drains."""
         self.availability.drain(iid)
 
     def finish_drain(self, iid: str) -> None:
+        """End the drain of an engine and readmit it."""
         self.availability.finish_drain(iid)
 
     def record_answer(self, iid: str, evidence: str, *, via: str | None = None) -> None:
+        """Clear the failure streaks that an answer disproves, and readmit a recovered engine."""
         self.availability.record_answer(iid, evidence, via=via)
 
     def breaker_snapshot(self) -> dict[str, Any]:
+        """Failure streaks and counts of ejections, holds and readmissions."""
         return self.availability.breaker_snapshot()
 
     def sweep_due(self, after_s: float) -> bool:
+        """Whether the liveness sweep interval has passed since the last sweep."""
         return self.availability.sweep_due(after_s)
 
     def probe_due(self, after_s: float) -> list[str]:
+        """Ejected engines due for a readmission probe."""
         return self.availability.probe_due(after_s)
 
     def live_instances(
         self, role: Role | None = None, *, exclude: set[str] | frozenset[str] = frozenset()
     ) -> list[Instance]:
+        """Engines eligible for placement, optionally in one role."""
         return self.availability.live_instances(role, exclude=exclude)
 
     def role_pool(self, role: Role, instances: list[Instance]) -> list[Instance]:
+        """Engines that can take a role: its own, or any unpinned engine before roles are bound."""
         return self.availability.role_pool(role, instances)
 
     def role_covered_without(self, iid: str) -> bool:
+        """Whether other live engines can serve the roles of an engine."""
         return self.availability.role_covered_without(iid)
 
     def cost(
@@ -194,6 +211,7 @@ class GlobalScheduler:
         warm: bool = True,
         probation: Collection[str] | None = None,
     ) -> Cost:
+        """Placement cost of a request on an engine for its phase."""
         return costs.cost(
             request,
             inst,
@@ -214,6 +232,7 @@ class GlobalScheduler:
         *,
         probation: Collection[str] | None = None,
     ) -> float:
+        """Decode placement price of a request on an engine that holds a given decode load."""
         return costs.decode_price(
             request,
             iid,
@@ -229,6 +248,7 @@ class GlobalScheduler:
     def decode_share(
         self, request: Request, inst: Instance, *, probation: Collection[str] | None = None
     ) -> float:
+        """Fraction of an engine's TPOT headroom held once it takes a decode request."""
         return costs.decode_share(
             request,
             inst,
@@ -240,47 +260,60 @@ class GlobalScheduler:
         )
 
     def meets_slo(self, request: Request, cost: Cost, *, ttft_margin: float = 0.0) -> bool:
+        """Whether the placement price fits the budget of its phase."""
         return costs.meets_slo(request, cost, slo=self.slo, ttft_margin=ttft_margin)
 
     def handoff_s(self) -> float:
+        """Mean handoff delay of the decode engines."""
         delays = [self.monitor.handoff_delay(inst.iid) for inst in self.monitor.pool(Role.DECODE)]
         return sum(delays) / len(delays) if delays else 0.0
 
     def prefill_load(self, inst: Instance) -> float:
+        """Prefill load of an engine as a fraction of the TTFT target."""
         return costs.prefill_load(inst, monitor=self.monitor, profiles=self.profiles, slo=self.slo)
 
     def decode_load(self, inst: Instance) -> float:
+        """Decode load of an engine as a fraction of the TPOT target."""
         return costs.decode_load(inst, monitor=self.monitor, profiles=self.profiles, slo=self.slo)
 
     @property
     def outcome_bucket_s(self) -> float:
+        """Bucket width of the outcome history in seconds."""
         return self.outcomes.bucket_s
 
     @property
     def outcome_retained_s(self) -> float:
+        """Retention period of the outcome history in seconds."""
         return self.outcomes.retained_s
 
     def note_outcome(self, ttft_ok: bool, tpot_ok: bool, *, at: float | None = None) -> None:
+        """Record whether one finished request met its TTFT and TPOT targets."""
         self.outcomes.note_outcome(ttft_ok, tpot_ok, at=at)
 
     def outcome_counts(self, since_s: float) -> tuple[int, int, int]:
+        """TTFT passes, TPOT passes and total outcomes since a time."""
         return self.outcomes.outcome_counts(since_s)
 
     def outcome_summary(self) -> dict[str, int | float]:
+        """Size and coverage of the retained outcome history."""
         return self.outcomes.outcome_summary()
 
     def refresh_floor_state(self) -> None:
+        """Update the prefill floor tracker with the current live prefill count."""
         self.prefill_floor.minimum = self.min_prefill
         self.prefill_floor.on_event = self.on_floor_event
         self.prefill_floor.refresh()
 
     def floor_snapshot(self) -> dict:
+        """Breach state and totals of the prefill floor."""
         return self.prefill_floor.snapshot()
 
     def prefill_live(self) -> int:
+        """Number of live prefill engines."""
         return len(self.live_instances(Role.PREFILL))
 
     def decode_live(self) -> int:
+        """Number of live decode engines."""
         return len(self.live_instances(Role.DECODE))
 
     def _prefill_candidates(self) -> list[Instance]:
@@ -290,7 +323,7 @@ class GlobalScheduler:
     def prefill_admission_price(
         self, request: Request, inst: Instance, borrowed: Collection[str] | None = None
     ) -> float:
-        """Price `inst`'s prefill for admission; `borrowed` is `prefill_pool`'s set when known."""
+        """Prefill admission price on an engine, infinite on a busy decode engine unable to lend."""
         if (
             not self.live_instances(Role.PREFILL)
             and inst.role is Role.DECODE
@@ -301,16 +334,18 @@ class GlobalScheduler:
         return self.cost(request, inst)[1]
 
     def role_placeable(self, role: Role) -> bool:
+        """Whether a live engine can take work for a role."""
         return bool(self.role_pool(role, self.live_instances()))
 
     def prefill_ready_s(self, request: Request, inst: Instance) -> float:
+        """Seconds until an engine would finish the prefill of a request."""
         profile = self.profiles.get(inst.iid)
         if profile is None:
             return 0.0
         return resident_prefill_seconds(profile, inst) + prefill_seconds(profile, request)
 
     def cheapest_own_prefill(self, request: Request) -> float | None:
-        """Resident queues and probation penalties are excluded."""
+        """Shortest prefill time of a request alone on a prefill engine."""
         floors = [
             prefill_seconds(profile, request)
             for inst in self._prefill_candidates()
@@ -319,10 +354,7 @@ class GlobalScheduler:
         return min(floors) if floors else None
 
     def pool_load(self, role: Role) -> float:
-        """Resident work remains in phase feedback after an engine changes role.
-
-        A decode-role engine with only borrowed prefill legs adds that load to the prefill pool.
-        """
+        """Mean load of the live engines that do the work of a role."""
         doing = [
             instance
             for instance in self.live_instances()
@@ -345,10 +377,7 @@ class GlobalScheduler:
         return load / (engines or len(doing)) if doing else 0.0
 
     def decode_exclusion(self, request: Request, exclude: Collection[str] = ()) -> set[str]:
-        """Return the engines excluded from a decode leg, starting with its own producer.
-
-        A decode on its own producer never pulls the KV handoff, so its blocks wait for the lease.
-        """
+        """Engines that a decode leg avoids: its prefill engine and those with a stale handoff."""
         producer = request.prefill_instance
         if request.phase is not Phase.DECODE or producer is None:
             return set()
@@ -362,6 +391,7 @@ class GlobalScheduler:
         return excluded
 
     def has_fresh_consumer(self, producer: str, decodes: list[Instance]) -> bool:
+        """Whether another decode engine has a fresh handoff from a prefill engine."""
         stale = self.stale_handoff
         if stale is None:
             return True
@@ -375,11 +405,11 @@ class GlobalScheduler:
         return fresh or candidates
 
     def borrows(self, request: Request, inst: Instance) -> bool:
-        """Return whether placement borrows decode-role `inst` for `request`'s prefill leg."""
+        """Whether a request may prefill on a decode engine."""
         return self.lender(request)(inst)
 
     def lender(self, request: Request) -> Callable[[Instance], bool]:
-        """Return `borrows` for `request`, with the fleet state read once."""
+        """Predicate for the decode engines that can lend prefill to a request."""
         if not self.prefill_on_decode:
             return lambda inst: False
         unusable = self.held_for_switch() | self.pinned
@@ -406,7 +436,7 @@ class GlobalScheduler:
     def prefill_pool(
         self, request: Request, instances: list[Instance]
     ) -> tuple[list[Instance], set[str]]:
-        """Return the prefill candidates among live `instances`, and the borrowed ones."""
+        """Prefill candidates for a request, and the decode engines among them that lend."""
         pool = self.role_pool(Role.PREFILL, instances)
         if not self.prefill_on_decode:
             return pool, set()
@@ -424,10 +454,7 @@ class GlobalScheduler:
         prices: dict[str, Cost],
         borrowed: Collection[str],
     ) -> list[Instance]:
-        """Return the candidates placement chooses among.
-
-        Borrowed engines take part only when no own candidate meets the TTFT budget and one does.
-        """
+        """Tier to choose from: the prefill engines, or the lenders when only they meet TTFT."""
         own = [inst for inst in candidates if inst.iid not in borrowed]
         if not borrowed or any(self.meets_slo(request, prices[inst.iid]) for inst in own):
             return own
@@ -437,13 +464,13 @@ class GlobalScheduler:
         return own
 
     def own_prefill(self, instances: list[Instance]) -> list[Instance]:
-        """Return the prefill-role engines `prefill_pool` keeps among `instances`."""
+        """Engines in the prefill role among the given engines."""
         return [i for i in self.role_pool(Role.PREFILL, instances) if i.role is Role.PREFILL]
 
     def own_prefill_meets(
         self, request: Request, instances: list[Instance], probation: Collection[str] | None
     ) -> list[Instance] | None:
-        """Return the prefill-role engines when one meets the TTFT budget and the setting is on."""
+        """Prefill engines when one of them meets the TTFT budget of a request, else None."""
         if not self.prefill_on_decode:
             return None
         own = self.own_prefill(instances)
@@ -458,10 +485,7 @@ class GlobalScheduler:
         probation: Collection[str] | None,
         prices: dict[str, Cost] | None = None,
     ) -> tuple[list[Instance], dict[str, Cost]] | None:
-        """Return the filtered prefill-role candidates and prices when placement keeps to them.
-
-        The warm prices land in `prices`.
-        """
+        """Prefill engines and prices when one meets the TTFT budget warm and cold, else None."""
         if not self.prefill_on_decode:
             return None
         held = self.held_for_switch()
@@ -480,6 +504,7 @@ class GlobalScheduler:
         return kept, prices
 
     def schedule(self, request: Request, exclude: set[str] | None = None) -> Instance:
+        """Choose the engine for a request in its phase."""
         exclude = set(exclude or ())
         exclude |= self.decode_exclusion(request, exclude)
         instances = self.live_instances(exclude=exclude)
@@ -519,7 +544,6 @@ class GlobalScheduler:
         if request.phase is Phase.PREFILL:
             request.borrowed = chosen.iid in borrowed
         if not served:
-            # Admission decides over-budget placements.
             self.unserved += 1
         if request.phase is Phase.PREFILL and request.cached_tokens:
             request.cache_placement = self._cache_placement(
@@ -528,9 +552,11 @@ class GlobalScheduler:
         return chosen
 
     def hold_for_switch(self, iid: str) -> None:
+        """Hold an engine out of new placements until its role switch."""
         self.switch_holds = {iid: self._clock()}
 
     def renew_draining_holds(self) -> None:
+        """Extend the switch hold of each held engine that still has work."""
         now = self._clock()
         for iid in self.held_for_switch():
             inst = self.monitor.instances.get(iid)
@@ -538,6 +564,7 @@ class GlobalScheduler:
                 self.switch_holds[iid] = now
 
     def held_for_switch(self) -> set[str]:
+        """Engines held out of new placements for a role switch."""
         now = self._clock()
         self.switch_holds = {
             iid: at for iid, at in self.switch_holds.items() if now - at <= self.switch_hold_s
@@ -545,6 +572,7 @@ class GlobalScheduler:
         return set(self.switch_holds)
 
     def recheck_evidence(self, request: Request, fresh_s: float) -> None:
+        """Refresh the cache evidence of a prefill request."""
         if (
             request.phase is Phase.PREFILL
             and request.cached_tokens
@@ -580,6 +608,7 @@ class GlobalScheduler:
         probation: Collection[str] | None,
         borrowed: Collection[str],
     ) -> dict[str, Any] | None:
+        """Record of a cache-aware placement and its cold alternative."""
         profile = self.profiles.get(chosen.iid)
         if profile is None:
             return None
@@ -600,6 +629,7 @@ class GlobalScheduler:
         probation: Collection[str] | None,
         borrowed: Collection[str],
     ) -> str:
+        """Engine that the request would get without cache evidence."""
         cold = self._cold_prices(request, candidates, prices, probation)
         return self._cheapest(request, candidates, cold, borrowed)[0].iid
 
@@ -610,7 +640,6 @@ class GlobalScheduler:
         prices: dict[str, Cost],
         probation: Collection[str] | None,
     ) -> dict[str, Cost]:
-        # Without positive cache evidence on an engine, its warm price is its cold price.
         return {
             i.iid: (
                 self.cost(request, i, warm=False, probation=probation)
@@ -621,6 +650,7 @@ class GlobalScheduler:
         }
 
     def health_pass(self) -> None:
+        """Feed decode drift to the health tracker and eject the engines that reach eviction."""
         if self.health is None:
             return
         for inst in self.monitor.instances.values():

@@ -1,4 +1,4 @@
-"""Serve one simulated engine for router-only benchmarks."""
+"""Simulated engine that speaks the HTTP protocol of each backend at a fixed token pace."""
 
 from __future__ import annotations
 
@@ -19,6 +19,11 @@ from typing import Any, NamedTuple, Protocol, cast
 
 import httptools
 
+DESCRIPTION = (
+    "Serve one simulated engine that speaks the HTTP protocol of a backend at a fixed token pace, "
+    "until SIGTERM."
+)
+
 SIMULATED_VERSION = "simulated"
 LATE_TICKS_METRIC = "simulated_engine_late_ticks_total"
 ACTIVE_METRIC = "simulated_engine_active_streams"
@@ -34,15 +39,17 @@ TOKEN_IDS = tuple(b"[%d]" % (1000 + i) for i in range(1000))
 
 
 def compact(value: object) -> bytes:
+    """Compact JSON encoding of a value."""
     return json.dumps(value, separators=(",", ":")).encode()
 
 
 def chunk(frame: bytes) -> bytes:
+    """A frame in HTTP chunked transfer encoding."""
     return b"%x\r\n" % len(frame) + frame + b"\r\n"
 
 
 def tokenize(body: Mapping[str, Any]) -> list[int]:
-    """Return one token per prompt character, or the prompt's token IDs."""
+    """Token IDs of a request body, one for each character of its text."""
     if "messages" in body:
         text = "".join(
             message["content"]
@@ -57,12 +64,14 @@ def tokenize(body: Mapping[str, Any]) -> list[int]:
 
 
 def error(status: int, message: str, kind: str) -> Reply:
+    """Error reply in the OpenAI error format."""
     return Reply(
         status, body=compact({"error": {"message": message, "type": kind, "code": status}})
     )
 
 
 def head(status: int, content_type: str, framing: bytes) -> bytes:
+    """Status line and headers of an HTTP response."""
     return b"HTTP/1.1 %d %s\r\ncontent-type: %s\r\n%s\r\n" % (
         status,
         HTTPStatus(status).phrase.encode(),
@@ -76,7 +85,7 @@ def _ignore() -> None:
 
 
 class DecodeStream:
-    """Token frames and tail of one decode reply in vLLM completion stream format."""
+    """Pre-rendered SSE frames of one streamed completion."""
 
     def __init__(
         self,
@@ -115,14 +124,17 @@ class DecodeStream:
 
     @property
     def remaining(self) -> int:
+        """Tokens not yet sent."""
         return self._count - self._next
 
     def take(self, count: int) -> list[bytes]:
+        """Next token frames, up to a count."""
         start = self._next
         self._next = stop = min(start + count, self._count)
         return [self._token(i) for i in range(start, stop)]
 
     def tail(self) -> list[bytes]:
+        """Closing frames, with the usage frame when the request asked for it."""
         return list(self._tail)
 
     def _token(self, i: int) -> bytes:
@@ -136,6 +148,8 @@ class DecodeStream:
 
 @dataclass
 class Reply:
+    """Response of the simulated engine, with a body or a decode stream."""
+
     status: int
     content_type: str = "application/json"
     body: bytes = b""
@@ -143,6 +157,7 @@ class Reply:
 
 
 def handoff(params: object) -> bool:
+    """Whether KV transfer parameters name a remote engine and its blocks."""
     return (
         isinstance(params, dict)
         and isinstance(params.get("remote_engine_id"), str)
@@ -152,6 +167,7 @@ def handoff(params: object) -> bool:
 
 
 def _room_error(payload: dict[str, Any]) -> Reply | None:
+    """Error reply for an SGLang request without a bootstrap room."""
     if type(payload.get("bootstrap_room")) is not int:
         return error(
             400, "Disaggregated request received without bootstrap room id", "BadRequestError"
@@ -160,14 +176,18 @@ def _room_error(payload: dict[str, Any]) -> Reply | None:
 
 
 class VllmWire:
+    """Routes, metrics and KV transfer fields of vLLM."""
+
     def route(
         self, engine: SimulatedEngine, method: str, path: str, body: bytes, query: str = ""
     ) -> Reply | None:
+        """Reply to the vLLM version route."""
         if (method, path) == ("GET", "/version"):
             return Reply(200, body=compact({"version": SIMULATED_VERSION}))
         return None
 
     def engine_metrics(self, engine: SimulatedEngine) -> str:
+        """Process start time gauge reported by vLLM."""
         return (
             "# HELP process_start_time_seconds Start time of the process since unix epoch in "
             "seconds.\n"
@@ -176,12 +196,15 @@ class VllmWire:
         )
 
     def request_id(self, headers: Mapping[str, str], payload: dict[str, Any]) -> str | None:
+        """Request ID from the x-request-id header."""
         return headers.get("x-request-id")
 
     async def admit(self, engine: SimulatedEngine, payload: dict[str, Any]) -> Reply | None:
+        """Admit every request."""
         return None
 
     def decode_error(self, payload: dict[str, Any]) -> Reply | None:
+        """Error reply for invalid kv_transfer_params."""
         params = payload.get("kv_transfer_params")
         if params is not None and not handoff(params):
             return error(400, "invalid kv_transfer_params", "BadRequestError")
@@ -190,6 +213,7 @@ class VllmWire:
     def prefill_fields(
         self, engine: SimulatedEngine, rid: str, payload: dict[str, Any], prompt: int
     ) -> dict[str, Any]:
+        """KV transfer parameters that hand the prompt's blocks to a decode engine."""
         params = payload.get("kv_transfer_params")
         if not isinstance(params, dict) or not params.get("do_remote_decode"):
             return {}
@@ -208,9 +232,12 @@ class VllmWire:
 
 
 class SglangWire:
+    """SGLang routes, metrics, role switch and bootstrap rooms."""
+
     def route(
         self, engine: SimulatedEngine, method: str, path: str, body: bytes, query: str = ""
     ) -> Reply | None:
+        """Reply to the SGLang server info, cache flush and role switch routes."""
         if (method, path) == ("GET", "/server_info"):
             state = {"disaggregation_mode": engine.role, "decode_cuda_graph_memory_gb": 0.0}
             return Reply(
@@ -241,6 +268,7 @@ class SglangWire:
         return None
 
     def engine_metrics(self, engine: SimulatedEngine) -> str:
+        """SGLang capacity, cache and KV transfer metrics."""
         stage = 'stage="decode_transferred"'
         return (
             f"sglang:max_total_num_tokens {MAX_MODEL_LEN}\n"
@@ -251,13 +279,16 @@ class SglangWire:
         )
 
     def request_id(self, headers: Mapping[str, str], payload: dict[str, Any]) -> str | None:
+        """Request ID from the rid field of the body."""
         rid = payload.get("rid")
         return rid if isinstance(rid, str) else None
 
     def decode_error(self, payload: dict[str, Any]) -> Reply | None:
+        """Error reply for a decode request without a bootstrap room."""
         return _room_error(payload)
 
     async def admit(self, engine: SimulatedEngine, payload: dict[str, Any]) -> Reply | None:
+        """Wait for the other leg of the request in its bootstrap room and count the transfer."""
         if engine.rooms is None:
             return None
         refused = _room_error(payload)
@@ -277,17 +308,19 @@ class SglangWire:
     def prefill_fields(
         self, engine: SimulatedEngine, rid: str, payload: dict[str, Any], prompt: int
     ) -> dict[str, Any]:
+        """Extra prefill response fields, none for SGLang."""
         return {}
 
 
 class Rooms:
-    """Pair SGLang prefill and decode legs by bootstrap room across in-process engines."""
+    """Bootstrap rooms where the prefill and decode legs of an SGLang request meet."""
 
     def __init__(self, bootstrap_timeout_s: float = 30.0) -> None:
         self.bootstrap_timeout_s = bootstrap_timeout_s
         self.waiting: dict[int, asyncio.Future[None]] = {}
 
     async def meet(self, room: int, *, bounded: bool) -> bool:
+        """Wait for the other leg of a room and return whether it arrived."""
         peer = self.waiting.pop(room, None)
         if peer is not None:
             if not peer.done():
@@ -296,7 +329,6 @@ class Rooms:
         arrived = asyncio.get_running_loop().create_future()
         self.waiting[room] = arrived
         try:
-            # Prefill gives up on an absent decode leg; decode waits for its prefill.
             async with asyncio.timeout(self.bootstrap_timeout_s if bounded else None):
                 await arrived
             return True
@@ -308,18 +340,18 @@ class Rooms:
 
 
 class LlamacppWire:
-    """llama-server's routes: text-only tokenize, a chat render, and slot save and restore."""
+    """Routes, tokenization and slot save and restore of llama.cpp."""
 
     SLOTS = 4
 
     def __init__(self) -> None:
-        # Slot files live in one directory that every engine shares.
         self.saved: set[str] = set()
         self.directory: Path | None = None
 
     def route(
         self, engine: SimulatedEngine, method: str, path: str, body: bytes, query: str = ""
     ) -> Reply | None:
+        """Reply to the llama.cpp props, template, tokenize and slot routes."""
         if (method, path) == ("GET", "/props"):
             return Reply(
                 200,
@@ -367,31 +399,37 @@ class LlamacppWire:
         return error(400, "Unable to restore slot", "invalid_request_error")
 
     def engine_metrics(self, engine: SimulatedEngine) -> str:
+        """Counter of cached prompt tokens exposed by llama.cpp."""
         return "llamacpp:prompt_tokens_cached_total 0\n"
 
     def request_id(self, headers: Mapping[str, str], payload: dict[str, Any]) -> str | None:
+        """Request ID from the x-request-id header."""
         return headers.get("x-request-id")
 
     async def admit(self, engine: SimulatedEngine, payload: dict[str, Any]) -> Reply | None:
+        """Admit every request."""
         return None
 
     def decode_error(self, payload: dict[str, Any]) -> Reply | None:
+        """Error reply for a decode request, none for llama.cpp."""
         return None
 
     def prefill_fields(
         self, engine: SimulatedEngine, rid: str, payload: dict[str, Any], prompt: int
     ) -> dict[str, Any]:
+        """Extra prefill response fields, none for llama.cpp."""
         return {}
 
 
 class TrtllmWire:
-    """trtllm-serve's routes."""
+    """TensorRT-LLM routes, metrics and disaggregated request fields."""
 
     REFUSED = ("return_token_ids", "stream_interval", "kv_transfer_params", "min_tokens")
 
     def route(
         self, engine: SimulatedEngine, method: str, path: str, body: bytes, query: str = ""
     ) -> Reply | None:
+        """Reply to the TensorRT-LLM version, server info, metrics and tokenize routes."""
         if (method, path) == ("GET", "/version"):
             return Reply(200, body=compact({"version": SIMULATED_VERSION}))
         if (method, path) == ("GET", "/server_info"):
@@ -421,6 +459,7 @@ class TrtllmWire:
         return Reply(200, body=compact({"count": len(tokens), "tokens": tokens}))
 
     def engine_metrics(self, engine: SimulatedEngine) -> str:
+        """TensorRT-LLM KV cache and cached token metrics."""
         labels = 'engine_type="pytorch",model_name="simulated",pid="1"'
         return (
             f'trtllm_kv_cache_max_blocks{{dp_rank="0",{labels}}} {MAX_MODEL_LEN // BLOCK_TOKENS}\n'
@@ -429,15 +468,18 @@ class TrtllmWire:
         )
 
     def request_id(self, headers: Mapping[str, str], payload: dict[str, Any]) -> str | None:
+        """Request ID from the x-request-id header."""
         return headers.get("x-request-id")
 
     async def admit(self, engine: SimulatedEngine, payload: dict[str, Any]) -> Reply | None:
+        """Error reply for a request with a field rejected by TensorRT-LLM."""
         refused = [name for name in self.REFUSED if name in payload]
         if refused:
             return error(400, f"Extra inputs are not permitted: {refused[0]}", "BadRequestError")
         return None
 
     def decode_error(self, payload: dict[str, Any]) -> Reply | None:
+        """Error reply for a generation leg with invalid disaggregated_params."""
         params = payload.get("disaggregated_params")
         if params is None:
             return None
@@ -455,6 +497,7 @@ class TrtllmWire:
     def prefill_fields(
         self, engine: SimulatedEngine, rid: str, payload: dict[str, Any], prompt: int
     ) -> dict[str, Any]:
+        """Context-only response fields that carry the disaggregated state to the generation leg."""
         params = payload.get("disaggregated_params")
         if not isinstance(params, dict) or params.get("request_type") != "context_only":
             return {}
@@ -482,23 +525,35 @@ class TrtllmWire:
 
 
 class Wire(Protocol):
-    """What one backend's HTTP API adds to the engine every backend simulates."""
+    """Backend-specific part of the simulated engine's HTTP protocol."""
 
     def route(
         self, engine: SimulatedEngine, method: str, path: str, body: bytes, query: str = ""
-    ) -> Reply | None: ...
+    ) -> Reply | None:
+        """Reply to a backend-specific route, or None for a route shared by every backend."""
+        ...
 
-    def engine_metrics(self, engine: SimulatedEngine) -> str: ...
+    def engine_metrics(self, engine: SimulatedEngine) -> str:
+        """Backend-specific lines of the metrics exposition."""
+        ...
 
-    def request_id(self, headers: Mapping[str, str], payload: dict[str, Any]) -> str | None: ...
+    def request_id(self, headers: Mapping[str, str], payload: dict[str, Any]) -> str | None:
+        """Request ID sent by the router, or None."""
+        ...
 
-    async def admit(self, engine: SimulatedEngine, payload: dict[str, Any]) -> Reply | None: ...
+    async def admit(self, engine: SimulatedEngine, payload: dict[str, Any]) -> Reply | None:
+        """Error reply for a completion request refused by the backend, or None."""
+        ...
 
-    def decode_error(self, payload: dict[str, Any]) -> Reply | None: ...
+    def decode_error(self, payload: dict[str, Any]) -> Reply | None:
+        """Error reply for a decode request with invalid handoff fields, or None."""
+        ...
 
     def prefill_fields(
         self, engine: SimulatedEngine, rid: str, payload: dict[str, Any], prompt: int
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Backend-specific fields of a prefill response."""
+        ...
 
 
 PROTOCOLS: dict[str, Wire] = {
@@ -510,7 +565,7 @@ PROTOCOLS: dict[str, Wire] = {
 
 
 class SimulatedEngine:
-    """Answer engine routes and pace decode frames over the active streams."""
+    """Engine stand-in that paces every decode stream from one timer."""
 
     def __init__(
         self,
@@ -545,11 +600,13 @@ class SimulatedEngine:
 
     @property
     def period(self) -> float:
+        """Seconds between writes to each stream."""
         return self.frames_per_write * self.token_interval_s
 
     async def handle(
         self, method: str, path: str, headers: Mapping[str, str], body: bytes, query: str = ""
     ) -> Reply:
+        """Reply to one HTTP request."""
         route = (method, path)
         if route == ("GET", "/health"):
             return Reply(200)
@@ -588,6 +645,7 @@ class SimulatedEngine:
         return await self.prefill(rid, payload)
 
     def decode(self, rid: str, payload: dict[str, Any]) -> Reply:
+        """Reply that opens a decode stream for a streaming completion."""
         refused = self.wire.decode_error(payload)
         if refused is not None:
             return refused
@@ -609,6 +667,7 @@ class SimulatedEngine:
         )
 
     async def prefill(self, rid: str, payload: dict[str, Any]) -> Reply:
+        """Reply to a prefill request after the configured prefill time."""
         self.prefilling += 1
         self.peak["prefill"] = max(self.peak["prefill"], self.prefilling)
         try:
@@ -638,6 +697,7 @@ class SimulatedEngine:
         return Reply(200, body=compact(reply))
 
     def metrics(self) -> bytes:
+        """Metrics exposition with the late tick counter and the active and peak request gauges."""
         return (
             self.wire.engine_metrics(self)
             + f"# HELP {LATE_TICKS_METRIC} Pacing ticks that started one tick period or more "
@@ -655,13 +715,16 @@ class SimulatedEngine:
         ).encode()
 
     def attach(self, stream: DecodeStream, transport: asyncio.WriteTransport) -> None:
+        """Add a stream to the paced set."""
         self.streams[stream] = transport
         self.peak["decode"] = max(self.peak["decode"], len(self.streams))
 
     def drop(self, stream: DecodeStream) -> None:
+        """Remove a stream whose connection closed."""
         self.streams.pop(stream, None)
 
     def tick(self) -> None:
+        """Write the next frames of every stream and finish the streams that sent every token."""
         count = self.frames_per_write
         closed: list[DecodeStream] = []
         finished: list[DecodeStream] = []
@@ -682,6 +745,7 @@ class SimulatedEngine:
             stream.on_finish()
 
     def pace(self, now: float) -> float:
+        """Run one tick, count it when it starts a period late and return the time of the next."""
         period = self.period
         if now - self.next_tick >= period:
             self.late_ticks += 1
@@ -691,6 +755,7 @@ class SimulatedEngine:
         return self.next_tick
 
     def ready_line(self) -> str:
+        """JSON line that announces the engine's URL and identity on stdout."""
         return json.dumps(
             {
                 "iid": self.iid,
@@ -702,6 +767,7 @@ class SimulatedEngine:
         )
 
     async def start(self, host: str = "127.0.0.1", port: int = 0) -> str:
+        """Listen on a port, start the pacing timer and return the URL."""
         loop = asyncio.get_running_loop()
         self._server = await loop.create_server(
             lambda: EngineProtocol(self), host, port, backlog=BACKLOG
@@ -716,6 +782,7 @@ class SimulatedEngine:
         self._ticker = loop.call_at(self.pace(loop.time()), self._advance, loop)
 
     async def close(self) -> None:
+        """Stop the timer and the server and close every connection."""
         assert self._ticker is not None and self._server is not None, "close follows start"
         self._ticker.cancel()
         self._server.close()
@@ -725,6 +792,8 @@ class SimulatedEngine:
 
 
 class Request(NamedTuple):
+    """One parsed HTTP request."""
+
     method: str
     path: str
     headers: dict[str, str]
@@ -734,12 +803,11 @@ class Request(NamedTuple):
 
 
 class EngineProtocol(asyncio.Protocol):
-    """Serve HTTP/1.1 requests on one connection, one at a time."""
+    """HTTP/1.1 connection of the simulated engine, serving pipelined requests in order."""
 
     def __init__(self, engine: SimulatedEngine) -> None:
         self.engine = engine
         self.parser = httptools.HttpRequestParser(self)
-        # Set by `connection_made`, which asyncio calls before any other callback.
         self.transport: asyncio.Transport = None  # type: ignore[assignment]
         self.requests: deque[Request] = deque()
         self.busy = False
@@ -752,11 +820,12 @@ class EngineProtocol(asyncio.Protocol):
         self._keep_alive = True
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
-        # A stream server hands over a full transport; uvloop's does not subclass asyncio's.
+        """Register the connection with the engine."""
         self.transport = cast(asyncio.Transport, transport)
         self.engine.connections.add(transport)
 
     def connection_lost(self, exc: Exception | None) -> None:
+        """Cancel the request in progress and drop its stream."""
         self.engine.connections.discard(self.transport)
         if self.task is not None:
             self.task.cancel()
@@ -764,29 +833,36 @@ class EngineProtocol(asyncio.Protocol):
             self.engine.drop(self.stream)
 
     def data_received(self, data: bytes) -> None:
+        """Feed received bytes to the HTTP parser and close the connection on a parse error."""
         try:
             self.parser.feed_data(data)
         except (httptools.HttpParserError, httptools.HttpParserUpgrade):
             self.transport.close()
 
     def on_message_begin(self) -> None:
+        """Reset the state of the request being parsed."""
         self._url = b""
         self._headers = {}
         self._body = []
 
     def on_url(self, url: bytes) -> None:
+        """Collect the request URL."""
         self._url += url
 
     def on_header(self, name: bytes, value: bytes) -> None:
+        """Record a header under its lower-case name."""
         self._headers[name.decode("latin-1").lower()] = value.decode("latin-1")
 
     def on_headers_complete(self) -> None:
+        """Record whether the client keeps the connection alive."""
         self._keep_alive = self.parser.should_keep_alive()
 
     def on_body(self, body: bytes) -> None:
+        """Collect a piece of the request body."""
         self._body.append(body)
 
     def on_message_complete(self) -> None:
+        """Queue the parsed request and serve it when the connection is idle."""
         url = httptools.parse_url(self._url)
         self.requests.append(
             Request(
@@ -837,18 +913,53 @@ class EngineProtocol(asyncio.Protocol):
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    options = argparse.ArgumentParser(description=__doc__)
-    options.add_argument("--iid", required=True)
-    options.add_argument("--backend", choices=sorted(PROTOCOLS), default="vllm")
-    options.add_argument("--host", default="127.0.0.1")
-    options.add_argument("--port", type=int, default=0)
-    options.add_argument("--token-interval", type=float, default=0.02)
-    options.add_argument("--frames-per-write", type=int, default=1)
-    options.add_argument("--prefill-seconds", type=float, default=0.005)
+    """Parsed and validated options of the simulated engine."""
+    options = argparse.ArgumentParser(description=DESCRIPTION)
+    options.add_argument(
+        "--iid",
+        required=True,
+        help="ID of the engine",
+    )
+    options.add_argument(
+        "--backend",
+        choices=sorted(PROTOCOLS),
+        default="vllm",
+        help="backend whose HTTP protocol the engine speaks (default: %(default)s)",
+    )
+    options.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="address that the engine listens on (default: %(default)s)",
+    )
+    options.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="TCP port that the engine listens on (default: %(default)s)",
+    )
+    options.add_argument(
+        "--token-interval",
+        type=float,
+        default=0.02,
+        help="seconds between the output tokens of a stream (default: %(default)s)",
+    )
+    options.add_argument(
+        "--frames-per-write",
+        type=int,
+        default=1,
+        help="number of token frames in each write to a stream (default: %(default)s)",
+    )
+    options.add_argument(
+        "--prefill-seconds",
+        type=float,
+        default=0.005,
+        help="seconds that each prefill takes (default: %(default)s)",
+    )
     options.add_argument(
         "--state-dir",
         type=Path,
-        help="directory that engines in separate processes share for saved slot files",
+        help="directory of saved slot files that engines in separate processes share. Applies to "
+        "the llamacpp backend",
     )
     args = options.parse_args(argv)
     if not (
@@ -864,6 +975,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 async def serve(args: argparse.Namespace) -> int:
+    """Serve one engine until SIGTERM."""
     engine = SimulatedEngine(
         args.iid,
         token_interval_s=args.token_interval,
@@ -883,6 +995,7 @@ async def serve(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the simulated engine from the command line."""
     args = parse_args(argv)
     import uvloop
 

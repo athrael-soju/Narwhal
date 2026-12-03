@@ -1,4 +1,4 @@
-"""Test the shared command-line options and error output."""
+"""Tests for the arguments and failure reporting shared by the commands."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ def test_positive_seconds_rejects_anything_else(value):
 
 @pytest.fixture
 def parser():
-    """Build a parser with `--metrics-url`."""
+    """Parser with the `--metrics-url` option."""
     parser = argparse.ArgumentParser(prog="narwhal-test")
     add_tool_metrics_argument(parser)
     return parser
@@ -77,7 +77,7 @@ def test_tool_metrics_url_rejects_a_url_that_is_not_an_origin_naming_its_source(
 
 
 def request_error() -> httpx.HTTPError:
-    """Read timeout from a GET to an engine."""
+    """Read timeout of a GET to the health route of an engine."""
     request = httpx.Request("GET", "http://e0:8000/health")
     return httpx.ReadTimeout("", request=request)
 

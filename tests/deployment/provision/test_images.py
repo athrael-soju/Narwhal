@@ -1,4 +1,4 @@
-"""Tests for the images stage."""
+"""Tests for the role files, the wanted images and their check in the images stage."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ ENGINE = Host("node-2", "SSH_B", None, ("engine-2",))
 
 
 def image(reference, digit):
-    """Release manifest image for linux/amd64."""
+    """Image pinned by a digest of one repeated digit, on linux/amd64."""
     platform = Platform("sha256:" + "0" * 64, "sha256:" + digit * 64)
     return Image(
         f"{reference}@sha256:{digit * 64}", "sha256:" + digit * 64, {"linux/amd64": platform}
@@ -37,7 +37,7 @@ def image(reference, digit):
 
 @pytest.fixture
 def manifest():
-    """Release manifest with a tested vLLM engine."""
+    """Release manifest with a host image, the upstream images and a vLLM engine image."""
     images = {release_manifest.HOST: image("host", "1")}
     images |= {
         name: Image(ref, "sha256:" + "2" * 64, {})

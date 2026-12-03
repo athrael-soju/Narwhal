@@ -21,11 +21,11 @@
         "haproxy": {
           "type": "string",
           "pattern": "^[^\\s@]+@sha256:[0-9a-f]{64}$",
-          "description": "HAProxy image by registry digest, for a fleet that names none"
+          "description": "HAProxy image by registry digest, for a fleet that sets none"
         },
         "engines": {
           "type": "object",
-          "description": "Each backend's tested engine image by registry digest, for a fleet that names no spec.engines.image",
+          "description": "Each backend's tested engine image by registry digest, for a fleet that sets no spec.engines.image",
           "propertyNames": {
             "pattern": "^[a-z][a-z0-9-]{0,62}$"
           },
@@ -326,7 +326,7 @@
         "claimName": {
           "type": "string",
           "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
-          "description": "The state claim's name, which the controller gives the engines and gate Jobs"
+          "description": "The state claim's name, which the controller passes to the engines and gate Jobs"
         }
       },
       "required": [
@@ -484,7 +484,7 @@
                   "pattern": "^[-._a-zA-Z0-9]+$"
                 }
               },
-              "description": "The Secret that holds the Grafana admin login; without one, the controller generates the Secret grafana-admin",
+              "description": "The Secret with the Grafana admin login; without one, the controller generates the Secret grafana-admin",
               "if": {
                 "minProperties": 1
               },
@@ -747,7 +747,7 @@
     "modelNfsPathPrefixes": {
       "type": "array",
       "maxItems": 16,
-      "description": "Exported directories a fleet's nfs model volume may be or lie in; empty turns nfs off. None may be, hold or lie in the state volume's storage",
+      "description": "Exported directories a fleet's nfs model volume may be or lie in; empty turns nfs off. None may be, contain or lie in the state volume's storage",
       "items": {
         "type": "string",
         "maxLength": 4096,
@@ -882,7 +882,7 @@
               "type": "number",
               "minimum": 0,
               "maximum": 60,
-              "description": "Seconds the picker holds a request while no ready router holds the Lease"
+              "description": "Seconds the picker waits with a request while no ready router holds the Lease"
             },
             "resources": {
               "type": "object",

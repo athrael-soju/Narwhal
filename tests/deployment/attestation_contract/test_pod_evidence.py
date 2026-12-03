@@ -1,4 +1,4 @@
-"""Test pod evidence served by a sidecar and fetched by a gate."""
+"""Tests for the pod evidence document and its fetch from the sidecar."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ RECORDS = {"checkpoint.json": b'{"tree": 1}', "runtime-check.json": b'{"ok": tru
 
 
 def published(pod, container_id=CID):
-    """Publish one capture attempt for `container_id` in the pod directory."""
+    """Publish an attempt for an engine container in the pod evidence."""
     home = pod / "containers" / container_id
     attempt = capture.new_attempt(home)
     (attempt / "engine-attestation.json").write_text("{}")
@@ -29,7 +29,7 @@ def published(pod, container_id=CID):
 
 @pytest.fixture
 def pod(tmp_path):
-    """Pod directory holding both records."""
+    """Pod evidence directory with the checkpoint and runtime-check records."""
     root = tmp_path / "pod-evidence"
     root.mkdir()
     for name, data in RECORDS.items():
@@ -107,7 +107,7 @@ def test_published_ready_reports_a_refusal_and_a_publication(pod):
 
 
 def answering(*answers: httpx.Response | Exception) -> httpx.Client:
-    """Fake sidecar giving `answers` in turn and repeating the last."""
+    """HTTP client that gives the listed answers in turn and repeats the last one."""
     replies = itertools.chain(answers, itertools.repeat(answers[-1]))
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -120,7 +120,7 @@ def answering(*answers: httpx.Response | Exception) -> httpx.Client:
 
 
 def evidence_answer(files: dict[str, bytes]) -> httpx.Response:
-    """Sidecar answer carrying `files`."""
+    """Response that carries files as a pod evidence document."""
     encoded = {name: base64.b64encode(data).decode() for name, data in files.items()}
     return httpx.Response(
         200, json={"schema": pod_evidence.SCHEMA, "schema_version": 1, "files": encoded}
@@ -128,15 +128,17 @@ def evidence_answer(files: dict[str, bytes]) -> httpx.Response:
 
 
 class Clock:
-    """Fake monotonic clock for the fetch loop, in seconds."""
+    """Fake clock advanced by its own sleep."""
 
     def __init__(self) -> None:
         self.now = 0.0
 
     def __call__(self) -> float:
+        """Current time."""
         return self.now
 
     def sleep(self, seconds: float) -> None:
+        """Move the clock forward."""
         self.now += seconds
 
 

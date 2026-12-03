@@ -1,3 +1,5 @@
+"""Plan, live identity and model dimension evidence behind an engine's attestation."""
+
 from __future__ import annotations
 
 import json
@@ -27,6 +29,7 @@ LiveEngine = str | dict | PodEngine
 
 
 def read_json(path: Path) -> dict:
+    """JSON object read from a file."""
     value = json.loads(path.read_text())
     if not isinstance(value, dict):
         raise ValueError(f"{path}: expected a JSON object")
@@ -34,16 +37,18 @@ def read_json(path: Path) -> dict:
 
 
 def write_private_json(path: Path, value: dict) -> None:
+    """Write a JSON object to a private file."""
     write_private(path, json.dumps(value, indent=2) + "\n")
 
 
 def read_native_start(run: Path) -> dict:
-    """Return the start record of a native engine, from start-native or start-shared."""
+    """Start record of a native engine, from its own launch or from a shared one."""
     own = run / "native-start.json"
     return read_json(own if own.exists() else run / "shared-start.json")
 
 
 def checked_plan(run: Path) -> tuple[dict, dict, str]:
+    """Serving plan, its runtime check and the plan digest, with the check bound to the plan."""
     plan_path = run / "launch.json"
     plan = read_json(plan_path)
     checked = read_checked(run)
@@ -68,6 +73,7 @@ def checked_plan(run: Path) -> tuple[dict, dict, str]:
 
 
 def live_container(run: Path, checked: dict) -> str:
+    """ID of the running engine container, checked against the image check and the start record."""
     cid = (run / "container.id").read_text().strip()
     if not re.fullmatch(r"[0-9a-f]{64}", cid):
         raise ValueError("Serving container ID is invalid")
@@ -94,7 +100,7 @@ def live_container(run: Path, checked: dict) -> str:
 
 
 def container_start(run: Path) -> dict:
-    """Return the container start that narwhal-engine recorded in container-start.json."""
+    """Start record of the engine container."""
     path = run / "container-start.json"
     if not path.is_file():
         raise ValueError(
@@ -105,15 +111,13 @@ def container_start(run: Path) -> dict:
     return record
 
 
-# The serving process is the container's first, so the /metrics start and State.StartedAt agree,
-# within the one-second resolution of the kernel boot time that /metrics derives it from.
 CONTAINER_START_TOLERANCE_S = 2.0
 
 
 def require_process_start(
     run: Path, plan: dict, identity: LiveEngine, process_start: float
 ) -> None:
-    """Require an engine's reported process start to be the start of the recorded process."""
+    """Check that the process start reported over HTTP is the start of the launched engine."""
     if plan.get("backend") == "native":
         if process_start != read_native_start(run)["process_start_time_seconds"]:
             raise ValueError("HTTP process start differs from the native launch record")
@@ -130,6 +134,7 @@ def require_process_start(
 
 
 def live_native(run: Path, plan: dict, checked: dict) -> dict:
+    """Process identity of the running native engine, checked against its startup evidence."""
     process = read_json(run / "native-process.json")
     try:
         if process_identity(process["pid"]) != process:
@@ -154,10 +159,7 @@ def live_native(run: Path, plan: dict, checked: dict) -> dict:
 
 
 def live_identity(run: Path, plan: dict, checked: dict) -> LiveEngine:
-    """Return the live engine of a checked plan, through the identity source of its launch backend.
-
-    The source is the native process, the Docker container or the Kubernetes pod.
-    """
+    """Identity of the live engine: a container ID, a native process or a pod engine."""
     if plan.get("backend") == "native":
         return live_native(run, plan, checked)
     if plan.get("backend") == "kubernetes":
@@ -168,6 +170,7 @@ def live_identity(run: Path, plan: dict, checked: dict) -> LiveEngine:
 def live_binding(
     plan: dict, checked: dict, identity: LiveEngine, *, model_revision: bool = False
 ) -> dict:
+    """Fields that bind a capture to the live engine."""
     if isinstance(identity, PodEngine):
         return identity.binding()
     if plan.get("backend") != "native":
@@ -178,17 +181,14 @@ def live_binding(
 
 
 def engine_image(checked: dict, identity: LiveEngine) -> str:
-    """Return the immutable image ID the engine runs.
-
-    A native engine runs no image.
-    """
+    """Image ID of the engine, empty for a native engine."""
     if isinstance(identity, PodEngine):
         return identity.identity.image_id
     return "" if isinstance(identity, dict) else str(checked["image_id"])
 
 
 def engine_process_start(identity: LiveEngine) -> float:
-    """Seconds since the epoch at which the live engine's process started."""
+    """Start time of the live engine process."""
     if isinstance(identity, PodEngine):
         return identity.identity.process_start_time_seconds
     if isinstance(identity, dict):
@@ -197,22 +197,20 @@ def engine_process_start(identity: LiveEngine) -> float:
 
 
 def engine_environment(run: Path, plan: dict, identity: LiveEngine) -> dict[str, str]:
-    """Return the engine's launch environment as the engine received it.
-
-    For a pod, the environment holds the pod's address where the launch names the pod address.
-    """
+    """Environment of the engine, with the pod's values filled in for a pod engine."""
     values = read_env(run / env_file_name(plan))
     return identity.environment(values) if isinstance(identity, PodEngine) else values
 
 
 def planned_model_config(plan: dict) -> Path:
-    """Return the model configuration the engine serves, from its pod or the model directory."""
+    """Path of the model configuration file of a plan."""
     if plan.get("backend") == "kubernetes":
         return model_config()
     return Path(plan["model_dir"]) / "config.json"
 
 
 def parse_tagged_capture(output: str, tag: str, label: str) -> dict:
+    """JSON object from the single tagged line in the output of a capture."""
     captures = [line.removeprefix(tag) for line in output.splitlines() if line.startswith(tag)]
     if len(captures) != 1:
         raise ValueError(f"Expected one tagged {label} capture, received {len(captures)}")
@@ -226,12 +224,14 @@ def parse_tagged_capture(output: str, tag: str, label: str) -> dict:
 
 
 def require_binding(record: dict, label: str, **expected: object) -> None:
+    """Check that a record carries the expected binding values."""
     for field, value in expected.items():
         if record.get(field) != value:
             raise ValueError(f"{label} {field} differs from the checked serving plan")
 
 
 def require_prior_dimensions(run: Path, plan: dict, plan_hash: str, contract: object) -> None:
+    """Check that the live model dimensions match the capture retained in the launch directory."""
     original = run / "model-dimensions.json"
     if original.exists():
         previous = read_json(original)
@@ -248,6 +248,7 @@ def require_prior_dimensions(run: Path, plan: dict, plan_hash: str, contract: ob
 
 
 def model_contract(config: dict) -> dict[str, Any]:
+    """KV head count, head size, layer count and architecture read from a model configuration."""
     text = config.get("text_config", config)
     heads = text.get("num_attention_heads")
     head_size = text.get("head_dim") or (
@@ -267,7 +268,7 @@ def model_contract(config: dict) -> dict[str, Any]:
 
 
 def config_model_dimensions(run: Path, plan: dict, out: Path) -> Path:
-    """Write model-dimensions.json into `out` from the launch's model configuration."""
+    """Write the model dimensions found in the model configuration and return the record path."""
     destination = out / "model-dimensions.json"
     path = planned_model_config(plan)
     if digest(path) != plan["model_config_sha256"]:
@@ -289,6 +290,7 @@ def config_model_dimensions(run: Path, plan: dict, out: Path) -> Path:
 
 
 def model_dimensions(run: Path, plan: dict) -> None:
+    """Record the model dimensions of a plan in its launch directory."""
     engine = plan_launcher(plan)
     if isinstance(engine, LiveModelDimensions):
         engine.model_dimensions(run, plan)
@@ -298,6 +300,7 @@ def model_dimensions(run: Path, plan: dict) -> None:
 
 
 def capture_model_dimensions(run: Path, out: Path) -> Path:
+    """Capture the model dimensions of a checked engine and return the path of the record."""
     plan, _, _ = checked_plan(run)
     engine = plan_launcher(plan)
     if isinstance(engine, LiveModelDimensions):
@@ -308,11 +311,7 @@ def capture_model_dimensions(run: Path, out: Path) -> Path:
 def capture_server(
     run: Path, out: Path, read: Callable[[httpx.Client, str, dict], dict[str, Any]]
 ) -> Path:
-    """Write the live engine's server fields to `out/server-info.json`, bound to its process.
-
-    `read(client, base, checked)` returns the fields from the engine at `base`, and raises when
-    its version differs from the checked runtime.
-    """
+    """Capture the server information of the live engine, bound to its process and plan."""
     plan, checked, plan_hash = checked_plan(run)
     identity = live_identity(run, plan, checked)
     destination = out / "server-info.json"
@@ -331,7 +330,7 @@ def capture_server(
 
 
 def recorded_server(context: AttestationContext) -> tuple[Path, dict[str, Any]]:
-    """Return the attempt's server evidence file and its server fields, bound to the live engine."""
+    """Path and content of the captured server information, checked against the live engine."""
     path = context.attempt / "server-info.json"
     captured = read_json(path)
     require_binding(

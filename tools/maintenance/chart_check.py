@@ -168,6 +168,7 @@ def check(
 
 
 def main() -> None:
+    """Parse the command line and check the chart."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chart", type=Path, required=True, help="the chart directory")
     parser.add_argument("--schemas", type=Path, required=True, help="directory of the CRD schemas")

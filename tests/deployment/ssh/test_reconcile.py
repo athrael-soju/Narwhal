@@ -1,4 +1,4 @@
-"""Test the reconciliation of client rows, router journal and router counters."""
+"""Tests for the reconciliation of trial rows with the router journal and counters."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ ZERO = {
 
 
 def sample(at, counters, *, run="r1", state=None, errors=None, monotonic=None):
-    """Build one router sample with `counters` in its metrics."""
+    """Router sample with the given counters and journal run."""
     text = "".join(f'{name}{{fleet="f"}} {value}\n' for name, value in counters.items())
     return {
         "at": at,
@@ -31,20 +31,23 @@ def sample(at, counters, *, run="r1", state=None, errors=None, monotonic=None):
 
 
 def client(*ids, outcome="completed"):
+    """Client rows with the given request IDs."""
     return [{"client_rid": rid, "outcome": outcome} for rid in ids]
 
 
 def journal(*ids, terminal="completed", run="r1"):
+    """Terminal journal rows with the given request IDs."""
     return [{"client_rid": rid, "terminal": terminal, "run": run} for rid in ids]
 
 
 def kinds(result):
+    """Kinds of the diagnostics in a reconciliation report."""
     return [diagnostic["kind"] for diagnostic in result["diagnostics"]]
 
 
 @pytest.fixture
 def samples():
-    """Two router samples around two offered and served requests."""
+    """Two samples between which two requests were offered and served."""
     after = {**ZERO, "narwhal_offered_total": 2, "narwhal_served_total": 2}
     return [sample(0, ZERO), sample(1, after)]
 

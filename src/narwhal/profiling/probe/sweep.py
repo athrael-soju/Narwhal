@@ -1,4 +1,4 @@
-"""Profiling sweep grids and their bounds from live engine limits."""
+"""Sweep points of a profiling run and their limits on an engine."""
 
 from __future__ import annotations
 
@@ -15,13 +15,12 @@ DECODE_REPEATS = 3
 CACHED_PREFIX_LENS = (2048, 4096, 8192)
 CACHED_SUFFIX_LENS = (700, 1300, 2600)
 CACHED_REPEATS = 3
-# Offered prefill shares of a decode engine's time; share 0 sets the base interval.
 PREFILL_SHARES = (0.0, 0.25, 0.5)
 
 
 @dataclass(frozen=True)
 class Sweep:
-    """Prompt lengths, concurrency levels, and repetition counts for profiling."""
+    """Input lengths, concurrency points and repeat counts of a profiling sweep."""
 
     prefill_lens: tuple[int, ...] = PREFILL_LENS
     decode_concurrency: tuple[int, ...] = DECODE_CONCURRENCY
@@ -36,10 +35,7 @@ class Sweep:
 
 
 def sweep_record(sweep: Sweep) -> dict[str, object]:
-    """Return the sweep as the sample sidecar records it.
-
-    A run without warm-up records no count.
-    """
+    """Sweep as recorded in the sample sidecar."""
     record: dict[str, object] = asdict(sweep)
     if not sweep.warmup_requests:
         del record["warmup_requests"]
@@ -47,7 +43,7 @@ def sweep_record(sweep: Sweep) -> dict[str, object]:
 
 
 def warm_cases(sweep: Sweep, max_model_len: int | None = None) -> list[tuple[int, int]]:
-    """Return the warm (prefix, suffix) cases whose prompt and output token fit the context."""
+    """Prefix and suffix length pairs of the warm sweep that fit the context limit."""
     return [
         (p, q)
         for p in sweep.cached_prefix_lens
@@ -57,7 +53,7 @@ def warm_cases(sweep: Sweep, max_model_len: int | None = None) -> list[tuple[int
 
 
 def decode_concurrency(sweep: Sweep, max_num_seqs: int | None = None) -> tuple[int, ...]:
-    """Return the decode cohorts for an engine: the sweep's, ending at `max_num_seqs`."""
+    """Decode concurrency points up to the sequence limit of the engine."""
     concurrency = sweep.decode_concurrency
     if max_num_seqs is not None:
         concurrency = tuple(n for n in concurrency if n <= max_num_seqs)
@@ -67,7 +63,7 @@ def decode_concurrency(sweep: Sweep, max_num_seqs: int | None = None) -> tuple[i
 
 
 def bounded_sweep(sweep: Sweep, max_model_len: int, max_num_seqs: int | None = None) -> Sweep:
-    """Fit candidate lengths to the context limit and end decode cohorts at `max_num_seqs`."""
+    """Sweep reduced to the points that fit the context and sequence limits of an engine."""
     prefill = tuple(n for n in sweep.prefill_lens if n + 1 < max_model_len)
     decode = tuple(n for n in sweep.decode_input_lens if n + sweep.decode_tokens < max_model_len)
     if len(set(prefill)) < 3 or len(set(decode)) < 2:
@@ -96,7 +92,7 @@ def bounded_sweep(sweep: Sweep, max_model_len: int, max_num_seqs: int | None = N
 
 
 def load_sequence_limits(path: Path, engine_ids: set[str]) -> dict[str, int]:
-    """Read the generated limits bound to the fleet's serving roles."""
+    """Sequence limit of each fleet engine, read from a profiling limits file."""
     document = json.loads(path.read_text())
     if (
         not isinstance(document, dict)

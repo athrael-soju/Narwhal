@@ -1,4 +1,4 @@
-"""Listener and service contracts for the observability stack."""
+"""Services, listeners and pinned images of the monitoring stack."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from dataclasses import dataclass
 
 GRAFANA_PORT = 3000
 COMMAND_TIMEOUT_S = 10.0
-# Pinned by tag and registry digest as in compose.yml. A test keeps the two in step.
 PROMETHEUS_IMAGE = (
     "prom/prometheus:v3.16.0"
     "@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
@@ -26,21 +25,27 @@ RENDERER_IMAGE = (
 
 
 class StartupError(RuntimeError):
-    """Describe an operator-correctable startup failure."""
+    """Failure that stops the startup of the monitoring stack."""
+
+    pass
 
 
 @dataclass(frozen=True)
 class Listener:
+    """Host and port that a service listens on."""
+
     host: str
     port: int
 
     @property
     def display(self) -> str:
+        """Listener as host:port, with an IPv6 host in brackets."""
         host = f"[{self.host}]" if ":" in self.host and not self.host.startswith("[") else self.host
         return f"{host}:{self.port}"
 
     @property
     def authority(self) -> str:
+        """Authority that reaches the listener from this host."""
         host = self.host
         if host in {"", "0.0.0.0"}:
             host = "127.0.0.1"
@@ -52,11 +57,14 @@ class Listener:
 
     @property
     def url(self) -> str:
+        """HTTP URL that reaches the listener from this host."""
         return f"http://{self.authority}"
 
 
 @dataclass(frozen=True)
 class Service:
+    """Stack service with its listener, pinned image and expected version."""
+
     name: str
     label: str
     listener: Listener
@@ -66,6 +74,8 @@ class Service:
 
 @dataclass(frozen=True)
 class Container:
+    """State of a service container read from Docker."""
+
     cid: str
     image: str
     status: str
@@ -79,7 +89,7 @@ _HOST_NAME = re.compile(
 
 
 def bindable(host: str) -> bool:
-    """Whether `host` is an IPv4 or IPv6 address or a host name, which a listener can bind."""
+    """Whether a host is an IP address or a valid host name."""
     try:
         ipaddress.ip_address(host)
     except ValueError:
@@ -88,7 +98,7 @@ def bindable(host: str) -> bool:
 
 
 def loopback(host: str) -> bool:
-    """Return whether `host` is `localhost` or a loopback IP address."""
+    """Whether a host is localhost or a loopback address."""
     if host == "localhost":
         return True
     try:
@@ -98,7 +108,7 @@ def loopback(host: str) -> bool:
 
 
 def parse_prometheus_listener(value: str) -> Listener:
-    """Return the listener for an address:port or [address]:port value."""
+    """Listener parsed from the address:port value of Prometheus."""
     raw = value.strip()
     if raw.startswith("["):
         end = raw.find("]")
@@ -127,11 +137,10 @@ DEFAULT_GRAFANA_BIND_ADDRESS = "127.0.0.1"
 
 
 def grafana_bind_host(value: str) -> str:
-    """Return the host Grafana listens on, from an address with no port."""
+    """Validated bind address of Grafana."""
     raw = value.strip()
     if not raw:
         raise StartupError("NARWHAL_GRAFANA_BIND_ADDRESS requires an address")
-    # `host:port` has one colon, or `:` after a bracketed address. Bare IPv6 has two or more.
     bracketed = raw.startswith("[") and raw.endswith("]")
     if not bracketed and (raw.startswith("[") or raw.count(":") == 1):
         raise StartupError(
@@ -148,7 +157,7 @@ def grafana_bind_host(value: str) -> str:
 
 
 def configured_services(env: Mapping[str, str]) -> tuple[Service, Service]:
-    """Build the pinned service contracts from operator-selected listeners."""
+    """Prometheus and Grafana services with the listeners set in the environment."""
     prometheus = parse_prometheus_listener(
         env.get("NARWHAL_PROMETHEUS_LISTEN_ADDRESS", DEFAULT_PROMETHEUS_LISTEN_ADDRESS)
     )
@@ -174,6 +183,7 @@ def configured_services(env: Mapping[str, str]) -> tuple[Service, Service]:
 
 
 def configured_listener(config: Mapping[str, object], service: str) -> str:
+    """Listener of a service in the configuration of a container, as host:port."""
     if service == "prometheus":
         command = config.get("Cmd")
         for value in command if isinstance(command, list) else []:

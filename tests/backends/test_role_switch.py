@@ -1,4 +1,4 @@
-"""Test the SGLang role switch over `/server_info` and `/pd_role_switch`."""
+"""Tests for the role switch of SGLang engines."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ GRAPHS = "decode_cuda_graph_memory_gb"
 
 
 def info(mode, **state):
+    """Server information of an engine in a role."""
     return {"internal_states": [{"disaggregation_mode": mode, **state}]}
 
 

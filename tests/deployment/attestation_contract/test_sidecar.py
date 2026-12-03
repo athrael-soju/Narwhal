@@ -1,4 +1,4 @@
-"""Test the sidecar arguments and checks that bind it to its engine."""
+"""Tests for the sidecar arguments, the attestation URL and the pod checks."""
 
 from __future__ import annotations
 
@@ -87,7 +87,7 @@ def test_hca_arguments_refuse_an_environment_changed_after_the_plan(launch):
 
 
 def failure(cause: Exception | None) -> PodIdentityError:
-    """Pod read error raised from `cause`."""
+    """Pod identity error raised from a cause."""
     try:
         raise PodIdentityError("cannot read the pod") from cause
     except PodIdentityError as error:
@@ -95,7 +95,7 @@ def failure(cause: Exception | None) -> PodIdentityError:
 
 
 def http_error(code: int) -> urllib.error.HTTPError:
-    """Build an API server error with status `code`."""
+    """HTTP error of the Kubernetes API with a status code."""
     return urllib.error.HTTPError("https://api", code, "status", {}, io.BytesIO())
 
 

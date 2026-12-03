@@ -1,4 +1,4 @@
-"""Check an engine set against the profile store and the first-token calibration."""
+"""Profile and calibration checks for a proposed engine set."""
 
 from __future__ import annotations
 
@@ -16,12 +16,7 @@ from .store import ProfileStore
 def engine_set_problem(
     store: ProfileStore, engines: Collection[str], noun: str, *, exact: bool = True
 ) -> str | None:
-    """Return why the store does not hold a profile for exactly `engines`, or None.
-
-    `noun` names the engine set in the message, such as "configured". With `exact` false, the
-    store must hold a profile for every engine in `engines`, and a profile for an engine outside
-    the set is allowed.
-    """
+    """Problem that names engines without a profile and profiles without an engine, or None."""
     missing, extra = store.engine_set_diff(engines)
     if not exact:
         extra = []
@@ -49,7 +44,7 @@ async def generation_problems(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> list[str]:
-    """Return why a profile in `store` does not fit the live engine it describes."""
+    """Problems with stored profiles whose generation differs from the running engines."""
     problems: list[str] = []
     for spec in engines:
         if cfg.engine_contract is not None and (problem := nominal_problem(store, spec.iid)):
@@ -60,7 +55,6 @@ async def generation_problems(
             continue
         try:
             generation = await read_generation(cfg, spec, transport=transport)
-        # A malformed answer names the engine instead of raising.
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
             problems.append(
                 f"{spec.iid} profile generation unreadable: {exc}; "
@@ -76,7 +70,7 @@ async def generation_problems(
 
 @dataclass(frozen=True)
 class EngineSetEvidence:
-    """The profile store and calibration read for a proposed engine set, and its gaps."""
+    """Profile store, calibration check and problems found for an engine set."""
 
     profiles: ProfileStore | None
     calibration: CalibrationCheck
@@ -90,14 +84,7 @@ async def check_engine_set(
     live: Collection[str] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> EngineSetEvidence:
-    """Re-read `profiles.path` and the calibration file and apply the startup rules to `engines`.
-
-    The store must hold a profile for every engine in `engines`. A row for an engine outside
-    `engines`, such as an engine that left the membership, is not checked. Each engine in `live`,
-    every engine by default, must run the profile's generation. When
-    `engine.first_token_calibration_path` is set, the calibration must cover every directed pair
-    of `engines` and match the process generation of each live engine.
-    """
+    """Profile and calibration evidence for a proposed engine set, with every problem found."""
     ids = [spec.iid for spec in engines]
     try:
         store = ProfileStore(cfg.profiles_path)
@@ -108,7 +95,6 @@ async def check_engine_set(
             (f"profile store {cfg.profiles_path} is unreadable: {exc}",),
         )
     problems: list[str] = []
-    # A leave keeps the departed engine's rows, as a resumed engine set does.
     if problem := engine_set_problem(store, ids, "proposed", exact=False):
         problems.append(problem)
     checked = [spec for spec in engines if live is None or spec.iid in live]
@@ -116,7 +102,6 @@ async def check_engine_set(
     try:
         calibration = await verify_calibration(cfg, engines=engines, live=live, transport=transport)
     except Exception as exc:
-        # A malformed answer from a joining engine refuses the join instead of raising.
         calibration = CalibrationCheck(
             "rejected", problems=(f"calibration check failed: {type(exc).__name__}: {exc}",)
         )

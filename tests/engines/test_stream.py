@@ -1,4 +1,4 @@
-"""Test the server-sent event parser and frame helpers."""
+"""Tests for the parsing of engine SSE streams."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from narwhal.engines.stream import (
 
 
 async def chunks(*parts: bytes):
-    """Yield each part as one transport chunk."""
+    """Byte stream of the parts."""
     for part in parts:
         yield part
 

@@ -1,4 +1,4 @@
-"""Test that `status` compares the fleet with the fleet file and reads each router."""
+"""Tests for the `status` report of a fleet against its fleet file and its routers."""
 
 from __future__ import annotations
 

@@ -1,3 +1,5 @@
+"""Runtime settings of a TensorRT-LLM launch, derived from the discovered image and model."""
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -13,6 +15,7 @@ IMAGE_PACKAGES = "tensorrt_llm|torch"
 
 
 def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) -> dict:
+    """Runtime settings for the discovered image, model and launch settings."""
     dtype, context_length, args, environment, _ = discovered_settings(observed, setting, [])
     fields = discovered_launch_settings(setting)
     if fields.pop("kv_events", False):
@@ -29,4 +32,5 @@ def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) 
 
 
 def sequence_limit(runtime: dict) -> int:
+    """Maximum batch size in the runtime settings."""
     return plan_sequence_limit(runtime)

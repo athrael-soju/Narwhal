@@ -1,4 +1,4 @@
-"""Test the options and failures of `narwhal dev`."""
+"""Tests for the arguments and exit statuses of `narwhal dev`."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from .conftest import write_json
 
 
 def result(capsys: pytest.CaptureFixture[str]) -> dict:
-    """Read the command result printed by a `--format json` run."""
+    """JSON result printed by the command."""
     return json.loads(capsys.readouterr().out)
 
 

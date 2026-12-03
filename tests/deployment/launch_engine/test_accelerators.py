@@ -1,4 +1,4 @@
-"""Test the GPU and HCA inventories of engine hosts."""
+"""Tests for the GPU inventory, HCA counters and driver identity of an engine host."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from narwhal.deployment.launch_engine.accelerators import (
     hca_counter_errors,
 )
 
-# The inventories read the GPU driver files of the host.
 pytestmark = pytest.mark.skipif(
     Path("/dev/kfd").exists() or Path("/proc/driver/nvidia").exists(),
     reason="the host has a GPU driver",
@@ -21,7 +20,7 @@ pytestmark = pytest.mark.skipif(
 
 
 def commands(outputs):
-    """Fake host commands, keyed by their first two arguments."""
+    """Fake command runner that answers by the first two words of a command."""
     return lambda argv: outputs[" ".join(argv[:2])]
 
 
@@ -45,7 +44,7 @@ def test_gpu_inventory_refuses_gpus_it_cannot_map_to_device_nodes(rows, cause):
 
 @pytest.fixture
 def infiniband(tmp_path):
-    """Write a sysfs tree of one HCA with two ports."""
+    """Sysfs tree of one HCA whose port 1 has a transmit counter and whose port 2 has none."""
     root = tmp_path / "infiniband"
     counters = root / "mlx5_0/ports/1/counters"
     counters.mkdir(parents=True)

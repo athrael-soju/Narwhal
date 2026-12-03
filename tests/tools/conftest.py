@@ -1,4 +1,4 @@
-"""Fixtures for the tool tests."""
+"""Fixtures for the tool tests: fake web, tool arguments and file trees."""
 
 from __future__ import annotations
 
@@ -14,16 +14,18 @@ import pytest
 
 
 class Web:
-    """Serve urllib downloads from routes and record each request."""
+    """Fake web that answers urllib requests from registered routes."""
 
     def __init__(self) -> None:
         self.routes: dict[str, tuple[int, bytes]] = {}
         self.requested: list[str] = []
 
     def serve(self, url: str, body: bytes, status: int = 200) -> None:
+        """Register the response to a URL."""
         self.routes[url] = (status, body)
 
     def handler(self) -> urllib.request.BaseHandler:
+        """Handler that answers each urllib request from the routes and records its URL."""
         web = self
 
         class Handler(urllib.request.BaseHandler):
@@ -42,7 +44,7 @@ class Web:
 
 @pytest.fixture
 def web() -> Iterator[Web]:
-    """Serve urllib requests from a `Web`, with 404 for unknown URLs."""
+    """Fake web installed as the urllib opener."""
     found = Web()
     urllib.request.install_opener(urllib.request.build_opener(found.handler()))
     yield found
@@ -51,7 +53,7 @@ def web() -> Iterator[Web]:
 
 @pytest.fixture
 def argv(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
-    """Set the command line parsed by a tool's `main()`."""
+    """Function that sets the command-line arguments of the tool under test."""
 
     def set_argv(*arguments: str) -> None:
         monkeypatch.setattr(sys, "argv", ["tool", *arguments])
@@ -61,7 +63,7 @@ def argv(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
 
 @pytest.fixture
 def tree(tmp_path: Path) -> Callable[[Mapping[str, str | bytes]], Path]:
-    """Write files by relative path under `tmp_path`."""
+    """Function that writes files under the test directory and returns the directory."""
 
     def write(files: Mapping[str, str | bytes]) -> Path:
         for name, content in files.items():

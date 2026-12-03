@@ -1,4 +1,4 @@
-"""Estimate before any GPU work whether preflight's first-token budget can fit `slo.ttft_s`."""
+"""First-token budget estimate from the model shape, and SLO targets derived from profiles."""
 
 from __future__ import annotations
 
@@ -14,21 +14,15 @@ from ...profiling.fitting import MAX_PREFILL_FIT_MAPE
 from ...profiling.store import ProfileStore
 from ..launch_engine.plan import MAX_DISCOVERED_CONTEXT, model_context_length
 
-# Seconds before the first KV byte arrives, and bytes per second after, for each transport.
+# Fixed delay in seconds and bytes per second of a KV transfer over each transport.
 TRANSFER: dict[str, tuple[float, float]] = {
     "ucx_tcp": (0.3, 1.6e9),
     "ucx_rdma": (0.05, 10e9),
 }
-# Engines on several SSH hosts cross a link this has not measured, so they keep TRANSFER.
 ONE_HOST_TCP = (0.05, 3e9)
 ONE_HOST, NETWORK = "one host", "network"
 PREFILL_FLOPS_PER_GPU = 100e12
-# The measured budget is expected between estimate / (1 + MARGIN) and the estimate.
 MARGIN = 0.25
-# A derived SLO target is its measured figure times this headroom. Profiling accepts a prefill
-# fit whose mean error reaches MAX_PREFILL_FIT_MAPE, so a prefill can take up to
-# 1 / (1 - MAX_PREFILL_FIT_MAPE) = 1.25 times its fitted time. The decode fit's limits are
-# tighter, so the same headroom covers it.
 HEADROOM = round(1 / (1 - MAX_PREFILL_FIT_MAPE), 6)
 CONFIGURED, DERIVED = "configured", "derived"
 SLO_EVIDENCE = "slo-targets.json"
@@ -36,7 +30,7 @@ _DTYPE_BYTES = {"float32": 4, "float": 4, "bfloat16": 2, "float16": 2, "half": 2
 
 
 class MissingField(ValueError):
-    """The model's configuration holds no field the estimate prices, which `field` names."""
+    """Error for a field missing from the model's config.json."""
 
     def __init__(self, field: str) -> None:
         super().__init__(f"the model's config.json has no {field}")
@@ -45,7 +39,7 @@ class MissingField(ValueError):
 
 @dataclass(frozen=True)
 class ModelShape:
-    """The parts of a model's configuration the estimate prices."""
+    """Model dimensions that price the prefill time and the KV bytes of each token."""
 
     layers: int
     heads: int
@@ -56,7 +50,7 @@ class ModelShape:
 
     @classmethod
     def of(cls, config: Mapping[str, Any]) -> ModelShape:
-        """Read a Hugging Face `config.json`, raising `MissingField` for a field it lacks."""
+        """Model shape read from a config.json."""
         text = config.get("text_config", config)
 
         def number(*names: str, default: int | None = None) -> int:
@@ -97,6 +91,7 @@ class ModelShape:
         )
 
     def prefill_s(self, tokens: int, gpus: int) -> float:
+        """Estimated prefill time of a prompt on a number of GPUs."""
         per_token = (
             2 * self.active_parameters + 2 * self.layers * self.heads * self.head_dim * tokens
         )
@@ -105,7 +100,7 @@ class ModelShape:
 
 @dataclass(frozen=True)
 class Terms:
-    """The three terms of the first-token budget at one input length."""
+    """Terms of the first-token budget for one prompt length."""
 
     tokens: int
     deadline_s: float
@@ -114,9 +109,11 @@ class Terms:
 
     @property
     def total_s(self) -> float:
+        """Sum of the terms in seconds."""
         return self.deadline_s + self.prefill_s + self.overhead_s
 
     def text(self) -> str:
+        """The terms and their sum as one line."""
         return (
             f"first-token deadline {self.deadline_s:.3f}s + prefill of {self.tokens} tokens "
             f"{self.prefill_s:.3f}s + router overhead {self.overhead_s:.3f}s = "
@@ -126,7 +123,7 @@ class Terms:
 
 @dataclass(frozen=True)
 class Settings:
-    """The estimate's inputs from the deployment's variables and topology."""
+    """Deployment inputs priced by the estimate."""
 
     ttft_s: float | None
     overhead_s: float
@@ -138,7 +135,7 @@ class Settings:
     path: str = NETWORK
 
     def transfer(self) -> tuple[float, float]:
-        """Return the transport's fixed latency and rate over this network path."""
+        """Fixed delay and byte rate of the KV transfer path."""
         if self.transport == "ucx_tcp" and self.path == ONE_HOST:
             return ONE_HOST_TCP
         return TRANSFER[self.transport]
@@ -146,7 +143,7 @@ class Settings:
 
 @dataclass(frozen=True)
 class Estimate:
-    """The estimate at the longest calibration length, and its verdict."""
+    """First-token budget estimate with its verdict and message."""
 
     terms: Terms
     settings: Settings
@@ -155,6 +152,7 @@ class Estimate:
     message: str
 
     def data(self) -> dict[str, Any]:
+        """Estimate as the fields of a command result."""
         return {
             "verdict": self.verdict,
             "tokens": self.terms.tokens,
@@ -172,6 +170,7 @@ class Estimate:
 
 
 def terms(shape: ModelShape, settings: Settings, tokens: int) -> Terms:
+    """First-token budget terms of a prompt length."""
     fixed, rate = settings.transfer()
     first_token = fixed + tokens * shape.kv_bytes_per_token / rate
     deadline = P99_FACTOR * first_token + CANDIDATE_PAD_S + settings.margin_s
@@ -179,10 +178,7 @@ def terms(shape: ModelShape, settings: Settings, tokens: int) -> Terms:
 
 
 def longest_fit(shape: ModelShape, settings: Settings) -> int | None:
-    """Return the longest calibration input whose estimate fits `ttft_s` within the live context.
-
-    Return None when no input does.
-    """
+    """Longest prompt length whose estimate fits the TTFT target."""
     target = settings.ttft_s
     if target is None:
         return None
@@ -207,7 +203,7 @@ def longest_fit(shape: ModelShape, settings: Settings) -> int | None:
 def estimate(
     shape: ModelShape, settings: Settings, name: Callable[[str], str] = lambda n: n
 ) -> Estimate:
-    """Return the estimate at the longest calibration length."""
+    """Estimate the first-token budget of the longest calibration length against the TTFT target."""
     found = terms(shape, settings, max(settings.lengths))
     ttft, lengths = name("NARWHAL_TTFT_S"), name("NARWHAL_CALIBRATION_INPUT_TOKENS")
     target = settings.ttft_s
@@ -250,7 +246,7 @@ def estimate(
 
 
 def engines(env: Mapping[str, str]) -> list[int]:
-    """Return the number of each engine the deployment variables name."""
+    """Node numbers of the engines named in the environment."""
     engine = re.compile(r"NARWHAL_NODE_([1-9][0-9]*)_(SSH|KUBERNETES_NODE)")
     return sorted({int(match[1]) for name in env if (match := engine.fullmatch(name))})
 
@@ -260,7 +256,7 @@ def _value(env: Mapping[str, str], node: int, field: str) -> str:
 
 
 def named(env: Mapping[str, str]) -> bool:
-    """Return whether the deployment variables name every engine, its GPUs and its transport."""
+    """Whether the environment names the GPUs and the transport of every engine."""
     numbers = engines(env)
     return bool(numbers) and all(
         (_value(env, n, "GPU_IDS") or _value(env, n, "TENSOR_PARALLEL_SIZE"))
@@ -270,7 +266,7 @@ def named(env: Mapping[str, str]) -> bool:
 
 
 def settings(env: Mapping[str, str]) -> Settings:
-    """Return the estimate's inputs from deployment variables that `plan` has already checked."""
+    """Estimate settings read from the deployment environment."""
     numbers = engines(env)
     hosts = {_value(env, n, "SSH") or _value(env, n, "KUBERNETES_NODE") for n in numbers}
     ssh = bool(numbers) and all(_value(env, n, "SSH") for n in numbers)
@@ -300,7 +296,7 @@ def settings(env: Mapping[str, str]) -> Settings:
 
 @dataclass(frozen=True)
 class Targets:
-    """The fleet's SLO targets and their origin, `configured` or `derived`."""
+    """SLO targets of a fleet, with their origin and the basis of derived targets."""
 
     ttft_s: float
     tpot_s: float
@@ -309,7 +305,7 @@ class Targets:
     basis: Mapping[str, Any] = field(default_factory=dict)
 
     def fleet(self) -> dict[str, Any]:
-        """Return the routers' fleet file `slo` section."""
+        """Targets as fleet configuration fields."""
         return {
             "ttft_s": self.ttft_s,
             "tpot_s": self.tpot_s,
@@ -318,10 +314,11 @@ class Targets:
         }
 
     def evidence(self) -> dict[str, Any]:
-        """Return what `fleet-limits` keeps as `SLO_EVIDENCE`."""
+        """Targets as evidence, with the basis of derived targets."""
         return {**self.fleet(), **({"basis": dict(self.basis)} if self.basis else {})}
 
     def text(self) -> str:
+        """Targets and their origin as one line."""
         line = f"slo.ttft_s {self.ttft_s:g}s, slo.tpot_s {self.tpot_s:g}s, {self.origin}"
         if self.origin != DERIVED:
             return line
@@ -353,10 +350,7 @@ def slo_targets(
     calibration: Mapping[str, Any],
     profiles: Path,
 ) -> Targets:
-    """Return the SLO targets `fleet-limits` writes into the routers' `fleet`.
-
-    Raise ValueError naming what is missing.
-    """
+    """Configured SLO targets, or targets derived from the slowest profiled engines."""
     if (ttft_s is None) != (tpot_s is None):
         raise ValueError("set both spec.slo.ttftS and spec.slo.tpotS, or neither")
     if ttft_s is not None and tpot_s is not None:

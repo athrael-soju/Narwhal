@@ -1,4 +1,4 @@
-"""Test the SGLang KV handoff measurement tool."""
+"""Tests for the SGLang KV transfer measurement tool."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ SERIES = "sglang:kv_transfer_total_mb"
 
 
 def snapshot(**ranks):
+    """Metrics text with the transfer sum and count of each rank."""
     return "".join(
         f'{SERIES}_sum{{tp_rank="{rank}"}} {mib}\n{SERIES}_count{{tp_rank="{rank}"}} {count}\n'
         for rank, (mib, count) in ranks.items()
@@ -41,6 +42,7 @@ def test_transfer_payload_rejects_snapshots_that_miss_the_sent_handoffs(after, p
 
 
 def arguments(tmp_path, **options):
+    """Arguments of the measurement tool with a launch record."""
     launch = tmp_path / "launch.json"
     launch.write_text('{"runtime": {}}')
     values = {
@@ -59,13 +61,14 @@ def arguments(tmp_path, **options):
 
 
 class Engines:
-    """Answer the tool's engine calls and record each completion body."""
+    """Fake engine call that serves two metric snapshots and records the completions."""
 
     def __init__(self, before, after):
         self.snapshots = [before.encode(), after.encode()]
         self.completions = []
 
     def __call__(self, url, body=None):
+        """Answer a metrics request with the next snapshot, and record a completion."""
         if url.endswith("/metrics"):
             return self.snapshots.pop(0)
         self.completions.append((url, body))

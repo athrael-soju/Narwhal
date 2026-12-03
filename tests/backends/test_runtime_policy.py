@@ -1,4 +1,4 @@
-"""Test the runtime record rules of each launched backend."""
+"""Tests for the runtime validation of each launcher."""
 
 from __future__ import annotations
 
@@ -48,6 +48,7 @@ FULL = {
 
 
 def validate(name, record):
+    """Validate a runtime record with the launcher of a backend."""
     load(name).engine_launcher().validate_runtime(record)
 
 

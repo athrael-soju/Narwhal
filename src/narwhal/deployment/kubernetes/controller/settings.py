@@ -1,4 +1,4 @@
-"""The controller's settings file, checked against the namespace's state volume."""
+"""Controller settings from the values of the narwhal chart."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ SECRET_POLICY_SUFFIX = "-secrets"
 
 @dataclass(frozen=True)
 class Settings:
-    """controller.json, as the narwhal chart writes it."""
+    """Validated controller settings from the values of the narwhal chart."""
 
     values: Mapping[str, Any]
     policy: VolumePolicy
@@ -43,13 +43,11 @@ class Settings:
     user: int = 0
     group: int = 0
     fleet: str = ""
-    # {"secretName", "userKey", "passwordKey", "owner"}: the Secret to create, and the
-    # Deployment that owns it.
     grafana_admin: Mapping[str, str] | None = None
 
     @classmethod
     def of(cls, values: Mapping[str, Any]) -> Settings:
-        """Return the settings `values` describe, or raise ValueError listing each problem."""
+        """Settings validated from a mapping of chart values."""
         problems = [
             f"{name} must name a Kubernetes object"
             for name in ("stateClaim", "engineServiceAccount", "admissionPolicy")
@@ -105,7 +103,6 @@ class Settings:
         if not isinstance(manifest, str):
             problems.append("releaseManifest must hold a release manifest's JSON")
         elif manifest:
-            # Only a fleet that pins a release reads the manifest; failing would stop every fleet.
             try:
                 release_manifest.parse(manifest.encode())
             except release_manifest.ManifestError as error:
@@ -143,12 +140,12 @@ class Settings:
 
     @property
     def secret_policy(self) -> str:
-        """Return the admission policy that lets the controller create only its own Secrets."""
+        """Name of the admission policy for the generated Secrets."""
         return self.admission_policy + SECRET_POLICY_SUFFIX
 
     @classmethod
     def load(cls, path: Path) -> Settings:
-        """Return the settings in the JSON file `path`."""
+        """Settings read from a JSON file."""
         try:
             values = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
@@ -158,15 +155,13 @@ class Settings:
         return cls.of(values)
 
     def backed_by(self, exports: Sequence[tuple[str, str]]) -> Settings:
-        """Return these settings with the NFS exports behind the state volume.
-
-        No model volume may reach those exports.
-        """
+        """Settings with the NFS exports that back the state volume."""
         values = {**self.values, STATE_EXPORTS: [list(export) for export in exports]}
         return dataclasses.replace(self, values=values, policy=VolumePolicy.from_values(values))
 
 
 def _grafana_admin(value: object) -> bool:
+    """Whether a value names the Grafana admin Secret, its owner and two distinct keys."""
     if not isinstance(value, dict) or set(value) != {
         "secretName",
         "userKey",
@@ -183,7 +178,7 @@ def _grafana_admin(value: object) -> bool:
 
 
 def read_state_exports(state: Path, mountinfo: Path = MOUNTINFO) -> tuple[tuple[str, str], ...]:
-    """Return the NFS exports behind the state claim, read from this process's mount of it."""
+    """NFS exports that back the state volume, read from the mount table."""
     try:
         text = mountinfo.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:

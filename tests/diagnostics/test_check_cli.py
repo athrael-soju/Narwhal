@@ -1,4 +1,4 @@
-"""Test the `narwhal-check` command line."""
+"""Tests for the narwhal-check options, print modes and exit statuses."""
 
 from __future__ import annotations
 

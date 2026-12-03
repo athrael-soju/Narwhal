@@ -1,4 +1,4 @@
-"""Test Kubernetes engine pod steps."""
+"""Tests for the checkpoint, runtime check and serve steps of an engine pod."""
 
 from __future__ import annotations
 
@@ -15,25 +15,25 @@ from .conftest import HCA, POD_UID, container_command
 
 @pytest.fixture
 def pod_run(prepared_kubernetes, pod_root):
-    """Prepare a Kubernetes launch and write its pod files."""
+    """Kubernetes launch directory and the state directory of its pod."""
     run = prepared_kubernetes()
     return run, pod_root(run)
 
 
 def runtime_check_argv(run):
-    """Read the pod step arguments of the runtime-check container."""
+    """Arguments of the runtime check step in the rendered pod."""
     command = container_command(run, "runtime-check")
     return command[command.index("runtime-check") :]
 
 
 def serve_argv(run):
-    """Read the pod step arguments of the engine container."""
+    """Arguments of the serve step in the rendered pod."""
     command = container_command(run, "engine")
     return command[command.index("serve") :]
 
 
 def record(state, name):
-    """Read a pod record from the state directory."""
+    """Pod record read from the state directory."""
     return json.loads((state / name).read_text())
 
 
@@ -149,7 +149,7 @@ def test_the_runtime_check_fails_without_the_planned_hca(pod_run, fp, capsys, la
 
 @pytest.fixture
 def passed_pod(prepared_kubernetes, pod_steps):
-    """Run both pod init steps and return the launch and state paths."""
+    """Kubernetes launch directory whose pod passed its checkpoint and runtime check."""
     run = prepared_kubernetes()
     return run, pod_steps(run)
 
@@ -227,7 +227,6 @@ def test_the_tee_command_names_the_credential_variables_and_holds_no_value(tmp_p
 
 
 def test_process_directory_replaces_the_directories_of_earlier_processes(pod_run):
-    # Field 22 of /proc/self/stat is the start time in clock ticks.
     proc = pod.local(pod.PROC / "self")
     proc.mkdir(parents=True)
     ticks = " ".join(["S", *map(str, range(1, 19)), "4242"])

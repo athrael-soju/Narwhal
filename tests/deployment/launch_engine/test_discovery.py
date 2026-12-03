@@ -1,4 +1,4 @@
-"""Test the launch plan helpers run by discovery."""
+"""Tests for the launch settings resolved from discovery."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from narwhal.deployment.launch_engine.plan import (
 
 
 def policy(**entries: str):
-    """Read launch policy entries, with a default for each unset one."""
+    """Fake reader of launch settings with the given entries."""
     return lambda name, default: entries.get(name, default)
 
 

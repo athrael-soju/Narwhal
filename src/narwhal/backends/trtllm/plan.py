@@ -1,3 +1,5 @@
+"""Launch settings, runtime validation and serving arguments of TensorRT-LLM."""
+
 from __future__ import annotations
 
 import json
@@ -20,13 +22,10 @@ from .runtime import SHARED_GPU_FLAG
 CONNECTORS = {"ucx": "UCX", "nixl": "NIXL"}
 CONFIG_FILE = "engine.json"
 BLOCK_REUSE = "kv_cache_config.enable_block_reuse"
-# The context worker frees an unclaimed handoff's KV after this many seconds.
 KV_LEASE_S = 60
 MIN_KV_LEASE_S = 6
 MAX_BATCH_SIZE = 64
-# The scheduler's token budget per iteration. Chunked prefill serves longer prompts.
 MAX_NUM_TOKENS = 8192
-# MiB a bounded engine holds for activations, CUDA graphs and transfer buffers.
 MEMORY_RESERVE_MIB = 8192
 VALUE_OPTIONS = {
     "--free_gpu_memory_fraction",
@@ -69,10 +68,12 @@ SETTINGS = LaunchSettings(
 
 
 def connector(runtime: dict) -> str:
+    """Connector named in the runtime settings."""
     return runtime.get("connector", "ucx")
 
 
 def validate_runtime(runtime: dict) -> None:
+    """Validate the runtime settings of a TensorRT-LLM launch."""
     if connector(runtime) not in CONNECTORS:
         raise ValueError(f"runtime.connector must be one of {', '.join(CONNECTORS)}")
     if not runtime.get("expected_packages", {}).get("tensorrt_llm"):
@@ -108,16 +109,14 @@ def validate_runtime(runtime: dict) -> None:
 
 
 def engine_config(runtime: dict) -> dict:
-    """Return the server configuration that the launch writes for both leg types on every worker."""
+    """Engine configuration file content for the runtime settings."""
     kv_cache = {
-        # The C++ transceiver requires the version 1 KV cache manager.
         "use_kv_cache_manager_v2": False,
     }
     if "block_size" in runtime:
         kv_cache["tokens_per_block"] = runtime["block_size"]
     return {
         "dtype": runtime["model_dtype"],
-        # A worker that serves context legs completes none under load with the overlap scheduler on.
         "disable_overlap_scheduler": True,
         "enable_chunked_prefill": True,
         "enable_iter_perf_stats": True,
@@ -136,11 +135,13 @@ def engine_config(runtime: dict) -> dict:
 
 
 def config_files(record: dict, directory: str) -> tuple[dict[str, str], list[str]]:
+    """Engine configuration file of a launch and the argument that names it."""
     config = json.dumps(engine_config(record["runtime"]), indent=2, sort_keys=True) + "\n"
     return {CONFIG_FILE: config}, ["--config", f"{directory}/{CONFIG_FILE}"]
 
 
 def serve_args(record: dict, *, model: str, served_name: str, host: str, port: int) -> list[str]:
+    """Serving arguments of an engine."""
     runtime = record["runtime"]
     args = [
         *SETTINGS.entrypoint,
@@ -162,7 +163,6 @@ def serve_args(record: dict, *, model: str, served_name: str, host: str, port: i
         str(runtime["context_length"]),
         "--max_batch_size",
         str(count(runtime, SETTINGS, "max_sequences")),
-        # /metrics serves its statistics from one frontend only.
         "--num_serve_frontends",
         "1",
     ]
@@ -177,6 +177,7 @@ def serve_args(record: dict, *, model: str, served_name: str, host: str, port: i
 
 
 def transfer(runtime: dict) -> dict:
+    """Transfer backend and KV lease of the runtime settings."""
     return {
         "transfer_backend": CONNECTORS[connector(runtime)],
         "transceiver_runtime": "CPP",
@@ -185,8 +186,10 @@ def transfer(runtime: dict) -> dict:
 
 
 def memory_fraction(args: list[str]) -> str | None:
+    """GPU memory fraction in the serving arguments."""
     return option(args, "--free_gpu_memory_fraction")
 
 
 def sequence_limit(runtime: dict) -> int:
+    """Maximum batch size in the runtime settings."""
     return count(runtime, SETTINGS, "max_sequences") or MAX_BATCH_SIZE

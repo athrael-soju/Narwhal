@@ -1,10 +1,8 @@
 # Observability asset contracts
 
-For setup, listeners and recovery, see [Setting up observability](../../../../docs/Observability.md).
+For setup, listeners and recovery, see [Setting up monitoring](https://athrael-soju.github.io/Narwhal/observe/monitoring/).
 
 ## Dashboard
-
-<a href="../../../../docs/observability/05-Dashboard.md"><img src="https://img.shields.io/badge/docs-Reading%20the%20dashboard-0f766e" alt="Reading the dashboard documentation"></a>
 
 The shipped scrape configuration scrapes each router of one deployment, and discovers the engines from `/narwhal/targets` at the single router or at the load balancer in front of the pair.
 
@@ -72,7 +70,7 @@ make observe
 curl -fsS http://127.0.0.1:3000/api/health
 ```
 
-Give every series a fixed colour from the [dashboard colour key](../../../../docs/observability/05-Dashboard.md#colours).
+Give every series a fixed colour from the dashboard colour key.
 
 Validate changed queries against traffic, idle engines, failed scrapes, router restart and the **Engine detail** selector before deploying the dashboard. Keep live addresses and captured responses under `runs/`.
 

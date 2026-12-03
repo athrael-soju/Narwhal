@@ -1,3 +1,5 @@
+"""Bind checks for the listen addresses of the router and the engines."""
+
 from __future__ import annotations
 
 import asyncio
@@ -8,6 +10,7 @@ import uvicorn
 
 
 def check_http_bind(host: str, port: int) -> None:
+    """Bind and release the router's HTTP address on the event loop used by uvicorn."""
 
     async def check() -> None:
         server = await asyncio.get_running_loop().create_server(asyncio.Protocol, host, port)
@@ -20,6 +23,7 @@ def check_http_bind(host: str, port: int) -> None:
 
 
 def check_engine_bind(host: str, port: int, *, dual_stack: bool = False) -> None:
+    """Bind and release the listen address of an engine to prove that it is free."""
     try:
         ipaddress.IPv6Address(host)
     except ValueError:
@@ -31,5 +35,4 @@ def check_engine_bind(host: str, port: int, *, dual_stack: bool = False) -> None
         if dual_stack and family == socket.AF_INET6:
             listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
         listener.bind((host, port))
-        # SO_REUSEADDR can share a bound socket until one of the owners listens.
         listener.listen(1)

@@ -52,7 +52,7 @@ The `narwhal` Helm chart (`oci://ghcr.io/athrael-soju/charts/narwhal`) installs 
 2. Run `narwhal deploy init` against your hosts. `plan` and `run` refuse `.env` and the `NARWHAL_*` deployment variables, and name the fleet file field that replaces each.
 3. Run `narwhal deploy plan`, then `narwhal deploy run`.
 
-The handoff format changed: stop both routers of a 0.13.0 pair before starting 0.50.0. [Upgrade and rollback](https://athrael-soju.github.io/Narwhal/operate/04-Upgrade-and-Validate/) covers fleets deployed by hand. #529 and #675 list each breaking change with its upgrade step.
+The handoff format changed: stop both routers of a 0.13.0 pair before starting 0.50.0. [Upgrading a fleet](https://athrael-soju.github.io/Narwhal/operate/upgrade/#upgrade-routers-that-run-by-hand) covers fleets deployed by hand. #529 and #675 list each breaking change with its upgrade step.
 
 ### ⚠ Breaking changes
 
@@ -408,4 +408,4 @@ Narwhal's initial public release routes LLM inference across prefill and decode 
 - Collect per-engine profiles, live runtime evidence, exact-output canaries and deployment load results before serving client traffic.
 - Validate prefix caching and speculative decoding against the selected model, engine build and KV layout before enabling them. Prefix caching requires exact-replay and continuation checks. Use whole-wave restart policy when the engine build shares peer registrations across the fleet.
 
-See the [configuration reference](docs/Configuration.md) for defaults and the [measurement guide](docs/Measure.md) for deployment requirements.
+See the configuration reference for defaults and the measurement guide for deployment requirements.

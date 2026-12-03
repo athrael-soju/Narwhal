@@ -1,16 +1,4 @@
-"""Rehearse the release's image, chart and manifest publishing against a loopback registry.
-
-`make release-dry-run` runs this. It builds the narwhal and narwhal-host images, writes the
-manifest and packages the chart as the release workflow does, and pushes them to a
-`registry:3` container on a loopback port. It checks each tag against the build as the sign
-job does, then signs them with a throwaway cosign key and
-checks that each signature verifies only with that key. It then pulls the chart back and
-checks that it renders with no values file and that every image default names the manifest's
-image. `--registry localhost:<port>` uses a registry that already listens on a loopback port,
-and `--keep DIR` copies the manifest and its bundle there. Nothing reaches a public registry
-or the Sigstore services: cosign, syft and helm run with a closed proxy. The run prints one
-JSON line per check and fails on the first one that does not hold.
-"""
+"""Rehearsal of the release publishing steps against a loopback registry, with no network access."""
 
 from __future__ import annotations
 
@@ -30,6 +18,11 @@ import uuid
 from collections.abc import Sequence
 from pathlib import Path
 
+DESCRIPTION = (
+    "Rehearse the image, chart and manifest publishing of a release against a loopback registry "
+    "with no network access. Print one JSON line for each check."
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
@@ -41,7 +34,7 @@ REGISTRY_IMAGE = (
     "registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c"
 )
 SOURCE = "https://github.com/athrael-soju/Narwhal"
-# A closed loopback port: a proxied request fails at once. Go programs never proxy loopback.
+# Port 9 is the discard service, so a request through this proxy fails.
 DEAD_PROXY = "http://127.0.0.1:9"
 OFFLINE_SIGN = (
     "--yes", "--tlog-upload=false", "--use-signing-config=false", "--new-bundle-format=true"
@@ -50,11 +43,12 @@ OFFLINE_VERIFY = ("--insecure-ignore-tlog=true", "--new-bundle-format=true")
 
 
 def report(check: str, **fields: object) -> None:
+    """Print the result of one check as a JSON line."""
     print(json.dumps({"check": check, **fields}), flush=True)
 
 
 def offline_environment(scratch: Path) -> dict[str, str]:
-    """Return the environment of cosign, syft and helm: a private home and a closed proxy."""
+    """Environment that keeps the release tools in a scratch home and off the network."""
     home = scratch / "home"
     home.mkdir(exist_ok=True)
     return {
@@ -78,10 +72,12 @@ def offline_environment(scratch: Path) -> dict[str, str]:
 
 
 def sign_command(cosign: str, key: Path, reference: str) -> list[str]:
+    """Cosign command that signs an image or chart in the local registry."""
     return [cosign, "sign", *OFFLINE_SIGN, "--allow-http-registry", "--key", str(key), reference]
 
 
 def attest_command(cosign: str, key: Path, predicate: Path, reference: str) -> list[str]:
+    """Cosign command that attaches an SBOM attestation to an image."""
     return [
         cosign, "attest", *OFFLINE_SIGN, "--allow-http-registry", "--key", str(key),
         "--type", "spdxjson", "--predicate", str(predicate), reference,
@@ -89,6 +85,7 @@ def attest_command(cosign: str, key: Path, predicate: Path, reference: str) -> l
 
 
 def verify_command(cosign: str, key: Path, reference: str, attestation: bool = False) -> list[str]:
+    """Cosign command that verifies the signature or the SBOM attestation of a reference."""
     action = ["verify-attestation", "--type", "spdxjson"] if attestation else ["verify"]
     return [
         cosign, *action, *OFFLINE_VERIFY, "--allow-http-registry", "--key", str(key),
@@ -99,6 +96,7 @@ def verify_command(cosign: str, key: Path, reference: str, attestation: bool = F
 def run(
     args: Sequence[str], env: dict[str, str] | None = None, cwd: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
+    """Run a command and exit with its output when it fails."""
     result = subprocess.run(list(args), env=env, cwd=cwd, capture_output=True, text=True)
     if result.returncode != 0:
         raise SystemExit(
@@ -109,10 +107,12 @@ def run(
 
 
 def refused(args: Sequence[str], env: dict[str, str]) -> bool:
+    """Whether a command fails."""
     return subprocess.run(list(args), env=env, capture_output=True, text=True).returncode != 0
 
 
 def wait_for_registry(address: str, timeout: float = 30.0) -> None:
+    """Wait until the local registry answers."""
     deadline = time.monotonic() + timeout
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     while True:
@@ -128,21 +128,24 @@ def wait_for_registry(address: str, timeout: float = 30.0) -> None:
 
 
 def project_version() -> str:
+    """Version of the package in pyproject.toml."""
     return tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 
 
 def sign_blob_command(cosign: str, key: Path, bundle: Path, blob: Path) -> list[str]:
+    """Cosign command that signs a file into a bundle."""
     return [cosign, "sign-blob", *OFFLINE_SIGN, "--key", str(key), "--bundle", str(bundle),
             str(blob)]  # fmt: skip
 
 
 def verify_blob_command(cosign: str, key: Path, bundle: Path, blob: Path) -> list[str]:
+    """Cosign command that verifies a file against its bundle."""
     return [cosign, "verify-blob", *OFFLINE_VERIFY, "--key", str(key), "--bundle", str(bundle),
             str(blob)]  # fmt: skip
 
 
 def loopback(address: str) -> str:
-    """`address`, `localhost:<port>` or `127.0.0.1:<port>`, or SystemExit for any other."""
+    """Registry address, checked to be a loopback address with a port."""
     host, _, port = address.rpartition(":")
     if host not in ("localhost", "127.0.0.1") or not port.isdigit() or not 0 < int(port) < 65536:
         raise SystemExit(f"--registry {address}: name a loopback registry, localhost:<port>")
@@ -150,6 +153,7 @@ def loopback(address: str) -> str:
 
 
 def host_platform(docker: str) -> str:
+    """Platform of the Docker server, as os/architecture."""
     found = run([docker, "version", "--format", "{{.Server.Os}}/{{.Server.Arch}}"]).stdout
     return found.strip()
 
@@ -161,6 +165,7 @@ def dry_run(
     registry: str | None = None,
     keep: Path | None = None,
 ) -> None:
+    """Build, push, sign and verify the images, charts and manifest against a local registry."""
     cosign, syft, helm = (str(tools / name) for name in ("cosign", "syft", "helm"))
     for tool in (cosign, syft, helm):
         if not os.access(tool, os.X_OK):
@@ -289,7 +294,6 @@ def dry_run(
             )  # fmt: skip
         release_artifacts.verify(pulled, manifest)
         report("stamp", chart="narwhal", version=version, images=sorted(release_artifacts.STAMPS))
-        # The released chart installs with no values file: its defaults and stamps render it.
         rendered = run(
             [helm, "template", "narwhal", str(pulled / f"narwhal-{version}.tgz"),
              "--namespace", "narwhal", "--include-crds"],
@@ -322,15 +326,33 @@ def dry_run(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("--tools", type=Path, required=True, help="directory of cosign, syft, helm")
-    parser.add_argument("--version", default=None, help="chart version (pyproject.toml's)")
-    parser.add_argument("--docker", default="docker")
+    """Run the release rehearsal."""
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
-        "--registry", metavar="ADDRESS", help="push to this loopback registry, localhost:<port>"
+        "--tools", type=Path, required=True, help="directory that holds cosign, syft and helm"
     )
     parser.add_argument(
-        "--keep", type=Path, metavar="DIR", help="copy the manifest, its bundle and key here"
+        "--version",
+        default=None,
+        help="version of the images and charts (default: the version in pyproject.toml)",
+    )
+    parser.add_argument(
+        "--docker",
+        default="docker",
+        help="Docker command (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--registry",
+        metavar="ADDRESS",
+        help="loopback registry address, as localhost:<port> or 127.0.0.1:<port> (default: a "
+        "registry container that the rehearsal starts)",
+    )
+    parser.add_argument(
+        "--keep",
+        type=Path,
+        metavar="DIR",
+        help="directory that receives a copy of the manifest, its signature bundle and the public "
+        "key",
     )
     args = parser.parse_args()
     version = release_artifacts.checked_version(args.version or project_version())

@@ -1,4 +1,4 @@
-"""Collect private benchmark telemetry and reconcile point-boundary evidence."""
+"""Evidence collection for one benchmark point from samples, journal rows and client records."""
 
 from __future__ import annotations
 
@@ -19,10 +19,12 @@ from tools.measurement.rows import client_row
 
 
 def stamp() -> str:
+    """Current UTC time in ISO 8601 format."""
     return datetime.now(UTC).isoformat()
 
 
 def private_json(path: Path, value: object) -> None:
+    """Write a value as JSON to a new owner-only file."""
     with open(
         path, "x", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)
     ) as stream:
@@ -31,7 +33,7 @@ def private_json(path: Path, value: object) -> None:
 
 
 def retain_client_file(path: Path, directory: Path, snapshot_name: str) -> tuple[str, dict]:
-    """Read one client input and keep a private copy only if it lives outside the point."""
+    """Text, retained path and digest of a client file, with a copy in the point directory."""
     content = path.read_bytes()
     root = directory.resolve()
     source = path.resolve()
@@ -48,11 +50,13 @@ def retain_client_file(path: Path, directory: Path, snapshot_name: str) -> tuple
 
 
 def cursor(path: Path) -> dict:
+    """Identity and size of the journal file, marking a read position."""
     stat = path.stat()
     return {"device": stat.st_dev, "inode": stat.st_ino, "offset": stat.st_size}
 
 
 def read_journal(path: Path, start: dict, end: dict) -> tuple[list[dict], list[dict]]:
+    """Journal rows written between two cursors, with diagnostics for a replaced or cut journal."""
     diagnostics = []
     if (start["device"], start["inode"]) != (end["device"], end["inode"]):
         return [], [{"kind": "journal_replaced", "from": start, "to": end}]
@@ -71,6 +75,7 @@ def read_journal(path: Path, start: dict, end: dict) -> tuple[list[dict], list[d
 
 
 def anonymize_timeline(timeline: list[dict]) -> list[dict]:
+    """Role timeline with engine IDs replaced by numbered labels."""
     identities: dict[str, str] = {}
 
     def label(iid: str) -> str:
@@ -104,7 +109,7 @@ def anonymize_timeline(timeline: list[dict]) -> list[dict]:
 
 
 class EvidenceCollector:
-    """Sample router and engine telemetry throughout one benchmark point."""
+    """Background sampler of router and engine state during one benchmark point."""
 
     def __init__(self, config: dict, base: str, point: dict, directory: Path, headers: dict):
         self.config = config
@@ -119,6 +124,7 @@ class EvidenceCollector:
         self.thread: threading.Thread | None = None
 
     def sample(self) -> None:
+        """Record one sample of router state, router metrics and engine metrics."""
         item: dict[str, Any] = {"at": stamp(), "monotonic": time.monotonic(), "errors": {}}
         with httpx.Client(timeout=5, trust_env=False) as client:
             for name, url, json_body in [
@@ -141,7 +147,6 @@ class EvidenceCollector:
                     item[name] = response.json() if json_body else response.text
                 except (httpx.HTTPError, ValueError) as error:
                     item["errors"][name] = str(error)
-        # The second state read directly follows the metrics it vouches for.
         if "state_after" in item:
             item["journal_run_after"] = item.pop("state_after").get("journal_run")
         elif "state_after" in item["errors"]:
@@ -149,6 +154,7 @@ class EvidenceCollector:
         self.samples.append(item)
 
     def start(self) -> None:
+        """Mark the journal position, digest the input files and start sampling."""
         self.start_cursor = cursor(self.journal)
         self.start_digests = {
             name: file_digest(Path(self.config[field]))
@@ -164,6 +170,7 @@ class EvidenceCollector:
         self.thread.start()
 
     def finish(self) -> dict:
+        """Stop sampling, reconcile the client records with the journal and write the evidence."""
         self.stop_event.set()
         if self.thread:
             self.thread.join()

@@ -1,4 +1,4 @@
-"""Test container start refusals and shared GPU start."""
+"""Tests for the start of serving containers and of engines that share a GPU."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ GPU = "GPU-1"
 
 @pytest.fixture
 def checked_run(prepared):
-    """Prepare a container launch with a passing check."""
+    """Prepared launch directory with a passing runtime check."""
     run = prepared()
     write_checked(run)
     return run
@@ -99,7 +99,7 @@ def test_exit_cause_names_the_last_engine_exception(logs, cause):
 
 
 def register_gpus(fp, rows, returncode=0):
-    """Fake the nvidia-smi memory query with the given rows."""
+    """Register the nvidia-smi memory rows returned by the fake subprocess."""
     fp.register(
         [fp.any(min=1, max=1), "--query-gpu=uuid,memory.used,memory.total", fp.any()],
         stdout="\n".join(rows),
@@ -132,7 +132,7 @@ def test_gpu_memory_refuses_a_missing_or_unusable_gpu(fp, rows, returncode, caus
 
 @pytest.fixture
 def shared_runs(prepared):
-    """Prepare checked plans that share one GPU."""
+    """Function that prepares launch directories sharing one GPU by memory fraction."""
 
     def prepare_shared(*fractions, allowance=0.9):
         runs = []

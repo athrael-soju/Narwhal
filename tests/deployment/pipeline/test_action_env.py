@@ -1,4 +1,4 @@
-"""Test the variables read by a deploy action and the input refusals."""
+"""Tests for the environment of a deploy action."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from narwhal.deployment.pipeline import action_env
 
 @pytest.fixture
 def args(tmp_path, monkeypatch):
-    """Builder for an action's parsed options, run from an empty directory."""
+    """Factory of parsed deploy arguments, with the test directory as working directory."""
     monkeypatch.chdir(tmp_path)
 
     def build(action, **options):

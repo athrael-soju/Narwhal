@@ -1,4 +1,4 @@
-"""Test the cost curve fits and their cross-validation."""
+"""Tests for the prefill, decode, slowdown and warm prefill fits."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from narwhal.profiling.fitting import (
 
 
 def quadratic(a: float, b: float, c: float, lengths: list[int]) -> list[tuple[float, float]]:
-    """Build exact samples of `a*x*x + b*x + c` at each length."""
+    """Exact samples of a quadratic at the given lengths."""
     return [(float(x), a * x * x + b * x + c) for x in lengths]
 
 
@@ -91,7 +91,7 @@ def test_fit_prefill_samples_rejects_a_negative_sample():
 
 
 def plane(kv: float, request: float, intercept: float) -> list[tuple[float, float, float]]:
-    """Build exact decode samples of a plane at four cells."""
+    """Exact samples of a decode plane at four cells."""
     cells = [(1, 500), (4, 2000), (1, 4000), (8, 9000)]
     return [(r, k, kv * k + request * r + intercept) for r, k in cells]
 
@@ -192,7 +192,7 @@ def test_cached_fit_possible_needs_two_prefixes_two_suffixes_and_five_cases(case
 
 
 def warm(a: float, b: float, c: float, d: float, split: float = 0.0, block: int = 0):
-    """Build exact warm samples of the cached prefill model on a 3x2 grid."""
+    """Exact samples of a warm prefill model at six cases."""
     samples = []
     for prefix in (128, 256, 512):
         for suffix in (40, 100):

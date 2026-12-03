@@ -1,4 +1,4 @@
-"""Check indexed blobs without printing private content or following worktree symlinks."""
+"""Check that the git index holds no private file, ignored path or private key."""
 
 from __future__ import annotations
 
@@ -11,10 +11,12 @@ PRIVATE_KEY = re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")
 
 
 def git(*args: str) -> bytes:
+    """Output of a git command that must succeed."""
     return subprocess.run(["git", *args], check=True, capture_output=True).stdout
 
 
 def private_path(name: str) -> bool:
+    """Whether a path is reserved for deployment data, credentials or run outputs."""
     path = PurePosixPath(name)
     return (
         path.name.startswith(".env")
@@ -33,7 +35,6 @@ def private_path(name: str) -> bool:
             and name.endswith(".json")
             and name != "config/hosts.example.json"
         )
-        # Private fleet-control configurations name hosts and hooks.
         or (name.startswith("config/fleet-control.") and name.endswith(".json"))
         or (
             name.startswith("config/fleet.")
@@ -50,12 +51,13 @@ def private_path(name: str) -> bool:
 
 
 def ignored_paths() -> set[str]:
-    """Return the tracked paths that the ignore rules match, after their `!` exceptions."""
+    """Tracked paths that .gitignore ignores."""
     listed = git("ls-files", "--cached", "--ignored", "--exclude-standard", "-z", "--full-name")
     return {name.decode(errors="surrogateescape") for name in listed.split(b"\0") if name}
 
 
 def main() -> int:
+    """Report each index entry that must stay unpublished and return 1 when there are any."""
     root = Path(git("rev-parse", "--show-toplevel").decode().strip())
     ignored = ignored_paths()
     failed = False
@@ -72,6 +74,7 @@ def main() -> int:
             reasons.append("private file path")
         if name in ignored:
             reasons.append("path .gitignore ignores")
+        # Mode 160000 is a submodule entry, which has no blob.
         if mode != b"160000":
             content = git("cat-file", "blob", oid.decode())
             if PRIVATE_KEY.search(content):

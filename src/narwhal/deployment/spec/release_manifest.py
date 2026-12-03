@@ -1,4 +1,4 @@
-"""The release manifest: every image and chart one Narwhal release pins, by digest."""
+"""Release manifest that pins the images and charts of a Narwhal release."""
 
 from __future__ import annotations
 
@@ -29,10 +29,10 @@ CERTIFICATE_IDENTITY_REGEXP = (
     r"^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$"
 )
 CERTIFICATE_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
-SIGNATURE_PAGE = (
-    "https://athrael-soju.github.io/Narwhal/deploy/getting-started/SSH/"
-    "#verifying-the-release-manifest"
-)
+RELEASE_PAGE = "https://athrael-soju.github.io/Narwhal/deploy/release/"
+PREREQUISITES = RELEASE_PAGE + "#prerequisites"
+SIGNATURE_PAGE = RELEASE_PAGE + "#verify-the-manifest"
+DOWNLOAD_PAGE = RELEASE_PAGE + "#download-the-manifest-and-its-bundle"
 COSIGN_TIMEOUT = 120.0
 
 NARWHAL = "narwhal"
@@ -53,40 +53,41 @@ CHARTS = ("narwhal",)
 VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
-# <repository>[:<tag>]@sha256:<hex>, with no whitespace or control character.
 REFERENCE = re.compile(r"[^\s@\x00-\x1f\x7f-\x9f]+@(sha256:[0-9a-f]{64})")
-# oci://<registry>/<path>/<chart>:<version>
 CHART_REFERENCE = re.compile(r"oci://[^\s@\x00-\x1f\x7f-\x9f]+/([a-z0-9-]+):([^\s@:/]+)")
 PLATFORM = re.compile(r"[a-z0-9]+/[a-z0-9_]+(?:/[a-z0-9]+)?")
 BACKEND = re.compile(r"[a-z][a-z0-9-]{0,62}")
 
 
 class ManifestError(ValueError):
-    """A release manifest that is malformed, or that differs from the fleet's pin."""
+    """Release manifest that is unreadable, invalid or unverified."""
+
+    pass
 
 
 @dataclass(frozen=True)
 class Platform:
+    """Manifest digest and image ID of an image on one platform."""
+
     manifest: str
     image_id: str
 
 
 @dataclass(frozen=True)
 class Image:
+    """Pinned image with its digest and its platforms."""
+
     reference: str
     digest: str
     platforms: Mapping[str, Platform]
 
     def matches(self, image_id: str, platform: str) -> bool:
-        """Return whether `image_id`, a pulled image's `.Id` on `platform`, is this image.
-
-        The  is the digest under the containerd image store and the platform's config digest
-        under the classic one.
-        """
+        """Whether an image ID on a platform is one recorded for the image."""
         found = self.platforms.get(platform)
         return image_id == self.digest or (found is not None and image_id == found.image_id)
 
     def document(self) -> dict[str, Any]:
+        """Manifest entry of the image."""
         return {
             "reference": self.reference,
             "digest": self.digest,
@@ -99,18 +100,23 @@ class Image:
 
 @dataclass(frozen=True)
 class Chart:
+    """Pinned chart reference with its digest."""
+
     reference: str
     digest: str
 
 
 @dataclass(frozen=True)
 class Manifest:
+    """Images, engine images and charts pinned by one release."""
+
     version: str
     images: Mapping[str, Image]
     charts: Mapping[str, Chart] = field(default_factory=dict)
     engines: Mapping[str, Image] = field(default_factory=dict)
 
     def document(self) -> dict[str, Any]:
+        """Versioned manifest document."""
         return contracts.versioned(
             contracts.RELEASE_MANIFEST,
             {
@@ -129,15 +135,16 @@ class Manifest:
         )
 
     def encode(self) -> bytes:
-        """Return the manifest's bytes as a release writes them: indented JSON and a newline."""
+        """Content of the manifest file."""
         return (json.dumps(self.document(), indent=2) + "\n").encode()
 
     def reference(self, name: str) -> str:
+        """Pinned reference of a named image."""
         return self.images[name].reference
 
 
 def tested_engines() -> dict[str, str]:
-    """Return the engine image each backend's release qualification ran, by backend name."""
+    """Tested engine image of each backend that names one."""
     from ...backends import load, names
 
     found = {name: load(name).tested_image for name in names()}
@@ -145,13 +152,14 @@ def tested_engines() -> dict[str, str]:
 
 
 def sha256(data: bytes) -> str:
-    """Return the pin of a manifest's bytes, as `spec.release.manifestSha256` holds it."""
+    """SHA-256 hex digest of bytes."""
     return hashlib.sha256(data).hexdigest()
 
 
 def _fields(
     value: Any, where: str, required: AbstractSet[str], optional: AbstractSet[str] = frozenset()
 ) -> dict[str, Any]:
+    """JSON object checked for its required and known fields."""
     if not isinstance(value, dict):
         raise ManifestError(f"{where} must be a JSON object")
     missing = sorted(required - set(value))
@@ -170,7 +178,7 @@ def _digest(value: Any, where: str) -> str:
 
 
 def image(value: Any, where: str) -> Image:
-    """One image entry: its pinned reference, its digest and each platform's digests."""
+    """Image parsed from a manifest entry."""
     entry = _fields(value, where, {"reference", "digest", "platforms"})
     reference = entry["reference"]
     pinned = REFERENCE.fullmatch(reference) if isinstance(reference, str) else None
@@ -195,10 +203,7 @@ def image(value: Any, where: str) -> Image:
 
 
 def parse(data: bytes, *, charts: bool = True) -> Manifest:
-    """Return the manifest `data` holds.
-
-    Raise `ManifestError` naming the first problem.
-    """
+    """Manifest parsed and validated from the content of a manifest file."""
     if len(data) > MAX_BYTES:
         raise ManifestError(f"a release manifest is at most {MAX_BYTES} bytes")
     try:
@@ -242,22 +247,24 @@ def parse(data: bytes, *, charts: bool = True) -> Manifest:
 
 
 def release_url(version: str, name: str = FILE_NAME) -> str:
+    """URL of a file on the GitHub release of a version."""
     if not VERSION.fullmatch(version):
         raise ManifestError(f"release {version!r} is not MAJOR.MINOR.PATCH")
     return f"{RELEASES}/v{version}/{name}"
 
 
 class _HttpsOnly(urllib.request.HTTPRedirectHandler):
-    """Follow a redirect only to another HTTPS URL, as GitHub sends release assets."""
+    """Redirect handler that refuses a redirect away from HTTPS."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        """Follow a redirect to an HTTPS URL and refuse any other."""
         if not newurl.startswith("https://"):
             raise ManifestError(f"the release manifest redirected to {newurl}, which is not HTTPS")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def fetch(version: str, *, name: str = FILE_NAME, timeout: float = 30.0) -> bytes:
-    """Return the asset `name` of release `version`, the manifest by default, over HTTPS."""
+    """Release manifest of a version, downloaded from its GitHub release."""
     url = release_url(version, name)
     what = "the release manifest" if name == FILE_NAME else "the release manifest's bundle"
     opener = urllib.request.build_opener(_HttpsOnly())
@@ -270,21 +277,22 @@ def fetch(version: str, *, name: str = FILE_NAME, timeout: float = 30.0) -> byte
 
 
 def fetch_bundle(version: str) -> bytes:
-    """Return the cosign bundle of release `version`'s manifest, from its GitHub release."""
+    """Signature bundle of a release manifest, downloaded from its GitHub release."""
     return fetch(version, name=BUNDLE_NAME)
 
 
 def _download(version: str) -> str:
+    """Command that downloads the manifest and its bundle from a release."""
     return f"gh release download v{version} --repo athrael-soju/Narwhal --pattern '{FILE_NAME}*'"
 
 
 def verify(data: bytes, bundle: bytes, version: str) -> None:
-    """Check with `cosign verify-blob` that the release workflow signed the manifest `data`."""
+    """Check the signature of a release manifest with cosign."""
     cosign = shutil.which("cosign")
     if cosign is None:
         raise ManifestError(
             "cosign is not on PATH, and it checks the release manifest's signature. Install "
-            f"cosign v3 as {SIGNATURE_PAGE} shows"
+            f"cosign v3; see {PREREQUISITES}"
         )
     if len(bundle) > MAX_BYTES:
         raise ManifestError(f"a release manifest's bundle is at most {MAX_BYTES} bytes")
@@ -318,13 +326,13 @@ def verify(data: bytes, bundle: bytes, version: str) -> None:
         cause = lines[-1][:300] if lines else f"exit status {result.returncode}"
         raise ManifestError(
             f"cosign refused the release manifest's signature: {cause}. Download the manifest "
-            f"and its bundle from the release with {_download(version)}, as {SIGNATURE_PAGE} "
+            f"and its bundle from the release with {_download(version)}, as {DOWNLOAD_PAGE} "
             "shows"
         )
 
 
 def read_bundle(path: Path | None, version: str, fetcher: Callable[[str], bytes]) -> bytes:
-    """Return the bundle beside the manifest file `path`, or release `version`'s."""
+    """Signature bundle of a manifest, read beside its file or fetched."""
     if path is None:
         return fetcher(version)
     beside = path.with_name(path.name + ".sigstore.json")
@@ -338,7 +346,7 @@ def read_bundle(path: Path | None, version: str, fetcher: Callable[[str], bytes]
 
 
 def pin(fleet: Mapping[str, Any]) -> tuple[str, str] | None:
-    """Return the fleet's `spec.release` as (version, manifestSha256), or None when unset."""
+    """Release version and manifest digest pinned by a fleet, when it pins a release."""
     release = (fleet.get("spec") or {}).get("release")
     if not release:
         return None
@@ -354,7 +362,7 @@ def resolve(
     signed: bool = False,
     bundle_fetcher: Callable[[str], bytes] = fetch_bundle,
 ) -> Manifest | None:
-    """Return the release manifest a deploy of `fleet` uses, checked against `spec.release`."""
+    """Release manifest pinned by a fleet, checked against its digest, version and signature."""
     pinned = pin(fleet)
     if pinned is None:
         if path is None and version is None:
@@ -386,7 +394,7 @@ def resolve(
 
 
 def image_defaults(manifest: Manifest | None) -> dict[str, str]:
-    """Return the default image of each `spec.images` field."""
+    """Default images of a fleet, taken from the release manifest when one is given."""
     if manifest is None:
         return {"haproxy": HAPROXY_IMAGE}
     return {"haproxy": manifest.reference("haproxy"), "host": manifest.reference(HOST)}

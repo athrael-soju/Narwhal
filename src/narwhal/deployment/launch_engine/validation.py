@@ -1,7 +1,4 @@
-"""The `narwhal-engine` actions that validate an engine host and its live engine.
-
-A failed check exits 1, and with `--format json` reports `failed_gate`.
-"""
+"""The inspect-host and probe commands of narwhal-engine."""
 
 from __future__ import annotations
 
@@ -21,32 +18,37 @@ from .plan import load
 from .probe import RECORD, probe, responses, summary
 
 DESCRIPTIONS = {
-    "inspect-host": "Check this engine host against NARWHAL_ENGINE_LAUNCH_CONFIG before "
-    "prepare: the GPUs, image, model, run directory, fabric interface, planned ports and "
-    "device permissions; write host-inspection.json (container and native).",
-    "probe": "Check the live engine of a checked plan over HTTP: health, version, served "
-    "model and, by engine, process start and one completion; write the responses and "
-    "probe.json (container and native).",
+    "inspect-host": "Check this engine host against the launch record in "
+    "NARWHAL_ENGINE_LAUNCH_CONFIG and write host-inspection.json. The checks "
+    "cover the GPUs, engine user, model files, run directory, fabric interface, "
+    "planned ports and device permissions, and the engine image with the "
+    "container backend. Run it before prepare.",
+    "probe": "Check the live engine of a checked plan over HTTP and write the responses and "
+    "probe.json. The checks cover health, version and served model, and for some engine "
+    "backends the process start time and one completion. Applies to container and native plans.",
 }
-OUT_HELP = "evidence directory, created when absent; must not hold earlier evidence"
+OUT_HELP = "directory for the evidence files, created when absent. It must not contain them already"
 
 
 def add_arguments(public: dict[str, argparse.ArgumentParser]) -> None:
+    """Add the options of inspect-host and probe to their parsers."""
     inspection = public["inspect-host"]
     inspection.add_argument("--out", type=Path, required=True, help=OUT_HELP)
     inspection.add_argument(
         "--backend",
         choices=("container", "native"),
         default="container",
-        help="launch backend the engine will use (default: %(default)s)",
+        help="launch backend of the engine (default: %(default)s)",
     )
     probing = public["probe"]
-    probing.add_argument("--run", type=Path, required=True, help="checked launch directory")
+    probing.add_argument(
+        "--run", type=Path, required=True, help="checked launch directory of the running engine"
+    )
     probing.add_argument("--out", type=Path, required=True, help=OUT_HELP)
 
 
 def run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
-    """Run `inspect-host` or `probe`, reporting a failed check as a failed gate."""
+    """Run inspect-host or probe and return the exit code."""
     os.umask(0o077)
     out = args.out.resolve()
     context = f"narwhal-engine: {args.command}"

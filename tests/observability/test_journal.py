@@ -1,4 +1,4 @@
-"""Test the JSON Lines request journal."""
+"""Tests for the metadata and the rows of the run journal."""
 
 from __future__ import annotations
 
@@ -11,14 +11,14 @@ from narwhal.observability.journal import RunJournal
 
 @pytest.fixture(scope="module", autouse=True)
 def build_stamp(tmp_path_factory):
-    """Warm the build stamp cache before the timed tests."""
+    """Build stamp computed once before the journal tests."""
     journal = RunJournal(tmp_path_factory.mktemp("stamp") / "journal.jsonl")
     journal.open()
     journal.close()
 
 
 def rows(path):
-    """Read the journal rows."""
+    """Rows of a journal file."""
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 

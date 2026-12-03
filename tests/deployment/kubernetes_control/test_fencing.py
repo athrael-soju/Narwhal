@@ -1,4 +1,4 @@
-"""Test the Lease fence on the controller's writes."""
+"""Tests for the writes refused once the controller Lease is lost."""
 
 from __future__ import annotations
 
@@ -17,13 +17,13 @@ from .conftest import FakeApi, FakeLease
 
 @pytest.fixture
 def sent():
-    """HTTP methods received by the mock API server."""
+    """List of the HTTP methods sent."""
     return []
 
 
 @pytest.fixture
 def make_client(sent):
-    """Build fenced API clients over a mock API server."""
+    """Factory for a fenced client on a mock transport that records each lost Lease."""
 
     def answer(request):
         sent.append(request.method)

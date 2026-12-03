@@ -1,4 +1,4 @@
-"""Write the Prometheus router discovery targets for one deployed Narwhal router or pair."""
+"""Prometheus discovery targets for the routers, sidecars and witness of a deployment."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
+
+DESCRIPTION = "Write the Prometheus discovery target files of one router or router pair."
 
 DEFAULT_TARGETS_DIR = Path("runs") / "observability" / "mounts" / "prometheus" / "targets"
 ENGINE_TARGETS_PATH = "/narwhal/targets"
@@ -26,7 +28,7 @@ FLEET_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
 
 @dataclass(frozen=True)
 class TargetContract:
-    """Expected Prometheus router targets for one deployment."""
+    """Origins that Prometheus scrapes for one fleet, with its Alertmanager."""
 
     routers: tuple[str, ...]
     targets: str
@@ -37,11 +39,12 @@ class TargetContract:
 
     @property
     def engine_targets_url(self) -> str:
+        """URL that serves the engine targets of the fleet."""
         return f"http://{self.targets}{ENGINE_TARGETS_PATH}"
 
 
 def metrics_authority(url: str) -> str:
-    """Return the host and port Prometheus scrapes from an HTTP base URL."""
+    """Host and port of a metrics URL that is a bare HTTP origin."""
     try:
         parsed = urlsplit(url)
         port = parsed.port
@@ -59,7 +62,6 @@ def metrics_authority(url: str) -> str:
 
 
 def _write_json(path: Path, value: object) -> None:
-    """Replace one discovery document after its complete contents reach disk."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.parent.chmod(0o755)
     descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
@@ -77,12 +79,12 @@ def _write_json(path: Path, value: object) -> None:
 
 
 def router_urls(values: Sequence[str]) -> list[str]:
-    """Split repeated or comma-separated router URLs into one URL per router."""
+    """URLs split from repeated option values with commas between the URLs."""
     return [url.strip() for value in values for url in value.split(",") if url.strip()]
 
 
 def alertmanager_origin(url: str) -> tuple[str, str, str]:
-    """Return the scheme, `host:port` and path prefix of an Alertmanager URL."""
+    """Scheme, authority and path of an Alertmanager URL."""
     try:
         parsed = urlsplit(url)
         port = parsed.port
@@ -104,10 +106,7 @@ def load_contract(
     alertmanager: str | None = None,
     witness: str | None = None,
 ) -> TargetContract:
-    """Validate the router origins Prometheus scrapes and the origin of the engine targets.
-
-    A router pair needs `targets_url`, an origin that reaches the active router.
-    """
+    """Target contract validated from the URLs of a deployment."""
     routers = tuple(metrics_authority(url) for url in router_urls(urls))
     if not routers:
         raise ValueError(f"--router-url or {ROUTER_URL_ENV} requires at least one router origin")
@@ -148,7 +147,7 @@ def write_contract(
     contract: TargetContract,
     targets_dir: Path = DEFAULT_TARGETS_DIR,
 ) -> None:
-    """Write the router, sidecar and witness discovery documents."""
+    """Write the router, sidecar and witness target files of a contract."""
     _write_json(targets_dir / "router.json", [{"targets": list(contract.routers)}])
     _write_json(
         targets_dir / "sidecars.json",
@@ -165,15 +164,15 @@ def write_targets(
     targets_url: str | None = None,
     targets_dir: Path = DEFAULT_TARGETS_DIR,
 ) -> TargetContract:
-    """Generate the router discovery document and return its expected identity."""
+    """Validate the router URLs and write their target files."""
     contract = load_contract(urls, targets_url)
     write_contract(contract, targets_dir)
     return contract
 
 
-def main() -> int:
-    """Generate the router discovery document for a deployed router or router pair."""
-    parser = argparse.ArgumentParser(description=__doc__)
+def build_parser() -> argparse.ArgumentParser:
+    """Argument parser of the command that writes the router discovery targets."""
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "--router-url",
         action="append",
@@ -181,8 +180,23 @@ def main() -> int:
         help="router HTTP origin. For a router pair, repeat the option or separate the origins "
         "with commas",
     )
-    parser.add_argument("--targets-url", help="origin that reaches the active router of a pair")
-    parser.add_argument("--output-dir", type=Path, default=DEFAULT_TARGETS_DIR)
+    parser.add_argument(
+        "--targets-url",
+        help="origin of the load balancer that reaches the active router. A router pair requires "
+        "it",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=DEFAULT_TARGETS_DIR,
+        help="directory to write the target files to (default: %(default)s)",
+    )
+    return parser
+
+
+def main() -> int:
+    """Run the command that writes the router discovery targets."""
+    parser = build_parser()
     args = parser.parse_args()
     try:
         contract = write_targets(args.router_url, args.targets_url, args.output_dir)

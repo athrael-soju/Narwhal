@@ -1,4 +1,4 @@
-"""Pydantic models for the public HTTP responses."""
+"""Request and response models of the router HTTP API."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class HealthOut(BaseModel):
-    """Health response."""
+    """Router state and engine counts."""
 
     status: str
     instances: int
@@ -16,7 +16,7 @@ class HealthOut(BaseModel):
 
 
 class ModelOut(BaseModel):
-    """OpenAI model entry."""
+    """The model served by the router."""
 
     id: str
     object: str
@@ -24,20 +24,14 @@ class ModelOut(BaseModel):
 
 
 class ModelsOut(BaseModel):
-    """OpenAI model list."""
+    """List of the models served by the router."""
 
     object: str
     data: list[ModelOut]
 
 
 class AdmissionOut(BaseModel):
-    """Admission occupancy, saturation signals and refusal counts.
-
-    `inflight` counts requests holding one of the `limit` admission seats. `rejected`
-    counts requests rejected at the in-flight limit, by router saturation, or while the
-    router is not ready. `refused` counts requests that predictive admission refused for a
-    projected TTFT or decode SLO miss before dispatch.
-    """
+    """Admission seats, queue depths, saturation and refusal counts."""
 
     inflight: int
     queued: int = 0
@@ -58,7 +52,7 @@ class AdmissionOut(BaseModel):
 
 
 class AttemptFailuresOut(BaseModel):
-    """Failed attempts in one request phase for one failure reason."""
+    """Count of failed attempts for one phase and reason."""
 
     phase: str
     reason: str
@@ -66,7 +60,7 @@ class AttemptFailuresOut(BaseModel):
 
 
 class EngineSeatsOut(BaseModel):
-    """One engine's seats. `0` means the engine has no seat limit for that phase."""
+    """Prefill and decode seat limits of one engine."""
 
     prefill: int = 0
     decode: int = 0
@@ -74,18 +68,14 @@ class EngineSeatsOut(BaseModel):
 
 
 class SeatsOut(BaseModel):
-    """Per-engine seats and the mean sized input length that sets prefill seats."""
+    """Mean prompt length and seat limits of each engine."""
 
     mean_input_len: float | None = None
     engines: dict[str, EngineSeatsOut] = Field(default_factory=dict)
 
 
 class EngineHandoffOut(BaseModel):
-    """One producer's attested KV lease and the handoff bound derived from it.
-
-    `null` values mean the engine's attestation records no lease, and the request
-    deadline bounds its handoffs.
-    """
+    """KV lease, renewal margin and handoff bound of one engine, in seconds."""
 
     kv_lease_s: int | None = None
     renewal_s: int | None = None
@@ -93,7 +83,7 @@ class EngineHandoffOut(BaseModel):
 
 
 class ServingOut(BaseModel):
-    """Accounting for HTTP retention and physical attempts across original requests."""
+    """Requests held by the HTTP layer, attempt and retry counts, and token totals."""
 
     http_retained: int = 0
     http_retained_limit: int = 0
@@ -112,10 +102,7 @@ class ServingOut(BaseModel):
 
 
 class HttpPoolsOut(BaseModel):
-    """Engine HTTP pools: a bounded pool for data legs and a reserved pool for control probes.
-
-    `pool_timeout_s` is the maximum wait for a connection slot on either pool.
-    """
+    """Connection limits and pool timeout of the router's HTTP pools to the engines."""
 
     data_connections: int
     control_connections: int
@@ -123,21 +110,21 @@ class HttpPoolsOut(BaseModel):
 
 
 class PoolsOut(BaseModel):
-    """Engine IDs grouped by current role."""
+    """Engines in the prefill pool and in the decode pool."""
 
     prefill: list[str]
     decode: list[str]
 
 
 class LoadOut(BaseModel):
-    """SLO-relative load for each pool."""
+    """Load of the prefill pool and of the decode pool."""
 
     prefill: float
     decode: float
 
 
 class ThresholdsOut(BaseModel):
-    """Active controller thresholds."""
+    """Role control thresholds from the configuration."""
 
     expand: float
     shrink: float
@@ -148,11 +135,7 @@ class ThresholdsOut(BaseModel):
 
 
 class SLOOut(BaseModel):
-    """Latency targets used by placement and control, and where they came from.
-
-    The source is the fleet's own targets, or targets `fleet-limits` derived from the profiles and
-    calibration.
-    """
+    """TTFT and TPOT targets and their origin."""
 
     ttft_s: float
     tpot_s: float
@@ -160,14 +143,14 @@ class SLOOut(BaseModel):
 
 
 class ResidentOut(BaseModel):
-    """In-flight counts for one engine."""
+    """Requests resident on an engine in each phase."""
 
     prefill: int
     decode: int
 
 
 class FlipOut(BaseModel):
-    """Completed role change."""
+    """One role change of an engine."""
 
     at: float
     iid: str
@@ -179,7 +162,7 @@ class FlipOut(BaseModel):
 
 
 class FlipRefusedOut(BaseModel):
-    """Role change refused by a controller guard."""
+    """One role change that the scheduler refused."""
 
     at: float
     to: str
@@ -187,10 +170,7 @@ class FlipRefusedOut(BaseModel):
 
 
 class AttainmentOut(BaseModel):
-    """SLO outcome counts in `bucket_s` time buckets retained for `retained_s` seconds.
-
-    Prune counters track expired buckets and their outcomes.
-    """
+    """Coverage of the retained SLO outcome history."""
 
     bucket_s: float = 0.0
     retained_s: float = 0.0
@@ -202,10 +182,7 @@ class AttainmentOut(BaseModel):
 
 
 class DemandEvidenceOut(BaseModel):
-    """Demand estimates, window coverage and risk events.
-
-    They decide whether a decode engine can move to prefill.
-    """
+    """Demand evidence that gates a move of an engine from decode to prefill."""
 
     span_s: float = 0.0
     arrivals: int = 0
@@ -224,10 +201,7 @@ class DemandEvidenceOut(BaseModel):
 
 
 class MonitoringStageOut(BaseModel):
-    """Failure ledger for one monitoring stage.
-
-    `last_class` carries no exception message. `last_at` is on the router's monotonic clock.
-    """
+    """Failure counts of one monitoring stage."""
 
     failures: int = 0
     consecutive: int = 0
@@ -236,11 +210,7 @@ class MonitoringStageOut(BaseModel):
 
 
 class MonitoringOut(BaseModel):
-    """Monitoring-loop failure accounting and the degraded admission gate.
-
-    While `core_consecutive` is at or above `monitor_failure_limit`, `degraded` is true
-    and `reason` is the streak's first failure as `<class>:<stage>`.
-    """
+    """Health of the monitoring loop, event loop load and failures of each stage."""
 
     degraded: bool = False
     reason: str | None = None
@@ -253,7 +223,7 @@ class MonitoringOut(BaseModel):
 
 
 class DecodeFloorOut(BaseModel):
-    """Live decode capacity and floor recovery."""
+    """Decode engine minimum and the moves made to restore it."""
 
     min_decode: int = 1
     live_decode: int = 0
@@ -262,7 +232,7 @@ class DecodeFloorOut(BaseModel):
 
 
 class ControllerDecisionOut(BaseModel):
-    """Most recent proposed or applied controller split."""
+    """One role controller decision with the measurements behind it."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -346,7 +316,7 @@ class ControllerDecisionOut(BaseModel):
 
 
 class ControlOut(BaseModel):
-    """Controller mode, latest decision, and process-lifetime event totals."""
+    """Role controller decision and role change counts, with the last decision."""
 
     advisory: bool = False
     last_decision: ControllerDecisionOut | None = None
@@ -358,7 +328,7 @@ class ControlOut(BaseModel):
 
 
 class BelowFloorOut(BaseModel):
-    """Current and cumulative prefill-floor breach state."""
+    """Breaches of the prefill engine minimum and the time spent below it."""
 
     active: bool
     live_prefill: int
@@ -368,7 +338,7 @@ class BelowFloorOut(BaseModel):
 
 
 class MembershipStateOut(BaseModel):
-    """The membership generation and the join and leave outcomes since process start."""
+    """Membership generation and counts of join and leave outcomes."""
 
     generation: int = 0
     joins: dict[str, int] = Field(default_factory=dict)
@@ -376,7 +346,7 @@ class MembershipStateOut(BaseModel):
 
 
 class HAOut(BaseModel):
-    """Router lease and readiness state."""
+    """Lease role, epoch and holder of the router."""
 
     ready: bool
     role: Literal["active", "standby", "fenced"]
@@ -387,18 +357,16 @@ class HAOut(BaseModel):
 
 
 class DrainIn(BaseModel):
-    """One lifecycle drain action."""
+    """Engines to drain, as one engine or a whole wave."""
 
     engines: list[str] = Field(default_factory=list)
     wave: bool = False
     deadline_s: float = 300.0
-    # False holds a running engine out of placement, such as for a calibration, and
-    # readmits the same process.
     restart: bool = True
 
 
 class SharedDeviceIn(BaseModel):
-    """A shared-device allocation as the fleet file holds it."""
+    """GPU share of an engine that runs on a shared device."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -409,7 +377,7 @@ class SharedDeviceIn(BaseModel):
 
 
 class EngineSpecIn(BaseModel):
-    """One engine entry as the fleet file holds it."""
+    """Engine entry to add to the fleet."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -422,7 +390,7 @@ class EngineSpecIn(BaseModel):
 
 
 class EngineSpecOut(BaseModel):
-    """One member's engine entry."""
+    """Engine entry in the membership."""
 
     iid: str
     url: str
@@ -433,7 +401,7 @@ class EngineSpecOut(BaseModel):
 
 
 class JoinOut(BaseModel):
-    """The result of one join request."""
+    """Result of a join request, with the checks passed and failed."""
 
     iid: str
     joined: bool
@@ -442,7 +410,7 @@ class JoinOut(BaseModel):
 
 
 class MembershipOut(BaseModel):
-    """The router's engine membership snapshot."""
+    """Membership document: generation, engines and the result of the request."""
 
     model_config = ConfigDict(serialize_by_alias=True)
 
@@ -456,14 +424,14 @@ class MembershipOut(BaseModel):
 
 
 class ReadmitIn(BaseModel):
-    """One lifecycle validation and readmission action."""
+    """Engines to validate and readmit, as one engine or a whole wave."""
 
     engines: list[str] = Field(default_factory=list)
     wave: bool = False
 
 
 class LifecycleWaveOut(BaseModel):
-    """Whole-wave lifecycle state."""
+    """Active restart wave and whether its engines can stop."""
 
     id: str
     active: bool
@@ -471,16 +439,15 @@ class LifecycleWaveOut(BaseModel):
 
 
 class LifecycleRouterOut(BaseModel):
-    """Router ownership and traffic readiness during lifecycle work."""
+    """Whether the router controls the fleet and is ready."""
 
     controls_fleet: bool
     ready: bool
-    # SHA-256 of the fleet file the router loaded, empty when it was built in code.
     fleet_sha256: str = ""
 
 
 class LifecycleEngineOut(BaseModel):
-    """One engine's operator lifecycle state."""
+    """Drain and readmission state of one engine."""
 
     state: str
     draining: bool
@@ -500,7 +467,7 @@ class LifecycleEngineOut(BaseModel):
 
 
 class LifecycleViewOut(BaseModel):
-    """Lifecycle state embedded in the router state response."""
+    """Lifecycle state of the router, the wave and every engine."""
 
     engine_restart_policy: Literal["individual", "whole_wave"] = "individual"
     process_starts: dict[str, float] = Field(default_factory=dict)
@@ -512,19 +479,17 @@ class LifecycleViewOut(BaseModel):
 
 
 class HealthEngineOut(BaseModel):
-    """Drift-window evidence accounting for one engine."""
+    """Decode drift window counts of one engine."""
 
     scored: int = 0
-    # Windows closed with evidence too sparse to score; that evidence was dropped.
     undersampled: int = 0
-    # Seconds since the last scored window; null until one scores.
     last_scored_s_ago: float | None = None
     prefill_paused: bool = False
     prefill_pauses: int = 0
 
 
 class EngineStreaksOut(BaseModel):
-    """One engine's consecutive breaker failure streaks, keyed by class."""
+    """Consecutive failures of one engine by failure class."""
 
     connection: int = 0
     timeout: int = 0
@@ -536,14 +501,14 @@ class EngineStreaksOut(BaseModel):
 
 
 class VerifyingOut(BaseModel):
-    """One engine with a breaker verification probe in flight."""
+    """Verification in progress on one engine."""
 
     iid: str
     kind: str
 
 
 class EjectionCountOut(BaseModel):
-    """Ejections of one engine for one cause since process start."""
+    """Count of ejections of one engine for one cause."""
 
     iid: str
     cause: str
@@ -551,7 +516,7 @@ class EjectionCountOut(BaseModel):
 
 
 class HoldStartCountOut(BaseModel):
-    """Holds of one kind started on one engine since process start."""
+    """Count of placement holds started on one engine, by kind."""
 
     iid: str
     kind: Literal["timed", "inference"]
@@ -559,7 +524,7 @@ class HoldStartCountOut(BaseModel):
 
 
 class HoldEndCountOut(BaseModel):
-    """Holds of one kind on one engine that ended for one cause since process start."""
+    """Count of placement holds ended on one engine, by kind and cause."""
 
     iid: str
     kind: Literal["timed", "inference"]
@@ -568,7 +533,7 @@ class HoldEndCountOut(BaseModel):
 
 
 class ProbeCountOut(BaseModel):
-    """Verification probe outcomes for one engine and probe kind since process start."""
+    """Count of probes of one engine, by kind and outcome."""
 
     iid: str
     kind: str
@@ -577,7 +542,7 @@ class ProbeCountOut(BaseModel):
 
 
 class ReadmissionCountOut(BaseModel):
-    """Returns of one ejected engine to placement by one recovery path since process start."""
+    """Count of readmissions of one engine, by evidence."""
 
     iid: str
     evidence: str
@@ -585,10 +550,7 @@ class ReadmissionCountOut(BaseModel):
 
 
 class BreakerOut(BaseModel):
-    """Breaker failure accounting: per-class streaks, pending probes and transition counts.
-
-    `liveness` streaks count health-sweep misses.
-    """
+    """Failure streaks, verifications, holds, probes, ejections and readmissions of the engines."""
 
     failures: dict[str, EngineStreaksOut] = Field(default_factory=dict)
     verifying: list[VerifyingOut] = Field(default_factory=list)
@@ -600,32 +562,30 @@ class BreakerOut(BaseModel):
 
 
 class TimedHoldOut(BaseModel):
-    """One engine under a timed failure quarantine."""
+    """Timed placement hold on one engine."""
 
     iid: str
-    # Seconds since the hold started; null for a hold restored without its start time.
     held_s: float | None = None
     remaining_s: float
 
 
 class InferenceHoldOut(BaseModel):
-    """One engine held until an inference probe passes."""
+    """Placement hold on one engine until an inference probe passes."""
 
     iid: str
     held_s: float | None = None
-    # Producers whose transfers to this engine failed; empty for a standalone probe.
     recorded_producers: list[str] = Field(default_factory=list)
 
 
 class HoldsOut(BaseModel):
-    """Current placement holds, split by kind."""
+    """Placement holds in effect."""
 
     timed: list[TimedHoldOut] = Field(default_factory=list)
     inference: list[InferenceHoldOut] = Field(default_factory=list)
 
 
 class ResidencyOut(BaseModel):
-    """One engine's prefix-residency synchronisation with its attestation sidecar."""
+    """Router view of the prefix cache of one engine."""
 
     known: bool
     reason: str
@@ -637,14 +597,14 @@ class ResidencyOut(BaseModel):
 
 
 class PeerReleaseOut(BaseModel):
-    """Release rounds for one ejected engine."""
+    """Peer release rounds run for one engine and seconds to the next."""
 
     rounds: int
     next_round_s: float | None
 
 
 class FirstTokenCalibrationOut(BaseModel):
-    """First-token calibration verified at startup, labelled by each engine's process start."""
+    """First-token deadline calibration and its status on each engine."""
 
     status: Literal["measured", "reused", "uncalibrated"]
     captured_at_unix: float | None
@@ -666,9 +626,7 @@ class StateOut(BaseModel):
     unsized_offered: int = 0
     expired: int = 0
     failed: int
-    # Clients that disconnected before the work finished; excluded from `failed`.
     cancelled: int = 0
-    # Malformed client bodies rejected before admission; excluded from `failed`.
     invalid_requests: int
     controller: str
     token_accounting: str

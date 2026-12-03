@@ -1,4 +1,4 @@
-"""Child processes of the benchmark driver."""
+"""Child processes of the router benchmark, with their environments, ready lines and shutdown."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def child_env(pythonpath: str | None) -> dict[str, str]:
-    """Return the explicit environment of one child process."""
+    """Minimal environment of a child process, with an optional PYTHONPATH."""
     env = {key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ}
     env["LANG"] = "C.UTF-8"
     if pythonpath:
@@ -29,17 +29,16 @@ def child_env(pythonpath: str | None) -> dict[str, str]:
     return env
 
 
-# The control token every router this run starts takes. The measurements send none.
 ROUTER_TOKEN = secrets.token_hex(32)
 
 
 def router_env(pythonpath: str | None) -> dict[str, str]:
-    """Return the explicit environment of one router child: `child_env` and its control token."""
+    """Child environment of a router, with the router token."""
     return {**child_env(pythonpath), "NARWHAL_ROUTER_TOKEN": ROUTER_TOKEN}
 
 
 async def ready_line(process: subprocess.Popen, deadline: float) -> dict:
-    """Read one JSON line from a child's stdout before `deadline`."""
+    """First JSON line printed by a child on stdout, awaited until a deadline."""
     assert process.stdout is not None, "the child runs with stdout=PIPE"
     fd = process.stdout.fileno()
     os.set_blocking(fd, False)
@@ -61,7 +60,7 @@ async def ready_line(process: subprocess.Popen, deadline: float) -> dict:
 
 
 class Children:
-    """Child processes started by the driver and recorded in pids.json."""
+    """Router, engine and client processes of a run, with their PIDs recorded in a file."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -70,6 +69,8 @@ class Children:
         self.clients: dict[str, subprocess.Popen] = {}
 
     def record(self) -> None:
+        """Write the PIDs of the driver and the live children."""
+
         def live(group: dict[str, subprocess.Popen]) -> dict[str, int]:
             return {key: proc.pid for key, proc in group.items() if proc.poll() is None}
 
@@ -85,9 +86,11 @@ class Children:
         )
 
     def spawn(self, argv: list[str], cpu: int, **options: Any) -> subprocess.Popen:
+        """Start a child pinned to one CPU."""
         return subprocess.Popen(argv, preexec_fn=pinned(cpu), **options)
 
     def stop(self, processes: list[subprocess.Popen]) -> None:
+        """Terminate the processes and kill those still alive after 10 seconds."""
         live = [proc for proc in processes if proc.poll() is None]
         for proc in live:
             proc.send_signal(signal.SIGTERM)
@@ -101,18 +104,20 @@ class Children:
         self.record()
 
     def stop_all(self) -> None:
+        """Stop the clients and the router, then the engines."""
         self.stop([*self.clients.values(), *([self.router] if self.router else [])])
         self.stop(list(self.engines.values()))
 
 
 def free_port() -> int:
+    """A local TCP port that is free at the time of the call."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return probe.getsockname()[1]
 
 
 async def clients_ready(clients: Mapping[str, subprocess.Popen]) -> None:
-    """Wait up to 60 seconds for each client's ready line."""
+    """Wait until every client prints its ready line."""
     deadline = time.monotonic() + 60.0
     for process in clients.values():
         if await ready_line(process, deadline) != {"ready": True}:
@@ -120,7 +125,7 @@ async def clients_ready(clients: Mapping[str, subprocess.Popen]) -> None:
 
 
 def release_clients(clients: Mapping[str, subprocess.Popen]) -> float:
-    """Tell every client to start offering one second from now, and return that start time."""
+    """Send every client a common start time one second ahead and return it."""
     start_at = time.monotonic() + 1.0
     for process in clients.values():
         assert process.stdin is not None, "clients run with stdin=PIPE"
@@ -130,7 +135,7 @@ def release_clients(clients: Mapping[str, subprocess.Popen]) -> float:
 
 
 def router_argv(python: str, fleet: Path, port: int, journal: Path) -> list[str]:
-    """Return the command line of one router on 127.0.0.1:`port`."""
+    """Command line that starts a router on a local port."""
     return [
         python,
         "-m",

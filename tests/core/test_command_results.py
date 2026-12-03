@@ -1,4 +1,4 @@
-"""Test the `--format json` command result."""
+"""Tests for JSON command results: status, exit code, artifacts, errors and redaction."""
 
 from __future__ import annotations
 
@@ -16,20 +16,20 @@ from narwhal.redaction import REDACTED
 
 
 class StageTimeout(RuntimeError):
-    """Fail the `launch` stage on its deadline."""
+    """Timeout error that carries a stage and a context."""
 
     stage = "launch"
     context: ClassVar[dict[str, str]] = {"engine": "e0"}
 
 
 class Cancelled(KeyboardInterrupt):
-    """Cancel the `launch` stage."""
+    """Interrupt that carries a stage."""
 
     stage = "launch"
 
 
 def parse(argv: list[str]) -> int:
-    """Parse a required `--fleet` option."""
+    """Command that requires `--fleet`."""
     parser = argparse.ArgumentParser(prog="narwhal-test")
     parser.add_argument("--fleet", required=True)
     parser.parse_args(argv)

@@ -1,4 +1,4 @@
-"""Test the state handoff and its replay on a new router."""
+"""Tests for the handoff document: snapshot, validation, signature, storage and restore."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from narwhal.types import Role
 
 @pytest.fixture
 def doc(router) -> dict:
-    """Snapshot a router with traffic, an ejection and a role change."""
+    """Handoff of a router with counters, an ejected engine and a changed role."""
     router.served, router.failed = 7, 2
     router.lease_epoch, router.lease_holder = 3, "router-a:1"
     router.scheduler.eject("d1", "liveness")
@@ -64,6 +64,7 @@ def test_apply_refuses_a_handoff_of_another_restart_policy(doc, wave_router):
 
 
 def later_membership(doc: dict, engines: list[dict]) -> dict:
+    """Copy of a handoff that carries a generation 2 membership of the given engines."""
     doc = copy.deepcopy(doc)
     doc["membership"] = {"generation": 2, "engines": engines}
     doc["engines"] = sorted(row["iid"] for row in engines)

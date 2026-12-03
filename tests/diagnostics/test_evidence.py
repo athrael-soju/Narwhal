@@ -1,4 +1,4 @@
-"""Test the directed KV evidence written by `--evidence-out` and checked by `--verify-evidence`."""
+"""Tests for writing, verifying and checking directed KV evidence."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ SNAPSHOT = {
 
 
 def passing_pairs(cfg) -> list[dict]:
-    """Build passing pair records for every eligible directed pair."""
+    """Passing pair record for each eligible directed pair of a fleet."""
     return [
         {
             "producer": src,
@@ -44,13 +44,13 @@ def passing_pairs(cfg) -> list[dict]:
 
 
 def digest(path) -> str:
-    """Hash a file with SHA-256."""
+    """SHA-256 digest of a file."""
     return sha256(path.read_bytes()).hexdigest()
 
 
 @pytest.fixture
 def qualified(fleet, contract, write_fleet, save_profiles, profile, tmp_path):
-    """Write a contract fleet and a passing evidence file for it."""
+    """Fleet config, fleet path and evidence file of a fleet with passing directed KV evidence."""
     path = write_fleet(fleet, {"engine_contract": contract})
     cfg = FleetConfig.load(path)
     save_profiles(cfg, profile("p0"), profile("d0"))
@@ -60,7 +60,7 @@ def qualified(fleet, contract, write_fleet, save_profiles, profile, tmp_path):
     return cfg, path, evidence
 
 
-# Live identity problems of the `qualified` fleet: its engines have no attestation URL.
+# The fixture fleet has no attestation URL, so every verification reports these two problems.
 LIVE = [
     "p0 current identity is unavailable: p0 has no attestation URL",
     "d0 current identity is unavailable: d0 has no attestation URL",

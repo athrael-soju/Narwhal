@@ -1,4 +1,4 @@
-"""Router storage requests, compared by quantity."""
+"""Check for a change of the router storage, which a StatefulSet cannot take."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ _QUANTITY = re.compile(r"([0-9]+(?:\.[0-9]+)?)([kKMGTPE]i?)?")
 
 
 def quantity(text: str) -> Decimal | None:
-    """Return the value of a Kubernetes quantity such as 1Gi or 1500M, or None."""
+    """Value of a Kubernetes quantity, or None when the text is not a quantity."""
     match = _QUANTITY.fullmatch(text.strip()) if isinstance(text, str) else None
     if match is None:
         return None
@@ -42,7 +42,7 @@ def quantity(text: str) -> Decimal | None:
 
 
 def router_storage_change(live: Mapping[str, Any], routers: Mapping[str, Any]) -> str | None:
-    """Return why the routers' volume claim template in `live` cannot become what `routers` asks."""
+    """Message when the routers block changes the storage of the router StatefulSet, or None."""
     templates = (live.get("spec") or {}).get("volumeClaimTemplates") or []
     template = next(
         (

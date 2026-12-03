@@ -1,4 +1,4 @@
-"""Test engine set checks against the profile store and the calibration."""
+"""Tests for the profile and calibration checks of an engine set."""
 
 from __future__ import annotations
 
@@ -15,13 +15,13 @@ from .conftest import COMPLETE_CONTRACT, NOMINAL, calibration_document, fleet_co
 
 @pytest.fixture
 def cfg(tmp_path):
-    """Fleet of engines e0 and e1 without an engine contract."""
+    """Fleet config with two engines."""
     return fleet_config(tmp_path)
 
 
 @pytest.fixture
 def stored(cfg, engines):
-    """Store profiles bound to each engine's live generation."""
+    """Make a profile store with a measured profile at the live generation of each engine."""
 
     def store(*iids: str) -> ProfileStore:
         profiles = ProfileStore(cfg.profiles_path, load=False)

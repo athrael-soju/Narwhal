@@ -1,4 +1,4 @@
-"""Steps that `narwhal deploy run` runs on a host, in the release's `narwhal-host` image."""
+"""Steps run on a deployment host over SSH, in the host image."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ _RELATIVE = re.compile(r"(?:[A-Za-z0-9_.+-]+/)*[A-Za-z0-9_.+-]+")
 
 
 class StepFailed(RuntimeError):
-    """A command of a step exited non-zero. The files it left are in the attempt directory."""
+    """Failure of a step command on a host."""
 
     def __init__(self, host: str, operation: str, status: int, cause: str, log: Path) -> None:
         self.host = host
@@ -39,8 +39,6 @@ class StepFailed(RuntimeError):
         super().__init__(f"{host}: {operation} exited {status}{detail}; inspect {log}")
 
 
-# The Docker socket the host image reaches the daemon through. Rootless Docker, whose socket
-# is elsewhere, is not supported: the image refuses its remapped user namespace.
 DOCKER_SOCKET = "/var/run/docker.sock"
 EVENTS_ROOT = "/tmp/narwhal-"
 SHM_MOUNT = "/dev/shm:rw,nosuid,nodev,size=64m"
@@ -53,7 +51,7 @@ _NO_SOCKET = (
 
 @dataclass(frozen=True)
 class Container:
-    """How one host runs a step in the host image."""
+    """Host image container with the host access granted to a step."""
 
     image: str
     remote_dir: str
@@ -76,10 +74,7 @@ class Container:
 
 
 def options(container: Container, *, home: str | None = None) -> str:
-    """Return shell text that checks the host and sets the `docker run` options of `container`.
-
-    A read-only path the host lacks is left out, so the step's own check names it.
-    """
+    """Shell lines that build the docker run options of a container."""
     base = shlex.quote(home) if home else '"$HOME"'
     socket = shlex.quote(DOCKER_SOCKET)
     lines = [
@@ -92,10 +87,7 @@ def options(container: Container, *, home: str | None = None) -> str:
         'set -- --network host --userns host --user "$uid:$gid" '
         f'--group-add "$(stat -c %g {socket})" -e HOME="$home" '
         f'-v {socket}:{socket} -v /dev:/dev:ro -v "$root:$root"',
-        # The read-only /dev bind covers /dev/shm, where Python's multiprocessing makes its locks.
         f'set -- "$@" --tmpfs {SHM_MOUNT}',
-        # The host's /dev device number, which the image's entry point checks the bind against
-        # where the host's /dev is no devtmpfs. Every coreutils release prints `%d`.
         'set -- "$@" -e NARWHAL_HOST_DEV="$(stat -c %d /dev 2>/dev/null || true)"',
     ]
     if container.events:
@@ -139,7 +131,7 @@ def options(container: Container, *, home: str | None = None) -> str:
 
 
 def in_image(container: Container, script: str) -> str:
-    """Return a host script that runs `script` in a container of the host image."""
+    """Script that runs another script in a host image container."""
     name = f"narwhal-step-{uuid.uuid4().hex[:16]}"
     return f"""set -eu
 umask 077
@@ -158,7 +150,7 @@ exit "$status"
 
 
 def detached(container: Container, name: str, argv: Sequence[str]) -> str:
-    """Return host shell text that starts `argv` in a detached container `name`."""
+    """Shell lines that start a command in a named detached container."""
     if not re.fullmatch(r"narwhal-[a-z0-9][a-z0-9_.-]*", name):
         raise ValueError(f"container name {name!r} must start with narwhal-")
     return (
@@ -179,7 +171,7 @@ def supervised_argv(
     environment_file: str,
     stop_timeout_s: int,
 ) -> tuple[str, ...]:
-    """Return the host command that runs `argv` as the supervised container `name`."""
+    """Command that starts a restarting container labelled with the run."""
     from .pipeline.supervision import RUN_LABEL
 
     script = (
@@ -196,7 +188,7 @@ def supervised_argv(
 
 
 def shell_script(container: Container, role: str) -> str:
-    """Return a host command that opens an interactive shell in the host image."""
+    """Script that opens an interactive shell in the host image with a role environment loaded."""
     inner = f"set +x; . ./runs/deployment/.env.{role} && exec bash --noprofile --norc -i"
     return (
         f"fail() {{ printf '{HOST_CAUSE}%s\\n' \"$1\" >&2; exit 4; }}\n"
@@ -207,7 +199,7 @@ def shell_script(container: Container, role: str) -> str:
 
 
 def prelude(remote_dir: str, role: str | None = None) -> str:
-    """Start a host script in the deployment directory, with `role`'s environment loaded."""
+    """Opening lines of a host script, with the helpers that return files."""
     script = f"""set -eu
 umask 077
 fail() {{ printf '{HOST_CAUSE}%s\\n' "$1" >&2; exit 4; }}
@@ -233,7 +225,6 @@ cd {shlex.quote(remote_dir)}
 
 
 def _gunzip(data: bytes) -> bytes:
-    """Return `data` decompressed, refusing more than FILE_GZ_LIMIT or data after its stream."""
     inflater = zlib.decompressobj(wbits=31)
     found = inflater.decompress(data, FILE_GZ_LIMIT + 1)
     if len(found) > FILE_GZ_LIMIT or inflater.unconsumed_tail:
@@ -244,7 +235,7 @@ def _gunzip(data: bytes) -> bytes:
 
 
 def files(output: str) -> dict[str, bytes]:
-    """Return the files a step returned, by path relative to the attempt directory."""
+    """Files returned by a host as narwhal-file lines in its output."""
     found = {}
     for line in output.splitlines():
         prefix = next((p for p in (FILE, FILE_GZ) if line.startswith(p)), None)
@@ -262,7 +253,7 @@ def files(output: str) -> dict[str, bytes]:
 
 
 def write(directory: Path, returned: Mapping[str, bytes]) -> None:
-    """Write returned files under `directory`, each new and private."""
+    """Write returned files into a private directory."""
     for name, data in sorted(returned.items()):
         path = directory / name
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -271,7 +262,7 @@ def write(directory: Path, returned: Mapping[str, bytes]) -> None:
 
 @dataclass(frozen=True)
 class Step:
-    """One command on one host, in a fresh working directory of the deployment directory."""
+    """One command to run on a host, with the files it returns."""
 
     host: Host
     stage: str
@@ -286,18 +277,13 @@ class Step:
 
 
 def run(ssh: SSH, step: Step, directory: Path) -> str:
-    """Run `step`, write the files it returns to `directory`, and return its output.
-
-    Raises `StepFailed` with the command's last error line, after writing the files.
-    """
+    """Run a step on its host, write the files it returns and return its output."""
     script = prelude(step.remote_dir, step.role)
     if step.workdir is not None:
         workdir = PurePosixPath(step.workdir)
         script += (
             f"mkdir -p {shlex.quote(str(workdir.parent))}\nmkdir {shlex.quote(str(workdir))}\n"
         )
-    # Standard error is kept apart: a command's cause is its last error line, which a
-    # block-buffered standard output can print after.
     script += f"""errors=$(mktemp) || exit 4
 set +e
 output=$({step.command} 2> "$errors")
@@ -338,7 +324,7 @@ printf '{LAST}%s\\n' "$cause"
 
 
 def upload(ssh: SSH, host: Host, stage: str, source: Path, target: str) -> None:
-    """Copy `source` to `target` on `host`, a new file checked against the source's SHA-256."""
+    """Copy a file to a new path on a host."""
     expected = file_digest(source)
     path = shlex.quote(target)
     temporary = shlex.quote(f"{target}.part-{expected[:16]}")
@@ -357,7 +343,7 @@ ln "$temporary" {path} || fail {shlex.quote(f"{target} already exists")}
 
 
 def replace(ssh: SSH, host: Host, stage: str, source: Path, target: str) -> None:
-    """Copy `source` over `target` on `host`, checked against its SHA-256."""
+    """Copy a file over a path on a host."""
     expected = file_digest(source)
     path = shlex.quote(target)
     temporary = shlex.quote(f"{target}.part-{expected[:16]}")
@@ -377,7 +363,7 @@ mv -f "$temporary" {path}
 
 
 class SSHRunner:
-    """A supervision `Runner` that runs each command on `host` over `ssh`."""
+    """Command runner that returns the status and streams of a command run on a host."""
 
     def __init__(self, ssh: SSH, host: Host, stage: str) -> None:
         self.ssh = ssh
@@ -387,9 +373,8 @@ class SSHRunner:
     def __call__(
         self, argv: Sequence[str], *, input: str | None = None
     ) -> subprocess.CompletedProcess[str]:
+        """Run a command on the host and return its status and streams."""
         command = shlex.join(argv)
-        # The input, such as a unit's environment with its credentials, reaches the command on
-        # standard input through ssh, so neither the host log nor an argument list holds it.
         script = f"""set -u
 out=$(mktemp) && err=$(mktemp) || exit 4
 trap 'rm -f "$out" "$err"' EXIT
@@ -419,17 +404,18 @@ printf '{FILE}stderr %s\\n' "$(base64 -w 0 < "$err")"
 
 
 class ImageShell:
-    """An SSH runner whose scripts run in the host image on each host."""
+    """Shell that runs each script in the host image of its host."""
 
     def __init__(self, ssh: SSH, containers: Callable[[Host], Container]) -> None:
         self.ssh = ssh
         self.containers = containers
 
     def log(self, host: Host) -> Path:
+        """Path of the log of a host."""
         return self.ssh.log(host)
 
     def cancel(self) -> None:
-        """Stop the host commands in flight, as `SSH.cancel` does."""
+        """Cancel the commands in progress."""
         self.ssh.cancel()
 
     def run(
@@ -443,6 +429,7 @@ class ImageShell:
         reason: str | None = None,
         feed: Callable[[IO[bytes]], None] | None = None,
     ) -> str:
+        """Run a script on a host in its host image."""
         wrapped = in_image(self.containers(host), script)
         if feed is None:
             return self.ssh.run(host, stage, operation, wrapped, payload=payload, reason=reason)
@@ -451,7 +438,7 @@ class ImageShell:
         )
 
     def sample(self, plan: Any, where: str, sample: Any) -> bytes:
-        """Run one fabric sample: the server on the destination, the client on the source."""
+        """Measure one fabric sample with its server in a detached host image container."""
         from .capacity import fabric
 
         for host in (sample.source.host, sample.destination.host):
@@ -487,7 +474,6 @@ docker rm --force {name} > /dev/null 2>&1 || true
 """
         operation = f"{where} {server[0]} server"
         try:
-            # A start that fails or runs out of time may already have left a server running.
             self.ssh.run(destination, fabric.FABRIC_EDGE, f"{operation} on {destination.id}", start)
             report = self.run(
                 sample.source.host,

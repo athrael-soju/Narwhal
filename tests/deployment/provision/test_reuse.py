@@ -1,4 +1,4 @@
-"""Tests for reusing evidence of an earlier run."""
+"""Tests for the verification and reuse of recorded stage outputs."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ ATTEMPT = "stages/images/attempt-1"
 
 @pytest.fixture
 def recorded(tmp_path):
-    """Salt and stage entry of a recorded attempt."""
+    """Salt and stage entry of one recorded output in the test directory."""
     salt = run_record.salt(tmp_path)
     path = tmp_path / ATTEMPT / "images.json"
     path.parent.mkdir(parents=True)

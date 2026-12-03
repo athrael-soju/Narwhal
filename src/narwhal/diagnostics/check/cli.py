@@ -1,3 +1,5 @@
+"""Command line of narwhal-check for preflight, first-token calibration and KV evidence checks."""
+
 from __future__ import annotations
 
 import argparse
@@ -20,110 +22,122 @@ from .preflight import run
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run narwhal-check and return its exit status."""
     return results.invoke("narwhal-check", argv, _main, operation="check")
 
 
-def _main(argv: list[str]) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """Parser of narwhal-check."""
     ap = argparse.ArgumentParser(
-        description="Check running engines and their measured profiles before starting the "
-        "router. By default, probe the full eligible directed KV mesh. Retain the mesh with "
-        "--evidence-out, or verify a saved mesh with --verify-evidence.",
+        description="Run the preflight gates on the running engines of a fleet and on their "
+        "measured profiles. The consume gate probes a KV handoff across every directed engine "
+        "pair. With --evidence-out, write those pair results as directed KV evidence. With "
+        "--verify-evidence, check saved evidence against the current fleet, profiles and engine "
+        "processes. With --calibrate-first-token, measure the first-token time of every "
+        "directed pair.",
     )
     add_version_argument(ap)
     results.add_format(ap)
     ap.add_argument(
-        "--fleet", help="fleet config JSON; required for preflight and evidence verification"
+        "--fleet",
+        help="fleet config JSON file. Required unless --print-example-config or "
+        "--print-contract-versions is given",
     )
     ap.add_argument(
         "--ring",
         action="store_true",
-        help="test rotating producer-consumer pairs (default: full eligible directed mesh)",
+        help="probe a rotation of pairs that covers every engine as producer and as consumer. "
+        "Without it, the check probes every directed pair",
     )
     ap.add_argument(
         "--calibrate-first-token",
         action="store_true",
-        help="measure directed first-token latency using a separate observation bound",
+        help="measure the first-token time of every directed engine pair and write it to "
+        "--calibration-out",
     )
     ap.add_argument(
         "--input-tokens",
-        help=(
-            "comma-separated input lengths, each leaving room for two output tokens "
-            "within the engines' live context limits"
-        ),
+        help="comma-separated input token counts of the calibration probes. Each count plus two "
+        "output tokens fits the live context limit of every measured engine",
     )
     ap.add_argument(
         "--samples",
         type=int,
         default=100,
-        help="fresh handoffs per pair and input length (100 required for qualifying evidence)",
+        help="handoffs per pair and input token count. A complete calibration has at least 100 "
+        "(default: %(default)s)",
     )
     ap.add_argument(
         "--observation-timeout-s",
         type=float,
-        help="diagnostic first-token bound above the configured serving limit",
+        help="first-token time limit of a calibration probe in seconds, above "
+        "engine.first_token_timeout_s and at most serving.request_timeout_s",
     )
     ap.add_argument(
         "--calibration-out",
         type=Path,
-        help="fresh JSON path under runs/ for first-token calibration samples",
+        help="JSON path of the first-token calibration file to write. The path must not exist",
     )
     ap.add_argument(
         "--calibration-base",
         type=Path,
-        help="prior calibration artifact; measure its missing and incomplete groups "
-        "and reuse the rest",
+        help="calibration file of an earlier run. The calibration measures its missing and "
+        "incomplete groups and reuses the rest",
     )
     ap.add_argument(
         "--pairs-with",
         metavar="IID",
-        help="measure only the calibration groups that include this engine. The artifact lists "
-        "the other groups as unmeasured, for a later run that takes it as --calibration-base",
+        help="engine ID. The calibration measures only the groups that include this engine and "
+        "lists the other groups as unmeasured. A later run takes the file as --calibration-base",
     )
     ap.add_argument(
         "--router-url",
-        help="active router that must report every engine that the calibration measures as "
-        "drained or outside its fleet. The probes then meet no client traffic",
+        help="URL of the active router. The calibration fails unless the router reports every "
+        "engine that it measures as drained or outside the fleet",
     )
     ap.add_argument(
         "--repeats",
         type=int,
         default=1,
-        help="KV transfer probes per pair, clamped to at least 1 (default: %(default)s)",
+        help="KV transfer probes per pair. A value below 1 counts as 1 (default: %(default)s)",
     )
     ap.add_argument(
         "--no-kv",
         action="store_true",
-        help="run reach, calibration, contract, profile, model, pace, tokenize and slo gates "
-        "(default: include produce and consume)",
+        help="skip the hca, produce and consume gates",
     )
     ap.add_argument(
         "--evidence-out",
         type=Path,
-        help="fresh JSON path for process-bound full-mesh KV evidence. Requires "
-        "engine_contract and full KV mesh. Exclusive with --ring, --no-kv and --verify-evidence "
-        "(default: gate output only)",
+        help="JSON path of the directed KV evidence file to write from a full-mesh preflight. "
+        "The path must not exist. Requires engine_contract in the fleet config (default: no "
+        "evidence file)",
     )
     ap.add_argument(
         "--verify-evidence",
         type=Path,
-        help="verify saved KV evidence against the current fleet, profiles and live processes. "
-        "Requires engine_contract. Exclusive with --evidence-out. "
-        "--ring, --no-kv and --repeats apply to new probes "
-        "(default: run preflight)",
+        help="directed KV evidence file to check against the current fleet, profiles and engine "
+        "processes. Requires engine_contract in the fleet config. --ring, --no-kv and --repeats "
+        "have no effect with it",
     )
     add_tool_metrics_argument(ap)
     ap.add_argument(
         "--print-example-config",
         action="store_true",
-        help="print the annotated example fleet config and exit before fleet loading. "
-        "It takes precedence over --print-contract-versions (default: false)",
+        help="print the annotated example fleet config and exit. Takes precedence over "
+        "--print-contract-versions",
     )
     ap.add_argument(
         "--print-contract-versions",
         action="store_true",
-        help="print the versioned machine-readable interface registry and exit before "
-        "fleet loading (default: false)",
+        help="print the versions of every contract that this build writes and reads, as JSON, "
+        "and exit",
     )
+    return ap
+
+
+def _main(argv: list[str]) -> int:
+    ap = build_parser()
     args = ap.parse_args(argv)
 
     if args.print_example_config:

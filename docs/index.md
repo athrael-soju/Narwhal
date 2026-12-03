@@ -1,103 +1,102 @@
 ---
-description: Narwhal documentation for development, fleet deployment, operation, and reference.
+description: What Narwhal is, the parts of a fleet and where each section of the documentation starts.
+hide:
+  - toc
 ---
 
-# Narwhal documentation
+# Narwhal
 
 <div class="narwhal-hero">
   <img src="assets/social-preview.png" alt="The Narwhal logo, a black narwhal with a teal spiral tusk above the wordmark">
 </div>
 
-Narwhal is a Python framework for disaggregated LLM inference. It assigns prefill and decode roles across dual-capability engines as demand changes. Read the [README](https://github.com/athrael-soju/Narwhal#what-is-narwhal) for an overview and the product contract.
+Narwhal serves LLM requests with separate prefill and decode engines. The router sends each request to a prefill engine, which processes the prompt, and then to a decode engine, which takes the prompt's KV cache from the prefill engine and generates the reply. As traffic changes, an engine can change roles while its model weights stay loaded.
 
-## Run Narwhal
+| Component | Description |
+| --- | --- |
+| Router | One router, or a pair for failover. Serves `/v1/completions` and `/v1/chat/completions`. |
+| Engines | vLLM, SGLang, TensorRT-LLM or llama.cpp servers. |
+
+## Role changes without a reload
+
+A fixed split of prefill and decode engines fits one traffic mix. When prompts get longer or replies get longer, the controller reads the load and relabels an engine for the other role. The engine keeps its weights in memory, so the change takes effect without a restart. In the diagram, one decode engine becomes a prefill engine and the split moves from 2:2 to 3:1.
+
+<div class="narwhal-figure">
+  <img src="assets/architectures/hotswap.svg" alt="A controller reads load telemetry and relabels one engine from decode to prefill while its weights stay loaded, which changes the split from 2:2 to 3:1.">
+</div>
+
+[Architecture](concepts/architecture.md) compares this with aggregated serving, a fixed split and a split that changes by restarting engines. [Role control](concepts/role-control.md) explains how the controller decides.
+
+## One command to a serving fleet
+
+`narwhal deploy run` takes SSH hosts from nothing to a serving fleet from a management workstation. It inspects the hosts, starts the engines, measures them, starts the router and reports the addresses of the router, Prometheus and Grafana. The recording ends with `narwhal fleet watch` showing engines change roles under load.
+
+<div class="narwhal-figure">
+  <img src="assets/demo/narwhal-deploy.gif" alt="A terminal session in fast forward. pip installs Narwhal, then narwhal deploy run takes a fleet of eight engines on one SSH host through every stage from Discover to Serve and measure, and its summary shows the router, Prometheus and Grafana addresses. narwhal fleet watch then shows the controller switching three engines from prefill to decode under load.">
+</div>
+
+To run it on your own hosts, see the [SSH quick start](get-started/ssh-quick-start.md). On Kubernetes, the chart's controller deploys the fleet from one NarwhalFleet resource: see the [Kubernetes quick start](get-started/kubernetes-quick-start.md).
+
+## Try it on one machine
+
+With Narwhal [installed](get-started/index.md) on a Linux or WSL2 machine, this command starts four llama.cpp engines and a router, then changes the load so that the engines change roles:
+
+```bash
+narwhal dev demo
+```
+
+It runs on an NVIDIA GPU or on the CPU alone. The [local quick start](get-started/local-quick-start.md) covers the rest.
+
+## Documentation
 
 <div class="grid cards" markdown>
 
--   [Install Narwhal](Install-from-PyPI.md)
+-   [Get started](get-started/index.md)
 
     ---
 
-    Install the wheel and run the installed commands.
+    Install Narwhal and start a first fleet on one workstation, on SSH hosts or on Kubernetes.
 
--   [Try Narwhal on one workstation](dev/Quick-Start.md)
-
-    ---
-
-    Set up four llama.cpp engines on a GPU or the CPU, send prompts and watch the roles change.
-
--   [Run vLLM, SGLang or TensorRT-LLM on one GPU](Dev-Runtime.md)
+-   [Deploy](deploy/index.md)
 
     ---
 
-    Install the CUDA runtime, start a local fleet, and qualify it.
+    Take each target from nothing to a serving fleet, rerun a deployment and verify a release.
 
--   [Deploy a fleet](Deploy.md)
-
-    ---
-
-    Take a fleet from host discovery through serving and capacity validation.
-
--   [Operate Narwhal](Operate.md)
+-   [Measure](measure/index.md)
 
     ---
 
-    Monitor routers, restart engines, upgrade the deployment, and control the fleet.
+    Profile engines, run preflight and calibration, and run a capacity trial.
 
--   [Measure a fleet](Measure.md)
-
-    ---
-
-    Profile engines, select targets, and run load and benchmark trials.
-
--   [Set up observability](Observability.md)
+-   [Observe](observe/index.md)
 
     ---
 
-    Export metrics to Prometheus and read the Grafana dashboard.
+    Set up Prometheus and Grafana, and read the live view and the dashboard.
 
--   [Troubleshoot a fleet](Troubleshoot.md)
+-   [Operate](operate/index.md)
 
     ---
 
-    Diagnose overload, engine failures, and router failures.
+    Check fleet state, drain and restart engines, recover a router and upgrade a fleet.
+
+-   [Troubleshooting](troubleshooting/index.md)
+
+    ---
+
+    Find the cause of a failed deployment stage, an ejected engine, a router that is not ready or a refused request.
+
+-   [Concepts](concepts/index.md)
+
+    ---
+
+    Read how role control, placement, admission, KV handoff and router failover work.
+
+-   [Reference](reference/index.md)
+
+    ---
+
+    Look up a command, a configuration field, an HTTP route, a metric or a written file.
 
 </div>
-
-## Reference
-
-<div class="grid cards" markdown>
-
--   [Core concepts](Core-Concepts.md)
-
-    ---
-
-    Request flow, topology, role control, failure, and state contracts.
-
--   [Configuration](Configuration.md)
-
-    ---
-
-    Fleet fields, deployment inputs, and validation rules.
-
--   [CLI](CLI-Reference.md)
-
-    ---
-
-    Commands, options, results, and exit codes.
-
--   [HTTP API](HTTP-API.md)
-
-    ---
-
-    Completion, inspection, live-state, and lifecycle routes.
-
--   [Telemetry and artifacts](Telemetry-and-Artifacts.md)
-
-    ---
-
-    Journal, profile, metric, failure, and compatibility contracts.
-
-</div>
-
-Read the [contributor guide](https://github.com/athrael-soju/Narwhal/blob/main/CONTRIBUTING.md), [code of conduct](https://github.com/athrael-soju/Narwhal/blob/main/CODE_OF_CONDUCT.md), and [security policy](https://github.com/athrael-soju/Narwhal/blob/main/SECURITY.md) before contributing.

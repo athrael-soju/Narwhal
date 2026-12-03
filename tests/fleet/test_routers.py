@@ -1,4 +1,4 @@
-"""Test that `RouterClient` finds the lease holder and sends each action to it."""
+"""Tests for the router client that follows the lease holder of a pair."""
 
 from __future__ import annotations
 

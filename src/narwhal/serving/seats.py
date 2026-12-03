@@ -1,4 +1,4 @@
-"""Per-engine prefill and decode seats from engine attestation and profiles."""
+"""Prefill and decode seat limits of each engine."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 
 class InputLengths:
-    """Mean sized input length over a trailing window."""
+    """Prompt lengths seen in a sliding time window, with their mean."""
 
     def __init__(self, window_s: float, clock: Callable[[], float]) -> None:
         self.window_s, self._clock = window_s, clock
@@ -20,12 +20,12 @@ class InputLengths:
         self._total = 0
 
     def add(self, input_len: int) -> None:
-        """Record one sized request at the current time."""
+        """Record one prompt length."""
         self._rows.append((self._clock(), input_len))
         self._total += input_len
 
     def mean(self) -> float | None:
-        """Return the mean input length inside the window, None without requests."""
+        """Mean prompt length in the window, or None when the window is empty."""
         cutoff = self._clock() - self.window_s
         while self._rows and self._rows[0][0] < cutoff:
             self._total -= self._rows.popleft()[1]
@@ -33,7 +33,7 @@ class InputLengths:
 
 
 def decode_seats(router: NarwhalRouter, iid: str) -> int:
-    """Return the lower of the attested sequence limit and profiled decode capacity, else 0."""
+    """Decode seat limit of an engine, or 0 when it has none."""
     profile = router.profiles.get(iid)
     limits = [
         limit
@@ -47,10 +47,7 @@ def decode_seats(router: NarwhalRouter, iid: str) -> int:
 
 
 def prefill_seats(router: NarwhalRouter, iid: str) -> int:
-    """Return how many back-to-back profiled prefills at the mean input length fit `slo.ttft_s`.
-
-    Returns 0, no limit, without a profile or a sized request in the window.
-    """
+    """Mean-length prompts that an engine prefills within the TTFT target, or 0 when unknown."""
     profile = router.profiles.get(iid)
     mean = router.input_lengths.mean()
     if profile is None or mean is None:
@@ -62,12 +59,12 @@ def prefill_seats(router: NarwhalRouter, iid: str) -> int:
 
 
 def decode_seat_map(router: NarwhalRouter) -> dict[str, int]:
-    """Return every engine's decode seats."""
+    """Decode seat limit of every engine."""
     return {iid: decode_seats(router, iid) for iid in router.monitor.instances}
 
 
 def snapshot(router: NarwhalRouter) -> dict[str, Any]:
-    """Report each engine's seats and the inputs that set them."""
+    """Mean prompt length and seat limits of each engine."""
     mean = router.input_lengths.mean()
     return {
         "mean_input_len": None if mean is None else round(mean, 1),

@@ -1,3 +1,5 @@
+"""Preflight run of every gate against a fleet."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -34,6 +36,7 @@ from .transfer import gate_consume, gate_hca, gate_produce
 async def _live_roles(
     cfg: FleetConfig, live: set[str], switcher: RoleSwitcher, key: EngineKey
 ) -> dict[str, tuple[Role, Mapping[str, Any] | None]]:
+    """Current role and attested launch of each live engine."""
     specs = [spec for spec in cfg.engines if spec.iid in live]
     launches = await attested_launches(specs, timeout_s=cfg.health_timeout_s)
     async with key.client(timeout=cfg.health_timeout_s) as control:
@@ -53,6 +56,7 @@ async def run(
     fleet_path: Path | None = None,
     activity: ToolActivity | None = None,
 ) -> int:
+    """Run the preflight gates on a fleet, restore the engine roles and return the exit status."""
     activity = activity or ToolActivity("preflight")
     if evidence_out is not None:
         if not mesh or skip_kv or cfg.engine_contract is None or fleet_path is None:
@@ -72,7 +76,6 @@ async def run(
     rep = report or Report()
     key = EngineKey(cfg)
     client = EngineClient(**client_options(cfg), **key.engine_options())
-    # The gates switch engines to place each pair. A running router keeps the roles it set.
     switcher = load_backend(cfg.backend).role_switcher(cfg.connector)
     roles: dict[str, tuple[Role, Mapping[str, Any] | None]] = {}
     activity.plan(11 + (evidence_out is not None))
@@ -105,7 +108,6 @@ async def run(
             rep.skip("produce and consume: skipped by --no-kv")
             activity.advance(2)
         elif slow or incompatible:
-            # A stalled transfer can terminate a healthy peer's engine core.
             blocked = slow | incompatible
             names = ", ".join(sorted(blocked))
             rep.skip(f"produce and consume: pre-transfer gate failed on {names}")

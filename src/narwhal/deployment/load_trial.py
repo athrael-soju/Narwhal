@@ -1,8 +1,4 @@
-"""Run a reproducible synthetic token-length workload through the deployment router.
-
-`narwhal deploy run --trial` runs it from the installed wheel for the capacity trial, and
-`python -m narwhal.deployment.load_trial` runs it alone.
-"""
+"""Synthetic token-length workload sent through the router for the capacity trial."""
 
 from __future__ import annotations
 
@@ -30,6 +26,14 @@ from narwhal import provenance as build
 from narwhal.engines.stream import event_choices, event_object, token_ids
 from narwhal.files import digest as file_digest
 
+DESCRIPTION = (
+    "Prepare a synthetic token-length workload from the model that a router serves, or offer one "
+    "at a fixed rate and report its attainment. prepare writes workload.json and "
+    "seed-response.json to --out. run sends the requests of the workload through the router at "
+    "--rate and writes one record for each request and a summary to --out. run exits with status "
+    "2 when the attainment is below --attainment or the client missed its schedule."
+)
+
 SEED_PROMPT = (
     "List varied ordinary words about geography, science, cooking, music, sports, "
     "transport, history, and nature. Separate the words with spaces."
@@ -37,13 +41,14 @@ SEED_PROMPT = (
 
 
 def private_json(path: Path, value: object) -> None:
+    """Write a new private JSON file."""
     with open(path, "x", opener=lambda p, flags: os.open(p, flags, 0o600)) as stream:
         json.dump(value, stream, indent=2, allow_nan=False)
         stream.write("\n")
 
 
 def provenance() -> dict:
-    """Return where and from which build the client ran."""
+    """Host, build and command that identify a trial run."""
     meta = build.stamp()["meta"]
     return {
         "host": platform.node(),
@@ -59,15 +64,16 @@ def provenance() -> dict:
 
 
 SHARED_PREFIX = "shared-prefix-token-ids"
-# Minimum distinct token IDs in a shared-prefix workload's pool.
 MIN_SHARED_POOL = 16
 
 
 def load_workload(path: Path) -> dict:
+    """Validated workload read from a file."""
     return validate_workload(json.loads(path.read_text()))
 
 
 def validate_workload(value: dict) -> dict:
+    """Check a workload document and return it."""
     if value.get("schema") != 1 or value.get("kind") not in (
         "synthetic-token-length",
         SHARED_PREFIX,
@@ -104,10 +110,7 @@ def _tokens(seed: int | str, pool: list[int], count: int) -> list[int]:
 
 
 def prompt_for(workload: dict, sequence: int, run_seed: int = 0) -> list[int]:
-    """Return one request's token IDs: a family prefix and a unique suffix.
-
-    Zero families give each request a unique prefix.
-    """
+    """Prompt token IDs of one request of a workload."""
     pool, seed, length = workload["token_pool"], workload["seed"], workload["input_tokens"]
     if workload["kind"] != SHARED_PREFIX:
         return _tokens(seed + sequence, pool, length)
@@ -123,6 +126,7 @@ def prompt_for(workload: dict, sequence: int, run_seed: int = 0) -> list[int]:
 
 
 def body_for(workload: dict, sequence: int, run_seed: int = 0) -> dict:
+    """Completion request body of one request of a workload."""
     return {
         "model": workload["model"],
         "prompt": prompt_for(workload, sequence, run_seed),
@@ -139,7 +143,7 @@ def body_for(workload: dict, sequence: int, run_seed: int = 0) -> dict:
 
 
 def warmup_body(workload: dict, sequence: int, run_seed: int = 0) -> dict:
-    """Return a warm-up request whose prefix belongs to no family."""
+    """Completion request body of the warmup request, with a prefix outside every family."""
     if workload["kind"] == SHARED_PREFIX:
         workload = {**workload, "families": 0}
     return body_for(workload, sequence, run_seed)
@@ -154,6 +158,7 @@ async def request_one(
     timeout: float,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
+    """Send one streamed completion and record its outcome, TTFT and TPOT."""
     started = clock()
     row: dict[str, Any] = {
         "client_rid": rid,
@@ -253,6 +258,7 @@ async def request_one(
 
 
 def idle(state: dict) -> bool:
+    """Whether the router state shows no admitted, retained or resident work."""
     admission = state["admission"]
     return (
         all(
@@ -267,6 +273,7 @@ def idle(state: dict) -> bool:
 async def poll_drain(
     client: httpx.AsyncClient, base: str, timeout: float, poll_s: float = 1
 ) -> dict[str, Any]:
+    """Poll the router state until it is idle, the deadline passes or a read fails."""
     deadline = time.monotonic() + timeout
     result: dict[str, Any] = {"condition": "timeout", "polls": 0}
     while True:
@@ -293,6 +300,7 @@ async def poll_drain(
 
 
 async def drain(client: httpx.AsyncClient, base: str, timeout: float) -> dict:
+    """Wait for the router to drain and return its idle state."""
     result = await poll_drain(client, base, timeout)
     if result["condition"] == "idle":
         return result["last_state"]
@@ -302,6 +310,7 @@ async def drain(client: httpx.AsyncClient, base: str, timeout: float) -> dict:
 
 
 def summary(rows: list[dict], args: argparse.Namespace, elapsed: float) -> dict[str, Any]:
+    """Attainment, throughput and latency percentiles of a trial."""
     valid = len(rows) == args.requests and all(
         r["sent"] and r["schedule_lag_s"] <= args.max_lag for r in rows
     )
@@ -345,6 +354,7 @@ def summary(rows: list[dict], args: argparse.Namespace, elapsed: float) -> dict[
 
 
 async def prepare(client: httpx.AsyncClient, base: str, args: argparse.Namespace) -> None:
+    """Seed a token pool from the model served by the router and write the workload."""
     response = await client.get(base + "/v1/models")
     response.raise_for_status()
     models = response.json()["data"]
@@ -420,10 +430,7 @@ async def run_trial(
     state: httpx.AsyncClient | None = None,
     state_base: str | None = None,
 ) -> int:
-    """Offer the workload through `client`.
-
-    The drain state comes through `state`, or through `client` when it reaches the router.
-    """
+    """Offer the workload at its rate, record every request and write the summary."""
     state = state or client
     state_base = state_base or base
     run_id = getattr(args, "run_id", uuid.uuid4().hex)
@@ -513,63 +520,146 @@ async def run_trial(
     return 0 if report["candidate_pass"] else 2
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("prepare", "run"))
-    parser.add_argument("--base", required=True)
+def build_parser() -> argparse.ArgumentParser:
+    """Argument parser of the load trial."""
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
+    parser.add_argument(
+        "command",
+        choices=("prepare", "run"),
+        help="action to take: prepare writes a workload file, run offers a workload to the router",
+    )
+    parser.add_argument(
+        "--base", required=True, help="HTTP origin of the router, with an optional path prefix"
+    )
     parser.add_argument(
         "--unix-socket",
         type=Path,
-        help="send every request through this Unix socket, such as an SSH forward's. --base "
-        "then gives only the scheme, the Host header and the path",
+        help="Unix socket that carries every request, such as the socket of an SSH forward. "
+        "--base then sets the scheme, the Host header and the path",
     )
     parser.add_argument(
         "--state-socket",
         type=Path,
-        help="read the router's /narwhal/state drain state through this Unix socket, such as "
-        "the controlling router's forward. Use it when --unix-socket reaches a load balancer "
-        "that forwards only the serving routes",
+        help="Unix socket that carries the reads of the router's /narwhal/state. Applies when "
+        "--unix-socket reaches a load balancer that forwards only the serving routes (default: "
+        "the connection that carries the requests)",
     )
     parser.add_argument(
         "--state-base",
-        help="read the router's /narwhal/state drain state at this HTTP origin, the lease "
-        "holder's own address. Use it when --base is a load balancer that forwards only the "
-        "serving routes",
+        help="HTTP origin that serves the router's /narwhal/state. Applies when --base is a load "
+        "balancer that forwards only the serving routes (default: --base)",
     )
-    parser.add_argument("--out", required=True, type=Path, help="fresh private output directory")
     parser.add_argument(
-        "--api-key-env", help="environment variable containing ingress bearer token"
+        "--out",
+        required=True,
+        type=Path,
+        help="directory to create for the output files. It must not exist",
     )
-    parser.add_argument("--workload", type=Path)
-    parser.add_argument("--expected-model", help="require the workload to name this served model")
-    parser.add_argument("--input-tokens", type=int, default=8192)
-    parser.add_argument("--output-tokens", type=int, default=128)
-    parser.add_argument("--seed", type=int, default=1729)
+    parser.add_argument(
+        "--api-key-env",
+        help="name of the environment variable that contains the bearer token of the requests",
+    )
+    parser.add_argument("--workload", type=Path, help="workload file from prepare. run requires it")
+    parser.add_argument(
+        "--expected-model", help="served model name the workload must contain. Applies to run"
+    )
+    parser.add_argument(
+        "--input-tokens",
+        type=int,
+        default=8192,
+        help="prompt tokens of each request. Applies to prepare (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--output-tokens",
+        type=int,
+        default=128,
+        help="output tokens of each request. Applies to prepare (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=1729,
+        help="seed of the workload's prompts. Applies to prepare (default: %(default)s)",
+    )
     parser.add_argument(
         "--prefix-tokens",
         type=int,
-        help="prepare a shared-prefix workload whose prompts start with this many prefix tokens",
+        help="tokens of the prefix that the prompts of a shared-prefix workload start with. "
+        "Applies to prepare, with --families",
     )
     parser.add_argument(
         "--families",
         type=int,
-        help="distinct shared prefixes for --prefix-tokens. 0 makes every prefix unique, as a "
-        "cold control",
+        help="number of distinct prefixes of a shared-prefix workload. With 0, every prompt has "
+        "its own prefix. Applies to prepare, with --prefix-tokens",
     )
     parser.add_argument(
         "--run-seed",
         type=int,
         default=0,
-        help="vary suffixes and control prefixes between runs of one shared-prefix workload",
+        help="seed that varies the prompts between runs of one shared-prefix workload. Applies "
+        "to run (default: %(default)s)",
     )
-    parser.add_argument("--rate", type=float, default=0.5)
-    parser.add_argument("--requests", type=int, default=200)
-    parser.add_argument("--ttft", type=float, default=2.0)
-    parser.add_argument("--tpot", type=float, default=0.0333)
-    parser.add_argument("--attainment", type=float, default=0.95)
-    parser.add_argument("--timeout", type=float, default=120.0)
-    parser.add_argument("--max-inflight", type=int, default=64)
-    parser.add_argument("--max-lag", type=float, default=0.05)
+    parser.add_argument(
+        "--rate",
+        type=float,
+        default=0.5,
+        help="requests offered per second. Applies to run (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--requests",
+        type=int,
+        default=200,
+        help="number of requests to offer. Applies to run (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--ttft",
+        type=float,
+        default=2.0,
+        help="time to first token limit of a request, in seconds. Applies to run "
+        "(default: %(default)s)",
+    )
+    parser.add_argument(
+        "--tpot",
+        type=float,
+        default=0.0333,
+        help="time per output token limit of a request, in seconds. Applies to run "
+        "(default: %(default)s)",
+    )
+    parser.add_argument(
+        "--attainment",
+        type=float,
+        default=0.95,
+        help="fraction of the offered requests that must complete within --ttft and --tpot, "
+        "above 0 and at most 1. Applies to run (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=120.0,
+        help="seconds allowed for each request and for each wait for the router to drain "
+        "(default: %(default)s)",
+    )
+    parser.add_argument(
+        "--max-inflight",
+        type=int,
+        default=64,
+        help="requests in flight at once. A request that is due above this limit is not sent "
+        "and counts as a schedule miss (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--max-lag",
+        type=float,
+        default=0.05,
+        help="seconds that a request may start after its scheduled time. A later request is not "
+        "sent and counts as a schedule miss (default: %(default)s)",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Prepare a workload or run a trial from the command line."""
+    parser = build_parser()
     args = parser.parse_args(argv)
     for key in (
         "input_tokens",

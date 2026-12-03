@@ -1,4 +1,4 @@
-"""Fixtures for the Kubernetes tests."""
+"""Fixtures for the object and workstation tests: fleet settings, fake kubectl and session."""
 
 from __future__ import annotations
 
@@ -31,20 +31,20 @@ Document = dict[str, Any]
 
 @pytest.fixture(scope="session", autouse=True)
 def warm() -> None:
-    """Load the package digest and deploy CLI before any test."""
+    """Compute the source digest and import the deploy CLI once for the session."""
     provenance.source_digest()
     importlib.import_module("narwhal.deployment.cli")
 
 
 @pytest.fixture
 def owner() -> objects.Owner:
-    """Owner of the stored fleet."""
+    """Owner of the test fleet."""
     return objects.Owner("fleet", UID, NAMESPACE)
 
 
 @pytest.fixture
 def fleet(owner: objects.Owner) -> objects.Fleet:
-    """Fleet settings with every image, both credentials and an RDMA resource."""
+    """Fleet settings with every image, both credentials, an RDMA resource and a model volume."""
     return objects.Fleet(
         owner,
         NARWHAL_IMAGE,
@@ -61,7 +61,7 @@ def fleet(owner: objects.Owner) -> objects.Fleet:
 
 @pytest.fixture
 def engine_values() -> Document:
-    """Engine StatefulSet values for two engines of `fleet`."""
+    """StatefulSet values of two prepared engines."""
     key = {"secretKeyRef": {"name": "narwhal-engine-key", "key": "key"}}
     return {
         "count": 2,
@@ -95,7 +95,7 @@ def engine_values() -> Document:
 
 @pytest.fixture
 def fleet_document() -> Document:
-    """Smallest fleet file accepted by `plan` and `run`."""
+    """NarwhalFleet document with only a model name and a model volume."""
     return {
         "apiVersion": "narwhal-inference.com/v1alpha1",
         "kind": "NarwhalFleet",
@@ -110,7 +110,7 @@ def fleet_document() -> Document:
 
 
 def stored(document: Document, **status: Any) -> Document:
-    """Build the fleet as the API server stores it, with `status`."""
+    """Document as stored by the API server, with a UID, generation 1 and a status."""
     found = copy.deepcopy(document)
     found["metadata"].update(uid=UID, generation=1)
     found["status"] = {"observedGeneration": 1, **status}
@@ -118,12 +118,12 @@ def stored(document: Document, **status: Any) -> Document:
 
 
 def condition(kind: str, status: str = "True", reason: str = "", message: str = "") -> Document:
-    """Build one status condition."""
+    """Status condition whose reason defaults to its type."""
     return {"type": kind, "status": status, "reason": reason or kind, "message": message}
 
 
 def write_record(directory: Path) -> None:
-    """Write an empty Kubernetes run record."""
+    """Write a Kubernetes run record with no stages."""
     run_record.write(
         directory,
         {
@@ -144,7 +144,7 @@ def write_record(directory: Path) -> None:
 
 
 class Kubectl:
-    """Answer kubectl calls from the fleet, pods and logs set by a test."""
+    """Fake kubectl that serves a fleet, pods and logs and records applies, patches and deletes."""
 
     def __init__(self, fp: Any) -> None:
         self.fleet: Document | None = None
@@ -207,13 +207,13 @@ class Kubectl:
 
 @pytest.fixture
 def kubectl(fp: Any) -> Kubectl:
-    """Scripted kubectl for the test."""
+    """Fake kubectl registered with the fake subprocess."""
     return Kubectl(fp)
 
 
 @pytest.fixture
 def run_dir(tmp_path: Path) -> Path:
-    """Private run directory."""
+    """Empty private run directory."""
     path = tmp_path / "run"
     path.mkdir(mode=0o700)
     return path
@@ -221,13 +221,13 @@ def run_dir(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def env(fleet_document: Document) -> dict[str, str]:
-    """Build the controller variables of the smallest fleet."""
+    """Run environment derived from the fleet document."""
     return cli.fleet_env(fleet_document, {}, cli.permissive([fleet_document]))
 
 
 @pytest.fixture
 def placed(env: dict[str, str]) -> dict[str, str]:
-    """Place two engines of `env` on named nodes."""
+    """Environment with two engines on named nodes, with their URLs and ports."""
     engines = {}
     for n, node in ((1, "gpu-a"), (2, "gpu-b")):
         url = f"http://engine-{n}.engines.{NAMESPACE}.svc"
@@ -241,7 +241,7 @@ def placed(env: dict[str, str]) -> dict[str, str]:
 
 
 def export_log(root: Path, attempts: list[str], after: str = "", budget: int = 8 << 20) -> str:
-    """Run the export Job program on `root` and return its log."""
+    """Output of the export script run over a directory."""
     variables = {
         "NARWHAL_EXPORT_ATTEMPTS": json.dumps(attempts),
         "NARWHAL_EXPORT_AFTER": after,
@@ -259,7 +259,7 @@ def export_log(root: Path, attempts: list[str], after: str = "", budget: int = 8
 
 @pytest.fixture
 def session(run_dir: Path, kubectl: Kubectl) -> cli.Session:
-    """Workstation session on a fake clock that keeps its printed lines."""
+    """Session on the run directory with a fake clock and collected announcements."""
     slept: list[float] = []
     lines: list[str] = []
     env = {"NARWHAL_KUBERNETES_NAMESPACE": NAMESPACE}

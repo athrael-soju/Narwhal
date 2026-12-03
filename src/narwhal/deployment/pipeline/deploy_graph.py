@@ -1,8 +1,8 @@
-"""The stage graph of a fleet deployment, from host access to the capacity trial."""
+"""Stage graph of `narwhal deploy`: scopes, stages and the facts that rerun them."""
 
 from __future__ import annotations
 
-from .graph import INPUT, LIVE, PRODUCT, Fact, Relation, Rerun, Scope, Stage, StageGraph
+from .graph import INPUT, LIVE, PRODUCT, Fact, Gate, Relation, Rerun, Scope, Stage, StageGraph
 
 TRIAL_STAGE = "trial"
 
@@ -24,36 +24,74 @@ CAPABILITIES = {
     MODEL_FETCH: "runs with a model source",
 }
 
-_DISCOVER = "deploy/01-Discover.md"
-_INSTALL = "deploy/02-Install.md"
-_ENGINES = "deploy/03-Validate-Engines.md"
-_FABRIC = "deploy/04-Qualify-Fabric.md"
-_ATTEST = "deploy/05-Attest.md"
-_PROFILE = "deploy/06-Profile-and-Preflight.md"
-_SERVE = "deploy/07-Serve-and-Measure.md"
+DISCOVER = Gate(1, "Discover")
+INSTALL = Gate(2, "Install")
+VALIDATE_ENGINES = Gate(3, "Validate engines")
+QUALIFY_FABRIC = Gate(4, "Qualify fabric")
+ATTEST = Gate(5, "Attest")
+PROFILE_AND_PREFLIGHT = Gate(6, "Profile and preflight")
+SERVE_AND_MEASURE = Gate(7, "Serve and measure")
+
+_HOST_COMMAND = "troubleshooting/deploy.md#a-command-on-a-host-fails"
+PAGES = {
+    "access": _HOST_COMMAND,
+    "images": "troubleshooting/deploy.md#images-refuses-a-host",
+    "model": "deploy/ssh.md#name-the-checkpoint-source",
+    "discover": _HOST_COMMAND,
+    "roles": _HOST_COMMAND,
+    "engine-inspect": _HOST_COMMAND,
+    "engine-prepare": _HOST_COMMAND,
+    "engine-check": _HOST_COMMAND,
+    "engine-start": _HOST_COMMAND,
+    "engine-probe": _HOST_COMMAND,
+    "cache-capture": "deploy/fabric.md#choose-the-source-of-the-cache-geometry",
+    "transfer-measure": "deploy/fabric.md#measure-the-kv-handoffs",
+    "cache-groups": "deploy/fabric.md#derive-the-cache-groups",
+    "fabric-budget": "deploy/fabric.md#qualify-the-edges",
+    "fabric-edge": "troubleshooting/deploy.md#fabric-edge-measures-below-the-budget",
+    "fleet-inventory": _HOST_COMMAND,
+    "attest-capture": _HOST_COMMAND,
+    "sidecar-start": _HOST_COMMAND,
+    "sidecar-verify": _HOST_COMMAND,
+    "finalize-fleet": _HOST_COMMAND,
+    "profile": "measure/profiling.md#profile-every-engine",
+    "calibrate": "measure/preflight.md#calibrate-the-first-token-deadline",
+    "fleet-limits": "measure/preflight.md#set-the-deadline",
+    "preflight": "measure/preflight.md#run-preflight",
+    "witness-start": "troubleshooting/deploy.md#witness-start-cannot-read-the-lease",
+    "router-start": "troubleshooting/deploy.md#router-start-finds-no-router-in-control",
+    "load-balancer": "troubleshooting/deploy.md#load-balancer-does-not-start",
+    "monitoring": "observe/monitoring.md#monitor-a-fleet-on-ssh-hosts",
+    "trial": "measure/capacity-trial.md#run-the-trial-stage",
+}
 
 _RUN_ENGINES = "Preparing, checking, and starting each engine"
 _ACCESS = "Running discovery and access checks"
 
 
-def _section(page: str, title: str) -> tuple[str, str]:
-    anchor = "".join(c for c in title.lower() if c.isalnum() or c in " -").replace(" ", "-")
-    return title, f"{page}#{anchor}"
-
-
 def _stage(
     name: str,
     scope: str,
-    page: str,
-    title: str,
+    gate: Gate,
+    section: str,
     after: tuple[str, ...] = (),
     produces: tuple[str, ...] = (),
     capability: str | None = None,
     reusable: bool = False,
     concurrent: bool = False,
 ) -> Stage:
-    section, link = _section(page, title)
-    return Stage(name, scope, section, link, after, produces, capability, reusable, concurrent)
+    return Stage(
+        name,
+        scope,
+        section,
+        PAGES[name],
+        after,
+        produces,
+        capability,
+        reusable,
+        concurrent,
+        gate,
+    )
 
 
 SCOPES = (
@@ -71,11 +109,11 @@ RELATIONS = (
 )
 
 STAGES = (
-    _stage("access", HOST, _DISCOVER, _ACCESS, concurrent=True),
+    _stage("access", HOST, DISCOVER, _ACCESS, concurrent=True),
     _stage(
         "images",
         HOST,
-        _INSTALL,
+        INSTALL,
         "Pulling the release images",
         ("access",),
         ("host_images",),
@@ -84,18 +122,18 @@ STAGES = (
     _stage(
         "model",
         WORKSTATION,
-        _DISCOVER,
+        DISCOVER,
         "Fetching the checkpoint",
         ("images",),
         ("staged_model",),
         capability=MODEL_FETCH,
     ),
-    _stage("discover", WORKSTATION, _DISCOVER, _ACCESS, ("images", "model"), ("topology",)),
-    _stage("roles", HOST, _INSTALL, "Copying the role files", ("discover",), concurrent=True),
+    _stage("discover", WORKSTATION, DISCOVER, _ACCESS, ("images", "model"), ("topology",)),
+    _stage("roles", HOST, INSTALL, "Copying the role files", ("discover",), concurrent=True),
     _stage(
         "engine-inspect",
         ENGINE,
-        _ENGINES,
+        VALIDATE_ENGINES,
         "Inspecting every engine host",
         ("roles",),
         concurrent=True,
@@ -103,17 +141,19 @@ STAGES = (
     _stage(
         "engine-prepare",
         ENGINE,
-        _ENGINES,
+        VALIDATE_ENGINES,
         _RUN_ENGINES,
         ("engine-inspect",),
         ("launch",),
         concurrent=True,
     ),
-    _stage("engine-check", ENGINE, _ENGINES, _RUN_ENGINES, ("engine-prepare",), concurrent=True),
+    _stage(
+        "engine-check", ENGINE, VALIDATE_ENGINES, _RUN_ENGINES, ("engine-prepare",), concurrent=True
+    ),
     _stage(
         "engine-start",
         ENGINE,
-        _ENGINES,
+        VALIDATE_ENGINES,
         _RUN_ENGINES,
         ("engine-check",),
         ("engine_identity",),
@@ -122,7 +162,7 @@ STAGES = (
     _stage(
         "engine-probe",
         ENGINE,
-        _ENGINES,
+        VALIDATE_ENGINES,
         "Proving the live HTTP process",
         ("engine-start",),
         concurrent=True,
@@ -130,18 +170,17 @@ STAGES = (
     _stage(
         "cache-capture",
         ENGINE,
-        _ENGINES,
+        VALIDATE_ENGINES,
         "Capturing the live cache layout",
         ("engine-probe",),
         ("cache_geometry",),
         capability=CACHE_CAPTURE,
         concurrent=True,
     ),
-    # The handoffs load the next engine role, so the measurements run one at a time.
     _stage(
         "transfer-measure",
         ENGINE,
-        _FABRIC,
+        QUALIFY_FABRIC,
         "Measuring KV handoffs",
         ("engine-probe",),
         ("handoff_geometry",),
@@ -150,16 +189,15 @@ STAGES = (
     _stage(
         "cache-groups",
         WORKSTATION,
-        _ENGINES,
+        VALIDATE_ENGINES,
         "Deriving cache-equivalence groups",
         ("discover", "cache-capture", "transfer-measure"),
     ),
-    # An edge's bandwidth sample shares links with the other edges, so edges run one at a time.
-    _stage("fabric-budget", GROUP, _FABRIC, "Building the source budget", ("cache-groups",)),
+    _stage("fabric-budget", GROUP, QUALIFY_FABRIC, "Building the source budget", ("cache-groups",)),
     _stage(
         "fabric-edge",
         EDGE,
-        _FABRIC,
+        QUALIFY_FABRIC,
         "Binding each sample to a directed route",
         ("fabric-budget",),
         ("link",),
@@ -167,7 +205,7 @@ STAGES = (
     _stage(
         "fleet-inventory",
         ROUTER,
-        _ATTEST,
+        ATTEST,
         "Checking the router inventory",
         ("roles",),
         concurrent=True,
@@ -175,7 +213,7 @@ STAGES = (
     _stage(
         "attest-capture",
         ENGINE,
-        _ATTEST,
+        ATTEST,
         "Capturing the attestation",
         ("fabric-edge", "fleet-inventory"),
         ("binding", "engine_contract"),
@@ -184,7 +222,7 @@ STAGES = (
     _stage(
         "sidecar-start",
         ENGINE,
-        _ATTEST,
+        ATTEST,
         "Starting the sidecar",
         ("attest-capture",),
         ("sidecar_identity",),
@@ -193,7 +231,7 @@ STAGES = (
     _stage(
         "sidecar-verify",
         ENGINE,
-        _ATTEST,
+        ATTEST,
         "Verifying the sidecar",
         ("sidecar-start",),
         concurrent=True,
@@ -201,16 +239,15 @@ STAGES = (
     _stage(
         "finalize-fleet",
         ROUTER,
-        _ATTEST,
+        ATTEST,
         "Finalizing the fleet contract",
         ("sidecar-verify",),
         concurrent=True,
     ),
-    # They measure the engines and do not prove them, so a new run directory may reuse them.
     _stage(
         "profile",
         WORKSTATION,
-        _PROFILE,
+        PROFILE_AND_PREFLIGHT,
         "Profiling idle engines",
         ("finalize-fleet",),
         reusable=True,
@@ -218,7 +255,7 @@ STAGES = (
     _stage(
         "calibrate",
         WORKSTATION,
-        _PROFILE,
+        PROFILE_AND_PREFLIGHT,
         "Calibrating the first-token deadline",
         ("profile",),
         reusable=True,
@@ -226,16 +263,15 @@ STAGES = (
     _stage(
         "fleet-limits",
         WORKSTATION,
-        _PROFILE,
+        PROFILE_AND_PREFLIGHT,
         "Reusing or repeating the calibration",
         ("calibrate",),
     ),
-    # Preflight sends KV handoffs between the engines, so router hosts run one at a time.
-    _stage("preflight", ROUTER, _PROFILE, "Running preflight", ("fleet-limits",)),
+    _stage("preflight", ROUTER, PROFILE_AND_PREFLIGHT, "Running preflight", ("fleet-limits",)),
     _stage(
         "witness-start",
         WORKSTATION,
-        _SERVE,
+        SERVE_AND_MEASURE,
         "Starting the lease witness",
         ("roles",),
         ("witness_identity",),
@@ -244,7 +280,7 @@ STAGES = (
     _stage(
         "router-start",
         ROUTER,
-        _SERVE,
+        SERVE_AND_MEASURE,
         "Starting the router pair",
         ("preflight", "witness-start"),
         ("router_identity",),
@@ -252,7 +288,7 @@ STAGES = (
     _stage(
         "load-balancer",
         WORKSTATION,
-        _SERVE,
+        SERVE_AND_MEASURE,
         "Starting the load balancer",
         ("router-start",),
         ("load_balancer_identity",),
@@ -261,12 +297,18 @@ STAGES = (
     _stage(
         "monitoring",
         WORKSTATION,
-        _SERVE,
+        SERVE_AND_MEASURE,
         "Starting the monitoring stack",
         ("load-balancer",),
         ("monitoring_identity",),
     ),
-    _stage("trial", WORKSTATION, _SERVE, "Running the initial capacity trial", ("monitoring",)),
+    _stage(
+        "trial",
+        WORKSTATION,
+        SERVE_AND_MEASURE,
+        "Running the initial capacity trial",
+        ("monitoring",),
+    ),
 )
 
 
@@ -451,7 +493,7 @@ FACTS = (
         "role_settings",
         INPUT,
         WORKSTATION,
-        "Router or monitoring setting that the router role files hold",
+        "Router or monitoring setting in the router role files",
         "The primary router's origin, `spec.ssh.monitoring.targetsUrl`, the fleet name, the "
         "Alertmanager URL and the Prometheus and Grafana listen addresses",
         _reruns("roles"),
@@ -464,7 +506,6 @@ FACTS = (
         "The SHA-256 of the `--trial` file",
         (Rerun("trial", note="from a drained router"),),
     ),
-    # `engine-start` takes back a launch directory that an interrupted start left.
     Fact(
         "launch",
         LIVE,
@@ -498,7 +539,7 @@ FACTS = (
         PRODUCT,
         ENGINE,
         "Engine cache geometry",
-        "The SHA-256 of `cache-layout.json` without `plan_sha256`, which names its launch "
+        "The SHA-256 of `cache-layout.json` without `plan_sha256`, which identifies its launch "
         "directory's plan",
         _GEOMETRY_RERUNS,
     ),

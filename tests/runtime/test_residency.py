@@ -1,4 +1,4 @@
-"""Test the router view of resident prefix blocks."""
+"""Tests for the router view of the prefix cache blocks on each engine."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ SIDECAR = "http://e0:8010"
 
 
 def snapshot(sequence=5, epoch="ep-1", blocks=(A, B)) -> dict:
+    """Residency snapshot of a sidecar with one group of blocks."""
     return {
         "epoch": epoch,
         "process_start_time_seconds": 1500.0,
@@ -29,22 +30,25 @@ def snapshot(sequence=5, epoch="ep-1", blocks=(A, B)) -> dict:
 
 
 def events(changes, epoch="ep-1") -> dict:
+    """Residency events answer of a sidecar."""
     return {"epoch": epoch, "block_size": 16, "changes": changes}
 
 
 def change(sequence, stored=(), removed=(), cleared=False) -> dict:
+    """One cache change of group 0."""
     delta = {"stored": [b.hex() for b in stored], "removed": [b.hex() for b in removed]}
     return {"sequence": sequence, "cleared": cleared, "groups": {"0": delta}}
 
 
 class Sidecar:
-    """Answer residency requests from a queue."""
+    """Fake attestation sidecar that serves scripted answers and records the paths."""
 
     def __init__(self) -> None:
         self.answers: list[httpx.Response | Exception] = []
         self.paths: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        """Serve the next scripted answer and record the path."""
         self.paths.append(request.url.path)
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
@@ -54,25 +58,25 @@ class Sidecar:
 
 @pytest.fixture
 def sidecar() -> Sidecar:
-    """Build the fake sidecar of engine `e0`."""
+    """Fake sidecar with no answers scripted."""
     return Sidecar()
 
 
 @pytest.fixture
 def sidecar_client(sidecar):
-    """Build an HTTP client to the fake sidecar."""
+    """HTTP client whose requests reach the fake sidecar."""
     return httpx.AsyncClient(transport=httpx.MockTransport(sidecar))
 
 
 @pytest.fixture
 def spec() -> EngineSpec:
-    """Engine `e0` with an attestation sidecar."""
+    """Engine e0 with an attestation sidecar."""
     return EngineSpec("e0", "http://e0:8000", attestation_url=f"{SIDECAR}/v1/attestation")
 
 
 @pytest.fixture
 def views(spec) -> ResidencySubscriptions:
-    """Build residency views of engine `e0`."""
+    """Residency views of engine e0."""
     return ResidencySubscriptions([spec])
 
 

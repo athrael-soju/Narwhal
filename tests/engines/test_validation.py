@@ -1,4 +1,4 @@
-"""Test the selection of KV transfer pairs under role pins."""
+"""Tests for the producer and consumer pairs of fabric validation."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from narwhal.types import Role
 
 
 def spec(iid: str, role: Role = Role.DECODE, pin: bool = False) -> EngineSpec:
-    """Build an engine spec named `iid`."""
+    """Engine spec with a role and a pin."""
     return EngineSpec(iid, f"http://{iid}:8000", role, pin)
 
 

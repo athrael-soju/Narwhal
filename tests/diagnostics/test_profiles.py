@@ -1,4 +1,4 @@
-"""Test the `profile`, profile generation and `slo` preflight gates."""
+"""Tests for the profile, profile generation and SLO gates."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from narwhal.profiling.generation import identity_generation
 from narwhal.profiling.model import profile_row
 from narwhal.profiling.store import ProfileStore
 
-# Generation digest of an engine at version 1.0.0, started at 100.
 LIVE = identity_generation(EngineIdentity("1.0.0", 100.0)).digest
 
 

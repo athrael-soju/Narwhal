@@ -1,3 +1,5 @@
+"""Runtime settings and checks of a vLLM engine in a development fleet."""
+
 from __future__ import annotations
 
 from importlib import metadata
@@ -5,7 +7,6 @@ from pathlib import Path
 
 from ...deployment.launch_engine.backend import run_import_check
 
-# The same connector API check as narwhal-engine.
 IMPORT_CHECK = """from vllm.config import KVTransferConfig
 from vllm.distributed.kv_transfer.kv_connector.factory import KVConnectorFactory
 config = KVTransferConfig(
@@ -17,6 +18,7 @@ KVConnectorFactory.get_connector_class(config)
 
 
 def runtime(template: dict, model_dir: Path, memory_fraction: float) -> dict:
+    """Runtime settings of a development engine from a template."""
     return {
         "expected_packages": template["expected_packages"],
         "model_dtype": template["model_dtype"],
@@ -40,15 +42,12 @@ def runtime(template: dict, model_dir: Path, memory_fraction: float) -> dict:
 
 
 def check_imports() -> None:
+    """Check that the installed vLLM resolves the NIXL connector."""
     run_import_check(IMPORT_CHECK, "vLLM/NIXL connector", traceback_fails=True)
 
 
 def gguf_plugin_digests(package: Path) -> dict[str, str]:
-    """Digest the GGUF plugin's Python sources and CUDA extension.
-
-    The runtime check runs this function's source in the engine image, so it stays
-    self-contained.
-    """
+    """Digests of the Python sources and the extension of the GGUF plugin."""
     import hashlib
 
     sources = hashlib.sha256()
@@ -63,6 +62,7 @@ def gguf_plugin_digests(package: Path) -> dict[str, str]:
 
 
 def check_plugin(runtime: dict) -> None:
+    """Check the installed GGUF plugin against the pinned digests."""
     if "gguf_plugin_python_sha256" not in runtime:
         return
     package = Path(str(metadata.distribution("vllm-gguf-plugin").locate_file("vllm_gguf_plugin")))

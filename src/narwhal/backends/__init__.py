@@ -1,3 +1,5 @@
+"""Registry of the engine backends installed as entry points."""
+
 from __future__ import annotations
 
 import functools
@@ -23,6 +25,8 @@ DEFAULT_BACKEND = "vllm"
 
 @dataclass(frozen=True)
 class EngineBackend:
+    """Dialect, connectors, identity reader, metrics and launcher of one engine backend."""
+
     name: str
     label: str
     dialect: EngineDialect
@@ -32,18 +36,16 @@ class EngineBackend:
     kv_events: KvEventDecoder
     metrics: EngineMetrics
     fabric: FabricLifecycle
-    # None for a backend whose engines the launch tools do not start.
     launcher: Callable[[], EngineLauncher] | None = field(repr=False)
     role_switch: RoleSwitcher = field(repr=False)
     icon: bytes = field(default=b"", repr=False)
     direct: Callable[[], DirectStart] | None = field(default=None, repr=False)
     context_shortfall: int = 0
-    # Tag and registry digest of the qualified engine image; "" when a release does not pin it.
     tested_image: str = ""
-    # (name, value) pairs that `narwhal deploy init` writes as documented starting values.
     launch_defaults: tuple[tuple[str, str], ...] = ()
 
     def role_switcher(self, connector: str) -> RoleSwitcher:
+        """Role switcher of the backend for a connector."""
         from ..engines.role_switch import FixedRoles
 
         switcher = self.role_switch
@@ -52,16 +54,19 @@ class EngineBackend:
         return switcher
 
     def engine_launcher(self) -> EngineLauncher:
+        """Launcher that deploys the engines of the backend."""
         if self.launcher is None:
             raise ValueError(f"backend {self.name!r} has no engine launcher")
         return self.launcher()
 
     def direct_start(self) -> DirectStart:
+        """Direct start of the backend's engine binary on a workstation."""
         if self.direct is None:
             raise ValueError(f"backend {self.name!r} has no direct engine start")
         return self.direct()
 
     def connector(self, name: str) -> KvHandoff:
+        """Connector of the backend with a name."""
         try:
             return self.connectors[name]
         except KeyError:
@@ -77,11 +82,13 @@ def _entry_points() -> dict[str, EntryPoint]:
 
 
 def names() -> list[str]:
+    """Names of the installed backends."""
     return sorted(_entry_points())
 
 
 @functools.cache
 def load(name: str) -> EngineBackend:
+    """Load the installed backend with a name."""
     point = _entry_points().get(name)
     if point is None:
         known = ", ".join(names()) or "none; reinstall the package to register them"

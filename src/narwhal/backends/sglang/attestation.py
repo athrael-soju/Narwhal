@@ -1,3 +1,5 @@
+"""Attestation captures and contract evidence of an SGLang engine."""
+
 from __future__ import annotations
 
 import json
@@ -34,7 +36,7 @@ LAUNCH_VARYING_FLAGS = frozenset(
 
 
 def server_fields(client: httpx.Client, base: str, checked: dict) -> dict[str, Any]:
-    """Return the `/server_info` fields that the evidence records, refusing credentials."""
+    """Version and server settings reported by the live engine."""
     info = client.get(f"{base}{SERVER_INFO_PATH}")
     info.raise_for_status()
     payload = info.json()
@@ -49,20 +51,21 @@ def server_fields(client: httpx.Client, base: str, checked: dict) -> dict[str, A
 
 
 def capture_server(run: Path, out: Path) -> Path:
-    """Capture the live engine's server evidence of the launch in `run` into `out`."""
+    """Record the version and server settings of the live engine."""
     return evidence.capture_server(run, out, server_fields)
 
 
 def attestation_captures(context: CaptureContext) -> list[Capture]:
+    """Captures that an attestation of an SGLang engine needs."""
     run, attempt = context.run, context.attempt
     return [Capture("server-info", "server-info.json", lambda: capture_server(run, attempt))]
 
 
-# The scheduler logs the request cap it serves with, which can sit below the requested one.
 _STARTUP_CAP = re.compile(r"\bmax_running_requests=(\d+)")
 
 
 def check_request_cap(args: list[str], startup_log: str) -> None:
+    """Check that the engine serves the running requests asked for at launch."""
     requested = option(args, "--max-running-requests")
     served = {int(value) for value in _STARTUP_CAP.findall(startup_log)}
     if requested is not None and served and served != {int(requested)}:
@@ -74,6 +77,7 @@ def check_request_cap(args: list[str], startup_log: str) -> None:
 
 
 def attestation_evidence(context: AttestationContext) -> AttestationEvidence:
+    """Contract fields of an SGLang engine with the capture that backs each."""
     run, plan = context.run, context.plan
     check_request_cap(plan["args"], context.startup_log.read_text())
     server_path, server = evidence.recorded_server(context)

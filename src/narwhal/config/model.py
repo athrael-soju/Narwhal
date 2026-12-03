@@ -1,3 +1,5 @@
+"""Fleet configuration and the engine, contract and hardware records that it holds."""
+
 from __future__ import annotations
 
 import math
@@ -16,10 +18,11 @@ from ..types import Role
 
 @dataclass(frozen=True)
 class EngineSpec:
+    """Engine of the fleet: its ID, URL, starting role and pin."""
+
     iid: str
     url: str
     role: Role = Role.DECODE
-    # Pinning excludes the engine from every role-change path, including resume.
     pin: bool = False
     attestation_url: str = ""
     shared_device: SharedDeviceAllocation | None = None
@@ -27,6 +30,8 @@ class EngineSpec:
 
 @dataclass(frozen=True)
 class SharedDeviceAllocation:
+    """Share of one GPU allocated to an engine in a group of engines on that GPU."""
+
     group: str
     gpu_uuid: str
     device_allowance: float
@@ -35,6 +40,8 @@ class SharedDeviceAllocation:
 
 @dataclass(frozen=True)
 class EngineContract:
+    """Engine build, model layout and KV transfer settings that every engine must attest."""
+
     engine_version: str = ""
     image_digest: str = ""
     transfer_version: str = ""
@@ -52,16 +59,18 @@ class EngineContract:
     kv_role: str = ""
     transfer_mode: str = ""
     speculative_config: str = ""
-    # None when the backend has no handshake compatibility check.
     enforce_handshake_compat: bool | None = True
 
     def fields(self) -> dict[str, str | int | bool | None]:
+        """Contract fields by name."""
         return asdict(self)
 
     def fingerprint(self) -> str:
+        """Short digest of the contract fields."""
         return canonical_digest(self.fields())[7:23]
 
     def missing(self, attested: Collection[str] | None = None) -> list[str]:
+        """Names of the unset contract fields among those attested by the backend."""
         optional = {
             "transfer_version",
             "connector_version",
@@ -96,6 +105,7 @@ CONTRACT_LAYOUT_FLAGS = ("cross_layers_blocks", "hybrid_kv_cache_manager")
 
 
 def attested_contract_fields(backend: str) -> frozenset[str] | None:
+    """Contract fields attested by the engines of a backend, or None for an unknown backend."""
     try:
         return load_backend(backend).identity.contract_fields
     except ValueError:
@@ -103,16 +113,20 @@ def attested_contract_fields(backend: str) -> frozenset[str] | None:
 
 
 def checks_handshake(attested: Collection[str] | None) -> bool:
+    """Whether the backend attests the handshake compatibility setting."""
     return attested is None or "enforce_handshake_compat" in attested
 
 
 @dataclass(frozen=True)
 class HardwareSpec:
+    """Accelerator type and count of each engine."""
+
     accelerator: str
     accelerators_per_engine: int
     tensor_parallel: int
 
     def fields(self) -> dict[str, str | int]:
+        """Hardware fields by name."""
         return {
             "accelerator": self.accelerator,
             "accelerators_per_engine": self.accelerators_per_engine,
@@ -122,7 +136,8 @@ class HardwareSpec:
 
 @dataclass(frozen=True)
 class ProfileValidationPolicy:
-    # In-sample MAPE limit. It must not exceed the controller's movement margin.
+    """Largest decode fit errors accepted from a profile."""
+
     max_decode_fit_mape: float = 0.05
     max_decode_cv_mape: float = 0.13
 
@@ -135,24 +150,19 @@ class ProfileValidationPolicy:
 
 @dataclass
 class FleetConfig:
+    """Configuration of a fleet: model, engines, latency targets and every router setting."""
+
     model: str
     engines: list[EngineSpec]
     slo: SLO
     thresholds: Thresholds = field(default_factory=Thresholds)
     monitor_interval_s: float = 1.0
-    # Consecutive failed monitoring passes before the router stops admitting
-    # new requests. Any monitor stage failure counts, even if control succeeds.
     monitor_failure_limit: int = 5
-    # Compute and expose controller decisions without changing engine roles.
     advisory: bool = False
     reactive_window_s: float = 120.0
     reactive_evidence_span_s: float = 60.0
-    # The evidence window closes when arrivals or time since the last risk
-    # event span this duration.
     reactive_evidence_max_span_s: float = 120.0
     reactive_evidence_min_arrivals: int = 10
-    # D-to-P consolidation is refused while the short-horizon decode estimate
-    # exceeds the long-horizon estimate by more than this fraction.
     reactive_demand_rise_tolerance: float = 0.25
     reactive_confirmations: int = 2
     reactive_utilization: float = 0.8
@@ -167,37 +177,28 @@ class FleetConfig:
     reactive_decode_recovery: bool = False
     eject_after: int = 3
     readmit_every: int = 10
-    # Zero disables sweeps.
     liveness_every: int = 10
     liveness_misses: int = 2
-    # "individual" or "whole_wave". whole_wave drains and readmits engines as one wave.
     engine_restart_policy: str = "individual"
     tokenize_timeout_s: float = 2.0
     max_connections: int = 768
     serving: ServingPolicy = field(default_factory=ServingPolicy)
-    # Validation resolves zero to max(4, 2 per engine).
     control_connections: int = 0
     pool_timeout_s: float = 5.0
     connect_timeout_s: float = 10.0
     health_timeout_s: float = 5.0
     flip_history: int = 1000
-    # Uvicorn drain time after SIGTERM. Zero terminates active streams immediately.
     graceful_timeout_s: float = 30.0
     profiles_path: Path = Path("runs/profiles.json")
     request_timeout_s: float = 600.0
     prefill_timeout_s: float = 120.0
-    # Fallback ratio; calibrate it against the served tokenizer.
     chars_per_token: float = 3.8
     tokenize: bool = True
     engine_api_key_env: str = ""
-    # Maximum gap between decode chunks; size it from the TPOT failure budget.
-    # 0 disables the bound.
     decode_read_timeout_s: float = 10.0
-    # Set above the measured crossed-handoff p99 for the served context range.
     first_token_timeout_s: float = 2.5
     first_token_calibration_path: Path | None = None
     failure_quarantine_s: float = 0.0
-    # Predictive admission returns 429 when every placement exceeds the TTFT budget.
     admission: str = "predictive"
     admission_margin: float = 0.0
     health_window_s: float = 30.0
@@ -207,22 +208,17 @@ class FleetConfig:
     health_evict_windows: int = 5
     health_recovery_windows: int = 3
     health_probation_penalty_s: float = 1.5
-    # Peer-relative outliers bypass the fleet-wide surge veto. Zero disables it.
     health_relative_band: float = 1.5
     state_path: Path = Path("runs/state.json")
     resume: bool = False
-    # Role changes preserve this live-prefill floor. Breaker ejections may breach it.
     min_prefill: int = 1
-    # Role changes preserve this live-decode floor. Breaker ejections may breach it.
     min_decode: int = 1
     backend: str = DEFAULT_BACKEND
-    # Empty selects the backend's dialect and default connector.
     connector: str = ""
     dialect: str = ""
     engine_contract: EngineContract | None = None
     hardware: HardwareSpec | None = None
     profile_validation: ProfileValidationPolicy = field(default_factory=ProfileValidationPolicy)
-    # SHA-256 of the fleet file's bytes. Empty for a configuration built in code; not compared.
     source_sha256: str = field(default="", compare=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -241,33 +237,40 @@ class FleetConfig:
         self.dialect = self.dialect or backend.dialect.name
 
     def attested_fields(self) -> frozenset[str] | None:
+        """Contract fields attested by the engines of the configured backend."""
         return attested_contract_fields(self.backend)
 
     def contract_missing(self) -> list[str] | None:
+        """Names of the unset engine contract fields, or None without an engine contract."""
         if self.engine_contract is None:
             return None
         return self.engine_contract.missing(self.attested_fields())
 
     @staticmethod
     def load(path: str | Path) -> FleetConfig:
+        """Configuration loaded from a fleet file."""
         from .loading import load
 
         return load(path)
 
     def resolved_control_connections(self) -> int:
+        """Control connection limit, derived from the engine count when it is not configured."""
         if self.control_connections > 0:
             return self.control_connections
         return max(4, 2 * len(self.engines))
 
     def probe_deadline_s(self) -> float:
+        """Deadline of an engine probe in seconds."""
         return max(self.first_token_timeout_s or 0.0, self.health_timeout_s)
 
     def engine_auth_mode(self) -> str:
+        """Name of the way that the router authenticates to the engines."""
         if self.engine_api_key_env:
             return "engine-credential"
         return "boundary"
 
     def resolve_engine_key(self) -> str | None:
+        """Engine API key from the environment, or None when none is configured."""
         if not self.engine_api_key_env:
             return None
         key = os.environ.get(self.engine_api_key_env)
@@ -278,21 +281,25 @@ class FleetConfig:
         return key
 
     def engine_headers(self) -> dict[str, str]:
+        """Authorization headers sent to the engines."""
         key = self.resolve_engine_key()
         return {"authorization": f"Bearer {key}"} if key is not None else {}
 
     def validate(self, source: str = "config") -> None:
+        """Check the configuration and raise one error that lists every problem."""
         from .validation import validate
 
         validate(self, source)
 
     def save(self, path: str | Path) -> None:
+        """Write the configuration as a fleet file."""
         from .serialization import save
 
         save(self, path)
 
     @staticmethod
     def from_env() -> FleetConfig:
+        """Configuration loaded from the fleet file that `NARWHAL_FLEET` names."""
         path = os.environ.get("NARWHAL_FLEET")
         if not path:
             raise RuntimeError("set NARWHAL_FLEET to a fleet config file")

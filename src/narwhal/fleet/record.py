@@ -1,4 +1,4 @@
-"""The action log: one JSON line per `narwhal fleet` action, in the run directory."""
+"""Action log of the `narwhal fleet` commands in a run directory."""
 
 from __future__ import annotations
 
@@ -15,15 +15,12 @@ ACTIONS = "actions.jsonl"
 
 
 def path(run: Path) -> Path:
+    """Path of the action log of a run directory."""
     return run / DIRECTORY / ACTIONS
 
 
 def append(run: Path, document: Mapping[str, Any]) -> Path:
-    """Append `document` as one line to `<run>/fleet/actions.jsonl`.
-
-    The file has mode 0600 in a directory at mode 0700. A link, or a file another user owns or
-    may read, is refused.
-    """
+    """Append one action document to the private action log and return its path."""
     directory = run / DIRECTORY
     with contextlib.suppress(FileExistsError):
         directory.mkdir(mode=0o700)

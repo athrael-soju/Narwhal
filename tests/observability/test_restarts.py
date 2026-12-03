@@ -1,10 +1,10 @@
-"""Test the supervisor and kubelet restart counts."""
+"""Tests for the restart counts read from Docker and the kubelet."""
 
 from __future__ import annotations
 
 import pytest
 
-from narwhal.observability.metrics.exposition import parse, values
+from narwhal.observability.metrics.families import values
 from narwhal.observability.restarts import (
     CACHE_S,
     CONTAINER_ENV,
@@ -94,8 +94,8 @@ def test_supervisor_reports_the_named_container_restarts_under_the_process(fp, m
 
 
 def test_render_restarts_exports_kubelet_counts_only_when_given():
-    supervised = parse("\n".join(render_restarts({"sidecar": 1})))
-    both = parse("\n".join(render_restarts({"sidecar": 1}, {"engine": 5})))
+    supervised = [s for f in render_restarts({"sidecar": 1}) for s in f.samples]
+    both = [s for f in render_restarts({"sidecar": 1}, {"engine": 5}) for s in f.samples]
 
     assert values(supervised, "narwhal_supervisor_restarts", {"process": "sidecar"}) == [1]
     assert values(supervised, "narwhal_kubelet_restarts") == []

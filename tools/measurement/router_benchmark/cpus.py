@@ -1,4 +1,4 @@
-"""CPU topology, process pinning and CPU-time accounting."""
+"""CPU allocation, process pinning and CPU time accounting for the router benchmark."""
 
 from __future__ import annotations
 
@@ -9,12 +9,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+# Option number of PR_SET_PDEATHSIG in linux/prctl.h.
 PR_SET_PDEATHSIG = 1
 LIBC = ctypes.CDLL(None, use_errno=True)
 
 
 @dataclass(frozen=True)
 class Allocation:
+    """CPUs assigned to the router, the clients, the engines and the driver."""
+
     router: int
     router_siblings: list[int]
     clients: list[int]
@@ -23,7 +26,7 @@ class Allocation:
 
 
 def parse_cpu_list(text: str) -> list[int]:
-    """Parse a kernel CPU list such as "200-203,210"."""
+    """CPUs named by a list such as 0-3,8."""
     cpus: list[int] = []
     for part in text.strip().split(","):
         low, _, high = part.partition("-")
@@ -34,14 +37,14 @@ def parse_cpu_list(text: str) -> list[int]:
 
 
 def thread_siblings(cpu: int) -> list[int]:
-    """Return the hardware threads of `cpu`'s core, `cpu` included."""
+    """Hardware threads that share a core with a CPU, the CPU included."""
     return parse_cpu_list(
         Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list").read_text()
     )
 
 
 def allocate(cpus: list[int], siblings: list[int], clients: int, engines: int) -> Allocation:
-    """Assign the router, idle siblings, clients, engines and the driver to CPUs."""
+    """Assign the first CPU to the router, leave its sibling threads idle and share the rest."""
     router = cpus[0]
     router_siblings = [cpu for cpu in siblings if cpu != router]
     idle = set(router_siblings) & set(cpus)
@@ -62,6 +65,8 @@ def allocate(cpus: list[int], siblings: list[int], clients: int, engines: int) -
 
 
 def pinned(cpu: int) -> Callable[[], None]:
+    """Child setup hook that pins the process to one CPU and terminates it when the driver dies."""
+
     def setup() -> None:
         if LIBC.prctl(PR_SET_PDEATHSIG, int(signal.SIGTERM), 0, 0, 0) != 0:
             raise OSError(ctypes.get_errno(), "prctl(PR_SET_PDEATHSIG) failed")
@@ -71,17 +76,19 @@ def pinned(cpu: int) -> Callable[[], None]:
 
 
 def proc_cpu_seconds(stat_text: str) -> float:
-    """Return utime + stime seconds from one /proc/<pid>/stat text."""
+    """User and system CPU seconds from the text of /proc/<pid>/stat."""
+    # utime and stime are fields 14 and 15 of /proc/<pid>/stat, at 11 and 12 after the comm field.
     values = stat_text[stat_text.rindex(")") + 1 :].split()
     return (int(values[11]) + int(values[12])) / os.sysconf("SC_CLK_TCK")
 
 
 def proc_seconds(pid: int) -> float:
+    """User and system CPU seconds used by a process."""
     return proc_cpu_seconds(Path(f"/proc/{pid}/stat").read_text())
 
 
 def cpu_times(proc_stat_text: str, cpu: int) -> dict[str, int]:
-    """Return busy, irq and total ticks of one CPU from /proc/stat text."""
+    """Busy, interrupt and total ticks of one CPU from the text of /proc/stat."""
     name = f"cpu{cpu}"
     for line in proc_stat_text.splitlines():
         values = line.split()

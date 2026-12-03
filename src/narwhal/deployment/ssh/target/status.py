@@ -1,4 +1,4 @@
-"""The deployment status a run publishes."""
+"""Deployment status published to the router hosts."""
 
 from __future__ import annotations
 
@@ -21,16 +21,13 @@ if TYPE_CHECKING:
 
 
 class Status:
-    """The deployment status a run publishes."""
+    """Deployment status of a run and its recorded stage entries."""
 
     def __init__(self, deployment: Deployment) -> None:
         self.deployment = deployment
 
     def publish_status(self) -> list[str]:
-        """Write the run's status beside its record and upload it to every router host.
-
-        Best effort: return a warning for each host that the upload missed.
-        """
+        """Write the deployment status, upload it to each router host and return the warnings."""
         from ...pipeline import run_record
 
         try:
@@ -83,7 +80,7 @@ class Status:
         return warnings
 
     def recorded_entry(self, stage: str, instance: str) -> dict[str, Any]:
-        """Return the run record's entry for `stage` and `instance`."""
+        """Run record entry of a stage instance."""
         from ...pipeline import run_record
 
         entry: dict[str, Any] = run_record.read(self.deployment.directory)["stages"][

@@ -1,4 +1,4 @@
-"""Show the role controller at work: long replies, then long prompts, under the live view."""
+"""The `narwhal dev demo` command, which loads a local fleet until its engines change roles."""
 
 from __future__ import annotations
 
@@ -21,7 +21,6 @@ CONCURRENCY = 8
 REPLY_TOKENS = 200
 PROMPT_TOKENS = 2
 SETTLE_S = 4.0
-# A refused request returns at once; the pause keeps a worker from spinning on refusals.
 RETRY_PAUSE_S = 0.2
 LONG_PROMPT = "Summarise these notes in one word. " + " ".join(
     [
@@ -34,9 +33,10 @@ LONG_PROMPT = "Summarise these notes in one word. " + " ".join(
 
 @dataclass
 class Phase:
+    """Load phase of the demo with its request counts."""
+
     name: str
     max_tokens: int
-    # None sends the built-in short prompts.
     prompt: str | None
     requests: int = 0
     failed: int = 0
@@ -44,7 +44,7 @@ class Phase:
 
 
 class Load:
-    """Two timed phases of concurrent requests, sent from a background thread."""
+    """Demo load that sends long replies and then long prompts at a fixed concurrency."""
 
     def __init__(
         self,
@@ -71,7 +71,7 @@ class Load:
         self._running: tuple[asyncio.AbstractEventLoop, asyncio.Task[Any]] | None = None
 
     def note(self) -> str | None:
-        """Return what the live view says about the load now."""
+        """Progress line of the current phase for the live view."""
         phase = self.current
         if phase is None or phase.started is None:
             return "load finished" if self.done.is_set() else None
@@ -83,7 +83,7 @@ class Load:
         )
 
     def cancel(self) -> None:
-        """Stop the load, ending the requests in flight."""
+        """Stop the load before its phases end."""
         self.cancelled.set()
         if (running := self._running) is not None:
             loop, task = running
@@ -91,10 +91,11 @@ class Load:
                 loop.call_soon_threadsafe(task.cancel)
 
     def settled(self) -> bool:
-        """Whether the load ended long enough ago for its last switches to show."""
+        """Whether the settle time has passed since the load ended."""
         return self.ended is not None and self.clock() - self.ended >= SETTLE_S
 
     async def _phase(self, phase: Phase) -> None:
+        """Send the requests of one phase until its time is up."""
         if (task := asyncio.current_task()) is not None:
             self._running = (asyncio.get_running_loop(), task)
         phase.started = self.clock()
@@ -122,6 +123,7 @@ class Load:
             await asyncio.gather(*(worker(slot) for slot in range(self.concurrency)))
 
     def run(self) -> None:
+        """Run every phase in turn and record when the load ends."""
         try:
             for phase in self.phases:
                 if self.cancelled.is_set():
@@ -149,10 +151,7 @@ def run(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
-    """Send long replies, then long prompts, to a launched instance.
-
-    Return what the load sent and the roles it left.
-    """
+    """Load the fleet under the live view and report the requests, role switches and final split."""
     if not seconds > 0 or concurrency < 1:
         raise ValueError("--phase-seconds and --concurrency must be positive")
     config = lifecycle.instance(root)

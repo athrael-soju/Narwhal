@@ -1,8 +1,4 @@
-"""Hash a checkpoint's files, and fingerprint their file status, with the standard library.
-
-Discovery runs this module's source on each engine host, so it imports only the standard
-library.
-"""
+"""Checkpoint manifest and file digests of a model directory."""
 
 from __future__ import annotations
 
@@ -14,33 +10,22 @@ import sys
 from pathlib import Path
 
 EXCLUDED_PATHS = ("README.md", ".cache/huggingface/**")
-# The prefix of the error line `main` writes when inspection fails.
 FAILURE = "Checkpoint inspection failed: "
 
 
 def json_digest(value: object) -> str:
-    """Return the SHA-256 of the compact, key-sorted JSON encoding of `value`."""
+    """SHA-256 of a value in canonical JSON."""
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
 
 
 def file_status(relative: str, info: os.stat_result) -> list:
-    """Return the status fields that change when a file's content is rewritten or replaced.
-
-    Writing a file changes its modification and change times, replacing it changes its inode,
-    and only a change of the system clock sets a change time back.
-    """
+    """Size, inode and timestamps that identify one version of a file."""
     return [relative, info.st_size, info.st_ino, info.st_mtime_ns, info.st_ctime_ns]
 
 
 def _files(root: Path, *, contained: bool) -> list[tuple[str, Path]]:
-    """Return the checkpoint files under `root` in path order, as relative names and paths.
-
-    With `contained`, every entry must resolve inside `root` through relative links only, both
-    on the host and as a mount of `root` alone resolves them, so a symbolic link cannot name a
-    file that a container mount of `root` would not serve.
-    """
     root = root.resolve(strict=True)
     if not root.is_dir() or not (root / "config.json").is_file():
         raise ValueError("checkpoint directory needs config.json")
@@ -55,7 +40,6 @@ def _files(root: Path, *, contained: bool) -> list[tuple[str, Path]]:
             raise ValueError(f"checkpoint entry is not a regular file: {relative}")
         if contained and not path.resolve().is_relative_to(root):
             raise ValueError(f"checkpoint entry resolves outside the model directory: {relative}")
-        # A container resolves an absolute target under its mount point, not the host path.
         if contained and path.is_symlink() and os.path.isabs(os.readlink(path)):
             raise ValueError(f"checkpoint entry links to an absolute path: {relative}")
         if contained and not _inside_mount(root, relative.parts):
@@ -69,11 +53,6 @@ def _files(root: Path, *, contained: bool) -> list[tuple[str, Path]]:
 
 
 def _inside_mount(root: Path, parts: tuple[str, ...]) -> bool:
-    """Whether a path stays inside `root` when `root` is mounted alone, as at /model.
-
-    The walk resolves each relative link target against the mount root, so a link that
-    climbs above the directory fails even when its host path comes back inside it.
-    """
     pending = list(parts)
     resolved: list[str] = []
     links = 0
@@ -91,6 +70,7 @@ def _inside_mount(root: Path, parts: tuple[str, ...]) -> bool:
         if path.is_symlink():
             links += 1
             target = os.readlink(path)
+            # Linux follows at most 40 symbolic links in one path.
             if links > 40 or os.path.isabs(target):
                 return False
             resolved.pop()
@@ -99,11 +79,7 @@ def _inside_mount(root: Path, parts: tuple[str, ...]) -> bool:
 
 
 def hash_regular_file(path: Path, relative: str) -> tuple[str, list]:
-    """Hash the regular file at `path`, returning its SHA-256 and its file status.
-
-    The file is opened without blocking and its type read from the open descriptor, so a
-    FIFO or device swapped in after a directory scan fails instead of blocking the read.
-    """
+    """SHA-256 and status of a file that stayed unchanged while it was read."""
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as source:
         before = os.fstat(source.fileno())
@@ -120,11 +96,7 @@ def hash_regular_file(path: Path, relative: str) -> tuple[str, list]:
 
 
 def inspect_checkpoint(root: Path, *, contained: bool = True) -> dict:
-    """Return a stable content manifest for the files served from a model directory.
-
-    `contained` refuses an entry that resolves outside `root`; a native launch, which reads
-    Hugging Face snapshot links into the cache, passes False.
-    """
+    """Manifest of a model directory with the digest of every file."""
     files = []
     statuses = []
     for relative, path in _files(root, contained=contained):
@@ -143,20 +115,19 @@ def inspect_checkpoint(root: Path, *, contained: bool = True) -> dict:
 
 
 def checkpoint_status(root: Path, *, contained: bool = True) -> str:
-    """Return the status fingerprint of the files `inspect_checkpoint` hashes, reading none."""
+    """Digest of the file statuses of a model directory."""
     return json_digest(
         [file_status(relative, path.stat()) for relative, path in _files(root, contained=contained)]
     )
 
 
 def main() -> int:
+    """Print the checkpoint manifest of the model directory named on standard input."""
     try:
         inputs = json.load(sys.stdin)
-        # Discovery inspects the directory that a container engine mounts.
         result = inspect_checkpoint(
             Path(inputs["model_dir"]), contained=not inputs.get("follow_links", False)
         )
-        # File status holds host-local inode numbers and times.
         del result["status_sha256"]
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"{FAILURE}{error}", file=sys.stderr)

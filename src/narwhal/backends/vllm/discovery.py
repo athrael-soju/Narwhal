@@ -1,3 +1,5 @@
+"""Runtime settings of a vLLM launch, derived from the discovered image and model."""
+
 from __future__ import annotations
 
 import re
@@ -13,15 +15,13 @@ from .plan import GGUF_PLUGIN_PINS
 IMAGE_PACKAGES = r"vllm|torch|nixl|nixl-rocm"
 GGUF_PLUGIN = "vllm-gguf-plugin"
 DEFAULT_ARGS = ["--gpu-memory-utilization", "0.9", "--enforce-eager"]
-# A GGUF file reads its Hugging Face configuration and tokenizer from the model directory.
 GGUF_ARGS = (("--load-format", "gguf"), ("--hf-config-path", MODEL_MOUNT))
-# A GGUF file holds the language model. This flag leaves out a multimodal model's encoders.
 LANGUAGE_MODEL_ONLY = "--language-model-only"
-# Every engine must accept the same request inputs, so this choice applies to the whole fleet.
 FLEET_SETTINGS = frozenset({"LANGUAGE_MODEL_ONLY"})
 
 
 def runtime(observed: dict, setting: Callable[[str, str], str]) -> dict:
+    """Runtime settings for the discovered image, model and launch settings."""
     dtype, context_length, args, environment, overrides = discovered_settings(
         observed, setting, DEFAULT_ARGS
     )
@@ -74,6 +74,7 @@ def runtime(observed: dict, setting: Callable[[str, str], str]) -> dict:
 
 
 def sequence_limit(runtime: dict) -> int:
+    """Maximum concurrent sequences in the runtime settings."""
     if "max_sequences" not in runtime:
         raise ValueError("runtime.max_sequences is required")
     return int(runtime["max_sequences"])

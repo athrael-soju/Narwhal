@@ -1,16 +1,4 @@
-"""Count client errors through the shipped HAProxy configuration across router takeovers.
-
-The check starts two simulated engines, a router pair on one lease, and HAProxy in Docker
-with `deploy/ha/haproxy.cfg`. It offers open-loop Poisson load through HAProxy and stops the
-active router with a signal. It restarts that router on the same port as a standby of the
-other router. The restart comes as soon as the router exits, or `--restart-after` seconds
-after the new holder is ready. With `--both`, it also stops the standby with SIGTERM and
-restarts both routers at once, each a standby of the other.
-
-It prints one JSON report. It exits 1 in any of three cases. A client request got a status
-other than 200 or 429. A stream that started after the signal did not complete. Both
-routers reported ready at once.
-"""
+"""Check of client errors through the shipped HAProxy configuration across router takeovers."""
 
 from __future__ import annotations
 
@@ -30,6 +18,18 @@ from collections.abc import Callable
 from pathlib import Path
 
 import httpx
+
+DESCRIPTION = (
+    "Count client errors through the shipped HAProxy configuration across router takeovers. Start "
+    "two simulated engines, a router pair on one lease and HAProxy in Docker with "
+    "deploy/ha/haproxy.cfg. Offer open-loop Poisson load through HAProxy and stop the active "
+    "router with a signal. Restart that router on the same port as a standby of the other router, "
+    "as soon as it exits or --restart-after seconds after the new holder is ready. With --both, "
+    "also stop the standby with SIGTERM and restart both routers at once, each a standby of the "
+    "other. Print one JSON report. Exit 1 when a client request got a status other than 200 or "
+    "429, when a stream did not complete, or when both routers reported ready at once. A stream "
+    "that started before a SIGKILL may fail."
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
@@ -61,13 +61,12 @@ SHAPE = Shape(
     ttft_slo_s=10.0,
     tpot_slo_s=1.0,
 )
-# Statuses a takeover may return: 200, and 429 from admission of the held requests.
 ACCEPTED = {200, 429}
 POLL_S = 0.02
 
 
 def haproxy_config(text: str, port: int, routers: dict[str, int]) -> str:
-    """Return the shipped configuration as `narwhal deploy` renders it."""
+    """Shipped HAProxy configuration rendered for the local routers, with request logging."""
     addresses = (f"127.0.0.1:{routers['router-a']}", f"127.0.0.1:{routers['router-b']}")
     rendered = balancer.render(text, f"127.0.0.1:{port}", addresses)
     logging = "defaults\n    log global\n    option httplog"
@@ -78,7 +77,7 @@ def haproxy_config(text: str, port: int, routers: dict[str, int]) -> str:
 
 
 class Routers:
-    """The router pair's processes, one per name, restarted on the same port."""
+    """Router pair on one lease, run as local processes."""
 
     def __init__(
         self, out: Path, ports: dict[str, int], lease_ttl: float, takeover_after: int
@@ -91,9 +90,11 @@ class Routers:
         self.starts: Counter[str] = Counter()
 
     def url(self, name: str) -> str:
+        """Local URL of a router."""
         return f"http://127.0.0.1:{self.ports[name]}"
 
     def start(self, name: str, standby_of: str | None) -> subprocess.Popen:
+        """Start a router process as the holder or as a standby of the other router."""
         self.starts[name] += 1
         tag = f"{name}-{self.starts[name]}"
         argv = [
@@ -135,7 +136,7 @@ class Routers:
 
 
 class Timeline:
-    """Each router's `/ready` answers, polled directly, as (time, name, state) changes."""
+    """Readiness history of both routers, polled during the check."""
 
     def __init__(self, routers: Routers) -> None:
         self.routers = routers
@@ -143,6 +144,7 @@ class Timeline:
         self.state: dict[str, str] = {}
 
     async def poll(self, http: httpx.AsyncClient, stop: asyncio.Event) -> None:
+        """Record each change in a router's /ready answer until stopped."""
         while not stop.is_set():
             for name in self.routers.ports:
                 try:
@@ -159,7 +161,7 @@ class Timeline:
             await asyncio.sleep(POLL_S)
 
     def both_ready(self) -> list[float]:
-        """Return each moment at which both routers answered `/ready` with HTTP 200."""
+        """Times at which both routers reported ready at once."""
         state: dict[str, str] = {}
         moments = []
         for moment, name, value in self.events:
@@ -171,6 +173,7 @@ class Timeline:
         return moments
 
     def first(self, name: str, after: float, predicate: Callable[[str], bool]) -> float | None:
+        """Time of a router's first state after a moment that satisfies the predicate."""
         for moment, router, state in self.events:
             if router == name and moment >= after and predicate(state):
                 return moment
@@ -178,6 +181,7 @@ class Timeline:
 
 
 async def wait_ready(http: httpx.AsyncClient, url: str, timeout: float) -> None:
+    """Wait until a URL answers /ready with HTTP 200."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -190,7 +194,7 @@ async def wait_ready(http: httpx.AsyncClient, url: str, timeout: float) -> None:
 
 
 async def wait_standby(http: httpx.AsyncClient, url: str, timeout: float) -> None:
-    """Wait until a standby answers `/ready` with its shadowing refusal."""
+    """Wait until a router reports that it shadows the holder."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -204,6 +208,7 @@ async def wait_standby(http: httpx.AsyncClient, url: str, timeout: float) -> Non
 
 
 async def wait_exit(process: subprocess.Popen, timeout: float) -> None:
+    """Wait until a router process exits."""
     deadline = time.monotonic() + timeout
     while process.poll() is None:
         if time.monotonic() > deadline:
@@ -214,7 +219,7 @@ async def wait_exit(process: subprocess.Popen, timeout: float) -> None:
 async def offer(
     http: httpx.AsyncClient, base: str, rate: float, duration: float, seed: int
 ) -> list[dict]:
-    """Offer open-loop Poisson load and return one row per request."""
+    """Send open-loop Poisson load and return one row for each request."""
     requests = max(1, round(rate * duration))
     bodies = client_bodies(SHAPE.input_tokens, SHAPE.output_tokens, requests, 1, 0)
     arrivals = random.Random(seed)
@@ -237,12 +242,13 @@ async def offer(
 
 
 def haproxy_lines(name: str) -> list[str]:
+    """Request log lines of the HAProxy container."""
     logs = subprocess.run(["docker", "logs", name], capture_output=True, text=True, check=False)
     return [line for line in (logs.stdout + logs.stderr).splitlines() if " narwhal" in line]
 
 
 async def wait_holder(http: httpx.AsyncClient, routers: Routers, names: list[str]) -> str:
-    """Wait until one of `names` answers `/ready` with HTTP 200 and return its name."""
+    """Wait for one of the named routers to become ready and return its name."""
     deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
         for name in names:
@@ -256,7 +262,7 @@ async def wait_holder(http: httpx.AsyncClient, routers: Routers, names: list[str
 
 
 async def current_holder(http: httpx.AsyncClient, routers: Routers) -> str:
-    """Return the one router that answers `/ready` with HTTP 200, refusing two holders."""
+    """Wait for the lease holder and return its name, failing when both routers answer ready."""
     deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
         ready = []
@@ -280,12 +286,10 @@ async def takeovers(
     routers: Routers,
     timeline: Timeline,
 ) -> list[dict]:
-    """Stop the active router once per takeover and return each takeover's record."""
+    """Stop the active router the requested number of times and return a record of each takeover."""
     records = []
     await asyncio.sleep(args.warmup)
     for _ in range(args.takeovers):
-        # Under load the standby can take the lease during the warmup. Stop whichever router holds
-        # it at this moment, not the one that started as the primary.
         active = await current_holder(http, routers)
         standby = "router-b" if active == "router-a" else "router-a"
         old = routers.processes[active]
@@ -313,8 +317,6 @@ async def takeovers(
             await wait_exit(old, 60.0)
             record["exited_s"] = round(time.time() - signalled, 3)
             routers.start(active, standby_of=standby)
-        # A SIGTERM process answers as the holder until it starts shutting down, so only a
-        # killed or restarted router is a candidate.
         candidates = [standby]
         if args.restart_after is None or args.signal == "KILL":
             candidates.append(active)
@@ -346,6 +348,7 @@ async def takeovers(
 
 
 def window_of(row: dict, records: list[dict], span: float) -> int | None:
+    """Index of the takeover whose window holds the start of a request."""
     for index, record in enumerate(records):
         if record["signalled_at"] - 1.0 <= row["started_at"] <= record["signalled_at"] + span:
             return index
@@ -353,6 +356,7 @@ def window_of(row: dict, records: list[dict], span: float) -> int | None:
 
 
 async def run(args: argparse.Namespace) -> int:
+    """Run the check, write the report and return 1 for a client error or two ready routers."""
     out = args.out.resolve()
     out.mkdir(mode=0o700, parents=True)
     engine_processes: list[subprocess.Popen] = []
@@ -472,7 +476,6 @@ async def run(args: argparse.Namespace) -> int:
         "statuses": dict(statuses),
         "takeovers": records,
         "errors": errors,
-        # Moments, in seconds after the first signal, at which both routers reported ready.
         "both_ready": [
             round(moment - records[0]["signalled_at"], 3) for moment in timeline.both_ready()
         ]
@@ -495,36 +498,82 @@ async def run(args: argparse.Namespace) -> int:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    options = argparse.ArgumentParser(description=__doc__)
-    options.add_argument("--config", type=Path, default=SHIPPED_CONFIG)
-    options.add_argument("--image", default=DEFAULT_IMAGE)
-    options.add_argument("--out", type=Path, required=True)
-    options.add_argument("--rate", type=float, default=2.0, help="requests per second")
-    options.add_argument("--takeovers", type=int, default=2)
-    options.add_argument("--signal", choices=("TERM", "KILL"), default="TERM")
+    """Parsed options of the takeover check."""
+    options = argparse.ArgumentParser(description=DESCRIPTION)
+    options.add_argument(
+        "--config",
+        type=Path,
+        default=SHIPPED_CONFIG,
+        help="HAProxy configuration file (default: deploy/ha/haproxy.cfg of the checkout)",
+    )
+    options.add_argument(
+        "--image",
+        default=DEFAULT_IMAGE,
+        help="HAProxy image (default: %(default)s)",
+    )
+    options.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="directory for the logs, the report and the request rows. Must not exist",
+    )
+    options.add_argument(
+        "--rate", type=float, default=2.0, help="offered requests per second (default: %(default)s)"
+    )
+    options.add_argument(
+        "--takeovers",
+        type=int,
+        default=2,
+        help="number of takeovers (default: %(default)s)",
+    )
+    options.add_argument(
+        "--signal",
+        choices=("TERM", "KILL"),
+        default="TERM",
+        help="signal that stops the active router (default: %(default)s)",
+    )
     options.add_argument(
         "--restart-after",
         type=float,
-        help="seconds after the new holder is ready before the stopped router restarts "
-        "(default: restart it as soon as it exits)",
+        help="seconds between the readiness of the new holder and the restart of the stopped "
+        "router (default: restart when the router exits)",
     )
     options.add_argument(
         "--both",
         action="store_true",
-        help="also stop the standby with SIGTERM, then restart both routers at once, each a "
+        help="also stop the standby with SIGTERM and restart both routers at once, each a "
         "standby of the other",
     )
-    options.add_argument("--warmup", type=float, default=5.0)
-    options.add_argument("--interval", type=float, default=12.0, help="seconds between takeovers")
-    options.add_argument("--lease-ttl", type=float, default=5.0)
+    options.add_argument(
+        "--warmup",
+        type=float,
+        default=5.0,
+        help="seconds of load before the first takeover (default: %(default)s)",
+    )
+    options.add_argument(
+        "--interval",
+        type=float,
+        default=12.0,
+        help="seconds between takeovers (default: %(default)s)",
+    )
+    options.add_argument(
+        "--lease-ttl",
+        type=float,
+        default=5.0,
+        help="lease TTL of the routers in seconds (default: %(default)s)",
+    )
     options.add_argument(
         "--takeover-after",
         type=int,
         default=4,
-        help="failed probes, 0.25 s apart, before the standby takes over. Raise it to "
-        "delay the new holder's readiness after a SIGTERM",
+        help="failed probes before the standby takes over (default: %(default)s)",
     )
-    options.add_argument("--seed", type=int, default=1)
+    options.add_argument(
+        "--seed",
+        type=int,
+        default=1,
+        help="seed of the Poisson arrivals (default: %(default)s)",
+    )
     args = options.parse_args(argv)
     if args.both and args.restart_after is not None:
         options.error("--both restarts both routers at once; drop --restart-after")
@@ -532,6 +581,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the takeover check from the command line."""
     return asyncio.run(run(parse_args(argv)))
 
 

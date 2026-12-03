@@ -1,4 +1,4 @@
-"""Fixtures for the pipeline tests."""
+"""Fixtures for the pipeline tests: a four-stage graph, a fake fleet and runners."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from narwhal.deployment.pipeline.graph import (
     LIVE,
     PRODUCT,
     Fact,
+    Gate,
     Rerun,
     Scope,
     Stage,
@@ -34,20 +35,32 @@ SCOPES = (
     Scope("H", "host", "Once for each host"),
 )
 
-# `fetch` makes the plan for every host. `start` leaves a process and a cache layout on each host.
+FETCH_PLAN = Gate(1, "Fetch plan")
+SERVE = Gate(2, "Serve")
+REPORT = Gate(3, "Report")
+
 STAGES = (
-    Stage("fetch", "W", "Fetching", "gates/01-Fetch-plan.md#fetching", produces=("plan",)),
+    Stage("fetch", "W", "Fetching", "fetch.md#fetching", produces=("plan",), gate=FETCH_PLAN),
     Stage(
         "start",
         "H",
         "Starting",
-        "gates/02-Serve.md#starting",
+        "serve.md#starting",
         ("fetch",),
         ("process", "layout"),
         concurrent=True,
+        gate=SERVE,
     ),
-    Stage("check", "H", "Checking", "gates/02-Serve.md#checking", ("start",)),
-    Stage("report", "W", "Reporting", "gates/03-Report.md#reporting", ("check",), reusable=True),
+    Stage("check", "H", "Checking", "serve.md#checking", ("start",), gate=SERVE),
+    Stage(
+        "report",
+        "W",
+        "Reporting",
+        "report.md#reporting",
+        ("check",),
+        reusable=True,
+        gate=REPORT,
+    ),
 )
 
 FACTS = (
@@ -69,7 +82,7 @@ GRAPH = StageGraph(SCOPES, (), STAGES, FACTS)
 
 
 class Fleet:
-    """Fake two-host fleet with stage actions and a process probe."""
+    """Fake fleet whose stage actions record their calls and write one file each."""
 
     def __init__(self) -> None:
         self.calls: list[str] = []
@@ -81,11 +94,11 @@ class Fleet:
         self.hooks: dict[str, Callable[[StageContext], None]] = {}
 
     def actions(self) -> dict[str, Callable[[StageContext], Outcome]]:
-        """Use the fake action for every stage of `GRAPH`."""
+        """The same recording action for every stage of the graph."""
         return dict.fromkeys(GRAPH.stages, self.act)
 
     def act(self, context: StageContext) -> Outcome:
-        """Run one stage, with its hook or failure."""
+        """Record the call, then fail or return the products of the stage."""
         name = key(context.stage, context.instance)
         self.calls.append(name)
         if hook := self.hooks.get(name):
@@ -104,7 +117,7 @@ class Fleet:
         return Outcome()
 
     def probe(self, instance: str, recorded: Any) -> Any:
-        """Probe a host's live process."""
+        """Process identity that the fleet now holds for a host."""
         found = self.processes.get(instance)
         if isinstance(found, BaseException):
             raise found
@@ -116,8 +129,7 @@ MEMORY = Path("/dev/shm")
 
 @pytest.fixture
 def tmp_path(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
-    """Scratch directory, on tmpfs when available."""
-    # The run record syncs each write to disk, and a sync on the shared build disk takes 50 ms.
+    """Temporary directory, in shared memory when the host has it."""
     if not MEMORY.is_dir():
         yield tmp_path_factory.mktemp("run")
         return
@@ -127,25 +139,25 @@ def tmp_path(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
 
 @pytest.fixture
 def fleet() -> Fleet:
-    """Fresh fake fleet."""
+    """Fake fleet with no calls yet."""
     return Fleet()
 
 
 @pytest.fixture
 def run_dir(tmp_path: Path) -> Path:
-    """Path for a new run directory."""
+    """Path of a run directory that does not exist yet."""
     return tmp_path / "run"
 
 
 @pytest.fixture
 def inputs() -> dict[str, Input]:
-    """Build the inputs for `GRAPH`."""
+    """Inputs for the two input facts of the graph."""
     return {"config": Input.value({"model": "m"}, "fleet.yaml"), "tuning": Input.value(1, "flag")}
 
 
 @pytest.fixture
 def make_runner(fleet: Fleet, run_dir: Path) -> Callable[..., Runner]:
-    """Build runners over `GRAPH` in `run_dir`."""
+    """Factory of runners over the test graph and the fake fleet."""
 
     def make(**options: Any) -> Runner:
         settings: dict[str, Any] = {
@@ -164,7 +176,7 @@ def make_runner(fleet: Fleet, run_dir: Path) -> Callable[..., Runner]:
 
 @pytest.fixture
 def edit_record(run_dir: Path) -> Callable[[Callable[[dict[str, Any]], None]], None]:
-    """Edit and write back the run record in `run_dir`."""
+    """Function that applies a change to the run record on disk."""
 
     def edit(change: Callable[[dict[str, Any]], None]) -> None:
         record = run_record.read(run_dir)
@@ -176,7 +188,7 @@ def edit_record(run_dir: Path) -> Callable[[Callable[[dict[str, Any]], None]], N
 
 @pytest.fixture(scope="session")
 def rich_loaded() -> None:
-    """Load Rich once before any timed test."""
+    """Rich rendering code loaded once for the session."""
     console = Console(file=io.StringIO(), width=120, color_system=None)
     view = progress.View(console, refresh_per_second=0, heading=progress.Heading(), animated=True)
     view.begin(list(GRAPH.stages.values()), {"stages": {}}, {})

@@ -1,4 +1,4 @@
-"""The controller Lease and the transport that refuses writes once it is lost."""
+"""Fencing of the controller writes on its Lease."""
 
 from __future__ import annotations
 
@@ -20,31 +20,34 @@ from .log import log
 
 
 class Leadership(Protocol):
-    """What the controller needs of its Lease: `KubernetesLease`."""
+    """Lease that the controller holds to act as leader."""
 
     @property
     def owned(self) -> bool:
-        """Return whether this controller holds the Lease."""
+        """Whether the controller held the Lease at its last claim or renewal."""
+        ...
 
     def valid(self) -> bool:
-        """Return whether the held Lease is still within its renew deadline."""
+        """Whether the controller holds the Lease and may still act on it."""
+        ...
 
     def claim(self) -> bool:
-        """Try to take the Lease; return whether this controller holds it."""
+        """Take the Lease when it is free, expired or already held by the controller."""
+        ...
 
     def renew(self) -> bool:
-        """Renew the held Lease; return whether it was renewed."""
+        """Extend the Lease held by the controller."""
+        ...
 
 
 class LeaseLost(BaseException):
-    """A write the fence refused."""
+    """Write refused after the controller lost its Lease."""
+
+    pass
 
 
 class FencedTransport(httpx2.BaseTransport):
-    """A transport that sends a request that writes only while `allowed()` holds.
-
-    `allowed()` is checked as each attempt is sent, retries included.
-    """
+    """HTTP transport that refuses writes once the controller Lease is lost."""
 
     def __init__(
         self,
@@ -57,7 +60,7 @@ class FencedTransport(httpx2.BaseTransport):
         self._lost = lost
 
     def handle_request(self, request: httpx2.Request) -> httpx2.Response:
-        """Send `request`, refusing every write once the Lease is lost."""
+        """Send a request, and refuse every method except GET without a valid Lease."""
         if request.method != "GET" and not self._allowed():
             log.error("%s %s refused: the controller Lease is lost", request.method, request.url)
             self._lost()
@@ -65,7 +68,7 @@ class FencedTransport(httpx2.BaseTransport):
         return self._inner.handle_request(request)
 
     def close(self) -> None:
-        """Close the wrapped transport."""
+        """Close the inner transport."""
         self._inner.close()
 
     def __deepcopy__(self, memo: dict[int, Any]) -> FencedTransport:
@@ -81,7 +84,7 @@ def fenced_client(
     transport: httpx2.BaseTransport | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> ApiClient:
-    """Return an API client, as the controller's field manager, whose writes the Lease fences."""
+    """API client whose writes need a valid controller Lease."""
     inner = transport or httpx2.HTTPTransport(
         verify=connection.ssl_context if connection.ssl_context is not None else True,
         trust_env=False,
@@ -96,26 +99,26 @@ def fenced_client(
 
 
 class FencedCluster(cluster_client.ApiCluster):
-    """The target's cluster, reading through `client` and writing through `writer`."""
+    """Cluster that reads through one client and writes through the fenced client."""
 
     def __init__(self, client: ApiClient, writer: ApiClient) -> None:
         super().__init__(client)
         self.writer = writer
 
     def create(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
-        """Create `obj` through the fenced writer."""
+        """Create an object and return it as stored."""
         return self.writer.create(kind, obj)
 
     def apply(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
-        """Server-side apply `obj` through the fenced writer, forcing ownership."""
+        """Create or update an object with server-side apply."""
         return self.writer.apply(kind, obj, force=True)
 
     def patch(
         self, kind: Kind, name: str, operations: Sequence[Mapping[str, Any]]
     ) -> dict[str, Any]:
-        """Patch object `name` through the fenced writer."""
+        """Apply JSON patch operations to an object."""
         return self.writer.patch(kind, name, operations)
 
     def delete(self, kind: Kind, name: str, *, uid: str | None = None) -> bool:
-        """Delete object `name` through the fenced writer, in the background."""
+        """Delete an object in the background and return whether one was deleted."""
         return self.writer.delete(kind, name, propagation=kubernetes_objects.BACKGROUND, uid=uid)

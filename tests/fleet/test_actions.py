@@ -1,4 +1,4 @@
-"""Test that `drain`, `readmit` and `reset` act at the lease holder."""
+"""Tests for the drain, readmit and reset actions and their outcomes."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ JOIN = "/narwhal/engines"
 
 
 def outcomes(document):
-    """List each change as (action, engine, outcome)."""
+    """Action, engine and outcome of each change."""
     return [(c["action"], c["engine"], c["outcome"]) for c in document["changes"]]
 
 

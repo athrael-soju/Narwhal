@@ -1,4 +1,4 @@
-"""`narwhal dev`: exercise a fleet that `narwhal deploy run --target local` runs."""
+"""The `narwhal dev` command: `ask`, `watch` and `demo` on the fleet of a workstation."""
 
 from __future__ import annotations
 
@@ -14,14 +14,14 @@ from typing import Any
 import httpx
 
 from .. import command_results as results
-from ..cli_support import failure
+from ..cli_support import documentation, failure
 from ..deployment.spec.inputs import InputError
 from . import ask, demo, lifecycle, watch
 from . import target as local_target
 
 
 def add_commands(commands: Any) -> None:
-    """Add `narwhal dev` and its subcommands to the root command's subparsers."""
+    """Add `narwhal dev` and its `ask`, `watch` and `demo` commands to the parser."""
     dev = commands.add_parser(
         "dev",
         help="Exercise a fleet that narwhal deploy runs on this workstation",
@@ -29,20 +29,22 @@ def add_commands(commands: Any) -> None:
         "workstation. ask sends prompts through the router of the fleet. watch shows the role and "
         "load of each engine. demo writes the fleet file, starts the fleet if it is not up and "
         "shows roles change under load.",
-        epilog="Documentation: https://athrael-soju.github.io/Narwhal/cli/Dev/",
+        epilog=documentation("reference/cli/dev.md"),
     )
     actions = dev.add_subparsers(dest="action", required=True)
     descriptions = {
-        "ask": "Send one prompt through a launched fleet's router and report the reply, its "
-        "time to first token, its tokens per second and the engines that served it; or send "
-        "--repeat built-in prompts at --concurrency and report the spread.",
-        "watch": "Redraw each engine's role and requests in flight, the time to first token and "
-        "time per output token at the median and the 95th percentile, the throughput and the "
-        "role switches of a launched fleet, from the router's state and metrics.",
-        "demo": "Write the fleet file when the run directory holds none, start the fleet when "
-        "it is not up, then send long replies and then long prompts at --concurrency for "
-        "--phase-seconds each while the live view shows the engines change roles; reports the "
-        "requests each phase sent and failed, the role switches and the final split.",
+        "ask": "Send one prompt through the router of a launched fleet and report the reply and "
+        "the engines that served it. The report holds the time to first token and the tokens per "
+        "second. With --repeat, send that many requests at --concurrency and report the spread.",
+        "watch": "Redraw the role and the requests in flight of each engine of a launched fleet, "
+        "from the state and metrics of the router. Each frame also shows the time to first token "
+        "and the time per output token at the median and the 95th percentile, the throughput and "
+        "the role switches.",
+        "demo": "Send long replies and then long prompts through a local fleet while the live "
+        "view shows the engines change roles. Write the fleet file first when the run directory "
+        "holds none, and start the fleet when it is not up. Each phase sends at --concurrency for "
+        "--phase-seconds. Report the requests that each phase sent and failed, the role switches "
+        "and the final split.",
     }
     for name, description in descriptions.items():
         action = actions.add_parser(name, help=description, description=description)
@@ -51,7 +53,7 @@ def add_commands(commands: Any) -> None:
             "--run",
             type=Path,
             default=local_target.DEFAULT_RUN,
-            help="the fleet's run directory (default: %(default)s)",
+            help="run directory of the fleet (default: %(default)s)",
         )
         if name == "demo":
             action.add_argument(
@@ -64,31 +66,33 @@ def add_commands(commands: Any) -> None:
                 "--phase-seconds",
                 type=float,
                 default=demo.PHASE_SECONDS,
-                help="seconds of long replies, then of long prompts (default: %(default)s)",
+                help="seconds of the long-reply phase and of the long-prompt phase "
+                "(default: %(default)s)",
             )
             action.add_argument(
                 "--model-name",
-                help="when demo writes the fleet file, the served name of the model. Choose one of "
-                "the installed templates whose engines start directly (default: the default "
-                "template's model)",
+                help="served name of the model, from an installed template whose engines start "
+                "directly. Applies when demo writes the fleet file (default: the model of the "
+                "default template)",
             )
             action.add_argument(
                 "--accelerator",
-                help="when demo writes the fleet file, the engine build to download. auto selects "
-                "a build by the host's devices. none keeps the model on the CPU. Another value "
-                "names a build that the template pins (default: auto)",
+                help="engine build to download: auto for a build that fits the devices of the "
+                "host, none to keep the model on the CPU, or the name of a build that the template "
+                "pins. Applies when demo writes the fleet file (default: auto)",
             )
             action.add_argument(
                 "--engine-count",
                 type=int,
-                help="when demo writes the fleet file, the number of engines, from 2 to 8 "
-                "(default: the template's, 4)",
+                help="number of engines, from 2 to 8. Applies when demo writes the fleet file "
+                "(default: the template's count, 4)",
             )
             action.add_argument(
                 "--port-base",
                 type=int,
-                help="when demo writes the fleet file, the TCP port of the router. Engine ports "
-                "start one above it (default: router 18000, engines from 18101)",
+                help="TCP port of the router. Engine ports start one above it. Applies when demo "
+                "writes the fleet file (default: the template's ports, router 18000 and engines "
+                "from 18101)",
             )
         if name in ("watch", "demo"):
             action.add_argument(
@@ -106,7 +110,7 @@ def add_commands(commands: Any) -> None:
             action.add_argument(
                 "--repeat",
                 type=int,
-                help="send this many requests. Each request uses the prompt when one is given, "
+                help="number of requests to send. Each request uses the prompt when one is given, "
                 "and the built-in prompts otherwise",
             )
             action.add_argument(
@@ -124,7 +128,7 @@ def add_commands(commands: Any) -> None:
 
 
 def check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    """Exit through the root `parser` with a usage error for `narwhal dev` values out of range."""
+    """Reject `narwhal dev` arguments that are out of range."""
     if args.action in ("watch", "demo") and not (
         math.isfinite(args.interval) and args.interval > 0
     ):
@@ -141,7 +145,7 @@ def check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -
 
 
 def run(args: argparse.Namespace) -> int:
-    """Run the `narwhal dev` action that `args` names."""
+    """Run the selected `narwhal dev` command and return its exit status."""
     results.set_operation("dev " + args.action)
     root = args.run.expanduser().absolute()
     results.set_data({"run": str(root)})
@@ -217,7 +221,7 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _demo(root: Path, args: argparse.Namespace) -> dict:
-    """Write the fleet file if there is none, start the fleet if it is down, run the demo load."""
+    """Write the fleet file and start the fleet when needed, then run the demo."""
     path = root / local_target.FLEET_FILE
     fields = {
         field: value
@@ -240,7 +244,6 @@ def _demo(root: Path, args: argparse.Namespace) -> dict:
             ]
         )
     fleet = local_target.load(path)
-    # The recorded phase stays `ready` after the processes end, so the live status decides.
     if not local_target.prepared(fleet, root) or lifecycle.status(root)["status"] != "ready":
         print("starting the fleet ...", file=sys.stderr, flush=True)
         local_target.run(fleet, root)

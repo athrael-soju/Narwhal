@@ -50,3 +50,4 @@ narwhal-fleet.yaml
 narwhal-fleet-secrets.yaml
 ssh.known_hosts
 local/
+

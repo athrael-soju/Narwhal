@@ -1,4 +1,4 @@
-"""Test `narwhal-engine` arguments, exit status and refusals."""
+"""Tests for the narwhal-engine command and its exit codes."""
 
 from __future__ import annotations
 
@@ -85,7 +85,7 @@ def test_an_action_fails_with_status_2_when_its_run_does_not_load(tmp_path, caps
 
 
 def run_main(argv):
-    """Run `main` and return its exit status."""
+    """Exit code of narwhal-engine for the given arguments."""
     try:
         return main(argv)
     except SystemExit as exit_:
@@ -137,7 +137,7 @@ def test_json_format_reports_a_refused_check_as_invalid_input(prepared_kubernete
 
 @pytest.fixture
 def sglang_record(record):
-    """SGLang launch record without cache events."""
+    """Launch record of an SGLang engine."""
     return with_settings(
         record,
         {

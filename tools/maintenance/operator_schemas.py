@@ -1,12 +1,4 @@
-"""Write the Prometheus Operator schemas `make chart-check` checks the chart's monitors against.
-
-`python tools/maintenance/operator_schemas.py <directory>` downloads the CRDs of the pinned
-Prometheus Operator release and checks them against the SHA-256 pinned here. It writes each
-CRD version's schema as kubeconform reads it, to `<directory>/<group>/<kind>_<version>.json`.
-A download already in the directory is kept only while its SHA-256 equals the pinned one.
-
-The schemas refuse a field the CRD does not name, as the API server prunes or refuses it.
-"""
+"""Download of the pinned Prometheus Operator CRDs and their schemas for kubeconform."""
 
 from __future__ import annotations
 
@@ -23,6 +15,14 @@ from typing import Any
 
 import yaml
 
+DESCRIPTION = (
+    "Write the kubeconform schema of each served CRD version of the pinned Prometheus Operator "
+    "release. make chart-check validates the monitors of the chart against the schemas. Download "
+    "the CRDs of the release, check them against the pinned SHA-256 and write each schema to "
+    "<directory>/<group>/<kind>_<version>.json. Reuse a download in the directory when its "
+    "SHA-256 equals the pinned one. Each schema refuses a field that the CRD does not name."
+)
+
 VERSION = "v0.95.2"
 URL = (
     "https://github.com/prometheus-operator/prometheus-operator/releases/download/"
@@ -33,18 +33,22 @@ BUNDLE = f"prometheus-operator-{VERSION}-crds.yaml"
 
 
 class Loader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):  # type: ignore[misc]
-    """YAML 1.1 reads a bare `=`, an enum value of the CRDs, as its value tag. It is a string."""
+    """YAML safe loader that reads the value tag as a string."""
+
+    pass
 
 
+# YAML resolves a bare = to the value tag, which the safe loader does not construct.
 Loader.add_constructor("tag:yaml.org,2002:value", yaml.SafeLoader.construct_yaml_str)
 
 
 def sha256(data: bytes) -> str:
+    """SHA-256 hex digest of the data."""
     return hashlib.sha256(data).hexdigest()
 
 
 def strict(schema: Any) -> Any:
-    """Return `schema` with every object that lists its properties closed to others."""
+    """Copy of a schema that refuses the fields that its objects do not name."""
     if isinstance(schema, list):
         return [strict(item) for item in schema]
     if not isinstance(schema, dict):
@@ -60,7 +64,7 @@ def strict(schema: Any) -> Any:
 
 
 def schemas(documents: Iterable[Any]) -> dict[str, dict]:
-    """Return each served version's schema of the CRDs among `documents`."""
+    """Strict schema of each served CRD version, by kubeconform file name."""
     found = {}
     for document in documents:
         if not isinstance(document, dict) or document.get("kind") != "CustomResourceDefinition":
@@ -76,7 +80,7 @@ def schemas(documents: Iterable[Any]) -> dict[str, dict]:
 
 
 def bundle(directory: Path) -> bytes:
-    """Return the pinned CRDs, read from the directory or downloaded."""
+    """CRD bundle of the pinned release, read from the directory or downloaded and checked."""
     path = directory / BUNDLE
     if path.is_file() and not path.is_symlink():
         data = path.read_bytes()
@@ -92,6 +96,7 @@ def bundle(directory: Path) -> bytes:
 
 
 def write(path: Path, data: bytes) -> None:
+    """Write a file atomically."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as pending:
         pending.write(data)
@@ -99,7 +104,7 @@ def write(path: Path, data: bytes) -> None:
 
 
 def install(directory: Path) -> list[Path]:
-    """Write the pinned release's schemas under `directory`, and return their paths."""
+    """Write the schema files into the directory and return their paths."""
     documents = yaml.load_all(bundle(directory), Loader=Loader)
     written = []
     for name, schema in sorted(schemas(documents).items()):
@@ -110,8 +115,11 @@ def install(directory: Path) -> list[Path]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path, help="directory for the schemas")
+    """Run the schema download."""
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
+    parser.add_argument(
+        "directory", type=Path, help="directory that receives the download and the schemas"
+    )
     args = parser.parse_args()
     written = install(args.directory)
     print(f"wrote {len(written)} Prometheus Operator {VERSION} schemas in {args.directory}")

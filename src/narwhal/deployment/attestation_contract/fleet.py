@@ -1,3 +1,5 @@
+"""Router engine contract derived from the attestation sidecars of a fleet."""
+
 from __future__ import annotations
 
 import asyncio
@@ -21,6 +23,7 @@ from .evidence import read_json, write_private_json
 
 
 def finalize_fleet(path: Path) -> EngineContract:
+    """Verify the sidecar attestation of every engine and write the contract to the fleet file."""
     if path.is_symlink():
         raise ValueError("Fleet configuration must be a regular private file")
     fleet = FleetConfig.load(path)
@@ -57,7 +60,6 @@ def finalize_fleet(path: Path) -> EngineContract:
             raise ValueError("Existing router contract differs from the live sidecars")
         return contracts[0]
     raw_fleet["engine_contract"] = contracts[0].fields()
-    # Beside the fleet file, so a run that writes the fleet into its own directory keeps the backup.
     backup = path.with_name(f"{path.stem}.before-attestation-{uuid.uuid4().hex}.json")
     write_private_json(backup, read_json(path))
     temporary = path.with_name(path.name + f".tmp-{uuid.uuid4().hex}")

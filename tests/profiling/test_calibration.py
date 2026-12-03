@@ -1,4 +1,4 @@
-"""Test first-token calibration evidence against the fleet and its running engines."""
+"""Tests for calibration evidence problems, calibration checks and the candidate deadline."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ DELETE = object()
 
 
 def edit(document: dict[str, Any], path: tuple[Any, ...], value: Any) -> None:
-    """Replace the value at `path`, calling `value` on the old one when callable."""
+    """Set, transform or delete the value at a path in a document."""
     *parents, last = path
     node = document
     for part in parents:
@@ -33,13 +33,13 @@ def edit(document: dict[str, Any], path: tuple[Any, ...], value: Any) -> None:
 
 @pytest.fixture
 def cfg(tmp_path):
-    """Two-engine fleet with its calibration file in the test directory."""
+    """Fleet config with a calibration path."""
     return fleet_config(tmp_path, first_token_calibration_path=tmp_path / "calibration.json")
 
 
 @pytest.fixture
 def document(cfg, engines):
-    """Complete calibration of `cfg` against the fake engines."""
+    """Complete calibration document of the fleet."""
     return calibration_document(cfg, engines)
 
 
@@ -103,7 +103,7 @@ def test_evidence_problems_reject_a_group_for_an_engine_outside_the_set(cfg, doc
 
 
 def write(cfg, document) -> None:
-    """Write `document` as the fleet's first-token calibration file."""
+    """Write the calibration file of the fleet."""
     cfg.first_token_calibration_path.write_text(json.dumps(document))
 
 

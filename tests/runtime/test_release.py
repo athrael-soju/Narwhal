@@ -1,4 +1,4 @@
-"""Test the peer release rounds after an engine leaves placement."""
+"""Tests for the schedule of peer release rounds."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from narwhal.runtime.release import PeerRelease, released_engines
 
 
 class Fabric(FabricLifecycle):
-    """Fabric with release rounds at 0 s and 10 s, retried after 5 s."""
+    """Fabric with release rounds at 0 s and 10 s and a 5 s retry."""
 
     release_after_s = (0.0, 10.0)
     release_retry_s = 5.0
@@ -17,7 +17,7 @@ class Fabric(FabricLifecycle):
 
 @pytest.fixture
 def release(clock) -> PeerRelease:
-    """Build a peer release schedule on the manual clock."""
+    """Peer release schedule on the fake clock."""
     return PeerRelease(clock, Fabric())
 
 

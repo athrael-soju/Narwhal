@@ -1,4 +1,4 @@
-"""Check the package boundaries that CONTRIBUTING.md documents: engine terms and import rules."""
+"""Check of the import boundaries between the narwhal packages."""
 
 from __future__ import annotations
 
@@ -17,8 +17,6 @@ ENGINE_TERMS = re.compile(
 )
 TEXT_TOKENS = {tokenize.NAME, tokenize.STRING, getattr(tokenize, "FSTRING_MIDDLE", tokenize.STRING)}
 BACKEND_IMPORT = re.compile(r"^\s*(?:from|import)\s+(?:narwhal|\.+)\.?backends\.\w", re.M)
-# Run where Narwhal is not installed: by an engine image's or a host's Python, as a copied file
-# or as source. Each imports only the standard library, also inside its functions.
 STANDALONE = (
     "backends/sglang/probe_reader.py",
     "backends/sglang/transfer_measure.py",
@@ -32,19 +30,12 @@ STANDALONE = (
     "deployment/launch_engine/verdict.py",
     "deployment/model_host.py",
 )
-# An import at module level loads its module when the importer loads. An import inside a function
-# loads it when the function runs, and one under TYPE_CHECKING never does.
 LOAD, CALL, TYPE = "load", "call", "type"
 
 
 @dataclass(frozen=True)
 class Rule:
-    """Modules under `sources` must not import a module under `forbidden`.
-
-    With `loads`, the rule follows module-level imports transitively, so it holds for every module
-    that importing a source loads. Otherwise it reads each source's own run-time imports.
-    `allowed` names the (importer, imported) pairs the rule accepts.
-    """
+    """Import boundary: modules that must not import, or load, the forbidden modules."""
 
     name: str
     sources: tuple[str, ...]
@@ -94,7 +85,7 @@ RULES = (
 
 @dataclass(frozen=True)
 class Import:
-    """One import statement's target module, the names it takes from it, and when it loads."""
+    """One import of a module, with the time at which it runs."""
 
     module: str
     names: tuple[str, ...]
@@ -102,7 +93,7 @@ class Import:
 
 
 def coupled(path: Path) -> bool:
-    """Return whether `path` imports a backend package or names an engine-specific term."""
+    """Whether a file imports an engine backend or names an engine-specific term."""
     text = path.read_text()
     if BACKEND_IMPORT.search(text):
         return True
@@ -111,7 +102,7 @@ def coupled(path: Path) -> bool:
 
 
 def modules(source: Path) -> dict[str, Path]:
-    """Return each module of the package at `source` by dotted name, packages by their name."""
+    """File of each module under the source directory, by dotted name."""
     found = {}
     for path in sorted(source.rglob("*.py")):
         parts = (source.name, *path.relative_to(source).with_suffix("").parts)
@@ -122,6 +113,7 @@ def modules(source: Path) -> dict[str, Path]:
 
 
 def _type_checking(node: ast.If) -> bool:
+    """Whether an if statement tests TYPE_CHECKING."""
     test = node.test
     return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
         isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
@@ -129,7 +121,7 @@ def _type_checking(node: ast.If) -> bool:
 
 
 def imports(name: str, path: Path, known: dict[str, Path]) -> list[Import]:
-    """Return the imports of module `name` at `path`, with relative ones resolved."""
+    """Imports of a module, each marked as run at load, at call or for type checking."""
     package = name if path.name == "__init__.py" else name.rpartition(".")[0]
     found: list[Import] = []
 
@@ -168,11 +160,12 @@ def imports(name: str, path: Path, known: dict[str, Path]) -> list[Import]:
 
 
 def _under(module: str, prefixes: tuple[str, ...]) -> bool:
+    """Whether a module is one of the prefixes or lies under one."""
     return any(module == prefix or module.startswith(prefix + ".") for prefix in prefixes)
 
 
 def _loaded(module: str, graph: dict[str, list[Import]]) -> dict[str, str]:
-    """Return each module that loading `module` loads, with the module that imports it."""
+    """Modules loaded when a module is imported, each with the module that loads it."""
     seen = {module: ""}
     pending = [module]
     while pending:
@@ -188,7 +181,7 @@ def _loaded(module: str, graph: dict[str, list[Import]]) -> dict[str, str]:
 
 
 def rule_violations(rule: Rule, graph: dict[str, list[Import]]) -> list[str]:
-    """Return a line for each import that breaks `rule`."""
+    """Imports or loads that break a rule."""
     failures: list[str] = []
     for module in sorted(name for name in graph if _under(name, rule.sources)):
         if rule.loads:
@@ -211,7 +204,7 @@ def rule_violations(rule: Rule, graph: dict[str, list[Import]]) -> list[str]:
 
 
 def standalone_violations(path: Path) -> list[str]:
-    """Return each import of `path` that the standard library does not provide."""
+    """Imports of a file from outside the standard library."""
     failures: list[str] = []
     for node in ast.walk(ast.parse(path.read_text(), str(path))):
         if isinstance(node, ast.Import):
@@ -229,7 +222,7 @@ def standalone_violations(path: Path) -> list[str]:
 
 
 def subpackage_violations(graph: dict[str, list[Import]], known: dict[str, Path]) -> list[str]:
-    """Return each name imported from a subpackage module that does not define it."""
+    """Imports of a name from a nested module that does not define it."""
     defined: dict[str, set[str]] = {}
     failures: list[str] = []
     for module, items in sorted(graph.items()):
@@ -248,6 +241,7 @@ def subpackage_violations(graph: dict[str, list[Import]], known: dict[str, Path]
 
 
 def _definitions(path: Path) -> set[str]:
+    """Names defined at the top level of a file."""
     names = set()
     for node in ast.parse(path.read_text(), str(path)).body:
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
@@ -260,7 +254,7 @@ def _definitions(path: Path) -> set[str]:
 
 
 def violations(source: Path = SOURCE) -> list[str]:
-    """Return a line for each boundary that the package at `source` breaks."""
+    """Every boundary violation under the source directory."""
     known = modules(source)
     graph = {name: imports(name, path, known) for name, path in known.items()}
     root = source.parent
@@ -286,7 +280,7 @@ def violations(source: Path = SOURCE) -> list[str]:
 
 
 def main(source: Path = SOURCE) -> int:
-    """Print each boundary that the package at `source` breaks, and return 1 if there is one."""
+    """Print the boundary violations and return 1 when there are any."""
     failures = violations(source)
     for line in failures:
         print(line, file=sys.stderr)

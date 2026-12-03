@@ -1,4 +1,4 @@
-"""A `NarwhalFleet` for tests and the chart end-to-end run, and the fleets the CRD refuses."""
+"""NarwhalFleet documents for the tests, and the changes that the API server refuses."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ HAPROXY_IMAGE = "registry.example/haproxy@sha256:" + "c" * 64
 
 
 def fleet() -> dict:
+    """Valid NarwhalFleet with the required fields."""
     return {
         "apiVersion": fleet_resource.API_VERSION,
         "kind": fleet_resource.KIND,
@@ -94,6 +95,7 @@ VOLUMES = (
 
 
 def full_fleet() -> dict:
+    """Valid NarwhalFleet with every optional field set."""
     document = fleet()
     spec = document["spec"]
     engines = spec["engines"]
@@ -139,7 +141,7 @@ FETCHES = (
 
 
 def ssh_section(*, full: bool = False) -> dict:
-    """Return the `spec.ssh` of a router pair on two hosts."""
+    """SSH section of a fleet, with its optional fields on request."""
     section: dict = {
         "knownHosts": "config/ssh.known_hosts",
         "secretsFile": "config/fleet-secrets.yaml",
@@ -180,16 +182,19 @@ def ssh_section(*, full: bool = False) -> dict:
 
 
 def changed(change: Callable[[dict], object]) -> dict:
+    """Copy of the valid fleet with one change applied."""
     document = copy.deepcopy(fleet())
     change(document)
     return document
 
 
 def _host(path: str, kind: str = "Directory") -> Callable[[dict], object]:
+    """Change that mounts the model from a host path."""
     return lambda d: _engines(d).update(modelVolume={"hostPath": {"path": path, "type": kind}})
 
 
 def _launch(name: str, value: str = "x") -> Callable[[dict], object]:
+    """Change that adds a launch variable."""
     return lambda d: _engines(d)["launch"].append({"name": name, "value": value})
 
 
@@ -203,7 +208,7 @@ def _volume(document: dict) -> dict:
 
 @dataclass(frozen=True)
 class Refusal:
-    """A change the API server refuses at `field`."""
+    """Change to the valid fleet with the field and the check that refuse it."""
 
     change: Callable[[dict], object]
     field: str
@@ -212,6 +217,7 @@ class Refusal:
 
 
 def _rule(change: Callable[[dict], object], field: str, message: str) -> Refusal:
+    """Refusal by a validation rule with its message."""
     return Refusal(change, field, "rule", message)
 
 
@@ -220,7 +226,7 @@ _LAUNCH_SET = (
     "engines.apiKeySecret or controlTokenSecret"
 )
 _SYSTEM = "must not be or lie in a node's system, kubelet or container runtime directory"
-_DOTS = "must not hold a . or .. segment"
+_DOTS = "must not contain a . or .. segment"
 _HOST_PATH = "spec.engines.modelVolume.hostPath.path"
 
 REFUSED: dict[str, Refusal] = {
@@ -237,7 +243,7 @@ REFUSED: dict[str, Refusal] = {
     "another fleet name": _rule(
         lambda d: d["metadata"].update(name="second"),
         "",
-        "a namespace holds one NarwhalFleet, and it is named fleet",
+        "a namespace has one NarwhalFleet, and it is named fleet",
     ),
     "two model volume sources": _rule(
         lambda d: _volume(d).update(hostPath={"path": "/models", "type": "Directory"}),
@@ -392,7 +398,7 @@ _WORDING = {"pattern": "should match", "enum": "Unsupported value"}
 
 
 def refusals(kubectl: Sequence[str], namespace: str = NAMESPACE) -> list[str]:
-    """Apply each refused fleet to a live API server as a server-side dry run."""
+    """Refused cases that the API server accepts or refuses for another reason."""
     failed = []
     for case, refusal in REFUSED.items():
         document = changed(refusal.change)
@@ -411,6 +417,7 @@ def refusals(kubectl: Sequence[str], namespace: str = NAMESPACE) -> list[str]:
 
 
 def _names(refusal: Refusal, stderr: str) -> bool:
+    """Whether the API server's error names the field and the reason of a refusal."""
     field = f"{refusal.field}: " if refusal.field else ""
     reason = refusal.message if refusal.check == "rule" else _WORDING[refusal.check]
     return any(field in line and reason in line for line in stderr.splitlines())
