@@ -1,1 +1,84 @@
+---
+description: Candidate engines, prefill and decode prices, seats, prefill on decode engines and the fields that record each placement.
+---
+
 # Placement
+
+This page explains how the scheduler prices the engines for a request and picks one for prefill and one for decode. For the settings, see [Serving](../reference/configuration/serving.md) and [SLO and role control](../reference/configuration/role-control.md).
+
+## Candidates
+
+The scheduler places each request twice: once for its prefill leg and once for its decode leg. The candidates for a leg are the engines in that role that are available for placement. An engine is unavailable while it is ejected, draining, on hold, changing role or waiting for attestation. See [Engine health](engine-health.md).
+
+The scheduler removes these engines from the candidates when others remain:
+
+- An engine that the role controller holds for a role change.
+- For a decode leg, the engine that ran the prefill of the same request.
+- With engine-held roles, a pair of engines whose handoff path is stale. See [KV handoff](kv-handoff.md).
+
+A new attempt of a request never uses an engine on which an earlier attempt of that request failed.
+
+With router-assigned roles, when no available engine holds a role, any available engine without a pin takes work for that role.
+
+## Prefill price
+
+The prefill price of a request on an engine is the predicted time until that engine finishes the prefill:
+
+```text
+prefill price = resident prefill seconds + prefill seconds of the request + probation penalty
+```
+
+The profile of the engine predicts the prefill seconds from the prompt length. When the engine caches a prefix of the prompt, the profile predicts the shorter time of a prefill that reuses the prefix. See [Prefix residency](prefix-residency.md) and [Profiles and cost models](profiles.md).
+
+A price meets the budget when it is at most `slo.ttft_s`. Among the engines that meet the budget, the scheduler picks the one with the fewest resident decode tokens, then the lowest price.
+
+## Decode price
+
+The decode price is the number of tokens by which an engine would exceed its decode headroom with the request:
+
+```text
+decode price = resident decode tokens + tokens of the request - headroom + probation penalty / slo.tpot_s
+```
+
+The headroom is the largest number of tokens that the profile predicts the engine can hold while each stream stays within `slo.tpot_s`, at the number of streams that the engine would then run. A price meets the budget when it is zero or less.
+
+Among the engines that meet the budget, the scheduler picks the one with the fewest resident prefill tokens, then the one that would use the smallest share of its headroom.
+
+### Decode correction
+
+The router compares the observed interval between output tokens on each engine with the interval that the profile predicts for the same load. It keeps a smoothed ratio of the two for each engine and divides `slo.tpot_s` by it when it computes the headroom. An engine that decodes slower than its profile therefore has less headroom.
+
+`controller.reactive.decode_correction_min` and `controller.reactive.decode_correction_max` bound the ratio. `controller.reactive.decode_correction_alpha` sets how fast it follows new observations, and an interval needs `controller.reactive.decode_correction_min_samples` token gaps to count. An interval in which the engine also ran prefill does not count.
+
+## Requests that fit no engine
+
+When no candidate meets the budget, the scheduler still places the request on the cheapest one and adds 1 to `unserved` in the state. In `predictive` admission mode, the router checks the projected time to first token of the chosen prefill engine and refuses the request before the prefill starts. See [Admission and retries](admission.md).
+
+## Seats
+
+Each engine has a seat limit for each phase:
+
+- **Prefill seats**: The number of prompts of mean length that the engine prefills within `slo.ttft_s`, at least 1. The mean covers the prompts of the last `controller.reactive.window_s`.
+- **Decode seats**: The smaller of the sequence limit that the engine attests and the `decode_max_requests` of its profile.
+
+With `serving.queue_capacity` above zero, a request waits in a queue for its phase until a candidate has a free seat. Each queue serves its requests in arrival order. With no queue, the scheduler places the prefill leg at once. It places the decode leg on an engine with a free seat, or on the engine that frees a seat first when every decode engine is full.
+
+The `seats` object in the state reports the limits of each engine and the mean prompt length.
+
+## Prefill on decode engines
+
+`serving.prefill_on_decode` lets a decode engine run the prefill of a request. A decode engine can lend prefill to a request when all of these are true:
+
+- The engine has no pin, and the role controller does not hold it for a role change.
+- Another decode engine is available.
+- The profile of the engine holds the measured slowdown that prefill causes to its decode streams.
+- The KV tokens on the engine, with the prompt, fit the limit in the profile.
+- Every stream on the engine stays within `slo.tpot_s` with the slowdown.
+- The prefill takes at most the profiled share of the time that the streams have left.
+
+The scheduler uses the prefill engines when one of them meets the budget. It uses the lending decode engines when only they meet the budget. The journal row of the request records the role of the engine that ran the prefill in `prefill_role`.
+
+## What the operator observes
+
+- The journal row of each request holds `prefill_iid`, `decode_iid` and `admission_price`. For a request with a cached prefix, `cache_placement` holds the chosen engine, its cached tokens, the predicted and the cold prefill time, and the engine that the scheduler would have chosen without the cache. See [Request journal](../reference/files/journal.md).
+- `resident`, `load`, `seats` and `unserved` in `GET /narwhal/state` report the requests on each engine, the load of each role, the seat limits and the placements that met no budget. See [State route](../reference/http-api/state.md).
