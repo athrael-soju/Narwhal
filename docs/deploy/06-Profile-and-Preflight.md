@@ -204,6 +204,8 @@ A run calibrates again when the calibration inputs, the profiles, a fabric route
 
 The artifact stays valid when you remove or pin an engine.
 
+A `calibrate` stage that fails with an incomplete calibration resumes on its next attempt in the same run: when the fleet file and `spec.calibration` are unchanged, the attempt passes that calibration as `--calibration-base` and measures only the groups it lacks or did not complete.
+
 To measure only the groups that a previous artifact lacks or did not complete, pass that artifact with `--calibration-base` and the same `--input-tokens` and `--samples`. When an artifact records a length that leaves room for fewer than two output tokens, recalibrate without `--calibration-base`.
 
 ```bash

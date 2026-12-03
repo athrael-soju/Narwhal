@@ -226,8 +226,15 @@ class Measurement:
         values = settings(self.deployment.env)
         work = self.deployment.state_dir(context)
         source = context.outputs("profile") / "host" / "fleet.json"
+        earlier = target_stages.calibration_base(context, values, source)
+        # The calibration grows with the engine count squared: read the base on the state volume.
         args = target_stages.calibrate_args(
-            values, f"{work}/fleet.json", f"{work}/first-token-calibration.json"
+            values,
+            f"{work}/fleet.json",
+            f"{work}/first-token-calibration.json",
+            None
+            if earlier is None
+            else f"{self._state_of(context, earlier)}/first-token-calibration.json",
         )
         self.deployment.gates.narwhal_gate(
             context,

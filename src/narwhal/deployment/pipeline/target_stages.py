@@ -72,8 +72,11 @@ def profile_args(values: Settings, fleet: str, limits: str, backend: str | None)
     return args
 
 
-def calibrate_args(values: Settings, fleet: str, out: str) -> list[str]:
-    """Return the `narwhal-check` command line that calibrates the first-token deadline."""
+def calibrate_args(values: Settings, fleet: str, out: str, base: str | None = None) -> list[str]:
+    """Return the `narwhal-check` command line that calibrates the first-token deadline.
+
+    With `base`, the command measures only the groups that calibration lacks or left incomplete.
+    """
     return [
         "narwhal-check",
         "--fleet",
@@ -87,7 +90,44 @@ def calibrate_args(values: Settings, fleet: str, out: str) -> list[str]:
         f"{values.observation_timeout_s:g}",
         "--calibration-out",
         out,
+        *(() if base is None else ("--calibration-base", base)),
     ]
+
+
+def calibration_base(context: StageContext, values: Settings, fleet: Path) -> Path | None:
+    """Return the attempt directory of this run whose incomplete calibration this one extends.
+
+    It is the latest earlier attempt that calibrated `fleet` unchanged, with the same input
+    lengths and samples, and left an incomplete artifact.
+    """
+    earlier = sorted(
+        (
+            (int(found.name.removeprefix("attempt-")), found)
+            for found in context.directory.parent.glob("attempt-*")
+            if found.name.removeprefix("attempt-").isdecimal()
+        ),
+        reverse=True,
+    )
+    for number, directory in earlier:
+        if number >= context.attempt:
+            continue
+        host = directory / "host"
+        try:
+            ran = (host / "fleet.json").read_bytes()
+            artifact = json.loads((host / "first-token-calibration.json").read_text())
+        except (OSError, ValueError):
+            continue
+        lengths = [int(length) for length in values.input_tokens.split(",")]
+        if (
+            ran == fleet.read_bytes()
+            and isinstance(artifact, dict)
+            and artifact.get("status") == "incomplete"
+            and artifact.get("input_tokens") == lengths
+            and artifact.get("samples_per_group") == values.samples
+        ):
+            return directory
+        return None
+    return None
 
 
 def limits_fleet(
