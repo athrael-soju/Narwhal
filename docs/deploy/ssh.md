@@ -6,7 +6,7 @@ description: Write the fleet file and secrets file for SSH hosts, name the check
 
 Deploy engines, a router or a router pair, and the monitoring stack to hosts that the workstation reaches over SSH, with `narwhal deploy`. Then check the fleet and stop it.
 
-For the shortest path to a serving fleet, see [SSH quick start](../get-started/ssh-quick-start.md). For every option and its default, see [`narwhal deploy`](../reference/cli/deploy.md). For every field of the fleet file, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+For every option and its default, see [`narwhal deploy`](../reference/cli/deploy.md). For every field of the fleet file, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 ## Prerequisites
 
@@ -80,7 +80,7 @@ Each field of the fleet file has a comment above it that names the source of its
 
 ### Keep the secrets file private
 
-The secrets file holds the control token of the routers as `routerToken`, and `engineKey` and `modelToken` when the options asked for them. `init` writes it at mode `0600`. Every later command refuses a secrets file that belongs to another user or that other users can read or write.
+The secrets file holds the control token of the routers as `routerToken`, and `engineKey` and `modelToken` when the options asked for them. `init` writes it at mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access.
 
 For a host that logs in with a password, add the password to the file by hand. For its keys, see [SSH target](../reference/configuration/ssh.md).
 

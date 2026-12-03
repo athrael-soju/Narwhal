@@ -111,7 +111,7 @@ The router refuses to start when the profile store lacks an engine of the fleet 
 narwhal-check --fleet fleet.json --evidence-out preflight-evidence.json
 ```
 
-When every gate passes, the last line is `all gates pass` and the exit status is 0. A failed gate gives exit status 1. `--evidence-out` needs `engine_contract` in the fleet file.
+When every gate passes, the last line starts with `all gates pass` and the exit status is 0. A failed gate gives exit status 1, and so does a skipped gate with `--evidence-out`. `--evidence-out` needs `engine_contract` in the fleet file.
 
 ### Calibrate the first-token deadline
 

@@ -29,14 +29,15 @@ The engine pods run on the host network and add the `IPC_LOCK` capability, which
 The controller builds the engines, the gate Jobs, the router pair and HAProxy from the NarwhalFleet and owns them. The chart installs the rest:
 
 - The NarwhalFleet CustomResourceDefinition, `narwhalfleets.narwhal-inference.com`.
-- The controller Deployment `<release>-controller` with its ServiceAccount, Role and RoleBinding, and a ClusterRole that reads nodes and the CustomResourceDefinition.
+- The controller Deployment `<release>-controller` with its ServiceAccount, ConfigMap, Role and RoleBinding, the Role and RoleBinding `<release>-controller-secrets`, and the ClusterRoles `<namespace>-<release>-narwhal-nodes` and `<namespace>-<release>-narwhal-secret-policy` with their bindings. The ClusterRoles read nodes, the CustomResourceDefinition and the admission policies of the namespace.
 - The admission policies `<namespace>-narwhal` and `<namespace>-narwhal-secrets` with their bindings.
-- The engines' ServiceAccount `<release>-engine`, and the routers' ServiceAccount, Role, RoleBinding and Lease, all named `narwhal-router`.
+- The engines' ServiceAccount, Role and RoleBinding, all named `<release>-engine`, and the routers' ServiceAccount, Role, RoleBinding and Lease, all named `narwhal-router`.
 - The Role `<release>-fleet-editor`, which the chart leaves unbound.
-- The state PersistentVolumeClaim `narwhal-state`.
-- The NetworkPolicy `<release>-routers`.
+- The state PersistentVolumeClaim `narwhal-state`, named by `state.claimName`.
+- The NetworkPolicy `<release>-routers`, unless `networkPolicy.enabled` is `false`.
+- The PodDisruptionBudget `<release>-haproxy`, unless `haproxy.disruptionBudget.enabled` is `false`.
 - Prometheus and Grafana, unless `monitoring.enabled` is `false`. See [Setting up monitoring](../observe/monitoring.md).
-- An `HTTPRoute`, when `gateway.mode` is set. See [Serving through a gateway](gateway.md).
+- The `HTTPRoute` `<release>` and, in the `inferencePool` mode, the `InferencePool` and the endpoint picker, when `gateway.mode` is set. See [Serving through a gateway](gateway.md).
 
 For what the controller does with these objects, see [Kubernetes controller](../concepts/kubernetes-controller.md). For the access rules, see [Security model](../concepts/security.md).
 
@@ -106,7 +107,7 @@ The controller then waits for a NarwhalFleet named `fleet` in the namespace.
 
 ## Grant write access to the fleet
 
-Writing the NarwhalFleet chooses the engine image, and that image receives the engine API key. Write access therefore amounts to read access to every Secret that the fleet names. The Kubernetes `edit` and `admin` roles do not include the NarwhalFleet resource.
+Writing the NarwhalFleet chooses the engine image, and that image receives the engine API key. Write access therefore amounts to read access to every Secret in the namespace. The Kubernetes `edit` and `admin` roles do not include the NarwhalFleet resource.
 
 Bind the Role `<release>-fleet-editor` to each identity that deploys the fleet:
 
@@ -130,7 +131,7 @@ Until the CustomResourceDefinition matches the schema of the controller, the fle
 
 ## Uninstall the chart
 
-`helm uninstall` keeps the state claim, the admission policy `<namespace>-narwhal` and its binding.
+`helm uninstall` keeps the state claim, the router Lease `narwhal-router`, and the admission policy `<namespace>-narwhal` with its binding.
 
 !!! warning
 

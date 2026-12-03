@@ -51,7 +51,7 @@ When no engine of the fleet measures its handoffs, the command stops with an err
 
 ## Derive the cache groups
 
-`cache-groups` reads the launch records and the geometry evidence of every engine and writes `cache-groups.json`. Give `--cache-layout` once for each engine that captures its layout, or `--transfer-record` once for each engine whose handoffs are measured. The command refuses an engine that has the wrong kind of evidence or none.
+`cache-groups` reads the launch records and the geometry evidence of every engine and writes `cache-groups.json`. Give `--cache-layout` once for each engine that captures its layout, or `--transfer-record` once for each engine whose handoffs are measured. The command refuses an engine that has the wrong kind of evidence or none. `cache-groups` requires `--run`, the run directory whose `roles` stage wrote the launch records.
 
 This command groups two engines from their captured layouts:
 
@@ -69,7 +69,7 @@ narwhal deploy cache-groups --config <config directory> --run .narwhal/runs/firs
   --transfer-record engine-2=runs/handoffs/engine-2/transfer.json
 ```
 
-`cache-groups` prints one line for each group in the form `<group>: representative=<role>; roles=<roles>`. `cache-groups` requires `--run`.
+`cache-groups` prints one line for each group in the form `<group>: representative=<role>; roles=<roles>`.
 
 ## Qualify the edges
 

@@ -6,7 +6,7 @@ description: Start a fleet on one machine with narwhal deploy --target local, se
 
 Start two to eight engines and a router on one Linux or WSL2 machine with `narwhal deploy --target local`, send load through the router, then stop the fleet and delete its files.
 
-For the shortest path to a first reply, see [Local quick start](../get-started/local-quick-start.md). For every option and its default, see [`narwhal deploy`](../reference/cli/deploy.md) and [`narwhal dev`](../reference/cli/dev.md).
+For every option and its default, see [`narwhal deploy`](../reference/cli/deploy.md) and [`narwhal dev`](../reference/cli/dev.md).
 
 ## Prerequisites
 
@@ -35,7 +35,7 @@ A dev template pins the model, the engine build, the ports and the role control 
 | `direct-ernie45-03b-v1.json` (default) | ERNIE-4.5-0.3B | 4 | 450 MiB available for each engine |
 | `direct-qwen35-08b-v1.json` | Qwen3.5-0.8B | 4 | 700 MiB available for each engine |
 
-The other installed templates launch vLLM, SGLang or TensorRT-LLM engines on one NVIDIA GPU and need the engine packages that they pin. For those templates and for every template field, see [Local target and dev templates](../reference/configuration/local.md).
+The other installed templates launch vLLM, SGLang or TensorRT-LLM engines on NVIDIA GPUs and need the engine packages that they pin. For those templates and for every template field, see [Local target and dev templates](../reference/configuration/local.md).
 
 ### Write the fleet file
 
@@ -87,7 +87,7 @@ Before the first run, `plan` lists the five stages of a llama.cpp fleet: `packag
 narwhal deploy run --target local
 ```
 
-`run` downloads any pinned file that the run directory lacks, starts the engines and the router, and sends one completion through the router to verify the fleet. With the default ports, its last line is `The fleet is ready at http://127.0.0.1:18000; run <run directory>.`
+`run` downloads any pinned file that the run directory lacks, starts the engines and the router, and sends one completion through the router to verify the fleet. Its last line names the router URL, `http://127.0.0.1:18000` with the default ports.
 
 With the default template and four engines, the first `run` after `init` takes about 2 s on the CPU and about 24 s on an NVIDIA GPU.
 
@@ -99,7 +99,7 @@ When a stage fails, `run` names the stage. Repair the cause and run the command 
 narwhal deploy status --target local
 ```
 
-`status` prints the state of the fleet first, then each stage's state from the run record and whether each engine and the router still runs. For a serving fleet, the first line is `<run directory>: ready`.
+`status` prints the state of the fleet first, then each stage's state from the run record and whether each engine and the router still runs. For a serving fleet, the first line ends in `ready`.
 
 ### Send a request
 

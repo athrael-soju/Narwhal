@@ -41,7 +41,7 @@ Add the user that the deployment logs in as to the `docker` group on each host. 
 
 ### Pass the GPUs to containers
 
-The deployment inspects each engine host from a container that Docker starts with the host's GPUs. On a host with NVIDIA GPUs, install and configure the NVIDIA Container Toolkit.
+The deployment inspects each engine host from a container that Docker starts with the host's GPUs. On a host with NVIDIA GPUs, the deployment starts the container with `docker run --gpus all`, so Docker on the host must accept that option.
 
 On a host with ROCm GPUs, the container receives `/dev/kfd` and `/dev/dri`. The engine image must give its user the group of those devices, `render` or `video`, with the group ID of the host, unless the devices grant access to every user.
 
@@ -132,7 +132,7 @@ The example covers engines 1 and 2 with the default ranges.
 
 ## Check the network interface
 
-The routers, HAProxy, the engines and their sidecars listen on the address of one interface on their host. The default is the interface of the default route, so each host needs a default route unless `--interface` names another interface. The interface must be up and hold one global address of an IP version.
+The routers, HAProxy, the engines and their sidecars listen on the address of one interface on their host. The default is the interface of the default route, so each host needs a default route unless `--interface` names another interface. The interface must hold one global address, or exactly one of the IP version of the default route.
 
 List the interfaces and their addresses on a host:
 

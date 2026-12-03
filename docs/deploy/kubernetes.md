@@ -6,7 +6,7 @@ description: Write a NarwhalFleet, stage the checkpoint, deploy the fleet with n
 
 Write a NarwhalFleet for a cluster of GPU nodes, deploy it with `narwhal deploy run --target kubernetes`, send a request through HAProxy, then stop the fleet. The fleet controller of the namespace runs every stage. The workstation applies the resource and follows it.
 
-For the shortest path to a first fleet, see [Kubernetes quick start](../get-started/kubernetes-quick-start.md). For every field of the resource, see [NarwhalFleet](../reference/configuration/narwhalfleet.md). For every option, see [`narwhal deploy`](../reference/cli/deploy.md).
+For every field of the resource, see [NarwhalFleet](../reference/configuration/narwhalfleet.md). For every option, see [`narwhal deploy`](../reference/cli/deploy.md).
 
 ## Prerequisites
 
@@ -100,7 +100,7 @@ spec:
         revision: <commit>
 ```
 
-For a private source, create a Secret that holds the access token and name it in `fetch.tokenSecret`. The token is a Hub token, or `<access key ID>:<secret access key>` for object storage. Only the model-fetch Job reads the Secret.
+For a private source, create a Secret that holds the access token and name it in `fetch.tokenSecret`. The token is a Hub token, or `<access key ID>:<secret access key>` for object storage, with `:<session token>` after them for temporary credentials. Only the model-fetch Job reads the Secret.
 
 ```bash
 kubectl create secret generic model-token --namespace narwhal \
@@ -118,7 +118,7 @@ kubectl create secret generic model-token --namespace narwhal \
 
 Skip this step to let the controller generate both secrets. It then creates the Secrets `narwhal-router-token`, key `token`, and `narwhal-engine-key`, key `key`, which the fleet owns.
 
-Each value holds at least 32 random bytes. The control token is 64 hex digits or 43 base64url characters. Generate a value with Python:
+Each value holds at least 32 random bytes. The control token is at least 64 hex digits or 43 base64url characters. Generate a value with Python:
 
 ```bash
 python -c 'import secrets; print(secrets.token_hex(32))'
@@ -173,7 +173,7 @@ narwhal deploy plan --target kubernetes
 narwhal deploy run --target kubernetes
 ```
 
-`run` applies the NarwhalFleet with server-side apply, then follows the controller until the fleet is ready or stalled. It prints one line for each change of a stage, in the form `<stage>: <state> (<passed>/<total> passed)`. Its last line for a ready fleet is `The fleet is ready: every stage up to router-start passed, engines <checked>/<total>.`
+`run` applies the NarwhalFleet with server-side apply, then follows the controller until the fleet is ready or stalled. It prints one line for each change of a stage, with the state of the stage and the count of passed stages. For a ready fleet, its last line says that every stage up to `router-start` passed and gives the count of checked engines.
 
 `run` creates the run directory `.narwhal/runs/<namespace>` and copies the run record and the evidence of each finished attempt into it. Pass `--run` to name another directory.
 
@@ -193,7 +193,7 @@ When a stage fails, the controller marks the fleet `Stalled`, and `run` prints t
 narwhal deploy status --target kubernetes --fleet narwhal-fleet.yaml
 ```
 
-`status` copies the evidence again and prints the conditions of the fleet, then each stage's state from the run record and whether each pod that the run started still runs. For a serving fleet, the first line has the form `NarwhalFleet fleet in <namespace>: <conditions>; stage <stage>, engines <checked>/<total>, serving`.
+`status` copies the evidence again and prints the conditions of the fleet, then each stage's state from the run record and whether each pod that the run started still runs. For a serving fleet, the first line names the fleet, its conditions, its current stage and its checked engines, and ends in `serving`.
 
 The resource reports the same state to `kubectl`:
 
@@ -217,7 +217,7 @@ Ask the serving router whether it is ready in a second terminal:
 curl -fsS http://127.0.0.1:18000/ready
 ```
 
-HAProxy forwards `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health` and `GET /ready` to the serving router. For the request bodies, see [Completion routes](../reference/http-api/completions.md).
+HAProxy forwards `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /ready` and `GET /narwhal/targets` to the serving router, and answers every other request with HTTP 404. For the request bodies, see [Completion routes](../reference/http-api/completions.md).
 
 ## Remove the fleet
 

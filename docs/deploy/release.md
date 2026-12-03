@@ -138,16 +138,21 @@ Every engine host and every cluster node must reach `<registry>`.
 
 ### Write the manifest
 
-`tools/maintenance/release_artifacts.py` in the checkout reads the digest and the platforms of both pushed images, of the upstream images and of the tested engine images from their registries, and writes the manifest:
+Start from the published manifest of the version that the workstation runs, downloaded as in [Download the manifest and its bundle](#download-the-manifest-and-its-bundle). It keeps the upstream images, the tested engine images and the chart of that release. Replace its `images.narwhal` and `images.narwhal-host` entries with your two images. For the fields of an entry, see [Release manifest](../reference/files/release-manifest.md).
+
+Print the registry manifest of a pushed image, with the digest that `docker push` printed:
 
 ```bash
-python3 tools/maintenance/release_artifacts.py manifest --version <version> \
-  --image narwhal=<registry>/narwhal:<version> \
-  --image narwhal-host=<registry>/narwhal-host:<version> \
-  --out narwhal-release-manifest.json
+docker buildx imagetools inspect <registry>/narwhal@sha256:<digest> --raw
 ```
 
-The command prints the path of the manifest and its SHA-256, which is the value of `spec.release.manifestSha256`.
+When the output is an image index, each entry of `manifests` gives a platform and the digest of its manifest. Run the command again with that digest, and the `config.digest` of the output is the image ID of the platform. When the output is a single manifest, the pushed digest is the manifest of its one platform, `<os>/<architecture>` of the image, and its `config.digest` is the image ID.
+
+Print the SHA-256 of the edited manifest, which is the value of `spec.release.manifestSha256`:
+
+```bash
+sha256sum narwhal-release-manifest.json
+```
 
 ### Deploy with the manifest
 
