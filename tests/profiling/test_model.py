@@ -1,4 +1,4 @@
-"""Test profile row validation and predicted capacity figures."""
+"""Test profile row validation and the capacity figures predicted by a profile."""
 
 from __future__ import annotations
 
