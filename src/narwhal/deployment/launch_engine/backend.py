@@ -48,6 +48,8 @@ class EngineLauncher(ABC):
     live_probe: ClassVar[LiveProbe]
     # One value for the fleet; the launcher refuses a NARWHAL_NODE_<n>_ override.
     fleet_settings: ClassVar[frozenset[str]] = frozenset()
+    # Environment for engines that all share one host and reach each other over CUDA IPC.
+    intra_host_environment: ClassVar[Mapping[str, str]] = {}
     # attestation_captures(context) and attestation_evidence(context).
     attestation: ClassVar[ModuleType]
     # runtime(template, model_dir, memory_fraction) and check_imports().

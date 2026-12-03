@@ -30,6 +30,7 @@ class SglangLauncher(EngineLauncher, TransferMeasurement):
     check_summary = "Runtime identity, package pins and server arguments passed."
     prefix_cache_name = "The radix cache"
     launch_varying_flags = attestation.LAUNCH_VARYING_FLAGS
+    intra_host_environment = policy.INTRA_HOST_ENV
     probe_reader: ClassVar[ModuleType] = probe_reader
     attestation: ClassVar[ModuleType] = attestation
     dev: ClassVar[ModuleType] = dev

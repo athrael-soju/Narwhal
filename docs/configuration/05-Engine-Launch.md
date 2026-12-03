@@ -67,6 +67,7 @@ Each launch record holds these allocation and transport fields:
 | `transfer.net_devices` | Ethernet interface names for `ucx_tcp`, or `HCA:port` names for `ucx_rdma`. A Kubernetes plan takes one `HCA:port` and keeps only its port. The engine pod uses the HCA that the RDMA device plugin allocates to it. |
 | `transfer.devices`     | Transport device paths mapped into the container, required for `ucx_rdma`.                                                                                                                         |
 | `transfer.gpu_tls`     | UCX GPU transport. For `ucx_tcp`, `cuda`, the default, or `cuda_copy` on CUDA, and `rocm` on ROCm. For `ucx_rdma`, `cuda_copy` on CUDA and `rocm_copy` on ROCm. |
+| `nvlink_peers`         | GPUs of the host, by index and UUID, that every GPU of the engine reaches over NVLink, from `nvidia-smi topo -p2p n` in discovery. Absent when discovery read no NVLink matrix. |
 | `shared_device`        | Optional allocation that shares one GPU with other engines, with the fields of the fleet's [`shared_device`](01-Fleet-Schema.md#shared-device-allocation). It requires one CUDA GPU and TP size 1. |
 | `sources`              | Allocation, device, transfer and runtime definitions that produced the record. Discovery names the inspection file by its output folder and file name, such as `discovery/engine-1.json` in a `discover` attempt. An unchanged fleet therefore gets the same record in every run. `engine-launch.sources.json` gives the full path. |
 
@@ -155,6 +156,8 @@ At engine start, the launcher passes `NARWHAL_KV_SIDE_CHANNEL_PORT` as `--disagg
 The launch wrapper runs SGLang's server in its own process. It adds `--api-key` only to the server's in-memory arguments, so the key appears in no process's command line.
 
 SGLang logs its arguments at startup. The wrapper replaces the key with `[REDACTED]` in everything the server's process logs or writes to stdout and stderr.
+
+When every engine of the fleet runs on one host with `transfer.gpu_tls` `cuda`, none sets `shared_device` and each lists every other engine's GPUs in `nvlink_peers`, the `roles` stage adds `MOONCAKE_PROTOCOL=nvlink_intra`, `SGLANG_MOONCAKE_CUSTOM_MEM_POOL=INTRA_NODE_NVLINK` and `MC_INTRANODE_NVLINK=1` to each launch record's `environment`, and Mooncake moves KV between the engines over NVLink. Mooncake ignores `UCX_TLS`; without these variables it uses RDMA through the host's NICs. When any engine's `runtime.environment` sets one of the variables, no engine gets them, since engines on different Mooncake transports cannot reach each other. A fleet across several hosts, or one whose GPUs lack NVLink between them, keeps Mooncake's default.
 
 Prefill and decode engines must use the same page size. A decode engine that connects to a prefill engine with a different page size fails with `Page size mismatch`.
 

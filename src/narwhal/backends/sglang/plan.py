@@ -44,6 +44,12 @@ FLAG_OPTIONS = {
     "--enable-mixed-chunk",
     "--disable-overlap-schedule",
 }
+# Mooncake ignores UCX and defaults to RDMA through the host's NICs.
+INTRA_HOST_ENV = {
+    "MOONCAKE_PROTOCOL": "nvlink_intra",
+    "SGLANG_MOONCAKE_CUSTOM_MEM_POOL": "INTRA_NODE_NVLINK",
+    "MC_INTRANODE_NVLINK": "1",
+}
 MANAGED_ENV = {
     "CUDA_VISIBLE_DEVICES",
     "UCX_NET_DEVICES",

@@ -72,6 +72,22 @@ def gpu_inventory(
             gpus.append(
                 {"id": ordinal, "name": product, "uuid": uuid, "device": "/dev/nvidia" + found[1]}
             )
+        try:
+            matrix = re.sub(r"\x1b\[[0-9;]*m", "", command(["nvidia-smi", "topo", "-p2p", "n"]))
+        except (OSError, RuntimeError):
+            matrix = ""
+        lines = [line.split() for line in matrix.splitlines()]
+        header = next((cells for cells in lines if cells and cells[0] == "GPU0"), [])
+        columns = [cell[3:] for cell in header if re.fullmatch(r"GPU[0-9]+", cell)]
+        peers = {
+            cells[0][3:]: [c for c, mark in zip(columns, cells[1:], strict=False) if mark == "OK"]
+            for cells in lines
+            if len(cells) == len(columns) + 1 and re.fullmatch(r"GPU[0-9]+", cells[0])
+        }
+        # Without a full matrix the GPUs record no NVLink peers.
+        if columns and set(peers) == set(columns):
+            for gpu in gpus:
+                gpu["nvlink"] = peers.get(gpu["id"], [])
         common_devices = [
             str(p) for p in (Path("/dev/nvidiactl"), Path("/dev/nvidia-uvm")) if p.exists()
         ]
