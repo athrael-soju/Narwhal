@@ -1,4 +1,4 @@
-"""Test the variables `fleet_spec.load` derives for SSH hosts."""
+"""Test derived variables for SSH hosts."""
 
 from __future__ import annotations
 

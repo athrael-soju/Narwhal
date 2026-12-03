@@ -1,4 +1,4 @@
-"""Test the Kubernetes variables of a fleet and the model volume policy."""
+"""Test fleet Kubernetes variables and the model volume policy."""
 
 from __future__ import annotations
 

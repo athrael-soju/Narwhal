@@ -1,4 +1,4 @@
-"""Test the router settings sections, their variable and the router check."""
+"""Test router settings sections, the settings variable and the router check."""
 
 from __future__ import annotations
 
