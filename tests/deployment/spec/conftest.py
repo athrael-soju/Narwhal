@@ -1,4 +1,4 @@
-"""Build fleet documents, secrets files and release manifests for the spec tests."""
+"""Fixtures for the spec tests."""
 
 from __future__ import annotations
 
