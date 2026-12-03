@@ -54,7 +54,7 @@ The exit status of `status` reports the result:
 | 3 | An engine differs from the fleet file, the lease holder is not ready, or no router stands by to take over. |
 | 4 | No router controls the fleet, or no router answered. |
 
-To return every engine to the fleet file, see [Adding and removing engines](membership.md).
+To return every engine to the fleet file, see [Adding and removing engines](membership.md#return-the-fleet-to-its-fleet-file).
 
 ### Reach a router directly
 
@@ -98,7 +98,7 @@ On Kubernetes, `status` first prints one line with the conditions of the Narwhal
 
 ## Read the state of a router
 
-Each router reports its own state on `/health` and `/ready`. On SSH hosts, call the routes from the router host, or forward the router port to the workstation as [Collecting diagnostics](diagnostics.md) shows. On Kubernetes, the router listens on its pod address. Run `kubectl exec <router pod> -c router` and call `http://$NARWHAL_POD_IP:8000` from inside the pod.
+Each router reports its own state on `/health` and `/ready`. On SSH hosts, call the routes from the router host, or forward the router port to the workstation as [Collecting diagnostics](diagnostics.md#forward-a-router-port) shows. On Kubernetes, the router listens on its pod address. Run `kubectl exec <router pod> -c router` and call `http://$NARWHAL_POD_IP:8000` from inside the pod.
 
 ### `/health`
 
@@ -122,7 +122,7 @@ A load balancer sends traffic to a router while `/ready` returns HTTP 200. Any o
 | --- | --- |
 | `lease renewal failed`, `no fresh handoff`, `lease unavailable: ...` and other takeover problems | The router is fenced, or the standby cannot take over. See [Recovering a router](routers.md). |
 | `shutting down` | The router is stopping. |
-| `whole-wave drain <id>`, `whole-wave recovery <id>`, `whole-wave restart required: ...` | A whole wave holds the fleet. See [Restarting engines](restart-engines.md). |
+| `whole-wave drain <id>`, `whole-wave recovery <id>`, `whole-wave restart required: ...` | A whole wave holds the fleet. See [Restarting engines](restart-engines.md#restart-every-engine-as-one-wave). |
 | A monitoring reason | The monitoring loop of the router is degraded. |
 | `shadowing` | The router is the standby and follows the lease holder. |
 | `lease expired` | The router does not hold a valid lease. |

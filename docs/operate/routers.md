@@ -69,7 +69,7 @@ The router log holds a line that starts with `handoff applied:` and names the ga
 
 !!! warning
 
-    When the router refuses its saved handoff and the fleet has an engine contract, the router holds every engine out of placement and reports `whole-wave restart required: handoff rejected: ...` on `/ready`. Restart the engines as [Restarting engines](restart-engines.md) describes.
+    When the router refuses its saved handoff and the fleet has an engine contract, the router holds every engine out of placement and reports `whole-wave restart required: handoff rejected: ...` on `/ready`. Restart the engines as [Restarting engines](restart-engines.md#restart-every-engine-as-one-wave) describes.
 
 The router refuses a handoff that names other engines than the fleet, that was written under another `recovery.engine_restart_policy`, or that lacks the process identity of an available engine.
 
@@ -82,7 +82,7 @@ A fenced router reports `fenced` on `/health` and returns HTTP 503 on `/ready`. 
 | `lease renewal failed` | The router lost contact with the lease store. When the store answers again and no other router claimed the lease, the router serves again by itself. Otherwise it exits, and its supervisor starts it as the standby. Restore the lease store: the witness on SSH hosts, the Lease on Kubernetes. |
 | `lease unavailable: ...` | The standby cannot reach the lease store. Restore it. |
 | `no fresh handoff` | The standby saw the lease holder fail, and its last handoff is older than 30 seconds. It does not take over. Start the lease holder again. |
-| `no fresh handoff: incompatible handoff version ...` | The two routers run different releases. Stop both and start both on the same release. See [Upgrading a fleet](upgrade.md). |
+| `no fresh handoff: incompatible handoff version ...` | The two routers run different releases. Stop both and start both on the same release. See [Upgrading a fleet](upgrade.md#upgrade-routers-that-run-by-hand). |
 | `lease held by another router` | A router without a peer started while another router holds its lease. Stop the other router, or start this one with `--standby-of`. |
 
 For every other reason, see [Routers and failover](../troubleshooting/routers.md).

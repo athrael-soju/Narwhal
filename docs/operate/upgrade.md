@@ -123,4 +123,4 @@ For routers that run under a site supervisor, upgrade both together:
 4. Start the first router, then the second.
 5. Restore the ingress.
 
-For the state of each router after the start, see [Checking fleet state](state.md).
+For the state of each router after the start, see [Checking fleet state](state.md#read-the-state-of-a-router).

@@ -15,7 +15,7 @@ A join or a leave changes the membership of the router only. The fleet file stay
 - The fleet runs with `recovery.engine_restart_policy` set to `individual` and has a complete engine contract. A router with the `whole_wave` policy refuses every join and leave.
 - No engine is draining, drained, validating or blocked. The router refuses a join or a leave while a lifecycle action is active for another engine.
 - The workstation has `curl`, and `NARWHAL_ROUTER_TOKEN` holds the control token of the fleet.
-- The router that holds the lease is reachable. On SSH hosts, forward its port as [Collecting diagnostics](diagnostics.md) shows. The examples use `http://127.0.0.1:18000`.
+- The router that holds the lease is reachable. On SSH hosts, forward its port as [Collecting diagnostics](diagnostics.md#forward-a-router-port) shows. The examples use `http://127.0.0.1:18000`.
 
 ## Add an engine
 

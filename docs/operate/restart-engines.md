@@ -82,7 +82,7 @@ While a wave is active, `/health` reports `maintenance`, `/ready` returns HTTP 5
 
 ### Request the wave drain
 
-A wave drain names every engine, so `narwhal fleet drain` cannot request it. Send the request to the router that holds the lease, with the control token as a bearer token. On SSH hosts, forward the router port first, as [Collecting diagnostics](diagnostics.md) shows.
+A wave drain names every engine, so `narwhal fleet drain` cannot request it. Send the request to the router that holds the lease, with the control token as a bearer token. On SSH hosts, forward the router port first, as [Collecting diagnostics](diagnostics.md#forward-a-router-port) shows.
 
 This request drains every engine with a deadline of 300 seconds:
 
