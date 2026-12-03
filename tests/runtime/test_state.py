@@ -1,4 +1,4 @@
-"""Test the state handoff and its replay on a new router."""
+"""Test the state handoff and replay on a new router."""
 
 from __future__ import annotations
 
