@@ -131,8 +131,6 @@ class InstanceMonitor:
         self._last_token: dict[str, float] = {}
         # Prefill completion time by request ID.
         self._prefilled_at: dict[str, float] = {}
-        # Latest prefill completion or decode token per engine.
-        self._last_output: dict[str, float] = {}
         # Requests past their first decode gap, which includes transfer and queue time.
         self._decode_started: set[str] = set()
         # Decode streams whose engine output has ended and await release.
@@ -168,7 +166,6 @@ class InstanceMonitor:
             self._prices,
             self._decode_tokens,
             self._decoding,
-            self._last_output,
             self._last_prefill_activity,
             self._lent,
             self.requests_sent,
@@ -287,7 +284,7 @@ class InstanceMonitor:
         if self.instances[iid].prefill.pop(rid, None) is not None:
             self._prefill_changed(iid)
             self._unlend(iid, rid)
-        self._last_token[rid] = self._last_output[iid] = self._prefilled_at[rid] = self._clock()
+        self._last_token[rid] = self._prefilled_at[rid] = self._clock()
         self._reprice(iid)
         self.on_capacity_change()
 
@@ -319,7 +316,7 @@ class InstanceMonitor:
         elif prev is not None:
             self._handoffs[iid].add(now - prev)
         self._decode_started.add(rid)
-        self._last_token[rid] = self._last_output[iid] = now
+        self._last_token[rid] = now
         req = self.instances[iid].decode.get(rid)
         if req is not None:
             req.output_len += 1
@@ -335,10 +332,6 @@ class InstanceMonitor:
     def output_ended(self, rid: str) -> None:
         """Record that a decode stream's engine output has ended before its release."""
         self._decode_ended.add(rid)
-
-    def output_since(self, iid: str, since: float) -> bool:
-        """Return whether `iid` completed a prefill or emitted a decode token after `since`."""
-        return self._last_output.get(iid, float("-inf")) > since
 
     def finished(self, iid: str, rid: str) -> None:
         """Remove all tracking state for a completed request."""
