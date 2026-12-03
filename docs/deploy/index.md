@@ -20,43 +20,63 @@ This section covers deploying a fleet with `narwhal deploy` and running a router
 
 <div class="grid cards" markdown>
 
-- **[Running a local fleet](local.md)**
+-   [Running a local fleet](local.md)
+
+    ---
 
     Start a fleet on one machine, send load through it and remove it.
 
-- **[SSH host preparation](ssh-hosts.md)**
+-   [SSH host preparation](ssh-hosts.md)
+
+    ---
 
     Prepare each host before `narwhal deploy init`.
 
-- **[Deploying to SSH hosts](ssh.md)**
+-   [Deploying to SSH hosts](ssh.md)
+
+    ---
 
     Write the fleet file, deploy the fleet to SSH hosts, check it and stop it.
 
-- **[Helm chart installation](helm-chart.md)**
+-   [Helm chart installation](helm-chart.md)
+
+    ---
 
     Install the CRD and the controller in a cluster.
 
-- **[Deploying to Kubernetes](kubernetes.md)**
+-   [Deploying to Kubernetes](kubernetes.md)
+
+    ---
 
     Apply a NarwhalFleet and follow its controller until the fleet serves.
 
-- **[Rerunning a deployment](rerun.md)**
+-   [Rerunning a deployment](rerun.md)
+
+    ---
 
     Change an input and run again, with the stages and measurements that the new run reuses.
 
-- **[Qualifying the transfer fabric](fabric.md)**
+-   [Qualifying the transfer fabric](fabric.md)
+
+    ---
 
     Run `transfer-measure`, `cache-groups` and `fabric` alone and read their verdicts.
 
-- **[Serving through a gateway](gateway.md)**
+-   [Serving through a gateway](gateway.md)
+
+    ---
 
     Register the routers as a Gateway API Inference Extension pool.
 
-- **[Verifying a release](release.md)**
+-   [Verifying a release](release.md)
+
+    ---
 
     Check the release manifest and its signature, or build the images yourself.
 
-- **[Running a router over existing engines](manual.md)**
+-   [Running a router over existing engines](manual.md)
+
+    ---
 
     Bring up engines, sidecars, profiles and `narwhal-serve` by hand from a router fleet file.
 

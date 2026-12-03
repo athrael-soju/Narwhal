@@ -37,15 +37,21 @@ A later run repeats a measurement only when a fact that it depends on changed. S
 
 <div class="grid cards" markdown>
 
-- **[Profiling engines](profiling.md)**
+-   [Profiling engines](profiling.md)
+
+    ---
 
     Measure, refit, merge and copy engine profiles with `narwhal-profile`.
 
-- **[Running preflight and calibration](preflight.md)**
+-   [Running preflight and calibration](preflight.md)
+
+    ---
 
     Run the preflight gates, save and verify directed KV evidence, and calibrate the first-token deadline with `narwhal-check`.
 
-- **[Running a capacity trial](capacity-trial.md)**
+-   [Running a capacity trial](capacity-trial.md)
+
+    ---
 
     Offer a synthetic workload at fixed rates and check each rate against latency thresholds.
 

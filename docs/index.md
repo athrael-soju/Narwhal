@@ -1,5 +1,7 @@
 ---
 description: What Narwhal is, the parts of a fleet and where each section of the documentation starts.
+hide:
+  - toc
 ---
 
 # Narwhal
@@ -18,35 +20,51 @@ To install Narwhal and start a first fleet, see [Get started](get-started/index.
 
 <div class="grid cards" markdown>
 
-- **[Get started](get-started/index.md)**
+-   [Get started](get-started/index.md)
+
+    ---
 
     Install Narwhal and start a first fleet on one workstation, on SSH hosts or on Kubernetes.
 
-- **[Deploy](deploy/index.md)**
+-   [Deploy](deploy/index.md)
+
+    ---
 
     Take each target from nothing to a serving fleet, rerun a deployment and verify a release.
 
-- **[Measure](measure/index.md)**
+-   [Measure](measure/index.md)
+
+    ---
 
     Profile engines, run preflight and calibration, and run a capacity trial.
 
-- **[Observe](observe/index.md)**
+-   [Observe](observe/index.md)
+
+    ---
 
     Set up Prometheus and Grafana, and read the live view and the dashboard.
 
-- **[Operate](operate/index.md)**
+-   [Operate](operate/index.md)
+
+    ---
 
     Check fleet state, drain and restart engines, recover a router and upgrade a fleet.
 
-- **[Troubleshooting](troubleshooting/index.md)**
+-   [Troubleshooting](troubleshooting/index.md)
+
+    ---
 
     Find the cause of a failed deployment stage, an ejected engine, a router that is not ready or a refused request.
 
-- **[Concepts](concepts/index.md)**
+-   [Concepts](concepts/index.md)
+
+    ---
 
     Read how role control, placement, admission, KV handoff and router failover work.
 
-- **[Reference](reference/index.md)**
+-   [Reference](reference/index.md)
+
+    ---
 
     Look up a command, a configuration field, an HTTP route, a metric or a written file.
 

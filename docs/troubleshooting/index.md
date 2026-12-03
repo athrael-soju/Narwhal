@@ -1,5 +1,7 @@
 ---
 description: The troubleshooting pages, by the part of a fleet that reports the failure.
+hide:
+  - toc
 ---
 
 # Troubleshooting
@@ -10,27 +12,39 @@ description: The troubleshooting pages, by the part of a fleet that reports the 
 
 <div class="grid cards" markdown>
 
-- **[Deployment stages](deploy.md)**
+-   [Deployment stages](deploy.md)
+
+    ---
 
     A stage of `narwhal deploy run` fails on SSH hosts.
 
-- **[Kubernetes fleets](kubernetes.md)**
+-   [Kubernetes fleets](kubernetes.md)
+
+    ---
 
     A NarwhalFleet does not reach the `Ready` condition.
 
-- **[Local fleets](local.md)**
+-   [Local fleets](local.md)
+
+    ---
 
     A fleet on one machine does not download, start or verify.
 
-- **[Engines](engines.md)**
+-   [Engines](engines.md)
+
+    ---
 
     The router ejects an engine, quarantines it, puts it on probation or refuses its readmission.
 
-- **[Routers and failover](routers.md)**
+-   [Routers and failover](routers.md)
+
+    ---
 
     A router does not start, is not ready, is fenced or does not take over, or two routers are ready.
 
-- **[Requests and latency](requests.md)**
+-   [Requests and latency](requests.md)
+
+    ---
 
     Completion requests return HTTP 429, 502, 503 or 504, or complete outside the SLO.
 
