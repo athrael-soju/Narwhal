@@ -8,14 +8,14 @@ This page deploys a first fleet to SSH hosts with one `narwhal deploy run` comma
 
 ## Prerequisites
 
-- Complete [Installation](installation.md) on the workstation.
+- Complete [Installation](installation.md) on the workstation. The workstation needs OpenSSH 8.5 or later.
 - Prepare every host as [SSH host preparation](../deploy/ssh-hosts.md) describes. Every engine host needs a GPU, and all engine hosts need the same GPU product.
-- Write the host key of every host to a known-hosts file. `run` logs in only to a host whose key the file holds.
-- Install `cosign` on the workstation. `run` checks the signature of the release manifest with it. See [Verifying a release](../deploy/release.md).
+- Write the host key of every host to a known-hosts file, as [SSH host preparation](../deploy/ssh-hosts.md) describes. `run` logs in only to a host whose key the file holds.
+- Install cosign v3 on the workstation. `run` checks the signature of the release manifest with it. See [Verifying a release](../deploy/release.md).
 
 ## Deploy the fleet
 
-Run the command from a directory that holds no `narwhal-fleet.yaml`. `--hosts` takes the SSH destination of each engine host, `--known-hosts` the known-hosts file, and `--model` the Hugging Face Hub repository of the model:
+Run the command from a directory that holds no `narwhal-fleet.yaml` and no `narwhal-fleet-secrets.yaml`. `--hosts` takes the SSH destination of each engine host, `--known-hosts` the known-hosts file, and `--model` the Hugging Face Hub repository of the model:
 
 ```bash
 narwhal deploy run \
@@ -24,18 +24,13 @@ narwhal deploy run \
   --model hf://<owner>/<name>
 ```
 
-`run` first writes the fleet file:
+`run` first writes the fleet file `narwhal-fleet.yaml` and, beside it, `narwhal-fleet-secrets.yaml` at mode 0600 with a generated router token. To write them, it pulls the host image of the release on each host, inspects the host from it and fetches the model once into `runs/models` on the workstation.
 
-1. It reads the release manifest of the installed Narwhal version from its GitHub release.
-2. It pulls the host image of the release on each host and inspects the GPUs and the network interfaces from it.
-3. It fetches the model once into `runs/models` on the workstation.
-4. It writes `narwhal-fleet.yaml` and, beside it, `narwhal-fleet-secrets.yaml` at mode 0600 with a generated router token.
-
-The fleet file places two engines on a single host, or one engine on each of several hosts, and one router on the host of the first engine.
+The fleet file names one router on the host of the first engine. `run` derives the engines from the hosts: two engines on a single host, or one engine on each of several hosts.
 
 `run` then checks the Docker daemon and the listening ports of each host and runs every stage up to `monitoring`. It keeps the run record in `.narwhal/runs/first-fleet`. In a terminal, `run` shows each stage as it runs and ends with `first-fleet is serving`, the addresses of the router, Prometheus and Grafana, and the commands that check and reach the fleet.
 
-When a stage fails, `run` stops and prints the stage, a recovery link and the directory of its evidence. Repair the cause and run `narwhal deploy run` with no first-run options. `run` reads the fleet file that it wrote and resumes at the stage that did not pass. For the causes, see [Deployment stages](../troubleshooting/deploy.md).
+When a host check or a stage fails, `run` stops. For a stage, it prints the stage, a recovery link and the directory of its evidence. Repair the cause and run `narwhal deploy run` with no first-run options. `run` reads the fleet file that it wrote and resumes at the stage that did not pass. For the causes, see [Deployment stages](../troubleshooting/deploy.md).
 
 ## Check the fleet
 
@@ -47,7 +42,7 @@ narwhal deploy status
 
 ## Send a request
 
-The summary of `run` holds a `narwhal deploy tunnel` command that forwards port 18000 of the workstation to the router. Run that command in a second terminal and leave it running. It has this form:
+The summary of `run` holds a `narwhal deploy tunnel` command that forwards port 18000 of the workstation to the router. Run that command in a second terminal and leave it running. The command has this form:
 
 ```bash
 narwhal deploy tunnel --remote-address <router address> --forward 18000:8000
