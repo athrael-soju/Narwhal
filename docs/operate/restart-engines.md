@@ -1,1 +1,124 @@
+---
+description: Restart one engine under the individual policy, or every engine as one wave under the whole_wave policy, and return the engines to placement.
+---
+
 # Restarting engines
+
+Restart one engine of a serving fleet, or every engine as one wave, so that the router checks each new engine process before it places requests on it.
+
+The setting `recovery.engine_restart_policy` selects the procedure. See [Engine recovery](../reference/configuration/recovery.md) for the setting, and [Engine lifecycle and membership](../concepts/engine-lifecycle.md) for how the router tracks each engine process.
+
+- **`individual`**: The operator restarts one engine while the other engines serve. This is the default.
+- **`whole_wave`**: The router holds the fleet until every engine restarts and passes its checks as one set.
+
+## Prerequisites
+
+- Know the engine IDs and the router that holds the lease from `narwhal fleet status`. See [Checking fleet state](state.md).
+- Run the commands from the directory that holds the fleet file, or add `--fleet FILE`.
+- On Kubernetes, add `--target kubernetes` to each `narwhal fleet` command and leave out `--wait`.
+
+## Restart one engine
+
+These steps apply under the `individual` policy.
+
+### Drain the engine
+
+Drain the engine and wait until its requests finish:
+
+```bash
+narwhal fleet drain n1 --wait
+```
+
+For the deadline and the result of the wait, see [Draining and readmitting engines](drain.md).
+
+### Restart the engine on SSH hosts
+
+Stop the container of the engine on its host with `docker stop`. Then run the deployment again:
+
+```bash
+narwhal deploy run
+```
+
+`run` finds that the recorded engine has stopped. It starts the engine, runs the stages that depend on the engine process again, and then runs `router-start`. A router that still runs keeps running, and `router-start` asks it to readmit the engine. `run` prints `router-start: readmitting <engines>` and waits until the router serves the new process.
+
+!!! note
+
+    When vLLM engines on one host pass KV over CUDA IPC, the GPU memory of a stopped engine stays allocated while another engine on the host maps it. To release the memory, also stop the containers of the other engines on the host before `narwhal deploy run`.
+
+### Restart the engine on Kubernetes
+
+Delete the pod of the engine. The next pass of the fleet controller starts the engine again and readmits it.
+
+```bash
+kubectl delete pod --namespace <namespace> <engine pod>
+```
+
+### Check the engine
+
+`narwhal fleet status` shows the engine as `active` and `in placement`:
+
+```bash
+narwhal fleet status
+```
+
+## Recover an engine that stopped by itself
+
+Under the `individual` policy, the router ejects an engine whose health or process identity check fails, and the other engines take its work. Once the engine answers `/health` again and its attestation sidecar answers, the router runs the readmission checks by itself and returns the engine to placement.
+
+When the checks fail, the router leaves the engine `blocked` and tries again after 5, 10, 20, 40 and then every 60 seconds. `narwhal fleet status` shows the engine with the failed check.
+
+When the engine process is gone, start it again as in [Restart the engine on SSH hosts](#restart-the-engine-on-ssh-hosts) or [Restart the engine on Kubernetes](#restart-the-engine-on-kubernetes).
+
+When `status` reports that the engine needs a relaunch, the KV transfers of its peers to its process fail, as after a long freeze. The engine answers its health check, so stop its container or delete its pod, and restart it as above.
+
+## Restart every engine as one wave
+
+Under the `whole_wave` policy, the router changes engines only as one wave. A wave starts in one of two ways:
+
+- The operator requests a whole-wave drain.
+- The router ejects an engine, or finds that an engine process changed. It then takes every engine out of placement and reports `whole-wave restart required` in the `/ready` reason.
+
+While a wave is active, `/health` reports `maintenance`, `/ready` returns HTTP 503, and the router answers completion requests with HTTP 503. Close the ingress of the fleet first when clients must not see these errors.
+
+### Request the wave drain
+
+A wave drain names every engine, so `narwhal fleet drain` cannot request it. Send the request to the router that holds the lease, with the control token as a bearer token. On SSH hosts, forward the router port first, as [Collecting diagnostics](diagnostics.md#forward-a-router-port) shows.
+
+This request drains every engine with a deadline of 300 seconds:
+
+```bash
+curl -s -X POST http://127.0.0.1:18000/narwhal/lifecycle/drain \
+  -H "Authorization: Bearer $NARWHAL_ROUTER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"wave": true, "deadline_s": 300}'
+```
+
+Send the same request when the router started the wave itself. The router records the process of each engine with it, and it refuses a readmission without that record.
+
+For the request fields and the lifecycle document, see [Control routes](../reference/http-api/control.md).
+
+### Wait until the wave can stop
+
+Read the lifecycle document until `wave.ready_to_stop` is `true`. Every engine is then `drained`.
+
+```bash
+curl -s http://127.0.0.1:18000/narwhal/lifecycle
+```
+
+### Restart every engine
+
+On SSH hosts, stop the container of every engine with `docker stop`, then run `narwhal deploy run`. `run` starts the engines and asks the router to readmit the wave.
+
+For engines under a site supervisor, stop every engine process tree through the supervisor, and check that only the intended processes hold accelerator memory. Launch every engine from the same immutable image, and start a new attestation sidecar for each engine.
+
+### Readmit the wave
+
+`narwhal deploy run` sends the readmission. For engines that were started in another way, name every engine of the wave in one command:
+
+```bash
+narwhal fleet readmit n1 n2 n3 n4
+```
+
+`readmit` sends the wave as one request. The router checks every engine, and each engine must run a process that started after the drain. When every check passes, the wave ends and the router is ready again. When one engine fails, every engine stays `blocked`. Repair the cause and run `readmit` again.
+
+Restore the ingress after `/ready` returns HTTP 200.

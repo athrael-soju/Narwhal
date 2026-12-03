@@ -1,1 +1,74 @@
+---
+description: Take an engine out of placement with narwhal fleet drain, wait for its requests to finish and return it with narwhal fleet readmit.
+---
+
 # Draining and readmitting engines
+
+Take one engine out of placement with `narwhal fleet drain`, wait until its requests finish, and return it to placement with `narwhal fleet readmit`.
+
+For every option, see [`narwhal fleet`](../reference/cli/fleet.md). For the lifecycle states and the readmission checks, see [Engine lifecycle and membership](../concepts/engine-lifecycle.md). To restart the engine while it is drained, see [Restarting engines](restart-engines.md).
+
+## Prerequisites
+
+- The fleet runs with `recovery.engine_restart_policy` set to `individual`, which is the default. A router with the `whole_wave` policy refuses the drain of one engine. See [Restarting engines](restart-engines.md#restart-every-engine-as-one-wave).
+- The fleet has an engine contract. `narwhal deploy` writes one. A router without a complete `engine_contract` refuses a drain.
+- Run the commands from the directory that holds the fleet file, or add `--fleet FILE`. On Kubernetes, add `--target kubernetes`.
+- Take the engine IDs from `narwhal fleet status`. See [Checking fleet state](state.md).
+
+## Drain an engine
+
+The router holds one engine out of service at a time. It refuses a drain while another engine is draining, drained, validating or blocked, and it refuses to drain the last engine that is eligible for placement.
+
+This command drains the engine `n1` and waits until it is drained:
+
+```bash
+narwhal fleet drain n1 --wait
+```
+
+The router stops placing new requests on the engine at once and moves it to the state `draining`. The requests that the engine already holds run to their end. When the engine holds no request, its state is `drained`.
+
+`drain` prints one line for each engine, in the form `drain <engine> at <router>: <outcome>`, with the reason when the router refused the request.
+
+### Set the deadline
+
+The router allows each engine 300 seconds to drain. `--deadline SECONDS` sets another limit, up to 86400 seconds:
+
+```bash
+narwhal fleet drain n1 --deadline 900 --wait
+```
+
+When the deadline passes while requests remain, the state is `deadline_exceeded`, and the engine reports how many requests remain. The router keeps the engine out of placement, and the state changes to `drained` once the last request ends.
+
+### Wait for the drain
+
+Without `--wait`, `drain` returns as soon as the router accepts the request. With `--wait`, it reads the lifecycle state every second until each engine is `drained` or `deadline_exceeded`. `--timeout SECONDS` limits the wait, and the default is 600 seconds.
+
+| Result of the wait | Exit status |
+| --- | --- |
+| The engine is `drained` | 0 |
+| The engine is `deadline_exceeded` | 3 |
+| The engine is in another state when the wait ends | 4 |
+
+`--wait` applies on SSH hosts. On Kubernetes, the fleet controller runs the drain request, so follow the drain with `narwhal fleet status --target kubernetes`.
+
+## Readmit the engine
+
+`readmit` asks the router to check the engine and return it to placement. The router accepts the request for an engine that is `drained` or `blocked`.
+
+```bash
+narwhal fleet readmit n1
+```
+
+The router moves the engine to `validating` and runs its readmission checks: the health of the engine, its attestation against the engine contract, its profiles, its model, its process identity, a one-token completion and one KV handoff with a peer engine. When every check passes, the engine is `active` and takes new requests.
+
+When a check fails, the router leaves the engine `blocked`, and `readmit` prints the failed check and exits with status 1. Repair the cause and run `readmit` again. For the causes, see [Engines](../troubleshooting/engines.md).
+
+## Check the result
+
+`narwhal fleet status` shows the engine as `active` and `in placement`, and no longer lists it under `Differs from the fleet file:`.
+
+```bash
+narwhal fleet status
+```
+
+With a run directory, `drain` and `readmit` append each action to `fleet/actions.jsonl` in that directory. For its fields, see [Command results and contract versions](../reference/files/command-results.md).
