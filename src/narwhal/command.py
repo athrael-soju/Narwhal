@@ -19,7 +19,8 @@ def main(argv: list[str] | None = None) -> int:
     )
 
 
-def _main(argv: list[str]) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """Parser of the `narwhal` command with every subcommand."""
     parser = argparse.ArgumentParser(
         prog="narwhal",
         description="Deploy a fleet to SSH hosts, a Kubernetes cluster or this workstation. Act on "
@@ -53,6 +54,17 @@ def _main(argv: list[str]) -> int:
     deploy_cli.add_commands(commands)
     fleet_cli.add_commands(commands)
     dev_cli.add_commands(commands)
+    return parser
+
+
+def _main(argv: list[str]) -> int:
+    from .config import cli as config_cli
+    from .deployment import cli as deploy_cli
+    from .dev import cli as dev_cli
+    from .diagnostics import bundle
+    from .fleet import cli as fleet_cli
+
+    parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "dev":
         dev_cli.check_arguments(parser, args)
