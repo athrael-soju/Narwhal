@@ -1,4 +1,4 @@
-"""Test Kubernetes engine pod steps."""
+"""Test the steps of a Kubernetes engine pod."""
 
 from __future__ import annotations
 

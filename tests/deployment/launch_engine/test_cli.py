@@ -1,4 +1,4 @@
-"""Test `narwhal-engine` arguments, exit status and refusals."""
+"""Test the arguments, exit status and refusals of `narwhal-engine`."""
 
 from __future__ import annotations
 
