@@ -65,7 +65,7 @@ def fleet(tmp_path: Path) -> Document:
 
 @pytest.fixture
 def contract() -> Document:
-    """Smallest engine contract a fleet accepts."""
+    """Smallest engine contract accepted by a fleet."""
     return {"engine_version": "1.0.0", "connector": "NixlConnector"}
 
 
