@@ -81,21 +81,11 @@ def test_crd_schema_writes_each_stale_file(group_file):
     assert crd_schema.main(["--check"]) == 0
 
 
-BLOCKS = [
-    (fleet_reference_doc.render, fleet_reference_doc.BEGIN, fleet_reference_doc.END),
-    (
-        fleet_reference_doc.render_mapping,
-        fleet_reference_doc.MAPPING_BEGIN,
-        fleet_reference_doc.MAPPING_END,
-    ),
-]
-
-
-@pytest.mark.parametrize(("render", "begin", "end"), BLOCKS, ids=["fields", "mapping"])
-def test_fleet_reference_render_replaces_only_the_generated_block(render, begin, end):
+def test_fleet_reference_render_replaces_only_the_generated_block():
+    begin, end = fleet_reference_doc.BEGIN, fleet_reference_doc.END
     text = f"# Page\n\n{begin}\nold table\n{end}\n\nAfter.\n"
 
-    rendered = render(text)
+    rendered = fleet_reference_doc.render(text)
 
     head, body = rendered.split(f"{begin}\n\n")
     assert head == "# Page\n\n"
@@ -104,7 +94,6 @@ def test_fleet_reference_render_replaces_only_the_generated_block(render, begin,
     assert "old table" not in body
 
 
-@pytest.mark.parametrize(("render", "begin", "end"), BLOCKS, ids=["fields", "mapping"])
 @pytest.mark.parametrize(
     ("layout", "match"),
     [
@@ -114,40 +103,34 @@ def test_fleet_reference_render_replaces_only_the_generated_block(render, begin,
     ],
     ids=["no-block", "two-blocks", "no-end"],
 )
-def test_fleet_reference_render_rejects_a_page_without_one_closed_block(
-    render, begin, end, layout, match
-):
+def test_fleet_reference_render_rejects_a_page_without_one_closed_block(layout, match):
     with pytest.raises(ValueError, match=match):
-        render(layout.format(begin=begin, end=end))
+        fleet_reference_doc.render(
+            layout.format(begin=fleet_reference_doc.BEGIN, end=fleet_reference_doc.END)
+        )
 
 
 @pytest.fixture
-def pages(monkeypatch, tmp_path):
-    """Point `fleet_reference_doc` at pages with empty generated blocks."""
-    copies = []
-    for name, begin, end in (("PAGE", *BLOCKS[0][1:]), ("MAPPING_PAGE", *BLOCKS[1][1:])):
-        page = tmp_path / f"{name}.md"
-        page.write_text(f"intro\n{begin}\n{end}\n")
-        monkeypatch.setattr(fleet_reference_doc, name, page)
-        copies.append(page)
+def page(monkeypatch, tmp_path):
+    """Point `fleet_reference_doc` at a page with an empty generated block."""
+    page = tmp_path / "PAGE.md"
+    page.write_text(f"intro\n{fleet_reference_doc.BEGIN}\n{fleet_reference_doc.END}\n")
+    monkeypatch.setattr(fleet_reference_doc, "PAGE", page)
     monkeypatch.setattr(fleet_reference_doc, "ROOT", tmp_path)
-    return copies
+    return page
 
 
-def test_fleet_reference_check_names_each_stale_page_and_changes_nothing(pages, capsys):
+def test_fleet_reference_check_names_the_stale_page_and_changes_nothing(page, capsys):
     assert fleet_reference_doc.main(["--check"]) == 1
 
-    out = capsys.readouterr().out
-    assert "PAGE.md" in out
-    assert "MAPPING_PAGE.md" in out
-    assert pages[0].read_text().startswith("intro\n<!--")
+    assert "PAGE.md" in capsys.readouterr().out
+    assert page.read_text().startswith("intro\n<!--")
 
 
-def test_fleet_reference_writes_each_stale_page(pages):
+def test_fleet_reference_writes_the_stale_page(page):
     assert fleet_reference_doc.main([]) == 0
 
-    assert "| `spec." in pages[0].read_text()
-    assert "| `.env` variable |" in pages[1].read_text()
+    assert "| `spec." in page.read_text()
     assert fleet_reference_doc.main(["--check"]) == 0
 
 
