@@ -1,4 +1,4 @@
-"""Build launch records, environments and launch directories for the launch tests."""
+"""Fixtures for the launch tests."""
 
 from __future__ import annotations
 
