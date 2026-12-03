@@ -127,6 +127,26 @@ def expose_colocated_gpus(launches: dict[str, dict], hosts: list[list[str]]) -> 
             )
 
 
+def select_intra_host_transport(launches: dict[str, dict], hosts: list[list[str]]) -> None:
+    """Give engines that all share one host over CUDA IPC their backend's intra-host transport.
+
+    An engine whose runtime environment sets any of those variables keeps its own.
+    """
+    groups = [found for roles in hosts if (found := [role for role in roles if role in launches])]
+    if len(groups) != 1:
+        return
+    records = [launches[role] for role in groups[0]]
+    if any(
+        record["transfer"]["gpu_tls"] != "cuda" or "shared_device" in record for record in records
+    ):
+        return
+    for record in records:
+        runtime = record.get("runtime", {})
+        extra = launcher(runtime.get("backend")).intra_host_environment
+        if not set(extra) & set(runtime.get("environment", {})):
+            record["environment"].update(extra)
+
+
 def load_launches(path: Path, roles: list[str], envs: dict[str, dict[str, str]]) -> dict[str, dict]:
     if not path.is_file():
         raise ValueError("NARWHAL_LAUNCH_CONFIG must select the supplied per-engine launch file")

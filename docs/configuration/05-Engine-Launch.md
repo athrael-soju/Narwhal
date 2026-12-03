@@ -156,6 +156,8 @@ The launch wrapper runs SGLang's server in its own process. It adds `--api-key` 
 
 SGLang logs its arguments at startup. The wrapper replaces the key with `[REDACTED]` in everything the server's process logs or writes to stdout and stderr.
 
+When every engine of the fleet runs on one host with `transfer.gpu_tls` `cuda` and none sets `shared_device`, the `roles` stage adds `MOONCAKE_PROTOCOL=nvlink_intra`, `SGLANG_MOONCAKE_CUSTOM_MEM_POOL=INTRA_NODE_NVLINK` and `MC_INTRANODE_NVLINK=1` to each launch record's `environment`, and Mooncake moves KV between the engines over NVLink. Mooncake ignores `UCX_TLS`; without these variables it uses RDMA through the host's NICs. An engine whose `runtime.environment` sets any of them keeps its own values. A fleet across several hosts keeps Mooncake's default.
+
 Prefill and decode engines must use the same page size. A decode engine that connects to a prefill engine with a different page size fails with `Page size mismatch`.
 
 Every engine launches as prefill with `--enable-pd-role-switch`. The router switches its role at runtime through `POST /pd_role_switch`. Every switch request, including those from profiling, preflight and `narwhal dev`, allows the engine at least 60 s to reply.

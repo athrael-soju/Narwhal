@@ -1,7 +1,12 @@
 import copy
 import unittest
 
-from narwhal.deployment.provision.engine_launch import expose_colocated_gpus, selected_launch
+from narwhal.backends.sglang.plan import INTRA_HOST_ENV
+from narwhal.deployment.provision.engine_launch import (
+    expose_colocated_gpus,
+    select_intra_host_transport,
+    selected_launch,
+)
 from tests.deployment.fixtures import cuda_engine, launch_document, runtime
 
 
@@ -80,6 +85,44 @@ class EngineLaunchTests(unittest.TestCase):
             document["engines"][f"engine-{n}"] = entry
             launches[f"engine-{n}"] = selected_launch(document, f"engine-{n}", env)
         return launches
+
+    def sglang_engines(self, count):
+        launches = self.cuda_engines(count)
+        for record in launches.values():
+            record.setdefault("runtime", {})["backend"] = "sglang"
+        return launches
+
+    def test_sglang_engines_on_one_host_move_kv_over_nvlink(self):
+        launches = self.sglang_engines(2)
+        select_intra_host_transport(launches, [["router", "engine-1", "engine-2"]])
+        for record in launches.values():
+            self.assertLessEqual(INTRA_HOST_ENV.items(), record["environment"].items())
+
+    def test_sglang_engines_keep_their_default_transport_off_one_cuda_ipc_host(self):
+        cases = {
+            "two hosts": ([["engine-1"], ["engine-2"]], {}),
+            "cuda_copy": ([["engine-1", "engine-2"]], {"gpu_tls": "cuda_copy"}),
+        }
+        for name, (hosts, transfer) in cases.items():
+            with self.subTest(name):
+                launches = self.sglang_engines(2)
+                launches["engine-2"]["transfer"].update(transfer)
+                select_intra_host_transport(launches, hosts)
+                for record in launches.values():
+                    self.assertNotIn("MOONCAKE_PROTOCOL", record["environment"])
+
+    def test_an_engine_that_sets_the_mooncake_protocol_keeps_it(self):
+        launches = self.sglang_engines(2)
+        launches["engine-1"]["runtime"].setdefault("environment", {})["MOONCAKE_PROTOCOL"] = "efa"
+        select_intra_host_transport(launches, [["engine-1", "engine-2"]])
+        self.assertNotIn("MOONCAKE_PROTOCOL", launches["engine-1"]["environment"])
+        self.assertEqual(launches["engine-2"]["environment"]["MOONCAKE_PROTOCOL"], "nvlink_intra")
+
+    def test_other_backends_add_nothing_on_one_host(self):
+        launches = self.cuda_engines(2)
+        before = {role: dict(record["environment"]) for role, record in launches.items()}
+        select_intra_host_transport(launches, [["engine-1", "engine-2"]])
+        self.assertEqual({role: r["environment"] for role, r in launches.items()}, before)
 
     def test_colocated_cuda_engines_see_peer_gpus_after_their_own(self):
         launches = self.cuda_engines(3)
