@@ -1,4 +1,4 @@
-"""Test cost curve fitting and cross-validation."""
+"""Test the cost curve fits and their cross-validation."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Test first-token calibration schedules, reusable groups and input checks."""
+"""Test the round schedules, reusable groups and input checks of first-token calibration."""
 
 from __future__ import annotations
 
