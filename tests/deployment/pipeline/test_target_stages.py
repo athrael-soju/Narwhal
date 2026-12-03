@@ -1,4 +1,4 @@
-"""Test stage computations shared by the deploy targets."""
+"""Test the stage computations shared by the deploy targets."""
 
 from __future__ import annotations
 
