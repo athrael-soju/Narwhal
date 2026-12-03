@@ -38,7 +38,7 @@ def started(make_runner, inputs):
 
 
 def states(checks):
-    """State of each live check, by fact key."""
+    """Return the state of each live check, by fact key."""
     return {check.key: check.state for check in checks}
 
 
