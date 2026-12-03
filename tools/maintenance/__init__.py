@@ -1,1 +1,1 @@
-"""Repository checks, coverage, and release commands."""
+"""Repository checks and release commands."""
