@@ -11,7 +11,10 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-DESCRIPTION = "Check source Markdown links locally."
+DESCRIPTION = (
+    "Check the local links and anchors of the tracked Markdown files, print each dangling link "
+    "and exit 1 when there is one."
+)
 
 LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 IMAGE_LINK = re.compile(r"\[!\[[^\]]*\]\([^)\s]+\)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")

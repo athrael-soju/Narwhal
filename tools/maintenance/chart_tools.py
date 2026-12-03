@@ -14,19 +14,9 @@ import urllib.request
 from pathlib import Path
 
 DESCRIPTION = (
-    "Install the pinned helm and kubeconform that `make chart-check` runs.\n"
-    "\n"
-    "`python tools/maintenance/chart_tools.py <directory>` downloads each tool's release "
-    "archive for\n"
-    "this machine, checks it against the SHA-256 pinned here, and writes the binary into "
-    "the\n"
-    "directory. A binary already there is kept only while its own SHA-256 equals the "
-    "pinned one.\n"
-    "With `--e2e` it also installs the kind, kubectl and istioctl that `make chart-e2e` "
-    "runs. With\n"
-    "`--release` it also installs the cosign and syft that `make release-dry-run` and "
-    "the release\n"
-    "workflow run.\n"
+    "Install the pinned helm and kubeconform binaries that make chart-check runs. Download each "
+    "tool for this machine, check it against the pinned SHA-256 and write the binary into the "
+    "directory. Keep a binary in the directory when its SHA-256 equals the pinned one."
 )
 
 TOOLS = {
@@ -177,16 +167,17 @@ def install(directory: Path, e2e: bool = False, release: bool = False) -> None:
 def main() -> None:
     """Install the pinned tools in the directory given on the command line."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
+    parser.add_argument("directory", type=Path, help="directory that receives the binaries")
     parser.add_argument(
-        "directory", type=Path, help="directory for the helm and kubeconform binaries"
-    )
-    parser.add_argument(
-        "--e2e", action="store_true", help="also install the kind and kubectl of make chart-e2e"
+        "--e2e",
+        action="store_true",
+        help="also install the kind, kubectl and istioctl that make chart-e2e runs",
     )
     parser.add_argument(
         "--release",
         action="store_true",
-        help="also install the cosign and syft of the release workflow and make release-dry-run",
+        help="also install the cosign and syft that the release workflow and make "
+        "release-dry-run run",
     )
     args = parser.parse_args()
     install(args.directory, args.e2e, args.release)

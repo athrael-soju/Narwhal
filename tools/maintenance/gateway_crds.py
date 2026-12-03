@@ -12,25 +12,12 @@ from pathlib import Path
 import yaml
 
 DESCRIPTION = (
-    "Fetch the pinned Gateway API and Inference Extension CRDs, and write their schemas.\n"
-    "\n"
-    "`python tools/maintenance/gateway_crds.py <directory>` downloads each bundle below, "
-    "checks it\n"
-    "against the SHA-256 pinned here, and keeps it in the directory. It writes each "
-    "served CRD\n"
-    "version's schema as kubeconform reads it, to "
-    "`<directory>/<group>/<kind>_<version>.json`, as\n"
-    "`operator_schemas.py` does for the Prometheus Operator. `make chart-check` "
-    "validates the\n"
-    "chart's HTTPRoute and InferencePool against them, and `make chart-e2e` installs the "
-    "bundles.\n"
-    "\n"
-    "- Gateway API v1.7.0, the standard channel:\n"
-    "  https://github.com/kubernetes-sigs/gateway-api/releases/tag/v1.7.0\n"
-    "- Gateway API Inference Extension v1.6.2, the `inference.networking.k8s.io/v1` "
-    "InferencePool:\n"
-    "  "
-    "https://github.com/kubernetes-sigs/gateway-api-inference-extension/releases/tag/v1.6.2\n"
+    "Fetch the pinned Gateway API and Inference Extension CRD bundles and write the schema of "
+    "each served CRD version. Check each bundle against its pinned SHA-256 and keep it in the "
+    "directory. Write each schema for kubeconform at <directory>/<group>/<kind>_<version>.json. "
+    "make chart-check validates the HTTPRoute and the InferencePool of the chart against the "
+    "schemas, and make chart-e2e installs the bundles. The bundles are Gateway API v1.7.0 from "
+    "the standard channel and Gateway API Inference Extension v1.6.2."
 )
 
 if __package__ in (None, ""):
@@ -88,7 +75,9 @@ def install(directory: Path) -> list[Path]:
 def main() -> None:
     """Fetch the bundles and write their schemas in the directory given on the command line."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
-    parser.add_argument("directory", type=Path, help="directory for the bundles and schemas")
+    parser.add_argument(
+        "directory", type=Path, help="directory that receives the bundles and the schemas"
+    )
     args = parser.parse_args()
     install(args.directory)
     print(

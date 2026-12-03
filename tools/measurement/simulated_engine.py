@@ -19,7 +19,10 @@ from typing import Any, NamedTuple, Protocol, cast
 
 import httptools
 
-DESCRIPTION = "Serve one simulated engine for router-only benchmarks."
+DESCRIPTION = (
+    "Serve one simulated engine that speaks the HTTP protocol of a backend at a fixed token pace, "
+    "until SIGTERM."
+)
 
 SIMULATED_VERSION = "simulated"
 LATE_TICKS_METRIC = "simulated_engine_late_ticks_total"
@@ -912,17 +915,51 @@ class EngineProtocol(asyncio.Protocol):
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parsed and validated options of the simulated engine."""
     options = argparse.ArgumentParser(description=DESCRIPTION)
-    options.add_argument("--iid", required=True)
-    options.add_argument("--backend", choices=sorted(PROTOCOLS), default="vllm")
-    options.add_argument("--host", default="127.0.0.1")
-    options.add_argument("--port", type=int, default=0)
-    options.add_argument("--token-interval", type=float, default=0.02)
-    options.add_argument("--frames-per-write", type=int, default=1)
-    options.add_argument("--prefill-seconds", type=float, default=0.005)
+    options.add_argument(
+        "--iid",
+        required=True,
+        help="ID of the engine",
+    )
+    options.add_argument(
+        "--backend",
+        choices=sorted(PROTOCOLS),
+        default="vllm",
+        help="backend whose HTTP protocol the engine speaks (default: %(default)s)",
+    )
+    options.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="address that the engine listens on (default: %(default)s)",
+    )
+    options.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="TCP port that the engine listens on (default: %(default)s)",
+    )
+    options.add_argument(
+        "--token-interval",
+        type=float,
+        default=0.02,
+        help="seconds between the output tokens of a stream (default: %(default)s)",
+    )
+    options.add_argument(
+        "--frames-per-write",
+        type=int,
+        default=1,
+        help="number of token frames in each write to a stream (default: %(default)s)",
+    )
+    options.add_argument(
+        "--prefill-seconds",
+        type=float,
+        default=0.005,
+        help="seconds that each prefill takes (default: %(default)s)",
+    )
     options.add_argument(
         "--state-dir",
         type=Path,
-        help="directory that engines in separate processes share for saved slot files",
+        help="directory of saved slot files that engines in separate processes share. Applies to "
+        "the llamacpp backend",
     )
     args = options.parse_args(argv)
     if not (

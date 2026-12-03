@@ -20,26 +20,15 @@ from pathlib import Path
 import httpx
 
 DESCRIPTION = (
-    "Count client errors through the shipped HAProxy configuration across router "
-    "takeovers.\n"
-    "\n"
-    "The check starts two simulated engines, a router pair on one lease, and HAProxy in "
-    "Docker\n"
-    "with `deploy/ha/haproxy.cfg`. It offers open-loop Poisson load through HAProxy and "
-    "stops the\n"
-    "active router with a signal. It restarts that router on the same port as a standby "
-    "of the\n"
-    "other router. The restart comes as soon as the router exits, or `--restart-after` "
-    "seconds\n"
-    "after the new holder is ready. With `--both`, it also stops the standby with "
-    "SIGTERM and\n"
-    "restarts both routers at once, each a standby of the other.\n"
-    "\n"
-    "It prints one JSON report. It exits 1 in any of three cases. A client request got a "
-    "status\n"
-    "other than 200 or 429. A stream that started after the signal did not complete. "
-    "Both\n"
-    "routers reported ready at once.\n"
+    "Count client errors through the shipped HAProxy configuration across router takeovers. Start "
+    "two simulated engines, a router pair on one lease and HAProxy in Docker with "
+    "deploy/ha/haproxy.cfg. Offer open-loop Poisson load through HAProxy and stop the active "
+    "router with a signal. Restart that router on the same port as a standby of the other router, "
+    "as soon as it exits or --restart-after seconds after the new holder is ready. With --both, "
+    "also stop the standby with SIGTERM and restart both routers at once, each a standby of the "
+    "other. Print one JSON report. Exit 1 when a client request got a status other than 200 or "
+    "429, when a stream did not complete, or when both routers reported ready at once. A stream "
+    "that started before a SIGKILL may fail."
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -511,35 +500,80 @@ async def run(args: argparse.Namespace) -> int:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parsed options of the takeover check."""
     options = argparse.ArgumentParser(description=DESCRIPTION)
-    options.add_argument("--config", type=Path, default=SHIPPED_CONFIG)
-    options.add_argument("--image", default=DEFAULT_IMAGE)
-    options.add_argument("--out", type=Path, required=True)
-    options.add_argument("--rate", type=float, default=2.0, help="requests per second")
-    options.add_argument("--takeovers", type=int, default=2)
-    options.add_argument("--signal", choices=("TERM", "KILL"), default="TERM")
+    options.add_argument(
+        "--config",
+        type=Path,
+        default=SHIPPED_CONFIG,
+        help="HAProxy configuration file (default: deploy/ha/haproxy.cfg of the checkout)",
+    )
+    options.add_argument(
+        "--image",
+        default=DEFAULT_IMAGE,
+        help="HAProxy image (default: %(default)s)",
+    )
+    options.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="directory for the logs, the report and the request rows. Must not exist",
+    )
+    options.add_argument(
+        "--rate", type=float, default=2.0, help="offered requests per second (default: %(default)s)"
+    )
+    options.add_argument(
+        "--takeovers",
+        type=int,
+        default=2,
+        help="number of takeovers (default: %(default)s)",
+    )
+    options.add_argument(
+        "--signal",
+        choices=("TERM", "KILL"),
+        default="TERM",
+        help="signal that stops the active router (default: %(default)s)",
+    )
     options.add_argument(
         "--restart-after",
         type=float,
-        help="seconds after the new holder is ready before the stopped router restarts "
-        "(default: restart it as soon as it exits)",
+        help="seconds between the readiness of the new holder and the restart of the stopped "
+        "router (default: restart when the router exits)",
     )
     options.add_argument(
         "--both",
         action="store_true",
-        help="also stop the standby with SIGTERM, then restart both routers at once, each a "
+        help="also stop the standby with SIGTERM and restart both routers at once, each a "
         "standby of the other",
     )
-    options.add_argument("--warmup", type=float, default=5.0)
-    options.add_argument("--interval", type=float, default=12.0, help="seconds between takeovers")
-    options.add_argument("--lease-ttl", type=float, default=5.0)
+    options.add_argument(
+        "--warmup",
+        type=float,
+        default=5.0,
+        help="seconds of load before the first takeover (default: %(default)s)",
+    )
+    options.add_argument(
+        "--interval",
+        type=float,
+        default=12.0,
+        help="seconds between takeovers (default: %(default)s)",
+    )
+    options.add_argument(
+        "--lease-ttl",
+        type=float,
+        default=5.0,
+        help="lease TTL of the routers in seconds (default: %(default)s)",
+    )
     options.add_argument(
         "--takeover-after",
         type=int,
         default=4,
-        help="failed probes, 0.25 s apart, before the standby takes over. Raise it to "
-        "delay the new holder's readiness after a SIGTERM",
+        help="failed probes before the standby takes over (default: %(default)s)",
     )
-    options.add_argument("--seed", type=int, default=1)
+    options.add_argument(
+        "--seed",
+        type=int,
+        default=1,
+        help="seed of the Poisson arrivals (default: %(default)s)",
+    )
     args = options.parse_args(argv)
     if args.both and args.restart_after is not None:
         options.error("--both restarts both routers at once; drop --restart-after")

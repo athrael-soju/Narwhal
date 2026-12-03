@@ -17,7 +17,7 @@ DOCS_PORT ?= 8000
 
 .PHONY: setup sync test unit lint format types links publication versions boundary check docs-build observe generate
 .PHONY: chart-tools chart-check chart-e2e-tools chart-e2e release-tools release-dry-run
-.PHONY: docs-setup docs-serve docs-generate
+.PHONY: docs-setup docs-serve
 .PHONY: help fix
 
 .venv/bin/python:
@@ -49,7 +49,6 @@ help:
 	  '  generate     Regenerate the chart files, doc tables and reference layouts from their sources' \
 	  '  docs-setup   Install constrained documentation dependencies' \
 	  '  docs-serve   Preview docs at http://127.0.0.1:8000/Narwhal/' \
-	  '  docs-generate  Write the generated reference pages under docs/' \
 	  '  docs-build   Build documentation in strict mode' \
 	  '  chart-tools  Install the pinned helm and kubeconform into local/bin' \
 	  '  chart-check  Fetch the schemas that validate the Helm chart' \
@@ -73,6 +72,7 @@ test: $(BOOTSTRAP)
 generate: $(BOOTSTRAP)
 	$(VENV_PYTHON) tools/maintenance/crd_schema.py
 	$(VENV_PYTHON) tools/maintenance/reference_layouts.py
+	$(VENV_PYTHON) tools/maintenance/cli_reference.py
 
 # Tools whose tests fail, rather than skip, when the tool is missing: helm, promtool.
 REQUIRE_TOOLS ?=
@@ -116,9 +116,6 @@ docs-setup: $(BOOTSTRAP)
 
 docs-serve: $(BOOTSTRAP)
 	$(VENV_PYTHON) -m mkdocs serve --dev-addr 127.0.0.1:$(DOCS_PORT)
-
-docs-generate: $(BOOTSTRAP)
-	$(VENV_PYTHON) tools/maintenance/cli_reference.py
 
 docs-build: $(BOOTSTRAP)
 	$(VENV_PYTHON) -m mkdocs build --strict --clean

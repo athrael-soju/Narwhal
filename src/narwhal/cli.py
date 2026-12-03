@@ -64,7 +64,7 @@ def _first_start(lease: RouterLease, args: argparse.Namespace) -> bool:
 
 def serve(argv: list[str] | None = None) -> int:
     """Run a router over the fleet named on the command line and return its exit status."""
-    ap = _parser()
+    ap = build_parser()
     args = ap.parse_args(argv if argv is not None else sys.argv[1:])
     if not 0 <= args.port <= 65535:
         ap.error(f"--port must be between 0 and 65535, got {args.port}")
@@ -119,7 +119,8 @@ def serve(argv: list[str] | None = None) -> int:
     return _run(app, cfg, args)
 
 
-def _parser() -> argparse.ArgumentParser:
+def build_parser() -> argparse.ArgumentParser:
+    """Parser of narwhal-serve."""
     ap = argparse.ArgumentParser(
         description="Run a router over the engines of a router fleet file."
     )
