@@ -128,23 +128,32 @@ def expose_colocated_gpus(launches: dict[str, dict], hosts: list[list[str]]) -> 
 
 
 def select_intra_host_transport(launches: dict[str, dict], hosts: list[list[str]]) -> None:
-    """Give engines that all share one host over CUDA IPC their backend's intra-host transport.
+    """Give engines on one host that all reach each other over NVLink their intra-host transport.
 
-    An engine whose runtime environment sets any of those variables keeps its own.
+    Every engine must use CUDA IPC, hold its own GPUs and list every other engine's GPUs in its
+    `nvlink_peers`. When any engine's runtime environment sets one of the variables, no engine
+    gets them: engines on different transports cannot reach each other.
     """
     groups = [found for roles in hosts if (found := [role for role in roles if role in launches])]
     if len(groups) != 1:
         return
     records = [launches[role] for role in groups[0]]
+    for record in records:
+        others = {gpu for other in records if other is not record for gpu in other["gpu_ids"]}
+        if (
+            record["transfer"]["gpu_tls"] != "cuda"
+            or "shared_device" in record
+            or not others <= set(record.get("nvlink_peers", ()))
+        ):
+            return
+    extras = [launcher(r.get("runtime", {}).get("backend")).intra_host_environment for r in records]
     if any(
-        record["transfer"]["gpu_tls"] != "cuda" or "shared_device" in record for record in records
+        set(extra) & set(record.get("runtime", {}).get("environment", {}))
+        for extra, record in zip(extras, records, strict=True)
     ):
         return
-    for record in records:
-        runtime = record.get("runtime", {})
-        extra = launcher(runtime.get("backend")).intra_host_environment
-        if not set(extra) & set(runtime.get("environment", {})):
-            record["environment"].update(extra)
+    for extra, record in zip(extras, records, strict=True):
+        record["environment"].update(extra)
 
 
 def load_launches(path: Path, roles: list[str], envs: dict[str, dict[str, str]]) -> dict[str, dict]:

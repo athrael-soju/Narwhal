@@ -88,38 +88,49 @@ class EngineLaunchTests(unittest.TestCase):
 
     def sglang_engines(self, count):
         launches = self.cuda_engines(count)
+        gpus = [str(n) for n in range(count)]
         for record in launches.values():
             record.setdefault("runtime", {})["backend"] = "sglang"
+            record["nvlink_peers"] = [gpu for gpu in gpus if gpu not in record["gpu_ids"]]
         return launches
 
-    def test_sglang_engines_on_one_host_move_kv_over_nvlink(self):
+    def test_sglang_engines_on_one_nvlink_host_move_kv_over_nvlink(self):
         launches = self.sglang_engines(2)
         select_intra_host_transport(launches, [["router", "engine-1", "engine-2"]])
         for record in launches.values():
             self.assertLessEqual(INTRA_HOST_ENV.items(), record["environment"].items())
 
-    def test_sglang_engines_keep_their_default_transport_off_one_cuda_ipc_host(self):
+    def test_sglang_engines_keep_their_default_transport_unless_all_share_nvlink(self):
+        def shared(launches):
+            launches["engine-2"]["shared_device"] = {"group": "node-1:GPU-test"}
+
         cases = {
-            "two hosts": ([["engine-1"], ["engine-2"]], {}),
-            "cuda_copy": ([["engine-1", "engine-2"]], {"gpu_tls": "cuda_copy"}),
+            "two hosts": ([["engine-1"], ["engine-2"]], None),
+            "cuda_copy": (None, lambda ls: ls["engine-2"]["transfer"].update(gpu_tls="cuda_copy")),
+            "shared device": (None, shared),
+            "no NVLink matrix": (None, lambda ls: ls["engine-1"].pop("nvlink_peers")),
+            "a peer off NVLink": (None, lambda ls: ls["engine-3"]["nvlink_peers"].remove("0")),
         }
-        for name, (hosts, transfer) in cases.items():
+        for name, (hosts, change) in cases.items():
             with self.subTest(name):
-                launches = self.sglang_engines(2)
-                launches["engine-2"]["transfer"].update(transfer)
-                select_intra_host_transport(launches, hosts)
+                launches = self.sglang_engines(3)
+                if change:
+                    change(launches)
+                select_intra_host_transport(launches, hosts or [list(launches)])
                 for record in launches.values():
                     self.assertNotIn("MOONCAKE_PROTOCOL", record["environment"])
 
-    def test_an_engine_that_sets_the_mooncake_protocol_keeps_it(self):
+    def test_one_engine_that_sets_a_mooncake_variable_keeps_every_engine_on_the_default(self):
         launches = self.sglang_engines(2)
-        launches["engine-1"]["runtime"].setdefault("environment", {})["MOONCAKE_PROTOCOL"] = "efa"
+        launches["engine-1"]["runtime"]["environment"] = {"MC_INTRANODE_NVLINK": "0"}
         select_intra_host_transport(launches, [["engine-1", "engine-2"]])
-        self.assertNotIn("MOONCAKE_PROTOCOL", launches["engine-1"]["environment"])
-        self.assertEqual(launches["engine-2"]["environment"]["MOONCAKE_PROTOCOL"], "nvlink_intra")
+        for record in launches.values():
+            self.assertNotIn("MOONCAKE_PROTOCOL", record["environment"])
 
-    def test_other_backends_add_nothing_on_one_host(self):
-        launches = self.cuda_engines(2)
+    def test_other_backends_add_nothing_on_one_nvlink_host(self):
+        launches = self.sglang_engines(2)
+        for record in launches.values():
+            record["runtime"]["backend"] = "vllm"
         before = {role: dict(record["environment"]) for role, record in launches.items()}
         select_intra_host_transport(launches, [["engine-1", "engine-2"]])
         self.assertEqual({role: r["environment"] for role, r in launches.items()}, before)

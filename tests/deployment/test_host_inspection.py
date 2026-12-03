@@ -526,6 +526,36 @@ class GpuInventoryTests(unittest.TestCase):
         )
         self.assertEqual(common, ["/dev/nvidiactl", "/dev/nvidia-uvm"])
 
+    def test_cuda_gpus_record_the_peers_they_reach_over_nvlink(self):
+        rows = "".join(
+            f"{i}, synthetic-gpu, GPU-{i}, 00000000:0{'abc'[i]}:00.0\n" for i in range(3)
+        )
+        # nvidia-smi underlines its header with terminal escapes.
+        matrix = (
+            " \t\x1b[4mGPU0\tGPU1\tGPU2\t\x1b[0m\n"
+            " GPU0\tX\tOK\tNS\t\n GPU1\tOK\tX\tNS\t\n GPU2\tNS\tNS\tX\t\n"
+            "\nLegend:\n\n  X    = Self\n"
+        )
+
+        def command(args):
+            return matrix if args[1] == "topo" else rows
+
+        minors = {f"0000:0{'abc'[i]}:00.0": i for i in range(3)}
+        with (
+            patch.object(Path, "exists", lambda p: str(p) != "/dev/kfd"),
+            patch.object(Path, "read_text", nvidia_information(minors)),
+        ):
+            _, gpus, _ = gpu_inventory(command)
+            self.assertEqual([g["nvlink"] for g in gpus], [["1"], ["0"], []])
+
+            def no_matrix(args):
+                if args[1] == "topo":
+                    raise RuntimeError("Inspection failed: nvidia-smi")
+                return rows
+
+            _, gpus, _ = gpu_inventory(no_matrix)
+        self.assertTrue(all("nvlink" not in g for g in gpus))
+
     def test_the_device_node_carries_the_driver_minor_not_the_index(self):
         # A host that exposes the second half of a machine's GPUs numbers them from 0.
         rows = "".join(

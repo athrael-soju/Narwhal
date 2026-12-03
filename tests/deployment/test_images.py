@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from narwhal.backends.vllm.launch import VllmLauncher
 from narwhal.deployment import remote
 from narwhal.deployment.cli import forward_ports
 from narwhal.deployment.launch_engine.backend import launcher
@@ -157,6 +158,24 @@ class RoleTests(unittest.TestCase):
             for role in ("engine-1", "engine-2")
         }
         self.assertEqual(visible, {"engine-1": "0,1", "engine-2": "1,0"})
+        for record, peer in ((engine, "1"), (second, "0")):
+            record["nvlink_peers"] = [peer]
+        launch.write_text(
+            json.dumps(
+                {
+                    "schema": "narwhal.engine-launch",
+                    "schema_version": 1,
+                    "engines": {"engine-1": engine, "engine-2": second},
+                }
+            )
+        )
+        transport = {"MOONCAKE_PROTOCOL": "nvlink_intra"}
+        with patch.object(VllmLauncher, "intra_host_environment", transport):
+            images.write_roles(self.hosts, self.env, self.root / "nvlink-roles", REVISION)
+        for role in ("engine-1", "engine-2"):
+            written = self.root / "nvlink-roles/node-1" / f"engine-launch.{role}.json"
+            environment = json.loads(written.read_text())["environment"]
+            self.assertEqual(environment["MOONCAKE_PROTOCOL"], "nvlink_intra")
 
     def test_fleet_hardware_that_differs_from_a_launch_record_is_refused(self):
         launch = launch_document()["engines"]["engine-1"]

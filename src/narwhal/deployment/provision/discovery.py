@@ -285,6 +285,25 @@ def start_roles(placement: Sequence[Sequence[str]]) -> dict[str, str]:
     return roles
 
 
+def nvlink_peers(gpus: list[dict], selected: list[dict]) -> dict[str, list[str]]:
+    """Return `nvlink_peers`: the host GPUs, by index and UUID, that all of `selected` reach.
+
+    Returns nothing when the inspection recorded no NVLink matrix.
+    """
+    if any("nvlink" not in gpu for gpu in selected):
+        return {}
+    reached = set.intersection(*(set(gpu["nvlink"]) for gpu in selected))
+    return {
+        "nvlink_peers": [
+            name
+            for gpu in gpus
+            if gpu["id"] in reached
+            for name in (gpu["id"], gpu.get("uuid"))
+            if name
+        ]
+    }
+
+
 def build_records(
     hosts: list[Host], env: Mapping[str, str], observations: dict, out: Path
 ) -> tuple[dict, dict, dict, dict[str, str]]:
@@ -365,6 +384,7 @@ def build_records(
                 "accelerator_devices": observed["common_devices"] + [g["device"] for g in selected],
                 "network_mode": "host",
                 "transfer": {"transport": transport, "net_devices": net, "devices": devices},
+                **nvlink_peers(observed["gpus"], selected),
                 "sources": {
                     "allocation": inspected,
                     "devices": inspected,
