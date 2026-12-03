@@ -73,6 +73,10 @@ generate: $(BOOTSTRAP)
 	$(VENV_PYTHON) tools/maintenance/crd_schema.py
 	$(VENV_PYTHON) tools/maintenance/reference_layouts.py
 	$(VENV_PYTHON) tools/maintenance/cli_reference.py
+	$(VENV_PYTHON) tools/maintenance/product_reference.py
+	$(VENV_PYTHON) tools/maintenance/configuration_reference.py
+	$(VENV_PYTHON) tools/maintenance/http_reference.py
+	$(VENV_PYTHON) tools/maintenance/telemetry_reference.py
 
 # Tools whose tests fail, rather than skip, when the tool is missing: helm, promtool.
 REQUIRE_TOOLS ?=

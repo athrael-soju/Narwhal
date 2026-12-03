@@ -1,0 +1,657 @@
+"""Hand-written parts of the HTTP API reference pages."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+NUMBER = re.compile(r"`?-?\d+(\.\d+)?`?")
+
+
+@dataclass(frozen=True)
+class Route:
+    """Hand-written parts of one route.
+
+    `text` follows the heading of the route and `after` follows its generated tables.
+    """
+
+    method: str
+    path: str
+    text: str
+    after: str = ""
+
+
+@dataclass(frozen=True)
+class Page:
+    """Hand-written parts of one HTTP reference page and the routes on it.
+
+    `application` names the FastAPI application of the routes, `router` or `sidecar`. `lead`
+    pairs a heading with the Markdown of a section before the routes, and `sections` with one
+    after them.
+    """
+
+    path: str
+    title: str
+    description: str
+    intro: str
+    application: str
+    routes: tuple[Route, ...]
+    lead: tuple[tuple[str, str], ...] = ()
+    sections: tuple[tuple[str, str], ...] = ()
+
+
+def table(header: tuple[str, ...], *rows: tuple[str, ...]) -> str:
+    """Markdown table, centred in each column that holds only numbers."""
+
+    def separator(index: int) -> str:
+        column = [row[index] for row in rows if row[index]]
+        numbers = column and all(NUMBER.fullmatch(cell) for cell in column)
+        return " :---: |" if numbers else " --- |"
+
+    lines = ["| " + " | ".join(header) + " |", "|" + "".join(map(separator, range(len(header))))]
+    lines += ["|" + "".join(f" {cell} |" if cell else " |" for cell in row) for row in rows]
+    return "\n".join(lines)
+
+
+# Replaced by the generated table of the fields that each engine backend reserves.
+RESERVED_FIELDS = "<reserved fields>"
+
+STATUS = ("Outcome", "Status")
+CONTROL_STATUS = ("Outcome", "Status", "Error type")
+NOT_CONTROLLING = (
+    "The router does not control the fleet, or it is stopping",
+    "503",
+    "`standby`",
+)
+LIFECYCLE_DOCUMENT = "[lifecycle document](../files/router-state.md#lifecycle-document)"
+MEMBERSHIP_ERRORS = "Every answer carries the membership document. A refusal sets `error`."
+
+COMPLETIONS = Page(
+    path="reference/http-api/completions.md",
+    title="Completion routes",
+    description=(
+        "The two completion routes of the router: body checks, streaming, reserved fields, "
+        "status codes and error types."
+    ),
+    intro=(
+        "The router serves the OpenAI completion routes `POST /v1/completions` and "
+        "`POST /v1/chat/completions`. Each request runs a prefill leg on a prefill engine and a "
+        "decode leg on a decode engine. For the admission checks behind the 429 and 503 answers, "
+        "see [Admission and retries](../../concepts/admission.md)."
+    ),
+    application="router",
+    routes=(
+        Route("POST", "/v1/completions", "Serves a text completion request."),
+        Route("POST", "/v1/chat/completions", "Serves a chat completion request."),
+    ),
+    sections=(
+        (
+            "Request body",
+            "The router checks these rules before it places a request, and answers HTTP 400 "
+            "with `invalid_request_error` for the first rule that fails. `param` names the "
+            "field.\n\n"
+            + "\n".join(
+                f"- {rule}"
+                for rule in (
+                    "The body is a JSON object of at most `serving.max_request_bytes` bytes.",
+                    "`model` is a string, `stream` is a boolean, and `n`, `best_of`, "
+                    "`max_tokens` and `max_completion_tokens` are integers.",
+                    "`prompt` is a string or an array. `messages` is an array of objects.",
+                    "`n` and `best_of` are at most 1: the prefill leg runs with "
+                    "`max_tokens=1`, and the two legs would sample differently.",
+                    "The output limit, `max_completion_tokens` or else `max_tokens`, is not "
+                    "below the smallest output limit of the backend.",
+                    "Without `stream`, `audio` is absent, `modalities` is absent or "
+                    '`["text"]`, and `tools` is an array of objects of type `function`.',
+                    "The body sets no field that the backend reserves.",
+                )
+            )
+            + "\n\nA `model` that differs from the served model gets HTTP 404 with code "
+            "`model_not_found`.",
+        ),
+        (
+            "Backend fields and output limits",
+            "The router sets the reserved fields in the requests that it sends to the engines, so "
+            "a body that sets one gets HTTP 400 with `<field> is reserved for Narwhal`. A dotted "
+            "name is a key of an object field. A body that sets a field of the third column gets "
+            "HTTP 400 on the chat route. The last column is the smallest output token limit that "
+            "the KV connector of the backend can serve.\n\n" + RESERVED_FIELDS,
+        ),
+        (
+            "Responses",
+            "With `stream: true`, the router relays the server-sent events of the decode engine "
+            "as `text/event-stream`. When the request deadline, `serving.request_timeout_s`, "
+            "expires after the stream has started, the stream ends with one `data:` event whose "
+            "`error` object has the phase as `type` and `expired` as `code`.\n\n"
+            "Without `stream`, the router reads the decode stream and answers one JSON object "
+            "with `object` set to `text_completion` or `chat.completion` and one choice. A decode "
+            "stream with more than one output sequence fails the request with HTTP 502.\n\n"
+            "Every answer carries `x-request-id`, the request ID that the router assigns. The "
+            "router forwards an `x-request-id` header of the client to the engines and records "
+            "it in the journal as `client_rid`.",
+        ),
+        (
+            "Errors",
+            'An error answer has the body `{"error": {"message": ..., "type": ...}}`. A 503 '
+            "answer for an unready router adds `code` and `reason`, and a 400 answer adds "
+            "`param`. Answers marked with `Retry-After` carry `Retry-After: 1`, except a "
+            "queue refusal of predictive admission, which carries the seconds until the priced "
+            "queue fits the TTFT budget.\n\n"
+            + table(
+                ("Outcome", "Status", "Error type", "Retry-After"),
+                ("A body check failed", "400", "`invalid_request_error`", ""),
+                ("`model` names another model", "404", "`invalid_request_error`", ""),
+                ("Body larger than `serving.max_request_bytes`", "413", "`request_too_large`", ""),
+                (
+                    "Router in-flight limit and `serving.queue_capacity` are full",
+                    "429",
+                    "`server_overloaded_error`",
+                    "yes",
+                ),
+                (
+                    "Event-loop lag or request sizing delay reached the saturation threshold",
+                    "429",
+                    "`server_overloaded_error`",
+                    "yes",
+                ),
+                (
+                    "Predictive admission refused the request",
+                    "429",
+                    "`server_overloaded_error`",
+                    "yes, except for a prompt that alone misses the TTFT budget",
+                ),
+                (
+                    "The router does not hold the lease",
+                    "503",
+                    "`standby`",
+                    "yes",
+                ),
+                ("The active router is not ready", "503", "`not_ready`", "yes"),
+                (
+                    "The router controls the fleet and no engine is available",
+                    "503",
+                    "`backend_unavailable`",
+                    "yes",
+                ),
+                (
+                    "No engine can be placed: before the first attempt, or after one",
+                    "503",
+                    "`no_schedulable_engines` or `backend_unavailable`",
+                    "yes",
+                ),
+                (
+                    "`serving.request_timeout_s` expired before any output",
+                    "504",
+                    "`request_expired`",
+                    "",
+                ),
+                (
+                    "The admission queue wait reached `serving.queue_timeout_s`",
+                    "504",
+                    "`queue_expired`",
+                    "",
+                ),
+                ("A queue wait expired during placement", "504", "`expired`", ""),
+                (
+                    "The KV handoff bound passed before decode dispatch",
+                    "504",
+                    "`handoff_expired`",
+                    "",
+                ),
+                (
+                    "An engine timed out, or answered HTTP 408 or 504",
+                    "504",
+                    "`admission`, `prefill` or `decode`",
+                    "",
+                ),
+                (
+                    "Any other engine failure or invalid engine answer",
+                    "502",
+                    "`admission`, `prefill` or `decode`",
+                    "",
+                ),
+            ),
+        ),
+    ),
+)
+
+INSPECTION = Page(
+    path="reference/http-api/inspection.md",
+    title="Inspection routes",
+    description="The model, health, readiness and metrics routes of the router.",
+    intro=(
+        "The router exposes four inspection routes: `/v1/models`, `/health`, `/ready` and "
+        "`/metrics`. They need no control token. For how to read them during operation, see "
+        "[Checking fleet state](../../operate/state.md)."
+    ),
+    application="router",
+    routes=(
+        Route(
+            "GET",
+            "/v1/models",
+            "Returns the one model that the router serves, `model` of the fleet file, with "
+            "`owned_by` set to `narwhal`. The answer is always HTTP 200.",
+        ),
+        Route(
+            "GET",
+            "/health",
+            "Returns HTTP 200, or HTTP 503 from a router that lost its lease and is about to exit.",
+            "`instances` counts the engines in the membership and `available_instances` the "
+            "engines eligible for placement. `status` takes the first value that applies:\n\n"
+            + table(
+                ("`status`", "Router"),
+                ("`ok`", "Ready to serve."),
+                ("`fenced`", "Its lease is fenced."),
+                ("`maintenance`", "A whole-wave drain, recovery or restart holds placement."),
+                ("`standby`", "Shadows the primary router."),
+                ("`degraded`", "Not ready for another reason."),
+            ),
+        ),
+        Route(
+            "GET",
+            "/ready",
+            "Returns HTTP 200 while the router admits traffic, and HTTP 503 with "
+            "`Retry-After: 1` otherwise. A load balancer in front of a router pair sends "
+            "traffic to the router that answers HTTP 200.",
+            table(
+                ("Field", "Type", "Description"),
+                ("`status`", "`ready` or `not_ready`", "Whether the router admits traffic."),
+                (
+                    "`control_ready`",
+                    "boolean",
+                    "Whether the router controls the fleet and is not stopping.",
+                ),
+                ("`epoch`", "integer", "Lease epoch known to the router."),
+                ("`holder`", "string", "Holder name of that lease."),
+                ("`reason`", "string", "Why the router does not admit traffic. Empty when ready."),
+            )
+            + "\n\n`reason` is the first of these that applies: a lease or takeover problem "
+            "such as `lease renewal failed`, `shutting down`, a whole-wave drain, recovery or "
+            "restart, `monitoring degraded: <stage> <class>`, `shadowing`, `lease expired`, "
+            "`engine identity validation pending` and `no available engines`.",
+        ),
+        Route(
+            "GET",
+            "/metrics",
+            "Returns the router metrics in Prometheus text format 0.0.4. For the metrics, see "
+            "[Traffic metrics](../telemetry/traffic-metrics.md), [Role control "
+            "metrics](../telemetry/control-metrics.md), [Engine and runtime "
+            "metrics](../telemetry/engine-metrics.md) and [Deployment and process "
+            "metrics](../telemetry/process-metrics.md).",
+            "The deployment status metrics appear when `narwhal-serve` runs with "
+            "`--deployment-status`, and the restart count when `NARWHAL_SUPERVISOR_CONTAINER` "
+            "names the container of the router.",
+        ),
+    ),
+)
+
+STATE = Page(
+    path="reference/http-api/state.md",
+    title="State route",
+    description="Every field of the narwhal.state document that GET /narwhal/state returns.",
+    intro=(
+        "`GET /narwhal/state` returns the live state of the router and its scheduler as the "
+        "`narwhal.state` document. This page lists every field. For how to read the state "
+        "during operation, see [Checking fleet state](../../operate/state.md)."
+    ),
+    application="router",
+    routes=(
+        Route(
+            "GET",
+            "/narwhal/state",
+            "Returns the state document of the router. The route needs no control token.",
+            table(
+                CONTROL_STATUS,
+                ("The router controls the fleet, or the request is diagnostic", "200", ""),
+                NOT_CONTROLLING,
+                ("`X-Narwhal-Diagnostic` is not a boolean", "422", ""),
+            ),
+        ),
+    ),
+)
+
+CONTROL = Page(
+    path="reference/http-api/control.md",
+    title="Control routes",
+    description=(
+        "The lifecycle, membership, scrape target and handoff routes of the router, with their "
+        "authentication, request fields, answer fields and status codes."
+    ),
+    intro=(
+        "The control routes drain and readmit engines, add and remove engines, and publish the "
+        "scrape targets and the state handoff of the router. For the tasks, see [Draining and "
+        "readmitting engines](../../operate/drain.md) and [Adding and removing "
+        "engines](../../operate/membership.md)."
+    ),
+    application="router",
+    lead=(
+        (
+            "Authentication",
+            "Every request with a method other than `GET`, `HEAD` and `OPTIONS` to a path other "
+            "than the two completion routes needs the router control token, the value of "
+            "`NARWHAL_ROUTER_TOKEN` on the router, as `Authorization: Bearer <token>`. Without "
+            "it the router answers HTTP 401 with `WWW-Authenticate: Bearer` and an `error` "
+            "object of type `unauthenticated` and code `router_token_required`. The body of "
+            "such a request is at most 64 KiB; a larger body gets HTTP 413.\n\n"
+            "`GET /narwhal/lifecycle`, `GET /narwhal/engines`, `GET /narwhal/targets` and "
+            "`GET /narwhal/handoff` need no token. They answer HTTP 503 with an `error` object "
+            "of type and code `standby`, a `reason` and `Retry-After: 1` when the router does "
+            "not control the fleet or is stopping. For the token, see [Security "
+            "model](../../concepts/security.md).",
+        ),
+    ),
+    routes=(
+        Route(
+            "GET",
+            "/narwhal/lifecycle",
+            f"Returns the {LIFECYCLE_DOCUMENT}: the drain and readmission state of the router, "
+            "the restart wave and every engine.",
+            table(
+                CONTROL_STATUS,
+                ("The router controls the fleet, or the request is diagnostic", "200", ""),
+                NOT_CONTROLLING,
+                ("`X-Narwhal-Diagnostic` is not a boolean", "422", ""),
+            ),
+        ),
+        Route(
+            "POST",
+            "/narwhal/lifecycle/drain",
+            "Removes engines from new placement until they finish their resident work, and "
+            "records the process identity of each engine for its readmission. Every answer "
+            f"carries the {LIFECYCLE_DOCUMENT}, with `error` set on a refusal.",
+            "A drain of one engine names exactly one engine. A whole-wave drain sets `wave` and "
+            "names every engine of the membership, or none. `engine_restart_policy: "
+            "whole_wave` allows only whole-wave drains, and a whole-wave drain needs `restart: "
+            "true`. `deadline_s` is positive. A drain of the last schedulable engine must be a "
+            "whole-wave drain, and only one lifecycle action runs at a time.\n\n"
+            + table(
+                STATUS,
+                ("The drain started", "200"),
+                ("No control token", "401"),
+                (
+                    "The fleet has no complete `engine_contract`, or a rule above failed",
+                    "409",
+                ),
+                ("The body does not match the request fields", "422"),
+                (
+                    "The router does not control the fleet, lost control during the drain, "
+                    "or could not read the process identity of an engine",
+                    "503",
+                ),
+            ),
+        ),
+        Route(
+            "POST",
+            "/narwhal/lifecycle/readmit",
+            "Validates drained engines and returns them to placement. Every answer carries the "
+            f"{LIFECYCLE_DOCUMENT}, with `error` set on a refusal.",
+            "A readmission of one engine names exactly one engine and is refused while a "
+            "whole-wave drain is active. A whole-wave readmission sets `wave` and names every "
+            "engine of the active wave, or none. Each engine must be `drained` or `blocked`, "
+            "and an engine drained for a restart must have a recorded process identity.\n\n"
+            + table(
+                STATUS,
+                ("Every engine passed validation and returned to placement", "200"),
+                ("No control token", "401"),
+                ("A rule above failed, or an engine failed validation", "409"),
+                ("The body does not match the request fields", "422"),
+                (
+                    "The router does not control the fleet, or lost control during validation",
+                    "503",
+                ),
+            ),
+        ),
+        Route(
+            "GET",
+            "/narwhal/engines",
+            "Returns the membership document: the engines of the fleet and the generation of "
+            "the membership. For the document, see [Membership "
+            "document](../files/router-state.md#membership-document).",
+            table(
+                CONTROL_STATUS,
+                ("The router controls the fleet", "200", ""),
+                NOT_CONTROLLING,
+            ),
+        ),
+        Route(
+            "POST",
+            "/narwhal/engines",
+            "Validates one engine and adds it to the fleet. The body is one engine entry of "
+            "the router fleet file. " + MEMBERSHIP_ERRORS + " `join` reports the checks that "
+            "the engine passed and failed.",
+            "An engine entry sent over HTTP cannot reference environment variables with "
+            "`${...}`.\n\n"
+            + table(
+                STATUS,
+                ("The engine joined", "200"),
+                ("No control token", "401"),
+                ("The engine failed a join check", "409"),
+                ("The body is not JSON, or not a valid engine entry", "422"),
+                ("The router does not control the fleet, or lost control during the join", "503"),
+            ),
+        ),
+        Route(
+            "DELETE",
+            "/narwhal/engines/{iid}",
+            "Drains an engine and removes it from the fleet once its resident work ends. "
+            + MEMBERSHIP_ERRORS,
+            table(
+                STATUS,
+                ("The engine left the membership", "200"),
+                ("The engine is draining and leaves when its work ends", "202"),
+                ("No control token", "401"),
+                ("The engine is not in the membership", "404"),
+                ("`deadline_s` is not positive, or a lifecycle action holds the engine", "409"),
+                ("`deadline_s` is not a number", "422"),
+                (
+                    "The router does not control the fleet, lost control during the removal, "
+                    "or the removal is blocked",
+                    "503",
+                ),
+            ),
+        ),
+        Route(
+            "GET",
+            "/narwhal/targets",
+            "Returns one Prometheus HTTP service discovery target group for each engine, with "
+            "the labels `iid`, `backend`, `__scheme__` and `__metrics_path__`. When the fleet "
+            "names an engine API key and the backend needs it to read the engine, the target is "
+            "the `/v1/engine-metrics` route of the attestation sidecar of the engine. For the "
+            "scrape setup, see [Setting up monitoring](../../observe/monitoring.md).",
+            table(
+                CONTROL_STATUS,
+                ("The router controls the fleet", "200", ""),
+                NOT_CONTROLLING,
+            ),
+        ),
+        Route(
+            "GET",
+            "/narwhal/handoff",
+            "Returns the live [state handoff](../files/router-state.md#state-handoff) of the "
+            "router, signed in the `X-Narwhal-Handoff-Signature` header. A standby router reads "
+            "it to shadow the primary.",
+            table(
+                CONTROL_STATUS,
+                ("The router controls the fleet", "200", ""),
+                NOT_CONTROLLING,
+            ),
+        ),
+    ),
+)
+
+IDENTITY = (
+    "The engine process changed, or the sidecar cannot read the engine identity",
+    "503",
+)
+
+SIDECAR = Page(
+    path="reference/http-api/sidecar.md",
+    title="Attestation sidecar routes",
+    description=(
+        "The attestation, process, residency, HCA, evidence, metrics and health routes of "
+        "narwhal-attest, with their fields and status codes."
+    ),
+    intro=(
+        "`narwhal-attest` serves the attestation of one engine process to the router. It "
+        "listens on `127.0.0.1:8010` unless `--host` and `--port` say otherwise. For how the "
+        "router uses it, see [Engine attestation](../../concepts/attestation.md). For the "
+        "options, see [`narwhal-attest`](../cli/narwhal-attest.md)."
+    ),
+    application="sidecar",
+    lead=(
+        (
+            "Engine identity",
+            "The sidecar binds to the engine process that it reads when it starts. `/health`, "
+            "`/v1/attestation`, `/v1/hca`, `/v1/residency` and `/v1/residency/events` read the "
+            "engine identity again on each request and answer HTTP 503 when it changed or "
+            "cannot be read. A changed process needs a new sidecar. An error answer has the "
+            'body `{"detail": "<message>"}`.',
+        ),
+    ),
+    routes=(
+        Route(
+            "GET",
+            "/health",
+            'Returns `{"status": "ok"}` while the engine process is the bound one.',
+            table(STATUS, ("The engine is the bound process", "200"), IDENTITY),
+        ),
+        Route(
+            "GET",
+            "/metrics",
+            "Returns the restart counts of the sidecar container and, with `--pod`, of each "
+            "container of the engine pod, in Prometheus text format. For the metrics, see "
+            "[Deployment and process metrics](../telemetry/process-metrics.md).",
+        ),
+        Route(
+            "GET",
+            "/v1/attestation",
+            "Returns the [attestation document](../files/evidence.md#attestation-document) "
+            "bound to the current engine identity.",
+            table(STATUS, ("The engine is the bound process", "200"), IDENTITY),
+        ),
+        Route(
+            "GET",
+            "/v1/engine-metrics",
+            "Returns the metrics of the engine, read from the engine with its API key when the "
+            "backend needs the key. Prometheus scrapes this route when the router lists it in "
+            "`/narwhal/targets`.",
+            table(
+                STATUS,
+                ("The engine answered its metrics", "200"),
+                ("The engine is unreachable or answered another status", "503"),
+            ),
+        ),
+        Route(
+            "GET",
+            "/v1/hca",
+            "Returns the transmit counter of the HCA port that the engine sends KV through, "
+            "named by `--hca`.",
+            table(
+                ("Field", "Type", "Description"),
+                ("`device`", "string", "HCA device."),
+                ("`port`", "integer", "Port of the device."),
+                ("`boot_id`", "string", "Boot ID of the host."),
+                ("`host`", "string", "Host of the engine, from `--hca-host`. Absent without it."),
+                (
+                    "`port_xmit_data`",
+                    "integer or null",
+                    "`port_xmit_data` counter of the port. `null` when it cannot be read.",
+                ),
+                ("`counter_error`", "string", "Why the counter cannot be read. Absent otherwise."),
+                (
+                    "`counter_missing`",
+                    "boolean",
+                    "`true` when the port exists without its counter file. Absent otherwise.",
+                ),
+            )
+            + "\n\n"
+            + table(
+                STATUS,
+                ("The port was read", "200"),
+                ("The sidecar runs without `--hca`", "404"),
+                IDENTITY,
+                ("The port or the boot ID cannot be read", "503"),
+            ),
+        ),
+        Route(
+            "GET",
+            "/v1/pod-evidence",
+            "Returns the pod evidence of a Kubernetes engine pod. The sidecar serves the route "
+            "only on Kubernetes, and requires the engine API key in `Authorization` when the "
+            "engine has one.",
+            table(
+                STATUS,
+                ("The evidence was read", "200"),
+                ("The request does not carry the engine API key", "401"),
+                ("The evidence cannot be read", "503"),
+            ),
+        ),
+        Route(
+            "GET",
+            "/v1/process",
+            'Returns `{"process_start_time_seconds": <float>}`, the start time of the engine '
+            "process. The sidecar serves the route when it runs with `--engine-container`, "
+            "`--engine-pid` or `--engine-pod-container`.",
+            table(
+                STATUS,
+                ("The start time was read", "200"),
+                ("The engine process cannot be read", "503"),
+            ),
+        ),
+        Route(
+            "GET",
+            "/v1/residency",
+            "Returns the prefix blocks resident in the engine cache, from the cache events of "
+            "the engine. For how placement uses them, see [Prefix "
+            "residency](../../concepts/prefix-residency.md).",
+            table(
+                ("Field", "Type", "Description"),
+                ("`known`", "boolean", "Whether the sidecar holds the full cache state."),
+                ("`reason`", "string", "Why the cache state is not known."),
+                ("`sequence`", "integer or null", "Sequence number of the latest cache event."),
+                ("`block_size`", "integer or null", "Tokens in one cache block."),
+                (
+                    "`groups`",
+                    "list of objects",
+                    "Each cache group with its `group`, `kind`, `sliding_window`, resident "
+                    "block `identities` and count of `unnamed` blocks.",
+                ),
+                ("`epoch`", "string", "ID of this sidecar process."),
+                (
+                    "`process_start_time_seconds`",
+                    "number",
+                    "Start time of the engine process.",
+                ),
+            )
+            + "\n\n"
+            + table(
+                STATUS,
+                ("The snapshot was read", "200"),
+                ("The sidecar runs without `--kv-events`", "404"),
+                IDENTITY,
+            ),
+        ),
+        Route(
+            "GET",
+            "/v1/residency/events",
+            "Returns the cache changes after the sequence number `after`, with `epoch`, "
+            "`sequence`, `block_size`, `reason` and the list of `changes`. Each change has its "
+            "`sequence`, whether it `cleared` the cache, and the identities `stored` and "
+            "`removed` in each group.",
+            table(
+                STATUS,
+                ("The changes were read", "200"),
+                ("The sidecar runs without `--kv-events`", "404"),
+                (
+                    "The sidecar no longer holds the changes after `after`: read "
+                    "`/v1/residency` again",
+                    "410",
+                ),
+                ("`after` is missing or not an integer", "422"),
+                IDENTITY,
+            ),
+        ),
+    ),
+)
+
+PAGES = (COMPLETIONS, INSPECTION, STATE, CONTROL, SIDECAR)

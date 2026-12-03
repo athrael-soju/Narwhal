@@ -602,3 +602,18 @@ _FLEET_FIELDS: tuple[tuple[str, str, Reader], ...] = (
     ("connector", "engine", _read_str),
     ("dialect", "engine", _read_str),
 )
+
+
+def section_keys() -> dict[str, frozenset[str]]:
+    """Keys that a fleet file may hold, by section path, with "" for the top level."""
+    return {
+        "": frozenset(_KNOWN_KEYS),
+        "engines[]": frozenset(_ENGINE_SPEC_KEYS),
+        "engines[].shared_device": frozenset(_SHARED_DEVICE_KEYS),
+        "slo": frozenset(_SLO_KEYS),
+        **{name: frozenset(keys) for name, keys in _SECTION_KEYS.items()},
+        "controller.thresholds": frozenset(_THRESHOLD_KEYS),
+        **{name: frozenset(keys) for name, (_, _, keys) in _NESTED_SECTIONS.items()},
+        "engine_contract": frozenset(_ENGINE_CONTRACT_KEYS),
+        "hardware": frozenset(_HARDWARE_KEYS),
+    }
