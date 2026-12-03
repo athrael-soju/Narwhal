@@ -26,8 +26,7 @@ narwhal-serve [-h] [--version] --fleet FLEET [--host HOST] [--port PORT]
               [--lease-witness LEASE_WITNESS] [--kubernetes-lease NAME] [--lease-url URL]
               [--router-id ROUTER_ID] [--lease-ttl LEASE_TTL]
               [--lease-renew-interval LEASE_RENEW_INTERVAL]
-              [--lease-safety-margin LEASE_SAFETY_MARGIN] [--deployment-status PATH]
-              [--resume]
+              [--lease-safety-margin LEASE_SAFETY_MARGIN] [--deployment-status PATH] [--resume]
 ```
 
 | Option | Type | Default | Description |

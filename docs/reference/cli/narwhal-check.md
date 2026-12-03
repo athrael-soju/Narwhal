@@ -22,12 +22,11 @@ The exit status separates a failed gate from a missing input. A failed gate, an 
 ```text
 narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
               [--calibrate-first-token] [--input-tokens INPUT_TOKENS] [--samples SAMPLES]
-              [--observation-timeout-s OBSERVATION_TIMEOUT_S]
-              [--calibration-out CALIBRATION_OUT] [--calibration-base CALIBRATION_BASE]
-              [--pairs-with IID] [--router-url ROUTER_URL] [--repeats REPEATS] [--no-kv]
-              [--evidence-out EVIDENCE_OUT] [--verify-evidence VERIFY_EVIDENCE]
-              [--metrics-url METRICS_URL] [--print-example-config]
-              [--print-contract-versions]
+              [--observation-timeout-s OBSERVATION_TIMEOUT_S] [--calibration-out CALIBRATION_OUT]
+              [--calibration-base CALIBRATION_BASE] [--pairs-with IID] [--router-url ROUTER_URL]
+              [--repeats REPEATS] [--no-kv] [--evidence-out EVIDENCE_OUT]
+              [--verify-evidence VERIFY_EVIDENCE] [--metrics-url METRICS_URL]
+              [--print-example-config] [--print-contract-versions]
 ```
 
 | Option | Type | Default | Description |

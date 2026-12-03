@@ -19,14 +19,12 @@ Each operation also writes a sample sidecar beside the store, at the same path w
 ## Options
 
 ```text
-narwhal-profile [-h] [--version] [--metrics-url METRICS_URL] [--format {text,json}] --fleet
-                FLEET [--only ONLY] [--refit-samples REFIT_SAMPLES] [--merge MERGE]
-                [--copy-from IID] [--out OUT] [--limits LIMITS]
-                [--router-url ROUTER_URL | --no-router]
+narwhal-profile [-h] [--version] [--metrics-url METRICS_URL] [--format {text,json}] --fleet FLEET
+                [--only ONLY] [--refit-samples REFIT_SAMPLES] [--merge MERGE] [--copy-from IID]
+                [--out OUT] [--limits LIMITS] [--router-url ROUTER_URL | --no-router]
                 [--observation-timeout-s OBSERVATION_TIMEOUT_S] [--overwrite]
                 [--prefill-lens PREFILL_LENS] [--decode-concurrency DECODE_CONCURRENCY]
-                [--decode-input-lens DECODE_INPUT_LENS]
-                [--cached-prefix-lens CACHED_PREFIX_LENS]
+                [--decode-input-lens DECODE_INPUT_LENS] [--cached-prefix-lens CACHED_PREFIX_LENS]
                 [--cached-suffix-lens CACHED_SUFFIX_LENS] [--decode-tokens DECODE_TOKENS]
                 [--decode-repeats DECODE_REPEATS] [--warmup-requests WARMUP_REQUESTS]
                 [--prefill-repeats PREFILL_REPEATS] [--colocated]
