@@ -64,7 +64,7 @@ KEY_REPORT = {"hmac_sha256": "e" * 64, "control_hmac_sha256": "f" * 64, "engine_
 
 
 class FakeApi:
-    """Answer the `ApiClient` verbs from memory and raise queued errors."""
+    """Answer the `ApiClient` verbs from memory and raise the errors queued by a test."""
 
     def __init__(self) -> None:
         self.namespace = NAMESPACE

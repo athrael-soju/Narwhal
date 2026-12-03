@@ -1,4 +1,4 @@
-"""Test the Grafana admin Secret."""
+"""Test the Grafana admin Secret created by the controller."""
 
 from __future__ import annotations
 
