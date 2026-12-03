@@ -6,6 +6,21 @@ description: The mechanisms of the router, the engines and the deployment comman
 
 This section explains how Narwhal decides: how the router serves a request, moves engines between roles and keeps a fleet available, and how the deployment commands qualify a fleet. For exact settings, routes, fields and metrics, see [Reference](../reference/index.md).
 
+## One request and one engine
+
+A completion request meets the mechanisms in this order:
+
+| Step | Mechanism |
+| --- | --- |
+| The ingress counts the request against the in-flight limit and rejects it while the router is saturated. | Admission |
+| The router records the prompt length and the requested output as demand, then gives the request an admission seat or queues it. | Role control, admission |
+| The router tokenizes the prompt and counts the leading prefix blocks that each engine caches. | Prefix residency |
+| The scheduler prices the prefill engines and picks one. In `predictive` mode, the router refuses a request that would miss its time to first token or find no decode slot. | Placement, admission |
+| The prefill engine fills the KV cache, the scheduler picks a decode engine, and the decode engine takes the cache through the KV connector. | Placement, KV handoff |
+| A failed leg counts against its engine, and the router can run a new attempt on other engines. | Engine health, admission |
+
+An engine attests through its sidecar before the router places work on it, when the fleet has an engine contract. The role controller then moves it between prefill and decode while its model weights stay loaded. Failed legs, missed liveness sweeps and decode drift put the engine on hold, on probation or out of placement, and a readmission check returns it. A drain, a join or a leave changes the engines in service. One router at a time holds the lease and runs these mechanisms. The prices that they use come from the profiles that the deployment measures before the fleet serves.
+
 ## Serving
 
 <div class="grid cards" markdown>

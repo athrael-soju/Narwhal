@@ -57,13 +57,13 @@ With a sequential connector, the prefill engine keeps the KV cache of a request 
 | TensorRT-LLM | The KV transfer timeout of the engine configuration | The lease less one sixth |
 | SGLang, llama.cpp | None | None |
 
-vLLM starts the lease when the prefill completes. The router must dispatch the decode leg within the bound after the prefill leg ends. A request that waits longer for a decode seat fails the attempt as an expired handoff. An expired handoff is transient, so the router can run a new attempt. A request with no attempt left answers HTTP 504 with `handoff_expired`.
+The router must dispatch the decode leg within the bound after the prefill leg ends. A request that waits longer for a decode seat fails the attempt as an expired handoff. An expired handoff is transient, so the router can run a new attempt. A request with no attempt left answers HTTP 504 with `handoff_expired`.
 
 `handoff` in `GET /narwhal/state` reports `kv_lease_s`, `renewal_s` and `bound_s` for each engine.
 
 ## First token limit
 
-The decode engine must return its first token within `engine.first_token_timeout_s` of the decode call. The limit includes the time of the KV transfer. With the concurrent connector, the limit starts when the prefill leg ends.
+The decode engine must return its first token within `engine.first_token_timeout_s` of the decode call. The limit includes the time of the KV transfer. With the concurrent connector, the limit starts when the prefill leg ends and is at most 30 s.
 
 A decode leg that misses the limit fails the attempt. The router also records the event as a risk for the role controller, which then collects demand evidence again before it moves a decode engine to prefill. See [Role control](role-control.md#demand-evidence).
 

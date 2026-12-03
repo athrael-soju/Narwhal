@@ -34,7 +34,7 @@ The attestation sidecar of an engine subscribes to the cache events of that engi
 - A removed-blocks event removes identities.
 - A cleared event empties the index.
 
-Each event batch has a sequence number. When the sidecar starts or sees a gap, it asks the engine to replay the missing batches. The index is `known` only while it has applied every batch since the cache was last empty. It becomes unknown, with a `reason`, when a batch is missing or unreadable, or when the index passes its size limits. It stays unknown until the engine clears its cache.
+Each event batch has a sequence number. When the sidecar starts or sees a gap, it asks the engine to replay the missing batches. The index is `known` only while it has applied every batch since the cache was last empty. It becomes unknown, with a `reason`, when a batch is missing or unreadable, when two cache groups report different block sizes, or when the index passes its size limits. It stays unknown until the engine clears its cache. While the sidecar replays missed batches, its snapshot also reports the index as unknown.
 
 An unknown index reports no cached blocks. The router then prices prefill on that engine as cold.
 
@@ -59,6 +59,8 @@ The router skips the lookup and treats the request as cold in these cases:
 
 - The fleet file has no engine contract.
 - No engine has a known view.
+- The prompt is not a list of token IDs and `engine.tokenize` in the router fleet file is false.
+- The prompt has fewer than two tokens.
 - The engine returns no token IDs.
 - The engine contract sets a `speculative_config` other than `disabled`.
 - The body holds content that is not text, or sets `truncate_prompt_tokens`, `documents` or `reasoning_effort`.

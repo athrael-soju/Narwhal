@@ -61,6 +61,8 @@ Each engine has a seat limit for each phase:
 - **Prefill seats**: The number of prompts of mean length that the engine prefills within `slo.ttft_s`, at least 1. The mean covers the prompts of the last `controller.reactive.window_s`.
 - **Decode seats**: The smaller of the sequence limit that the engine attests and the `decode_max_requests` of its profile.
 
+An engine whose limit for a phase is unknown has no seat limit in that phase. The prefill limit is unknown before the window holds a prompt.
+
 With `serving.queue_capacity` above zero, a request waits in a queue for its phase until a candidate has a free seat. Each queue serves its requests in arrival order. With no queue, the scheduler places the prefill leg at once. It places the decode leg on an engine with a free seat, or on the engine that frees a seat first when every decode engine is full.
 
 The `seats` object in the state reports the limits of each engine and the mean prompt length.

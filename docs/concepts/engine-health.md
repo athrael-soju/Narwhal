@@ -69,7 +69,7 @@ A timed hold ends when its time passes or when the engine answers a liveness swe
 
 The liveness sweep finds a dead engine without traffic. Every `controller.monitor_interval_s * recovery.liveness_every`, the router calls the health route of every engine that is neither ejected nor draining. An engine that fails `recovery.liveness_misses` sweeps in a row is ejected with the cause `liveness`. A probe that could not get a connection from the router's own pool counts as neither an answer nor a miss.
 
-With `recovery.liveness_every` set to zero, the sweep ejects no engine. A fleet with an engine contract still sweeps every 10 intervals to check the process identity of each engine. See [Engine attestation](attestation.md).
+With `recovery.liveness_every` set to zero, the sweep ejects no engine for silence. A fleet with an engine contract still sweeps every 10 intervals to check the process identity of each engine. See [Engine attestation](attestation.md).
 
 ## Decode drift
 
@@ -81,7 +81,7 @@ In each monitoring pass, the tracker records one residual for each engine that i
 residual = observed token interval / token interval that the profile predicts for the resident load
 ```
 
-An engine that runs prefill at the same time records no residual, and its window starts again.
+An engine that runs prefill at the same time records no residual. Its window starts again, and its counts of windows over and within the band return to zero.
 
 Every `recovery.health.window_s`, the tracker closes the window of each engine. A window with fewer than `recovery.health.min_samples` residuals has no score. The score of a window is the mean residual.
 

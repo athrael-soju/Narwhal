@@ -59,10 +59,10 @@ Every price comes from the engine profiles, which the deployment measures before
 A request to `POST /v1/completions` or `POST /v1/chat/completions` passes through these steps:
 
 1. **Ingress.** The router gives the request an ID and a deadline of `serving.request_timeout_s` from its arrival. It rejects the request with HTTP 429 when the in-flight limit is reached or the router is saturated.
-2. **Validation.** The router rejects a body that is too large, is not valid JSON or names another model. It also rejects `n` or `best_of` above 1, because the prefill leg generates one token and the two legs would disagree on the sampling width.
+2. **Validation.** The router returns HTTP 503 while it is not ready. It rejects a body that is too large, is not valid JSON or names another model. It also rejects `n` or `best_of` above 1, because the prefill leg generates one token and the two legs would disagree on the sampling width, and an output limit below the minimum output of the KV connector.
 3. **Arrival.** The router records the estimated prompt length and the requested output length as demand for the role controller. The request then takes an admission seat or waits for one.
-4. **Sizing.** The router asks one live engine to tokenize the prompt. It hashes the token IDs into prefix blocks and looks up how many leading blocks each engine caches. See [Prefix residency](prefix-residency.md).
-5. **Prefill placement.** The scheduler picks the prefill engine. In `predictive` admission mode, the router refuses the request with HTTP 429 when the projected time to first token exceeds the budget. See [Placement](placement.md) and [Admission and retries](admission.md).
+4. **Sizing.** The router asks the least busy live engine to tokenize the prompt, unless the prompt is already a list of token IDs. It hashes the token IDs into prefix blocks and looks up how many leading blocks each engine caches. See [Prefix residency](prefix-residency.md).
+5. **Prefill placement.** The scheduler picks the prefill engine. In `predictive` admission mode, the router refuses the request with HTTP 429 when the projected time to first token exceeds the budget or no decode engine can take the request in time. See [Placement](placement.md) and [Admission and retries](admission.md).
 6. **Prefill leg.** The router sends the body to the prefill engine with `max_tokens` set to 1, `stream` set to false and the fields of the KV connector. The router discards the token that the prefill engine returns.
 7. **Decode placement.** The scheduler picks the decode engine. It avoids the engine that ran the prefill when another decode engine is available.
 8. **Decode leg.** The router sends the original prompt to the decode engine with the handoff parameters and `stream` set to true. The decode engine takes the KV cache from the prefill engine and generates the output. See [KV handoff](kv-handoff.md).
@@ -89,7 +89,7 @@ The monitoring loop runs one pass every `controller.monitor_interval_s`. Only th
 | `telemetry` | Updates the role floor state and logs the pool loads. |
 | `handoff` | Publishes the control state for the standby router. |
 
-A second loop refreshes the prefix cache views of the engines at the same interval, as the `residency` stage. Between passes, a request that is projected to miss its time to first token wakes the loop for an early role evaluation.
+A second loop refreshes the prefix cache views of the engines at the same interval, as the `residency` stage. Between passes, a request that is projected to miss its time to first token wakes the loop for an early role evaluation. With `controller.reactive.decode_recovery` set, a refusal for decode slot wait does the same.
 
 A stage that raises an error counts as a failed pass. After `controller.monitor_failure_limit` failed passes in a row, the router reports monitoring as degraded and stops placing new prefill work. `/ready` then returns HTTP 503 with a reason that starts with `monitoring degraded`. The first pass with no failure clears the state.
 
