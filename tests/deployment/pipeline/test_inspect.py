@@ -1,4 +1,4 @@
-"""Test the live checks `Runner.inspect` makes for `status`."""
+"""Test `Runner.inspect` live checks for `status`."""
 
 from __future__ import annotations
 

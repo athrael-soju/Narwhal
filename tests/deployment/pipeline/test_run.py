@@ -1,4 +1,4 @@
-"""Test the stages `Runner.run` runs, what it records and how failures end it."""
+"""Test `Runner.run` stage execution, records and failure handling."""
 
 from __future__ import annotations
 

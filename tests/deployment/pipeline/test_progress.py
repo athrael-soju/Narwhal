@@ -1,4 +1,4 @@
-"""Test what `narwhal deploy` shows: plain lines, live view and summaries."""
+"""Test `narwhal deploy` output: plain lines, live view and summaries."""
 
 from __future__ import annotations
 

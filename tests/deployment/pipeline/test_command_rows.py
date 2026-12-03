@@ -1,4 +1,4 @@
-"""Test the rows, lines and refusals of the deploy commands."""
+"""Test deploy command rows, lines and refusals."""
 
 from __future__ import annotations
 
