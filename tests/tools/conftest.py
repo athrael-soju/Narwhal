@@ -1,4 +1,4 @@
-"""Share download, command line and file tree fixtures for the tool tests."""
+"""Fixtures for the tool tests."""
 
 from __future__ import annotations
 
