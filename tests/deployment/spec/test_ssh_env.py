@@ -36,7 +36,7 @@ def ssh_load(ssh_fleet, edit, write_yaml):
 
 @pytest.fixture
 def refused(ssh_load):
-    """Collect the problems `load` reports for the SSH fleet with dotted keys set."""
+    """Collect the problems reported by `load` for the SSH fleet with dotted keys set."""
 
     def problems(settings):
         with pytest.raises(InputError) as raised:
