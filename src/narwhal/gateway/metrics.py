@@ -1,12 +1,15 @@
-"""The endpoint picker's Prometheus metrics, and the plain HTTP listener that serves them."""
+"""Prometheus metrics of the endpoint picker."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 
-from ..observability.metrics.exposition import metric_lines
+from prometheus_client import CollectorRegistry
+from prometheus_client.core import Metric
+
+from ..observability.metrics.families import CONTENT_TYPE, counter, gauge, registry, text
 from .picker import REASONS, Picker
 
 PICKS = "narwhal_endpoint_picker_picks_total"
@@ -17,48 +20,40 @@ SYNCED = "narwhal_endpoint_picker_synced"
 REQUEST_LIMIT = 8192
 
 
-def render(picker: Picker) -> str:
-    """Return the metrics in the Prometheus text format, every router and reason from zero."""
+def render(picker: Picker) -> Iterator[Metric]:
+    """Metric families of the picker, with every router and reason from zero."""
     picks, refusals, changes, held = picker.counts()
-    lines = [
-        *metric_lines(
-            PICKS,
-            "Requests the endpoint picker sent to the router that holds the Lease.",
-            "counter",
-            [({"router": pod}, picks.get(pod, 0)) for pod in picker.pods],
-        ),
-        *metric_lines(
-            NO_ROUTER,
-            "Requests the endpoint picker answered with 503, by reason.",
-            "counter",
-            [({"reason": reason}, refusals.get(reason, 0)) for reason in REASONS],
-        ),
-        *metric_lines(
-            LEASE_CHANGES,
-            "Changes of the router Lease's holder or epoch the picker saw.",
-            "counter",
-            [({}, changes)],
-        ),
-        *metric_lines(
-            HELD,
-            "Requests the endpoint picker held while no ready router held the Lease.",
-            "counter",
-            [({}, held)],
-        ),
-        *metric_lines(
-            SYNCED,
-            "1 once the picker has read the Lease and every router pod.",
-            "gauge",
-            [({}, int(picker.synced))],
-        ),
-    ]
-    return "\n".join(lines) + "\n"
+    yield counter(
+        PICKS,
+        "Requests the endpoint picker sent to the router that holds the Lease.",
+        [({"router": pod}, picks.get(pod, 0)) for pod in picker.pods],
+    )
+    yield counter(
+        NO_ROUTER,
+        "Requests the endpoint picker returned 503 for, by reason.",
+        [({"reason": reason}, refusals.get(reason, 0)) for reason in REASONS],
+    )
+    yield counter(
+        LEASE_CHANGES,
+        "Changes of the router Lease's holder or epoch the picker saw.",
+        [({}, changes)],
+    )
+    yield counter(
+        HELD,
+        "Requests the endpoint picker held while no ready router held the Lease.",
+        [({}, held)],
+    )
+    yield gauge(
+        SYNCED,
+        "1 once the picker has read the Lease and every router pod.",
+        [({}, int(picker.synced))],
+    )
 
 
 def handler(
-    body: Callable[[], str],
+    families: CollectorRegistry,
 ) -> Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]:
-    """Return a connection handler that answers `GET /metrics` with `body()` and 404 otherwise."""
+    """Connection handler that serves a registry at GET /metrics."""
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -68,11 +63,11 @@ def handler(
             return
         words = head.split(b"\r\n", 1)[0].split()
         if words[:2] == [b"GET", b"/metrics"]:
-            status, content = "200 OK", body().encode()
+            status, content = "200 OK", text(families)
         else:
             status, content = "404 Not Found", b"not found\n"
         writer.write(
-            f"HTTP/1.1 {status}\r\ncontent-type: text/plain; version=0.0.4\r\n"
+            f"HTTP/1.1 {status}\r\ncontent-type: {CONTENT_TYPE}\r\n"
             f"content-length: {len(content)}\r\nconnection: close\r\n\r\n".encode()
             + content
         )
@@ -84,6 +79,7 @@ def handler(
 
 
 async def serve(picker: Picker, port: int, host: str | None = None) -> asyncio.Server:
+    """Start the metrics server of the picker."""
     return await asyncio.start_server(
-        handler(lambda: render(picker)), host, port, limit=REQUEST_LIMIT
+        handler(registry(lambda: render(picker))), host, port, limit=REQUEST_LIMIT
     )

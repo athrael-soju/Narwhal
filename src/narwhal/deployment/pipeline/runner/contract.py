@@ -1,4 +1,4 @@
-"""The runner's contract types: inputs, outcomes, stops, observers, topologies and results."""
+"""Types shared by the runner, the stage actions and the probes."""
 
 from __future__ import annotations
 
@@ -28,28 +28,25 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class Input:
-    """One run input: its digest and where the value came from. Secrets enter only as digests."""
+    """Digest and source of one run input."""
 
     digest: str
     source: str
 
     @classmethod
     def value(cls, value: Any, source: str) -> Input:
-        """Return the input of `value`, by its canonical digest."""
+        """Input from a value, digested in canonical form."""
         return cls(canonical_digest(value), source)
 
     @classmethod
     def file(cls, path: Path) -> Input:
-        """Return the input of the regular file `path`, by its digest."""
+        """Input from the content of a file."""
         return cls("sha256:" + regular_file_digest(path), str(path))
 
 
 @dataclass(frozen=True)
 class Outcome:
-    """What a passed stage returns: one value per fact it produces, and the processes it started.
-
-    `live` names files that the processes keep writing; their growth never reruns the stage.
-    """
+    """Products, started processes and live output paths returned by a stage action."""
 
     products: Mapping[str, Any] = field(default_factory=dict)
     processes: tuple[Mapping[str, Any], ...] = ()
@@ -58,10 +55,7 @@ class Outcome:
 
 @dataclass(frozen=True)
 class Command:
-    """A stage that runs one command under `stages.run` in its attempt directory.
-
-    Credentials belong in `env`, because the run record keeps `argv`.
-    """
+    """Stage action that runs a local command under supervision."""
 
     argv: Callable[[StageContext], Sequence[str]]
     env: Callable[[StageContext], Mapping[str, str]] | None = None
@@ -72,10 +66,7 @@ class Command:
 
 @dataclass(frozen=True)
 class Refreshed:
-    """What a probe returns for a supervised process that restarted and passed its check again.
-
-    `checked=False` marks a restart the probe did not check; `run` and `inspect` treat it as gone.
-    """
+    """Probe result for a restarted process, with whether its check ran."""
 
     value: Any
     checked: bool = True
@@ -83,43 +74,32 @@ class Refreshed:
 
 @dataclass(frozen=True)
 class Unobserved:
-    """What a probe returns when observing its fact would change the target.
-
-    `run` and `inspect` never take it as holding.
-    """
+    """Probe result for a live fact that the probe did not observe."""
 
     value: Any
 
 
 @dataclass(frozen=True)
 class Held:
-    """What a probe returns when its fact cannot be observed but nothing says it changed.
-
-    Every pass keeps the recorded value and does not count it as an observation.
-    """
+    """Probe result that keeps the recorded value of a live fact without an observation."""
 
     value: Any
 
 
 @dataclass(frozen=True)
 class Adoptable:
-    """A stage action whose interrupted attempt can resume, adopting the work it started.
-
-    `adopt(previous)` returns whether the work the interrupted attempt recorded still exists.
-    """
+    """Stage action that can adopt the work of an interrupted attempt."""
 
     action: Callable[[StageContext], Outcome | None]
     adopt: Callable[[Mapping[str, Any]], bool]
 
     def __call__(self, context: StageContext) -> Outcome | None:
+        """Run the action of the stage."""
         return self.action(context)
 
 
 class Stop:
-    """Ends one pass early, from another thread.
-
-    `request()` ends the pass at the next instance boundary; `cancel(stage, ...)` also stops stages.
-    """
+    """Request to stop a run at the next stage instance, or to cancel stages."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -127,41 +107,42 @@ class Stop:
         self._cancelled: set[str] = set()
 
     def request(self) -> None:
-        """Ask the run to stop at the next boundary between stage instances."""
+        """Ask the run to stop before the next stage instance."""
         with self._lock:
             self._requested = True
 
     def cancel(self, *names: str) -> None:
-        """Cancel the stages `names` and ask the run to stop."""
+        """Cancel the named stages and stop the run."""
         with self._lock:
             self._cancelled.update(names)
             self._requested = True
 
     @property
     def requested(self) -> bool:
-        """Return whether a stop was asked for."""
+        """Whether a stop was requested."""
         with self._lock:
             return self._requested
 
     def cancelled(self, stage: str) -> bool:
-        """Return whether `stage` was cancelled."""
+        """Whether a stage was cancelled."""
         with self._lock:
             return stage in self._cancelled
 
 
 class Cancelled(Exception):
-    """What an action raises once its stage was cancelled and it has removed what it started."""
+    """Stage action ended by the cancellation of its stage."""
+
+    pass
 
 
 class Interrupted(Exception):
-    """What an action raises when it loses sight of work that may still run.
+    """Stage action that stopped part-way and leaves its attempt interrupted."""
 
-    The next pass asks the action to adopt that work.
-    """
+    pass
 
 
 def check_source(directory: Path, run: Path) -> None:
-    """Refuse an earlier run directory to reuse that is `run` itself or no run directory."""
+    """Check that a directory is an earlier run that this run can reuse."""
     if directory.resolve() == run.resolve():
         raise ValueError(f"{directory} is the run directory itself, not an earlier run")
     if not directory.is_dir():
@@ -170,7 +151,7 @@ def check_source(directory: Path, run: Path) -> None:
 
 
 def check_directory(directory: Path) -> None:
-    """Refuse a run directory that another user owns or may write, or a record that is no file."""
+    """Check that a run directory and its record are private to the current user."""
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
         raise ValueError(f"{directory} must be a directory this user owns")
@@ -189,13 +170,12 @@ def check_directory(directory: Path) -> None:
 Action = Callable[["StageContext"], "Outcome | None"] | Command
 
 
-# A probe returns the current value, `Refreshed`, or None when the process or route is gone.
 Probe = Callable[[str, Any], Any]
 
 
 @dataclass(frozen=True)
 class LiveCheck:
-    """What `Runner.inspect` found for one live fact a passed stage recorded."""
+    """State of one live fact found by an inspection."""
 
     key: str
     stage: str
@@ -204,47 +184,47 @@ class LiveCheck:
 
 
 class Topology(Protocol):
-    """The instances of each scope, their capabilities and the named relations between them.
-
-    A topology may define `known(scope) -> bool`, true when the run's inputs decide the instances.
-    """
+    """Instances, capabilities and relations of the fleet under a run."""
 
     def instances(self, scope: str) -> Sequence[str]:
-        """Return the instances of `scope`."""
+        """Instances of a scope."""
+        ...
 
     def capable(self, capability: str, instance: str) -> bool:
-        """Return whether `instance` has `capability`."""
+        """Whether an instance has a capability."""
+        ...
 
     def related(self, relation: str, instance: str) -> Sequence[str]:
-        """Return the instances `relation` ties to `instance`."""
+        """Instances that a relation reaches from an instance."""
+        ...
 
 
 @dataclass(frozen=True)
 class StaticTopology:
-    """A topology known before the run starts."""
+    """Topology given as fixed mappings."""
 
     scopes: Mapping[str, Sequence[str]]
     relations: Mapping[str, Mapping[str, Sequence[str]]] = field(default_factory=dict)
     capabilities: Mapping[str, Sequence[str]] = field(default_factory=dict)
 
     def instances(self, scope: str) -> Sequence[str]:
-        """Return the instances of `scope`."""
+        """Instances of a scope."""
         if scope not in self.scopes:
             raise ValueError(f"topology has no instances for scope {scope}")
         return tuple(self.scopes[scope])
 
     def known(self, scope: str) -> bool:
-        """Return True: a static topology knows every scope."""
+        """Whether the instances of a scope are known before the run starts."""
         return True
 
     def capable(self, capability: str, instance: str) -> bool:
-        """Return whether `instance` has `capability`."""
+        """Whether an instance has a capability."""
         if capability not in self.capabilities:
             raise ValueError(f"topology does not describe capability {capability}")
         return instance in self.capabilities[capability]
 
     def related(self, relation: str, instance: str) -> Sequence[str]:
-        """Return the instances `relation` ties to `instance`."""
+        """Instances that a relation reaches from an instance."""
         if instance not in self.relations.get(relation, {}):
             raise ValueError(f"topology relation {relation} has no entry for {instance}")
         return tuple(self.relations[relation][instance])
@@ -252,10 +232,7 @@ class StaticTopology:
 
 @dataclass(frozen=True)
 class Decision:
-    """Whether one stage instance ran, and why.
-
-    `ran` is false and `reuse.reusable` true for a stage whose evidence was copied.
-    """
+    """Decision on whether a stage instance runs, with its reasons."""
 
     key: str
     ran: bool
@@ -265,12 +242,12 @@ class Decision:
 
 
 def copied(decision: Decision) -> bool:
-    """Whether the decision copied an earlier run's evidence for its stage."""
+    """Whether a decision reuses the evidence of an earlier run."""
     return decision.reuse is not None and decision.reuse.reusable
 
 
 class Observer:
-    """What a pass reports as it goes. Each method does nothing unless a subclass says so."""
+    """Receiver of the progress events of a run."""
 
     def begin(
         self,
@@ -278,27 +255,33 @@ class Observer:
         record: Mapping[str, Any],
         instances: Mapping[str, Sequence[str]],
     ) -> None:
-        """Hear that the pass starts, with the stages it runs up to and the record it found."""
+        """Note the start of a run with its stages, its record and the known instances."""
+        pass
 
     def stage(self, name: str, instances: Sequence[str]) -> None:
-        """Hear that the pass reached a stage, which runs for these instances."""
+        """Note that the run reached a stage with its instances."""
+        pass
 
     def decided(self, decision: Decision) -> None:
-        """One stage instance holds, runs or copies an earlier run's evidence."""
+        """Note the decision on a stage instance."""
+        pass
 
     def started(self, stage: str, instance: str, attempt: int) -> None:
-        """Hear that an attempt's action starts."""
+        """Note the start of an attempt."""
+        pass
 
     def passed(self, stage: str, instance: str) -> None:
-        """Hear that an attempt's action returned."""
+        """Note that a stage instance passed."""
+        pass
 
     def ended(self, stage: str, instance: str, status: str) -> None:
-        """Hear that an attempt ended failed, cancelled or otherwise not passed."""
+        """Note that a stage instance ended without passing."""
+        pass
 
 
 @dataclass(frozen=True)
 class RunResult:
-    """What a run or plan did: its ID, decisions, stale lock and notes."""
+    """Result of a run or plan: its decisions, its notes and any stale lock found."""
 
     run_id: str
     decisions: tuple[Decision, ...]
@@ -308,10 +291,7 @@ class RunResult:
 
 
 class StageFailed(RuntimeError):
-    """A stage failed or timed out. `record` is its stage record with the failure and recovery.
-
-    `others` names the other concurrent instances that failed while this one ran.
-    """
+    """Failure or timeout of a stage instance, with its record entry."""
 
     def __init__(self, key: str, record: Mapping[str, Any]) -> None:
         self.key = key
@@ -326,12 +306,7 @@ class StageFailed(RuntimeError):
 def stage_result(
     entry: Mapping[str, Any], cause: BaseException | None = None
 ) -> tuple[str, str, int]:
-    """Return the command result status, error code and exit code of a failed stage's record.
-
-    The stage is a failed gate when `cause`, the error that failed it in this process, is a
-    rejected check, when its host command exited 1, or when a fabric sample fell below a role's
-    budget, whose failure records the required rate.
-    """
+    """Command status, error code and exit code for a stage that did not pass."""
     if entry["status"] == TIMEOUT:
         return "error", "stage_timeout", 4
     context = (entry.get("failure") or {}).get("context") or {}
@@ -345,7 +320,7 @@ def stage_result(
 
 
 class RunCancelled(KeyboardInterrupt):
-    """SIGINT or SIGTERM ended the run during a stage, after its cleanup."""
+    """Cancellation of a run during a stage instance."""
 
     def __init__(self, key: str, record: Mapping[str, Any]) -> None:
         self.key = key
@@ -355,10 +330,7 @@ class RunCancelled(KeyboardInterrupt):
 
 
 class Spent(RuntimeError):
-    """An action found that an earlier stage's live product it needs is used up.
-
-    The runner invalidates the producer and decides the graph again, once per fact instance.
-    """
+    """Fact that a stage can no longer use until its producer runs again."""
 
     def __init__(self, fact: str, instance: str, reason: str) -> None:
         self.fact = fact
@@ -367,7 +339,7 @@ class Spent(RuntimeError):
 
 
 class Restart(Exception):
-    """Decide the graph again, after `Spent` facts invalidated their producers."""
+    """Request to run the stages again from the start after facts were spent."""
 
     def __init__(self, *facts: str) -> None:
         self.facts = facts
@@ -375,11 +347,13 @@ class Restart(Exception):
 
 
 class Stopped(Exception):
-    """End the pass, after a `Stop` asked for it."""
+    """End of a run on a stop request."""
+
+    pass
 
 
 class HelpersSurvived(RuntimeError):
-    """Helpers of a stage an earlier runner left running survived their cleanup."""
+    """Helper processes of an interrupted stage that survived cleanup."""
 
     def __init__(self, key: str, survivors: Mapping[str, Any], holder: str) -> None:
         self.key = key

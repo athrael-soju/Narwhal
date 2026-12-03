@@ -1,4 +1,4 @@
-"""Reconcile a load client's offers with the router journal and the router's counters."""
+"""Reconciliation of the client rows of a trial with the router journal and counters."""
 
 from __future__ import annotations
 
@@ -6,10 +6,11 @@ from collections import Counter, defaultdict
 from itertools import pairwise
 from typing import Any
 
-from narwhal.observability.metrics import exposition
+from narwhal.observability.metrics import families
 
 
 def metric_values(content: str) -> dict[str, float]:
+    """Totals of the router request counters in one metrics scrape."""
     names = {
         "narwhal_offered_total",
         "narwhal_served_total",
@@ -24,13 +25,14 @@ def metric_values(content: str) -> dict[str, float]:
         "narwhal_event_loop_busy_seconds_total",
     }
     values: defaultdict[str, float] = defaultdict(float)
-    for sample in exposition.parse(content):
+    for sample in families.samples(content):
         if sample.name in names:
             values[sample.name] += sample.value
     return dict(values)
 
 
 def counter_deltas(samples: list[dict]) -> tuple[dict, list[dict]]:
+    """Counter increases of each journal run, and the counters that reset or went missing."""
     by_run = defaultdict(list)
     for sample in samples:
         run = sample.get("state", {}).get("journal_run")
@@ -64,13 +66,9 @@ def reconcile(
     samples: list[dict],
     sample_interval: float,
 ) -> dict[str, Any]:
-    """Join one point's client rows to its journal rows and counter samples.
-
-    An empty `diagnostics` list in the result means the point reconciles.
-    """
+    """Report of one trial point with each disagreement between client, journal and counters."""
     diagnostics: list[dict[str, Any]] = []
     ended = [row for row in journal_rows if "terminal" in row]
-    # A standby's refusal is an attempt the load balancer retried on its primary, whose row
     terminal = [row for row in ended if not row.get("standby_refusal")]
     client_sent = [row for row in client_rows if row.get("sent", True)]
     client_ids = [row.get("client_rid") for row in client_sent]

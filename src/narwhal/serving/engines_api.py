@@ -1,3 +1,5 @@
+"""HTTP routes that list, add and remove the engines of the fleet."""
+
 from __future__ import annotations
 
 import json
@@ -5,7 +7,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Any
 
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, Path, Query, Request
 from fastapi.responses import JSONResponse, Response
 
 from ..config.loading import read_engine_spec
@@ -25,7 +27,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("narwhal.app")
 
-# The join body as OpenAPI documents it; the fleet-file reader validates it at run time.
 ENGINE_SPEC_SCHEMA = {
     key: value
     for key, value in EngineSpecIn.model_json_schema(
@@ -38,7 +39,7 @@ ENGINE_SPEC_SCHEMA = {
 def membership_document(
     router: NarwhalRouter, *, error: str = "", join: JoinOutcome | None = None
 ) -> dict[str, Any]:
-    """Return the versioned membership document."""
+    """Versioned membership document, with an error and a join result when given."""
     membership = router.membership
     return versioned(
         MEMBERSHIP,
@@ -77,7 +78,6 @@ def _reply(
 
 
 def _candidate(body: object) -> EngineSpec | str:
-    """Read a join request body as one fleet-file engine entry, or return why it is invalid."""
     if not isinstance(body, dict):
         return "the request body must be one engine entry object"
     if "${" in json.dumps(body):
@@ -95,7 +95,7 @@ def add_engine_routes(
     controlled: dict[str, Any],
     authenticated: dict[str, Any],
 ) -> None:
-    """Register `GET` and `POST /narwhal/engines` and `DELETE /narwhal/engines/{iid}`."""
+    """Add the /narwhal/engines routes to the application."""
 
     @app.get(
         "/narwhal/engines",
@@ -157,7 +157,14 @@ def add_engine_routes(
             503: {"model": MembershipOut},
         },
     )
-    async def leave(iid: str, deadline_s: float = Query(300.0)) -> Response:
+    async def leave(
+        iid: str = Path(description="ID of the engine to remove"),
+        deadline_s: float = Query(
+            300.0,
+            description="Seconds the drain may take before the engine is past its deadline; "
+            "positive",
+        ),
+    ) -> Response:
         if not controls_fleet(router):
             return _reply(router, 503, error=NOT_CONTROLLING)
         if not math.isfinite(deadline_s) or deadline_s <= 0:

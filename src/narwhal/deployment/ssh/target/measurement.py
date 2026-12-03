@@ -1,4 +1,4 @@
-"""Measurement stages on SSH hosts: cache, fabric, inventory, attestation, profile, limits."""
+"""Measurement stages of an SSH deployment: cache, fabric, attestation, profiling and limits."""
 
 from __future__ import annotations
 
@@ -38,13 +38,13 @@ _PUBLISHED_ATTEMPT = (
 
 
 class Measurement:
-    """Measurement stages on SSH hosts: cache, fabric, inventory, attestation, profile, limits."""
+    """Stage actions that measure the engines and build the fleet file of the routers."""
 
     def __init__(self, deployment: Deployment) -> None:
         self.deployment = deployment
 
     def cache_capture(self, context: StageContext) -> Outcome:
-        """Capture the live cache layout and record its geometry: the `cache-capture` stage."""
+        """Capture the cache layout of a live engine."""
         role = context.instance
         launch = self.deployment.launch(context, role)
         self.deployment.step(
@@ -60,7 +60,7 @@ class Measurement:
         return Outcome({"cache_geometry": cache_groups.geometry_digest(layout)})
 
     def transfer_measure(self, context: StageContext) -> Outcome:
-        """Measure one engine's KV handoff to its peer: the `transfer-measure` stage."""
+        """Measure one KV handoff from an engine to its peer."""
         env, remote_dir, package = self.deployment.package_of(context)
         hosts = ssh_target.load_hosts(Path(env["NARWHAL_HOSTS"]), env)
         location = {"remote_dir": remote_dir}
@@ -77,7 +77,7 @@ class Measurement:
         return Outcome({"handoff_geometry": digest})
 
     def cache_groups(self, context: StageContext) -> None:
-        """Group the engines by captured cache layouts and transfers: the `cache-groups` stage."""
+        """Group the engines by captured cache layout and transfer record."""
         env, _, package = self.deployment.package_of(context)
         layouts, transfers = cache_groups.captured(
             context, env.get("NARWHAL_ENGINE_BACKEND"), self.deployment.engines()
@@ -92,20 +92,20 @@ class Measurement:
         return self.deployment.fabric_plan(env, remote_dir, package, groups), env
 
     def fabric_budget(self, context: StageContext) -> None:
-        """Measure one cache group's fabric budget: the `fabric-budget` stage."""
+        """Derive the fabric budget of a cache group."""
         plan, env = self._fabric_of(context)
         group = next(group for group in plan.groups if group.name == context.instance)
         shell = self.deployment.image_ssh(context, env)
         fabric.group_budget(plan, shell, group, context.directory / "budget")
 
     def fabric_edge(self, context: StageContext) -> Outcome:
-        """Measure one fabric edge: the `fabric-edge` stage."""
+        """Qualify one fabric edge."""
         plan, env = self._fabric_of(context)
         shell = self.deployment.image_ssh(context, env, rdma=True)
         return Outcome(fabric.edge_stage(plan, shell, context, self.deployment.directory))
 
     def fleet_inventory(self, context: StageContext) -> None:
-        """Check that the router's fleet names every engine and resolves each of its URLs."""
+        """Check the installed fleet file against the launch records and write the inventory."""
         env, remote_dir, package = self.deployment.package_of(context)
         host = self.deployment.host(context.instance)
         fleet_path = package / host.id / "fleet.local.json"
@@ -140,8 +140,8 @@ class Measurement:
         )
         if installed != file_digest(fleet_path):
             problems.append(
-                "runs/deployment/fleet.json on the router host differs from the one the images "
-                "stage copied; restore it, or run images again"
+                "runs/deployment/fleet.json on the router host differs from the one the roles "
+                "stage copied; restore it, or run roles again"
             )
         if problems:
             raise ValueError("; ".join(problems))
@@ -156,7 +156,7 @@ class Measurement:
         )
 
     def attest_capture(self, context: StageContext) -> Outcome:
-        """Capture the engine's attestation and copy it back: the `attest-capture` stage."""
+        """Capture the attestation of an engine and copy the published one to the run."""
         role = context.instance
         launch = self.deployment.launch(context, role)
         quoted = shlex.quote(launch)
@@ -191,7 +191,7 @@ class Measurement:
         )
 
     def finalize_fleet(self, context: StageContext) -> None:
-        """Finalize the fleet contract on the router host: the `finalize-fleet` stage."""
+        """Finalize the fleet contract on a router host."""
         work = shlex.quote(self.deployment.remote(context))
         self.deployment.routers.router_step(
             context,
@@ -206,7 +206,7 @@ class Measurement:
         )
 
     def profile(self, context: StageContext) -> None:
-        """Profile the fleet's engines from the router host: the `profile` stage."""
+        """Profile the idle engines from the primary router host."""
         values = settings(self.deployment.env)
         work = self.deployment.remote(context)
         fleet = target_stages.profile_fleet(
@@ -231,7 +231,7 @@ class Measurement:
         )
 
     def calibrate(self, context: StageContext) -> None:
-        """Calibrate the first-token deadline on the primary router host: the `calibrate` stage."""
+        """Calibrate the first-token deadline."""
         values = settings(self.deployment.env)
         source = context.outputs("profile") / "host" / "fleet.json"
         work = self.deployment.remote(context)
@@ -255,10 +255,7 @@ class Measurement:
         )
 
     def fleet_limits(self, context: StageContext) -> None:
-        """Write the SLO targets, deadline and calibration into every router's fleet file.
-
-        A fleet that sets no SLO targets gets preflight's figures, kept in `SLO_EVIDENCE`.
-        """
+        """Write the fleet file with its limits and copy it to every router host."""
         values = settings(self.deployment.env)
         env, remote_dir, _ = self.deployment.package_of(context)
         routers = ssh_target.Topology(self.deployment).instances(ROUTER)
@@ -293,6 +290,6 @@ class Measurement:
         )
 
     def limits_path(self, context: StageContext) -> str:
-        """Return the host path of the fleet file that fleet-limits wrote."""
+        """Path on the hosts of the fleet file written by fleet-limits."""
         relative = context.outputs("fleet-limits").relative_to(context.run_directory)
         return f"runs/deploy/{context.run_id}/{relative}/fleet.json"

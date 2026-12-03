@@ -1,3 +1,5 @@
+"""Runtime settings of an SGLang launch, derived from the discovered image and model."""
+
 from __future__ import annotations
 
 import re
@@ -11,9 +13,7 @@ from ...deployment.launch_engine.plan import (
 from ...deployment.launch_engine.settings import count
 from .plan import CUDA_BUILD_SUFFIX, MAX_RUNNING_REQUESTS, SETTINGS, TRANSFER_PACKAGES
 
-# At page size 1, FlashInfer decode attention costs less per KV token in the batch than Triton.
 DECODE_ATTENTION_BACKEND = "flashinfer"
-# Earlier releases exit under load on role switches with the overlap scheduler (sglang#41927).
 OVERLAP_RELEASE = (0, 5, 23)
 
 IMAGE_PACKAGES = "sglang|torch|" + "|".join(
@@ -22,6 +22,7 @@ IMAGE_PACKAGES = "sglang|torch|" + "|".join(
 
 
 def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) -> dict:
+    """Runtime settings for the discovered image, model and launch settings."""
     dtype, context_length, args, environment, _ = discovered_settings(observed, setting, [])
     fields = discovered_launch_settings(setting)
     if observed.get("requires_trust_remote_code") and "--trust-remote-code" not in args:
@@ -35,7 +36,6 @@ def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) 
         and fields.get("prefix_caching") is not False
         and "--mamba-radix-cache-strategy" not in args
     ):
-        # A request needs three state slots here, and admission evicts only when none is free.
         args += ["--mamba-radix-cache-strategy", "no_buffer"]
         if "--disable-overlap-schedule" not in args:
             args.append("--disable-overlap-schedule")
@@ -53,7 +53,7 @@ def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) 
 
 
 def at_least(version: str, release: tuple[int, int, int]) -> bool:
-    """Whether `version` is `release` or later. A pre-release or development build is earlier."""
+    """Whether a version is at least a release, with the pre-releases of that release excluded."""
     match = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?(.*)", version.split("+")[0].strip().lower())
     if match is None:
         return False
@@ -64,4 +64,5 @@ def at_least(version: str, release: tuple[int, int, int]) -> bool:
 
 
 def sequence_limit(runtime: dict) -> int:
+    """Maximum running requests in the runtime settings."""
     return count(runtime, SETTINGS, "max_sequences") or MAX_RUNNING_REQUESTS

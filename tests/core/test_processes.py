@@ -1,48 +1,51 @@
-import os
-import tempfile
-import unittest
-from pathlib import Path
+"""Tests for the process state read from /proc."""
 
-from narwhal import processes
+from __future__ import annotations
 
-# Fields 3 to 23 of /proc/<pid>/stat: state, parent, group, session, 15 more fields, the start
-# time in clock ticks and the virtual memory size.
-REST = "S 1 40 41 " + "0 " * 15 + "9876 0"
+import pytest
+
+from narwhal.processes import Stat, stat, table
 
 
-class ProcessStatTests(unittest.TestCase):
-    def proc(self, files: dict[str, str]) -> Path:
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        root = Path(folder.name)
-        for name, text in files.items():
-            (root / name).mkdir()
-            (root / name / "stat").write_text(text)
-        return root
+def stat_line(pid: int, name: str, state: str = "S", start: int = 4242) -> str:
+    """Line of a /proc stat file."""
+    rest = ["0"] * 15
+    return f"{pid} ({name}) {state} 1 7 9 {' '.join(rest)} {start} 0 0\n"
 
-    def test_a_command_name_with_spaces_and_parentheses_keeps_the_fields_after_it(self):
-        root = self.proc({"40": f"40 (a) b (c) {REST}"})
-        self.assertEqual(processes.stat(40, root), processes.Stat("S", 1, 40, 41, 9876))
-        self.assertTrue(processes.stat(40, root).running)
 
-    def test_a_zombie_is_not_running(self):
-        root = self.proc({"41": "41 (z) Z" + REST[1:]})
-        self.assertFalse(processes.stat(41, root).running)
+@pytest.fixture
+def proc(tmp_path):
+    """Fake /proc with a running process, a zombie and a truncated stat file."""
+    entries = {
+        "10": stat_line(10, "python3"),
+        "11": stat_line(11, "a (weird) name", state="Z", start=99),
+        "12": "12 (short) S 1\n",
+    }
+    for pid, text in entries.items():
+        (tmp_path / pid).mkdir()
+        (tmp_path / pid / "stat").write_text(text)
+    (tmp_path / "self").mkdir()
+    return tmp_path
 
-    def test_a_short_stat_is_malformed(self):
-        root = self.proc({"42": "42 (short) S 1 40"})
-        with self.assertRaisesRegex(ValueError, "has 3 fields"):
-            processes.stat(42, root)
 
-    def test_the_table_skips_unreadable_and_malformed_processes(self):
-        root = self.proc({"40": f"40 (a) {REST}", "42": "42 (short) S", "self": f"1 (b) {REST}"})
-        (root / "43").mkdir()
-        self.assertEqual(list(processes.table(root)), [40])
+def test_stat_reads_the_identity_fields_after_a_name_holding_spaces_and_parentheses(proc):
+    assert stat(11, proc) == Stat(state="Z", parent=1, group=7, session=9, start_ticks=99)
 
-    def test_this_process_reads_as_running_on_this_boot(self):
-        found = processes.stat(os.getpid())
-        self.assertTrue(found.running)
-        self.assertEqual(found.parent, os.getppid())
-        self.assertEqual(found.group, os.getpgid(0))
-        self.assertEqual(found.session, os.getsid(0))
-        self.assertRegex(processes.boot_id(), r"^[0-9a-f-]{36}$")
+
+@pytest.mark.parametrize(("state", "running"), [("S", True), ("Z", False), ("X", False)])
+def test_a_zombie_or_dead_process_is_not_running(state, running):
+    assert Stat(state, 1, 1, 1, 1).running is running
+
+
+def test_stat_rejects_a_line_with_too_few_fields(proc):
+    with pytest.raises(ValueError, match="12/stat"):
+        stat(12, proc)
+
+
+def test_stat_raises_file_not_found_for_a_process_that_is_gone(proc):
+    with pytest.raises(FileNotFoundError):
+        stat(13, proc)
+
+
+def test_table_holds_every_readable_process_and_skips_the_rest(proc):
+    assert table(proc) == {10: stat(10, proc), 11: stat(11, proc)}

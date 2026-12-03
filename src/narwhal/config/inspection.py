@@ -1,4 +1,4 @@
-"""Inspect validated fleet settings using filesystem and environment reads."""
+"""Effective configuration document of a fleet file."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from .serialization import document
 
 
 def inspect_config(config: FleetConfig, source: str | Path) -> dict[str, Any]:
-    """Describe the fleet-file layer and serving defaults from a loaded config."""
+    """Effective configuration of a fleet file: settings, derived limits and artifact paths."""
     settings = document(config)
     for engine in settings["engines"]:
         engine.setdefault("pin", False)

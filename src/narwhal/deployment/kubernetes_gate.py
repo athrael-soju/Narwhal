@@ -1,7 +1,4 @@
-"""The command a gate Job of `narwhal deploy --target kubernetes` runs.
-
-Standard library only: a discovery Job runs it in the engine image, where Narwhal is not installed.
-"""
+"""Runner of one gate command in a cluster, with its inputs archive and returned files."""
 
 from __future__ import annotations
 
@@ -26,7 +23,7 @@ KEEP_ENV = "NARWHAL_GATE_KEEP"
 
 
 def unpack(archive: Path, into: Path) -> None:
-    """Unpack the runner's inputs into a fresh directory, refusing links and unsafe names."""
+    """Unpack an inputs archive into a new directory."""
     into.mkdir(mode=0o700, parents=True)
     with tarfile.open(archive, "r:gz") as tar:
         for member in tar.getmembers():
@@ -49,10 +46,7 @@ def unpack(archive: Path, into: Path) -> None:
 
 
 def pack(files: dict[str, bytes], modes: dict[str, int] | None = None) -> bytes:
-    """Return a gzip tar of `files`, by their relative paths, for a gate's inputs ConfigMap.
-
-    Equal files give equal bytes, so a Job built again has the digest of the one it adopts.
-    """
+    """Reproducible gzip tar archive of files."""
     buffer = io.BytesIO()
     with (
         gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as zipped,
@@ -68,7 +62,7 @@ def pack(files: dict[str, bytes], modes: dict[str, int] | None = None) -> bytes:
 
 
 def returned(names: list[str]) -> dict[str, Path]:
-    """Return the files each `NAME=PATH` names; a NAME ending in `/` takes those beneath PATH."""
+    """Existing files named by NAME=PATH items, with every file of a named tree."""
     found: dict[str, Path] = {}
     for item in names:
         name, _, path = item.partition("=")
@@ -83,7 +77,7 @@ def returned(names: list[str]) -> dict[str, Path]:
 
 
 def emit(files: dict[str, bytes]) -> None:
-    """Print each file, then the manifest the runner checks them against."""
+    """Print files as narwhal-file-gz lines, followed by their manifest."""
     manifest = {}
     for name, data in sorted(files.items()):
         packed = gzip.compress(data, compresslevel=6, mtime=0)
@@ -93,6 +87,7 @@ def emit(files: dict[str, bytes]) -> None:
 
 
 def run(inputs: Path | None, into: Path | None, names: list[str], command: list[str]) -> int:
+    """Run a gate command on its unpacked inputs and print the files it returns."""
     if inputs is not None and into is not None:
         unpack(inputs, into)
     status = subprocess.run(command, stdout=sys.stderr, check=False).returncode
@@ -108,14 +103,46 @@ def run(inputs: Path | None, into: Path | None, names: list[str], command: list[
     return status
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m narwhal.deployment.kubernetes_gate")
+def build_parser() -> argparse.ArgumentParser:
+    """Argument parser of the gate runner."""
+    parser = argparse.ArgumentParser(
+        prog="python -m narwhal.deployment.kubernetes_gate",
+        description="Run one gate command in a cluster Job and print the files it returns.",
+    )
     actions = parser.add_subparsers(dest="action", required=True)
-    action = actions.add_parser("run", help="run one gate command and return its files")
-    action.add_argument("--inputs", type=Path, help="the inputs archive the runner sent")
-    action.add_argument("--into", type=Path, help="fresh directory to unpack the inputs into")
-    action.add_argument("--return", dest="names", action="append", default=[], metavar="NAME=PATH")
-    action.add_argument("command", nargs=argparse.REMAINDER)
+    description = (
+        "Unpack the inputs archive, run one gate command and print the files it returns. Each "
+        "file is one narwhal-file-gz line, and a narwhal-manifest line with the digest and size "
+        "of each file follows. The exit status is the status of the gate command."
+    )
+    action = actions.add_parser("run", help=description, description=description)
+    action.add_argument(
+        "--inputs", type=Path, help="inputs archive, a gzip tar file. Applies with --into"
+    )
+    action.add_argument(
+        "--into",
+        type=Path,
+        help="directory to create and unpack the inputs into. It must not exist. Applies with "
+        "--inputs",
+    )
+    action.add_argument(
+        "--return",
+        dest="names",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help="name and path of a file to return. A name that ends with / returns every file "
+        "under the directory at the path. A path that does not exist returns nothing",
+    )
+    action.add_argument(
+        "command", nargs=argparse.REMAINDER, help="gate command and its arguments, after --"
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the gate command named on the command line."""
+    parser = build_parser()
     args = parser.parse_args(argv)
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:

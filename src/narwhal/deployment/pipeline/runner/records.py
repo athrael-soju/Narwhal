@@ -1,4 +1,4 @@
-"""The run record's stage entries: attempts, ends, passes and the Jobs each attempt made."""
+"""Stage entries of the run record over the course of an attempt."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 
 class Records:
-    """The run record's stage entries: attempts, ends, passes and the Jobs each attempt made."""
+    """Writer of the stage entries of the run record."""
 
     def __init__(self, run: Run) -> None:
         self.run = run
@@ -46,14 +46,13 @@ class Records:
         *,
         resume: bool = False,
     ) -> None:
-        """Record a new attempt of `instance` of `spec`, run it and record how it ended."""
+        """Run one attempt of a stage instance and record its result."""
         name = key(spec.name, instance)
         entry = self.entry(spec, instance, previous, reasons, resume=resume)
         attempt = entry["attempt"]
         relative = Path(entry["directory"])
         directory = self.run.directory / relative
         try:
-            # The record names the attempt before its directory exists, so a crash is recoverable.
             with self.run.writing():
                 self.run.record["stages"][name] = entry
                 run_record.write(self.run.directory, self.run.record)
@@ -77,7 +76,7 @@ class Records:
         entry: dict[str, Any],
         keep: Callable[[list[dict[str, Any]]], None],
     ) -> tuple[list[dict[str, Any]], set[Path], dict[str, Any]]:
-        """Run an attempt's action; return its outputs, live outputs and products."""
+        """Run the stage action and return its outputs, live paths and products."""
         self.run.runner.observer.started(spec.name, context.instance, context.attempt)
         outcome = (
             self.run.execute_action(self.run.runner.actions[spec.name], context, entry) or Outcome()
@@ -100,10 +99,7 @@ class Records:
         error: BaseException,
         interrupted: str | None = None,
     ) -> BaseException:
-        """Record how an attempt ended with `error`; return what the pass raises for it.
-
-        `interrupted` says why the main thread interrupted a concurrent attempt.
-        """
+        """Record how a failed attempt ended and return the exception to raise."""
         name = key(spec.name, entry["instance"])
         if interrupted == run_module.SIGNAL or (
             interrupted is None and isinstance(error, KeyboardInterrupt)
@@ -127,7 +123,6 @@ class Records:
         if isinstance(error, Cancelled) and stopped:
             self.run.finish(spec, entry, CANCELLED, error)
             return contract.Stopped()
-        # Only the pass's Stop cancels a stage; any other `Cancelled` is the action's failure.
         self.run.finish(spec, entry, FAILED, error)
         if isinstance(error, Exception):
             return StageFailed(name, entry)
@@ -142,7 +137,7 @@ class Records:
         *,
         resume: bool = False,
     ) -> dict[str, Any]:
-        """Return the record of a new or resumed attempt as it starts."""
+        """New running entry for the next attempt of a stage instance."""
         attempt = 1 if previous is None else previous["attempt"] + (0 if resume else 1)
         parts = (spec.name, instance) if instance else (spec.name,)
         relative = Path("stages", *parts, f"attempt-{attempt}")
@@ -157,7 +152,6 @@ class Records:
             "input_digests": self.run.freshness.digests(spec, instance, starting=True),
             "outputs": [],
             "live_outputs": [],
-            # Until this attempt returns, the record keeps the earlier attempt's products.
             "products": dict(previous["products"]) if previous else {},
             "processes": list(previous["processes"]) if previous else [],
             "command": None,
@@ -190,7 +184,7 @@ class Records:
         products: Mapping[str, Any],
         reused: Mapping[str, Any] | None = None,
     ) -> None:
-        """Record a passed attempt with its outputs and products."""
+        """Record a stage instance as passed, with its outputs and products."""
         for fact, value in products.items():
             self.run.values[key(fact, instance)] = value
         with self.run.writing():
@@ -216,7 +210,7 @@ class Records:
         self.run.passed.add(key(spec.name, instance))
 
     def forget(self, stage: str, instance: str) -> None:
-        """Drop the record entry of `stage` for `instance`, which the stage no longer runs for."""
+        """Drop the record of a stage instance that left the fleet."""
         if instance in self.run.instances_of(self.run.graph.stages[stage]):
             raise ValueError(f"{key(stage, instance)} still runs, so its record stays")
         with self.run.writing():
@@ -224,7 +218,7 @@ class Records:
                 run_record.write(self.run.directory, self.run.record)
 
     def record_jobs(self, name: str, jobs: Sequence[str]) -> None:
-        """Add Job names to a running attempt's record, and write it before any is created."""
+        """Record the Kubernetes Jobs created by a running stage instance."""
         entry = self.run.record["stages"][name]
         if entry["status"] != RUNNING:
             raise ValueError(f"{name} is not running, so it creates no Job")
@@ -238,7 +232,7 @@ class Records:
             run_record.write(self.run.directory, self.run.record)
 
     def record_job_uid(self, name: str, job: str, uid: str) -> None:
-        """Record the uid of a Job a running attempt named and created, and write the record."""
+        """Record the uid of a Job created by a running stage instance."""
         entry = self.run.record["stages"][name]
         if entry["status"] != RUNNING:
             raise ValueError(f"{name} is not running, so it creates no Job")
@@ -251,7 +245,7 @@ class Records:
             run_record.write(self.run.directory, self.run.record)
 
     def jobs_deleted(self, name: str, jobs: Sequence[str]) -> None:
-        """Drop deleted Jobs from a running attempt's `stale_jobs`, and write the record."""
+        """Remove deleted Jobs from the stale Jobs of a running stage instance."""
         entry = self.run.record["stages"][name]
         if entry["status"] != RUNNING:
             raise ValueError(f"{name} is not running, so it deletes no Job")

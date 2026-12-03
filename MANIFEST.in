@@ -1,4 +1,3 @@
-# tests/maintenance/test_supply_chain.py fails when a tracked file under deploy/ or tests/ is missing.
 # deploy/ is listed file by file because an untracked values file there would match a pattern.
 include LICENSE NOTICE CITATION.cff CHANGELOG.md CONTRIBUTING.md
 include Makefile .gitignore .pre-commit-config.yaml
@@ -42,7 +41,5 @@ include deploy/vllm-gguf/check_packages.py deploy/vllm-gguf/install_plugin_sourc
 include src/narwhal/observability/stack/README.md
 recursive-include tools *.py
 recursive-include tests *.py
-include tests/data/fleet.json tests/data/vllm-0.30.0-nixl-startup.log
-include tests/deployment/kubernetes_inputs.json
-recursive-include tests/characterization/golden *.json
-recursive-include tests/deployment/golden *.json
+include tests/data/fleet.json tests/data/metric_series.json
+include tests/data/vllm-0.30.0-nixl-startup.log

@@ -1,0 +1,274 @@
+"""Tests for the host checks of a template that launches its engines."""
+
+from __future__ import annotations
+
+import copy
+import re
+import sys
+from importlib import metadata
+
+import pytest
+
+from narwhal.dev import template
+
+from .conftest import sha256, write_json
+
+TOKENIZER = b'{"architectures": []}'
+A, B = "GPU-a", "GPU-b"
+
+
+@pytest.fixture
+def launched_template(model_bytes, port_base):
+    """Template that launches its engines, with the test model, tokenizer and free ports."""
+    spec = copy.deepcopy(template.default_template())
+    spec["model"].update(filename="tiny.gguf", sha256=sha256(model_bytes))
+    spec["model"]["tokenizer_sha256"] = {"config.json": sha256(TOKENIZER)}
+    spec["runtime"]["expected_packages"] = {"httpx": metadata.version("httpx")}
+    for name in ("gguf_plugin_python_sha256", "gguf_plugin_extension_sha256"):
+        del spec["runtime"][name]
+    spec["allocation"].update(engine_memory_mib=1000, device_memory_mib=3000)
+    spec["ports"].update(
+        router=port_base,
+        engine_first=port_base + 1,
+        attestation_first=port_base + 3,
+        side_channel_first=port_base + 5,
+    )
+    return spec
+
+
+@pytest.fixture
+def gpus(fp):
+    """Register the GPUs that nvidia-smi lists, each with its used and total memory."""
+
+    def register(*rows, returncode=0):
+        names = "".join(f"{name}, {uuid}\n" for name, uuid, *_ in rows)
+        memory = "".join(f"{uuid}, {used}, {total}\n" for _, uuid, used, total in rows)
+        listing = [fp.program("nvidia-smi"), "--query-gpu=name,uuid", "--format=csv,noheader"]
+        fp.register(listing, stdout=names, returncode=returncode)
+        query = [fp.program("nvidia-smi"), "--query-gpu=uuid,memory.used,memory.total", fp.any()]
+        fp.register(query, stdout=memory, occurrences=len(rows))
+
+    return register
+
+
+@pytest.fixture
+def materialize(tmp_path, launched_template, model_bytes, fp):
+    """Write a launched-engine instance in the test run directory."""
+    fp.register([sys.executable, "-c", fp.any()], occurrences=2)
+    model = tmp_path / "model" / "tiny.gguf"
+    model.parent.mkdir()
+    model.write_bytes(model_bytes)
+    tokenizer = tmp_path / "tokenizer"
+    tokenizer.mkdir()
+    (tokenizer / "config.json").write_bytes(TOKENIZER)
+
+    def write(spec=None, **settings):
+        arguments = {"model_dir": tokenizer, "model_path": model, "fabric_interface": "lo"}
+        return template.materialize(
+            tmp_path / "run", template=spec or launched_template, **{**arguments, **settings}
+        )
+
+    return write
+
+
+CARD = ("Test Card", A, 0, 8000)
+
+
+@pytest.mark.parametrize(
+    ("rows", "settings", "named"),
+    [
+        ([CARD, ("Test Card", B, 0, 8000)], {}, "select exactly one physical GPU"),
+        ([CARD], {"gpu_uuids": [A, B]}, "lists no GPU GPU-b"),
+        ([CARD, ("Other Card", B, 0, 8000)], {"gpu_uuids": [A, B]}, "must be one product"),
+        ([("Test Card", A, 5000, 8000)], {}, "GPU VRAM reserve failed"),
+        ([CARD, ("Test Card", B, 7900, 8000)], {"gpu_uuids": [A, B]}, "GPU GPU-b VRAM reserve"),
+        ([("Test Card", A, 0, 2000)], {}, "GPU VRAM of 2000 MiB is below"),
+        ([CARD], {"engine_memory_mib": 2000}, "2 engines of 2000 MiB exceed"),
+        ([CARD, ("Test Card", B, 0, 8000)], {"gpu_uuids": [A, B], "engine_memory_mib": 4000},
+         "an engine of 4000 MiB exceeds"),
+        ([CARD], {"engine_memory_mib": 0}, "allocation.engine_memory_mib"),
+        ([CARD], {"gpu_memory_utilization": 0.6, "device_allowance": 1.0}, "budgets exceed"),
+        ([CARD], {"gpu_memory_utilization": 0.6}, "needs both gpu_memory_utilization and"),
+        ([CARD], {"gpu_memory_utilization": 0.1, "engine_memory_mib": 10}, "with one pair"),
+        ([("Test, Card", A, 0, 8000)], {}, "invalid row"),
+        ([], {}, "found no GPUs"),
+    ],
+    ids=[
+        "two-gpus-unselected",
+        "unknown-gpu",
+        "mixed-products",
+        "shared-reserve",
+        "per-gpu-reserve",
+        "total-below-allowance",
+        "engines-exceed-allowance",
+        "engine-exceeds-gpu",
+        "zero-mib",
+        "fractions-exceed",
+        "half-a-fraction-pair",
+        "both-units",
+        "invalid-row",
+        "no-gpus",
+    ],
+)  # fmt: skip
+def test_materialize_checks_the_gpus_against_the_allocation(
+    gpus, materialize, rows, settings, named
+):
+    gpus(*rows)
+
+    with pytest.raises(ValueError, match=named):
+        materialize(**settings)
+
+
+@pytest.mark.parametrize(
+    ("gpu", "named"),
+    [
+        ({"product": "Big Card"}, "template requires Big Card"),
+        ({"minimum_total_mib": 9000}, "minimum"),
+    ],
+    ids=["product", "minimum-memory"],
+)
+def test_materialize_checks_the_gpu_the_template_pins(
+    gpus, materialize, launched_template, gpu, named
+):
+    gpus(CARD)
+    launched_template["gpu"].update(gpu)
+
+    with pytest.raises(ValueError, match=named):
+        materialize()
+
+
+def test_materialize_reports_a_failed_gpu_discovery(gpus, materialize):
+    gpus(CARD, returncode=1)
+
+    with pytest.raises(ValueError, match="NVIDIA GPU discovery failed"):
+        materialize()
+
+
+@pytest.mark.parametrize(
+    ("uuids", "named"),
+    [
+        ([A, A], "names GPU-a more than once"),
+        (["0"], "start with GPU-"),
+        ([A], "2 engines need 2 GPUs"),
+    ],
+    ids=["repeated", "index", "too-few"],
+)
+def test_materialize_refuses_a_gpu_list_it_cannot_use(materialize, uuids, named):
+    with pytest.raises(ValueError, match=named):
+        materialize(gpu_uuids=uuids)
+
+
+@pytest.mark.parametrize(
+    ("change", "named"),
+    [
+        ({"model": {"sha256": "0" * 64}}, "GGUF file SHA-256 differs"),
+        ({"model": {"filename": "other.gguf"}}, "template requires other.gguf"),
+        ({"model": {"tokenizer_sha256": {"config.json": "0" * 64}}}, "tokenizer file config.json"),
+        ({"allocation": {"engine_count": 9}}, "2 to 8 engines"),
+        ({"ports": {"attestation_first": 0}}, "attestation_first cannot fit"),
+        ({"ports": {"side_channel_first": 0}}, "side_channel_first cannot fit"),
+        ({"schema_version": 2}, "schema version 1"),
+    ],
+    ids=["model-digest", "model-name", "tokenizer", "count", "port", "port-range", "schema"],
+)
+def test_materialize_refuses_a_template_its_files_do_not_match(
+    materialize, launched_template, change, named
+):
+    for section, values in change.items():
+        if isinstance(values, dict):
+            launched_template[section].update(values)
+        else:
+            launched_template[section] = values
+
+    with pytest.raises(ValueError, match=named):
+        materialize()
+
+
+def test_materialize_refuses_ports_that_collide(materialize, launched_template, port_base):
+    launched_template["ports"]["attestation_first"] = port_base + 2
+
+    with pytest.raises(ValueError, match=f"ports collide at {port_base + 2}"):
+        materialize()
+
+
+def test_materialize_refuses_a_model_path_that_is_no_file(materialize, tmp_path):
+    with pytest.raises(ValueError, match="GGUF model path must name a file"):
+        materialize(model_path=tmp_path)
+
+
+def test_materialize_refuses_a_tokenizer_directory_without_its_config(materialize, tmp_path):
+    with pytest.raises(ValueError, match=re.escape("requires config.json")):
+        materialize(model_dir=tmp_path)
+
+
+def test_materialize_checks_each_file_of_a_checkpoint_directory(
+    materialize, launched_template, tmp_path
+):
+    checkpoint = tmp_path / "checkpoint"
+    checkpoint.mkdir()
+    (checkpoint / "model.safetensors").write_bytes(b"changed")
+    del launched_template["model"]["filename"]
+    launched_template["model"]["files_sha256"] = {"model.safetensors": sha256(b"weights")}
+
+    with pytest.raises(ValueError, match=re.escape("model.safetensors differs")):
+        materialize(model_path=checkpoint)
+
+
+def test_materialize_refuses_a_file_where_a_checkpoint_directory_belongs(
+    materialize, launched_template, tmp_path
+):
+    del launched_template["model"]["filename"]
+    launched_template["model"]["files_sha256"] = {}
+
+    with pytest.raises(ValueError, match="checkpoint directory"):
+        materialize(model_path=tmp_path / "model" / "tiny.gguf")
+
+
+@pytest.mark.parametrize(
+    ("settings", "named"),
+    [
+        ({"engine_binary": "llama-server"}, "takes no engine binary"),
+        ({"gpu_uuid": A, "gpu_uuids": [A, B]}, "not both"),
+    ],
+    ids=["engine-binary", "both-gpu-options"],
+)
+def test_materialize_refuses_settings_that_do_not_apply(materialize, settings, named):
+    with pytest.raises(ValueError, match=named):
+        materialize(**settings)
+
+
+def test_materialize_refuses_a_directory_that_holds_an_instance(materialize, tmp_path):
+    write_json(tmp_path / "run" / "instance.json", {})
+
+    with pytest.raises(ValueError, match="already holds an instance"):
+        materialize()
+
+
+@pytest.mark.parametrize(
+    ("packages", "named"),
+    [
+        ({"narwhal-test-absent": "1.0"}, "installed narwhal-test-absent==1.0"),
+        ({"httpx": "0.0.1"}, "found"),
+    ],
+    ids=["absent", "other-version"],
+)
+def test_materialize_refuses_a_runtime_without_the_pinned_packages(
+    gpus, materialize, launched_template, packages, named
+):
+    gpus(CARD)
+    launched_template["runtime"]["expected_packages"] = packages
+
+    with pytest.raises(ValueError, match=named):
+        materialize()
+
+
+@pytest.mark.parametrize(
+    ("interface", "named"),
+    [("eth0;", "Linux network interface name"), ("narwhal-none0", "is unavailable")],
+    ids=["invalid-name", "absent"],
+)
+def test_materialize_refuses_a_fabric_interface_it_cannot_use(gpus, materialize, interface, named):
+    gpus(CARD)
+
+    with pytest.raises(ValueError, match=named):
+        materialize(fabric_interface=interface)

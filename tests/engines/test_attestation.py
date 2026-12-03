@@ -1,650 +1,378 @@
-import asyncio
-import contextlib
+"""Tests for attestation documents, identity reads and verification against the live engine."""
+
+from __future__ import annotations
+
 import copy
-import io
 import json
-import os
-import tempfile
-import unittest
 from dataclasses import replace
-from pathlib import Path
-from unittest.mock import patch
 
 import httpx
+import pytest
 
-from narwhal.backends import load as load_backend
-from narwhal.backends.vllm.identity import parse_process_start
-from narwhal.config import FleetConfig
-from narwhal.contracts import ATTESTATION, versioned
-from narwhal.engines import attestation, attestation_server
+from narwhal.backends.trtllm.identity import TrtllmIdentity
+from narwhal.backends.vllm.identity import VllmIdentity
+from narwhal.contracts import canonical_digest
 from narwhal.engines.attestation import (
     AttestationDocument,
     EngineIdentity,
-    _payload_digest,
+    attest_spec,
+    attested_launches,
+    attested_option,
     fetch_engine_identity,
-    launch_digest,
     make_attestation,
+    model_disagreement,
+    process_start_over,
+    read_attestation,
     read_hca_counters,
+    read_process_start,
+    read_process_start_of,
     verify_attestation,
 )
-from narwhal.engines.attestation_server import HcaPort, build_app
-from narwhal.engines.kv_events import StoredBlocks
-from narwhal.engines.residency import ResidencyIndex
-from tests.fixtures import ROOT, vllm_identity_engine
+
+from .conftest import DIGEST, STARTED, VERSION, routes, vllm_routes
+
+SIDECAR = "http://e0:8010/v1/attestation"
 
 
-class AttestationTests(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
-        self.contract = FleetConfig.load(ROOT / "tests/data/fleet.json").engine_contract
-        self.document = AttestationDocument(
-            self.contract, dict.fromkeys(self.contract.fields(), "test-launch")
-        )
-        self.identity = EngineIdentity(self.contract.engine_version, 100.0)
+def redigest(payload: dict) -> dict:
+    """Payload with its attestation digest computed again."""
+    body = {key: value for key, value in payload.items() if key != "attestation_digest"}
+    return payload | {"attestation_digest": canonical_digest(body)}
 
-    def test_signed_document_matches_exact_live_identity(self):
-        payload = make_attestation(self.document, self.identity)
-        self.assertEqual(verify_attestation(payload, self.contract, self.identity), [])
-        changed = replace(self.identity, process_start_time_seconds=101)
-        self.assertTrue(
-            any("process started" in p for p in verify_attestation(payload, self.contract, changed))
-        )
-        changed = replace(self.contract, head_size=2)
-        self.assertTrue(
-            any(
-                "contract.head_size" in p
-                for p in verify_attestation(payload, changed, self.identity)
-            )
-        )
 
-    def test_launch_evidence_is_signed_and_verified(self):
-        launched = replace(self.document, launch={"args": ["--max-num-seqs", "64"]})
-        payload = make_attestation(launched, self.identity)
-        self.assertEqual(
-            payload["launch_digest"], launch_digest(self.contract.fields(), launched.launch)
-        )
-        self.assertEqual(verify_attestation(payload, self.contract, self.identity), [])
-        restarted = make_attestation(
-            launched, replace(self.identity, process_start_time_seconds=101)
-        )
-        self.assertEqual(restarted["launch_digest"], payload["launch_digest"])
-        self.assertNotEqual(restarted["attestation_digest"], payload["attestation_digest"])
-        tampered = copy.deepcopy(payload)
-        tampered["launch"]["args"] = ["--max-num-seqs", "32"]
-        tampered["attestation_digest"] = _payload_digest(tampered)
-        self.assertIn(
-            "launch_digest does not match the launch evidence",
-            verify_attestation(tampered, self.contract, self.identity),
-        )
-        unpaired = {k: v for k, v in payload.items() if k != "launch_digest"}
-        unpaired["attestation_digest"] = _payload_digest(unpaired)
-        self.assertIn(
-            "launch and launch_digest must appear together",
-            verify_attestation(unpaired, self.contract, self.identity),
-        )
-        legacy = make_attestation(self.document, self.identity)
-        self.assertNotIn("launch_digest", legacy)
-        self.assertEqual(verify_attestation(legacy, self.contract, self.identity), [])
+def test_a_made_attestation_verifies_against_its_contract_and_identity(
+    document, contract, identity
+):
+    payload = make_attestation(document, identity)
 
-    def test_response_requires_the_engine_version_field(self):
-        payload = make_attestation(self.document, self.identity)
-        payload["engine"]["vllm_version"] = payload["engine"].pop("version")
-        payload["attestation_digest"] = _payload_digest(payload)
-        self.assertIn(
-            f"engine version is None, the live engine reports {self.identity.version!r}",
-            verify_attestation(payload, self.contract, self.identity),
-        )
+    assert verify_attestation(payload, contract, identity) == []
+    assert payload["launch"] == document.launch
 
-    def test_tampering_and_response_shapes_report_failures(self):
-        payload = make_attestation(self.document, self.identity)
-        for candidate, message in (
-            (None, "not an object"),
-            ({}, "missing response"),
-            ({**payload, "extra": 1}, "unknown response"),
-            ({**payload, "attestation_digest": "bad"}, "attestation_digest"),
-            ({**payload, "sources": {}}, "sources missing"),
-            ({**payload, "engine": []}, "engine identity"),
-            (
-                {
-                    **payload,
-                    "engine": {"version": "other", "process_start_time_seconds": True},
-                },
-                "not a number",
-            ),
-        ):
-            with self.subTest(message=message):
-                self.assertTrue(
-                    any(
-                        message in p
-                        for p in verify_attestation(candidate, self.contract, self.identity)
-                    )
-                )
 
-    def test_process_start_parser_handles_labels_and_invalid_values(self):
-        self.assertEqual(parse_process_start('process_start_time_seconds{job="e"} 1.25e2\n'), 125)
-        for value in (
-            "",
-            "process_start_time_seconds 0",
-            "process_start_time_seconds -1",
-            "process_start_time_seconds 1e999",
-        ):
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                parse_process_start(value)
+def tamper(payload: dict, change) -> dict:
+    """Copy of a payload with a change applied."""
+    edited = copy.deepcopy(payload)
+    change(edited)
+    return edited
 
-    def test_document_loader_validates_sources_and_exact_contract_types(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "attestation.json"
-            body = versioned(
-                ATTESTATION, {"contract": self.contract.fields(), "sources": self.document.sources}
-            )
-            path.write_text(json.dumps(body))
-            self.assertEqual(AttestationDocument.load(path), self.document)
-            for section, field, value in (
-                ("sources", "head_size", ""),
-                ("sources", "unknown", "source"),
-                ("contract", "head_size", True),
-                ("contract", "cross_layers_blocks", 1),
-                ("contract", "engine_version", 1),
-                ("contract", "enforce_handshake_compat", False),
-                ("contract", "image_digest", "latest"),
-            ):
-                raw = copy.deepcopy(body)
-                raw[section][field] = value
-                path.write_text(json.dumps(raw))
-                with self.subTest(section=section, field=field), self.assertRaises(ValueError):
-                    AttestationDocument.load(path)
 
-    def test_document_loader_rejects_unknown_contract_names(self):
-        contract = self.contract.fields()
-        contract["vllm_version"] = contract.pop("engine_version")
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "attestation.json"
-            path.write_text(
-                json.dumps(
-                    versioned(ATTESTATION, {"contract": contract, "sources": self.document.sources})
-                )
-            )
-            with self.assertRaisesRegex(ValueError, "unknown .*contract field.*vllm_version"):
-                AttestationDocument.load(path)
+@pytest.mark.parametrize(
+    ("change", "failure"),
+    [
+        pytest.param(lambda p: p.update(extra=1), "unknown response field", id="unknown-field"),
+        pytest.param(lambda p: p.pop("sources"), "missing response field", id="missing-field"),
+        pytest.param(lambda p: p.pop("launch_digest"), "launch and launch_digest", id="unpaired"),
+        pytest.param(
+            lambda p: p["engine"].update(version="9"), "attestation_digest", id="edited-body"
+        ),
+        pytest.param(lambda p: p.update(schema="other"), "schema", id="schema"),
+    ],
+)
+def test_verify_reports_a_response_that_breaks_the_document_shape(
+    document, contract, identity, change, failure
+):
+    payload = tamper(make_attestation(document, identity), change)
 
-    def test_shipped_attestation_example_is_complete(self):
-        document = AttestationDocument.load(ROOT / "config/engine-attestation.example.json")
+    assert any(failure in problem for problem in verify_attestation(payload, contract, identity))
 
-        self.assertEqual(document.contract.missing(), [])
-        self.assertEqual(set(document.sources), set(document.contract.fields()))
 
-    async def test_sidecar_refuses_changed_or_unreachable_process(self):
-        start = 100
-        failed = False
+@pytest.mark.parametrize(
+    ("change", "failure"),
+    [
+        pytest.param(lambda p: p["launch"].update(args=[]), "launch_digest", id="launch"),
+        pytest.param(
+            lambda p: p["contract"].update(engine_version="9"), "contract.engine_version", id="c"
+        ),
+        pytest.param(lambda p: p["engine"].update(version="9"), "engine version", id="version"),
+        pytest.param(
+            lambda p: p["engine"].update(process_start_time_seconds=1.0), "started at", id="start"
+        ),
+        pytest.param(
+            lambda p: p["engine"].update(process_start_time_seconds="x"), "not a number", id="nan"
+        ),
+        pytest.param(lambda p: p.update(engine=[]), "not an object", id="engine-shape"),
+        pytest.param(lambda p: p["sources"].pop("connector"), "sources missing", id="sources"),
+    ],
+)
+def test_verify_reports_evidence_that_differs_from_the_contract_or_live_engine(
+    document, contract, identity, change, failure
+):
+    payload = redigest(tamper(make_attestation(document, identity), change))
 
-        def handle(request):
-            if failed:
-                return httpx.Response(503)
-            return vllm_identity_engine(request, self.identity.version, start)
+    assert any(failure in problem for problem in verify_attestation(payload, contract, identity))
 
-        transport = httpx.MockTransport(handle)
-        self.assertEqual(
-            await fetch_engine_identity("http://engine", transport=transport), self.identity
-        )
-        app = build_app(self.document, "http://engine", self.identity, transport=transport)
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://sidecar"
-        ) as client:
-            self.assertEqual((await client.get("/health")).status_code, 200)
-            self.assertEqual((await client.get("/v1/attestation")).status_code, 200)
-            start = 101
-            self.assertEqual((await client.get("/v1/attestation")).status_code, 503)
-            failed = True
-            self.assertEqual((await client.get("/health")).status_code, 503)
 
-    async def test_sidecar_serves_a_guarded_engines_metrics_read_with_its_key(self):
-        start = 100.0
-        seen = []
+def test_verify_rejects_a_response_that_is_no_object(contract, identity):
+    assert verify_attestation([], contract, identity) == ["response is not an object"]
 
-        def handle(request):
-            keyed = request.headers.get("authorization") == "Bearer engine-key"
-            seen.append((request.url.path, keyed))
-            if not keyed:
-                return httpx.Response(401)
-            return httpx.Response(200, text="sglang:num_running_reqs 1\n")
 
-        app = build_app(
-            self.document,
-            "http://engine",
-            self.identity,
-            transport=httpx.MockTransport(handle),
-            reader=load_backend("sglang").identity,
-            process=lambda: start,
-            headers={"Authorization": "Bearer engine-key"},
-            metrics_path="/metrics",
-        )
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://sidecar"
-        ) as client:
-            response = await client.get(attestation.ENGINE_METRICS_PATH)
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.text, "sglang:num_running_reqs 1\n")
-            self.assertEqual(seen, [("/metrics", True)])
-            start = 101.0
-            self.assertEqual((await client.get(attestation.ENGINE_METRICS_PATH)).status_code, 503)
-            self.assertEqual(seen, [("/metrics", True)])
+def test_an_attestation_document_loads_back_from_its_file(document, tmp_path):
+    path = tmp_path / "attestation.json"
+    payload = make_attestation(document, EngineIdentity(VERSION, STARTED))
+    raw = {key: payload[key] for key in ("schema", "schema_version", "contract", "sources")}
+    path.write_text(json.dumps(raw | {"launch": document.launch}))
 
-    async def test_sidecar_reads_an_open_engines_metrics_without_the_key(self):
-        seen = []
+    assert AttestationDocument.load(path) == document
 
-        def handle(request):
-            seen.append(request.headers.get("authorization"))
-            return httpx.Response(200, text="vllm:num_requests_running 1\n")
 
-        app = build_app(
-            self.document,
-            "http://engine",
-            self.identity,
-            transport=httpx.MockTransport(handle),
-            headers={"Authorization": "Bearer engine-key"},
-            metrics_path="/metrics",
-        )
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://sidecar"
-        ) as client:
-            self.assertEqual((await client.get(attestation.ENGINE_METRICS_PATH)).status_code, 200)
-        self.assertEqual(seen, [None])
+@pytest.mark.parametrize(
+    ("edit", "named"),
+    [
+        pytest.param({"schema": "other"}, "schema", id="schema"),
+        pytest.param({"extra": 1}, "extra", id="unknown-field"),
+        pytest.param({"contract": []}, "contract must be an object", id="contract-shape"),
+        pytest.param({"contract.bogus": 1}, "bogus", id="contract-field"),
+        pytest.param({"contract.cross_layers_blocks": "yes"}, "cross_layers_blocks", id="bool"),
+        pytest.param({"contract.kv_heads": -1}, "kv_heads", id="int"),
+        pytest.param({"contract.kv_role": 3}, "kv_role", id="string"),
+        pytest.param({"contract.engine_version": ""}, "engine_version", id="no-version"),
+        pytest.param({"contract.connector": ""}, "connector", id="no-connector"),
+        pytest.param({"contract.enforce_handshake_compat": False}, "enforce_handshake", id="h"),
+        pytest.param({"contract.image_digest": "latest"}, "image_digest", id="digest"),
+        pytest.param({"sources": []}, "sources", id="sources-shape"),
+        pytest.param({"sources.connector": " "}, "sources", id="blank-source"),
+        pytest.param({"sources.bogus": "x"}, "bogus", id="unknown-source"),
+        pytest.param({"launch": []}, "launch", id="launch-shape"),
+    ],
+)
+def test_load_rejects_an_invalid_attestation_document(document, tmp_path, edit, named):
+    raw = {
+        "schema": "narwhal.attestation",
+        "schema_version": 1,
+        "contract": document.contract.fields(),
+        "sources": dict(document.sources),
+    }
+    for dotted, value in edit.items():
+        section, _, key = dotted.partition(".")
+        if key:
+            raw[section][key] = value
+        else:
+            raw[section] = value
+    path = tmp_path / "attestation.json"
+    path.write_text(json.dumps(raw))
 
-    async def test_sidecar_metrics_report_its_unit_and_pod_restarts(self):
-        transport = httpx.MockTransport(lambda request: httpx.Response(503))
-        app = build_app(
-            self.document,
-            "http://engine",
-            self.identity,
-            transport=transport,
-            supervised=lambda: {"sidecar": 2},
-            kubelet=lambda: {"engine": 1, "attestation": 0},
-        )
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://sidecar"
-        ) as client:
-            response = await client.get("/metrics")
-        self.assertEqual(response.status_code, 200)
-        self.assertIn('narwhal_supervisor_restarts{process="sidecar"} 2', response.text)
-        self.assertIn('narwhal_kubelet_restarts{container="engine"} 1', response.text)
+    with pytest.raises(ValueError, match=named):
+        AttestationDocument.load(path)
 
-    async def test_pod_evidence_refuses_a_wrong_or_malformed_key_and_serves_the_engines(self):
-        transport = httpx.MockTransport(lambda request: httpx.Response(503))
-        app = build_app(
-            self.document,
-            "http://engine",
-            self.identity,
-            transport=transport,
-            headers={"Authorization": "Bearer engine-key"},
-            evidence=lambda: {"files": {}},
-        )
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://sidecar"
-        ) as client:
-            statuses = [
-                (
-                    await client.get(attestation.EVIDENCE_PATH, headers={"Authorization": sent})
-                ).status_code
-                for sent in (b"Bearer other", "Bearer engine-k\u00e9y".encode("latin-1"))
-            ]
-            answer = await client.get(
-                attestation.EVIDENCE_PATH, headers={"Authorization": "Bearer engine-key"}
-            )
-        self.assertEqual(statuses, [401, 401])
-        self.assertEqual((answer.status_code, answer.json()), (200, {"files": {}}))
 
-    async def test_sidecar_serves_residency_only_with_an_event_feed(self):
-        start = 100
+def test_load_rejects_a_document_that_is_no_object(tmp_path):
+    path = tmp_path / "attestation.json"
+    path.write_text("[]")
 
-        def handle(request):
-            return vllm_identity_engine(request, self.identity.version, start)
+    with pytest.raises(ValueError, match="object"):
+        AttestationDocument.load(path)
 
-        transport = httpx.MockTransport(handle)
-        index = ResidencyIndex("model", self.document.contract.fingerprint())
-        index.mark_empty()
-        index.apply(0, [])
-        index.apply(1, [])
-        apps = {
-            "residency": build_app(
-                self.document, "http://engine", self.identity, transport=transport, residency=index
-            ),
-            "cold": build_app(self.document, "http://engine", self.identity, transport=transport),
+
+@pytest.mark.parametrize(
+    ("args", "value"),
+    [
+        (["--max-num-seqs=8"], "8"),
+        (["--port", "1", "--max-num-seqs", "16"], "16"),
+        (["--max-num-seqs"], ""),
+        (["--other", "8"], None),
+        ("--max-num-seqs 8", None),
+    ],
+)
+def test_attested_option_reads_a_launch_flag_in_either_form(args, value):
+    assert attested_option({"launch": {"args": args}}, "--max-num-seqs") == value
+
+
+@pytest.mark.parametrize(("args", "limit"), [(["--max-num-seqs", "8"], 8), ([], None)])
+def test_a_reader_takes_the_sequence_limit_from_its_launch_flag(args, limit):
+    assert VllmIdentity().sequence_limit({"launch": {"args": args}}) == limit
+
+
+def test_model_disagreement_names_the_first_field_and_engines_that_differ():
+    models = {
+        "e0": {"model_config_sha256": "a", "model_tree_sha256": "t0"},
+        "e1": {"model_config_sha256": "a", "model_tree_sha256": "t1"},
+    }
+
+    found = model_disagreement(models)
+
+    assert "model_tree_sha256" in found
+    assert "e0" in found
+    assert "e1" in found
+    assert model_disagreement({"e0": models["e0"], "e2": models["e0"]}) == ""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("answer", "start"),
+    [({"process_start_time_seconds": 5}, 5.0), ({"process_start_time_seconds": True}, None)],
+    ids=["number", "boolean"],
+)
+async def test_read_process_start_reads_the_sidecar_process_route(answer, start):
+    transport = routes({"/v1/process": answer})
+
+    if start is None:
+        with pytest.raises(ValueError, match="/v1/process"):
+            await read_process_start(SIDECAR, transport=transport)
+    else:
+        assert await read_process_start(SIDECAR, transport=transport) == start
+
+
+COUNTERS = {"device": "mlx5_0", "port": 1, "boot_id": "b", "port_xmit_data": 10}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "counters",
+    [
+        COUNTERS,
+        COUNTERS | {"host": "h", "port_xmit_data": None, "counter_error": "gone"},
+        COUNTERS | {"port_xmit_data": None, "counter_error": "e", "counter_missing": True},
+    ],
+    ids=["counted", "unreadable", "missing"],
+)
+async def test_read_hca_counters_returns_a_valid_reading(counters):
+    assert await read_hca_counters(SIDECAR, transport=routes({"/v1/hca": counters})) == counters
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "answer",
+    [
+        COUNTERS | {"port_xmit_data": -1},
+        COUNTERS | {"port_xmit_data": None},
+        COUNTERS | {"boot_id": ""},
+        COUNTERS | {"counter_missing": False},
+    ],
+    ids=["negative", "no-error", "no-boot", "false-missing"],
+)
+async def test_read_hca_counters_rejects_an_invalid_reading(answer):
+    with pytest.raises(ValueError, match="no HCA counters"):
+        await read_hca_counters(SIDECAR, transport=routes({"/v1/hca": answer}))
+
+
+@pytest.mark.anyio
+async def test_read_hca_counters_is_none_without_a_port_and_names_a_sidecar_failure():
+    unavailable = httpx.Response(503, json={"detail": "boot id unreadable"})
+
+    assert await read_hca_counters(SIDECAR, transport=routes({})) is None
+    with pytest.raises(ValueError, match="boot id unreadable"):
+        await read_hca_counters(SIDECAR, transport=routes({"/v1/hca": unavailable}))
+
+
+@pytest.mark.anyio
+async def test_attest_spec_verifies_the_sidecar_attestation_against_the_live_engine(
+    fleet, document, identity
+):
+    transport = routes(vllm_routes() | {"/v1/attestation": make_attestation(document, identity)})
+
+    attested = await attest_spec(fleet, fleet.engines[0], transport=transport)
+
+    assert (attested.identity, attested.failures) == (identity, ())
+
+
+@pytest.mark.anyio
+async def test_attest_spec_reports_a_live_engine_that_restarted(fleet, document, identity):
+    payload = make_attestation(document, identity)
+    transport = routes(vllm_routes(started=STARTED + 60) | {"/v1/attestation": payload})
+
+    attested = await attest_spec(fleet, fleet.engines[0], transport=transport)
+
+    assert any("started at" in failure for failure in attested.failures)
+
+
+@pytest.fixture
+def guarded(fleet, monkeypatch):
+    """SGLang fleet with an engine API key."""
+    monkeypatch.setenv("NARWHAL_TEST_KEY", "secret")
+    return replace(fleet, backend="sglang", connector="", engine_api_key_env="NARWHAL_TEST_KEY")
+
+
+@pytest.mark.anyio
+async def test_a_guarded_engine_receives_the_key_once_its_attestation_verifies(
+    guarded, document, identity
+):
+    keys: list[str | None] = []
+
+    def server_info(request: httpx.Request) -> httpx.Response:
+        keys.append(request.headers.get("authorization"))
+        return httpx.Response(200, json={"version": VERSION})
+
+    transport = routes(
+        {
+            "/v1/attestation": make_attestation(document, identity),
+            "/v1/process": {"process_start_time_seconds": STARTED},
+            "/server_info": server_info,
         }
-        async with (
-            httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=apps["residency"]), base_url="http://sidecar"
-            ) as client,
-            httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=apps["cold"]), base_url="http://sidecar"
-            ) as cold,
-        ):
-            snapshot = (await client.get("/v1/residency")).json()
-            self.assertEqual((snapshot["known"], snapshot["sequence"]), (True, 1))
-            self.assertEqual(snapshot["process_start_time_seconds"], 100)
-            events = (await client.get("/v1/residency/events", params={"after": 0})).json()
-            self.assertEqual((events["epoch"], len(events["changes"])), (snapshot["epoch"], 1))
-            index.lose("sequence gap after 1")
-            self.assertEqual(
-                (await client.get("/v1/residency/events", params={"after": 1})).status_code, 410
-            )
-            self.assertEqual((await cold.get("/v1/residency")).status_code, 404)
-            start = 101
-            self.assertEqual((await client.get("/v1/residency")).status_code, 503)
+    )
 
-    async def test_an_hca_reading_names_the_host_it_was_given(self):
-        with tempfile.TemporaryDirectory() as folder:
-            boot = Path(folder) / "boot_id"
-            boot.write_text("boot-a\n")
-            with (
-                patch.object(attestation_server, "INFINIBAND", Path(folder)),
-                patch.object(attestation_server, "BOOT_ID", boot),
-            ):
-                reading = HcaPort("mlx5_0", 1, host="node-a").counters()
-                self.assertNotIn("host", HcaPort("mlx5_0", 1).counters())
-        self.assertEqual((reading["host"], reading["boot_id"]), ("node-a", "boot-a"))
-        for host, valid in (("node-a", True), ("", False), (7, False)):
-            payload = {**reading, "host": host}
-            transport = httpx.MockTransport(lambda request, p=payload: httpx.Response(200, json=p))
-            with self.subTest(host=host):
-                if valid:
-                    found = await read_hca_counters(
-                        "http://sidecar/v1/attestation", transport=transport
-                    )
-                    self.assertEqual(found["host"], "node-a")
-                else:
-                    with self.assertRaisesRegex(ValueError, "returned no HCA counters"):
-                        await read_hca_counters(
-                            "http://sidecar/v1/attestation", transport=transport
-                        )
+    attested = await attest_spec(guarded, guarded.engines[0], transport=transport)
 
-    async def test_hca_reading_refuses_a_counter_missing_that_is_not_true(self):
-        payload = {
-            "device": "mlx5_0",
-            "port": 1,
-            "boot_id": "boot-a",
-            "port_xmit_data": None,
-            "counter_error": "gone",
-            "counter_missing": "yes",
+    assert attested.failures == ()
+    assert keys == ["Bearer secret"]
+
+
+@pytest.mark.anyio
+async def test_a_guarded_engine_whose_process_changed_since_trust_receives_no_key(
+    guarded, document, identity
+):
+    transport = routes(
+        {
+            "/v1/attestation": make_attestation(document, identity),
+            "/v1/process": {"process_start_time_seconds": STARTED},
         }
-        transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
-        with self.assertRaisesRegex(ValueError, "returned no HCA counters"):
-            await read_hca_counters("http://sidecar/v1/attestation", transport=transport)
+    )
 
-    async def test_hca_reading_without_a_counter_field_is_refused(self):
-        payload = {"device": "mlx5_0", "port": 1, "boot_id": "boot-a", "counter_error": "gone"}
-        transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
-        with self.assertRaisesRegex(ValueError, "returned no HCA counters"):
-            await read_hca_counters("http://sidecar/v1/attestation", transport=transport)
+    attested = await attest_spec(
+        guarded, guarded.engines[0], transport=transport, trusted_start=STARTED - 1
+    )
 
-    async def test_sidecar_serves_hca_counters_only_for_its_hca_port(self):
-        start = 100
+    assert any("trusted for" in failure for failure in attested.failures)
 
-        def handle(request):
-            return vllm_identity_engine(request, self.identity.version, start)
 
-        transport = httpx.MockTransport(handle)
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            counters = root / "mlx5_0/ports/1/counters"
-            counters.mkdir(parents=True)
-            (counters / "port_xmit_data").write_text("4096\n")
-            boot = root / "boot_id"
-            boot.write_text("boot-a\n")
-            hca = HcaPort.parse("mlx5_0:1")
-            apps = {
-                "hca": build_app(
-                    self.document, "http://engine", self.identity, transport=transport, hca=hca
-                ),
-                "none": build_app(
-                    self.document, "http://engine", self.identity, transport=transport
-                ),
-            }
-            with (
-                patch.object(attestation_server, "INFINIBAND", root),
-                patch.object(attestation_server, "BOOT_ID", boot),
-            ):
-                async with (
-                    httpx.AsyncClient(
-                        transport=httpx.ASGITransport(app=apps["hca"]), base_url="http://sidecar"
-                    ) as client,
-                    httpx.AsyncClient(
-                        transport=httpx.ASGITransport(app=apps["none"]), base_url="http://sidecar"
-                    ) as none,
-                ):
-                    self.assertEqual(
-                        (await client.get("/v1/hca")).json(),
-                        {
-                            "device": "mlx5_0",
-                            "port": 1,
-                            "boot_id": "boot-a",
-                            "port_xmit_data": 4096,
-                        },
-                    )
-                    self.assertEqual(
-                        await read_hca_counters(
-                            "http://sidecar/v1/attestation",
-                            transport=httpx.ASGITransport(app=apps["hca"]),
-                        ),
-                        {
-                            "device": "mlx5_0",
-                            "port": 1,
-                            "boot_id": "boot-a",
-                            "port_xmit_data": 4096,
-                        },
-                    )
-                    self.assertEqual((await none.get("/v1/hca")).status_code, 404)
-                    self.assertIsNone(
-                        await read_hca_counters(
-                            "http://sidecar/v1/attestation",
-                            transport=httpx.ASGITransport(app=apps["none"]),
-                        )
-                    )
-                    (counters / "port_xmit_data").unlink()
-                    unreadable = await client.get("/v1/hca")
-                    self.assertEqual(unreadable.status_code, 200)
-                    reading = await read_hca_counters(
-                        "http://sidecar/v1/attestation",
-                        transport=httpx.ASGITransport(app=apps["hca"]),
-                    )
-                    assert reading is not None
-                    self.assertEqual(
-                        {k: reading[k] for k in ("device", "port", "boot_id", "port_xmit_data")},
-                        {
-                            "device": "mlx5_0",
-                            "port": 1,
-                            "boot_id": "boot-a",
-                            "port_xmit_data": None,
-                        },
-                    )
-                    self.assertIn("counters/port_xmit_data", reading["counter_error"])
-                    self.assertNotIn("initial one", reading["counter_error"])
-                    self.assertIs(reading["counter_missing"], True)
-                    # A counter that holds no number is unreadable, not missing.
-                    (counters / "port_xmit_data").write_text("none\n")
-                    garbled = await read_hca_counters(
-                        "http://sidecar/v1/attestation",
-                        transport=httpx.ASGITransport(app=apps["hca"]),
-                    )
-                    assert garbled is not None
-                    self.assertNotIn("counter_missing", garbled)
-                    (counters / "port_xmit_data").unlink()
-                    # A kernel shows a port without its counters to a network namespace other than
-                    # the initial one, such as a node that runs as a container. No mount can show
-                    # the counter, so the reason names the namespace.
-                    counters.rmdir()
-                    hidden = await read_hca_counters(
-                        "http://sidecar/v1/attestation",
-                        transport=httpx.ASGITransport(app=apps["hca"]),
-                    )
-                    assert hidden is not None
-                    self.assertIsNone(hidden["port_xmit_data"])
-                    self.assertIs(hidden["counter_missing"], True)
-                    self.assertIn(
-                        "shows port 1 of mlx5_0 here without its counters, as it does to every "
-                        "network namespace but its initial one",
-                        hidden["counter_error"],
-                    )
-                    boot.write_text("")
-                    blank = await client.get("/v1/hca")
-                    self.assertEqual(blank.status_code, 503)
-                    self.assertIn("HCA port unreadable", blank.json()["detail"])
-                    with self.assertRaisesRegex(ValueError, "HTTP 503: HCA port unreadable"):
-                        await read_hca_counters(
-                            "http://sidecar/v1/attestation",
-                            transport=httpx.ASGITransport(app=apps["hca"]),
-                        )
-                    boot.write_text("boot-a\n")
-                    counters.mkdir()
-                    (counters / "port_xmit_data").write_text("4096\n")
-                    start = 101
-                    self.assertEqual((await client.get("/v1/hca")).status_code, 503)
-        for value in ("mlx5_0", "mlx5_0:0", "mlx5_0:1,mlx5_1:1", "mlx 5:1"):
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "DEVICE:PORT"):
-                HcaPort.parse(value)
+@pytest.mark.anyio
+async def test_attest_spec_needs_a_contract_and_a_sidecar(fleet, guarded, identity, document):
+    payload = make_attestation(document, identity)
+    transport = routes(vllm_routes() | {"/v1/attestation": payload})
+    bare = replace(guarded.engines[0], attestation_url="")
 
-    async def test_residency_events_report_the_state_of_their_changes(self):
-
-        def handle(request):
-            return vllm_identity_engine(request, self.identity.version, 100)
-
-        index = ResidencyIndex("model", self.document.contract.fingerprint())
-        index.apply(0, [])
-        index.apply(1, [StoredBlocks((1,), None, (0, 1, 2, 3), 4)])
-        read = index.changes_after
-
-        def changes_after(after):
-            result = read(after)
-            index.lose("cache-event subscription failed")
-            return result
-
-        index.changes_after = changes_after
-        app = build_app(
-            self.document,
-            "http://engine",
-            self.identity,
-            transport=httpx.MockTransport(handle),
-            residency=index,
+    with pytest.raises(ValueError, match="engine contract"):
+        await attest_spec(
+            replace(fleet, engine_contract=None), fleet.engines[0], transport=transport
         )
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://sidecar"
-        ) as client:
-            events = (await client.get("/v1/residency/events", params={"after": 0})).json()
-        self.assertEqual(
-            (events["sequence"], events["block_size"], events["reason"], len(events["changes"])),
-            (1, 4, "complete event history", 1),
-        )
+    with pytest.raises(ValueError, match="e0: attestation_url"):
+        await read_attestation(bare, timeout_s=1.0)
+    with pytest.raises(ValueError, match="e0: attestation_url"):
+        await read_process_start_of(guarded, bare, transport=transport)
 
 
-KEYED_IDENTITY = {"sglang": ("/server_info", "version"), "llamacpp": ("/props", "build_info")}
+@pytest.mark.anyio
+async def test_the_process_start_comes_from_the_engine_or_its_sidecar(fleet, guarded):
+    transport = routes(
+        vllm_routes(started=11.0) | {"/v1/process": {"process_start_time_seconds": 22}}
+    )
+
+    async with httpx.AsyncClient(transport=transport) as client:
+        assert await process_start_over(client, fleet, fleet.engines[0]) == 11.0
+        assert await process_start_over(client, guarded, guarded.engines[0]) == 22.0
+    assert await read_process_start_of(fleet, fleet.engines[0], transport=transport) == 11.0
+    assert await read_process_start_of(guarded, guarded.engines[0], transport=transport) == 22.0
 
 
-class KeyedEngineSidecarTests(unittest.TestCase):
-    def setUp(self):
-        contract = FleetConfig.load(ROOT / "tests/data/fleet.json").engine_contract
-        self.document = AttestationDocument(contract, dict.fromkeys(contract.fields(), "launch"))
-        self.version = contract.engine_version
+@pytest.mark.anyio
+async def test_a_host_start_engine_takes_its_process_start_from_the_given_clock():
+    transport = routes({"/version": {"version": VERSION}})
 
-    def engine(self, backend, seen):
-        path, field = KEYED_IDENTITY[backend]
+    found = await fetch_engine_identity(
+        "http://e0:8000", transport=transport, reader=TrtllmIdentity(), process=lambda: 42.0
+    )
 
-        def handle(request):
-            seen.append(request.headers.get("authorization"))
-            if request.headers.get("authorization") != "Bearer engine-key":
-                return httpx.Response(401, json={"error": "Unauthorized"})
-            if request.url.path != path:
-                return httpx.Response(404)
-            return httpx.Response(200, json={field: self.version})
+    assert found == EngineIdentity(VERSION, 42.0)
+    with pytest.raises(ValueError, match="sidecar"):
+        await fetch_engine_identity("http://e0:8000", transport=transport, reader=TrtllmIdentity())
 
-        return httpx.MockTransport(handle)
 
-    def run_sidecar(self, backend, argv, clock=lambda: 100.0, **kwargs):
-        seen: list[str | None] = []
-        transport = self.engine(backend, seen)
-        client = httpx.AsyncClient
-        served = {}
-        with (
-            patch.object(attestation.AttestationDocument, "load", return_value=self.document),
-            patch.object(attestation_server, "process_clock", return_value=clock),
-            patch.object(
-                attestation_server.httpx,
-                "AsyncClient",
-                lambda **options: client(**{**options, "transport": transport}),
-            ),
-            patch.object(
-                attestation_server.uvicorn, "run", lambda app, **_: served.update(app=app)
-            ),
-            contextlib.redirect_stderr(io.StringIO()) as stderr,
-        ):
-            status = attestation_server.main(
-                [
-                    "--document",
-                    "document.json",
-                    "--engine-base",
-                    "http://engine",
-                    "--backend",
-                    backend,
-                    "--engine-pid",
-                    "1",
-                    *argv,
-                ],
-                **kwargs,
-            )
-            health = None
-            if "app" in served:
+@pytest.mark.anyio
+async def test_attested_launches_reads_each_engine_launch(fleet):
+    transport = routes({"/v1/attestation": {"launch": {"args": ["--x"]}, "digest": DIGEST}})
 
-                async def probe():
-                    async with client(
-                        transport=httpx.ASGITransport(app=served["app"]),
-                        base_url="http://sidecar",
-                    ) as sidecar:
-                        return (await sidecar.get("/health")).status_code
+    launches = await attested_launches(fleet.engines, timeout_s=1.0, transport=transport)
 
-                health = asyncio.run(probe())
-        return status, stderr.getvalue(), seen, health
-
-    def test_sidecar_sends_the_engine_key_it_is_given_on_every_engine_request(self):
-        for backend in KEYED_IDENTITY:
-            with self.subTest(backend=backend):
-                status, _, seen, health = self.run_sidecar(
-                    backend, [], engine_headers={"Authorization": "Bearer engine-key"}
-                )
-                self.assertEqual((status, health), (0, 200))
-                self.assertEqual(seen, ["Bearer engine-key"] * 2)
-
-    def test_sidecar_reads_the_engine_key_from_the_variable_it_names(self):
-        for backend in KEYED_IDENTITY:
-            with (
-                self.subTest(backend=backend),
-                patch.dict(os.environ, {"ENGINE_KEY": "engine-key"}),
-            ):
-                status, _, seen, health = self.run_sidecar(
-                    backend, ["--engine-key-env", "ENGINE_KEY"]
-                )
-                self.assertEqual((status, health), (0, 200))
-                self.assertEqual(seen, ["Bearer engine-key"] * 2)
-
-    def test_an_unset_key_variable_is_an_argument_error(self):
-        with patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit) as exit:
-            self.run_sidecar("sglang", ["--engine-key-env", "ENGINE_KEY"])
-        self.assertEqual(exit.exception.code, 2)
-
-    def test_sidecar_sends_no_key_to_an_engine_process_that_replaced_the_bound_one(self):
-        for backend in KEYED_IDENTITY:
-            starts = iter([100.0, 200.0])
-            with self.subTest(backend=backend):
-                status, _, seen, health = self.run_sidecar(
-                    backend,
-                    [],
-                    clock=lambda starts=starts: next(starts),
-                    engine_headers={"Authorization": "Bearer engine-key"},
-                )
-                self.assertEqual((status, health), (0, 503))
-                self.assertEqual(seen, ["Bearer engine-key"])
-
-    def test_a_refused_key_fails_startup_without_logging_the_key(self):
-        status, stderr, seen, health = self.run_sidecar(
-            "sglang", [], engine_headers={"Authorization": "Bearer wrong-key"}
-        )
-        self.assertEqual((status, health), (1, None))
-        self.assertIn("401 Unauthorized", stderr)
-        self.assertNotIn("wrong-key", stderr)
-        self.assertEqual(seen, ["Bearer wrong-key"])
+    assert launches == {"e0": {"args": ["--x"]}, "e1": {"args": ["--x"]}}
+    bare = [replace(fleet.engines[0], attestation_url="")]
+    with pytest.raises(ValueError, match="e0"):
+        await attested_launches(bare, timeout_s=1.0, transport=transport)

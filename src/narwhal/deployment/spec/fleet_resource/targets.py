@@ -1,4 +1,4 @@
-"""The schema's SSH and local target sections."""
+"""Schema of spec.ssh in a NarwhalFleet."""
 
 from __future__ import annotations
 
@@ -81,9 +81,8 @@ SSH = object_field(
             pattern=DESTINATION,
         ),
         "secretsFile": _path(
-            "The file that holds the router control token, the engine API key and the SSH "
-            "passwords. It must be a regular file the user owns, readable by nobody else, mode "
-            "0600 or 0400"
+            "The file with the router control token, the engine API key and the SSH passwords. "
+            "It must be a regular file the user owns, readable by nobody else, mode 0600 or 0400"
         ),
         "hosts": array_field(
             "The hosts. Engines, routers and the load balancer that name one host share it",
@@ -186,7 +185,10 @@ SSH = object_field(
                     pattern=PRINTABLE,
                 ),
                 "targetsUrl": string_field(
-                    "The router whose targets make observe scrapes", 256, pattern=PRINTABLE
+                    "The origin Prometheus reads the engine targets from. A router pair needs "
+                    "the load balancer origin that reaches the active router",
+                    256,
+                    pattern=PRINTABLE,
                 ),
             },
             default={},
@@ -202,8 +204,6 @@ SSH = object_field(
 )
 
 
-# One workstation: `narwhal deploy --target local` reads spec.local. The CRD does not hold it,
-# because no cluster runs a workstation's fleet. That target checks `LOCAL_SPEC`.
 LOCAL = object_field(
     "A fleet on one workstation, from a dev template that pins the model, the runtime, the "
     "memory budget and the ports. Each field but template overrides the template",
@@ -229,8 +229,8 @@ LOCAL = object_field(
             65535,
         ),
         "accelerator": string_field(
-            "For a template that starts its engines directly, the engine build: auto selects "
-            "by the host's devices, none keeps the model on the CPU, and another value names a "
+            "For a template that starts its engines directly, the engine build: auto selects by "
+            "the host's devices, none keeps the model on the CPU, and another value selects a "
             "build the template pins. Default auto",
             32,
             pattern=r"^[a-z0-9][a-z0-9_.-]*$",

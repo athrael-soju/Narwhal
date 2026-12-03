@@ -1,4 +1,4 @@
-"""Close streaming ownership even when ASGI exits before iteration begins."""
+"""Streaming response that relays decode output within the request deadline."""
 
 from __future__ import annotations
 
@@ -18,14 +18,14 @@ from .outcomes import DEADLINE_MESSAGE
 
 @dataclass
 class RelayBatch:
-    """Client frames from one engine read and their client-filtered events."""
+    """SSE text for the client and the events it was built from."""
 
     text: str
     events: list[SseEvent] = field(default_factory=list)
 
 
 class RequestStreamResponse(StreamingResponse):
-    """Own the upstream iterator and deadline through ASGI response teardown."""
+    """Streaming response that ends the decode stream and the request with it."""
 
     def __init__(
         self,
@@ -36,7 +36,6 @@ class RequestStreamResponse(StreamingResponse):
     ) -> None:
         self.lifecycle = lifecycle
         self.upstream = stream
-        # A batch already read from `stream`, sent before the rest of it.
         self.first = first
         self.closed = False
         self.iterator = self._iterate()
@@ -62,14 +61,14 @@ class RequestStreamResponse(StreamingResponse):
             self.lifecycle.finish("cancelled")
 
     async def aclose(self) -> None:
-        """Close a response abandoned by a direct caller before or during iteration."""
+        """Close the decode stream and finish the request."""
         try:
             await self.iterator.aclose()
         finally:
             await self._close_upstream()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Hold the deadline through client writes and always close ownership."""
+        """Send the stream and end the request when the stream ends."""
         started = False
         finished = False
         error_sent = False
@@ -88,7 +87,6 @@ class RequestStreamResponse(StreamingResponse):
         timer = asyncio.timeout(remaining)
         try:
             async with timer:
-                # This timer replaces the ingress timer for the original deadline.
                 if self.lifecycle.ingress_timer is not None:
                     self.lifecycle.ingress_timer.reschedule(None)
                 await super().__call__(scope, receive, record_send)
@@ -97,7 +95,6 @@ class RequestStreamResponse(StreamingResponse):
                 raise
             if finished:
                 return
-            # Before headers, ingress answers the expiry with its own `request_expired` body.
             error_type, error_code = (
                 (self.lifecycle.phase, "expired") if started else ("request_expired", None)
             )
@@ -119,7 +116,6 @@ class RequestStreamResponse(StreamingResponse):
                     "code": "expired",
                 }
             }
-            # A zero timeout cancels the write on backpressure.
             async with asyncio.timeout(0):
                 await send(
                     {

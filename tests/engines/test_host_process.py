@@ -1,137 +1,81 @@
+"""Tests for container and process start times and the recorded boot time."""
+
+from __future__ import annotations
+
 import os
-import tempfile
-import unittest
-from pathlib import Path
-from unittest.mock import patch
 
-from narwhal.engines import host_process
+import pytest
+
+from narwhal import processes
+from narwhal.engines.host_process import (
+    boot_time,
+    native_start,
+    process_clock,
+    started_at_seconds,
+)
+
+INSPECT = ["docker", "inspect", "--format", "{{.State.Running}} {{.State.StartedAt}}", "c1"]
 
 
-class BootTimeTests(unittest.TestCase):
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
-        self.boot = self.root / "boot_id"
-        self.boot.write_text("a\n")
-        self.reported = 1_000
-        self.directory = self.root / f"narwhal-{os.geteuid()}"
-        for patched in (
-            patch.object(host_process, "BOOT_RECORDS", self.root),
-            patch.object(host_process, "BOOT_ID", self.boot),
-            patch.object(host_process, "_reported_boot_time", lambda: self.reported),
-            patch.object(host_process, "_warned", False),
-        ):
-            patched.start()
-            self.addCleanup(patched.stop)
+@pytest.mark.parametrize(
+    ("started", "seconds"),
+    [("2024-01-01T00:00:00Z", 1704067200.0), ("2024-01-01T00:00:01.250000999Z", 1704067201.25)],
+    ids=["whole", "nanoseconds"],
+)
+def test_started_at_seconds_reads_a_utc_container_start(started, seconds):
+    assert started_at_seconds(started) == seconds
 
-    def records(self) -> list[str]:
-        return sorted(path.name for path in self.directory.iterdir())
 
-    def test_a_clock_correction_leaves_a_process_start_unchanged(self):
-        started = host_process.native_start(os.getpid())
-        self.assertGreater(started, 1_000)
-        # The host now reports a boot two seconds later, as after a clock correction.
-        self.reported = 1_002
-        self.assertEqual(host_process.native_start(os.getpid()), started)
-        self.assertEqual(host_process.boot_time(), 1_000)
-        self.assertEqual(self.records(), ["boot-a"])
-        self.assertEqual(self.directory.stat().st_mode & 0o777, 0o700)
+def test_started_at_seconds_rejects_a_time_with_an_offset():
+    with pytest.raises(ValueError, match="2024-01-01T00:00:00"):
+        started_at_seconds("2024-01-01T00:00:00+01:00")
 
-    def test_a_new_boot_takes_its_own_time_and_drops_the_old_record(self):
-        self.assertEqual(host_process.boot_time(), 1_000)
-        self.boot.write_text("b\n")
-        self.reported = 5_000
-        self.assertEqual(host_process.boot_time(), 5_000)
-        self.assertEqual(self.records(), ["boot-b"])
 
-    def test_a_reader_that_loses_the_race_takes_the_record_of_the_winner(self):
-        real_link = os.link
+def test_a_container_clock_reads_the_start_from_docker(fp):
+    fp.register(INSPECT, stdout="true 2024-01-01T00:00:00.5Z\n")
 
-        def late(*args, **kwargs):
-            # Another reader records the boot between this reader's check and its link.
-            (self.directory / "boot-a").write_text("990")
-            return real_link(*args, **kwargs)
+    assert process_clock(container="c1")() == 1704067200.5
 
-        with patch.object(os, "link", side_effect=late):
-            self.assertEqual(host_process.boot_time(), 990)
-        self.assertEqual(self.records(), ["boot-a"])
 
-    def test_a_record_that_holds_no_time_is_replaced(self):
-        self.directory.mkdir(mode=0o700)
-        for content in ("", "not a number", "-5"):
-            (self.directory / "boot-a").write_text(content)
-            self.assertEqual(host_process.boot_time(), 1_000)
-            self.assertEqual((self.directory / "boot-a").read_text(), "1000")
-        self.reported = 1_009
-        self.assertEqual(host_process.boot_time(), 1_000)
+def test_a_container_clock_rejects_a_stopped_container(fp):
+    fp.register(INSPECT, stdout="false 0001-01-01T00:00:00Z\n")
 
-    def test_a_file_system_with_no_hard_links_still_keeps_one_record(self):
-        with patch.object(os, "link", side_effect=PermissionError("no hard links")):
-            self.assertEqual(host_process.boot_time(), 1_000)
-        self.reported = 1_004
-        self.assertEqual(host_process.boot_time(), 1_000)
-        self.assertEqual(self.records(), ["boot-a"])
+    with pytest.raises(ValueError, match="container c1 is not running"):
+        process_clock(container="c1")()
 
-    def test_an_abandoned_draft_is_removed_and_a_fresh_one_is_left(self):
-        self.directory.mkdir(mode=0o700)
-        old, fresh = self.directory / ".boot-a-old", self.directory / ".boot-a-fresh"
-        for draft in (old, fresh):
-            draft.write_text("1")
-        os.utime(old, (0, 0))
-        host_process.boot_time()
-        self.assertEqual(self.records(), [".boot-a-fresh", "boot-a"])
 
-    def test_a_directory_others_can_reach_is_left_alone_with_one_warning(self):
-        planted = self.root / "planted"
-        planted.mkdir()
-        (planted / "boot-a").write_text("7")
-        (planted / "boot-earlier").write_text("1")
-        cases = {
-            "a symlink to another directory": lambda: self.directory.symlink_to(planted),
-            "a directory open to its group": lambda: self.directory.mkdir(mode=0o770),
-            "a file": lambda: self.directory.write_text(""),
-        }
-        for name, prepare in cases.items():
-            with self.subTest(name), self.assertLogs("narwhal.host", "WARNING") as logged:
-                prepare()
-                if self.directory.is_dir() and not self.directory.is_symlink():
-                    os.chmod(self.directory, 0o770)
-                    (self.directory / "boot-a").write_text("7")
-                self.assertEqual(host_process.boot_time(), 1_000)
-                self.assertEqual(host_process.boot_time(), 1_000)
-                self.assertEqual(len(logged.output), 1)
-                host_process._warned = False
-            if self.directory.is_symlink() or self.directory.is_file():
-                self.directory.unlink()
-            else:
-                (self.directory / "boot-a").unlink()
-                self.directory.rmdir()
-        self.assertEqual(sorted(p.name for p in planted.iterdir()), ["boot-a", "boot-earlier"])
+@pytest.mark.parametrize("owners", [{}, {"container": "c1", "pid": 1}], ids=["none", "both"])
+def test_a_process_clock_needs_exactly_one_owner(owners):
+    with pytest.raises(ValueError, match="exactly one"):
+        process_clock(**owners)
 
-    def test_a_directory_of_another_user_is_left_alone(self):
-        self.directory.mkdir(mode=0o700)
-        (self.directory / "boot-a").write_text("7")
-        other = os.stat_result((0o40700, 0, 0, 0, os.geteuid() + 1, 0, 0, 0, 0, 0))
-        with (
-            patch.object(os, "fstat", return_value=other),
-            self.assertLogs("narwhal.host", "WARNING"),
-        ):
-            self.assertEqual(host_process.boot_time(), 1_000)
 
-    def test_a_record_that_is_a_symlink_is_never_read(self):
-        self.directory.mkdir(mode=0o700)
-        secret = self.root / "secret"
-        secret.write_text("42")
-        (self.directory / "boot-a").symlink_to(secret)
-        with self.assertLogs("narwhal.host", "WARNING"):
-            self.assertEqual(host_process.boot_time(), 1_000)
+def test_boot_time_keeps_the_first_reading_of_this_boot(records):
+    (records / "boot-b1").write_text("1000")
 
-    def test_a_host_with_no_boot_id_reports_its_live_boot_time(self):
-        self.boot.unlink()
-        with self.assertLogs("narwhal.host", "WARNING"):
-            self.assertEqual(host_process.boot_time(), 1_000)
+    assert boot_time() == 1000
 
-    def test_a_process_that_exited_has_no_start(self):
-        with self.assertRaises((FileNotFoundError, ProcessLookupError)):
-            host_process.native_start(2**22 + 12345)
+
+def test_boot_time_records_the_kernel_reading_and_drops_earlier_boots(records):
+    (records / "boot-b0").write_text("5")
+
+    first = boot_time()
+
+    assert (records / "boot-b1").read_text() == str(first)
+    assert not (records / "boot-b0").exists()
+    assert boot_time() == first
+
+
+def test_boot_time_ignores_a_record_directory_that_others_can_reach(records):
+    (records / "boot-b1").write_text("1000")
+    records.chmod(0o770)
+
+    assert boot_time() != 1000
+
+
+def test_a_native_clock_adds_the_process_start_ticks_to_the_boot_time(records):
+    (records / "boot-b1").write_text("1000")
+    ticks = processes.stat(os.getpid()).start_ticks
+
+    assert native_start(os.getpid()) == 1000 + ticks / os.sysconf("SC_CLK_TCK")
+    assert process_clock(pid=os.getpid())() == native_start(os.getpid())

@@ -1,3 +1,5 @@
+"""Model dimension and cache sizing commands that run inside the vLLM engine image."""
+
 from __future__ import annotations
 
 import argparse
@@ -11,18 +13,20 @@ LAUNCHER = Path(__file__)
 
 
 def digest(path: Path) -> str:
+    """SHA-256 digest of a file."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def write_private(path: Path, data: str, mode: int = 0o600) -> None:
+    """Write a new file with private permissions."""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-    # The mode holds whatever the process's umask.
     os.fchmod(fd, mode)
     with os.fdopen(fd, "w") as stream:
         stream.write(data)
 
 
 def write_once(path: Path, text: str, mismatch: str, mode: int = 0o600) -> None:
+    """Write a file once and reject a later write with other content."""
     try:
         write_private(path, text, mode)
     except FileExistsError:
@@ -31,6 +35,7 @@ def write_once(path: Path, text: str, mismatch: str, mode: int = 0o600) -> None:
 
 
 def cache_groups(groups: list) -> list[dict]:
+    """Block size, page size and extra blocks of each cache layer."""
     result = []
     for group in groups:
         spec = group.kv_cache_spec
@@ -62,7 +67,7 @@ def cache_groups(groups: list) -> list[dict]:
 
 
 def engine_arguments(plan: dict) -> list[str]:
-    # HTTP listener options belong to the API server.
+    """Engine arguments of a plan without the entrypoint, host and port."""
     arguments = list(plan["args"][2:])
     for option in ("--host", "--port"):
         index = arguments.index(option)
@@ -71,6 +76,7 @@ def engine_arguments(plan: dict) -> list[str]:
 
 
 def runtime_config(plan: dict) -> Any:
+    """Engine configuration that vLLM resolves from the arguments of a plan."""
     from vllm.engine.arg_utils import EngineArgs  # type: ignore[import-not-found]
     from vllm.utils.argparse_utils import FlexibleArgumentParser  # type: ignore[import-not-found]
 
@@ -84,6 +90,7 @@ def runtime_config(plan: dict) -> Any:
 
 
 def runtime_model_dimensions(plan_path: Path) -> dict:
+    """Model dimensions that vLLM resolves for a plan."""
     plan = json.loads(plan_path.read_text())
     model = runtime_config(plan).model_config
     methods = {
@@ -107,6 +114,7 @@ def runtime_model_dimensions(plan_path: Path) -> dict:
 
 
 def runtime_cache_probe(plan_path: Path) -> None:
+    """Record the KV cache layout that vLLM allocates for a plan, without loading the model."""
     from vllm.v1.engine.core import EngineCore  # type: ignore[import-not-found]
     from vllm.v1.executor.abstract import Executor  # type: ignore[import-not-found]
 
@@ -132,7 +140,6 @@ def runtime_cache_probe(plan_path: Path) -> None:
                         "kv_cache_layout": allocation.kv_cache_layout,
                     }
                 )
-            # EngineCore has loaded/profiled the model and resolved padding at this point.
             raise SizingComplete
 
     try:
@@ -162,11 +169,34 @@ def runtime_cache_probe(plan_path: Path) -> None:
     )
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+def build_parser() -> argparse.ArgumentParser:
+    """Argument parser of the vLLM launcher commands."""
+    parser = argparse.ArgumentParser(
+        description="Record the KV cache layout or print the model dimensions that vLLM resolves "
+        "for a launch plan."
+    )
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("_cache-probe", "_model-dimensions"):
-        sub.add_parser(name).add_argument("--plan", type=Path, required=True)
+    for name, description in (
+        (
+            "_cache-probe",
+            "Record the KV cache layout that vLLM allocates for a launch plan in "
+            "cache-layout.pending.json beside the plan, without loading the model.",
+        ),
+        (
+            "_model-dimensions",
+            "Print the model dimensions that vLLM resolves for a launch plan, as JSON after "
+            "NARWHAL_MODEL_DIMENSIONS=.",
+        ),
+    ):
+        sub.add_parser(name, help=description, description=description).add_argument(
+            "--plan", type=Path, required=True, help="launch plan file"
+        )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the cache probe or the model dimension command."""
+    parser = build_parser()
     args = parser.parse_args(argv)
     os.umask(0o077)
     context = f"narwhal-engine: {args.command}"

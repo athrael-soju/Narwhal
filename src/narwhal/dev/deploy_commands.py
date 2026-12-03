@@ -1,4 +1,4 @@
-"""The `narwhal deploy --target local` commands: init, plan, run, status and down."""
+"""The `narwhal deploy` actions of the local target."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from . import target as local_target
 
 
 def local_command(args: argparse.Namespace) -> int:
-    """One stage command, or init, with --target local."""
+    """Run a `narwhal deploy` action on the local target and return its exit status."""
     directory = (args.run or local_target.DEFAULT_RUN).expanduser().absolute()
     try:
         if args.action == "init":
@@ -50,6 +50,7 @@ def _local_init(args: argparse.Namespace, directory: Path) -> int:
         f"--{option.replace('_', '-')} does not apply to --target local"
         for option in (
             "out",
+            "name",
             "hosts",
             "known_hosts",
             "jump",
@@ -82,7 +83,6 @@ def _local_init(args: argparse.Namespace, directory: Path) -> int:
         fields["model"] = str(Path(fields["model"]).expanduser().absolute())
     template = args.template
     if template is not None and "/" in template:
-        # A template file named on the command line is the caller's, not the run directory's.
         template = str(Path(template).expanduser().absolute())
     results.add_artifact("fleet", directory / local_target.FLEET_FILE)
     written = local_target.init(directory, template_name=template, local=fields)

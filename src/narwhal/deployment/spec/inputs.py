@@ -1,4 +1,4 @@
-"""The deployment inputs every target reads: input variables, settings and SLO limits."""
+"""Measurement settings read from the stage environment and the facts that digest each variable."""
 
 from __future__ import annotations
 
@@ -28,7 +28,6 @@ from .role_env import ROUTER_OPTIONAL
 DOCS = "https://athrael-soju.github.io/Narwhal/"
 _LIST = re.compile(r"[1-9][0-9]*(?:,[1-9][0-9]*)*")
 
-# `discovery` digests every other NARWHAL_ variable, apart from those that no stage reads.
 SLO = ("NARWHAL_TTFT_S", "NARWHAL_TPOT_S", "NARWHAL_ROUTER_OVERHEAD_S")
 MARGIN = "NARWHAL_FIRST_TOKEN_MARGIN_S"
 PROFILE = (
@@ -60,7 +59,6 @@ MONITORING_DEFAULTS = {
     "NARWHAL_GRAFANA_BIND_ADDRESS": DEFAULT_GRAFANA_BIND_ADDRESS,
     "NARWHAL_PROMETHEUS_LISTEN_ADDRESS": DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
 }
-# A change to one of these reruns `roles`, whatever else it reruns.
 ROLE_SETTINGS = tuple(f"NARWHAL_{field}" for field in ROUTER_OPTIONAL)
 _NOT_INPUTS = re.compile(
     r"NARWHAL_(HOSTS|FLEET|LAUNCH_CONFIG|SSH_KNOWN_HOSTS|SSH_JUMP|SSH_HOST_NAMES"
@@ -73,7 +71,7 @@ FABRIC_TEST = re.compile(r"NARWHAL_(FABRIC_TEST_PORT|(NODE_[1-9][0-9]*_)?RDMA_.*
 
 
 class InputError(ValueError):
-    """Deployment inputs are missing or malformed. `problems` names each one."""
+    """Problems of the fleet inputs, reported together."""
 
     def __init__(self, problems: Sequence[str]) -> None:
         self.problems = tuple(problems)
@@ -115,9 +113,8 @@ def _integer(env: Mapping[str, str], name: str, problems: list[str], minimum: in
 
 @dataclass(frozen=True)
 class Settings:
-    """The values the profiling, calibration, fleet-limits and router stages use."""
+    """SLO, profiling and calibration settings of a run."""
 
-    # None for both when the fleet sets neither, and fleet-limits derives them.
     ttft_s: float | None
     tpot_s: float | None
     router_overhead_s: float
@@ -133,7 +130,7 @@ class Settings:
 
 
 def settings(env: Mapping[str, str]) -> Settings:
-    """Read the deployment's settings, naming every missing or malformed variable."""
+    """Validated settings read from the stage environment."""
     problems: list[str] = []
     ttft = _positive(env, "NARWHAL_TTFT_S", problems) if env.get("NARWHAL_TTFT_S") else None
     tpot = _positive(env, "NARWHAL_TPOT_S", problems) if env.get("NARWHAL_TPOT_S") else None
@@ -181,7 +178,7 @@ def limits_slo(
     profiles: Path,
     context: StageContext,
 ) -> feasibility.Targets:
-    """Set the routers' `fleet` SLO targets after the first-token deadline is set."""
+    """Set the SLO targets of the fleet from its measurements and write their evidence."""
     targets = feasibility.slo_targets(
         fleet,
         ttft_s=values.ttft_s,
@@ -199,10 +196,6 @@ def limits_slo(
 
 
 def _claimed() -> dict[str, tuple[str, ...]]:
-    """Return each variable an input fact other than `discovery` digests, with those facts in order.
-
-    The order is the fact whose stages read the variable, then `role_settings`.
-    """
     facts: list[tuple[str, Sequence[str]]] = [
         ("slo", (*SLO, router_settings.ENV)),
         ("deadline_margin", (MARGIN,)),
@@ -226,7 +219,7 @@ _CLAIMED = _claimed()
 
 
 def digested_by(name: str) -> tuple[str, ...]:
-    """Return the input facts that digest the variable `name`."""
+    """Facts whose digests include an environment variable."""
     if name in _CLAIMED:
         return _CLAIMED[name]
     if FABRIC_TEST.fullmatch(name):
@@ -237,10 +230,7 @@ def digested_by(name: str) -> tuple[str, ...]:
 
 
 def claimed_by(name: str) -> str | None:
-    """Return what reads the NARWHAL_ variable `name`, other than the `discovery` input.
-
-    It is None for a discovery input.
-    """
+    """Fact that owns an environment variable, when one does."""
     if name in _CLAIMED:
         return _CLAIMED[name][0]
     if FABRIC_TEST.fullmatch(name):
@@ -251,11 +241,13 @@ def claimed_by(name: str) -> str | None:
 
 
 def node_number(role: str) -> int:
-    """Return the node number `<n>` of an `engine-<n>` or `router-<n>` role."""
+    """Number of an engine role."""
     return int(role.split("-")[1])
 
 
 def recovery_url(page: str) -> str:
-    """Return the published page of a gate section that `docs/` names as `page.md#anchor`."""
+    """Documentation URL of a recovery page."""
     path, _, anchor = page.partition("#")
-    return DOCS + path.removesuffix(".md") + "/" + (f"#{anchor}" if anchor else "")
+    directory, _, name = path.removesuffix(".md").rpartition("/")
+    served = directory if name == "index" else f"{directory}/{name}".lstrip("/")
+    return DOCS + (f"{served}/" if served else "") + (f"#{anchor}" if anchor else "")

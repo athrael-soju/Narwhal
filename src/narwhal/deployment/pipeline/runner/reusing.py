@@ -1,4 +1,4 @@
-"""Reuse of an earlier run's passed stages, checked against host fingerprints and evidence."""
+"""Reuse of stage evidence from an earlier run."""
 
 from __future__ import annotations
 
@@ -29,7 +29,6 @@ if TYPE_CHECKING:
 
 
 def _fields(ours: Any, theirs: Any) -> str:
-    """Return the fields two fingerprints differ in, as a suffix of their mismatch."""
     if not isinstance(ours, Mapping) or not isinstance(theirs, Mapping):
         return ""
     fields = [
@@ -41,7 +40,7 @@ def _fields(ours: Any, theirs: Any) -> str:
 
 
 class Reuse:
-    """Reuse of an earlier run's passed stages, checked against host fingerprints and evidence."""
+    """Reuse of the evidence of the source run by the stages of a run."""
 
     def __init__(self, run: Run) -> None:
         self.run = run
@@ -49,10 +48,7 @@ class Reuse:
     def reuse_check(
         self, spec: Stage, instance: str
     ) -> tuple[ReuseCheck | None, tuple[Mapping[str, Any], tuple[reuse.Evidence, ...]] | None]:
-        """Compare a reusable stage instance with the source's record of it.
-
-        Inputs compare under the source's salt; the rest compare by value.
-        """
+        """Reuse check of a stage instance against the source run, with the reusable evidence."""
         source = self.run.source
         if source is None or not spec.reusable:
             return None, None
@@ -93,7 +89,6 @@ class Reuse:
             skipped = {name for name in recorded if name.partition("[")[0] not in current}
         finally:
             self.run.unknown = saved
-        # An input that names the run, such as a fleet's uid, differs between any two runs.
         per_run = {name for name in set(current) | set(recorded) if self._per_run(name)}
         for fact_key in sorted((set(current) | set(recorded)) - skipped - per_run):
             if fact_key not in current:
@@ -129,7 +124,6 @@ class Reuse:
     def _compare_prints(
         self, mismatches: list[str], pending: list[str], matched: dict[str, str]
     ) -> None:
-        """Compare this run's host fingerprints with the source's."""
         fingerprint = self.run.runner.fingerprint
         source = self.run.source
         if fingerprint is None or source is None:
@@ -162,7 +156,6 @@ class Reuse:
                 matched[name] = self.run.keyed_digest(canonical_digest(ours[name]))
 
     def _read(self, name: str, path: str) -> bytes:
-        """Return a verified file of a passed stage instance in this pass (see `reuse.Read`)."""
         entry = self.run.record["stages"].get(name)
         stage = name.partition("[")[0]
         if (
@@ -182,10 +175,7 @@ class Reuse:
         check: ReuseCheck,
         evidence: tuple[Mapping[str, Any], tuple[reuse.Evidence, ...]],
     ) -> None:
-        """Record a new attempt that copies the source's verified evidence instead of running.
-
-        A copy that ends part way records no Job, so the next pass copies again into a new attempt.
-        """
+        """Copy the evidence of the source run into a new attempt and record it as passed."""
         name = key(spec.name, instance)
         source, files = evidence
         entry = self.run.records.entry(spec, instance, previous, reasons)

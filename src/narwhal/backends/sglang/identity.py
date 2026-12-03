@@ -1,3 +1,5 @@
+"""Identity of an SGLang engine from its server information."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -22,28 +24,31 @@ ATTESTED_FIELDS = frozenset(EngineContract().fields()) - {
 async def server_info(
     client: httpx.AsyncClient, base: str, headers: Mapping[str, str] | None = None
 ) -> Any:
+    """Server information reported by the engine."""
     info = await client.get(f"{base.rstrip('/')}{SERVER_INFO_PATH}", headers=headers)
     info.raise_for_status()
     return info.json()
 
 
 def server_version(payload: Any) -> str:
+    """Version in the server information."""
     return string_field(payload, "version", SERVER_INFO_PATH)
 
 
 class SglangIdentity(HostStartReader):
+    """Identity reader of an SGLang engine."""
+
     engine_name = "SGLang"
     contract_fields = ATTESTED_FIELDS
     sequence_flag = "--max-running-requests"
-    # /server_info answers only with the engine credential.
     identity_needs_key = True
 
     async def version(
         self, client: httpx.AsyncClient, base: str, headers: Mapping[str, str] | None = None
     ) -> str:
-        # /server_info also carries the engine's API keys. Only the version leaves this call.
+        """Version reported by the engine."""
         return server_version(await server_info(client, base, headers))
 
     def kv_lease(self, attestation: Any) -> int | None:
-        # SGLang holds a producer's KV for its rendezvous, not for a lease.
+        """KV lease of the engine, which SGLang does not have."""
         return None

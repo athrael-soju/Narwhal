@@ -1,4 +1,4 @@
-"""Select distinct-engine KV transfers permitted by role pins."""
+"""Producer and consumer engine pairs for validation of the KV fabric."""
 
 from __future__ import annotations
 
@@ -7,19 +7,19 @@ from ..types import Role
 
 
 def can_produce(spec: EngineSpec) -> bool:
-    """Return whether role pins permit prefill."""
+    """Whether an engine may serve prefill."""
     return not (spec.pin and spec.role is Role.DECODE)
 
 
 def can_consume(spec: EngineSpec) -> bool:
-    """Return whether role pins permit decode."""
+    """Whether an engine may serve decode."""
     return not (spec.pin and spec.role is Role.PREFILL)
 
 
 def pairs_of(
     producers: list[str], consumers: list[str], mesh: bool = False
 ) -> list[tuple[str, str]]:
-    """Cover eligible peers with rotating pairs or every ordered mesh pair."""
+    """Producer and consumer pairs that cover every engine, or every pair in a mesh."""
     if mesh:
         return [(a, b) for a in producers for b in consumers if a != b]
     pairs: list[tuple[str, str]] = []
@@ -42,7 +42,7 @@ def pairs_of(
 
 
 def validation_pairs(specs: list[EngineSpec], mesh: bool = False) -> list[tuple[str, str]]:
-    """Select transfers covering every engine role with an eligible peer."""
+    """Engine pairs that validate the KV fabric of a fleet."""
     return pairs_of(
         [spec.iid for spec in specs if can_produce(spec)],
         [spec.iid for spec in specs if can_consume(spec)],
@@ -51,7 +51,7 @@ def validation_pairs(specs: list[EngineSpec], mesh: bool = False) -> list[tuple[
 
 
 def recovery_pairs(target: EngineSpec, peers: list[EngineSpec]) -> list[tuple[str, str]]:
-    """Require a distinct peer for every role the recovery target can serve."""
+    """Engine pairs that validate a recovering engine as producer and as consumer."""
     peers = [spec for spec in peers if spec.iid != target.iid]
     pairs = []
     if can_produce(target):

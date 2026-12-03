@@ -1,0 +1,590 @@
+"""Tests for the narwhal deploy commands on SSH hosts."""
+
+from __future__ import annotations
+
+import json
+import re
+
+import pytest
+
+from narwhal import command
+from narwhal.deployment.pipeline import run_record
+
+A, B, C = "deploy@host-a", "deploy@host-b", "deploy@host-c"
+RELEASE = ("--release-manifest", "manifest.json", "--skip-signature-check")
+CONFIG = json.dumps({"architectures": ["TestForCausalLM"]})
+PLATFORM = "narwhal-platform linux/amd64\n"
+# The script that reads the images a host holds, and not the one that pulls them.
+HELD = "(?s)(?!.*docker pull).*narwhal-platform.*"
+# More reads of the host image than one test makes.
+READS = 100
+
+
+@pytest.fixture
+def checked(fp, answer, round_trip):
+    """Function that registers the host check answers of both hosts."""
+
+    def register(a=None, b=None, config=CONFIG, image=PLATFORM):
+        # Host A's read of the host image fails when A holds no image, which cancels the read
+        # on host B. Whether B's read ran by then depends on thread timing, so its answer must
+        # not be the next one in the order of host B.
+        fp.register(["ssh", fp.any(), B, fp.regex(HELD)], stdout=PLATFORM, occurrences=READS)
+        answer(round_trip(a), destination=A)
+        answer(round_trip(b), destination=B)
+        if config is not None:
+            answer(config, destination=A)
+        answer(image, destination=A, returncode=0 if image else 1)
+
+    return register
+
+
+@pytest.fixture
+def accessed(fleet_file, deploy, checked, answer):
+    """Result of a run that reached the access stage."""
+    checked()
+    answer("host-a\n", destination=A)
+    answer("host-b\n", destination=B)
+    status, result = deploy("run", "--fleet", str(fleet_file), "--until", "access", *RELEASE)
+    assert status == 0
+    return result
+
+
+@pytest.fixture
+def inventory(tmp_path):
+    """Hosts file of two engine hosts with the router on node-1."""
+    path = tmp_path / "hosts.local.json"
+    hosts = [
+        {"id": "node-1", "ssh_env": "NARWHAL_NODE_1_SSH", "roles": ["engine-1", "router"]},
+        {"id": "node-2", "ssh_env": "NARWHAL_NODE_2_SSH", "roles": ["engine-2"]},
+    ]
+    path.write_text(json.dumps({"hosts": hosts}))
+    return path
+
+
+def messages(result):
+    """Error messages of a command result."""
+    return [error["message"] for error in result["errors"]]
+
+
+def test_plan_lists_each_stage_run_would_run(fleet_file, deploy, checked):
+    checked()
+
+    status, result = deploy("plan", "--fleet", str(fleet_file), *RELEASE)
+
+    assert (status, result["status"]) == (0, "success")
+    assert result["data"]["stages"][0] == {
+        "stage": "access[node-1]",
+        "runs": True,
+        "reasons": ["no attempt yet"],
+    }
+    assert result["data"]["hosts"] == {}
+    assert any("no router failover" in note for note in result["data"]["notes"])
+
+
+@pytest.mark.parametrize(
+    ("b", "named"),
+    [
+        (
+            {"listeners": 'LISTEN 0 1 0.0.0.0:8002 0.0.0.0:* users:(("nginx",pid=7,fd=3))\n'},
+            "node-2: port 8002, where engine-2's HTTP server will listen",
+        ),
+        ({"info.status": "1\n", "info.err": "denied\n"}, "node-2: the user cannot reach"),
+    ],
+    ids=["held-port", "docker"],
+)
+def test_plan_fails_the_gate_naming_each_host_problem(fleet_file, deploy, checked, b, named):
+    checked(b=b)
+
+    status, result = deploy("plan", "--fleet", str(fleet_file), *RELEASE)
+
+    assert (status, result["status"]) == (1, "failed_gate")
+    assert [message for message in messages(result) if message.startswith(named)]
+    assert list(result["data"]["hosts"]) == ["node-2"]
+
+
+def test_plan_names_an_engine_host_it_cannot_inspect_in_the_host_image(fleet_file, deploy, checked):
+    checked(image="")
+
+    status, result = deploy("plan", "--fleet", str(fleet_file), *RELEASE)
+
+    assert status == 1
+    assert messages(result)[0].startswith("node-1: plan could not inspect this host")
+
+
+PAIR = """    standby:
+      host: node-3
+      url: "http://192.0.2.12:8000"
+    loadBalancer:
+      url: "http://192.0.2.10:8080"
+"""
+
+
+def test_plan_refuses_a_router_host_clock_far_from_the_witness_host(
+    fleet_file, deploy, checked, answer, round_trip
+):
+    text = fleet_file.read_text().replace(
+        "    router:\n", "      - name: node-3\n        destination: deploy@host-c\n    router:\n"
+    )
+    fleet_file.write_text(text.replace("    runDir:", PAIR + "    runDir:"))
+    answer(round_trip({"addresses": "inet 192.0.2.12/24\n", "clock": "1060.5\n"}), destination=C)
+    checked()
+
+    status, result = deploy("plan", "--fleet", str(fleet_file), *RELEASE)
+
+    assert status == 1
+    assert len(messages(result)) == 1
+    assert messages(result)[0].startswith("node-3: this host's clock runs at least")
+
+
+def test_plan_refuses_a_ucx_tcp_range_among_the_hosts_ephemeral_ports(fleet_file, deploy, checked):
+    launch = "\n    launch:\n      - name: NARWHAL_TRANSFER_TRANSPORT\n        value: ucx_tcp\n"
+    text = fleet_file.read_text()
+    fleet_file.write_text(text.replace("\n  slo:", launch + "  slo:", 1))
+    checked(b={"ephemeral": "20150 30000\n"})
+
+    status, result = deploy("plan", "--fleet", str(fleet_file), *RELEASE)
+
+    assert status == 1
+    assert len(messages(result)) == 1
+    assert (
+        "node-2: engine-2's UCX TCP port range 20100-20199 shares 20150-20199"
+        in messages(result)[0]
+    )
+
+
+def test_plan_fails_the_gate_of_a_host_it_cannot_reach(fleet_file, deploy, answer, round_trip):
+    answer(round_trip(), destination=A)
+    answer(stderr="deploy@host-b: Permission denied (publickey).\n", returncode=255, destination=B)
+
+    status, result = deploy("plan", "--fleet", str(fleet_file), *RELEASE)
+
+    assert status == 1
+    assert len(messages(result)) == 1
+    assert messages(result)[0].startswith("node-2: blocked at check Docker")
+
+
+def test_plan_refuses_a_model_dtype_the_engines_do_not_load(fleet_file, deploy, checked):
+    checked(config=json.dumps({"torch_dtype": "float32"}))
+
+    status, result = deploy("plan", "--fleet", str(fleet_file), *RELEASE)
+
+    assert (status, result["status"]) == (1, "failed_gate")
+    assert any("dtype float32" in message for message in messages(result))
+
+
+def test_plan_estimates_from_the_model_option_without_reading_the_host(
+    fleet_file, tmp_path, deploy, checked
+):
+    model = tmp_path / "model"
+    model.mkdir()
+    (model / "config.json").write_text(CONFIG)
+    checked(config=None)
+
+    status, result = deploy("plan", "--fleet", str(fleet_file), "--model", str(model), *RELEASE)
+
+    assert status == 0
+    assert any(str(model / "config.json") in note for note in result["data"]["notes"])
+
+
+def test_plan_notes_a_router_on_a_public_address(fleet_file, deploy, checked):
+    fleet_file.write_text(fleet_file.read_text().replace("192.0.2.10:8000", "8.8.8.8:8000"))
+    checked(a={"addresses": "inet 8.8.8.8/24\n"})
+
+    status, result = deploy("plan", "--fleet", str(fleet_file), *RELEASE)
+
+    assert status == 0
+    assert any("8.8.8.8, a public address" in note for note in result["data"]["notes"])
+
+
+def test_plan_refuses_an_invalid_trial_before_any_host(fleet_file, tmp_path, deploy, fp):
+    trial = tmp_path / "trial.json"
+    trial.write_text("{}")
+
+    status, result = deploy("plan", "--fleet", str(fleet_file), "--trial", str(trial), *RELEASE)
+
+    assert (status, result["status"]) == (2, "invalid_input")
+    assert str(trial) in messages(result)[0]
+    assert list(fp.calls) == []
+
+
+@pytest.mark.parametrize(
+    ("argv", "named"),
+    [
+        (["plan", "--until", "trial"], "--until trial needs --trial"),
+        (["plan", "--skip-signature-check"], "--skip-signature-check needs --release-manifest"),
+        (["plan", "--target", "kubernetes", "--concurrency", "2"], "--concurrency applies"),
+        (["run", "--hosts", A], "--hosts: .* exists"),
+        (["run", "--hosts", A, "--target", "kubernetes"], "use them with --target ssh"),
+        (["plan", "--reuse-from", "missing", *RELEASE], "missing"),
+    ],
+    ids=["until-trial", "unsigned", "concurrency", "fleet-exists", "first-run-target", "reuse"],
+)
+def test_deploy_refuses_conflicting_options(fleet_file, deploy, argv, named):
+    status, result = deploy(*argv, "--fleet", str(fleet_file))
+
+    assert status == 2
+    assert any(re.search(named, message) for message in messages(result))
+
+
+def test_run_until_access_logs_in_to_each_host_and_records_the_run(fleet_file, accessed):
+    data = accessed["data"]
+
+    assert data["ran"] == ["access[node-1]", "access[node-2]"]
+    assert (fleet_file.parent / ".narwhal/runs/first-fleet/run.json").is_file()
+
+
+def test_run_until_images_records_the_release_images_each_host_holds(
+    fleet_file, deploy, checked, answer, manifest
+):
+    images = {**manifest.images, "engine-vllm": manifest.engines["vllm"]}
+    pulled = PLATFORM + "".join(f"narwhal-image {n} {i.digest}\n" for n, i in images.items())
+    checked()
+    answer("host-a\n", destination=A)
+    answer("host-b\n", destination=B)
+    answer(pulled, destination=A)
+    answer(pulled, destination=B)
+
+    status, result = deploy("run", "--fleet", str(fleet_file), "--until", "images", *RELEASE)
+
+    assert status == 0
+    assert result["data"]["ran"][2:] == ["images[node-1]", "images[node-2]"]
+
+
+def test_run_stops_before_any_stage_when_a_host_check_fails(fleet_file, deploy, checked):
+    checked(b={"info": '["name=userns"]'})
+
+    status, result = deploy("run", "--fleet", str(fleet_file), "--until", "access", *RELEASE)
+
+    assert (status, result["status"]) == (1, "failed_gate")
+    assert not (fleet_file.parent / ".narwhal/runs/first-fleet").exists()
+
+
+def test_run_reports_the_stage_that_failed_with_its_recovery(fleet_file, deploy, checked, answer):
+    checked()
+    answer(stderr="narwhal-host: the shell is gone\n", returncode=1, destination=A)
+    answer("host-b\n", destination=B)
+
+    status, result = deploy("run", "--fleet", str(fleet_file), "--until", "access", *RELEASE)
+
+    assert (status, result["status"]) == (4, "error")
+    assert result["data"]["failed_stage"] == "access[node-1]"
+    assert "the shell is gone" in messages(result)[0]
+    assert result["errors"][0]["context"]["recovery"].startswith("https://")
+
+
+def test_run_prints_plain_lines_outside_json_mode(fleet_file, checked, answer, capsys):
+    checked()
+    answer("host-a\n", destination=A)
+    answer("host-b\n", destination=B)
+
+    status = command.main(
+        ["deploy", "run", "--fleet", str(fleet_file), "--until", "access", *RELEASE]
+    )
+
+    assert status == 0
+    assert "reached access; 2 stage instances ran." in capsys.readouterr().out
+
+
+def test_status_lists_each_container_the_run_never_recorded(fleet_file, accessed, deploy, answer):
+    run_id = accessed["data"]["run_id"]
+    answer(f"run narwhal-{run_id}-router running {'c' * 64}\n", destination=A)
+    answer("", destination=B)
+
+    status, result = deploy("status", "--fleet", str(fleet_file))
+
+    assert status == 0
+    assert result["data"]["unrecorded"] == [
+        {
+            "host": "node-1",
+            "name": "router",
+            "container": f"narwhal-{run_id}-router",
+            "running": True,
+        }
+    ]
+
+
+def test_status_warns_when_a_host_does_not_answer_the_search(fleet_file, accessed, deploy, answer):
+    answer("", destination=A)
+    answer(stderr="narwhal-host: docker is gone\n", returncode=1, destination=B)
+
+    status, result = deploy("status", "--fleet", str(fleet_file))
+
+    assert status == 0
+    assert result["data"]["unrecorded"] is None
+
+
+def test_status_of_a_run_that_stopped_at_a_failed_stage_exits_1(
+    fleet_file, deploy, checked, answer
+):
+    checked()
+    answer(stderr="narwhal-host: no\n", returncode=1, destination=A)
+    answer("host-b\n", destination=B)
+    deploy("run", "--fleet", str(fleet_file), "--until", "access", *RELEASE)
+    answer("", destination=A)
+    answer("", destination=B)
+
+    status, _ = deploy("status", "--fleet", str(fleet_file))
+
+    assert status == 1
+
+
+@pytest.fixture
+def recorded(fleet_file, write_record, entry):
+    """Function that writes the run record of the default run directory of the fleet."""
+
+    def write(*entries, target="ssh"):
+        return write_record(
+            *entries, directory=fleet_file.parent / ".narwhal/runs/first-fleet", target=target
+        )
+
+    return write
+
+
+ENGINE = {"name": "engine-1", "host": "node-1", "container_id": "e" * 64, "started_at": "t"}
+
+
+@pytest.mark.parametrize(
+    ("host", "states", "expected"),
+    [
+        ("node-1", {A: "running"}, {"name": "engine-1", "host": "node-1", "stopped": True}),
+        ("node-1", {A: "gone"}, {"name": "engine-1", "host": "node-1", "stopped": False}),
+        (
+            "node-9",
+            {A: "gone", B: "gone"},
+            {"name": "engine-1", "host": "node-9", "stopped": False, "host_left": True},
+        ),
+    ],
+    ids=["running", "gone", "host-left"],
+)
+def test_down_removes_each_recorded_engine_container(
+    fleet_file, recorded, entry, deploy, answer, host, states, expected
+):
+    recorded(
+        entry("engine-start", "engine-1", scope="engine", processes=[{**ENGINE, "host": host}])
+    )
+    answer("", destination=A)
+    answer("", destination=B)
+    for destination, state in states.items():
+        answer(state + "\n", destination=destination)
+
+    status, result = deploy("down", "--fleet", str(fleet_file))
+
+    assert status == 0
+    assert result["data"]["processes"] == [expected]
+
+
+def test_down_removes_the_monitoring_stack_and_its_unrecorded_containers(
+    fleet_file, recorded, entry, deploy, answer, run_id
+):
+    stack = {"host": "node-1", "containers": {"prometheus": "p" * 12, "grafana": "g" * 12}}
+    recorded(entry("monitoring", products={"monitoring_identity": stack}))
+    answer(f"true {'p' * 12}\n", destination=A)
+    where = f"/home/deploy/Narwhal-deploy/{run_id}/runs/observability"
+    answer(
+        f"stack renderer exited {'r' * 64} {where}\nstack other running x /elsewhere\n",
+        destination=A,
+    )
+    answer("", destination=B)
+    answer("", destination=A)
+
+    status, result = deploy("down", "--fleet", str(fleet_file))
+
+    assert status == 0
+    assert result["data"]["processes"] == [
+        {
+            "name": "monitoring",
+            "host": "node-1",
+            "stopped": True,
+            "removed": ["prometheus"],
+            "removed_exited": ["r" * 64],
+        }
+    ]
+
+
+def test_down_prints_a_line_for_each_process(fleet_file, recorded, entry, answer, capsys):
+    recorded(entry("engine-start", "engine-1", scope="engine", processes=[ENGINE]))
+    answer("", destination=A)
+    answer("", destination=B)
+    answer("running\n", destination=A)
+
+    assert command.main(["deploy", "down", "--fleet", str(fleet_file)]) == 0
+    assert "engine-1 on node-1: stopped" in capsys.readouterr().out
+
+
+def test_down_refuses_a_run_another_runner_holds(fleet_file, recorded, deploy):
+    run = recorded()
+
+    with run_record.locked(run):
+        status, result = deploy("down", "--fleet", str(fleet_file))
+
+    assert (status, result["status"]) == (4, "error")
+    assert "another runner holds this run" in messages(result)[0]
+
+
+def test_down_refuses_the_run_of_another_target(fleet_file, recorded, deploy):
+    recorded(target="kubernetes")
+
+    status, result = deploy("down", "--fleet", str(fleet_file))
+
+    assert status == 2
+    assert "kubernetes run" in messages(result)[0]
+
+
+def test_access_logs_in_to_each_host_with_its_pinned_key(fleet_file, inventory, deploy, answer):
+    answer("host-a\n", destination=A)
+    answer("host-b\n", destination=B)
+
+    status, result = deploy("access", "--fleet", str(fleet_file), "--hosts", str(inventory))
+
+    assert status == 0
+    assert result["data"]["hosts"] == [
+        {"id": "node-1", "roles": ["engine-1", "router"]},
+        {"id": "node-2", "roles": ["engine-2"]},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("argv", "forward"),
+    [
+        (["--forward", "18000:8000"], "127.0.0.1:18000:127.0.0.1:8000"),
+        (
+            ["--forward", "18000:8000", "--remote-address", "2001:db8::1"],
+            "127.0.0.1:18000:[2001:db8::1]:8000",
+        ),
+    ],
+    ids=["ipv4", "ipv6"],
+)
+def test_tunnel_forwards_each_local_port_to_the_role_host(
+    fleet_file, inventory, answer, fp, argv, forward
+):
+    answer(destination=A)
+
+    status = command.main(
+        ["deploy", "tunnel", "--fleet", str(fleet_file), "--hosts", str(inventory), *argv]
+    )
+
+    assert status == 0
+    assert forward in fp.calls[0]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--forward", "18000:8000", "--forward", "18000:9090"],
+        ["--forward", "18000:8000", "--role", "witness"],
+    ],
+    ids=["same-local-port", "no-such-role"],
+)
+def test_tunnel_refuses_a_port_or_role_it_cannot_forward(fleet_file, inventory, argv, capsys):
+    status = command.main(
+        ["deploy", "tunnel", "--fleet", str(fleet_file), "--hosts", str(inventory), *argv]
+    )
+
+    assert status == 2
+    assert "deploy tunnel" in capsys.readouterr().err
+
+
+def test_a_tunnel_whose_ssh_fails_exits_1(fleet_file, inventory, answer):
+    answer(returncode=255, destination=A)
+
+    argv = ["deploy", "tunnel", "--fleet", str(fleet_file), "--hosts", str(inventory)]
+
+    assert command.main([*argv, "--forward", "18000:8000"]) == 1
+
+
+def test_shell_opens_a_login_shell_on_the_role_host(fleet_file, inventory, answer, fp):
+    answer(destination=B)
+
+    argv = ["deploy", "shell", "--fleet", str(fleet_file), "--hosts", str(inventory)]
+
+    assert command.main([*argv, "--role", "engine-2"]) == 0
+    assert fp.calls[0][-1] == "sh -c 'exec bash -l'"
+
+
+@pytest.mark.parametrize(
+    ("argv", "named"),
+    [
+        ([], ["--hosts", "--known-hosts", "--model"]),
+        (
+            ["--hosts", A, "--known-hosts", "k", "--model", "/m", "--skip-signature-check"],
+            ["--release-manifest"],
+        ),
+        (["--run", "r", "--engine-count", "2"], ["--run applies", "--engine-count applies"]),
+    ],
+    ids=["missing", "unsigned", "local-options"],
+)
+def test_init_names_each_option_it_needs_or_refuses(tmp_path, monkeypatch, deploy, argv, named):
+    monkeypatch.chdir(tmp_path)
+
+    status, result = deploy("init", *argv)
+
+    assert status == 2
+    assert [name for name in named if not any(name in m for m in messages(result))] == []
+
+
+def test_cache_groups_refuses_two_layouts_of_one_role(tmp_path, monkeypatch, deploy):
+    monkeypatch.chdir(tmp_path)
+    layouts = ["--cache-layout", "engine-1=a.json", "--cache-layout", "engine-1=b.json"]
+
+    status, result = deploy("cache-groups", "--run", "r", "--out", "o", *layouts)
+
+    assert status == 2
+    assert "--cache-layout" in messages(result)[0]
+
+
+IDENTITY = {"host": "node-1", "container_id": "e" * 64, "started_at": "t"}
+STARTED = {
+    "processes": [{"name": "engine-1", **IDENTITY}],
+    "products": {"engine_identity": IDENTITY},
+}
+
+
+@pytest.mark.parametrize(
+    ("inspected", "code", "state"),
+    [("true t", 0, "holds"), ("gone", 3, "gone")],
+    ids=["running", "gone"],
+)
+def test_status_checks_each_recorded_engine_on_its_host(
+    fleet_file, recorded, entry, deploy, answer, inspected, code, state
+):
+    recorded(entry("engine-start", "engine-1", scope="engine", **STARTED))
+    answer(inspected, destination=A, script="State.StartedAt")
+    answer(destination=A, script="docker ps --all")
+    answer(destination=B, script="docker ps --all")
+
+    status, result = deploy("status", "--fleet", str(fleet_file))
+
+    assert status == code
+    assert [(row["key"], row["state"]) for row in result["data"]["live"]] == [
+        ("engine_identity[engine-1]", state)
+    ]
+
+
+def test_status_reads_a_locked_run_without_recording(fleet_file, recorded, entry, deploy, answer):
+    run = recorded(entry("engine-start", "engine-1", scope="engine", **STARTED))
+    answer("true t", destination=A, script="State.StartedAt")
+    answer(destination=A, script="docker ps --all")
+    answer(destination=B, script="docker ps --all")
+
+    with run_record.locked(run):
+        status, result = deploy("status", "--fleet", str(fleet_file))
+
+    assert status == 0
+    assert result["data"]["locked"] is True
+
+
+def test_down_removes_an_engine_container_the_run_never_recorded(
+    fleet_file, recorded, entry, deploy, answer
+):
+    recorded(entry("engine-prepare", "engine-1", scope="engine"))
+    answer(destination=A, script="docker ps --all")
+    answer(destination=B, script="docker ps --all")
+    answer(f"true {'d' * 64}\n", destination=A, script="engine-prepare/engine-1/attempt-")
+    answer(destination=B, script="engine-prepare/engine-2/attempt-")
+
+    status, result = deploy("down", "--fleet", str(fleet_file))
+
+    assert status == 0
+    assert result["data"]["processes"] == [
+        {"name": "engine-1", "host": "node-1", "stopped": True, "removed_unrecorded": ["d" * 64]}
+    ]

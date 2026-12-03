@@ -1,3 +1,5 @@
+"""Serve and check commands that run inside the SGLang engine image."""
+
 from __future__ import annotations
 
 import argparse
@@ -14,7 +16,6 @@ import threading
 from pathlib import Path
 from typing import Any
 
-# Copied into each launch's hook as launch_engine.py and run inside the engine's environment.
 LAUNCHER = Path(__file__)
 BOOTSTRAP_PORT_ENV = "NARWHAL_SGLANG_BOOTSTRAP_PORT"
 API_KEY_ENV = "NARWHAL_SGLANG_API_KEY"
@@ -22,20 +23,16 @@ SETTINGS_TAG = "NARWHAL_IMAGE_RUNTIME="
 
 
 def server_args(args: list[str], environ: dict[str, str]) -> list[str]:
-    """SGLang's server arguments, without the engine key."""
+    """Server arguments with the bootstrap port from the environment."""
     return [*args, "--disaggregation-bootstrap-port", environ[BOOTSTRAP_PORT_ENV]]
 
 
 def serve(args: list[str]) -> None:
-    """Run SGLang's server in this process.
-
-    The key enters `sys.argv` in memory only, since `--api-key` on a new process shows in `ps`.
-    """
+    """Run the SGLang server with kept Mooncake registrations and a redacted API key."""
     environ = dict(os.environ)
     key = environ.pop(API_KEY_ENV, "")
     arguments = server_args(args, environ)
     os.environ.clear()
-    # SGLang spawns its scheduler, which imports the site hook. This process installs the hook here.
     os.environ.update(registration_environment(environ))
     keep_mooncake_registrations()
     if key:
@@ -48,10 +45,7 @@ REDACTED = "[REDACTED]"
 
 
 def redact_output(key: str) -> None:
-    """Replace the engine key with `REDACTED` in everything this process logs or prints.
-
-    Each record is redacted as it is created; a root-logger filter would miss child loggers.
-    """
+    """Redact the API key from the logs and the standard streams."""
     secrets = sorted({key, repr(key)[1:-1], json.dumps(key)[1:-1]}, key=len, reverse=True)
     make_record = logging.getLogRecordFactory()
 
@@ -59,7 +53,7 @@ def redact_output(key: str) -> None:
         made = make_record(*args, **kwargs)
         try:
             message = made.getMessage()
-        except Exception:  # The handler reports a malformed record itself.
+        except Exception:
             return made
         if any(secret in message for secret in secrets):
             made.msg, made.args = redact(message, secrets), ()
@@ -73,16 +67,14 @@ def redact_output(key: str) -> None:
 
 
 def redact(text: str, secrets: list[str]) -> str:
+    """Text with each secret replaced."""
     for secret in secrets:
         text = text.replace(secret, REDACTED)
     return text
 
 
 class RedactingStream:
-    """A text stream that replaces each secret before it writes to the stream it wraps.
-
-    A tail that could start a secret is held back until the next write.
-    """
+    """Text stream that redacts secrets, also when a write splits one."""
 
     def __init__(self, stream: Any, secrets: list[str]) -> None:
         self._stream = stream
@@ -91,6 +83,7 @@ class RedactingStream:
         self._lock = threading.RLock()
 
     def write(self, text: str) -> int:
+        """Write the text, holding back a tail that may start a secret."""
         with self._lock:
             pending = redact(self._pending + text, self._secrets)
             held = max(
@@ -108,15 +101,17 @@ class RedactingStream:
         return len(text)
 
     def writelines(self, lines: Any) -> None:
+        """Write each line through the redaction."""
         for line in lines:
             self.write(line)
 
     def flush(self) -> None:
+        """Flush the wrapped stream."""
         with self._lock:
             self._stream.flush()
 
     def finish(self) -> None:
-        """Write the held tail at exit. It holds no whole secret."""
+        """Write the tail held back and flush."""
         with self._lock:
             if self._pending:
                 self._stream.write(self._pending)
@@ -127,7 +122,6 @@ class RedactingStream:
         return getattr(self._stream, name)
 
 
-# SGLang starts its scheduler in a spawned process; a sitecustomize module installs the fix there.
 SITE_HOOK = (
     "import launch_engine\n"
     "launch_engine.keep_mooncake_registrations()\n"
@@ -137,7 +131,6 @@ MOONCAKE_MODULE = "sglang.srt.disaggregation.mooncake.conn"
 METADATA_MODULE = "sglang.srt.disaggregation.utils"
 ROLE_SWITCH_MODULE = "sglang.srt.disaggregation.role_switch"
 DECODE_MODULE = "sglang.srt.disaggregation.decode"
-# The module, class (None for module functions) and functions that the fix replaces or calls.
 REGISTRATION_TARGETS = (
     (
         MOONCAKE_MODULE,
@@ -152,6 +145,7 @@ PENDING_RELEASES = "instance is not idle; deferred KV releases are pending"
 
 
 def registration_environment(environ: dict[str, str]) -> dict[str, str]:
+    """Environment with a site hook that keeps the registrations in child processes."""
     site = Path(tempfile.mkdtemp(prefix="narwhal-sglang-site-"))
     (site / "sitecustomize.py").write_text(SITE_HOOK)
     path = environ.get("PYTHONPATH")
@@ -159,7 +153,7 @@ def registration_environment(environ: dict[str, str]) -> dict[str, str]:
 
 
 def run_next_sitecustomize(own: str) -> None:
-    """Run the sitecustomize module that the hook's own one shadows, if any."""
+    """Run the next sitecustomize module on the path."""
     own_directory = Path(own).resolve().parent
     for entry in sys.path:
         if not entry or Path(entry).resolve() == own_directory:
@@ -173,7 +167,7 @@ def run_next_sitecustomize(own: str) -> None:
 
 
 def missing_registration_targets(sglang_root: Path) -> list[str]:
-    """Name each part of SGLang's source that the registration fix needs and cannot find."""
+    """SGLang functions that the registration patches replace and the installed sources lack."""
     import ast
 
     missing = []
@@ -198,10 +192,7 @@ def missing_registration_targets(sglang_root: Path) -> list[str]:
 
 
 def keep_mooncake_registrations() -> None:
-    """Keep each Mooncake memory registration for the life of the engine process.
-
-    A role switch deregisters the pools and peers keep the old remote keys, so their writes fail.
-    """
+    """Patch SGLang on import to keep Mooncake memory registrations across role switches."""
     registered: set[tuple[int, int]] = set()
     buffers: dict[str, Any] = {}
     lock = threading.Lock()
@@ -279,7 +270,7 @@ def keep_mooncake_registrations() -> None:
 
 
 class PatchFinder(importlib.abc.MetaPathFinder):
-    """Run a patch on each named module right after it executes."""
+    """Import finder that patches named modules when SGLang loads them."""
 
     def __init__(self, patches: dict[str, Any]) -> None:
         self.patches = patches
@@ -287,6 +278,7 @@ class PatchFinder(importlib.abc.MetaPathFinder):
         self.lock = threading.Lock()
 
     def find_spec(self, name: str, path: Any = None, target: Any = None) -> Any:
+        """Spec of a named module with a loader that patches it."""
         with self.lock:
             if name not in self.patches or name in self.searching:
                 return None
@@ -310,7 +302,8 @@ class PatchFinder(importlib.abc.MetaPathFinder):
 
 
 def ships_code(directory: Path) -> bool:
-    # A checkpoint's auto_map names classes that it ships as code.
+    """Whether a model directory names custom code in its configuration."""
+
     def has_auto_map(value: object) -> bool:
         if isinstance(value, dict):
             return bool(value.get("auto_map")) or any(has_auto_map(item) for item in value.values())
@@ -326,6 +319,7 @@ def ships_code(directory: Path) -> bool:
 
 
 def settings(expected: dict[str, str], args: list[str]) -> dict:
+    """Version and cache settings of the image, after checking its packages and patch targets."""
     import importlib.metadata as metadata
 
     observed = {name: metadata.version(name) for name in expected}
@@ -337,7 +331,6 @@ def settings(expected: dict[str, str], args: list[str]) -> dict:
     parser = argparse.ArgumentParser()
     ServerArgs.add_cli_args(parser)
     parsed = parser.parse_args([*args, "--disaggregation-bootstrap-port", "1"])
-    # The launcher checks the model's metadata. A separate tokenizer resolves here.
     tokenizer = parsed.tokenizer_path
     if (
         tokenizer
@@ -360,16 +353,30 @@ def settings(expected: dict[str, str], args: list[str]) -> dict:
     }
 
 
+def build_parser() -> argparse.ArgumentParser:
+    """Argument parser of the SGLang launcher commands."""
+    parser = argparse.ArgumentParser(
+        description="Run the SGLang server or check the engine image. serve passes the "
+        "arguments after it to the SGLang server, without parsing them."
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    description = (
+        "Check the package versions of the engine image and print the SGLang version and the "
+        "cache settings, as JSON after NARWHAL_IMAGE_RUNTIME=."
+    )
+    check = sub.add_parser("_check", help=description, description=description)
+    check.add_argument("expected", help="JSON object of the package versions the image must have")
+    check.add_argument("arguments", help="JSON list of the server arguments of the launch")
+    return parser
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Run the serve or the check command."""
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["serve"]:
         serve(argv[1:])
         return 0
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command", required=True)
-    check = sub.add_parser("_check")
-    check.add_argument("expected")
-    check.add_argument("arguments")
+    parser = build_parser()
     args = parser.parse_args(argv)
     try:
         result = settings(json.loads(args.expected), json.loads(args.arguments))

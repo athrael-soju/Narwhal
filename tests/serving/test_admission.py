@@ -1,226 +1,283 @@
-"""Check FIFO reservation, queue bounds and cancellation cleanup."""
+"""Tests for request validation, readiness refusals, the admission queue and admission pricing."""
+
+from __future__ import annotations
 
 import asyncio
-import unittest
+import dataclasses
+import json
 
-from narwhal.serving.admission import AdmissionQueue, QueueExpired, QueueFull
+import pytest
 
+from narwhal.profiling.store import ProfileStore
+from narwhal.serving.admission import PlacementRefused
+from narwhal.serving.lifecycle import RequestLifecycle
+from narwhal.serving.policy import ServingPolicy
+from narwhal.serving.records import refuse_request
 
-class AdmissionTests(unittest.IsolatedAsyncioTestCase):
-    """An explicit clock and event-loop turns control waiting requests."""
+from .conftest import MODEL, hold, profile
 
-    def setUp(self):
-        self.now = 10.0
-        self.queue = AdmissionQueue(2, 5, clock=lambda: self.now)
-        self.tasks = []
+pytestmark = pytest.mark.anyio
 
-    async def asyncTearDown(self):
-        for task in self.tasks:
-            task.cancel()
-        await asyncio.gather(*self.tasks, return_exceptions=True)
-
-    async def enqueue(self, reserve, deadline=100):
-        """Start one waiter and yield until it reaches its first wait."""
-        task = asyncio.create_task(self.queue.acquire(reserve, deadline=deadline))
-        self.tasks.append(task)
-        await asyncio.sleep(0)
-        return task
-
-    async def test_immediate_reservation_accepts_falsey_values(self):
-        """A falsey reservation still owns capacity."""
-        self.assertEqual(await self.queue.acquire(lambda: 0, deadline=11), 0)
-        self.assertEqual(len(self.queue), 0)
-        self.assertEqual(self.queue.high_water, 0)
-
-    async def test_expired_arrival_leaves_reservation_untouched(self):
-        """The original deadline is checked before calling the reserve callback."""
-        calls = []
-        with self.assertRaises(QueueExpired):
-            await self.queue.acquire(lambda: calls.append(1), deadline=10)
-        self.assertEqual(calls, [])
-
-    async def test_fifo_full_queue_and_same_pass_handoff(self):
-        """Freed capacity goes to waiters in FIFO order before the notifier returns."""
-        available = []
-        calls = []
-
-        def reserve(name):
-            calls.append(name)
-            return available.pop(0) if available else None
-
-        first = await self.enqueue(lambda: reserve("first"))
-        second = await self.enqueue(lambda: reserve("second"))
-        # Only an empty queue lets an arrival reserve ahead of the waiters.
-        self.assertEqual(calls, ["first"])
-        with self.assertRaises(QueueFull):
-            await self.queue.acquire(lambda: reserve("third"), deadline=100)
-        self.assertEqual(calls, ["first", "first"])
-        available.extend(["slot-a", "slot-b"])
-        self.queue.notify()
-        self.assertEqual(calls[-2:], ["first", "second"])
-        self.assertEqual(len(self.queue), 0)
-        self.assertEqual(await first, "slot-a")
-        self.assertEqual(await second, "slot-b")
-        self.assertEqual(self.queue.high_water, 2)
-
-    async def test_an_arrival_meets_a_full_queue_only_while_no_capacity_is_free(self):
-        """A full queue hands out capacity freed without a notification before refusing."""
-        slots = []
-        reserve = lambda: slots.pop() if slots else None
-        first = await self.enqueue(reserve)
-        await self.enqueue(reserve)
-        slots.append("slot")
-        task = await self.enqueue(reserve)
-        self.assertEqual(await first, "slot")
-        self.assertFalse(task.done())
-        self.assertEqual(len(self.queue), 2)
-
-    async def test_a_cancelled_waiter_passes_its_position_to_the_successor(self):
-        """Cancelling the head before a grant leaves the capacity for the next waiter."""
-        slots = []
-        reserve = lambda: slots.pop() if slots else None
-        first = await self.enqueue(reserve)
-        second = await self.enqueue(reserve)
-        first.cancel()
-        with self.assertRaises(asyncio.CancelledError):
-            await first
-        slots.append("slot")
-        self.queue.notify()
-        self.assertEqual(await second, "slot")
-        self.assertEqual(len(self.queue), 0)
-
-    async def test_cancelled_tail_preserves_head_order(self):
-        """Tail cancellation releases one waiting seat while the head remains."""
-        first = await self.enqueue(lambda: None)
-        second = await self.enqueue(lambda: None)
-        second.cancel()
-        with self.assertRaises(asyncio.CancelledError):
-            await second
-        self.assertEqual(len(self.queue), 1)
-        self.assertFalse(first.done())
-
-    async def test_queue_and_request_deadlines_choose_the_earlier_limit(self):
-        """A notification at either effective deadline expires the waiter."""
-        for deadline, expires in ((12, 12), (100, 15)):
-            with self.subTest(deadline=deadline):
-                self.now = 10
-                task = await self.enqueue(lambda: None, deadline)
-                self.now = expires
-                self.queue.notify()
-                with self.assertRaises(QueueExpired) as caught:
-                    await task
-                self.assertEqual(caught.exception.at_deadline, deadline == expires)
-                self.assertEqual(len(self.queue), 0)
-
-    async def test_transport_wait_timeout_removes_waiter(self):
-        """The event-loop timeout cleans up a queue with a stationary test clock."""
-        queue = AdmissionQueue(1, 0.001, clock=lambda: 0)
-        with self.assertRaises(QueueExpired) as caught:
-            await queue.acquire(lambda: None, deadline=1)
-        self.assertFalse(caught.exception.at_deadline)
-        self.assertEqual(len(queue), 0)
-
-    async def test_a_timer_ahead_of_the_queue_clock_still_reports_the_deadline(self):
-        """The event-loop timer ends the wait while the queue clock reads before the deadline."""
-        queue = AdmissionQueue(1, 30, clock=lambda: 0)
-        with self.assertRaises(QueueExpired) as caught:
-            await queue.acquire(lambda: None, deadline=0.001)
-        self.assertTrue(caught.exception.at_deadline)
-        self.assertEqual(len(queue), 0)
-
-    async def test_callback_failure_releases_waiter(self):
-        """A placement exception frees the head and wakes the next request."""
-        ready = False
-
-        def reserve():
-            if ready:
-                raise ValueError("placement failed")
-            return None
-
-        task = await self.enqueue(reserve)
-        ready = True
-        self.queue.notify()
-        with self.assertRaisesRegex(ValueError, "placement failed"):
-            await task
-        self.assertEqual(len(self.queue), 0)
-
-    async def test_wait_s_shortens_the_wait_and_zero_takes_only_free_capacity(self):
-        """A waiter with no wait left reserves free capacity but never queues."""
-        self.assertEqual(await self.queue.acquire(lambda: "slot", deadline=100, wait_s=0), "slot")
-        with self.assertRaises(QueueExpired) as caught:
-            await self.queue.acquire(lambda: None, deadline=100, wait_s=0)
-        self.assertFalse(caught.exception.at_deadline)
-        self.assertEqual(len(self.queue), 0)
-        queue = AdmissionQueue(1, 30, clock=lambda: 0)
-        with self.assertRaises(QueueExpired) as caught:
-            await queue.acquire(lambda: None, deadline=1, wait_s=0.001)
-        self.assertFalse(caught.exception.at_deadline)
+PROMPT = {"prompt": "hi", "max_tokens": 4}
 
 
-class AdmissionCheckTests(unittest.IsolatedAsyncioTestCase):
-    """A waiter's check runs on entry and on each wake, and can end its wait."""
+@pytest.mark.parametrize(
+    ("body", "param"),
+    [
+        (b"{", None),
+        (b"\xff", None),
+        (b"[1]", None),
+        (b'{"model": 1}', "model"),
+        (b'{"stream": "yes"}', "stream"),
+        (b'{"max_tokens": 1.5}', "max_tokens"),
+        (b'{"n": true}', "n"),
+        (b'{"prompt": 3}', "prompt"),
+        (b'{"messages": {}}', "messages"),
+        (b'{"messages": ["hi"]}', "messages"),
+        (b'{"vllm_xargs": {"kv_transfer_params": {}}}', "vllm_xargs"),
+        (b'{"audio": {"voice": "x"}}', "audio"),
+        (b'{"modalities": ["audio"]}', "modalities"),
+        (b'{"tools": {}}', "tools"),
+        (b'{"tools": [{"type": "retrieval"}]}', "tools"),
+    ],
+    ids=[
+        "truncated-json",
+        "not-utf8",
+        "array",
+        "model",
+        "stream",
+        "max-tokens",
+        "boolean-n",
+        "prompt",
+        "messages-object",
+        "messages-item",
+        "reserved-field",
+        "audio",
+        "modalities",
+        "tools-object",
+        "tool-type",
+    ],
+)
+async def test_an_invalid_body_answers_400_naming_the_field(client, journal, body, param):
+    response = await client.post("/v1/completions", content=body)
 
-    async def test_the_check_runs_on_entry_and_on_each_wake(self):
-        queue = AdmissionQueue(2, 5, clock=lambda: 0)
-        runs = []
-        refuse = False
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert (error["type"], error["param"], error["code"]) == ("invalid_request_error", param, None)
+    [row] = journal()
+    assert row["terminal"] == "invalid"
 
-        def check():
-            runs.append(1)
-            if refuse:
-                raise ValueError("over budget")
-            return None
 
-        first = asyncio.create_task(queue.acquire(lambda: None, deadline=10, check=check))
-        second = asyncio.create_task(queue.acquire(lambda: None, deadline=10, check=check))
-        await asyncio.sleep(0)
-        self.assertEqual(len(runs), 2)
-        refuse = True
-        # Every waiter wakes, not only the head.
-        queue.wake_all()
-        for task in (first, second):
-            with self.assertRaisesRegex(ValueError, "over budget"):
-                await task
-        self.assertEqual(len(runs), 4)
-        self.assertEqual(len(queue), 0)
+@pytest.mark.parametrize("field", ["n", "best_of"])
+async def test_a_sampling_width_above_one_answers_400(client, field):
+    response = await client.post("/v1/completions", json={**PROMPT, field: 2})
 
-    async def test_a_check_at_entry_ends_the_wait_before_queueing(self):
-        queue = AdmissionQueue(1, 5, clock=lambda: 0)
+    assert response.status_code == 400
+    assert field in response.json()["error"]["message"]
 
-        def check():
-            raise ValueError("refused")
 
-        with self.assertRaisesRegex(ValueError, "refused"):
-            await queue.acquire(lambda: None, deadline=10, check=check)
-        self.assertEqual(len(queue), 0)
+async def test_a_streamed_tool_request_reaches_the_engine(client, engines):
+    tools = [{"type": "retrieval"}]
+    body = {**PROMPT, "stream": True, "tools": tools}
 
-    async def test_a_due_recheck_runs_the_check_instead_of_expiring(self):
-        now = [0.0]
-        queue = AdmissionQueue(1, 30, clock=lambda: now[0])
-        runs = []
+    response = await client.post("/v1/completions", json=body)
 
-        def check():
-            runs.append(now[0])
-            if len(runs) == 3:
-                raise ValueError("over budget")
-            # The router clock moves with each run; the next run is due 1 ms later.
-            now[0] += 0.001
-            return now[0] + 0.001
+    assert response.status_code == 200
+    assert engines.legs("d0")[0]["tools"] == tools
 
-        with self.assertRaisesRegex(ValueError, "over budget"):
-            await queue.acquire(lambda: None, deadline=10, check=check)
-        self.assertEqual(len(runs), 3)
-        self.assertEqual(len(queue), 0)
 
-    async def test_a_recheck_later_than_the_expiry_leaves_the_expiry(self):
-        queue = AdmissionQueue(1, 0.001, clock=lambda: 0)
-        runs = []
+async def test_another_model_answers_404_model_not_found(client):
+    response = await client.post("/v1/completions", json={**PROMPT, "model": "other"})
 
-        def check():
-            runs.append(1)
-            return 5.0
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "model_not_found"
 
-        with self.assertRaises(QueueExpired) as caught:
-            await queue.acquire(lambda: None, deadline=10, check=check)
-        self.assertFalse(caught.exception.at_deadline)
-        self.assertEqual(runs, [1])
+
+async def test_the_configured_model_by_name_is_served(client):
+    response = await client.post("/v1/completions", json={**PROMPT, "model": MODEL})
+
+    assert response.status_code == 200
+
+
+async def test_a_body_over_max_request_bytes_answers_413(build, connect, make_config, journal):
+    client = await connect(build(make_config(serving=ServingPolicy(max_request_bytes=16))))
+
+    response = await client.post("/v1/completions", json={"prompt": "x" * 32})
+
+    assert response.status_code == 413
+    assert response.json()["error"]["type"] == "request_too_large"
+    assert journal()[0]["terminal"] == "invalid"
+
+
+@pytest.mark.parametrize(
+    ("state", "error_type", "reason"),
+    [
+        ("standby", "standby", "standby: the primary router is serving"),
+        ("fenced", "standby", "lease renewal failed"),
+        ("wave", "not_ready", "whole-wave drain w1"),
+        ("degraded", "not_ready", "monitoring degraded: health RuntimeError"),
+        ("no-engines", "backend_unavailable", "no available engines"),
+    ],
+)
+async def test_a_router_that_is_not_ready_refuses_with_its_reason(
+    client, router, journal, state, error_type, reason
+):
+    hold(router, state)
+
+    response = await client.post("/v1/chat/completions", json=PROMPT)
+
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "1"
+    error = response.json()["error"]
+    assert (error["type"], error["code"], error["reason"]) == (error_type, error_type, reason)
+    [row] = journal()
+    assert (row["terminal"], row["reason"], row["readiness_reason"]) == (
+        "rejected",
+        "not_ready",
+        reason,
+    )
+
+
+async def test_a_standby_that_saw_its_primary_counts_refusals_apart(client, router):
+    hold(router, "standby")
+    router.primary_seen = True
+
+    await client.post("/v1/completions", json=PROMPT)
+
+    state = await client.get("/narwhal/state", headers={"X-Narwhal-Diagnostic": "true"})
+    admission = state.json()["admission"]
+    assert admission["standby_refusals"]["not_ready"] == 1
+    assert (state.json()["offered"], admission["rejected"]) == (0, 0)
+
+
+async def test_a_saturated_router_answers_429(client, router, journal):
+    router.loop_lag_s = 1.0
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "1"
+    assert journal()[0]["reason"] == "saturated"
+
+
+async def test_the_in_flight_limit_answers_429_while_a_request_holds_the_seat(
+    build, connect, engines, journal
+):
+    client = await connect(build(max_concurrent=1))
+    engines.queue("p0", "hang")
+    first = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(1)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 429
+    assert response.json()["error"]["message"] == "router in-flight limit reached"
+    first.cancel()
+    await asyncio.gather(first, return_exceptions=True)
+    rows = {row["terminal"]: row for row in journal()}
+    assert rows["rejected"]["reason"] == "inflight_limit"
+    assert rows["cancelled"]["cancelled_phase"] == "prefill"
+
+
+async def test_a_queued_request_is_served_once_the_seat_frees(build, connect, make_config, engines):
+    cfg = make_config(serving=ServingPolicy(queue_capacity=1, queue_timeout_s=5.0))
+    client = await connect(build(cfg, max_concurrent=1))
+    gate = asyncio.Event()
+    engines.queue("p0", gate)
+    first = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(1)
+    second = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+
+    gate.set()
+
+    assert [r.status_code for r in await asyncio.gather(first, second)] == [200, 200]
+
+
+async def test_a_queue_wait_past_queue_timeout_answers_504_queue_expired(
+    build, connect, make_config, engines, journal
+):
+    cfg = make_config(serving=ServingPolicy(queue_capacity=1, queue_timeout_s=0.05))
+    client = await connect(build(cfg, max_concurrent=1))
+    gate = asyncio.Event()
+    engines.queue("p0", gate)
+    first = asyncio.create_task(client.post("/v1/completions", json=PROMPT))
+    await engines.arrived(1)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    gate.set()
+    await first
+    assert response.status_code == 504
+    assert response.json()["error"]["type"] == "queue_expired"
+    assert any(row["reason"] == "queue_timeout" for row in journal())
+
+
+async def test_a_prompt_whose_own_prefill_exceeds_the_budget_is_refused(
+    build, connect, make_config, journal
+):
+    cfg = make_config(admission="predictive")
+    store = ProfileStore(cfg.profiles_path)
+    store.put(dataclasses.replace(profile("p0"), ttft_c=5.0))
+    client = await connect(build(cfg))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 429
+    assert "retry-after" not in response.headers
+    assert "shorten the prompt" in response.json()["error"]["message"]
+    [row] = journal()
+    assert (row["terminal"], row["reason"]) == ("refused", "prompt")
+
+
+@pytest.mark.parametrize("queue_capacity", [0, 2], ids=["no-queue", "queue"])
+async def test_predictive_admission_serves_a_request_inside_the_budget(
+    build, connect, make_config, journal, queue_capacity
+):
+    serving = ServingPolicy(queue_capacity=queue_capacity, queue_timeout_s=1.0)
+    client = await connect(build(make_config(admission="predictive", serving=serving)))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+    assert journal()[0]["admission_price"]["own_prefill_s"] == pytest.approx(0.0101)
+
+
+@pytest.mark.parametrize(
+    ("cause", "retry_after", "refused_cause", "words"),
+    [
+        ("queue", "2", "queue", "cheapest placement prices TTFT at 3.50s"),
+        ("prompt", None, "prompt", "shorten the prompt"),
+        ("aggregate_unpriced", "1", "aggregate_unpriced", "zero resident decode work"),
+        ("slot_wait", "1", "decode", "retry as decode work drains"),
+        ("kv_capacity", "1", "decode", "measured decode concurrency"),
+        ("tpot", "1", "decode", "TPOT budget"),
+    ],
+)
+async def test_a_predictive_refusal_explains_its_cause(
+    router, journal, cause, retry_after, refused_cause, words
+):
+    state = RequestLifecycle.offered(router, {})
+
+    response = refuse_request(state, PlacementRefused(3.5, cause=cause))
+
+    assert response.status_code == 429
+    assert response.headers.get("retry-after") == retry_after
+    assert words in json.loads(response.body)["error"]["message"]
+    [row] = journal()
+    assert (row["terminal"], row["reason"], row["refused_cause"]) == (
+        "refused",
+        cause,
+        refused_cause,
+    )
+
+
+async def test_prefill_on_decode_keeps_a_queued_prefill_on_its_producer(
+    build, connect, make_config, journal
+):
+    serving = ServingPolicy(prefill_on_decode=True, queue_capacity=2, queue_timeout_s=1.0)
+    client = await connect(build(make_config(admission="predictive", serving=serving)))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+    assert (journal()[0]["prefill_iid"], journal()[0]["prefill_role"]) == ("p0", "prefill")

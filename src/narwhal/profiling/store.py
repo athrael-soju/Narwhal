@@ -1,4 +1,4 @@
-"""Persist and query validated per-engine cost models."""
+"""Profile store file and the measurement evidence in its sample sidecar."""
 
 from __future__ import annotations
 
@@ -16,20 +16,13 @@ from .model import _FIELD_NAMES, _REQUIRED_FIELDS, Profile, profile_row
 
 
 def _reject_constant(name: str) -> NoReturn:
-    # Profile values must be finite; NaN passes every range comparison.
     raise ValueError(f"non-finite JSON constant {name}")
 
 
 def measured_evidence(
     samples: Path,
 ) -> tuple[dict[str, list[dict[str, object]]], list[OSError | ValueError]]:
-    """Return each engine's measurement evidence in a sample sidecar, and the problems found.
-
-    A merged sidecar's evidence comes from its source sidecars in order, each read only while
-    its SHA-256 hash matches the one the merge recorded. A relative source path resolves against
-    the merged sidecar's directory, then against the working directory. A missing, changed or
-    invalid sidecar adds a problem, and reading continues with the next source.
-    """
+    """Measurement evidence of each engine in a sample sidecar, with the problems found."""
     found: dict[str, list[dict[str, object]]] = {}
     problems: list[OSError | ValueError] = []
     if not samples.is_file():
@@ -44,6 +37,7 @@ def _read_evidence(
     found: dict[str, list[dict[str, object]]],
     problems: list[OSError | ValueError],
 ) -> None:
+    """Collect the evidence of a sidecar, following the sources of a merged one."""
     try:
         record = json.loads(samples.read_text())
     except (OSError, ValueError) as exc:
@@ -62,8 +56,6 @@ def _read_evidence(
             problems.append(ValueError(f"invalid source measurement sidecar: {samples}"))
             continue
         recorded = Path(source["samples"])
-        # Merges record a source relative to the merged store; earlier merges recorded it
-        # relative to the directory they ran in.
         candidates = [
             path for path in dict.fromkeys((samples.parent / recorded, recorded)) if path.is_file()
         ]
@@ -89,13 +81,12 @@ def _read_evidence(
 
 
 class ProfileStore:
-    """Persist profiles by engine ID."""
+    """Engine profiles loaded from and saved to one JSON file."""
 
     def __init__(self, path: Path, *, load: bool = True) -> None:
         self.path = path
         self._by_id: dict[str, Profile] = {}
         self._by_mix: dict[tuple[str, str, int, int, str], Profile] = {}
-        # Engine IDs with at least one role-mix variant in `_by_mix`.
         self._mix_iids: set[str] = set()
         self._group_by_id: dict[str, str] = {}
         self._mix_for_group: Callable[[str], tuple[int, int]] | None = None
@@ -150,10 +141,7 @@ class ProfileStore:
         self._mix_iids.add(profile.iid)
 
     def adopt(self, other: ProfileStore) -> None:
-        """Take every profile row of `other` in place, keeping this store's bindings.
-
-        Readers that hold this store see the new rows at once.
-        """
+        """Replace the profiles with those of another store and keep the role-mix bindings."""
         self._by_id = dict(other._by_id)
         self._by_mix = dict(other._by_mix)
         self._mix_iids = set(other._mix_iids)
@@ -166,13 +154,12 @@ class ProfileStore:
         mix_for_group: Callable[[str], tuple[int, int]],
         role_for_id: Callable[[str], Role] | None = None,
     ) -> None:
-        """Select measured shared-device variants from live engine roles."""
+        """Set the lookups that select a shared-device profile by the live role mix."""
         self._group_by_id.update(group_by_id)
         self._mix_for_group = mix_for_group
         self._role_for_id = role_for_id
 
     def _load_row(self, index: int, raw: Any) -> Profile:
-        """Validate one persisted row, naming the file, row, and field on failure."""
         if not isinstance(raw, dict):
             raise ValueError(f"{self.path}: profile row {index} must be an object")
         iid = raw.get("iid")
@@ -200,7 +187,7 @@ class ProfileStore:
         role_mix: tuple[int, int] | None = None,
         role: Role | None = None,
     ) -> Profile | None:
-        """Return the profile measured for this engine's shared-device mix."""
+        """Profile of an engine, selected by role mix and role when the engine shares a device."""
         group = self._group_by_id.get(iid)
         if group is not None and iid in self._mix_iids:
             mix = role_mix
@@ -223,11 +210,7 @@ class ProfileStore:
         decode: int,
         roles: dict[str, Role] | None = None,
     ) -> tuple[Profile, ...]:
-        """Return each selected engine's profile for a candidate mix, or () when any is unmeasured.
-
-        A fleet-wide split identifies a device mix only when the selected engines are in
-        one shared-device group.
-        """
+        """Profiles of the engines at a prefill and decode split, or empty when one is missing."""
         selected = tuple(dict.fromkeys(iids))
         groups = {self._group_by_id.get(iid) for iid in selected if iid in self._group_by_id}
         if len(groups) > 1 and not self._mix_iids.isdisjoint(selected):
@@ -239,7 +222,7 @@ class ProfileStore:
         return tuple(row for row in rows if row is not None) if all(rows) else ()
 
     def put(self, profile: Profile) -> None:
-        """Replace one engine profile and write the store."""
+        """Add or replace a profile and write the store file."""
         try:
             profile.validate()
         except ValueError as exc:
@@ -264,24 +247,20 @@ class ProfileStore:
         self.path.write_text(json.dumps(versioned(PROFILES, body), indent=2) + "\n")
 
     def all_profiles(self) -> tuple[Profile, ...]:
-        """Return every standalone and role-mix variant in the store."""
+        """Every stored profile, including each role-mix variant."""
         return (*self._by_id.values(), *self._by_mix.values())
 
     def profiles_for_engine(self, iid: str) -> tuple[Profile, ...]:
-        """Return every variant that could be selected for an engine."""
+        """Every stored profile of an engine."""
         return tuple(profile for profile in self.all_profiles() if profile.iid == iid)
 
     def engine_set_diff(self, iids: Iterable[str]) -> tuple[list[str], list[str]]:
-        """Return sorted (missing, extra) engine ids.
-
-        `missing` ids are configured but not stored; `extra` ids are stored but not configured.
-        """
+        """Engines without a stored profile and stored engines outside the given set."""
         fleet = set(iids)
         stored = set(self._by_id) | self._mix_iids
         return sorted(fleet - stored), sorted(stored - fleet)
 
     def _rows_for(self, iids: Iterable[str] | None) -> list[Profile]:
-        """Return stored profiles for `iids`, or for every stored engine when `iids` is None."""
         if iids is None:
             iids = set(self._by_id) | self._mix_iids
         return [profile for iid in dict.fromkeys(iids) if (profile := self.get(iid)) is not None]
@@ -289,7 +268,7 @@ class ProfileStore:
     def mean_max_tokens(
         self, tpot_slo_s: float, batch_requests: float = 0.0, iids: Iterable[str] | None = None
     ) -> float | None:
-        """Return the mean decode capacity at the TPOT target for the engines in `iids`."""
+        """Mean KV token batch that the engines can decode within the TPOT target."""
         profiles = self._rows_for(iids)
         if not profiles:
             return None
@@ -299,7 +278,7 @@ class ProfileStore:
     def mean_token_interval(
         self, batch_tokens: float, batch_requests: float = 0.0, iids: Iterable[str] | None = None
     ) -> float | None:
-        """Return the mean predicted decode interval at a batch size for the engines in `iids`."""
+        """Mean token interval of the engines at a decode batch."""
         profiles = self._rows_for(iids)
         if not profiles:
             return None
@@ -315,7 +294,7 @@ class ProfileStore:
         correction: float = 1.0,
         iids: Iterable[str] | None = None,
     ) -> float | None:
-        """Return the mean decode request capacity for the engines in `iids`."""
+        """Mean decode request rate that the engines sustain within the TPOT target."""
         profiles = self._rows_for(iids)
         if not profiles:
             return None
@@ -333,7 +312,7 @@ class ProfileStore:
     def covers_decode(
         self, batch_requests: float, batch_tokens: float, iids: Iterable[str] | None = None
     ) -> bool:
-        """Return whether every profile for the engines in `iids` covers a decode point."""
+        """Whether every selected engine measured a decode batch of this size."""
         profiles = self._rows_for(iids)
         return bool(profiles) and all(
             profile.covers_decode(batch_requests, batch_tokens) for profile in profiles

@@ -1,4 +1,4 @@
-"""One reconcile pass of a fleet: its record, outcome and the notes it logs."""
+"""Records of a controller pass and its outcome."""
 
 from __future__ import annotations
 
@@ -11,13 +11,13 @@ MESSAGE_MAX = 32768
 
 
 def message(text: str) -> str:
-    """Return `text` cut to the status message limit."""
+    """Text cut to the size limit of a status message."""
     return text if len(text) <= MESSAGE_MAX else text[: MESSAGE_MAX - 3] + "..."
 
 
 @dataclass
 class Pass:
-    """The pass running now."""
+    """Reconcile pass in progress, with its input digests and stop signal."""
 
     key: str
     uid: str
@@ -28,7 +28,7 @@ class Pass:
 
 @dataclass
 class Outcome:
-    """How a reconcile left the fleet: the status reasons it reports."""
+    """Outcome of a reconcile pass: passed, stalled, retrying, stopping or stopped."""
 
     stalled: tuple[str, str] | None = None
     not_ready: str = "Stalled"
@@ -38,7 +38,7 @@ class Outcome:
 
 
 def outcome_line(outcome: Outcome) -> tuple[int, str]:
-    """Return the log level and text of a pass's outcome."""
+    """Log level and line for the outcome of a pass."""
     if outcome.stalled is not None:
         return logging.WARNING, f"stalled: {outcome.stalled[1]}"
     if outcome.stopped:
@@ -52,7 +52,7 @@ def outcome_line(outcome: Outcome) -> tuple[int, str]:
 
 @dataclass
 class Said:
-    """What the controller last logged of a fleet's passes."""
+    """Lines last logged for a fleet, with the time and the number of quiet passes since."""
 
     lines: tuple[str, ...]
     at: float
@@ -61,7 +61,7 @@ class Said:
 
 @dataclass
 class PassNotes:
-    """What one reconcile found to log: whether it ran a stage, and the routes it held."""
+    """Start time and notes of the pass in progress, and whether it announced any work."""
 
     started: float
     ran: bool = False

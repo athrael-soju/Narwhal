@@ -1,4 +1,4 @@
-"""The router's engine membership: one immutable snapshot per generation."""
+"""Versioned engine membership of a fleet."""
 
 from __future__ import annotations
 
@@ -10,11 +10,7 @@ from ...config import EngineSpec
 
 @dataclass(frozen=True)
 class Membership:
-    """The engines the router serves, with a generation that only increases.
-
-    The router process reads membership only from its current snapshot. A change replaces the
-    snapshot with a successor whose generation is one higher. Treat the specs as read-only.
-    """
+    """Engine set of a fleet at one generation."""
 
     generation: int
     specs: tuple[EngineSpec, ...]
@@ -32,30 +28,30 @@ class Membership:
 
     @classmethod
     def initial(cls, specs: Iterable[EngineSpec]) -> Membership:
-        """Return generation 0 from the configured fleet."""
+        """Membership at generation 0 for the configured engines."""
         return cls(0, tuple(specs))
 
     @property
     def ids(self) -> list[str]:
-        """Engine IDs in snapshot order."""
+        """Engine ids in membership order."""
         return [spec.iid for spec in self.specs]
 
     def spec(self, iid: str) -> EngineSpec:
-        """Return the spec of a member; raises KeyError for a non-member."""
+        """Entry of an engine."""
         return self._by_id[iid]
 
     def by_id(self) -> dict[str, EngineSpec]:
-        """Return a new map from engine ID to spec."""
+        """Engine entries by id."""
         return dict(self._by_id)
 
     def joined(self, spec: EngineSpec) -> Membership:
-        """Return the next generation with `spec` added."""
+        """Next generation with an engine added."""
         if spec.iid in self._by_id:
             raise ValueError(f"engine {spec.iid!r} is already a member")
         return Membership(self.generation + 1, (*self.specs, spec))
 
     def left(self, iid: str) -> Membership:
-        """Return the next generation without `iid`."""
+        """Next generation with an engine removed."""
         if iid not in self._by_id:
             raise ValueError(f"engine {iid!r} is not a member")
         return Membership(self.generation + 1, tuple(s for s in self.specs if s.iid != iid))

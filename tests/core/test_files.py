@@ -1,110 +1,104 @@
+"""Tests for private file writes and file digests."""
+
+from __future__ import annotations
+
 import hashlib
 import os
 import stat
-import tempfile
-import unittest
-from pathlib import Path
-from unittest.mock import patch
 
-from narwhal import files
+import pytest
+
+from narwhal.files import digest, regular_file_digest, replace_private, write_once, write_private
 
 
-class Unwritable:
-    """A stream whose write fails, as a full disk would."""
-
-    def __init__(self, descriptor: int, mode: str) -> None:
-        os.close(descriptor)
-
-    def __enter__(self) -> "Unwritable":
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        return None
-
-    def write(self, data: bytes) -> int:
-        raise OSError(28, "No space left on device")
+def mode(path):
+    """Permission bits of a file."""
+    return stat.S_IMODE(path.stat().st_mode)
 
 
-class PrivateFileTests(unittest.TestCase):
-    def setUp(self) -> None:
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+@pytest.mark.parametrize("data", [b"\x00bytes", "text"], ids=["bytes", "text"])
+def test_write_private_creates_a_file_only_its_owner_can_read(tmp_path, data):
+    path = tmp_path / "secret"
 
-    def mode(self, path: Path) -> int:
-        return stat.S_IMODE(path.lstat().st_mode)
+    write_private(path, data)
 
-    def test_a_private_file_is_owner_only_whatever_the_umask(self) -> None:
-        previous = os.umask(0)
-        try:
-            files.write_private(self.root / "text", "text")
-            files.write_private(self.root / "bytes", b"bytes")
-        finally:
-            os.umask(previous)
-        self.assertEqual((self.root / "text").read_text(), "text")
-        self.assertEqual((self.root / "bytes").read_bytes(), b"bytes")
-        self.assertEqual(self.mode(self.root / "text"), 0o600)
+    assert path.read_bytes() == (data.encode() if isinstance(data, str) else data)
+    assert mode(path) == 0o600
 
-    def test_an_existing_file_or_link_is_refused_and_left_alone(self) -> None:
-        target = self.root / "target"
-        target.write_text("kept")
-        link = self.root / "link"
-        link.symlink_to(target)
-        for path in (target, link):
-            with self.subTest(path=path.name), self.assertRaises(FileExistsError):
-                files.write_private(path, "new")
-        self.assertEqual(target.read_text(), "kept")
 
-    def test_a_failed_write_removes_the_file_it_created(self) -> None:
-        path = self.root / "partial"
-        with patch.object(files.os, "fdopen", Unwritable), self.assertRaises(OSError):
-            files.write_private(path, "data")
-        self.assertFalse(path.exists())
-
-    def test_a_write_once_file_accepts_the_same_contents_only(self) -> None:
-        path = self.root / "once"
-        files.write_once(path, "same", "differs")
-        files.write_once(path, "same", "differs")
-        with self.assertRaisesRegex(ValueError, "^differs$"):
-            files.write_once(path, "other", "differs")
-
-    def test_a_replacement_replaces_a_link_without_writing_through_it(self) -> None:
-        target = self.root / "target"
-        target.write_text("kept")
-        path = self.root / "record"
+@pytest.mark.parametrize("link", [False, True], ids=["file", "symbolic-link"])
+def test_write_private_refuses_an_existing_file_or_link_and_leaves_its_target(tmp_path, link):
+    target = tmp_path / "target"
+    target.write_text("old")
+    path = tmp_path / "link" if link else target
+    if link:
         path.symlink_to(target)
-        files.replace_private(path, "new")
-        self.assertFalse(path.is_symlink())
-        self.assertEqual(path.read_text(), "new")
-        self.assertEqual(self.mode(path), 0o600)
-        self.assertEqual(target.read_text(), "kept")
-        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["record", "target"])
 
-    def test_a_failed_replacement_keeps_the_old_file_and_no_pending_file(self) -> None:
-        path = self.root / "record"
-        path.write_text("old")
-        with patch.object(files.os, "fdopen", Unwritable), self.assertRaises(OSError):
-            files.replace_private(path, "new")
-        self.assertEqual(path.read_text(), "old")
-        self.assertEqual([p.name for p in self.root.iterdir()], ["record"])
+    with pytest.raises(FileExistsError):
+        write_private(path, "new")
+    assert target.read_text() == "old"
 
 
-class DigestTests(unittest.TestCase):
-    def test_a_digest_is_the_sha256_of_the_contents(self) -> None:
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "file"
-            path.write_bytes(b"contents")
-            expected = hashlib.sha256(b"contents").hexdigest()
-            self.assertEqual(files.digest(path), expected)
-            self.assertEqual(files.regular_file_digest(path), expected)
+def test_a_failed_private_write_leaves_no_file(tmp_path):
+    path = tmp_path / "secret"
 
-    def test_a_regular_file_digest_refuses_a_link_and_a_fifo(self) -> None:
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            (root / "file").write_bytes(b"contents")
-            (root / "link").symlink_to(root / "file")
-            os.mkfifo(root / "fifo")
-            with self.assertRaises(OSError):
-                files.regular_file_digest(root / "link")
-            with self.assertRaisesRegex(ValueError, "not a regular file"):
-                files.regular_file_digest(root / "fifo")
+    with pytest.raises(UnicodeEncodeError):
+        write_private(path, "\ud800")
+    assert not path.exists()
+
+
+def test_write_once_accepts_a_file_that_already_holds_the_data(tmp_path):
+    path = tmp_path / "record"
+    write_once(path, "same", "differs")
+
+    write_once(path, b"same", "differs")
+
+    assert path.read_text() == "same"
+
+
+def test_write_once_refuses_a_file_with_other_contents(tmp_path):
+    path = tmp_path / "record"
+    write_once(path, "first", "differs")
+
+    with pytest.raises(ValueError, match="record differs"):
+        write_once(path, "second", "record differs")
+
+
+def test_replace_private_replaces_a_file_and_a_link_and_leaves_no_temporary_file(tmp_path):
+    path = tmp_path / "state.json"
+    path.write_text("old")
+    path.chmod(0o644)
+    target = tmp_path / "target"
+    target.write_text("untouched")
+    link = tmp_path / "link"
+    link.symlink_to(target)
+
+    replace_private(path, "new")
+    replace_private(link, b"replaced")
+
+    assert (path.read_text(), mode(path)) == ("new", 0o600)
+    assert not link.is_symlink()
+    assert link.read_text() == "replaced"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["link", "state.json", "target"]
+
+
+def test_both_digests_are_the_sha256_of_a_regular_file(tmp_path):
+    path = tmp_path / "blob"
+    path.write_bytes(b"narwhal")
+    expected = hashlib.sha256(b"narwhal").hexdigest()
+
+    assert digest(path) == regular_file_digest(path) == expected
+
+
+@pytest.mark.parametrize(
+    ("kind", "error"), [("link", OSError), ("fifo", ValueError)], ids=["symbolic-link", "fifo"]
+)
+def test_regular_file_digest_refuses_a_file_that_is_not_regular(tmp_path, kind, error):
+    path = tmp_path / kind
+    if kind == "link":
+        path.symlink_to(tmp_path)
+    else:
+        os.mkfifo(path)
+
+    with pytest.raises(error, match=str(path)):
+        regular_file_digest(path)

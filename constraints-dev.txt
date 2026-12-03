@@ -15,6 +15,7 @@ coverage==7.16.1
 cryptography==50.0.1
 distlib==0.4.3
 docutils==0.23
+execnet==2.1.2
 fastapi==0.141.1
 filelock==4.2.1
 grpcio==1.85.1
@@ -33,6 +34,7 @@ id==1.6.1
 identify==2.6.19
 idna==3.19
 importlib-metadata==9.0.1
+iniconfig==2.3.1
 jaraco-classes==3.4.0
 jaraco-context==6.1.2
 jaraco-functools==4.6.0
@@ -53,13 +55,20 @@ nodeenv==1.10.0
 packaging==26.3
 pathspec==1.1.1
 platformdirs==4.11.8
+pluggy==1.7.0
 pre-commit==4.6.2
+prometheus-client==0.26.0
 protobuf==7.36.2
 pycparser==3.0
 pydantic==2.14.4
 pydantic-core==2.50.5
 pygments==2.21.0
 pyproject-hooks==1.2.0
+pytest==9.2.0
+pytest-cov==7.1.0
+pytest-subprocess==1.6.0
+pytest-timeout==2.4.0
+pytest-xdist==3.8.0
 python-discovery==1.9.5
 pyyaml==6.0.4
 pyzmq==27.2.0

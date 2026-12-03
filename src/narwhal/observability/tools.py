@@ -1,4 +1,4 @@
-"""Metrics a Narwhal tool serves while its operation sends requests to engines."""
+"""Progress metrics served by a Narwhal tool while its operation runs."""
 
 from __future__ import annotations
 
@@ -7,16 +7,19 @@ import socket
 import sys
 import threading
 from collections.abc import Callable, Iterable, Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from .metrics.exposition import CONTENT_TYPE, metric_lines
+from prometheus_client import MetricsHandler
+from prometheus_client.core import Metric
+
+from .metrics.families import gauge, registry
 
 METRICS_URL_ENV = "NARWHAL_TOOL_METRICS_URL"
 
 
 class ToolActivity:
-    """One operation's engines and progress, read by the metrics endpoint from its own thread."""
+    """Operation, engines in use and step progress of a running Narwhal tool."""
 
     def __init__(self, operation: str) -> None:
         self.operation = operation
@@ -27,24 +30,24 @@ class ToolActivity:
         self._count: Callable[[], int] | None = None
 
     def use(self, iids: Iterable[str]) -> None:
-        """Report `iids` as the engines the operation sends requests to."""
+        """Set the engines that receive the requests of the operation."""
         with self._lock:
             self._engines = frozenset(iids)
 
     def plan(self, total: int, count: Callable[[], int] | None = None) -> None:
-        """Set the operation's step total; `count`, when given, reads the completed steps."""
+        """Set the number of planned steps and reset the completed steps."""
         with self._lock:
             self._total = total
             self._completed = 0
             self._count = count
 
     def advance(self, steps: int = 1) -> None:
-        """Count `steps` more completed steps."""
+        """Add completed steps to the progress."""
         with self._lock:
             self._completed += steps
 
     def freeze(self) -> None:
-        """Keep the steps the shared count reports now, and stop reading it."""
+        """Fix the completed steps at the latest reading of the shared count."""
         completed, _ = self._progress()
         with self._lock:
             self._count = None
@@ -54,47 +57,34 @@ class ToolActivity:
         with self._lock:
             count, completed, total = self._count, self._completed, self._total
         if count is not None:
-            # A count shared with worker processes fails once their manager stops.
             with contextlib.suppress(OSError, EOFError):
                 completed = count()
         return completed, total
 
-    def render(self) -> str:
+    def render(self) -> Iterator[Metric]:
+        """Metric families of the operation, its engines and its progress."""
         with self._lock:
             engines = sorted(self._engines)
         completed, total = self._progress()
         operation = {"operation": self.operation}
-        lines = [
-            *metric_lines(
-                "narwhal_tool_operation",
-                "Operation this Narwhal tool is running",
-                "gauge",
-                [(operation, 1)],
-            ),
-            *metric_lines(
-                "narwhal_tool_engine_in_use",
-                "Engine the operation sends requests to",
-                "gauge",
-                [({**operation, "iid": iid}, 1) for iid in engines],
-            ),
-            *metric_lines(
-                "narwhal_tool_steps_completed",
-                "Steps of the operation completed",
-                "gauge",
-                [(operation, min(completed, total))],
-            ),
-            *metric_lines(
-                "narwhal_tool_steps_total",
-                "Steps the operation plans",
-                "gauge",
-                [(operation, total)],
-            ),
-        ]
-        return "\n".join(lines) + "\n"
+        yield gauge(
+            "narwhal_tool_operation", "Operation this Narwhal tool is running", [(operation, 1)]
+        )
+        yield gauge(
+            "narwhal_tool_engine_in_use",
+            "Engine the operation sends requests to",
+            [({**operation, "iid": iid}, 1) for iid in engines],
+        )
+        yield gauge(
+            "narwhal_tool_steps_completed",
+            "Steps of the operation completed",
+            [(operation, min(completed, total))],
+        )
+        yield gauge("narwhal_tool_steps_total", "Steps the operation plans", [(operation, total)])
 
 
 def listen_address(url: str, source: str = METRICS_URL_ENV) -> tuple[str, int]:
-    """Return the host and port in an `http://host:port` metrics URL that `source` names."""
+    """Host and port of a tool metrics URL."""
     try:
         parsed = urlsplit(url)
         port = parsed.port
@@ -124,31 +114,26 @@ class _Server6(_Server):
 
 @contextlib.contextmanager
 def serve_tool_metrics(activity: ToolActivity, url: str | None) -> Iterator[None]:
-    """Serve `activity` at `url`/metrics until the block exits; without `url`, serve nothing."""
+    """Serve the activity at /metrics on the URL while the block runs."""
     if not url:
         yield
         return
     host, port = listen_address(url)
 
-    class Handler(BaseHTTPRequestHandler):
+    found = registry(activity.render)
+
+    class Handler(MetricsHandler):
+        registry = found
+
         def do_GET(self) -> None:
-            if self.path != "/metrics":
+            if urlsplit(self.path).path != "/metrics":
                 self.send_error(404)
                 return
-            body = activity.render().encode()
-            self.send_response(200)
-            self.send_header("Content-Type", CONTENT_TYPE)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, format: str, *args: object) -> None:
-            return
+            super().do_GET()
 
     try:
         server = (_Server6 if ":" in host else _Server)((host, port), Handler)
     except OSError as exc:
-        # The operation still runs; the dashboard then shows its engines as probing.
         print(f"tool metrics: cannot listen on {url}: {exc}", file=sys.stderr)
         yield
         return

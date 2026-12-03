@@ -1,4 +1,4 @@
-"""Stage computations that the deploy targets share."""
+"""Stage arguments, fleet files and outcomes shared by the deployment targets."""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ from .deploy_graph import CACHE_CAPTURE, MODEL_FETCH, TRANSFER_MEASUREMENT
 from .runner.context import StageContext
 from .runner.contract import Outcome
 
-# The files fleet-limits writes for the routers: the fleet file, then what it names.
 LIMITS_FILES = (
     "fleet.json",
     "first-token-calibration.json",
@@ -29,10 +28,7 @@ LIMITS_FILES = (
 
 
 def capable(env: Mapping[str, str], capability: str) -> bool | None:
-    """Return whether the fleet `env` describes has a backend or model `capability`.
-
-    Return None for a capability that only a target decides.
-    """
+    """Whether the fleet has a capability, or None for an unknown capability."""
     backend = launcher(env.get("NARWHAL_ENGINE_BACKEND"))
     if capability == CACHE_CAPTURE:
         return cache_capture(backend) is not None
@@ -44,14 +40,14 @@ def capable(env: Mapping[str, str], capability: str) -> bool | None:
 
 
 def profile_fleet(source: Path, work: str) -> dict[str, Any]:
-    """Return finalize-fleet's fleet file at `source`, with its profiles written under `work`."""
+    """Fleet file of the profile stage, with its profiles in the work directory."""
     fleet = _json(source)
     fleet["profiles"]["path"] = f"{work}/profiles.json"
     return fleet
 
 
 def profile_args(values: Settings, fleet: str, limits: str, backend: str | None) -> list[str]:
-    """Return the `narwhal-profile` command line for the fleet file and profiling limits."""
+    """Command line of `narwhal-profile` for the profile stage."""
     args = [
         "narwhal-profile",
         "--fleet",
@@ -73,10 +69,7 @@ def profile_args(values: Settings, fleet: str, limits: str, backend: str | None)
 
 
 def calibrate_args(values: Settings, fleet: str, out: str, base: str | None = None) -> list[str]:
-    """Return the `narwhal-check` command line that calibrates the first-token deadline.
-
-    With `base`, the command measures only the groups that calibration lacks or left incomplete.
-    """
+    """Command line of the first-token calibration for the calibrate stage."""
     return [
         "narwhal-check",
         "--fleet",
@@ -95,11 +88,7 @@ def calibrate_args(values: Settings, fleet: str, out: str, base: str | None = No
 
 
 def calibration_base(context: StageContext, values: Settings, fleet: Path) -> Path | None:
-    """Return the attempt directory of this run whose incomplete calibration this one extends.
-
-    It is the latest earlier attempt that calibrated `fleet` unchanged, with the same input
-    lengths and samples, and left an incomplete artifact.
-    """
+    """Latest earlier attempt whose incomplete calibration this attempt can extend."""
     earlier = sorted(
         (
             (int(found.name.removeprefix("attempt-")), found)
@@ -137,11 +126,7 @@ def limits_fleet(
     work: str,
     state_path: str,
 ) -> tuple[dict[str, Any], float, feasibility.Targets]:
-    """Return the routers' fleet file with the SLO targets, deadline and calibration set.
-
-    Also return the calibrated candidate deadline and the SLO targets. `work` is the directory
-    the routers read the profiles and calibration from, and `state_path` their state file.
-    """
+    """Fleet file with the calibrated first-token timeout, the candidate deadline and the SLO."""
     profiled = context.outputs("profile") / "host"
     calibrated = context.outputs("calibrate") / "host"
     artifact = _json(calibrated / "first-token-calibration.json")
@@ -160,7 +145,7 @@ def limits_fleet(
 
 
 def attestation_outcome(path: Path, role: str) -> Outcome:
-    """Return the launch binding and contract of the engine attestation at `path`."""
+    """Stage outcome with the binding and engine contract of an attestation."""
     document = AttestationDocument.load(path)
     if document.launch is None:
         raise ValueError(f"{role}: the attestation holds no launch evidence")
@@ -173,11 +158,7 @@ def attestation_outcome(path: Path, role: str) -> Outcome:
 def restarted_engines(
     previous: Path, before: Mapping[str, Any], state: Mapping[str, Any]
 ) -> tuple[list[str], list[str]]:
-    """Return the IDs of the engines restarted since the router's last start, and readmit args.
-
-    A readmit argument is `IID=START` with the process start the router last recorded, or the
-    bare ID. `previous` is the earlier router-start attempt's directory.
-    """
+    """Restarted engines as instance ids, and as labels with their last starts under the router."""
     restarted = sorted(
         role for role, engine in state["engines"].items() if before["engines"].get(role) != engine
     )

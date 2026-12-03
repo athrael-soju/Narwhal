@@ -1,0 +1,266 @@
+"""Hand-written parts of the stage, engine backend and command result reference pages."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Page:
+    """Path, title, description and first paragraph of one reference page."""
+
+    path: str
+    title: str
+    description: str
+    intro: str
+
+
+STAGES = Page(
+    "reference/stages.md",
+    "Deployment stages",
+    "Every stage of the SSH, Kubernetes and local targets: scope, order, products, reuse, time "
+    "limits and the changes that rerun each stage.",
+    "Each deployment target has its own stage graph. Find the target in the table below. Its "
+    "section lists every stage in run order with what the stage produces and what reruns it. For "
+    "how the runner walks a graph, records facts and reuses an earlier run, see "
+    "[Deployment stages and reuse](../concepts/deployment-stages.md).",
+)
+
+# Who runs the stages of each target, by the heading of its section.
+TARGET_HEADER = ("Target", "Stages run by", "Section")
+SSH_HEADING = "SSH hosts"
+KUBERNETES_HEADING = "Kubernetes"
+LOCAL_HEADING = "Local fleets"
+SSH_RUNNER = "`narwhal deploy run --target ssh`"
+KUBERNETES_RUNNER = "The fleet controller, for each NarwhalFleet"
+LOCAL_RUNNER = "`narwhal deploy run --target local`"
+LOCAL_DIRECT_TARGET = 'Local fleet whose template sets `"start": "direct"`'
+LOCAL_LAUNCHED_TARGET = "Any other local fleet"
+
+STAGE_COLUMNS = (
+    "In each stage table, After lists the stages a stage runs after directly, and Produces lists "
+    "the facts it records. The rerun table below each stage table shows what reruns a stage. A "
+    "reusable stage copies its result from the `--reuse-from` or `spec.reuseFrom` run while "
+    "every fact it depends on matches. In each rerun table, a change of the fact in the first "
+    "column reruns the stages in the last column. An input comes from the fleet file, the "
+    "secrets file or the command line, a product from a stage, and a live fact is a product that "
+    "the runner checks again on every run."
+)
+
+SSH_TARGET = (
+    "`narwhal deploy run --target ssh` runs every stage below, in this order. The instances of a "
+    "concurrent stage run at once, up to `--concurrency`. `trial` runs only with `--trial`."
+)
+
+SSH_LIMITS = (
+    "The default limit applies to each command a stage runs, on a host or on the workstation. A "
+    "stage with no default limit runs no command under one. `spec.timeouts.stages.<stage>` sets "
+    "the limit of one stage, and `spec.timeouts.defaultSeconds` the limit of every stage without "
+    "its own."
+)
+
+KUBERNETES_TARGET = (
+    "The fleet controller runs these stages for each NarwhalFleet. A stage has no time limit "
+    "unless `spec.timeouts.stages.<stage>` or `spec.timeouts.defaultSeconds` sets one. The limit "
+    "covers a whole stage attempt, with its Jobs and waits."
+)
+
+LOCAL_TARGET = (
+    "`narwhal deploy run --target local` runs one of two graphs. A template that sets "
+    '`"start": "direct"` starts its engines from a binary on the workstation. Every other '
+    "template launches its engines through the engine launcher of its backend."
+)
+
+LOCAL_LAUNCHED = "Engines that the launcher starts"
+LOCAL_DIRECT = "Engines that start directly"
+
+BACKENDS = Page(
+    "reference/backends.md",
+    "Engine backends",
+    "Connectors, role changes, launchers, cache capture, transfer measurement and tested images "
+    "of each engine backend.",
+    "Narwhal ships {count} engine backends: {names}. Compare what each supports in "
+    "[Capabilities](#capabilities) before you choose one. For how each connector moves the KV "
+    "cache, see [KV handoff](../concepts/kv-handoff.md).",
+)
+
+BACKEND_CHOICES = (
+    "A fleet sets two things in the router fleet file: `engine.backend` sets the backend, and "
+    "`engine.connector` its KV connector, which defaults to the backend's default connector. The "
+    "role model is not a setting. It follows from the backend and the connector, as the Role "
+    "change column of [Connectors](#connectors) shows."
+)
+
+# Capabilities that no launcher interface class describes.
+CAPABILITIES = {
+    "cache events": (
+        "Cache events",
+        "Publishes KV cache events, from which the attestation sidecar builds the prefix "
+        "residency index that placement reads.",
+    ),
+    "launcher": (
+        "Engine launcher",
+        "Plans, checks and attests engine launches on SSH hosts, on Kubernetes and in a local "
+        "fleet that launches its engines.",
+    ),
+    "direct": (
+        "Direct start",
+        'Starts the engine binary on the workstation, for a local template with `"start": '
+        '"direct"`.',
+    ),
+}
+
+BACKEND_CAPABILITIES = (
+    "`cache-capture` and `transfer-measure` run only for a backend with that capability. A "
+    "backend without an engine launcher runs only in a local fleet that starts its engines "
+    "directly."
+)
+
+CONNECTORS = (
+    "A sequential connector runs the decode leg after the prefill leg, and a concurrent one runs "
+    "both legs at once. A staged connector claims a seat on each engine for its phase."
+)
+
+ROLE_MODELS = (
+    "With engine-held roles on idle engines only, the role controller changes an engine only "
+    "when it serves no request."
+)
+
+BACKEND_RELEASE = (
+    "The release manifest lists the tested image of each backend. On Kubernetes it is the "
+    "default of `spec.engines.image`. `deploy init` writes each launch default into "
+    "`spec.engines.launch`. It also keeps the longest first-token calibration input the context "
+    "shortfall below the model context, less the output tokens."
+)
+
+COMMAND_RESULTS = Page(
+    "reference/files/command-results.md",
+    "Command results and contract versions",
+    "The narwhal.command-result document of --format json, its statuses and exit codes, the "
+    "narwhal fleet action log, and the schema versions this build writes and reads.",
+    "A command run with `--format json` prints one `narwhal.command-result` document on stdout "
+    "and all other output on stderr. The sections below list its fields, the status and exit "
+    "code of each outcome, the action log of `narwhal fleet` and the schema version of every "
+    "document Narwhal reads and writes. For the commands that take `--format`, see the "
+    "[CLI reference](../index.md).",
+)
+
+# Arguments of the narwhal-check run whose result the page shows, with a fleet file that is absent.
+EXAMPLE_COMMAND = "narwhal-check"
+EXAMPLE_ARGUMENTS = ("--format", "json", "--fleet", "no-such-fleet.json")
+
+EXAMPLE_INTRO = (
+    "This command passes a fleet file that does not exist. It prints the document below on one "
+    "line, shown here indented, and exits with status {exit_code}:"
+)
+
+EXAMPLE_NOTES = (
+    "`status` is the outcome and `exit_code` the process exit code that belongs to it, as in "
+    "[Statuses](#statuses). `schema_version` is the version of the `command_result` contract in "
+    "[Contract versions](#contract-versions). Check both before you read `data`, which each "
+    "operation defines for itself."
+)
+
+# Every key of a command result, in the order of the code that builds it.
+RESULT_FIELDS = {
+    "schema": "`narwhal.command-result`.",
+    "schema_version": "Schema version of the document.",
+    "command": "Installed command that ran, such as `narwhal` or `narwhal-check`.",
+    "operation": "Operation of the command, such as `fleet drain`.",
+    "status": "Outcome of the command. See [Statuses](#statuses).",
+    "exit_code": "Exit code of the process, from the status.",
+    "data": "Fields that the operation reports. Each command sets its own.",
+    "artifacts": "Files that the command registered, one object each.",
+    "artifacts[].kind": "Kind of the file, named by the command.",
+    "artifacts[].path": "Absolute path of the file.",
+    "artifacts[].state": (
+        "`created`, `updated` or `existing` from the file's size and modification time before "
+        "and after the command, or `missing`."
+    ),
+    "errors": "Errors of the command, one object each. Empty on success.",
+    "errors[].code": "Error code.",
+    "errors[].message": "Error message.",
+    "errors[].command": "Installed command that recorded the error.",
+    "errors[].stage": "Stage or step that failed, when known.",
+    "errors[].engine": "Engine that the error concerns, when known.",
+    "errors[].field": "Option or field that failed validation, when known.",
+    "errors[].context": "Further fields of the error, when the command records them.",
+}
+
+RESULT_RULES = (
+    "Keys are sorted. The document redacts known secrets and credential patterns in `data`, in "
+    "error messages and contexts, and in artifact paths. It keeps schema names, and hex digests "
+    "in fields whose names end in `sha256`, `digest` or `fingerprint`."
+)
+
+# Status meanings by status name.
+STATUSES = {
+    "success": "The operation completed.",
+    "failed_gate": "A check or gate failed.",
+    "invalid_input": "An argument, file or value was invalid or missing.",
+    "degraded": "The operation completed short of its goal, such as a fleet that still differs "
+    "from its fleet file.",
+    "error": "The operation failed.",
+    "interrupted": "An interrupt stopped the command.",
+}
+
+STATUS_RULES = (
+    "A command that sets no status takes it from its exit code: 0 is `success`, 1 `failed_gate`, "
+    "2 `invalid_input` and any other code `error`. A non-zero exit with no recorded error adds an "
+    "error whose code is the status."
+)
+
+ERROR_CODES = """\
+A command records its own error codes. An exception that ends a command records one of these:
+
+| Cause | Status | Error code |
+| --- | --- | --- |
+| Argument parsing failed | `invalid_input` | `invalid_arguments` |
+| Interrupt during a stage | `interrupted` | `stage_cancelled` |
+| Interrupt outside a stage | `interrupted` | `interrupted` |
+| Time limit reached | `error` | `stage_timeout` |
+| Input file missing | `invalid_input` | `input_missing` |
+| Output file already exists | `invalid_input` | `output_exists` |
+| Permission denied | `error` | `permission_denied` |
+| Invalid value | `invalid_input` | `invalid_input` |
+| HTTP request failed | `error` | `engine_http_error` |
+| Other OS, attribute, runtime or subprocess error | `error` | `operation_failed` |"""
+
+ACTION_LOG = (
+    "Each `narwhal fleet` action other than `status` and `watch` that is run with `--run` "
+    "appends one line to `fleet/actions.jsonl` of the run directory. The line is the document "
+    "that the command reports in `data`: the action document of the router or the fleet "
+    "controller, with `target`, `run`, `at` and `finished_at` added, and `nonce` and `namespace` "
+    "on Kubernetes. The file has mode 0600 in a directory that the user owns. For the action "
+    "fields, see [Control routes](../http-api/control.md)."
+)
+
+CONTRACT_RULES = (
+    "Each document carries `schema` and `schema_version`. A reader rejects a document whose "
+    "`schema` differs, that has no `schema_version`, or whose version is not in the Reads column. "
+    "A JSONL file carries them in each row or in the row's `meta` object. `narwhal-check "
+    "--print-contract-versions` prints this table as a `narwhal.contract-manifest` document."
+)
+
+# Title and link of the page that documents each contract, relative to reference/files/.
+CONTRACT_HOMES = {
+    "fleet": ("Router fleet file", "../configuration/router-fleet-file.md"),
+    "effective_config": ("Router fleet file", "../configuration/router-fleet-file.md"),
+    "profiles": ("Profile and calibration files", "profiles.md"),
+    "handoff": ("Router state files", "router-state.md"),
+    "lease": ("Router state files", "router-state.md"),
+    "witness": ("Router state files", "router-state.md"),
+    "lifecycle": ("Router state files", "router-state.md"),
+    "membership": ("Router state files", "router-state.md"),
+    "journal": ("Request journal", "journal.md"),
+    "state": ("State route", "../http-api/state.md"),
+    "metrics": ("Traffic metrics", "../telemetry/traffic-metrics.md"),
+    "attestation": ("Attestation and fabric evidence", "evidence.md"),
+    "cli": ("Contract versions", "#contract-versions"),
+    "command_result": ("Result document", "#result-document"),
+    "diagnostic_bundle": ("Diagnostic bundle", "diagnostic-bundle.md"),
+    "deployment_run": ("Run record and deployment status", "run-record.md"),
+    "deployment_status": ("Run record and deployment status", "run-record.md"),
+    "trial": ("Capacity trial files", "capacity-trial.md"),
+    "release_manifest": ("Release manifest", "release-manifest.md"),
+}

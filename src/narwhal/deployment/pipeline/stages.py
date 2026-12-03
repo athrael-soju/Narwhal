@@ -1,4 +1,4 @@
-"""Bound helper processes and retain their output and Linux ownership evidence."""
+"""Supervised local stage commands with time budgets, cancellation and process cleanup."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from narwhal import processes
@@ -22,12 +22,12 @@ from narwhal.files import replace_private
 
 
 def write_evidence(path: Path, record: dict) -> None:
-    """Replace a private record at mode 0600, so a crash leaves the old or the new record whole."""
+    """Write an evidence record as a private JSON file."""
     replace_private(path, json.dumps(record, indent=2) + "\n")
 
 
 class StageTimeout(ValueError):
-    """A helper exhausted its execution budget. `context` records cleanup separately."""
+    """Stage command that exhausted its time budget."""
 
     def __init__(self, stage: str, context: dict):
         self.stage = stage
@@ -37,7 +37,7 @@ class StageTimeout(ValueError):
 
 
 class StageCancelled(KeyboardInterrupt):
-    """Cancellation with retained stage and owned-process cleanup evidence."""
+    """Stage command cancelled by an interrupt."""
 
     def __init__(self, stage: str, context: dict):
         self.stage = stage
@@ -45,8 +45,12 @@ class StageCancelled(KeyboardInterrupt):
         super().__init__(f"{stage} cancelled; inspect {context['evidence']}")
 
 
-def seconds(name: str, default: float) -> float:
-    value = float(os.environ.get(name, default))
+def seconds(name: str, default: float, environ: Mapping[str, str] | None = None) -> float:
+    """Positive duration in seconds from an environment variable, or the default.
+
+    The variable is read from `environ`, and from the process environment without one.
+    """
+    value = float((os.environ if environ is None else environ).get(name, default))
     if not math.isfinite(value) or value <= 0:
         raise ValueError(f"{name} must be finite and positive")
     return value
@@ -54,7 +58,7 @@ def seconds(name: str, default: float) -> float:
 
 @contextlib.contextmanager
 def cancellation() -> Iterator[None]:
-    """Turn SIGTERM into an exception while the owning command can run its cleanup."""
+    """Turn SIGTERM into KeyboardInterrupt on the main thread."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
@@ -72,8 +76,10 @@ def cancellation() -> Iterator[None]:
 
 @contextlib.contextmanager
 def _reaper() -> Iterator[None]:
+    """Make this process the reaper of its orphaned descendants."""
     libc = ctypes.CDLL(None, use_errno=True)
     previous = ctypes.c_int()
+    # prctl option 36 is PR_SET_CHILD_SUBREAPER and option 37 is PR_GET_CHILD_SUBREAPER.
     if libc.prctl(37, ctypes.byref(previous), 0, 0, 0) or libc.prctl(36, 1, 0, 0, 0):
         raise OSError(ctypes.get_errno(), "could not enable helper child reaping")
     try:
@@ -83,6 +89,7 @@ def _reaper() -> Iterator[None]:
 
 
 def _discover(owned: dict[int, int], leader: int) -> dict[int, processes.Stat]:
+    """Add the children and group members of the owned processes and return those that exist."""
     running = processes.table()
     leader_matches = leader not in owned or (
         leader in running and running[leader].start_ticks == owned[leader]
@@ -135,6 +142,7 @@ def _cleanup(
     leader: int | None = None,
     hold_leader: bool = False,
 ) -> dict:
+    """Stop the processes of a stage with SIGTERM, then SIGKILL, and report the survivors."""
     leader = child.pid if child is not None else leader
     assert leader is not None
     started = time.monotonic()
@@ -189,7 +197,7 @@ def _cleanup(
 
 
 def active(record: dict) -> dict[int, int]:
-    """Find recorded helper processes whose boot and start tick still match."""
+    """Recorded processes of a stage that still run in the current boot."""
     if record.get("boot_id") != processes.boot_id():
         return {}
     running = processes.table()
@@ -203,7 +211,7 @@ def active(record: dict) -> dict[int, int]:
 
 
 def recover(path: Path) -> dict:
-    """Stop helpers observed before controller death using persisted Linux identities."""
+    """Stop the processes left by an interrupted stage command and record the cleanup."""
     record = json.loads(path.read_text())
     owned = {int(pid): ticks for pid, ticks in record.get("processes", {}).items()}
     owned.setdefault(record["pid"], -1)
@@ -229,7 +237,7 @@ def recover(path: Path) -> dict:
 
 
 def cancel(child: subprocess.Popen, *, stage: str, evidence: Path) -> dict:
-    """Stop a child started in its own session, and every descendant it left, then record it."""
+    """Stop a child and its descendants and record the cancellation."""
     owned: dict[int, int] = {}
     with _reaper():
         cleanup = _cleanup(
@@ -262,13 +270,22 @@ def run(
     timeout: float | None = None,
     default_timeout: float = 300,
     retain_descendants: bool = False,
+    environ: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Execute one stage. Execution and cleanup have independent finite budgets."""
-    default = seconds("NARWHAL_STAGE_TIMEOUT_SECONDS", default_timeout)
-    override = "NARWHAL_STAGE_" + re.sub(r"[^A-Z0-9]", "_", stage.upper()) + "_TIMEOUT_SECONDS"
-    budget = timeout if timeout is not None else seconds(override, default)
-    grace = seconds("NARWHAL_STAGE_CLEANUP_GRACE_SECONDS", 10)
-    kill = seconds("NARWHAL_STAGE_KILL_GRACE_SECONDS", 5)
+    """Run a stage command under a supervisor with a time budget and return its result.
+
+    The budget is `timeout`, or else the stage time limit variables of `environ`. `environ`
+    also holds the grace periods of the stop, and defaults to the process environment. `env`
+    is the environment of the command.
+    """
+    if timeout is not None:
+        budget = timeout
+    else:
+        default = seconds("NARWHAL_STAGE_TIMEOUT_SECONDS", default_timeout, environ)
+        override = "NARWHAL_STAGE_" + re.sub(r"[^A-Z0-9]", "_", stage.upper()) + "_TIMEOUT_SECONDS"
+        budget = seconds(override, default, environ)
+    grace = seconds("NARWHAL_STAGE_CLEANUP_GRACE_SECONDS", 10, environ)
+    kill = seconds("NARWHAL_STAGE_KILL_GRACE_SECONDS", 5, environ)
     if not math.isfinite(budget) or budget <= 0:
         raise ValueError("stage timeout must be finite and positive")
     log = log.resolve()

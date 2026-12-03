@@ -1,4 +1,4 @@
-"""The load balancer and monitoring stages and their live checks."""
+"""Load balancer and monitoring stages of an SSH deployment."""
 
 from __future__ import annotations
 
@@ -28,13 +28,13 @@ if TYPE_CHECKING:
 
 
 class Frontends:
-    """The load balancer and monitoring stages and their live checks."""
+    """Stage actions and live probes of the load balancer and the monitoring stack."""
 
     def __init__(self, deployment: Deployment) -> None:
         self.deployment = deployment
 
     def load_balancer(self, context: StageContext) -> Outcome:
-        """Start HAProxy from `deploy/ha/haproxy.cfg` in front of the pair, and wait for it."""
+        """Start HAProxy in front of the router pair and check that it serves."""
         routers = pair(self.deployment.env)
         host = self.deployment.owner("load-balancer")
         env, remote_dir, _ = self.deployment.package_of(context)
@@ -111,7 +111,7 @@ class Frontends:
         )
 
     def monitoring(self, context: StageContext) -> Outcome:
-        """Start Prometheus and Grafana on the primary router's host, from the host image."""
+        """Start the monitoring stack on the host of the primary router."""
         from ....observability.stack.start.stack import PROJECT_LABEL, project_name
 
         values = settings(self.deployment.env)
@@ -136,13 +136,11 @@ class Frontends:
             if sidecar:
                 address = urlsplit(sidecar)
                 args += ["--sidecar-url", f"{address.scheme}://{address.netloc}"]
-        # Every setting goes on the command line, so the stack takes the run's inputs.
         listeners = " ".join(
             f"{name}="
             f"{shlex.quote(self.deployment.env.get(name) or MONITORING_DEFAULTS.get(name, ''))}"
             for name in MONITORING
         )
-        # A pair passes its load balancer above; the only router serves its own targets: clear it.
         listeners += " NARWHAL_TARGETS_URL="
         env, _, _ = self.deployment.package_of(context)
         output = self.deployment.step(
@@ -152,7 +150,6 @@ class Frontends:
             "start the monitoring stack",
             f"env {listeners} " + shlex.join(args),
             workdir=False,
-            # The listener checks name the process on a port, which needs the host's PIDs.
             pid_host=True,
         )
         for line in output.splitlines():
@@ -176,7 +173,7 @@ class Frontends:
         return Outcome({"monitoring_identity": identity}, ())
 
     def balancer_running(self, instance: str, recorded: Any) -> Any:
-        """Return the HAProxy container, while it runs from the recorded start."""
+        """Recorded load balancer identity when its container still runs."""
         return self.deployment.engine_stages.container_state(
             self.deployment.live_ssh(),
             self.deployment.host(recorded["host"]),
@@ -185,7 +182,7 @@ class Frontends:
         )
 
     def monitoring_running(self, instance: str, recorded: Any) -> Any:
-        """Return the monitoring stack's containers, while each recorded one still runs."""
+        """Recorded monitoring identity when every container still runs."""
         containers = " ".join(shlex.quote(cid) for cid in recorded["containers"].values())
         output = self.deployment.live_ssh().run(
             self.deployment.host(recorded["host"]),

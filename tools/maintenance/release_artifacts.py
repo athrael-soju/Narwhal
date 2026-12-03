@@ -1,20 +1,4 @@
-"""Write the release manifest, and package, stamp, check and push the release's Helm chart.
-
-The release workflow and `make release-dry-run` run these commands.
-
-- `image-digest` prints the registry digest of an image docker pushed.
-- `published` prints the digest a tag already names, or nothing, so a retried release never
-  moves a tag. `--revision` refuses an image built from another commit.
-- `manifest` writes the `narwhal.release-manifest`: the built images, the upstream images
-  `release_manifest.UPSTREAM` pins, and the chart once it is pushed.
-- `package` and `verify` package the narwhal chart at the manifest's version and check it.
-- `push-chart` pushes one package and prints its digest.
-- `check-pushed` refuses an image, chart or manifest that an earlier attempt pushed and that
-  differs from this run's build, before the sign job signs.
-
-`manifest` needs `narwhal-inference` installed in the Python that runs it. The other commands
-need only the standard library, docker with buildx, and helm.
-"""
+"""Release manifest writing, and packaging, stamping, checking and pushing of the Helm charts."""
 
 from __future__ import annotations
 
@@ -29,6 +13,10 @@ import tempfile
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+
+DESCRIPTION = (
+    "Write the release manifest, and package, verify and push the Helm charts of a release."
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "src") not in sys.path:
@@ -61,22 +49,21 @@ _INDEX_TYPES = (
 
 
 def checked_version(value: str) -> str:
+    """Release version, checked to be MAJOR.MINOR.PATCH."""
     if not VERSION.fullmatch(value):
         raise ValueError(f"release version {value!r} is not MAJOR.MINOR.PATCH")
     return value
 
 
 def checked_image(value: str) -> str:
+    """Image reference, checked to be pinned by digest."""
     if not IMAGE.fullmatch(value):
         raise ValueError(f"image {value!r} is not <repository>@sha256:<64 hex digits>")
     return value
 
 
 def _value_lines(text: str) -> dict[tuple[str, ...], list[int]]:
-    """Return the line numbers of each mapping key in `text`, by key path.
-
-    `text` is block-style YAML with two-space indents and no flow mapping spanning lines.
-    """
+    """Line numbers of each key path in a values.yaml text."""
     found: dict[tuple[str, ...], list[int]] = {}
     stack: list[tuple[int, str]] = []
     for number, line in enumerate(text.splitlines()):
@@ -92,6 +79,7 @@ def _value_lines(text: str) -> dict[tuple[str, ...], list[int]]:
 
 
 def _line(text: str, path: tuple[str, ...]) -> int:
+    """Line number of the only occurrence of a key path in a values.yaml text."""
     lines = _value_lines(text).get(path, [])
     if len(lines) != 1:
         raise ValueError(f"values.yaml has no single {'.'.join(path)} line")
@@ -99,7 +87,7 @@ def _line(text: str, path: tuple[str, ...]) -> int:
 
 
 def stamp_values(text: str, images: Mapping[tuple[str, ...], str]) -> str:
-    """Return values.yaml with each image default in `images` set, by key path."""
+    """Text of a values.yaml with the given image references written at their key paths."""
     lines = text.splitlines(keepends=True)
     for path, image in images.items():
         checked_image(image)
@@ -111,13 +99,14 @@ def stamp_values(text: str, images: Mapping[tuple[str, ...], str]) -> str:
 
 
 def stamped_image(text: str, path: tuple[str, ...] = ("images", "narwhal")) -> str:
-    """Return the image default at `path` in a narwhal chart's values.yaml."""
+    """Image reference at a key path of a values.yaml text."""
     match = _KEY.match(text.splitlines()[_line(text, path)])
     assert match is not None
     return match[3].strip().strip('"')
 
 
 def stamps(manifest: Manifest) -> dict[tuple[str, ...], str]:
+    """Image reference of the manifest for each key path of the chart's values.yaml."""
     found = {path: manifest.reference(name) for path, name in STAMPS.items()}
     found.update(
         {("images", "engines", name): image.reference for name, image in manifest.engines.items()}
@@ -126,7 +115,7 @@ def stamps(manifest: Manifest) -> dict[tuple[str, ...], str]:
 
 
 def package(manifest: Manifest, out: Path, helm: str = "helm") -> dict[str, Path]:
-    """Package each chart at the manifest's version."""
+    """Package each chart at the version of the manifest, with its images stamped in the values."""
     version = checked_version(manifest.version)
     out.mkdir(parents=True, exist_ok=True)
     packages = {}
@@ -159,6 +148,7 @@ def package(manifest: Manifest, out: Path, helm: str = "helm") -> dict[str, Path
 
 
 def member(archive: Path, name: str) -> str:
+    """Text of one file in a chart archive."""
     with tarfile.open(archive) as stream:
         found = stream.extractfile(name)
         if found is None:
@@ -167,6 +157,7 @@ def member(archive: Path, name: str) -> str:
 
 
 def chart_field(text: str, field: str) -> str:
+    """Value of a top-level field of a Chart.yaml text."""
     found = re.findall(CHART_FIELD.format(field), text)
     if len(found) != 1:
         raise ValueError(f"Chart.yaml has no single {field}")
@@ -174,7 +165,7 @@ def chart_field(text: str, field: str) -> str:
 
 
 def verify(directory: Path, manifest: Manifest) -> None:
-    """Check each package in `directory`."""
+    """Check that the chart archives carry the version, the images and the generated files."""
     version = checked_version(manifest.version)
     for name in CHARTS:
         archive = directory / f"{name}-{version}.tgz"
@@ -201,7 +192,7 @@ def verify(directory: Path, manifest: Manifest) -> None:
 
 
 def repository(reference: str) -> str:
-    """Return `reference` without its tag."""
+    """Repository of a tagged image reference."""
     name, _, tail = reference.rpartition("/")
     if ":" not in tail:
         raise ValueError(f"image {reference!r} has no tag")
@@ -209,7 +200,7 @@ def repository(reference: str) -> str:
 
 
 def image_digest(reference: str, docker: str = "docker") -> str:
-    """Return the registry digest of `reference` after docker pushed it."""
+    """Registry digest of a pushed image in the local Docker store."""
     inspected = subprocess.run(
         [docker, "image", "inspect", "--format", "{{json .RepoDigests}}", reference],
         check=True,
@@ -228,10 +219,7 @@ def image_digest(reference: str, docker: str = "docker") -> str:
 
 
 def published(reference: str, revision: str | None = None, docker: str = "docker") -> str:
-    """Return the registry digest the tag `reference` names, or "" when the registry holds none.
-
-    With `revision`, refuse an image whose revision label names another commit.
-    """
+    """Digest already named by a tag in its registry, or an empty string when the tag is absent."""
     repository(reference)
     command = [docker, "buildx", "imagetools", "inspect", reference, "--format"]
     found = subprocess.run([*command, "{{json .Manifest}}"], capture_output=True, text=True)
@@ -262,7 +250,7 @@ def published(reference: str, revision: str | None = None, docker: str = "docker
 
 
 def registry_fetch(docker: str = "docker") -> Callable[[str, bool], dict]:
-    """Return a reader of a registry's documents through `docker buildx imagetools inspect`."""
+    """Function that reads the manifest or the configuration of an image from its registry."""
 
     def fetch(reference: str, config: bool) -> dict:
         command = [docker, "buildx", "imagetools", "inspect", reference]
@@ -277,13 +265,14 @@ def registry_fetch(docker: str = "docker") -> Callable[[str, bool], dict]:
 
 
 def _platform(entry: Mapping) -> str:
+    """Platform name of an image index entry."""
     platform = entry.get("platform") or {}
     name = f"{platform.get('os', '')}/{platform.get('architecture', '')}"
     return f"{name}/{platform['variant']}" if platform.get("variant") else name
 
 
 def inspect_image(reference: str, fetch: Callable[[str, bool], dict]) -> Image:
-    """Return the manifest entry of `reference`."""
+    """Manifest entry of an image, with the manifest and configuration digests of each platform."""
     checked_image(reference)
     repo = reference.split("@", 1)[0]
     if ":" in repo.rsplit("/", 1)[-1]:
@@ -310,10 +299,7 @@ def inspect_image(reference: str, fetch: Callable[[str, bool], dict]) -> Image:
 
 
 def tested_engines() -> dict[str, str]:
-    """Each backend's tested engine image, from the backends the installed package registers.
-
-    A package that registers too few backends stops the tool before it writes a short manifest.
-    """
+    """Tested engine image of each engine backend declared in pyproject.toml."""
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     declared = set(project["entry-points"][backends.GROUP])
     missing = sorted(declared - set(backends.names()))
@@ -335,7 +321,7 @@ def write_manifest(
     fetch: Callable[[str, bool], dict],
     charts: Mapping[str, str] | None = None,
 ) -> Manifest:
-    """Return the manifest of release `version`."""
+    """Release manifest of the built, upstream and tested engine images and the pushed charts."""
     checked_version(version)
     if set(built) != set(release_manifest.BUILT):
         raise ValueError(f"name the built images {', '.join(release_manifest.BUILT)}, each once")
@@ -349,12 +335,11 @@ def write_manifest(
         name: inspect_image(reference, fetch) for name, reference in tested_engines().items()
     }
     manifest = Manifest(version, images, found, engines)
-    # Parse what is written, so a release never attaches a manifest a deploy refuses.
     return release_manifest.parse(manifest.encode(), charts=bool(charts))
 
 
 def push_chart(archive: Path, remote: str, helm: str = "helm", plain_http: bool = False) -> str:
-    """Push one chart package to an OCI registry and return its manifest digest."""
+    """Push a chart archive to an OCI registry and return its digest."""
     if not remote.startswith("oci://"):
         raise ValueError(f"chart remote {remote!r} is not oci://")
     result = subprocess.run(
@@ -377,7 +362,7 @@ def check_pushed(
     held: bytes | None = None,
     read: Callable[[str], str] = published,
 ) -> None:
-    """Refuse to sign unless the registry, the manifest and the release hold this run's build."""
+    """Check that the registry, the manifest and the GitHub release hold the build of this run."""
     if set(built) != set(release_manifest.BUILT) or set(charts) != set(CHARTS):
         raise ValueError(
             f"name the built images {', '.join(release_manifest.BUILT)} and the charts "
@@ -424,10 +409,12 @@ def check_pushed(
 
 
 def read_manifest(path: Path, *, charts: bool = False) -> Manifest:
+    """Release manifest parsed from a file."""
     return release_manifest.parse(path.read_bytes(), charts=charts)
 
 
 def _pairs(values: Sequence[str], what: str) -> dict[str, str]:
+    """References by name from repeated NAME=REFERENCE options."""
     found = {}
     for value in values:
         name, separator, reference = value.partition("=")
@@ -438,40 +425,155 @@ def _pairs(values: Sequence[str], what: str) -> dict[str, str]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    """Run one release artifact command."""
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     commands = parser.add_subparsers(dest="command", required=True)
-    digest = commands.add_parser("image-digest", help="print a pushed image's digest")
-    digest.add_argument("reference")
-    held = commands.add_parser("published", help="print the digest a tag already names")
-    held.add_argument("reference")
-    held.add_argument("--revision")
-    write = commands.add_parser("manifest", help="write the release manifest")
-    write.add_argument("--version", required=True)
-    write.add_argument("--image", action="append", default=[], metavar="NAME=REFERENCE")
-    write.add_argument("--chart", action="append", default=[], metavar="NAME=REFERENCE")
-    write.add_argument("--docker", default="docker")
-    write.add_argument("--out", type=Path, required=True)
-    for name in ("package", "verify"):
-        command = commands.add_parser(name, help=f"{name} the chart package")
-        command.add_argument("--manifest", type=Path, required=True)
-        command.add_argument("--helm", default="helm")
-        if name == "package":
-            command.add_argument("--out", type=Path, required=True)
-        else:
-            command.add_argument("directory", type=Path)
-    push = commands.add_parser("push-chart", help="push a chart package and print its digest")
-    push.add_argument("archive", type=Path)
-    push.add_argument("remote")
-    push.add_argument("--helm", default="helm")
-    push.add_argument("--plain-http", action="store_true")
-    pushed = commands.add_parser(
-        "check-pushed", help="refuse a pushed artifact that differs from this run's build"
+    described = "Print the registry digest of a pushed image in the local Docker store."
+    digest = commands.add_parser("image-digest", help=described, description=described)
+    digest.add_argument(
+        "reference",
+        help="tagged reference of the image",
     )
-    pushed.add_argument("--version", required=True)
-    pushed.add_argument("--manifest", type=Path, required=True)
-    pushed.add_argument("--image", action="append", default=[], metavar="NAME=REFERENCE")
-    pushed.add_argument("--chart", action="append", default=[], metavar="NAME=REFERENCE")
-    pushed.add_argument("--held", type=Path, metavar="FILE", help="the release's manifest")
+    described = (
+        "Print the digest that a tag names in its registry, or an empty line when the tag is "
+        "absent."
+    )
+    held = commands.add_parser("published", help=described, description=described)
+    held.add_argument(
+        "reference",
+        help="tagged reference to read from its registry",
+    )
+    held.add_argument(
+        "--revision",
+        help="revision label that an image under the tag must carry. The command "
+        "fails when the label differs",
+    )
+    described = (
+        "Write the release manifest of the built, upstream and tested engine images and the "
+        "pushed charts."
+    )
+    write = commands.add_parser("manifest", help=described, description=described)
+    write.add_argument(
+        "--version",
+        required=True,
+        help="release version, as MAJOR.MINOR.PATCH",
+    )
+    write.add_argument(
+        "--image",
+        action="append",
+        default=[],
+        metavar="NAME=REFERENCE",
+        help="name and reference of one built image. Repeat it for each built image",
+    )
+    write.add_argument(
+        "--chart",
+        action="append",
+        default=[],
+        metavar="NAME=REFERENCE",
+        help="name of one pushed chart and its reference, as <reference>@<digest>. "
+        "Repeat it for each chart",
+    )
+    write.add_argument(
+        "--docker",
+        default="docker",
+        help="Docker command that reads the images from their registries (default: %(default)s)",
+    )
+    write.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="file that receives the manifest",
+    )
+    chart_commands = {
+        "package": "Package each chart at the version of the manifest, with the images of the "
+        "manifest stamped in its values, and print the path of each archive.",
+        "verify": "Check that the chart archives in a directory carry the version, the images and "
+        "the generated files of the manifest.",
+    }
+    for name, described in chart_commands.items():
+        command = commands.add_parser(name, help=described, description=described)
+        command.add_argument(
+            "--manifest",
+            type=Path,
+            required=True,
+            help="release manifest file",
+        )
+        if name == "package":
+            command.add_argument(
+                "--helm",
+                default="helm",
+                help="helm command (default: %(default)s)",
+            )
+            command.add_argument(
+                "--out",
+                type=Path,
+                required=True,
+                help="directory that receives the chart archives",
+            )
+        else:
+            command.add_argument(
+                "directory",
+                type=Path,
+                help="directory of the chart archives",
+            )
+    described = "Push a chart archive to an OCI registry and print its digest."
+    push = commands.add_parser("push-chart", help=described, description=described)
+    push.add_argument(
+        "archive",
+        type=Path,
+        help="chart archive to push",
+    )
+    push.add_argument(
+        "remote",
+        help="registry location that receives the chart, as oci://<registry>/<path>",
+    )
+    push.add_argument(
+        "--helm",
+        default="helm",
+        help="helm command (default: %(default)s)",
+    )
+    push.add_argument(
+        "--plain-http",
+        action="store_true",
+        help="push over plain HTTP",
+    )
+    described = (
+        "Check that the registry, the manifest and the GitHub release hold the build of this run."
+    )
+    pushed = commands.add_parser("check-pushed", help=described, description=described)
+    pushed.add_argument(
+        "--version",
+        required=True,
+        help="release version, as MAJOR.MINOR.PATCH",
+    )
+    pushed.add_argument(
+        "--manifest",
+        type=Path,
+        required=True,
+        help="release manifest file that this run wrote",
+    )
+    pushed.add_argument(
+        "--image",
+        action="append",
+        default=[],
+        metavar="NAME=REFERENCE",
+        help="name of one built image and its reference, as "
+        "<repository>@sha256:<hex>. Repeat it for each built image",
+    )
+    pushed.add_argument(
+        "--chart",
+        action="append",
+        default=[],
+        metavar="NAME=REFERENCE",
+        help="name of one chart and its reference, as <repository>@sha256:<hex>. "
+        "Repeat it for each chart",
+    )
+    pushed.add_argument(
+        "--held",
+        type=Path,
+        metavar="FILE",
+        help="copy of the release manifest that the GitHub release holds",
+    )
     args = parser.parse_args()
     try:
         if args.command == "image-digest":

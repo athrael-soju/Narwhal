@@ -1,10 +1,4 @@
-"""Write the narwhal chart's generated files: the NarwhalFleet CRD, templates and dashboard.
-
-Run it after changing the schema in `src/narwhal/deployment/spec/fleet_resource/`, the gate kinds
-or model volume name in `kubernetes_objects.py`, or the dashboard in
-`src/narwhal/observability/stack/grafana-narwhal.json`. With `--check` it changes nothing and
-exits 1 when a chart file differs from what it renders. The unit suite runs that check.
-"""
+"""Generator of the NarwhalFleet CRD, the Helm templates and the dashboard in the narwhal chart."""
 
 from __future__ import annotations
 
@@ -23,6 +17,11 @@ from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.deployment.spec.fleet_resource import patterns as fleet_resource_patterns
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 
+DESCRIPTION = (
+    "Write the generated files of the narwhal chart: the NarwhalFleet CRD, two Helm templates and "
+    "the Grafana dashboard."
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / "deploy/helm/narwhal"
 SOURCE = "src/narwhal/deployment/spec/fleet_resource/schema.py"
@@ -35,17 +34,18 @@ CRD_HEADER = (
     "the tool."
 )
 _PLAIN_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*")
-# Plain keys YAML 1.1 reads as booleans or null.
 _RESERVED = {"y", "n", "yes", "no", "on", "off", "true", "false", "null"}
 
 
 def _key(key: str) -> str:
+    """YAML form of a mapping key, quoted when YAML would read it as another type."""
     if _PLAIN_KEY.fullmatch(key) and key.lower() not in _RESERVED:
         return key
     return json.dumps(key)
 
 
 def _scalar(value: Any) -> str:
+    """YAML form of a scalar or an empty collection."""
     if value is True:
         return "true"
     if value is False:
@@ -62,7 +62,7 @@ def _scalar(value: Any) -> str:
 
 
 def yaml_lines(value: Any, indent: int = 0) -> list[str]:
-    """Block-style YAML for a document of mappings, lists, strings, integers and booleans."""
+    """Block-style YAML lines of a value."""
     pad = " " * indent
     lines: list[str] = []
     if isinstance(value, dict) and value:
@@ -86,12 +86,12 @@ def yaml_lines(value: Any, indent: int = 0) -> list[str]:
 
 
 def crd_template() -> str:
-    """Return the chart's `crds/` file: `fleet_resource.crd()` as plain YAML."""
+    """NarwhalFleet CRD file of the chart."""
     return "\n".join([CRD_HEADER, *yaml_lines(fleet_resource_crd.crd())]) + "\n"
 
 
 def group_template() -> str:
-    """Return the `narwhal.group` template, which gives a chart `fleet_resource.GROUP`."""
+    """Helm template that defines the API group of the NarwhalFleet resource."""
     return (
         f"{HEADER}\n"
         "{{/* The API group of the NarwhalFleet resource, and of every label and annotation "
@@ -101,11 +101,12 @@ def group_template() -> str:
 
 
 def _define(name: str, value: str) -> str:
+    """Helm named template that holds one value."""
     return f'{{{{- define "{name}" -}}}}{value}{{{{- end -}}}}'
 
 
 def fleet_template() -> str:
-    """Return the `narwhal.fleet.*` templates that the chart's RBAC, monitoring and policy share."""
+    """Helm template that defines the fleet resource names and the admission rule values."""
     patterns = {
         "narwhal.fleet.hostPathRefused": fleet_resource_patterns.HOST_PATH_REFUSED,
         "narwhal.fleet.normalisedPath": fleet_resource_patterns.NORMALISED,
@@ -151,16 +152,20 @@ FILES: dict[Path, Callable[[], str]] = {
 
 
 def stale() -> list[Path]:
-    """Return the generated files that differ from what the schema renders."""
+    """Generated chart files that differ from their source."""
     return [
         path for path, render in FILES.items() if not path.is_file() or path.read_text() != render()
     ]
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    """Write the stale chart files, or report them with --check."""
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
-        "--check", action="store_true", help="exit 1 when a file differs, and change nothing"
+        "--check",
+        action="store_true",
+        help="print each file that differs from its source and exit 1 when there is one. Writes "
+        "no file",
     )
     args = parser.parse_args(argv)
     paths = stale()

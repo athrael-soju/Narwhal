@@ -1,4 +1,4 @@
-"""Check a first-token calibration document against the fleet and its running engines."""
+"""First-token calibration evidence and its checks against the fleet."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ from ..engines.engine_key import EngineKey
 from ..engines.validation import validation_pairs
 from .generation import read_generation
 
-# An SGLang decode leg that asks for one output token near the context limit gets none.
 MIN_OUTPUT_TOKENS = 2
 MIN_SAMPLES_PER_GROUP = 100
 
@@ -27,7 +26,7 @@ EngineLabel = Literal["measured", "reused"]
 
 
 def group_key(row: Any) -> tuple[str, str, int] | None:
-    """Return a group or attempt row's producer, consumer and target input tokens."""
+    """Producer, consumer and target input length of a calibration row, or None if malformed."""
     if not isinstance(row, dict):
         return None
     source = row.get("producer")
@@ -39,7 +38,7 @@ def group_key(row: Any) -> tuple[str, str, int] | None:
 
 
 def is_finite(value: Any) -> TypeGuard[float]:
-    """Return whether `value` is a finite number and not a boolean."""
+    """Whether a value is a finite number."""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -48,6 +47,7 @@ CANDIDATE_PAD_S = 0.5
 
 
 def candidate_deadline(samples: list[float]) -> tuple[float, float, float]:
+    """The p99, the maximum and the candidate first-token deadline of completed timings."""
     if not samples or any(not math.isfinite(value) or value < 0 for value in samples):
         raise ValueError("candidate deadline requires finite completed timings")
     ordered = sorted(samples)
@@ -62,7 +62,7 @@ def evidence_problems(
     *,
     engines: Sequence[EngineSpec] | None = None,
 ) -> list[str]:
-    """Return why `document` does not calibrate `engines`, the configured fleet by default."""
+    """Problems that stop a calibration document from covering the engines of the fleet."""
     engines = cfg.engines if engines is None else engines
     problems: list[str] = []
     if document.get("schema") != SCHEMA or document.get("schema_version") != 1:
@@ -235,6 +235,8 @@ def _status(engines: Mapping[str, EngineLabel]) -> EngineLabel:
 
 @dataclass(frozen=True)
 class CalibrationCheck:
+    """Result of checking the first-token calibration against the running engines."""
+
     status: Literal["uncalibrated", "rejected", "measured", "reused"]
     problems: tuple[str, ...] = ()
     path: Path | None = None
@@ -245,12 +247,14 @@ class CalibrationCheck:
     longest_input_tokens: int | None = None
 
     def at_starts(self, starts: Mapping[str, float]) -> CalibrationCheck:
+        """Copy of the check that marks engines restarted since capture as reused."""
         if not self.engines:
             return self
         engines = {**self.engines, **_labels(self.process_starts, starts)}
         return replace(self, status=_status(engines), engines=engines)
 
     def view(self) -> dict[str, Any]:
+        """Status, capture time, candidate deadline and engine labels for a report."""
         return {
             "status": self.status,
             "captured_at_unix": self.captured_at_unix,
@@ -259,6 +263,7 @@ class CalibrationCheck:
         }
 
     def summary(self, deadline_s: float) -> str:
+        """One-line summary of the calibration against the configured deadline."""
         limits = f"candidate {self.candidate_deadline_s:.3f}s, deadline {deadline_s:g}s"
         reused = [iid for iid, label in self.engines.items() if label == "reused"]
         if reused:
@@ -277,7 +282,7 @@ async def verify_calibration(
     transport: httpx.AsyncBaseTransport | None = None,
     key: EngineKey | None = None,
 ) -> CalibrationCheck:
-    """Check the calibration file against `engines`, the configured fleet by default."""
+    """Check of the fleet's calibration file against the fleet and the running engines."""
     engines = cfg.engines if engines is None else engines
     path = cfg.first_token_calibration_path
     if path is None:

@@ -1,4 +1,4 @@
-"""Define the stage graphs of `narwhal deploy run --target local`."""
+"""Stage graphs of the local target, for launched engines and for engines that start directly."""
 
 from __future__ import annotations
 
@@ -8,9 +8,14 @@ from ..deployment.pipeline import deploy_graph
 from ..deployment.pipeline.graph import INPUT, LIVE, Fact, Rerun, Scope, Stage, StageGraph
 
 PACKAGE_SECTION = "Writing the run's files"
-PACKAGE_PAGE = "cli/Dev.md#writing-the-runs-files"
 VERIFY_SECTION = "Verifying the fleet"
-VERIFY_PAGE = "cli/Dev.md#verifying-the-fleet"
+LAUNCHED_PAGE = "reference/stages.md#engines-that-the-launcher-starts"
+DIRECT_PAGE = "reference/stages.md#engines-that-start-directly"
+TROUBLESHOOTING = {
+    "engine-start": "troubleshooting/local.md#engine-start-fails",
+    "router-start": "troubleshooting/local.md#router-start-fails",
+    "verify": "troubleshooting/local.md#verify-fails",
+}
 
 RUN = deploy_graph.WORKSTATION
 ENGINE = deploy_graph.ENGINE
@@ -25,11 +30,17 @@ _DEPLOY_FACTS = {fact.name: fact for fact in deploy_graph.FACTS}
 
 
 def _stage(
-    name: str, scope: str, after: tuple[str, ...] = (), produces: tuple[str, ...] = ()
+    name: str,
+    scope: str,
+    page: str,
+    after: tuple[str, ...] = (),
+    produces: tuple[str, ...] = (),
 ) -> Stage:
+    """Deploy stage of that name, with the scope, order and recovery page of the local target."""
     return replace(
         _DEPLOY_STAGES[name],
         scope=scope,
+        page=TROUBLESHOOTING.get(name, page),
         after=after,
         produces=produces,
         reusable=False,
@@ -38,7 +49,7 @@ def _stage(
 
 
 def _shared(name: str, stages: tuple[Stage, ...], scope: str | None = None) -> Fact:
-    """Return a deployment fact whose rules name only the given stages, in `scope` if given."""
+    """Deploy fact of that name, with only the reruns of the local stages."""
     fact = _DEPLOY_FACTS[name]
     names = {stage.name for stage in stages}
     return replace(
@@ -48,17 +59,23 @@ def _shared(name: str, stages: tuple[Stage, ...], scope: str | None = None) -> F
     )
 
 
-def _package() -> Stage:
-    """Return the fact for the run's fleet file and each engine's launch record."""
-    return Stage("package", RUN, PACKAGE_SECTION, PACKAGE_PAGE)
+def _package(page: str) -> Stage:
+    return Stage("package", RUN, PACKAGE_SECTION, page)
 
 
 def _verify() -> Stage:
-    return Stage("verify", RUN, VERIFY_SECTION, VERIFY_PAGE, ("router-start",), ("verification",))
+    return Stage(
+        "verify",
+        RUN,
+        VERIFY_SECTION,
+        TROUBLESHOOTING["verify"],
+        ("router-start",),
+        ("verification",),
+    )
 
 
 def _verified(what: str) -> Fact:
-    """Return the fact for the verification `verify` recorded."""
+    """Fact that reruns `verify` when the verified router restarted or is no longer ready."""
     return Fact(
         "verification",
         LIVE,
@@ -70,12 +87,13 @@ def _verified(what: str) -> Fact:
 
 
 def _router_restarted(stages: tuple[Stage, ...]) -> Fact:
-    """Return the fact for a router restart."""
+    """Fact for a restarted router, which also reruns `verify`."""
     fact = _shared("router_identity", stages, scope=RUN)
     return replace(fact, reruns=(*fact.reruns, Rerun("verify")))
 
 
 def _inputs(files: str) -> tuple[Fact, ...]:
+    """Input facts whose change reruns every stage from `package` onward."""
     return (
         Fact(
             "instance",
@@ -98,7 +116,7 @@ def _inputs(files: str) -> tuple[Fact, ...]:
             INPUT,
             RUN,
             "Engine API key",
-            "The key that the fleet's `engine.engine_api_key_env` names, or "
+            "The key in the fleet's `engine.engine_api_key_env` variable, or "
             "`NARWHAL_ENGINE_API_KEY`, as an HMAC under the run directory's `run.salt`",
             (Rerun("package", onward=True),),
         ),
@@ -106,7 +124,7 @@ def _inputs(files: str) -> tuple[Fact, ...]:
 
 
 def _engines_restarted(reruns: tuple[Rerun, ...]) -> Fact:
-    """Return the fact for engine restarts."""
+    """Fact for an engine process that restarted."""
     return replace(
         _DEPLOY_FACTS["engine_identity"],
         scope=RUN,
@@ -117,22 +135,22 @@ def _engines_restarted(reruns: tuple[Rerun, ...]) -> Fact:
 
 
 LAUNCHED_STAGES = (
-    _package(),
-    _stage("engine-prepare", ENGINE, ("package",), ("launch",)),
-    _stage("engine-check", ENGINE, ("engine-prepare",)),
-    _stage("engine-start", RUN, ("engine-check",), ("engine_identity",)),
-    _stage("attest-capture", ENGINE, ("engine-start",), ("binding", "engine_contract")),
-    _stage("sidecar-start", ENGINE, ("attest-capture",), ("sidecar_identity",)),
-    _stage("finalize-fleet", RUN, ("sidecar-start",)),
-    _stage("profile", RUN, ("finalize-fleet",)),
-    _stage("router-start", RUN, ("profile",), ("router_identity",)),
+    _package(LAUNCHED_PAGE),
+    _stage("engine-prepare", ENGINE, LAUNCHED_PAGE, ("package",), ("launch",)),
+    _stage("engine-check", ENGINE, LAUNCHED_PAGE, ("engine-prepare",)),
+    _stage("engine-start", RUN, LAUNCHED_PAGE, ("engine-check",), ("engine_identity",)),
+    _stage(
+        "attest-capture", ENGINE, LAUNCHED_PAGE, ("engine-start",), ("binding", "engine_contract")
+    ),
+    _stage("sidecar-start", ENGINE, LAUNCHED_PAGE, ("attest-capture",), ("sidecar_identity",)),
+    _stage("finalize-fleet", RUN, LAUNCHED_PAGE, ("sidecar-start",)),
+    _stage("profile", RUN, LAUNCHED_PAGE, ("finalize-fleet",)),
+    _stage("router-start", RUN, LAUNCHED_PAGE, ("profile",), ("router_identity",)),
     _verify(),
 )
 
 LAUNCHED_FACTS = (
     *_inputs("`instance.json`, `template.json`, `fleet.json` and `engine-launch.json`"),
-    # A launch directory starts one engine once. When its engine has stopped, or another
-    # engine of the fleet needs a fresh directory, dev prepares and checks the engine again.
     Fact(
         "launch",
         LIVE,
@@ -141,7 +159,6 @@ LAUNCHED_FACTS = (
         "The launch directory and the SHA-256 of its `launch.json`",
         (Rerun("engine-check"), Rerun("engine-start")),
     ),
-    # Readmission to a running router is a deployment step. Dev reruns what it ran before.
     _engines_restarted(
         tuple(
             rerun
@@ -160,10 +177,10 @@ LAUNCHED_FACTS = (
 )
 
 DIRECT_STAGES = (
-    _package(),
-    _stage("engine-start", RUN, ("package",), ("engine_identity",)),
-    _stage("profile", RUN, ("engine-start",)),
-    _stage("router-start", RUN, ("profile",), ("router_identity",)),
+    _package(DIRECT_PAGE),
+    _stage("engine-start", RUN, DIRECT_PAGE, ("package",), ("engine_identity",)),
+    _stage("profile", RUN, DIRECT_PAGE, ("engine-start",)),
+    _stage("router-start", RUN, DIRECT_PAGE, ("profile",), ("router_identity",)),
     _verify(),
 )
 

@@ -1,4 +1,4 @@
-"""A router lease on a `coordination.k8s.io` Lease, for a router pair on Kubernetes."""
+"""Router lease held on a Kubernetes Lease object."""
 
 from __future__ import annotations
 
@@ -22,31 +22,36 @@ from .lease import DEFAULT_SAFETY_MARGIN_S, FENCE_CLOCK, LeaseError, LeaseRecord
 log = logging.getLogger("narwhal.kubernetes_lease")
 
 FIELD_MANAGER = "narwhal-router"
-# One quick retry. A request that waits out a long backoff only delays a fence it cannot prevent.
 BACKOFF = k.Backoff(base_s=0.1, cap_s=0.5, attempts=2)
+# leaseDurationSeconds is an int32 in the Kubernetes API.
 MAX_DURATION_S = 2**31 - 1
 RELEASED = f"{API_GROUP}/released-by"
-# For the fleet controller to report. No router reads it, and a release removes it.
 HELD = f"{API_GROUP}/held-engines"
 STAMPS_KEPT = 32
 _NAME = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
 
 
 class LeaseClient(Protocol):
-    """The verbs a Lease needs: `kubernetes_api.ApiClient` in a pod."""
+    """Kubernetes API operations used by the lease."""
 
     def get(
         self, kind: k.Kind, name: str, *, namespace: str | None = None
-    ) -> dict[str, Any] | None: ...
+    ) -> dict[str, Any] | None:
+        """Object by name, or None when it does not exist."""
+        ...
 
-    def create(self, kind: k.Kind, obj: Mapping[str, Any]) -> dict[str, Any]: ...
+    def create(self, kind: k.Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        """Create an object and return it as stored."""
+        ...
 
-    def replace(self, kind: k.Kind, obj: Mapping[str, Any]) -> dict[str, Any]: ...
+    def replace(self, kind: k.Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        """Replace an object and return it as stored."""
+        ...
 
 
 @dataclass(frozen=True)
 class _Seen:
-    """One version of the Lease and the monotonic time this router first read it."""
+    """Lease object as last observed, with the local time of the observation."""
 
     uid: str
     version: str
@@ -59,7 +64,7 @@ class _Seen:
 
 
 def check_settings(name: str, ttl_s: float, safety_margin_s: float) -> None:
-    """Refuse a Lease name or timing a Kubernetes Lease cannot hold."""
+    """Reject a Lease name, TTL or safety margin that a Kubernetes Lease cannot use."""
     if not isinstance(name, str) or len(name) > 253 or not _NAME.fullmatch(name):
         raise ValueError(f"Lease name {name!r} is not a DNS subdomain name")
     if not math.isfinite(ttl_s) or ttl_s <= 0 or ttl_s != int(ttl_s) or ttl_s > MAX_DURATION_S:
@@ -72,7 +77,7 @@ def check_settings(name: str, ttl_s: float, safety_margin_s: float) -> None:
 
 
 def held_engines(lease: Mapping[str, Any] | None) -> dict[str, str]:
-    """Return the engines the Lease's holder keeps out of placement, by why."""
+    """Engines held out by the current lease holder, with the reason for each."""
     meta = (lease or {}).get("metadata") or {}
     spec = (lease or {}).get("spec") or {}
     raw = (meta.get("annotations") or {}).get(HELD)
@@ -97,13 +102,8 @@ def _micro_time(microseconds: int) -> str:
 
 
 class KubernetesLease:
-    """Coordinate one active router through a `coordination.k8s.io` Lease.
+    """Router lease stored in a Kubernetes Lease object."""
 
-    Its methods block on the API server, so call them off the event loop. `valid` never blocks.
-    """
-
-    # A standby may start the pair cold on this Lease: every claim is a conditional update, so
-    # two routers that both find it absent or long expired elect one holder.
     cold_start = True
 
     def __init__(
@@ -148,7 +148,7 @@ class KubernetesLease:
         *,
         safety_margin_s: float = DEFAULT_SAFETY_MARGIN_S,
     ) -> KubernetesLease:
-        """Return the Lease `name` in the pod's namespace, through its ServiceAccount token."""
+        """Lease that reaches the API server with the service account of the pod."""
         check_settings(name, ttl_s, safety_margin_s)
         connection = k.in_cluster()
         timeout_s = min(2.0, max(0.25, (ttl_s - safety_margin_s) / 2))
@@ -159,22 +159,22 @@ class KubernetesLease:
 
     @property
     def owned(self) -> bool:
-        """Return whether this process last claimed or renewed the Lease."""
+        """Whether this router held the lease at its last claim or renewal."""
         return self._owned
 
     def valid(self) -> bool:
-        """Return whether this router may control the fleet now, on its monotonic clock."""
+        """Whether this router holds the lease and may still serve on it."""
         now = self._monotonic_clock()
         return self._owned and self._not_before <= now < self._valid_until
 
     def serving_delay(self) -> float:
-        """Seconds until a held Lease that may hide an unseen holder becomes valid."""
+        """Seconds until the lease of a previous holder has expired for certain."""
         if not self._owned:
             return 0.0
         return max(0.0, self._not_before - self._monotonic_clock())
 
     def read(self) -> LeaseRecord | None:
-        """Read the Lease. Its times are this router's estimate, on its own clock."""
+        """Lease record in the store, or None when the store holds no lease."""
         with self._lock:
             found = self._get()
             if found is None:
@@ -185,7 +185,6 @@ class KubernetesLease:
             return LeaseRecord(seen.epoch, seen.holder, expires, observed)
 
     def _get(self) -> tuple[dict[str, Any], _Seen] | None:
-        """Return the Lease and the version this router has seen, or None when it is absent."""
         try:
             lease = self._client.get(k.LEASE, self.name)
         except (k.KubernetesError, ValueError) as exc:
@@ -193,7 +192,6 @@ class KubernetesLease:
         return None if lease is None else (lease, self._observe(lease))
 
     def _observe(self, lease: Mapping[str, Any]) -> _Seen:
-        """Record the version `lease` is at, and when this router first saw it."""
         meta = lease.get("metadata") or {}
         spec = lease.get("spec") or {}
         holder = spec.get("holderIdentity") or ""
@@ -230,7 +228,7 @@ class KubernetesLease:
         return self._seen
 
     def claim(self) -> bool:
-        """Take the Lease if it is absent, released, or expired on this router's clock."""
+        """Take the lease when it is free, expired or already held by this router."""
         with self._lock:
             try:
                 return self._claim()
@@ -252,7 +250,6 @@ class KubernetesLease:
             and seen.holder
             and now - seen.at < seen.duration_s + self.safety_margin_s
         ):
-            # A live peer on a longer --lease-ttl could let this Lease serve inside its deadline.
             raise LeaseError(
                 f"Lease {self.name} lasts {seen.duration_s:g}s, longer than this router's "
                 f"--lease-ttl {self.ttl_s:g}; run both routers with the same --lease-ttl"
@@ -295,7 +292,6 @@ class KubernetesLease:
     def _take(self, lease: Mapping[str, Any], epoch: int, *, not_before: float) -> bool:
         stamp = self._next_stamp(not_before)
         body = copy.deepcopy(dict(lease))
-        # A held Lease carries no release mark, so a later free version without one is no release.
         annotations = (body.get("metadata") or {}).get("annotations")
         if isinstance(annotations, dict):
             annotations.pop(RELEASED, None)
@@ -324,10 +320,7 @@ class KubernetesLease:
         return True
 
     def renew(self) -> bool:
-        """Keep the Lease, and return whether this router still holds it.
-
-        A failed write returns True while the renew deadline lasts.
-        """
+        """Extend the lease held by this router."""
         with self._lock:
             if not self._live():
                 return False
@@ -375,7 +368,7 @@ class KubernetesLease:
             return self._live()
 
     def release(self) -> None:
-        """Free the Lease after this router stopped controlling the fleet."""
+        """Give up the lease so that another router can claim it at once."""
         with self._lock:
             if not self._owned:
                 return
@@ -414,7 +407,6 @@ class KubernetesLease:
         return spec
 
     def _annotate(self, body: dict[str, Any], epoch: int) -> None:
-        """Write `held` into the Lease `body` that holds `epoch`, or remove a stale value."""
         annotations = body.setdefault("metadata", {}).setdefault("annotations", {})
         if not isinstance(annotations, dict):
             return
@@ -434,7 +426,7 @@ class KubernetesLease:
         self._owned = True
 
     def _confirm(self, stamp: str, epoch: int) -> dict[str, Any] | None:
-        """Read the Lease after a write of unknown outcome: it, if that write landed."""
+        """Lease object when a write with an unknown outcome did take effect, or None."""
         found = self._get()
         if found is None:
             return None
@@ -449,7 +441,6 @@ class KubernetesLease:
         return None
 
     def _reread(self) -> dict[str, Any] | None:
-        """Return the Lease, or None when it cannot be read or is absent."""
         try:
             found = self._get()
         except LeaseError as exc:
@@ -458,6 +449,7 @@ class KubernetesLease:
         return None if found is None else found[0]
 
     def _mine(self, lease: Mapping[str, Any]) -> bool:
+        """Whether a Lease object still names this router as the holder of its epoch."""
         uid = (self._object.get("metadata") or {}).get("uid")
         spec = lease.get("spec") or {}
         return (
@@ -467,7 +459,6 @@ class KubernetesLease:
         )
 
     def _live(self) -> bool:
-        """Whether the renew deadline still holds; past it this router no longer owns the Lease."""
         if self._owned and self._monotonic_clock() < self._valid_until:
             return True
         self._owned = False
@@ -480,10 +471,8 @@ class KubernetesLease:
         return False
 
     def _next_stamp(self, not_before: float = -math.inf) -> str:
-        """Return a MicroTime after every one this router wrote, so each write is a new version."""
         self._stamp_us = max(int(self._wall_clock() * 1_000_000), self._stamp_us + 1)
         stamp = _micro_time(self._stamp_us)
-        # Recorded before the write is sent: a write whose reply is lost keeps its wait.
         self._stamps[stamp] = not_before
         while len(self._stamps) > STAMPS_KEPT:
             self._stamps.popitem(last=False)

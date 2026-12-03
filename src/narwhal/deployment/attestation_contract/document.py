@@ -1,3 +1,5 @@
+"""Attestation document of an engine, derived from its plan, runtime check and captures."""
+
 from __future__ import annotations
 
 import os
@@ -33,12 +35,13 @@ from .evidence import (
 from .pod_engine import PodEngine, require_identity, require_model_files
 
 STARTUP_LOG = "startup.log"
-# Contract fields that shared code derives for every backend. The backend supplies the rest.
 MODEL_FIELDS = ("model_architecture", "kv_heads", "head_size", "hidden_layers")
 
 
 @dataclass(frozen=True)
 class AttestationContext:
+    """Plan, runtime check, live identity and model dimensions passed to an engine backend."""
+
     run: Path
     attempt: Path
     plan: dict
@@ -49,25 +52,28 @@ class AttestationContext:
 
     @property
     def startup_log(self) -> Path:
+        """Path of the startup log saved in the attempt."""
         return self.attempt / STARTUP_LOG
 
     @property
     def native(self) -> bool:
+        """Whether the engine runs as a native process."""
         return self.plan.get("backend") == "native"
 
 
 @dataclass(frozen=True)
 class AttestationEvidence:
+    """Engine version, contract fields and their source files reported by an engine backend."""
+
     engine_version: object
     contract: dict
     sources: dict[str, Path]
     launch: dict = field(default_factory=dict)
-    # The serving process start the evidence attests, for an engine that reports one.
     process_start: float | None = None
 
 
 def launch_args(args: list[str], per_launch: frozenset[str]) -> list[str]:
-    """Return engine arguments with the values of the `per_launch` flags removed."""
+    """Launch arguments without the values of the flags that vary between launches."""
     kept: list[str] = []
     skip = False
     for arg in args:
@@ -82,7 +88,7 @@ def launch_args(args: list[str], per_launch: frozenset[str]) -> list[str]:
 def bound_dimensions(
     run: Path, attempt: Path, plan: dict, checked: dict, plan_hash: str, identity: LiveEngine
 ) -> tuple[dict, Path]:
-    """Return the model dimensions bound in the attempt, and their file."""
+    """Model dimensions of the attempt and their source file, checked against the plan."""
     capable = isinstance(plan_launcher(plan), LiveModelDimensions)
     source = attempt / ("model-dimensions.live.json" if capable else "model-dimensions.json")
     dimensions = read_json(source)
@@ -103,7 +109,6 @@ def bound_dimensions(
     if digest(planned_model_config(plan)) != plan["model_config_sha256"]:
         raise ValueError("Model configuration changed after launch preparation")
     if isinstance(identity, PodEngine):
-        # The pod's checkpoint init container hashed the model files it serves.
         require_model_files(checked)
     else:
         if model_file_changed(plan):
@@ -116,10 +121,7 @@ def bound_dimensions(
 
 
 def planned_launch(plan: dict, image: str) -> dict:
-    """Return the attested launch evidence that a launch plan decides.
-
-    It leaves out what differs between two prepares of one launch record.
-    """
+    """Launch section of the attestation document, taken from the plan."""
     engine = plan_launcher(plan)
     launch = {
         "args": launch_args(plan["args"], engine.launch_varying_flags),
@@ -140,15 +142,12 @@ def planned_launch(plan: dict, image: str) -> dict:
 
 
 def engine_document(run: Path, attempt: Path) -> dict:
-    """Return the attestation document of `run`'s live engine from the captures in `attempt`."""
+    """Attestation document of a live engine."""
     return attested(run, attempt)[0]
 
 
 def attested(run: Path, attempt: Path) -> tuple[dict, float | None]:
-    """Return the attestation document of the live engine and the serving process start it attests.
-
-    The start is None for an engine that reports none.
-    """
+    """Attestation document of a live engine and the process start captured with it."""
     plan, checked, plan_hash = checked_plan(run)
     engine = plan_launcher(plan)
     native = plan.get("backend") == "native"
@@ -183,7 +182,6 @@ def attested(run: Path, attempt: Path) -> tuple[dict, float | None]:
     if missing:
         raise ValueError("Derived engine contract is incomplete: " + ", ".join(missing))
     paths = {
-        # A pod reports the image it runs. The image check observes the image of a container.
         "image_digest": (
             require_identity(identity, attempt)
             if isinstance(identity, PodEngine)
@@ -207,6 +205,7 @@ def attested(run: Path, attempt: Path) -> tuple[dict, float | None]:
 
 
 def generate(run: Path, attempt: Path) -> Path:
+    """Write the validated attestation document of an engine into the attempt."""
     plan = read_json(run / "launch.json")
     record = engine_document(run, attempt)
     role = plan["role"]

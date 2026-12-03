@@ -1,3 +1,5 @@
+"""Validation and adjustment of the launch record of each engine."""
+
 from __future__ import annotations
 
 import copy
@@ -11,6 +13,7 @@ from narwhal.deployment.launch_engine.plan import check_shared_memory, gpu_trans
 
 
 def selected_launch(document: dict, role: str, env: dict[str, str]) -> dict:
+    """Validated launch record of one engine role from the launch config."""
     if document.get("schema") != "narwhal.engine-launch" or document.get("schema_version") != 1:
         raise ValueError("Launch config requires narwhal.engine-launch schema version 1")
     if role not in document.get("engines", {}):
@@ -73,9 +76,11 @@ def selected_launch(document: dict, role: str, env: dict[str, str]) -> dict:
         for field in ("allocation", "devices", "transfer")
     ):
         raise ValueError(f"{role}: name the allocation, device and transfer sources")
-    engine = launcher(entry.get("runtime", {}).get("backend"))
-    if "runtime" in entry:
-        engine.validate_runtime(entry["runtime"])
+    runtime = entry.get("runtime")
+    if not isinstance(runtime, dict):
+        raise ValueError(f"{role}: the launch config requires a runtime record")
+    engine = launcher(runtime.get("backend"))
+    engine.validate_runtime(runtime)
     shared = entry.get("shared_device")
     if shared is not None:
         if not isinstance(shared, dict) or set(shared) != {
@@ -101,16 +106,14 @@ def selected_launch(document: dict, role: str, env: dict[str, str]) -> dict:
                 raise ValueError(f"{role}: shared_device.{name} must be above 0 and at most 1")
         if shared["gpu_memory_utilization"] > shared["device_allowance"]:
             raise ValueError(f"{role}: GPU memory budget exceeds device allowance")
-        check_shared_memory(
-            engine, role, entry["runtime"]["extra_args"], shared["gpu_memory_utilization"]
-        )
+        check_shared_memory(engine, role, runtime["extra_args"], shared["gpu_memory_utilization"])
     entry["transfer"] = transfer
     entry["environment"] = {visibility: ",".join(devices), "UCX_NET_DEVICES": net}
     return {"schema": "narwhal.engine-launch", "schema_version": 1, "role": role, **entry}
 
 
 def expose_colocated_gpus(launches: dict[str, dict], hosts: list[list[str]]) -> None:
-    """Show each CUDA IPC engine the GPUs of the CUDA IPC engines on its host, after its own."""
+    """Make the GPUs of the other CUDA engines on a host visible to each of them."""
     for roles in hosts:
         cuda = [
             role
@@ -128,12 +131,7 @@ def expose_colocated_gpus(launches: dict[str, dict], hosts: list[list[str]]) -> 
 
 
 def select_intra_host_transport(launches: dict[str, dict], hosts: list[list[str]]) -> None:
-    """Give engines on one host that all reach each other over NVLink their intra-host transport.
-
-    Every engine must use CUDA IPC, hold its own GPUs and list every other engine's GPUs in its
-    `nvlink_peers`. When any engine's runtime environment sets one of the variables, no engine
-    gets them: engines on different transports cannot reach each other.
-    """
+    """Add the backend's intra-host environment when all engines share one host and NVLink."""
     groups = [found for roles in hosts if (found := [role for role in roles if role in launches])]
     if len(groups) != 1:
         return
@@ -157,6 +155,7 @@ def select_intra_host_transport(launches: dict[str, dict], hosts: list[list[str]
 
 
 def load_launches(path: Path, roles: list[str], envs: dict[str, dict[str, str]]) -> dict[str, dict]:
+    """Validated launch records of the given roles, read from the launch config."""
     if not path.is_file():
         raise ValueError("NARWHAL_LAUNCH_CONFIG must select the supplied per-engine launch file")
     document = json.loads(path.read_text())
@@ -164,7 +163,7 @@ def load_launches(path: Path, roles: list[str], envs: dict[str, dict[str, str]])
 
 
 def profiling_limits(launches: dict[str, dict], fleet: dict) -> dict:
-    """Return the profiling-limits document from each engine's sequence limit."""
+    """Profiling limits document with the sequence limit of each engine."""
     limits = {}
     for role, record in launches.items():
         runtime = record.get("runtime", {})
@@ -179,7 +178,7 @@ def profiling_limits(launches: dict[str, dict], fleet: dict) -> dict:
 
 
 def check_hardware(fleet: dict, launches: dict[str, dict]) -> None:
-    """Refuse a fleet whose `hardware` fields differ from an engine's launch record."""
+    """Check that the hardware section of the fleet matches every launch record."""
     hardware = fleet.get("hardware") or {}
     for role, record in launches.items():
         declared = {

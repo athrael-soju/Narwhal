@@ -1,12 +1,4 @@
-"""Install the pinned helm and kubeconform that `make chart-check` runs.
-
-`python tools/maintenance/chart_tools.py <directory>` downloads each tool's release archive for
-this machine, checks it against the SHA-256 pinned here, and writes the binary into the
-directory. A binary already there is kept only while its own SHA-256 equals the pinned one.
-With `--e2e` it also installs the kind, kubectl and istioctl that `make chart-e2e` runs. With
-`--release` it also installs the cosign and syft that `make release-dry-run` and the release
-workflow run.
-"""
+"""Pinned helm, kubeconform, cluster and release tool binaries for the chart and release checks."""
 
 from __future__ import annotations
 
@@ -20,6 +12,12 @@ import tarfile
 import tempfile
 import urllib.request
 from pathlib import Path
+
+DESCRIPTION = (
+    "Install the pinned helm and kubeconform binaries that make chart-check runs. Download each "
+    "tool for this machine, check it against the pinned SHA-256 and write the binary into the "
+    "directory. Keep a binary in the directory when its SHA-256 equals the pinned one."
+)
 
 TOOLS = {
     "helm": {
@@ -114,15 +112,17 @@ ARCHES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm
 
 
 def sha256(data: bytes) -> str:
+    """SHA-256 of the data as hex."""
     return hashlib.sha256(data).hexdigest()
 
 
 def installed(path: Path, pinned: str) -> bool:
-    """Whether `path` is a regular file whose content is the pinned binary."""
+    """Whether the path holds a regular file with the pinned SHA-256."""
     return path.is_file() and not path.is_symlink() and sha256(path.read_bytes()) == pinned
 
 
 def install(directory: Path, e2e: bool = False, release: bool = False) -> None:
+    """Download each pinned tool that the directory lacks and write its verified binary there."""
     if sys.platform != "linux":
         raise SystemExit(
             "chart_tools installs Linux binaries; install helm and kubeconform yourself"
@@ -165,17 +165,19 @@ def install(directory: Path, e2e: bool = False, release: bool = False) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    """Install the pinned tools in the directory given on the command line."""
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
+    parser.add_argument("directory", type=Path, help="directory that receives the binaries")
     parser.add_argument(
-        "directory", type=Path, help="directory for the helm and kubeconform binaries"
-    )
-    parser.add_argument(
-        "--e2e", action="store_true", help="also install the kind and kubectl of make chart-e2e"
+        "--e2e",
+        action="store_true",
+        help="also install the kind, kubectl and istioctl that make chart-e2e runs",
     )
     parser.add_argument(
         "--release",
         action="store_true",
-        help="also install the cosign and syft of the release workflow and make release-dry-run",
+        help="also install the cosign and syft that the release workflow and make "
+        "release-dry-run run",
     )
     args = parser.parse_args()
     install(args.directory, args.e2e, args.release)

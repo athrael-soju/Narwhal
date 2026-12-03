@@ -1,3 +1,5 @@
+"""Engine failure streaks, ejections, placement holds and readmission."""
+
 from __future__ import annotations
 
 import logging
@@ -33,7 +35,6 @@ _VERDICT_BY_CLASS = {
     LEG_STREAM: "verify_inference",
 }
 
-# Health and inference verification also lift ejection and quarantine.
 _EVIDENCE_CLASSES: dict[str, tuple[str, ...]] = {
     "transport": (LEG_CONNECTION, LEG_INFERENCE_STATUS),
     "health": (LEG_CONNECTION, LEG_TIMEOUT, LEG_OVERLOAD, LIVENESS),
@@ -43,7 +44,6 @@ _EVIDENCE_CLASSES: dict[str, tuple[str, ...]] = {
 }
 _RECOVERY_EVIDENCE = ("health", "verification")
 
-# Metrics start these counters at 0, so a counter's first rise shows.
 EJECTION_CAUSES = (
     LEG_CONNECTION,
     LIVENESS,
@@ -56,17 +56,19 @@ EJECTION_CAUSES = (
 )
 READMISSION_EVIDENCE = (*_RECOVERY_EVIDENCE, "lifecycle")
 
-# A timed quarantine expires at its deadline; an inference hold lasts until a probe resolves it.
 HOLD_TIMED = "timed"
 HOLD_INFERENCE = "inference"
 HOLD_KINDS = (HOLD_TIMED, HOLD_INFERENCE)
 
 
 def hold_kind(until: float) -> str:
+    """Kind of a hold: timed, or lasting until inference verification."""
     return HOLD_INFERENCE if math.isinf(until) else HOLD_TIMED
 
 
 class EngineAvailability:
+    """Record of the engines excluded from placement and of the failures that excluded them."""
+
     def __init__(
         self,
         monitor: InstanceMonitor,
@@ -87,9 +89,7 @@ class EngineAvailability:
         self.ejected: dict[str, float] = {}
         self.draining: set[str] = set()
         self.switching: set[str] = set()
-        # Unlike an ejection, this hold leaves the liveness miss threshold in charge.
         self.unattested: set[str] = set()
-        # True when an engine serves only its current role's legs.
         self.roles_bound = False
         self.failures: dict[str, Counter[str]] = {klass: Counter() for klass in LEG_CLASSES}
         self.liveness_misses: dict[str, int] = {}
@@ -140,13 +140,14 @@ class EngineAvailability:
         return True
 
     def release_hold(self, iid: str, cause: str) -> bool:
+        """End the hold on an engine."""
         released = self._end_hold(iid, cause)
         if released:
             self.refresh_floor_state()
         return released
 
     def forget(self, iid: str) -> None:
-        """Drop every breaker, hold and counter entry of an engine that left the fleet."""
+        """Drop all availability state of an engine that left the fleet."""
         self.ejected.pop(iid, None)
         self.draining.discard(iid)
         self.switching.discard(iid)
@@ -164,10 +165,10 @@ class EngineAvailability:
         self.refresh_floor_state()
 
     def record_failure(self, iid: str, klass: str = LEG_CONNECTION) -> str | None:
+        """Count a failed leg against an engine and return the verdict at the failure limit."""
         if klass not in _VERDICT_BY_CLASS:
             raise ValueError(f"unknown breaker class {klass!r}")
         if iid not in self.monitor.instances:
-            # A leg that outlived its engine's membership.
             return None
         counter = self.failures[klass]
         counter[iid] += 1
@@ -179,6 +180,7 @@ class EngineAvailability:
         return verdict
 
     def quarantine(self, iid: str, seconds: float) -> bool:
+        """Hold an engine out of placement for a time, or until inference verification."""
         if seconds <= 0 or iid in self.ejected:
             return False
         inst = self.monitor.instances.get(iid)
@@ -191,7 +193,6 @@ class EngineAvailability:
         previous = self.quarantined.get(iid)
         until = max(previous or 0.0, now + seconds)
         if previous is not None and hold_kind(previous) != hold_kind(until):
-            # An inference hold replaces a running timed quarantine.
             self._end_hold(iid, "superseded")
             previous = None
         self.quarantined[iid] = until
@@ -209,6 +210,7 @@ class EngineAvailability:
             self._end_hold(iid, "expired")
 
     def quarantine_list(self) -> list[str]:
+        """Engines on hold."""
         self._sweep_quarantine(self._clock())
         return sorted(self.quarantined)
 
@@ -218,6 +220,7 @@ class EngineAvailability:
         *,
         exclude: set[str] | frozenset[str] = frozenset(),
     ) -> list[Instance]:
+        """Engines eligible for placement, optionally in one role."""
         now = self._clock()
         self._sweep_quarantine(now)
         return [
@@ -233,6 +236,7 @@ class EngineAvailability:
         ]
 
     def eject(self, iid: str, cause: str) -> bool:
+        """Remove an engine from placement until it is readmitted."""
         if iid in self.ejected or iid not in self.monitor.instances:
             return False
         self.ejected[iid] = self._clock()
@@ -247,7 +251,7 @@ class EngineAvailability:
         return True
 
     def hold_unattested(self, iid: str) -> bool:
-        """Hold an engine out of placement until it attests again; False if already out."""
+        """Exclude an engine from placement until it attests again."""
         if iid not in self.monitor.instances or iid in self.ejected or iid in self.unattested:
             return False
         self.unattested.add(iid)
@@ -257,11 +261,13 @@ class EngineAvailability:
         return True
 
     def attested_again(self, iid: str) -> None:
+        """Return an attested engine to placement."""
         if iid in self.unattested:
             self.unattested.discard(iid)
             self.refresh_floor_state()
 
     def drain(self, iid: str) -> None:
+        """Exclude an engine from new placements while it drains."""
         if iid not in self.monitor.instances:
             raise KeyError(iid)
         self.draining.add(iid)
@@ -277,19 +283,21 @@ class EngineAvailability:
                 log.warning("released hold on %s: no other live engine places its roles", iid)
 
     def finish_drain(self, iid: str) -> None:
+        """End the drain of an engine and readmit it."""
         if iid not in self.monitor.instances:
             raise KeyError(iid)
         self.draining.discard(iid)
-        # Readmission validation counts as verification evidence.
         self.record_answer(iid, "verification", via="lifecycle")
 
     def role_pool(self, role: Role, instances: list[Instance]) -> list[Instance]:
+        """Engines that can take a role: its own, or any unpinned engine before roles are bound."""
         matching = [i for i in instances if i.role is role]
         if matching or self.roles_bound:
             return matching
         return [i for i in instances if i.iid not in self.pinned]
 
     def role_covered_without(self, iid: str) -> bool:
+        """Whether other live engines can serve the roles of an engine."""
         inst = self.monitor.instances.get(iid)
         if inst is None:
             return True
@@ -301,6 +309,7 @@ class EngineAvailability:
         )
 
     def record_answer(self, iid: str, evidence: str, *, via: str | None = None) -> None:
+        """Clear the failure streaks that an answer disproves, and readmit a recovered engine."""
         try:
             classes = _EVIDENCE_CLASSES[evidence]
         except KeyError:
@@ -324,6 +333,7 @@ class EngineAvailability:
         self.refresh_floor_state()
 
     def breaker_snapshot(self) -> dict[str, Any]:
+        """Failure streaks and counts of ejections, holds and readmissions."""
         streaks = {
             iid: {
                 klass: (
@@ -357,6 +367,7 @@ class EngineAvailability:
         }
 
     def holds_snapshot(self) -> dict[str, list[dict[str, Any]]]:
+        """Engines on hold by kind, with the time held and the time remaining."""
         now = self._clock()
         self._sweep_quarantine(now)
         out: dict[str, list[dict[str, Any]]] = {kind: [] for kind in HOLD_KINDS}
@@ -372,6 +383,7 @@ class EngineAvailability:
         return out
 
     def sweep_due(self, after_s: float) -> bool:
+        """Whether the liveness sweep interval has passed since the last sweep."""
         now = self._clock()
         if now - self._last_sweep < after_s:
             return False
@@ -379,6 +391,7 @@ class EngineAvailability:
         return True
 
     def probe_due(self, after_s: float) -> list[str]:
+        """Ejected engines due for a readmission probe."""
         now = self._clock()
         due = [
             iid

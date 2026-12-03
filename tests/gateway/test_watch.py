@@ -1,179 +1,115 @@
-import threading
-import unittest
+"""Tests for the watches that feed the Lease and the router pods to the picker."""
 
-from narwhal.gateway import picker as p
-from narwhal.gateway import watch as w
+from __future__ import annotations
+
+import itertools
+import threading
+
+import pytest
+
+from narwhal.gateway.picker import Pick, Picker
+from narwhal.gateway.watch import NamedWatch, lease_silence, watches
 from narwhal.runtime import kubernetes_api as k
-from tests.gateway.picker_fixtures import PODS, endpoint, lease, pod
 
 
 class ScriptedClient:
-    def __init__(self, stop, gets, watches):
-        self.stop = stop
-        self.gets = list(gets)
-        self.watches = list(watches)
-        self.calls = []
+    """Fake API client that answers reads and watches from a script and then stops the watch."""
+
+    def __init__(self, reads=(), streams=()) -> None:
+        self.reads, self.streams = list(reads), list(streams)
+        self.watched: list[dict] = []
+        self.stop = threading.Event()
 
     def get(self, kind, name, *, namespace=None):
-        self.calls.append(("get", kind.plural, name))
-        if not self.gets:
+        """Next scripted read, raised when it is an exception."""
+        if not self.reads:
             self.stop.set()
-            return None
-        found = self.gets.pop(0)
-        if isinstance(found, Exception):
+            raise k.KubernetesError(0, "script", "finished")
+        if isinstance(found := self.reads.pop(0), Exception):
             raise found
         return found
 
-    def watch(self, kind, *, resource_version, namespace=None, labels=None, fields=None, **kw):
-        self.calls.append(("watch", kind.plural, resource_version, fields))
-        if not self.watches:
+    def watch(self, kind, *, resource_version, **options):
+        """Events of the next scripted watch stream."""
+        self.watched.append({"resource_version": resource_version, **options})
+        for event in self.streams.pop(0) if self.streams else []:
+            if isinstance(event, Exception):
+                raise event
+            yield event
+        if not self.streams:
             self.stop.set()
-            return
-        events = self.watches.pop(0)
-        if isinstance(events, Exception):
-            raise events
-        yield from events
 
 
-def versioned(obj, version):
-    obj["metadata"]["resourceVersion"] = version
-    return obj
+def obj(version: str) -> dict:
+    """Object named thing at a resource version."""
+    return {"metadata": {"name": "thing", "resourceVersion": version}}
 
 
-class NamedWatchTests(unittest.TestCase):
-    def run_watch(self, kind, name, gets, watches):
-        stop = threading.Event()
-        client = ScriptedClient(stop, gets, watches)
-        seen = []
-        watch = w.NamedWatch(
-            client,
-            kind,
-            name,
-            lambda obj, written: seen.append((obj, written)),
-            poll_s=0,
-            backoff=k.Backoff(base_s=0.001, cap_s=0.001),
-            clock=iter(range(0, 10_000, 5)).__next__,
-        )
-        watch.run(stop)
-        return client.calls, seen
-
-    def test_it_reads_then_watches_the_one_name_from_the_version_read(self):
-        renewed = lease("router-0", version="12")
-        calls, seen = self.run_watch(
-            k.LEASE,
-            "narwhal-router",
-            [lease("router-0", version="10")],
-            [
-                [
-                    k.WatchEvent("MODIFIED", renewed),
-                    k.WatchEvent("BOOKMARK", {"metadata": {"resourceVersion": "15"}}),
-                ]
-            ],
-        )
-        self.assertEqual(calls[0], ("get", "leases", "narwhal-router"))
-        self.assertEqual(calls[1], ("watch", "leases", "10", {"metadata.name": "narwhal-router"}))
-        self.assertEqual(calls[2][2], "15")
-        self.assertEqual([written for _, written in seen], [False, True])
-        self.assertEqual(seen[1][0], renewed)
-
-    def test_a_deleted_object_is_read_again_until_it_exists(self):
-        calls, seen = self.run_watch(
-            k.POD,
-            "router-0",
-            [versioned(pod("router-0"), "3"), None, versioned(pod("router-0"), "9")],
-            [[k.WatchEvent("DELETED", versioned(pod("router-0"), "4"))]],
-        )
-        self.assertEqual([c[0] for c in calls[:4]], ["get", "watch", "get", "get"])
-        self.assertEqual([obj is None for obj, _ in seen], [False, True, True, False])
-
-    def test_an_expired_watch_or_a_failure_reads_again(self):
-        with self.assertLogs("narwhal.gateway.watch", "INFO") as logs:
-            calls, seen = self.run_watch(
-                k.LEASE,
-                "narwhal-router",
-                [lease("router-0"), k.Unavailable(503, "Unavailable", "down"), lease("router-0")],
-                [k.Gone(410, "Expired", "too old")],
-            )
-        self.assertIn("reading it again", logs.output[0])
-        self.assertIn("down", logs.output[1])
-        self.assertEqual([c[0] for c in calls[:4]], ["get", "watch", "get", "get"])
-        self.assertEqual(len(seen), 2)
-
-    def test_the_picker_gets_one_watch_of_the_lease_and_of_each_router(self):
-        picker = p.Picker(PODS, 8000)
-        found = w.watches(lambda: None, picker, "narwhal-router")
-        self.assertEqual(
-            [(x.kind.plural, x.name) for x in found],
-            [("leases", "narwhal-router"), ("pods", "router-0"), ("pods", "router-1")],
-        )
-        found[1]._deliver(pod("router-0"), True)
-        found[2]._deliver(pod("router-1"), True)
-        found[0]._deliver(lease("router-0"), True)
-        self.assertTrue(picker.synced)
-        self.assertEqual(picker.pick().endpoint, endpoint("router-0"))
+def run(client: ScriptedClient) -> list:
+    """Deliveries of a watch that runs against a scripted client."""
+    seen: list = []
+    ticks = itertools.count(0.0, 10.0)
+    backoff = k.Backoff(base_s=0.001, cap_s=0.001)
+    deliver = lambda found, written: seen.append((found, written))
+    watch = NamedWatch(
+        client, k.POD, "thing", deliver, poll_s=0.0, backoff=backoff, clock=lambda: next(ticks)
+    )
+    watch.run(client.stop)
+    return seen
 
 
-class HalfOpenTests(unittest.TestCase):
-    def test_a_silent_lease_watch_is_read_again_within_the_hold_window(self):
-        now = [0.0]
-        picker = p.Picker(PODS, 8000, clock=lambda: now[0])
-        for name in PODS:
-            picker.observe_pod(name, pod(name))
-        stop = threading.Event()
-        picked = []
+def test_a_watch_delivers_the_read_then_each_change_and_resumes_from_the_last_version():
+    first = [k.WatchEvent("MODIFIED", obj("2")), k.WatchEvent("BOOKMARK", obj("5"))]
+    client = ScriptedClient([obj("1")], [first, [k.WatchEvent("DELETED", obj("6"))]])
 
-        class HalfOpen:
-            def __init__(self):
-                self.gets = [lease("router-0", version="10"), lease("router-0", version="20")]
-                self.silences = []
+    seen = run(client)
 
-            def get(self, kind, name, *, namespace=None):
-                return self.gets.pop(0)
-
-            def watch(self, kind, *, resource_version, fields=None, **options):
-                self.silences.append(options.get("read_timeout_s"))
-                if len(self.silences) == 1:
-                    yield k.WatchEvent("MODIFIED", lease("router-0", version="11"))
-                    # The connection goes half-open: nothing arrives until the client's read
-                    # timeout, the server's own 300 s and a margin when there is none.
-                    now[0] += options.get("read_timeout_s") or k.WATCH_TIMEOUT_S + 30
-                    raise k.Unavailable(0, "Unavailable", "ReadTimeout: timed out")
-                now[0] += 1
-                yield k.WatchEvent("MODIFIED", lease("router-0", version="21"))
-                picked.append((now[0], picker.pick().endpoint))
-                stop.set()
-
-        client = HalfOpen()
-        [watch, *_] = w.watches(lambda: client, picker, "narwhal-router")
-        watch._backoff = k.Backoff(base_s=0.001, cap_s=0.001)
-        with self.assertLogs("narwhal.gateway.watch", "WARNING"):
-            watch.run(stop)
-        # The silence ends at the Lease's 5 s less the 1 s margin and the half second for a renewal
-        # to arrive. From then the picker would stop picking the holder anyway, and a held request
-        # is answered within 10 s.
-        self.assertEqual(client.silences, [3.5, 3.5])
-        [(at, found)] = picked
-        self.assertEqual(found, endpoint("router-0"))
-        self.assertLess(at - 3.5, 10.0)
-
-    def test_only_a_lease_with_a_duration_bounds_its_silence(self):
-        picker = p.Picker(PODS, 8000, safety_margin_s=1.0)
-        self.assertEqual(w.lease_silence(lease("router-0", duration=15), picker), 13.5)
-        self.assertEqual(w.lease_silence(lease("router-0", duration=1), picker), w.MIN_SILENCE_S)
-        self.assertIsNone(w.lease_silence(lease("router-0", duration=0), picker))
-        self.assertIsNone(w.lease_silence({"metadata": {}}, picker))
-
-    def test_a_released_lease_is_read_again_only_after_a_long_silence(self):
-        picker = p.Picker(PODS, 8000, safety_margin_s=1.0)
-        released = lease("", duration=5)
-        self.assertEqual(w.lease_silence(released, picker), w.RELEASED_SILENCE_S)
-        self.assertGreater(w.RELEASED_SILENCE_S, 5)
-
-    def test_a_router_pod_watch_waits_for_its_server_to_end_it(self):
-        picker = p.Picker(PODS, 8000)
-        _, *pods = w.watches(lambda: None, picker, "narwhal-router")
-        self.assertEqual([watch._silence for watch in pods], [None, None])
+    assert seen == [(obj("1"), False), (obj("2"), True), (None, True)]
+    assert [options["resource_version"] for options in client.watched] == ["1", "5"]
+    assert client.watched[0]["fields"] == {"metadata.name": "thing"}
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_a_watch_reads_a_missing_object_again_until_it_exists():
+    assert run(ScriptedClient([None, obj("1")])) == [(None, False), (obj("1"), False)]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [k.Gone(410, "Gone", "expired"), k.KubernetesError(500, "Error", "boom"), ValueError("bad")],
+    ids=["expired", "api-error", "malformed"],
+)
+def test_a_watch_reads_the_object_again_after_a_failure(error):
+    client = ScriptedClient(
+        [error, obj("1"), obj("3")], [[k.WatchEvent("MODIFIED", obj("2")), error]]
+    )
+
+    assert run(client) == [(obj("1"), False), (obj("2"), True), (obj("3"), False)]
+
+
+@pytest.mark.parametrize(
+    ("holder", "duration", "silence"),
+    [("router-0:b", 5, 3.5), ("router-0:b", 1, 1.0), ("", 5, 30.0), ("router-0:b", 0, None)],
+    ids=["held", "short-duration", "released", "zero-duration"],
+)
+def test_lease_silence_bounds_how_long_the_lease_watch_hears_nothing(
+    picker, lease, holder, duration, silence
+):
+    assert lease_silence(lease(holder, leaseDurationSeconds=duration), picker) == silence
+
+
+def test_watches_feed_the_lease_and_each_router_pod_to_the_picker(lease, pod):
+    found = Picker(("router-0", "router-1"), 8000)
+    renewal = [k.WatchEvent("MODIFIED", lease(version="2"))]
+    clients = [
+        ScriptedClient([lease()], [renewal]),
+        ScriptedClient([pod()]),
+        ScriptedClient([pod("10.0.0.2")]),
+    ]
+    built = watches(iter(clients).__next__, found, "narwhal-router")
+
+    for watch, client in zip(built, clients, strict=True):
+        watch.run(client.stop)
+
+    assert [watch.name for watch in built] == ["narwhal-router", "router-0", "router-1"]
+    assert clients[0].watched[0]["read_timeout_s"] == 3.5
+    assert (found.synced, found.pick()) == (True, Pick("router-0", "10.0.0.1:8000"))

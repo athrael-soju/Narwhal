@@ -1,4 +1,4 @@
-"""The engine drain and readmission routes."""
+"""HTTP routes that drain engines and readmit them."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ NOT_CONTROLLING = "this router does not control the fleet"
 
 
 def lifecycle_error(router: NarwhalRouter, status_code: int, message: str) -> Response:
-    """Return the lifecycle document with `message` as its error."""
+    """Response that carries the lifecycle document with an error message."""
     return JSONResponse(status_code=status_code, content=router.lifecycle.document(error=message))
 
 
@@ -34,7 +34,7 @@ def add_lifecycle_routes(
     authenticated: dict[str, Any],
     diagnosable: dict[str, Any],
 ) -> None:
-    """Add the lifecycle read, drain and readmit routes to `app`."""
+    """Add the /narwhal/lifecycle routes to the application."""
 
     @app.get("/narwhal/lifecycle", summary="Engine drain and readmission state", **diagnosable)
     async def lifecycle() -> dict[str, Any]:
@@ -70,7 +70,6 @@ def add_lifecycle_routes(
 async def _drain(router: NarwhalRouter, engines: list[str], action: DrainIn) -> Response:
     cfg = router.cfg
     if cfg.engine_contract is None or cfg.contract_missing():
-        # Readmission needs the contract, so a drain without one could never end.
         return lifecycle_error(
             router, 409, "draining an engine requires a complete engine_contract"
         )

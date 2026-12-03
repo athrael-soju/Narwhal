@@ -1,3 +1,5 @@
+"""Metrics of the vLLM server."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -9,10 +11,11 @@ TRANSFER_SERIES = "vllm:nixl_xfer_time_seconds"
 
 
 class VllmMetrics(EngineMetrics):
+    """Metric names and dashboard queries of the vLLM server."""
+
     transfer_series: ClassVar[str | None] = TRANSFER_SERIES
     kv_capacity_series = Series(label="kv_cache_size_tokens")
     block_tokens_series = Series("vllm:cache_config_info", "block_size")
-    # vLLM counts prompt tokens served from its prefix cache for new requests only.
     prefix_hits_series = Series("vllm:prefix_cache_hits_total")
     dashboard_series: ClassVar[Mapping[str, str]] = {
         "running": "sum by(iid) (vllm:num_requests_running{@sel})",
@@ -22,7 +25,6 @@ class VllmMetrics(EngineMetrics):
             "sum by(iid) (rate(vllm:prefix_cache_hits_total{@sel}[$__rate_interval])) / "
             "sum by(iid) (rate(vllm:prefix_cache_queries_total{@sel}[$__rate_interval]))"
         ),
-        # A decode engine counts a prompt it already holds as a cache hit, so the query omits it.
         "prompt_tokens": (
             "((sum by(iid) (rate(vllm:prompt_tokens_by_source_total"
             '{@sel,source=~"local_compute|local_cache_hit"}[$__rate_interval])) or '

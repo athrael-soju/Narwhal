@@ -1,3 +1,5 @@
+"""Role changes of SGLang engines through their role switch route."""
+
 from __future__ import annotations
 
 import asyncio
@@ -24,13 +26,13 @@ def _scheduler(info: Any) -> dict[str, Any]:
 
 
 def current_role(info: Any) -> str | None:
-    # The scheduler reports its live role; the server arguments keep the launch role.
+    """Role in the server information of an engine."""
     mode = _scheduler(info).get("disaggregation_mode")
     return mode if mode in (Role.PREFILL.value, Role.DECODE.value) else None
 
 
 def graph_memory(info: Any, launch: Mapping[str, Any] | None) -> float | None:
-    # A decode switch without resident decode graphs needs their memory budget.
+    """CUDA graph memory for decode, from the engine or its launch record."""
     value = _scheduler(info).get("decode_cuda_graph_memory_gb")
     if not (isinstance(value, int | float) and value > 0) and launch is not None:
         value = launch.get("decode_cuda_graph_memory_gb")
@@ -38,11 +40,13 @@ def graph_memory(info: Any, launch: Mapping[str, Any] | None) -> float | None:
 
 
 class SglangRoleSwitch(EngineHeldRoles):
-    # SGLang refuses a switch while the instance holds requests.
+    """Role switcher that asks an idle SGLang engine to change role."""
+
     requires_idle = True
     connectors = frozenset(ROLE_SWITCH_CONNECTORS)
 
     async def role(self, client: httpx.AsyncClient, base: str) -> Role | None:
+        """Role reported by an engine."""
         mode = current_role(await server_info(client, base))
         return None if mode is None else Role(mode)
 
@@ -53,13 +57,13 @@ class SglangRoleSwitch(EngineHeldRoles):
         role: Role,
         launch: Mapping[str, Any] | None,
     ) -> bool:
+        """Ask an engine to change role once it is idle, and return whether the role changed."""
         state = await server_info(client, base)
         if current_role(state) == role.value:
             return False
         body: dict[str, Any] = {"new_role": role.value}
         if role is Role.DECODE and (memory := graph_memory(state, launch)) is not None:
             body["decode_cuda_graph_memory_gb"] = memory
-        # The engine replies when the switch ends, which can outlast the caller's read timeout.
         limits = client.timeout
         timeout = httpx.Timeout(
             connect=limits.connect,

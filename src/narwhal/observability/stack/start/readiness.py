@@ -1,4 +1,4 @@
-"""Wait for the launched services, their contracts and target collection."""
+"""Readiness checks for the stack services and their target collection."""
 
 from __future__ import annotations
 
@@ -21,16 +21,19 @@ DEFAULT_READY_TIMEOUT_S = 60.0
 
 
 class HttpGet(Protocol):
-    """Fetch one document and return its HTTP status and body."""
+    """HTTP GET callable that returns the status and the body."""
 
     def __call__(
         self, url: str, timeout_s: float, *, headers: Mapping[str, str] | None = None
-    ) -> tuple[int, str]: ...
+    ) -> tuple[int, str]:
+        """Status and body of a GET of a URL."""
+        ...
 
 
 def http_get(
     url: str, timeout_s: float, *, headers: Mapping[str, str] | None = None
 ) -> tuple[int, str]:
+    """Status and body of an HTTP GET."""
     sent = {"User-Agent": "narwhal-observe/1", **(headers or {})}
     request = urllib.request.Request(url, headers=sent)
     with urllib.request.urlopen(request, timeout=timeout_s) as response:
@@ -38,6 +41,7 @@ def http_get(
 
 
 def _expressions(value: object) -> list[str]:
+    """Every query expression in a dashboard value."""
     if isinstance(value, dict):
         found = [value["expr"]] if isinstance(value.get("expr"), str) else []
         for child in value.values():
@@ -49,7 +53,7 @@ def _expressions(value: object) -> list[str]:
 
 
 def verify_dashboard_contract(document: dict[str, object]) -> None:
-    """Require a default router selection that produces populated panel queries."""
+    """Check that the dashboard selects every router by default and matches routers by regex."""
     metadata = document.get("metadata")
     spec = document.get("spec")
     if (
@@ -88,6 +92,7 @@ def verify_dashboard_contract(document: dict[str, object]) -> None:
 
 
 def _verify_http(service: Service, get: HttpGet) -> None:
+    """Check the health endpoint and the pinned version of a service."""
     base = service.listener.url
     if service.name == "prometheus":
         status, ready = get(f"{base}/-/ready", 2.0)
@@ -113,6 +118,7 @@ def _verify_http(service: Service, get: HttpGet) -> None:
 def _verify_grafana(
     service: Service, get: HttpGet, prometheus_url: str, headers: Mapping[str, str]
 ) -> None:
+    """Check the Prometheus datasource and the provisioned dashboard of Grafana."""
     base = service.listener.url
     status, body = get(f"{base}/api/datasources/name/Prometheus", 2.0, headers=headers)
     datasource = json.loads(body)
@@ -130,7 +136,6 @@ def _verify_grafana(
 
 
 def _verify_renderer(grafana: Service, get: HttpGet) -> None:
-    """Check that the image renderer answers its health check where Grafana sends renders."""
     url = Listener(grafana.listener.host, RENDERER_PORT).url + "/healthz"
     status, body = get(url, 2.0)
     if status != 200 or body.strip() != "OK":
@@ -142,10 +147,7 @@ def _verify_targets(
     contract: TargetContract,
     get: HttpGet,
 ) -> list[str]:
-    """Require the deployed target identities, scrape health and router readiness.
-
-    Return a warning for each router of a pair whose scrape fails while another router is ready.
-    """
+    """Check the Prometheus targets against the contract and return the down router warnings."""
     base = prometheus.listener.url
     status, body = get(f"{base}/api/v1/targets", 2.0)
     if status != 200:
@@ -221,7 +223,6 @@ def _verify_targets(
         instance = metric.get("instance") if isinstance(metric, dict) else None
         if isinstance(instance, str) and isinstance(value, list) and len(value) == 2:
             ready[instance] = value[1]
-    # Prometheus answers a target's last sample for 5 minutes, so only the answering routers count.
     ready = {instance: value for instance, value in ready.items() if instance in up}
     if sorted(ready) != sorted(up):
         raise StartupError(
@@ -238,7 +239,7 @@ def _verify_targets(
 
 
 def _refusal(body: str) -> str:
-    """Return `: <message> (<reason>)` for a router's error body, such as a standby's refusal."""
+    """Message and reason of a router refusal body, as a suffix for an error."""
     try:
         error = json.loads(body)["error"]
         message, reason = error["message"], error.get("reason")
@@ -266,10 +267,7 @@ def wait_collection(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[str]:
-    """Wait for every configured target and the router metric contract.
-
-    Return the warning for each router of a pair that is down while the other serves.
-    """
+    """Wait until Prometheus scrapes the targets of the contract and return the warnings."""
     deadline = clock() + timeout_s
     last_error = "target collection is starting"
     while clock() < deadline:
@@ -297,7 +295,7 @@ def wait_ready(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Container]:
-    """Wait for the launched containers and their versioned HTTP contracts."""
+    """Wait until every service passes its checks and return the launched containers."""
     prometheus = next(service for service in services if service.name == "prometheus")
     prometheus_url = prometheus.listener.url
     launched: dict[str, Container] = {}

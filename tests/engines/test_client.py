@@ -1,0 +1,455 @@
+"""Tests for the prefill, decode, tokenize, health and probe requests of the engine client."""
+
+from __future__ import annotations
+
+import json
+from typing import Any, ClassVar
+
+import httpx
+import pytest
+
+from narwhal.backends.sglang.connector import MooncakeConnector
+from narwhal.backends.vllm.connector import NixlConnector
+from narwhal.engines.client import (
+    EngineError,
+    InferenceProbe,
+    ProbeLeg,
+    client_options,
+    first_output_timeout,
+    leg_failure_class,
+)
+from narwhal.engines.connector import PrefillResult
+from narwhal.engines.trust import EngineTrust
+from narwhal.types import (
+    LEG_CONNECTION,
+    LEG_INFERENCE_STATUS,
+    LEG_KV_HANDOFF,
+    LEG_OVERLOAD,
+    LEG_STREAM,
+    LEG_TIMEOUT,
+)
+
+from .conftest import http, routes, sse, token
+
+pytestmark = pytest.mark.anyio
+
+URL = "http://e0:8000"
+PARAMS = {"remote_engine_id": "p0", "remote_block_ids": [1, 2]}
+
+
+def handoff(producer: str = "http://p0:8000") -> PrefillResult:
+    """Prefill result of a NIXL handoff from a producer."""
+    return PrefillResult("nixl", producer, "/v1/completions", None, json.dumps(PARAMS))
+
+
+async def events(stream) -> list[Any]:
+    """Data or line of every event in a decode stream."""
+    return [event.data or event.line async for batch in stream for event in batch]
+
+
+def is_stream(sent) -> bool:
+    """Whether a request sent to the fake engine asks for a stream."""
+    return sent.body.get("stream") is True
+
+
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [
+        pytest.param(httpx.PoolTimeout("p"), None, id="pool-timeout"),
+        pytest.param(httpx.ConnectError("c"), LEG_CONNECTION, id="connect"),
+        pytest.param(httpx.ConnectTimeout("c"), LEG_CONNECTION, id="connect-timeout"),
+        pytest.param(httpx.ReadTimeout("r"), LEG_TIMEOUT, id="read-timeout"),
+        pytest.param(RuntimeError("x"), LEG_TIMEOUT, id="other"),
+        pytest.param(EngineError("d", URL, 401, ""), LEG_INFERENCE_STATUS, id="401"),
+        pytest.param(EngineError("d", URL, 429, ""), LEG_OVERLOAD, id="429"),
+        pytest.param(EngineError("d", URL, 400, ""), None, id="400"),
+        pytest.param(EngineError("d", URL, 504, "no first token within 1s"), LEG_STREAM, id="ft"),
+        pytest.param(
+            EngineError("d", URL, 504, "engine went silent between tokens"),
+            LEG_STREAM,
+            id="gap",
+        ),
+        pytest.param(EngineError("p", URL, 200, "no handoff: x"), LEG_KV_HANDOFF, id="handoff"),
+        pytest.param(
+            EngineError("d", URL, 502, "stream ended before the [DONE] terminator"),
+            LEG_STREAM,
+            id="unterminated",
+        ),
+        pytest.param(EngineError("d", URL, 500, "boom"), LEG_INFERENCE_STATUS, id="500"),
+    ],
+)
+def test_leg_failure_class_names_the_failure_kind(error, kind):
+    assert leg_failure_class(error) == kind
+
+
+def test_first_output_timeout_recognises_only_a_first_token_failure():
+    assert first_output_timeout(EngineError("decode", URL, 504, "no first token within 2s"))
+    assert not first_output_timeout(EngineError("decode", URL, 504, "engine went silent"))
+
+
+@pytest.mark.parametrize(
+    ("answer", "healthy"),
+    [
+        pytest.param(httpx.Response(200), True, id="ok"),
+        pytest.param(httpx.Response(503), False, id="unavailable"),
+        pytest.param(httpx.ConnectError("refused"), False, id="refused"),
+        pytest.param(httpx.PoolTimeout("busy"), None, id="pool-busy"),
+    ],
+)
+async def test_healthy_reports_the_engine_health_route(make_client, answer, healthy):
+    def health(request: httpx.Request) -> httpx.Response:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    client = make_client(transport=routes({"/health": health}))
+
+    assert await client.healthy(URL) is healthy
+
+
+async def test_tokenize_returns_the_count_and_token_ids(make_client, engine):
+    engine.reply(http(200, {"count": 3, "tokens": [1, 2, 3], "max_model_len": 9}))
+
+    result = await make_client().tokenize(URL, {"model": "m", "prompt": "a b c"}, 1.0)
+
+    assert (result.count, result.token_ids) == (3, (1, 2, 3))
+    assert engine.sent[0].line == "POST /tokenize HTTP/1.1"
+    assert engine.sent[0].body == {"model": "m", "prompt": "a b c"}
+
+
+@pytest.mark.parametrize(
+    ("raw", "status"),
+    [
+        pytest.param(http(500, "bad"), 500, id="engine-error"),
+        pytest.param(http(200, "not json"), 502, id="invalid-json"),
+        pytest.param(http(200, {"tokens": []}), 502, id="no-count"),
+    ],
+)
+async def test_a_failed_token_count_is_none_or_raises_when_strict(make_client, engine, raw, status):
+    engine.reply(raw)
+    engine.reply(raw)
+    client = make_client()
+
+    assert await client.token_count(URL, {"prompt": "p"}, 1.0) is None
+    with pytest.raises(EngineError) as raised:
+        await client.token_count(URL, {"prompt": "p"}, 1.0, strict=True)
+    assert (raised.value.leg, raised.value.status) == ("tokenize", status)
+
+
+async def test_a_strict_token_count_past_its_timeout_fails_with_504(make_client, engine):
+    engine.reply(http(200, chunks=[], end=False))
+
+    with pytest.raises(EngineError, match=r"0\.02s") as raised:
+        await make_client().token_count(URL, {"prompt": "p"}, 0.02, strict=True)
+    assert raised.value.status == 504
+
+
+async def test_prefill_sends_a_one_token_leg_and_returns_its_handoff(make_client, engine):
+    engine.reply(http(200, {"kv_transfer_params": PARAMS}))
+    body = {"model": "m", "prompt": "p", "max_tokens": 50, "stream": True, "n": 2}
+
+    result = await make_client().prefill(URL, "/v1/completions", body, {}, request_id="r1")
+
+    [sent] = engine.sent
+    assert sent.body == {
+        "model": "m",
+        "prompt": "p",
+        "max_tokens": 1,
+        "stream": False,
+        "kv_transfer_params": {"do_remote_decode": True},
+    }
+    assert sent.headers["x-request-id"] == "r1"
+    assert (result.producer_url, result.producer_request_id, result.parameters()) == (
+        URL,
+        "r1",
+        PARAMS,
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw", "status", "kind"),
+    [
+        pytest.param(http(503, "overloaded"), 503, LEG_INFERENCE_STATUS, id="refused"),
+        pytest.param(http(200, {"choices": []}), 200, LEG_KV_HANDOFF, id="no-descriptor"),
+    ],
+)
+async def test_a_failed_prefill_raises_an_engine_error(make_client, engine, raw, status, kind):
+    engine.reply(raw)
+
+    with pytest.raises(EngineError) as raised:
+        await make_client().prefill(URL, "/v1/completions", {"prompt": "p"}, {})
+
+    assert (raised.value.leg, raised.value.status) == ("prefill", status)
+    assert leg_failure_class(raised.value) == kind
+
+
+async def test_a_prefill_past_its_deadline_times_out(make_client, engine):
+    engine.reply(http(200, chunks=[], end=False))
+
+    with pytest.raises(httpx.ReadTimeout):
+        await make_client(prefill_timeout_s=0.02).prefill(URL, "/v1/completions", {}, {})
+
+
+@pytest.mark.parametrize(
+    ("producer", "attached"), [("http://p0:8000", True), (URL, False)], ids=["crossed", "same"]
+)
+async def test_decode_streams_until_done_and_attaches_a_crossed_handoff(
+    make_client, engine, producer, attached
+):
+    engine.reply(http(200, chunks=[sse(token("a"), token("b"), "[DONE]")]))
+    body = {"prompt": "p", "kv_transfer_params": {"client": True}}
+
+    found = await events(make_client().decode(URL, "/v1/completions", body, {}, handoff(producer)))
+
+    assert found[:2] == [token("a"), token("b")]
+    assert found[2] == "data: [DONE]"
+    assert engine.sent[0].body.get("kv_transfer_params") == (PARAMS if attached else None)
+    assert engine.sent[0].body["stream"] is True
+
+
+@pytest.mark.parametrize(
+    ("raw", "status", "detail"),
+    [
+        pytest.param(http(200, chunks=[sse(token())]), 502, "ended before the", id="no-done"),
+        pytest.param(http(200, chunks=[sse("[DONE]")]), 502, "before any token", id="empty"),
+        pytest.param(
+            http(200, chunks=[sse(token(), {"error": {"code": 429, "message": "busy"}})]),
+            429,
+            "busy",
+            id="sse-error",
+        ),
+        pytest.param(http(400, "bad prompt"), 400, "bad prompt", id="refused"),
+    ],
+)
+async def test_a_failed_decode_raises_an_engine_error(make_client, engine, raw, status, detail):
+    engine.reply(raw)
+
+    with pytest.raises(EngineError, match=detail) as raised:
+        await events(make_client().decode(URL, "/v1/completions", {}, {}, None))
+
+    assert (raised.value.leg, raised.value.status) == ("decode", status)
+
+
+@pytest.mark.parametrize(
+    ("chunks", "detail"),
+    [
+        pytest.param([], "no frames at all", id="silent"),
+        pytest.param([sse({"choices": []})], "1 metadata frame but no token", id="metadata"),
+    ],
+)
+async def test_a_decode_without_a_first_token_in_time_fails_with_504(
+    make_client, engine, chunks, detail
+):
+    engine.reply(http(200, chunks=chunks, end=False))
+
+    with pytest.raises(EngineError, match=detail) as raised:
+        await events(make_client().decode(URL, "/v1/completions", {}, {}, None, 0.05))
+
+    assert first_output_timeout(raised.value)
+
+
+async def test_a_decode_that_goes_silent_after_its_first_token_fails(make_client, engine):
+    engine.reply(http(200, chunks=[sse(token())], end=False))
+
+    with pytest.raises(EngineError, match="engine went silent") as raised:
+        await events(make_client(read_timeout_s=0.02).decode(URL, "/v1/completions", {}, {}, None))
+
+    assert raised.value.status == 504
+
+
+async def test_a_trailer_decode_also_yields_the_events_after_done(make_client, engine):
+    engine.reply(http(200, chunks=[sse(token(), "[DONE]"), sse({"transfer": 1})]))
+
+    decode = make_client().decode(URL, "/v1/completions", {}, {}, None, trailer=True)
+
+    assert (await events(decode))[-1] == {"transfer": 1}
+
+
+async def test_a_sequential_handoff_decodes_from_the_prefill_descriptor(make_client, engine):
+    engine.reply(http(200, {"kv_transfer_params": PARAMS}))
+    engine.reply(http(200, chunks=[sse(token(), "[DONE]")]))
+    client = make_client()
+    body = {"prompt": "p"}
+
+    legs = await client.start_handoff("http://p0:8000", "/v1/completions", body, {})
+    found = await events(client.decode_handoff(legs, URL, "/v1/completions", body, {}))
+
+    assert found[0] == token()
+    assert engine.sent[1].body["kv_transfer_params"] == PARAMS
+    assert legs.prefill_seconds >= 0
+
+
+async def test_a_concurrent_handoff_pairs_both_legs_on_one_rendezvous(make_client, engine):
+    engine.reply(http(200, {}), when=lambda sent: not is_stream(sent))
+    engine.reply(http(200, chunks=[sse(token(), "[DONE]")]), when=is_stream)
+    client = make_client(kv=MooncakeConnector())
+
+    legs = await client.start_handoff("http://p0:8000", "/v1/completions", {}, {})
+    await events(client.decode_handoff(legs, URL, "/v1/completions", {}, {}))
+
+    rooms = {sent.body["bootstrap_room"] for sent in engine.sent}
+    assert len(engine.sent) == 2
+    assert len(rooms) == 1
+
+
+async def test_a_concurrent_prefill_failure_fails_the_decode_with_its_error(make_client, engine):
+    engine.reply(http(503, "prefill down"), when=lambda sent: not is_stream(sent))
+    engine.reply(http(200, chunks=[], end=False), when=is_stream)
+    client = make_client(kv=MooncakeConnector())
+
+    legs = await client.start_handoff("http://p0:8000", "/v1/completions", {}, {})
+    with pytest.raises(EngineError, match="prefill down") as raised:
+        await events(client.decode_handoff(legs, URL, "/v1/completions", {}, {}, 5.0))
+
+    assert raised.value.leg == "prefill"
+
+
+def completions(prefill: httpx.Response, decode: bytes) -> httpx.MockTransport:
+    """Mock transport that answers the prefill and the decode leg of a probe."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["stream"]:
+            return httpx.Response(200, content=decode)
+        return prefill
+
+    return routes({"/v1/completions": answer})
+
+
+@pytest.mark.parametrize(
+    ("prefill", "decode", "probe"),
+    [
+        pytest.param(
+            httpx.Response(200, json={"kv_transfer_params": PARAMS}),
+            sse(token(), "[DONE]"),
+            InferenceProbe(ProbeLeg(), ProbeLeg()),
+            id="healthy",
+        ),
+        pytest.param(
+            httpx.Response(429),
+            sse(token(), "[DONE]"),
+            InferenceProbe(ProbeLeg(failed=LEG_OVERLOAD), ProbeLeg(inconclusive=True)),
+            id="prefill-overloaded",
+        ),
+        pytest.param(
+            httpx.Response(200, json={}),
+            sse(token(), "[DONE]"),
+            InferenceProbe(ProbeLeg(failed=LEG_KV_HANDOFF), ProbeLeg(inconclusive=True)),
+            id="no-descriptor",
+        ),
+        pytest.param(
+            httpx.Response(200, json={"kv_transfer_params": PARAMS}),
+            sse({"choices": []}, "[DONE]"),
+            InferenceProbe(ProbeLeg(), ProbeLeg(failed=LEG_STREAM)),
+            id="no-token",
+        ),
+    ],
+)
+async def test_probe_inference_classifies_each_leg(make_client, prefill, decode, probe):
+    client = make_client(transport=completions(prefill, decode))
+
+    assert await client.probe_inference(URL, prefill_url="http://p0:8000") == probe
+
+
+async def test_a_concurrent_probe_marks_decode_inconclusive_after_a_failed_prefill(make_client):
+    client = make_client(kv=MooncakeConnector(), transport=completions(httpx.Response(500), b""))
+
+    probe = await client.probe_inference(URL, prefill_url="http://p0:8000")
+
+    assert probe == InferenceProbe(
+        ProbeLeg(failed=LEG_INFERENCE_STATUS), ProbeLeg(inconclusive=True)
+    )
+
+
+async def test_probe_inference_needs_a_model(make_client):
+    assert await make_client(model="").probe_inference(URL) is None
+
+
+async def test_the_key_goes_to_a_trusted_engine_whose_process_is_unchanged(make_client, engine):
+    trust = EngineTrust(attested=True)
+    trust.grant(URL, 100.0)
+
+    async def started(url: str) -> float:
+        return 100.0
+
+    engine.reply(http(200, {"count": 1}))
+    client = make_client(engine_api_key="k", trust=trust, process_start=started)
+
+    await client.token_count(URL, {"prompt": "p"}, 1.0, strict=True)
+
+    assert engine.sent[0].headers["authorization"] == "Bearer k"
+
+
+async def test_an_engine_running_another_process_is_refused_and_loses_trust(make_client, engine):
+    trust = EngineTrust(attested=True)
+    trust.grant(URL, 100.0)
+    refused: list[str] = []
+
+    async def restarted(url: str) -> float:
+        return 200.0
+
+    client = make_client(
+        engine_api_key="k", trust=trust, process_start=restarted, on_refused=refused.append
+    )
+
+    with pytest.raises(httpx.ConnectError, match=r"200\.0"):
+        await client.prefill(URL, "/v1/completions", {}, {})
+
+    assert (engine.sent, refused, trust.allows(URL)) == ([], [URL], False)
+
+
+async def test_an_untrusted_engine_receives_no_key(make_client, engine):
+    engine.reply(http(200, {"count": 1}))
+    client = make_client(engine_api_key="k", trust=EngineTrust(attested=True))
+
+    await client.token_count(URL, {"prompt": "p"}, 1.0)
+
+    assert "authorization" not in engine.sent[0].headers
+
+
+class SlotConnector(NixlConnector):
+    """Staged connector that claims a slot from the engine and records each release."""
+
+    staged: ClassVar[bool] = True
+
+    def __init__(self) -> None:
+        self.released: list[tuple[str, Any]] = []
+
+    async def claim(self, calls, url, phase):
+        """Claim the slot named by the engine."""
+        reply = await calls.post(url, "/slots", {"phase": phase}, timeout_s=1.0)
+        return {"slot": reply["slot"]}
+
+    def release(self, url, phase, seat):
+        """Record the released slot."""
+        self.released.append((phase, seat["slot"]))
+
+
+async def test_a_staged_prefill_sends_its_claimed_slot_and_releases_it(make_client, engine):
+    engine.reply(http(200, {"slot": 4}))
+    engine.reply(http(200, {"kv_transfer_params": PARAMS}))
+    kv = SlotConnector()
+
+    await make_client(kv=kv).prefill(URL, "/v1/completions", {}, {})
+
+    assert engine.sent[1].body["slot"] == 4
+    assert kv.released == [("prefill", 4)]
+
+
+async def test_a_refused_staged_step_is_a_handoff_failure(make_client, engine):
+    engine.reply(http(409, "no free slot"))
+
+    with pytest.raises(EngineError, match="no free slot") as raised:
+        await make_client(kv=SlotConnector()).prefill(URL, "/v1/completions", {}, {})
+
+    assert raised.value.status == 502
+
+
+def test_client_options_take_the_fleet_settings_and_engine_key(fleet, monkeypatch):
+    monkeypatch.setenv("NARWHAL_TEST_KEY", "secret")
+    fleet.engine_api_key_env = "NARWHAL_TEST_KEY"
+
+    options = client_options(fleet)
+
+    assert options["engine_api_key"] == "secret"
+    assert options["kv"].name == "nixl"
+    assert (options["timeout_s"], options["control_connections"]) == (600.0, 4)

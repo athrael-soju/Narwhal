@@ -1,94 +1,167 @@
-"""Check drift probation, peer vetoes, recovery and evidence windows."""
+"""Tests for decode drift windows and health verdicts."""
 
-import unittest
+from __future__ import annotations
+
+import pytest
 
 from narwhal.scheduling.health import DriftTracker
 
 
-class HealthTests(unittest.TestCase):
-    """One-second windows use two observations per engine."""
+@pytest.fixture
+def tracker(clock):
+    """Drift tracker with 10 s windows: probation after 2, eviction after 3, recovery after 2."""
+    return DriftTracker(
+        clock=clock,
+        window_s=10.0,
+        band=2.0,
+        min_samples=2,
+        probation_windows=2,
+        evict_windows=3,
+        recovery_windows=2,
+        penalty_s=0.5,
+    )
 
-    def setUp(self):
-        self.now = 0
-        self.tracker = DriftTracker(
-            clock=lambda: self.now,
-            window_s=1,
-            min_samples=2,
-            probation_windows=2,
-            evict_windows=3,
-            recovery_windows=2,
-        )
 
-    def window(self, values):
-        """Close a full window after recording each engine's residual twice."""
-        for iid, residual in values.items():
-            self.tracker.note(iid, residual)
-            self.tracker.note(iid, residual)
-        self.now += 1
-        return self.tracker.tick()
+@pytest.fixture
+def run(tracker, clock):
+    """Close drift windows with the given residual for each engine."""
 
-    def test_sustained_drift_probation_evict_and_confirmed_removal(self):
-        """Consecutive bad windows escalate and history clears after confirmed eviction."""
-        self.assertEqual(self.window({"e": 1}), [])
-        self.assertEqual(self.window({"e": 3}), [])
-        self.assertEqual(self.window({"e": 3}), [("probation", "e")])
-        self.assertEqual(self.tracker.probation_set(), {"e"})
-        self.assertEqual(self.window({"e": 3}), [("evict", "e")])
-        self.assertEqual(self.tracker.probation_set(), {"e"})
-        self.tracker.evicted("e")
-        self.assertEqual(self.tracker.probation_set(), set())
-        self.assertIsNone(self.tracker.score("e"))
+    def close(residuals: dict[str, float], windows: int = 1) -> list[tuple[str, str]]:
+        verdicts = []
+        for _ in range(windows):
+            for iid, residual in residuals.items():
+                for _ in range(tracker.min_samples):
+                    tracker.note(iid, residual)
+            clock.advance(tracker.window_s)
+            verdicts += tracker.tick()
+        return verdicts
 
-    def test_recovery_requires_consecutive_healthy_windows(self):
-        """A transient healthy window resets the drift streak and recovery counts."""
-        self.window({"e": 1})
-        self.window({"e": 3})
-        self.window({"e": 3})
-        self.assertEqual(self.window({"e": 1}), [])
-        self.assertEqual(self.window({"e": 1}), [("recover", "e")])
-        self.assertEqual(self.tracker.probation_set(), set())
+    return close
 
-    def test_peer_majority_veto_preserves_outlier_detection(self):
-        """A fleet-wide slowdown suppresses ordinary drift while a larger outlier escalates."""
-        self.window({"a": 1, "b": 1, "c": 1})
-        self.assertEqual(self.window({"a": 3, "b": 3, "c": 3}), [])
-        self.assertEqual(self.window({"a": 3, "b": 3, "c": 3}), [])
-        self.assertEqual(self.window({"a": 10, "b": 3, "c": 3}), [])
-        self.assertEqual(self.window({"a": 10, "b": 3, "c": 3}), [("probation", "a")])
 
-    def test_disabled_peer_veto_scores_each_engine(self):
-        """A zero relative band makes probation depend on each engine's own history."""
-        self.tracker.relative_band = 0
-        self.window({"a": 1, "b": 1, "c": 1})
-        self.window({"a": 3, "b": 3, "c": 3})
-        self.assertEqual(
-            set(self.window({"a": 3, "b": 3, "c": 3})),
-            {("probation", "a"), ("probation", "b"), ("probation", "c")},
-        )
+def test_sustained_drift_moves_an_engine_through_probation_to_eviction(tracker, run):
+    run({"e0": 1.0})
 
-    def test_sparse_windows_drop_old_samples_and_count_only_evidence(self):
-        """A sparse window closes before later observations can fill its deficit."""
-        self.tracker.note("e", 10)
-        self.assertEqual(self.tracker.tick(), [])
-        self.now = 1
-        self.assertEqual(self.tracker.tick(), [])
-        self.assertEqual(self.tracker.window_stats()["e"]["undersampled"], 1)
-        self.now = 2
-        self.tracker.tick()
-        self.assertEqual(self.tracker.window_stats()["e"]["undersampled"], 1)
-        self.window({"e": 1})
-        self.assertEqual(self.tracker.score("e"), 1)
+    assert run({"e0": 3.0}, windows=2) == [("probation", "e0")]
+    assert tracker.probation_set() == {"e0"}
+    assert run({"e0": 3.0}) == [("evict", "e0")]
+    assert tracker.probation_set() == {"e0"}
 
-    def test_prefill_pause_preserves_probation_and_restarts_decode_window(self):
-        """Prefill pauses keep the engine on probation."""
-        self.window({"e": 1})
-        self.window({"e": 3})
-        self.window({"e": 3})
-        self.tracker.pause_for_prefill("e")
-        self.tracker.pause_for_prefill("e")
-        self.assertEqual(self.tracker.probation_set(), {"e"})
-        self.assertEqual(self.tracker.window_stats()["e"]["prefill_pauses"], 1)
-        self.now += 100
-        self.tracker.note("e", 1)
-        self.assertFalse(self.tracker.window_stats()["e"]["prefill_paused"])
-        self.assertEqual(self.tracker.tick(), [])
+
+def test_healthy_windows_end_probation(tracker, run):
+    run({"e0": 1.0})
+    run({"e0": 3.0}, windows=2)
+
+    assert run({"e0": 1.0}, windows=2) == [("recover", "e0")]
+    assert tracker.probation_set() == set()
+
+
+def test_a_healthy_window_restarts_the_drift_count(run):
+    run({"e0": 1.0})
+    run({"e0": 3.0})
+    run({"e0": 1.0})
+
+    assert run({"e0": 3.0}) == []
+
+
+def test_a_window_closes_only_after_window_s(tracker, clock):
+    tracker.note("e0", 1.0)
+    tracker.note("e0", 1.0)
+    clock.advance(9.0)
+
+    assert tracker.tick() == []
+    assert tracker.score("e0") is None
+    clock.advance(1.0)
+    tracker.tick()
+    assert tracker.score("e0") == 1.0
+
+
+def test_a_window_with_too_few_samples_closes_undersampled(tracker, clock):
+    tracker.note("e0", 5.0)
+    clock.advance(10.0)
+    tracker.tick()
+    clock.advance(10.0)
+    tracker.tick()
+
+    assert tracker.score("e0") is None
+    assert tracker.window_stats()["e0"] == {
+        "scored": 0,
+        "undersampled": 1,
+        "last_scored_s_ago": None,
+        "prefill_paused": False,
+        "prefill_pauses": 0,
+    }
+
+
+def test_window_stats_report_the_age_of_the_last_scored_window(tracker, run, clock):
+    run({"e0": 1.0})
+    clock.advance(4.0)
+
+    stats = tracker.window_stats()["e0"]
+
+    assert (stats["scored"], stats["last_scored_s_ago"]) == (1, 4.0)
+
+
+def test_the_baseline_band_widens_with_a_slower_healthy_engine(run):
+    run({"e0": 1.8})
+
+    assert run({"e0": 3.0}, windows=2) == []
+
+
+def test_fleet_wide_drift_withholds_every_verdict(run):
+    run({"a": 1.0, "b": 1.0, "c": 1.0})
+
+    assert run({"a": 3.0, "b": 3.0, "c": 3.0}, windows=4) == []
+
+
+def test_an_outlier_keeps_its_verdict_through_a_fleet_wide_surge(run):
+    run({"a": 1.0, "b": 1.0, "c": 1.0})
+
+    assert run({"a": 10.0, "b": 3.0, "c": 3.0}, windows=2) == [("probation", "a")]
+
+
+def test_a_relative_band_of_zero_disables_the_surge_veto(clock, run, tracker):
+    tracker.relative_band = 0.0
+    run({"a": 1.0, "b": 1.0, "c": 1.0})
+
+    verdicts = run({"a": 3.0, "b": 3.0, "c": 3.0}, windows=2)
+
+    assert sorted(verdicts) == [("probation", "a"), ("probation", "b"), ("probation", "c")]
+
+
+def test_a_new_engine_takes_its_baseline_from_its_peers(run):
+    run({"a": 1.0, "b": 1.0})
+
+    assert run({"a": 1.0, "b": 1.0, "new": 3.0}, windows=2) == [("probation", "new")]
+
+
+def test_a_prefill_pause_restarts_the_window_and_keeps_probation(tracker, run, clock):
+    run({"e0": 1.0})
+    run({"e0": 3.0}, windows=2)
+    tracker.note("e0", 3.0)
+
+    tracker.pause_for_prefill("e0")
+    tracker.pause_for_prefill("e0")
+
+    stats = tracker.window_stats()["e0"]
+    assert (stats["prefill_paused"], stats["prefill_pauses"]) == (True, 1)
+    assert tracker.probation_set() == {"e0"}
+    clock.advance(5.0)
+    tracker.note("e0", 3.0)
+    tracker.note("e0", 3.0)
+    clock.advance(5.0)
+    assert tracker.tick() == []
+    assert tracker.window_stats()["e0"]["prefill_paused"] is False
+
+
+def test_evicted_drops_an_engines_history(tracker, run):
+    run({"e0": 1.0})
+    run({"e0": 3.0}, windows=2)
+
+    tracker.evicted("e0")
+
+    assert (tracker.probation_set(), tracker.score("e0"), tracker.window_stats()) == (
+        set(),
+        None,
+        {},
+    )

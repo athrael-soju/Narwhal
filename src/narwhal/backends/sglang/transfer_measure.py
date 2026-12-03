@@ -1,7 +1,4 @@
-"""Measure SGLang KV handoff payloads between an idle prefill and decode engine.
-
-Engine hosts run a SHA-256-checked copy with the host's Python, so it imports only the stdlib.
-"""
+"""Tool that measures the KV payload of an SGLang handoff."""
 
 from __future__ import annotations
 
@@ -27,12 +24,14 @@ Call = Callable[..., bytes]
 
 
 def positive_integer(value: int, name: str) -> int:
+    """Value checked to be a positive integer."""
     if type(value) is not int or value < 1:
         raise ValueError(f"{name} must be a positive integer")
     return value
 
 
 def transfer_series(metrics: str) -> dict[str, dict[str, float]]:
+    """Sum and count of the KV transfer series for each label set."""
     series: dict[str, dict[str, float]] = {}
     for kind, labels, value in TRANSFER_SERIES.findall(metrics):
         series.setdefault(labels, {})[kind] = float(value)
@@ -40,10 +39,7 @@ def transfer_series(metrics: str) -> dict[str, dict[str, float]]:
 
 
 def transfer_payload(before: str, after: str, sent: int) -> tuple[int, int]:
-    """Return the bytes per handoff summed over TP ranks, and the handoff count.
-
-    Every rank must record exactly the `sent` handoffs between the snapshots.
-    """
+    """Payload bytes of one handoff and the handoff count between two metric snapshots."""
     start, end = transfer_series(before), transfer_series(after)
     if not end:
         raise ValueError(f"the metrics hold no {SERIES} series")
@@ -65,7 +61,7 @@ def transfer_payload(before: str, after: str, sent: int) -> tuple[int, int]:
 
 
 def measure(args: argparse.Namespace) -> dict:
-    """Put the decode engine in the decode role, send handoffs and restore its role."""
+    """Measure handoffs between two engines and return the decode engine to its role."""
     positive_integer(args.prompt_tokens, "prompt_tokens")
     positive_integer(args.handoffs, "handoffs")
     headers = {"Content-Type": "application/json"}
@@ -105,7 +101,6 @@ def measure(args: argparse.Namespace) -> dict:
     decode_memory = float(memory) if memory else None
 
     def restore() -> str | None:
-        """Return the peer to the role it was found in, or say why it is left in another."""
         try:
             if scheduler(args.decode).get("disaggregation_mode") != found:
                 switch(args.decode, found, decode_memory if found == "decode" else None)
@@ -128,7 +123,7 @@ def measure(args: argparse.Namespace) -> dict:
 
 
 def send_handoffs(args: argparse.Namespace, call: Call) -> dict:
-    """Send paired cold legs, then write the metric snapshots and the transfer record."""
+    """Send handoffs between two engines and write the transfer record."""
     metrics_url = args.prefill.rstrip("/") + "/metrics"
     args.out_dir.mkdir(mode=0o700)
     before = call(metrics_url)
@@ -173,6 +168,7 @@ def send_handoffs(args: argparse.Namespace, call: Call) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the transfer measurement."""
     parser = argparse.ArgumentParser(
         description="Measure SGLang KV handoff payloads and write a transfer record."
     )

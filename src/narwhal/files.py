@@ -1,4 +1,4 @@
-"""Owner-only file writes that never follow a symbolic link, and SHA-256 file digests."""
+"""Private file writes and SHA-256 file digests."""
 
 from __future__ import annotations
 
@@ -16,11 +16,7 @@ def _encoded(data: bytes | str) -> bytes:
 
 
 def write_private(path: Path, data: bytes | str) -> None:
-    """Write `data` to a new file at `path` that only its owner can read.
-
-    An existing file or symbolic link at `path` raises FileExistsError. A failed write removes
-    the file it created.
-    """
+    """Create a file that only its owner can read, and fail when the path exists."""
     descriptor = os.open(path, FLAGS, 0o600)
     try:
         with os.fdopen(descriptor, "wb") as stream:
@@ -31,10 +27,7 @@ def write_private(path: Path, data: bytes | str) -> None:
 
 
 def write_once(path: Path, data: bytes | str, mismatch: str) -> None:
-    """Write `data` as `write_private` does; an existing file must already hold `data`.
-
-    A file with other contents raises ValueError(`mismatch`).
-    """
+    """Create a private file, or accept an existing file with the same content."""
     try:
         write_private(path, data)
     except FileExistsError:
@@ -43,11 +36,7 @@ def write_once(path: Path, data: bytes | str, mismatch: str) -> None:
 
 
 def replace_private(path: Path, data: bytes | str) -> None:
-    """Replace `path` with an owner-only file holding `data`, durably and atomically.
-
-    A crash leaves the old file or the new one whole. A symbolic link at `path` is replaced,
-    never followed.
-    """
+    """Replace a file atomically with private content that is synced to disk."""
     pending = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(8)}")
     try:
         descriptor = os.open(pending, FLAGS, 0o600)
@@ -66,14 +55,13 @@ def replace_private(path: Path, data: bytes | str) -> None:
 
 
 def digest(path: Path) -> str:
-    """Return the SHA-256 hex digest of the file at `path`."""
+    """SHA-256 hex digest of a file."""
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def regular_file_digest(path: Path) -> str:
-    """Hash a regular file without following a symbolic link in its last path component."""
-    # O_NONBLOCK keeps a FIFO from blocking the open; regular files ignore it.
+    """SHA-256 hex digest of a regular file, opened without following a symlink."""
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(descriptor, "rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):

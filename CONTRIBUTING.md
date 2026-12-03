@@ -59,10 +59,10 @@ These targets run the checks:
 | `make boundary`            | Fails when a module in `src/narwhal/` outside `backends/` imports a backend package or names an engine-specific term, or an import breaks a rule of [Source responsibilities](#source-responsibilities) |
 | `make links`               | Checks links and HTML targets in unfenced Markdown, heading anchors, and canonical Narwhal URLs                                                |
 | `make docs-build`          | Builds the public site in strict mode and reports navigation, asset, and rendering errors                                                      |
-| `make test`                | Runs the unit suite                                                                                                                            |
-| `make coverage`            | Runs the unit shards under coverage and writes the combined reports under `runs/coverage/`                                                     |
+| `make test`                | Runs the unit suite with the options in `TEST_ARGS`                                                                                            |
+| `make unit`                | Runs the full unit suite on `UNIT_JOBS` workers and fails when branch coverage falls below the floor in `pyproject.toml`                      |
 | `make generate`            | Regenerates the chart files, doc tables and reference layouts from their sources                                                              |
-| `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin`, then lints the Helm chart, validates its manifests and runs the chart tests          |
+| `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin`, then lints, renders and validates the chart for each release in `tools/maintenance/chart_check.py` |
 | `make chart-e2e`           | Installs the pinned kind and kubectl too, then runs the chart and the fleet controller on kind and fails over its router pair                   |
 
 Stage new files with `git add` before running `make publication`.
@@ -75,13 +75,13 @@ make fix
 
 `make fix` formats `src/`, `tools/`, and `tests/`. It stops before formatting if any lint errors remain.
 
-Pass unittest discovery options through `TEST_ARGS`:
+Pass pytest options through `TEST_ARGS`:
 
 ```bash
 make test TEST_ARGS='-k failover -v'
 ```
 
-`make unit` and `make check` always run the full unit suite and ignore `TEST_ARGS`, including one set in the environment. `tools/maintenance/run_unit.py` splits the modules into one process per CPU, at most 4, balanced by the seconds in `tools/maintenance/unit_weights.py`. `make unit UNIT_JOBS=1` runs one process. After adding a slow test module, run `python tools/maintenance/run_unit.py --weigh --jobs 1` to record its weight.
+`make unit` and `make check` always run the full unit suite and ignore `TEST_ARGS`, including one set in the environment.
 
 To run the remote CI on a pull request, tick **Run CI** in its description. It runs again on each push while the box stays ticked. You can also start it from GitHub Actions or with `gh workflow run ci.yml --ref <branch>`.
 
@@ -91,19 +91,55 @@ On the GitHub-hosted runners, the suite covers:
 - the unit suite and installed-wheel checks on Python 3.11 through 3.15
 - the documentation build and unit suite from an extracted source distribution on Python 3.12
 
-The source distribution leaves out the image build files and the dev container, so the tests that read them skip there (`tests/source_tree.py`).
+### Writing tests
 
-### Coverage and test scope
+Each package of `src/narwhal/` has its tests in `tests/<package>/`.
 
-`make coverage` writes its reports to a fresh `runs/coverage/run-*` directory. Set the path with `COVERAGE_ARGS='--out runs/coverage/review'`.
+- A test is a pytest function that exercises the package through its public interface, with real objects and files.
+- Shared setup lives in fixtures: a package's own in `tests/<package>/conftest.py`, those several packages use in `tests/conftest.py`.
+- A family of cases is one test with `pytest.mark.parametrize` and readable ids.
+- An error test asserts the exception and the field, engine or limit its message names, not the whole message.
+- Ruff refuses `time.sleep`, `asyncio.sleep`, `unittest.mock` and `unittest.TestCase` in tests. Use `monkeypatch` for environment variables and the working directory.
+- A test has 5 s to run, or 30 s when marked `slow`.
+- `make unit` enforces `fail_under` in `[tool.coverage.report]`.
 
-Tests of `src/narwhal/<package>` live in `tests/<package>`, and tests of the top-level modules such as `cli.py` and `contracts.py` in `tests/core`. `tests/measurement` covers `tools/measurement`, `tests/maintenance` covers `tools/maintenance` and the repository's own rules, and `tests/characterization` pins recorded behaviour across packages. Assert a named failure or invariant, and reuse the synthetic profiles, fleets and `Clock` in `tests/fixtures.py`.
+### Writing docstrings, comments and help text
 
-A test that compares output with a record calls `assert_golden` from `tests/characterization/golden.py`. With `NARWHAL_UPDATE_GOLDEN=1` it rewrites the record instead. The records in `tests/deployment/golden/` hold what the Kubernetes builders make of `tests/deployment/kubernetes_inputs.json`.
+Each module and each public class, function and method has a docstring of one sentence on one line. Ruff refuses a public name without one in `src`, `tools` and `overrides`, and a module or class without one in `tests`. A test function has none, because its name states the behaviour.
 
-A fake, fixture or base case that more than one test module uses lives in a helper module without the `test_` prefix, in the directory of the tests that use it most, such as `tests/serving/http_harness.py` or `tests/deployment/deploy_hosts.py`. No module under `tests/` imports a `test_*` module; `tests/maintenance/test_test_layout.py` fails when one does. A base case may hold tests that its subclasses in a `test_*` module run, as `tests/backends/contract_cases.py` does for `test_contract.py`. What a tool in `tools/` shares with the tests lives in `tools/maintenance/`, such as `fleet_fixtures.py` and `fake_cluster.py`, since tools do not import the test tree.
+Say what the thing is for, and leave the arguments and the steps to the code.
 
-`tests/__init__.py` isolates each test from process state that the code under test changes. A test fails when a process it started still runs after its cleanups, and each test starts at the umask the run started with, since entry points such as `launch_engine/cli.py` set it to 0077.
+| Kind | Form | Example |
+| --- | --- | --- |
+| Module, class or record | Noun phrase | `"""Decode drift tracker with a health verdict for each engine."""` |
+| Function that acts | Starts with its verb | `"""Remove an engine from placement until it is readmitted."""` |
+| Function that returns a value | Names the value | `"""Engines on probation."""` |
+| Predicate | Starts with "Whether" | `"""Whether the placement price fits the budget of its phase."""` |
+| Test module | "Tests for" and the behaviour | `"""Tests for decode drift windows and health verdicts."""` |
+| Fixture | Names what it provides | `"""Fake clock at t=1000 s."""` |
+
+Write a comment only for what the code cannot say: a constraint from outside Narwhal, a reason the code does not show, or the meaning of a fixture value. When a better name can replace the comment, change the name.
+
+```python
+# coreutils timeout exits 124 when the limit expires and 137 after its KILL.
+```
+
+`make docs-generate` builds the CLI reference pages from the `--help` text, so the help text is documentation:
+
+- A command description starts with a verb, and its first sentence has at most 25 words.
+- An option's help is a noun phrase that names the value, in lower case with no final period. A flag's help starts with a verb.
+- A condition follows the value in its own sentence.
+
+```python
+action.add_argument(
+    "--engine-count",
+    type=int,
+    help="number of engines, from 2 to 8. Applies when demo writes the fleet file "
+    "(default: the template's count, 4)",
+)
+```
+
+### Chart checks
 
 Run `make chart-check` after a change to any of these:
 
@@ -120,9 +156,7 @@ Run `make chart-e2e` by hand after a change to any of these:
 - the router or HAProxy objects
 - the router lease
 
-`make chart-e2e` needs Docker and about 3 GB of memory, so CI does not run it. The tests that render the chart skip without helm in `make test` and `make unit`, and fail without it in `make check`.
-
-The `tests/observability/test_*_promql.py` modules run promtool from the Prometheus image pinned in `src/narwhal/observability/stack/compose.yml`, or a `promtool` on `PATH` of the same major version. They skip when neither is available, and fail when Docker does not run promtool within two minutes. `REQUIRE_TOOLS` names the tools whose tests fail rather than skip when the tool is missing: `make check` sets `helm`, and CI sets `helm,promtool`.
+`make chart-e2e` needs Docker and about 3 GB of memory, so CI does not run it.
 
 To measure the router's per-request bookkeeping cost, run `python tools/measurement/bookkeeping_bench.py`. It prints one JSON line per measurement with the median microseconds per call. `--calls` sets the calls per round (default 20000) and `--rounds` the rounds (default 7).
 
@@ -135,7 +169,7 @@ To count client errors through `deploy/ha/haproxy.cfg` across router takeovers, 
 
 The check writes `report.json`, the per-request rows and the HAProxy log to the `--out` directory. It exits 1 when a client request fails, apart from a request in flight on a killed router. It also exits 1 when both routers report ready at once.
 
-Fleet acceptance on GPU hosts follows [Deploying a fleet](docs/Deploy.md). Run the [monitoring stack](docs/deploy/07-Serve-and-Measure.md#starting-the-monitoring-stack) with `make observe` until the fleet stops, check the behaviour under test in the **Narwhal Orchestrator** dashboard, and keep screenshots of those panels with the private records.
+Fleet acceptance on GPU hosts follows [Deploying to SSH hosts](docs/deploy/ssh.md). Run the monitoring stack with `make observe` until the fleet stops, check the behaviour under test in the **Narwhal Orchestrator** dashboard, and keep screenshots of those panels with the private records.
 
 ### Documentation preview
 
@@ -165,7 +199,7 @@ Any documentation warning fails the build.
 
 ## Behaviour changes
 
-Add focused tests for serving and recovery changes, and validate process replacement and router failover on a deployed fleet with the [release drills](docs/operate/05-Release-Drills.md).
+Add focused tests for serving and recovery changes, and validate process replacement and router failover on a deployed fleet with the release drills.
 
 Put operator settings in `FleetConfig` and document them in `config/fleet.example.json`, keeping secret values in environment variables. `NARWHAL_FLEET` selects the fleet configuration.
 
@@ -187,7 +221,7 @@ To contribute a Narwhal dev template for a new small CUDA GPU, follow the checks
 | `docs/`        | Repository documentation and GitHub Pages source |
 | `deploy/`      | Optional deployment infrastructure               |
 | `tests/`       | Unit tests and shared fixtures                   |
-| `overrides/`   | MkDocs theme template and build hooks            |
+| `overrides/`   | Theme template of the documentation site         |
 
 ### Source responsibilities
 
@@ -215,7 +249,7 @@ Paths are relative to `src/narwhal/`. Put each change in the package that implem
 
 `serving/lifecycle.py` manages individual requests. `runtime/lifecycle/` handles engine drains and replacement.
 
-`deployment/` splits by concern. `pipeline/` runs stages and records runs, `spec/` reads the fleet inputs and resources, `capacity/` budgets the fabric and estimates fit, and `provision/` builds launch records, discovers hosts and starts engines. Each deploy target has its own package, `ssh/` and `kubernetes/`. A module that an image, the chart or a deploy stage starts with `python -m` stays directly under `deployment/`, since released images name its path; `tests/maintenance/test_module_entrypoints.py` holds that list.
+`deployment/` splits by concern. `pipeline/` runs stages and records runs, `spec/` reads the fleet inputs and resources, `capacity/` budgets the fabric and estimates fit, and `provision/` builds launch records, discovers hosts and starts engines. Each deploy target has its own package, `ssh/` and `kubernetes/`. A module that an image, the chart or a deploy stage starts with `python -m` stays directly under `deployment/`, since released images name its path.
 
 `make boundary` checks these import rules with `tools/maintenance/check_boundary.py`:
 
@@ -228,7 +262,7 @@ Paths are relative to `src/narwhal/`. Put each change in the package that implem
 - A standalone module runs where Narwhal is not installed, so it imports only the standard library, also inside its functions. `STANDALONE` in the tool lists them.
 - A name imported from a subpackage module, such as `profiling/probe/engine.py`, comes from the module that defines it.
 
-`observability/metrics/render.py` renders the metric sections in a fixed order. Metric names, labels, histogram buckets, and conditional emission are part of the metrics contract.
+`observability/metrics/render.py` yields the metric families in a fixed order. `prometheus-client` writes and parses the exposition formats: no module writes or parses metrics text itself. Metric names, types, labels, help texts, histogram buckets, and conditional emission are part of the metrics contract, and `tests/data/metric_series.json` lists the families each process exports.
 
 Type injected HTTP transports as `httpx.AsyncBaseTransport`. Each wire contract carries a document schema identifier, such as `narwhal.state`.
 
@@ -366,10 +400,10 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `observability/restarts.py` | Restart counts of supervised processes and pod containers |
 | `observability/targets.py` | Prometheus HTTP discovery groups of the engines |
 | `observability/tools.py` | Metrics a tool serves while it sends requests to engines |
-| `observability/metrics/exposition.py` | Prometheus text: the lines Narwhal writes, the samples it reads, and SLO-scaled histograms |
-| `observability/metrics/traffic.py`, `runtime.py`, `engines.py`, `control.py` | Metric section renderers |
-| `observability/metrics/deployment.py` | The deployment status and restart sections |
-| `observability/metrics/render.py` | Section order of the metrics document |
+| `observability/metrics/families.py` | `prometheus-client` families: the gauges, counters and SLO-scaled histograms Narwhal builds, the `/metrics` route and registry that serve them, and the samples it reads |
+| `observability/metrics/traffic.py`, `runtime.py`, `engines.py`, `control.py` | The router's metric families, by section |
+| `observability/metrics/deployment.py` | The deployment status families |
+| `observability/metrics/render.py` | Order of the router's metric families |
 | `observability/stack/artifacts.py` | Monitoring mounts staged in a private deployment directory |
 | `observability/stack/chart_dashboard.py` | The Helm chart's Grafana dashboard |
 | `deployment/remote.py` | Host steps that run in the release's `narwhal-host` image |
@@ -557,7 +591,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `src/narwhal/observability/stack/start/readiness.py`    | Service, dashboard and target readiness          |
 | `src/narwhal/observability/stack/start/cli.py`          | Startup sequence and command                     |
 
-The [router benchmark](docs/measure/09-Router-Benchmark.md) runs `tools/measurement/router_benchmark/cli.py`:
+The router benchmark runs `tools/measurement/router_benchmark/cli.py`:
 
 | Module                                             | Contents                                                      |
 | -------------------------------------------------- | ------------------------------------------------------------- |
@@ -573,7 +607,7 @@ The [router benchmark](docs/measure/09-Router-Benchmark.md) runs `tools/measurem
 | `tools/measurement/router_benchmark/run.py`        | One run: engines, router, rate sweep and report               |
 | `tools/measurement/router_benchmark/cli.py`        | Options and command                                           |
 
-[`narwhal fleet`](docs/cli/Fleet.md) runs `src/narwhal/fleet/cli.py`:
+`narwhal fleet` runs `src/narwhal/fleet/cli.py`:
 
 | Module                          | Contents                                                                 |
 | ------------------------------- | ------------------------------------------------------------------------ |
@@ -598,9 +632,9 @@ Keep evaluation builders, deployment-specific datasets, experiment configuration
 | `narwhal fleet` action logs               | `fleet/actions.jsonl` in the run directory under `runs/`                                         |
 | Helm values files of a deployment         | The ignored `config/helm/` directory                                                             |
 
-A benchmark point's `summary.shareable.json` is the one evidence file meant for publication. [Benchmark evidence](docs/measure/06-Benchmark-Evidence.md) lists what it holds. It keeps `narwhal_revision`, `model_id`, `benchmark_client_version`, `engine_version`, `checkpoint_revision` and `gpu_shape` exactly as the plan supplies them, so review those labels for sensitive data before you publish the file.
+A benchmark point's `summary.shareable.json` is the one evidence file meant for publication. Benchmark evidence lists what it holds. It keeps `narwhal_revision`, `model_id`, `benchmark_client_version`, `engine_version`, `checkpoint_revision` and `gpu_shape` exactly as the plan supplies them, so review those labels for sensitive data before you publish the file.
 
-Site automation provides the hosts, their credentials and packages, the network configuration, and the staged checkpoint and engine image, as the [production boundary](docs/operate/01-Start-Routers.md#production-boundary) lists. The transfer fabric that it configures must pass [Qualify the transfer fabric](docs/deploy/04-Qualify-Fabric.md).
+Site automation provides the hosts, their credentials and packages, the network configuration, and the staged checkpoint and engine image, as the production boundary lists. The transfer fabric that it configures must pass Qualify the transfer fabric.
 
 ## Issues
 
@@ -698,7 +732,7 @@ Before the `publish` job creates the GitHub release, the same workflow publishes
     3. It attaches each image's SPDX SBOM from syft as a signed attestation.
     4. It attests each image's SLSA build provenance.
     5. It signs the manifest into `narwhal-release-manifest.json.sigstore.json` with `cosign sign-blob`.
-    6. It runs the `cosign verify` and `cosign verify-blob` of [Verifying a release](docs/deploy/Kubernetes.md#verifying-a-release).
+    6. It runs the `cosign verify` and `cosign verify-blob` of Verifying a release.
 
   Apart from `pypi`, `sign` is the only job that can request an OIDC token.
 - `attach` uploads the manifest and its bundle to the GitHub release. It skips an asset that is already there. It fails if the release holds a manifest with other bytes, because a fleet pins its SHA-256.
@@ -730,11 +764,10 @@ To check the images on another host, run `python3 tools/maintenance/release_dry_
 
 Edit the Markdown under `docs/` through a pull request. Add each public page to `nav` in `mkdocs.yml`.
 
-Some pages, chart files and layouts come from source files. After you change a source, run `make generate`, which regenerates all of them:
+Some chart files and layouts come from source files. After you change a source, run `make generate`, which regenerates all of them:
 
-- The stage tables in `docs/Deploy.md`, `docs/deploy/Kubernetes.md` and `docs/cli/Dev.md` come from `deploy_graph.py`, `kubernetes/graph.py` and `dev/graph.py`, through `tools/maintenance/stage_graph_doc.py`.
-- The chart's CRD, templates and dashboard, and the field tables in `docs/deploy/NarwhalFleet.md`, come from `SCHEMA` in `src/narwhal/deployment/spec/fleet_resource/schema.py`, through `tools/maintenance/crd_schema.py` and `tools/maintenance/fleet_reference_doc.py`.
-- The reference layouts in `deploy/layouts` are the fleet that `narwhal deploy init` writes for the SSH getting-started page's faked hosts. For each Kubernetes page, they hold the inputs the controller cannot default, with example values. `tools/maintenance/reference_layouts.py` defines and writes them.
+- The chart's CRD, templates and dashboard come from `SCHEMA` in `src/narwhal/deployment/spec/fleet_resource/schema.py`, through `tools/maintenance/crd_schema.py`.
+- The reference layouts in `deploy/layouts` are the fleet that `narwhal deploy init` writes for the faked hosts of the SSH quick start. For the Kubernetes quick start, they hold the inputs the controller cannot default, with example values. `tools/maintenance/reference_layouts.py` defines and writes them.
 
 The unit suite fails while a page, chart or layout differs from its source.
 

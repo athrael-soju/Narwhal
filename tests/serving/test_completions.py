@@ -1,0 +1,419 @@
+"""Tests for served completions: responses, streams, engine faults, retries and prompt sizing."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from narwhal.serving.policy import ServingPolicy
+from narwhal.types import Role
+
+from .conftest import DESCRIPTOR, MODEL, chunk, sse
+
+pytestmark = pytest.mark.anyio
+
+PROMPT = {"prompt": "hi", "max_tokens": 4}
+CHAT = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 4}
+
+
+def events(text: str) -> list[object]:
+    """Payloads of an SSE body, parsed except for [DONE]."""
+    payloads = [line.removeprefix("data: ") for line in text.split("\n\n") if line]
+    return [p if p == "[DONE]" else json.loads(p) for p in payloads]
+
+
+async def test_a_completion_returns_the_decoded_text_with_computed_usage(client, journal):
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["object"] == "text_completion"
+    assert body["choices"][0]["text"] == "Hello"
+    assert body["usage"] == {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3}
+    [row] = journal()
+    assert row["rid"] == response.headers["x-request-id"]
+    assert (row["terminal"], row["prefill_iid"], row["decode_iid"]) == ("completed", "p0", "d0")
+    assert row["output_len"] == 2
+
+
+async def test_a_chat_completion_returns_the_assistant_message(client):
+    response = await client.post("/v1/chat/completions", json=CHAT)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["object"] == "chat.completion"
+    assert body["choices"][0]["message"] == {"role": "assistant", "content": "Hello"}
+
+
+async def test_the_prefill_leg_asks_one_token_and_decode_receives_its_descriptor(client, engines):
+    await client.post("/v1/completions", json=PROMPT)
+
+    [prefill], [decode] = engines.legs("p0"), engines.legs("d0")
+    assert prefill["max_tokens"] == 1
+    assert not prefill["stream"]
+    assert prefill["model"] == MODEL
+    assert decode["kv_transfer_params"] == DESCRIPTOR
+    assert decode["stream"]
+    assert decode["max_tokens"] == 4
+
+
+async def test_the_client_request_id_reaches_the_journal_not_the_response(client, journal):
+    response = await client.post("/v1/completions", json=PROMPT, headers={"x-request-id": "c-1"})
+
+    [row] = journal()
+    assert row["client_rid"] == "c-1"
+    assert response.headers["x-request-id"] not in ("", "c-1")
+
+
+@pytest.mark.parametrize("keep", [False, True], ids=["stripped", "return-token-ids"])
+async def test_a_stream_relays_each_token_and_the_terminator(client, keep):
+    body = {**PROMPT, "stream": True, **({"return_token_ids": True} if keep else {})}
+
+    response = await client.post("/v1/completions", json=body)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    *frames, done = events(response.text)
+    assert [f["choices"][0]["text"] for f in frames] == ["Hel", "lo"]
+    assert all(("token_ids" in f["choices"][0]) is keep for f in frames)
+    assert done == "[DONE]"
+
+
+async def test_a_stream_holds_metadata_frames_until_the_first_token(client, engines):
+    role = {"id": "cmpl-1", "choices": [{"index": 0, "text": ""}]}
+    engines.queue("d0", (200, sse(role, chunk("a", 1))))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "stream": True})
+
+    assert [f["choices"][0]["text"] for f in events(response.text)[:-1]] == ["", "a"]
+
+
+@pytest.mark.parametrize(
+    ("host", "reply", "status", "phase", "detail"),
+    [
+        ("p0", (500, "boom"), 502, "prefill", "boom"),
+        ("p0", (504, "slow"), 504, "prefill", "slow"),
+        ("p0", (200, {"choices": []}), 502, "prefill", "no handoff"),
+        ("p0", None, 502, "prefill", "peer closed"),
+        ("d0", (500, "boom"), 502, "decode", "boom"),
+        ("d0", (200, sse()), 502, "decode", "[DONE] before any token"),
+        ("d0", (200, sse(chunk("a", 1), done=False)), 502, "decode", "before the [DONE]"),
+        ("d0", (200, sse({"error": {"message": "oom", "code": 503}})), 502, "decode", "oom"),
+        ("d0", (408, "late"), 504, "decode", "late"),
+    ],
+    ids=[
+        "prefill-error",
+        "prefill-timeout-status",
+        "prefill-no-descriptor",
+        "prefill-dropped",
+        "decode-error",
+        "decode-empty",
+        "decode-unterminated",
+        "decode-error-event",
+        "decode-timeout-status",
+    ],
+)
+async def test_an_engine_fault_maps_to_its_phase_and_status(
+    build, connect, make_config, engines, journal, host, reply, status, phase, detail
+):
+    client = await connect(build(make_config(serving=_serving(max_attempts=1))))
+    engines.queue(host, reply)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == status
+    assert response.json()["error"] == {
+        "message": "Upstream request failed",
+        "type": phase,
+        "code": phase,
+    }
+    [row] = journal()
+    assert row["terminal"] == "failed"
+    assert detail in row["error"]
+
+
+async def test_a_refused_prefill_connection_fails_the_request(
+    build, connect, make_config, engines, journal
+):
+    client = await connect(build(make_config(serving=_serving(max_attempts=1))))
+    engines.refused.add("p0")
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 502
+    assert journal()[0]["reason"] == "engine_unreachable"
+
+
+async def test_a_transient_prefill_fault_retries_on_another_producer(
+    build, connect, engines, journal, router_two_prefills
+):
+    client = await connect(build(router_two_prefills))
+    engines.queue("p0", (503, "busy"))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+    [row] = journal()
+    assert (row["attempts"], row["prefill_iid"]) == (2, "p1")
+    [failure] = row["attempt_failures"]
+    assert failure["retry_scheduled"]
+    assert failure["prefill_iid"] == "p0"
+
+
+async def test_a_retry_with_no_engine_left_answers_backend_unavailable(
+    build, connect, make_config, engines, journal
+):
+    client = await connect(build(make_config(pin=True, serving=_serving())))
+    engines.queue("p0", (503, "busy"))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "1"
+    assert response.json()["error"]["type"] == "backend_unavailable"
+    [row] = journal()
+    assert row["reason"] == "no_engine"
+    assert row["attempt_failures"][-1]["retry_reason"] == "not_dispatched"
+
+
+@pytest.mark.parametrize(
+    ("serving", "reply", "why"),
+    [
+        ({"retry_budget": 0}, (503, "busy"), "shared_budget"),
+        ({}, (400, "bad prompt"), "non_transient"),
+        ({"max_attempts": 1}, (503, "busy"), "attempt_limit"),
+    ],
+    ids=["no-credit", "client-error", "one-attempt"],
+)
+async def test_a_failure_that_may_not_retry_records_why(
+    build, connect, engines, journal, make_config, serving, reply, why
+):
+    cfg = make_config(
+        engines=[("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE)],
+        serving=_serving(**serving),
+    )
+    client = await connect(build(cfg))
+    engines.queue("p0", reply)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 502
+    [failure] = journal()[0]["attempt_failures"]
+    assert failure["retry_reason"] == why
+    assert not engines.legs("p1")
+
+
+async def test_a_decode_fault_retries_without_the_failed_engines(
+    build, connect, make_config, engines, journal
+):
+    cfg = make_config(
+        engines=[("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)],
+        serving=_serving(),
+    )
+    client = await connect(build(cfg))
+    engines.queue("d0", (500, "boom"))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+    row = journal()[0]
+    assert (row["attempts"], row["decode_iid"]) == (2, "d1")
+
+
+async def test_a_stream_that_fails_after_output_ends_with_an_error_event(
+    build, connect, make_config, engines, journal
+):
+    client = await connect(build(make_config(serving=_serving(max_attempts=1))))
+    error = {"error": {"message": "engine died", "code": 500}}
+    engines.queue("d0", (200, sse(chunk("a", 1), error)))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "stream": True})
+
+    assert response.status_code == 200
+    first, last = events(response.text)
+    assert first["choices"][0]["text"] == "a"
+    assert last["error"] == {
+        "message": "Upstream request failed",
+        "type": "decode",
+        "code": "failed",
+    }
+    [row] = journal()
+    assert (row["terminal"], row["status"]) == ("failed", 200)
+
+
+async def test_a_stream_that_fails_before_output_answers_an_error_status(
+    build, connect, make_config, engines
+):
+    client = await connect(build(make_config(serving=_serving(max_attempts=1))))
+    engines.queue("d0", (500, "boom"))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "stream": True})
+
+    assert response.status_code == 502
+    assert response.json()["error"]["type"] == "decode"
+
+
+async def test_a_response_over_max_response_bytes_fails_in_decode(
+    build, connect, make_config, journal
+):
+    cfg = make_config(serving=_serving(max_attempts=1, max_response_bytes=64))
+    client = await connect(build(cfg))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 502
+    assert response.json()["error"]["type"] == "decode"
+    assert journal()[0]["reason"] == "response_limit"
+
+
+async def test_a_decode_without_a_first_token_in_time_answers_504(
+    build, connect, make_config, engines, journal
+):
+    cfg = make_config(serving=_serving(max_attempts=1), first_token_timeout_s=0.05)
+    client = await connect(build(cfg))
+    engines.queue("d0", "hang")
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 504
+    assert response.json()["error"]["type"] == "decode"
+    assert "no first token within" in journal()[0]["error"]
+
+
+async def test_the_original_deadline_answers_request_expired(
+    build, connect, make_config, engines, journal
+):
+    client = await connect(build(make_config(request_timeout_s=0.05)))
+    engines.queue("p0", "hang")
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 504
+    assert response.json()["error"]["type"] == "request_expired"
+    [row] = journal()
+    assert (row["terminal"], row["reason"]) == ("expired", "deadline")
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"choices": [{"index": 0, "text": "a", "token_ids": [1], "mystery": 1}]},
+        {"choices": [{"index": 1, "text": "a", "token_ids": [1]}]},
+        {"choices": [{"index": 0, "text": 7, "token_ids": [1]}]},
+    ],
+    ids=["unknown-field", "second-sequence", "non-string-text"],
+)
+async def test_a_stream_that_cannot_be_assembled_fails_in_decode(
+    build, connect, make_config, engines, event
+):
+    client = await connect(build(make_config(serving=_serving(max_attempts=1))))
+    engines.queue("d0", (200, sse(event)))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 502
+    assert response.json()["error"]["type"] == "decode"
+
+
+async def test_decode_output_without_token_ids_fails_the_attempt(
+    build, connect, make_config, engines
+):
+    client = await connect(build(make_config(serving=_serving(max_attempts=1))))
+    engines.queue("d0", (200, sse({"choices": [{"index": 0, "text": "a"}]})))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 502
+
+
+async def test_token_counts_come_from_the_engine_when_tokenize_is_on(
+    build, connect, make_config, engines, journal
+):
+    client = await connect(build(make_config(tokenize=True)))
+    engines.queue("p0", (200, {"count": 7}))
+
+    await client.post("/v1/completions", json=PROMPT)
+
+    assert journal()[0]["input_len"] == 7
+    assert engines.requests[0][1] == "/tokenize"
+
+
+async def test_a_transient_count_failure_moves_the_count_to_another_engine(
+    build, connect, make_config, engines, journal
+):
+    client = await connect(build(make_config(tokenize=True)))
+    engines.queue("d0/tokenize", (503, "busy"))
+    engines.queue("p0/tokenize", (200, {"count": 7}))
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == 200
+    assert journal()[0]["input_len"] == 7
+    assert [host for host, path, _ in engines.requests if path == "/tokenize"] == ["d0", "p0"]
+
+
+@pytest.mark.parametrize(
+    ("reply", "status"),
+    [((400, "too long"), 502), ((200, {"tokens": []}), 502)],
+    ids=["rejected", "no-count"],
+)
+async def test_a_failed_count_ends_the_request_in_admission(
+    build, connect, make_config, engines, reply, status
+):
+    client = await connect(build(make_config(tokenize=True)))
+    engines.queue("p0", reply)
+    engines.queue("d0", reply)
+
+    response = await client.post("/v1/completions", json=PROMPT)
+
+    assert response.status_code == status
+    assert response.json()["error"]["type"] == "admission"
+
+
+async def test_a_token_id_prompt_is_sized_locally(build, connect, make_config, engines, journal):
+    client = await connect(build(make_config(tokenize=True)))
+
+    await client.post("/v1/completions", json={"prompt": [1, 2, 3, 4, 5], "max_tokens": 4})
+
+    assert journal()[0]["input_len"] == 5
+    assert all(path != "/tokenize" for _, path, _ in engines.requests)
+
+
+def _serving(**fields):
+    """Serving policy with 1 ms retry delays."""
+    return ServingPolicy(**{"retry_base_s": 0.001, "retry_cap_s": 0.001, **fields})
+
+
+@pytest.fixture
+def router_two_prefills(make_config):
+    """Fleet configuration with two prefill engines and one decode engine."""
+    return make_config(
+        engines=[("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE)],
+        serving=_serving(),
+    )
+
+
+@pytest.mark.parametrize(
+    ("settings", "code", "detail"),
+    [
+        ({"request_timeout_s": 0.1}, "expired", "original request deadline expired"),
+        ({"decode_read_timeout_s": 0.05}, "failed", "engine went silent between tokens"),
+    ],
+    ids=["deadline", "silence"],
+)
+async def test_a_stream_that_stalls_after_output_ends_with_an_error_event(
+    build, connect, make_config, engines, journal, settings, code, detail
+):
+    cfg = make_config(serving=_serving(max_attempts=1), **settings)
+    client = await connect(build(cfg))
+    engines.queue("d0", (200, [sse(chunk("a", 1), done=False), "hang"]))
+
+    response = await client.post("/v1/completions", json={**PROMPT, "stream": True})
+
+    assert response.status_code == 200
+    first, last = events(response.text)
+    assert first["choices"][0]["text"] == "a"
+    assert (last["error"]["type"], last["error"]["code"]) == ("decode", code)
+    [row] = journal()
+    assert detail in row["error"]

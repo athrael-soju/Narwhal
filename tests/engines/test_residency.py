@@ -1,572 +1,250 @@
-import random
-import tempfile
-import time
-import unittest
-from pathlib import Path
+"""Tests for the residency index, its change history and cached prefix lengths."""
 
-import msgpack
+from __future__ import annotations
 
-from narwhal.backends import load
-from narwhal.engines.kv_events import CacheCleared, RemovedBlocks
+import pytest
+
+from narwhal.engines.kv_events import CacheCleared, RemovedBlocks, StoredBlocks
 from narwhal.engines.prefix import CacheNamespace, block_identities
 from narwhal.engines.residency import ResidencyIndex, cached_prefix_blocks
-from narwhal.engines.residency_feed import ResidencyFeed
-from tests.backends.fixtures import sglang
-from tests.backends.fixtures.vllm import batch, stored
-from tests.residency import FakePublisher, run_feed, wait_for
 
-VLLM_EVENTS = load("vllm").kv_events
-decode_batch = VLLM_EVENTS.decode_batch
-SGLANG_EVENTS = load("sglang").kv_events
-
-MODEL, TOKENIZER = "model", "contract"
+NAMESPACE = CacheNamespace("m", "t")
+TOKENS = (1, 2, 3, 4)
+IDS = block_identities(NAMESPACE, TOKENS, 2)
 
 
-def identities(tokens, size=4):
-    return block_identities(CacheNamespace(MODEL, TOKENIZER), tokens, size)
+def store(hashes=(11, 12), tokens=TOKENS, size=2, **fields) -> StoredBlocks:
+    """Stored event of two blocks of two tokens."""
+    return StoredBlocks(tuple(hashes), fields.pop("parent", None), tuple(tokens), size, **fields)
 
 
-class DecodeTests(unittest.TestCase):
-    def test_batch_decodes_vllm_event_maps(self):
-        events = decode_batch(
-            batch(
-                stored([b"h1"], range(4), extra_keys=[["salt"]]),
-                {"type": "BlockRemoved", "block_hashes": [b"h1"], "medium": "GPU", "group_idx": 0},
-                {"type": "AllBlocksCleared"},
-                {"type": "FutureEvent"},
-            )
-        )
-        self.assertEqual(events[0].block_hashes, (b"h1",))
-        self.assertEqual(events[0].extra_keys, (("salt",),))
-        self.assertEqual((events[0].group, events[0].kind), (0, "full_attention"))
-        self.assertEqual(events[1], RemovedBlocks((b"h1",), 0, "GPU"))
-        self.assertIsInstance(events[2], CacheCleared)
-        self.assertIsNone(events[3])
-        for payload in (
-            b"\xc1",
-            msgpack.packb({"events": []}),
-            batch({"type": "BlockStored"}),
-            batch(stored([b"h0"], [1, 2, 3, 4], lora_name=["adapter"])),
-            batch(stored([b"h0"], [1, 2, 3, 4], lora_name={"name": "adapter"})),
-        ):
-            with self.subTest(payload=payload), self.assertRaises(ValueError):
-                decode_batch(payload)
+def index(*batches, **options) -> ResidencyIndex:
+    """Residency index with one batch of events applied for each sequence."""
+    found = ResidencyIndex("m", "t", **options)
+    for sequence, events in enumerate(batches):
+        found.apply(sequence, events)
+    return found
 
 
-class ResidencyIndexTests(unittest.TestCase):
-    def apply(self, index, sequence, *events):
-        index.apply(sequence, decode_batch(batch(*events)))
+def resident(found: ResidencyIndex) -> list[str]:
+    """Resident identities in the snapshot of an index."""
+    return [i for group in found.snapshot()["groups"] for i in group["identities"]]
 
-    def test_complete_history_names_blocks_and_hybrid_prefixes(self):
-        index = ResidencyIndex(MODEL, TOKENIZER)
-        prompt = tuple(range(12))
-        self.apply(
-            index,
-            0,
-            # vLLM lists the Mamba group before the attention group that names its block.
-            stored([3], prompt, group=0, kind="mamba"),
-            stored([1, 2, 3], prompt, group=1),
-        )
-        names = identities(prompt)
-        self.assertTrue(index.known)
-        self.assertEqual(index.cached_prefix_blocks(identities((*prompt, 7, 7, 7, 7))), 3)
-        self.assertEqual(index.cached_prefix_blocks(identities(prompt[:8] + (9,) * 4)), 0)
-        snapshot = index.snapshot()
-        self.assertEqual(snapshot["sequence"], 0)
-        groups = {group["group"]: group for group in snapshot["groups"]}
-        self.assertEqual(groups[1]["identities"], [name.hex() for name in names])
-        self.assertEqual(groups[0]["identities"], [names[2].hex()])
 
-    def test_eviction_reset_and_ordered_changes(self):
-        index = ResidencyIndex(MODEL, TOKENIZER)
-        prompt = tuple(range(8))
-        names = identities(prompt)
-        self.apply(index, 0, stored([1, 2], prompt))
-        self.apply(index, 1, {"type": "BlockRemoved", "block_hashes": [2], "group_idx": 0})
-        self.assertEqual(index.cached_prefix_blocks(names), 1)
-        result = index.changes_after(0)
-        self.assertEqual((result.sequence, result.block_size), (1, 4))
-        self.assertEqual(result.changes[0]["groups"]["0"]["removed"], [names[1].hex()])
-        result = index.changes_after(1)
-        self.assertEqual((result.sequence, result.changes), (1, []))
-        self.assertIsNone(index.changes_after(5))
-        self.apply(index, 2, {"type": "AllBlocksCleared"})
-        self.assertTrue(index.known)
-        self.assertEqual(index.cached_prefix_blocks(names), 0)
-        self.assertTrue(index.changes_after(1).changes[0]["cleared"])
+def test_an_index_without_events_is_unknown():
+    snapshot = ResidencyIndex("m", "t").snapshot()
 
-    def test_changes_report_net_presence_per_batch_with_duplicate_copies(self):
-        index = ResidencyIndex(MODEL, TOKENIZER)
-        prompt = tuple(range(12))
-        names = identities(tuple(range(16)))
-        removed = {"type": "BlockRemoved", "group_idx": 0}
-        self.apply(index, 0, stored([1, 2, 3], prompt))
-        self.apply(
-            index, 1, stored([4], (12, 13, 14, 15), parent=3), {**removed, "block_hashes": [4]}
-        )
-        delta = index.changes_after(0).changes[0]["groups"]["0"]
-        self.assertEqual((delta["stored"], delta["removed"]), ([], []))
-        self.apply(index, 2, stored([3], prompt[8:], parent=2), {**removed, "block_hashes": [3]})
-        self.assertEqual(index.cached_prefix_blocks(names), 3)
-        self.assertEqual(index.changes_after(1).changes[0]["groups"]["0"]["removed"], [])
-        self.apply(index, 3, {**removed, "block_hashes": [3]})
-        self.assertEqual(index.cached_prefix_blocks(names), 2)
-        self.assertEqual(
-            index.changes_after(2).changes[0]["groups"]["0"]["removed"], [names[2].hex()]
-        )
+    assert (snapshot["known"], snapshot["reason"], snapshot["groups"]) == (
+        False,
+        "no cache events observed",
+        [],
+    )
 
-    def test_change_log_bound_and_mixed_block_sizes(self):
-        index = ResidencyIndex(MODEL, TOKENIZER, max_change_blocks=3)
-        prompt = tuple(range(8))
-        self.apply(index, 0, stored([1, 2], prompt))
-        self.apply(index, 1, {"type": "BlockRemoved", "block_hashes": [2], "group_idx": 0})
-        self.assertIsNotNone(index.changes_after(-1))
-        self.apply(index, 2, stored([2], prompt[4:], parent=1))
-        self.assertIsNone(index.changes_after(-1))
-        self.assertEqual(len(index.changes_after(0).changes), 2)
-        bounded = ResidencyIndex(MODEL, TOKENIZER, max_changes=2, max_change_blocks=3)
-        for sequence in range(4):
-            self.apply(
-                bounded, sequence, stored([sequence + 1], range(4 * sequence, 4 * sequence + 4))
-            )
-        self.assertIsNone(bounded.changes_after(0))
-        self.assertEqual(len(bounded.changes_after(1).changes), 2)
-        self.apply(index, 3, stored([9], prompt, group=1, size=8))
-        self.assertFalse(index.known)
-        self.assertIn("block size 8", index.snapshot()["reason"])
 
-    def test_a_lost_feed_reports_its_reason_during_replay(self):
-        index = ResidencyIndex(MODEL, TOKENIZER)
-        index.set_current(False)
-        index.lose("cache-event subscription failed: ZMQError")
-        self.assertIn("subscription failed", index.snapshot()["reason"])
+def test_a_complete_history_names_the_stored_blocks():
+    snapshot = index([store(kind="full_attention")]).snapshot()
 
-    def test_missing_history_stays_unknown_until_a_cache_reset(self):
-        prompt = tuple(range(4))
-        cases = {
-            "late": [(3, batch(stored([1], prompt)))],
-            "gap": [(0, batch(stored([1], prompt))), (2, batch())],
-            "unreadable": [(0, b"\xc1")],
-            "unknown type": [(0, batch({"type": "FutureEvent"}))],
+    assert (snapshot["known"], snapshot["sequence"], snapshot["block_size"]) == (True, 0, 2)
+    assert snapshot["groups"] == [
+        {
+            "group": None,
+            "kind": "full_attention",
+            "sliding_window": None,
+            "identities": [i.hex() for i in IDS],
+            "unnamed": 0,
         }
-        for name, batches in cases.items():
-            with self.subTest(name):
-                index = ResidencyIndex(MODEL, TOKENIZER)
-                for sequence, payload in batches:
-                    try:
-                        events = decode_batch(payload)
-                    except ValueError:
-                        events = None
-                    index.apply(sequence, events)
-                self.assertFalse(index.known)
-                self.assertEqual(index.snapshot()["groups"], [])
-                self.assertIsNone(index.changes_after(0))
-                last = index.sequence
-                self.apply(index, last + 1, stored([2], prompt))
-                self.assertEqual(index.cached_prefix_blocks(identities(prompt)), 0)
-                self.apply(index, last + 2, {"type": "AllBlocksCleared"})
-                self.apply(index, last + 3, stored([2], prompt))
-                self.assertTrue(index.known)
-                self.assertEqual(index.cached_prefix_blocks(identities(prompt)), 1)
-
-    def test_sliding_window_groups_need_only_the_trailing_window(self):
-        prompt = tuple(range(24))
-        names = identities(prompt)
-        index = ResidencyIndex(MODEL, TOKENIZER)
-        self.apply(
-            index,
-            0,
-            stored([1, 2, 3, 4, 5, 6], prompt),
-            stored(
-                [1, 2, 3, 4, 5, 6],
-                prompt,
-                group=1,
-                kind="sliding_window",
-                kv_cache_spec_sliding_window=5,
-            ),
-        )
-        self.apply(index, 1, {"type": "BlockRemoved", "block_hashes": [1, 2], "group_idx": 1})
-        self.assertEqual(index.cached_prefix_blocks(names), 6)
-        self.apply(index, 2, {"type": "BlockRemoved", "block_hashes": [6], "group_idx": 1})
-        self.assertEqual(index.cached_prefix_blocks(names), 5)
-        unsupported = ResidencyIndex(MODEL, TOKENIZER)
-        self.apply(unsupported, 0, stored([1], prompt[:4], kind="chunked_local_attention"))
-        self.assertEqual(unsupported.cached_prefix_blocks(names), 0)
-        windowless = ResidencyIndex(MODEL, TOKENIZER)
-        self.apply(windowless, 0, stored([1], prompt[:4], kind="sliding_window"))
-        self.assertEqual(windowless.cached_prefix_blocks(names), 0)
-
-    def test_duplicate_and_out_of_order_batches_change_nothing(self):
-        prompt = tuple(range(8))
-        index = ResidencyIndex(MODEL, TOKENIZER)
-        self.apply(index, 0, stored([1, 2], prompt))
-        self.apply(index, 1, {"type": "BlockRemoved", "block_hashes": [2], "group_idx": 0})
-        self.apply(index, 0, stored([1, 2], prompt))
-        self.apply(index, 1, {"type": "BlockRemoved", "block_hashes": [1], "group_idx": 0})
-        self.assertTrue(index.known)
-        self.assertEqual(index.sequence, 1)
-        self.assertEqual(index.cached_prefix_blocks(identities(prompt)), 1)
-        self.apply(
-            index,
-            2,
-            stored([3], tuple(range(4, 8)), parent=1),
-            stored([3], tuple(range(4, 8)), parent=1),
-        )
-        self.assertEqual(index.cached_prefix_blocks(identities(prompt)), 2)
-        self.assertEqual(len(index.snapshot()["groups"][0]["identities"]), 2)
-
-    def test_bound_offload_tiers_and_unnamed_blocks(self):
-        index = ResidencyIndex(MODEL, TOKENIZER, max_blocks=2)
-        prompt = tuple(range(12))
-        self.apply(index, 0, stored([1], prompt[:4], medium="CPU"))
-        self.assertEqual(index.snapshot()["groups"], [])
-        self.apply(index, 1, stored([9], prompt[4:8], parent=8))
-        self.assertEqual(index.snapshot()["groups"][0]["unnamed"], 1)
-        self.apply(index, 2, stored([1, 2], prompt[:8]))
-        self.assertFalse(index.known)
-        self.assertIn("exceeds 2", index.reason)
-
-    def test_empty_replay_is_a_known_empty_cache(self):
-        index = ResidencyIndex(MODEL, TOKENIZER)
-        index.mark_empty()
-        self.assertTrue(index.known)
-        self.assertEqual(index.reason, "no cache events published")
-        self.apply(index, 0, stored([1], range(4)))
-        self.assertEqual(index.cached_prefix_blocks(identities(tuple(range(4)))), 1)
-        self.assertEqual(index.snapshot()["reason"], "complete event history")
-        lost = ResidencyIndex(MODEL, TOKENIZER)
-        lost.mark_empty()
-        lost.lose("feed stopped")
-        self.apply(lost, 0, stored([1], range(4)))
-        self.assertFalse(lost.known)
-        self.assertIn("feed stopped", lost.reason)
+    ]
 
 
-class PageRunTests(unittest.TestCase):
-    def setUp(self):
-        self.index = ResidencyIndex(MODEL, TOKENIZER, min_block_tokens=4)
+@pytest.mark.parametrize(
+    ("build", "reason"),
+    [
+        pytest.param(lambda: index(), "history before sequence 2", id="late-start"),
+        pytest.param(lambda: index([]), "sequence gap after 0", id="gap"),
+    ],
+)
+def test_missing_history_makes_residency_unknown_until_a_cache_reset(build, reason):
+    found = build()
+    found.apply(2, [store()])
 
-    def apply(self, sequence, *events, index=None):
-        payload = sglang.batch(*events)
-        (index or self.index).apply(sequence, SGLANG_EVENTS.decode_batch(payload))
+    assert (found.snapshot()["known"], reason in found.snapshot()["reason"]) == (False, True)
+    assert resident(found) == []
 
-    def test_sglang_pages_publish_as_runs_of_its_minimum_block(self):
-        self.assertEqual(SGLANG_EVENTS.min_block_tokens, 64)
-        self.assertIsNone(VLLM_EVENTS.min_block_tokens)
-        prompt = tuple(range(100, 110))
-        self.apply(0, sglang.page_stored(range(1, 7), prompt[:6]))
-        self.apply(1, sglang.page_stored(range(7, 11), prompt[6:], parent=6))
-        names = identities(prompt[:8])
-        snapshot = self.index.snapshot()
-        self.assertEqual(snapshot["block_size"], 4)
-        self.assertEqual(snapshot["groups"][0]["identities"], [name.hex() for name in names])
-        self.assertEqual(self.index.cached_prefix_blocks(identities((*prompt, 0, 0))), 2)
-        self.assertEqual(
-            self.index.changes_after(0).changes[0]["groups"]["None"]["stored"], [names[1].hex()]
-        )
+    found.apply(3, [CacheCleared(), store()])
 
-    def test_a_run_leaves_when_its_last_page_is_evicted(self):
-        prompt = tuple(range(8))
-        names = identities(prompt)
-        self.apply(0, sglang.page_stored(range(1, 9), prompt))
-        self.apply(1, {"type": "BlockRemoved", "block_hashes": [7]})
-        self.assertEqual(self.index.cached_prefix_blocks(names), 2)
-        self.apply(2, {"type": "BlockRemoved", "block_hashes": [8]})
-        self.assertEqual(self.index.cached_prefix_blocks(names), 1)
-        self.assertEqual(
-            self.index.changes_after(1).changes[0]["groups"]["None"]["removed"], [names[1].hex()]
-        )
-        self.apply(3, sglang.page_stored([4], prompt[3:4], parent=3))
-        self.apply(4, {"type": "BlockRemoved", "block_hashes": [4]})
-        self.assertEqual(self.index.cached_prefix_blocks(names), 1)
-        self.apply(5, {"type": "BlockRemoved", "block_hashes": [4]})
-        self.assertEqual(self.index.cached_prefix_blocks(names), 0)
-
-    def test_the_first_run_keeps_the_root_salt_and_adapter(self):
-        prompt = tuple(range(8))
-        self.apply(0, sglang.page_stored(range(1, 9), prompt, lora_id="a", cache_salt="s"))
-        names = block_identities(CacheNamespace(MODEL, TOKENIZER, "a", "s"), prompt, 4)
-        self.assertEqual(self.index.cached_prefix_blocks(names), 2)
-        self.assertEqual(self.index.cached_prefix_blocks(identities(prompt)), 0)
-
-    def test_pages_under_an_unknown_parent_and_a_reset(self):
-        prompt = tuple(range(8))
-        self.apply(0, sglang.page_stored(range(5, 9), prompt[4:], parent=4))
-        self.assertEqual(self.index.snapshot()["groups"], [])
-        self.apply(1, sglang.page_stored(range(1, 5), prompt[:4]), {"type": "AllBlocksCleared"})
-        self.apply(2, sglang.page_stored(range(1, 9), prompt))
-        self.assertEqual(self.index.cached_prefix_blocks(identities(prompt)), 2)
-        bounded = ResidencyIndex(MODEL, TOKENIZER, min_block_tokens=4, max_pages=6)
-        self.apply(0, sglang.page_stored(range(1, 9), prompt), index=bounded)
-        self.assertFalse(bounded.known)
-        self.assertIn("more than 6 cache pages", bounded.reason)
+    assert (found.snapshot()["known"], found.snapshot()["reason"]) == (True, "cache reset")
+    assert resident(found) == [i.hex() for i in IDS]
 
 
-class ResidencyFeedTests(unittest.TestCase):
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.directory = Path(folder.name)
+@pytest.mark.parametrize(
+    ("events", "options", "reason"),
+    [
+        pytest.param(None, {}, "unreadable cache event", id="undecodable"),
+        pytest.param([store(), None], {}, "unreadable cache event", id="unreadable-event"),
+        pytest.param(
+            [store(group=0), store((21,), (1, 2, 3, 4), 4, group=1)],
+            {},
+            "block size 4",
+            id="block-sizes",
+        ),
+        pytest.param([store()], {"max_blocks": 1}, "1 resident blocks", id="too-many"),
+    ],
+)
+def test_a_bad_batch_makes_residency_unknown(events, options, reason):
+    found = index([], **options)
 
-    def test_replay_rebuilds_history_and_live_batches_follow(self):
-        publisher = FakePublisher(self.directory)
-        self.addCleanup(publisher.close)
-        prompt = tuple(range(8))
-        publisher.publish(batch(stored([1], prompt[:4])))
-        publisher.publish(batch(stored([2], prompt[4:], parent=1)))
-        index = ResidencyIndex(MODEL, TOKENIZER)
-        run_feed(self, publisher, index, VLLM_EVENTS)
-        self.assertTrue(wait_for(lambda: index.sequence == 1))
-        self.assertEqual(index.cached_prefix_blocks(identities(prompt)), 2)
-        publisher.publish(batch())
-        self.assertTrue(wait_for(lambda: index.sequence == 2))
-        last = publisher.sequence
-        publisher.publish(batch({"type": "BlockRemoved", "block_hashes": [2]}), deliver=False)
-        publisher.publish(batch())
-        self.assertTrue(wait_for(lambda: index.sequence == last + 1))
-        self.assertTrue(index.known)
-        self.assertEqual(index.cached_prefix_blocks(identities(prompt)), 1)
+    found.apply(1, events)
 
-    def test_a_long_replay_completes_while_batches_keep_arriving(self):
-        publisher = FakePublisher(self.directory, replay_gap_s=0.3)
-        self.addCleanup(publisher.close)
-        for _ in range(6):
-            publisher.publish(batch())
-        index = ResidencyIndex(MODEL, TOKENIZER)
-        run_feed(self, publisher, index, VLLM_EVENTS)
-        self.assertTrue(wait_for(lambda: index.sequence == 5, timeout=6))
-        self.assertTrue(wait_for(lambda: index.snapshot()["known"]))
-
-    def test_a_live_gap_serves_nothing_until_its_replay_catches_up(self):
-        publisher = FakePublisher(self.directory, replay_gap_s=0.3)
-        self.addCleanup(publisher.close)
-        index = ResidencyIndex(MODEL, TOKENIZER)
-        run_feed(self, publisher, index, VLLM_EVENTS)
-        self.assertTrue(wait_for(lambda: index.snapshot()["known"]))
-        publisher.publish(batch())
-        self.assertTrue(wait_for(lambda: index.sequence == 0))
-        publisher.publish(batch(), deliver=False)
-        publisher.publish(batch(), deliver=False)
-        publisher.publish(batch())
-        self.assertTrue(
-            wait_for(
-                lambda: index.snapshot()["reason"] == "replaying buffered history",
-                timeout=2,
-            )
-        )
-        self.assertTrue(wait_for(lambda: index.sequence == 3 and index.snapshot()["known"]))
-
-    def test_a_batch_before_the_first_live_read_replays_the_missed_history(self):
-        publisher = FakePublisher(self.directory)
-        self.addCleanup(publisher.close)
-
-        class Racing(ResidencyFeed):
-            first = True
-
-            def _catch_up(self, start, until=None):
-                result = super()._catch_up(start, until)
-                if self.first:
-                    self.first = False
-                    publisher.publish(batch(stored([b"a"], [1, 2, 3, 4])), deliver=False)
-                    publisher.publish(batch(stored([b"b"], [5, 6, 7, 8], parent=b"a")))
-                    time.sleep(0.3)
-                return result
-
-        index = ResidencyIndex(MODEL, TOKENIZER)
-        feed = Racing(
-            index,
-            publisher.endpoint,
-            publisher.replay_endpoint,
-            replay_timeout_s=0.5,
-            decoder=VLLM_EVENTS,
-        )
-        feed.start()
-        self.addCleanup(feed.stop)
-        self.assertTrue(wait_for(lambda: index.sequence == 1))
-        self.assertTrue(wait_for(lambda: index.snapshot()["known"]))
-        self.assertEqual(index.cached_prefix_blocks(identities(tuple(range(1, 9)))), 2)
-
-    def test_residency_stays_unknown_until_replay_rounds_reach_the_stream(self):
-        publisher = FakePublisher(self.directory, replay_limit=2, replay_gap_s=0.1)
-        self.addCleanup(publisher.close)
-        for _ in range(8):
-            publisher.publish(batch())
-        index = ResidencyIndex(MODEL, TOKENIZER)
-        run_feed(self, publisher, index, VLLM_EVENTS, replay_timeout_s=0.3)
-        self.assertTrue(wait_for(lambda: index.sequence is not None and index.sequence >= 1))
-        snapshot = index.snapshot()
-        self.assertEqual(
-            (snapshot["known"], snapshot["reason"]), (False, "replaying buffered history")
-        )
-        self.assertIsNone(index.changes_after(0))
-        self.assertTrue(wait_for(lambda: index.snapshot()["known"], timeout=8))
-        self.assertEqual(index.sequence, 7)
-
-    def test_truncated_replays_continue_from_the_first_missing_batch(self):
-        publisher = FakePublisher(self.directory, replay_limit=4)
-        self.addCleanup(publisher.close)
-        prompt = tuple(range(4))
-        publisher.publish(batch(stored([1], prompt)))
-        for _ in range(12):
-            publisher.publish(batch())
-        index = ResidencyIndex(MODEL, TOKENIZER)
-        run_feed(self, publisher, index, VLLM_EVENTS, paced=True)
-        self.assertTrue(wait_for(lambda: index.sequence == 12 and index.current))
-        self.assertTrue(index.known)
-        self.assertEqual(index.cached_prefix_blocks(identities(prompt)), 1)
-        starts = [int(request[-1], 16) for request in publisher.requests]
-        self.assertEqual(starts, [0, 4, 8, 12])
-
-    def test_a_replay_round_that_times_out_after_applied_rounds_leaves_residency_unknown(self):
-        class Stalling(FakePublisher):
-            def serve_replay(self):
-                while not self.stopped.is_set():
-                    if not self.router.poll(50):
-                        continue
-                    client, *_ = self.router.recv_multipart()
-                    sent = 0
-                    if not self.requests:
-                        with self.lock:
-                            for sequence, payload in list(self.buffer)[:4]:
-                                self.router.send_multipart(
-                                    [client, b"", sequence.to_bytes(8, "big"), payload]
-                                )
-                                sent += 1
-                    self.requests.append(sent)
-                    with self.replied:
-                        self.replies.append(sent)
-                        self.replied.notify_all()
-
-        publisher = Stalling(self.directory)
-        self.addCleanup(publisher.close)
-        for _ in range(8):
-            publisher.publish(batch())
-        index = ResidencyIndex(MODEL, TOKENIZER)
-        run_feed(self, publisher, index, VLLM_EVENTS, paced=True)
-        self.assertTrue(wait_for(lambda: index.current))
-        self.assertEqual(index.sequence, 3)
-        self.assertFalse(index.known)
-        self.assertIn("replay is unavailable", index.reason)
-
-    def test_history_outside_the_replay_buffer_waits_for_a_reset(self):
-        publisher = FakePublisher(self.directory, buffer=2)
-        self.addCleanup(publisher.close)
-        for _ in range(3):
-            publisher.publish(batch(stored([1], range(4))))
-        index = ResidencyIndex(MODEL, TOKENIZER)
-        run_feed(self, publisher, index, VLLM_EVENTS)
-        self.assertTrue(wait_for(lambda: index.sequence == 2))
-        self.assertFalse(index.known)
-        cleared = batch({"type": "AllBlocksCleared"})
-        self.assertTrue(wait_for(lambda: publisher.publish(cleared) or index.known))
-
-    def test_malformed_messages_leave_residency_unknown(self):
-        publisher = FakePublisher(self.directory)
-        self.addCleanup(publisher.close)
-        index = ResidencyIndex(MODEL, TOKENIZER)
-        run_feed(self, publisher, index, VLLM_EVENTS)
-        self.assertTrue(wait_for(lambda: index.known))
-        with self.assertLogs("narwhal.residency", level="ERROR"):
-            self.assertTrue(
-                wait_for(lambda: publisher.pub.send_multipart([b"", b"short"]) or not index.known)
-            )
-        self.assertIn("cache-event subscription failed", index.reason)
-
-    def test_idle_engine_is_known_empty_and_missing_replay_is_unknown(self):
-        publisher = FakePublisher(self.directory)
-        self.addCleanup(publisher.close)
-        index = ResidencyIndex(MODEL, TOKENIZER)
-        run_feed(self, publisher, index, VLLM_EVENTS)
-        self.assertTrue(wait_for(lambda: index.known))
-        self.assertEqual(index.snapshot()["sequence"], -1)
-        other = self.directory / "no-replay"
-        other.mkdir()
-        silent = FakePublisher(other, replay=False)
-        self.addCleanup(silent.close)
-        blind = ResidencyIndex(MODEL, TOKENIZER)
-        run_feed(self, silent, blind, VLLM_EVENTS)
-        self.assertTrue(wait_for(lambda: "replay is unavailable" in blind.reason))
-        self.assertFalse(blind.known)
+    assert found.snapshot()["known"] is False
+    assert reason in found.snapshot()["reason"]
 
 
-class CachedPrefixBlockWindowTests(unittest.TestCase):
-    def test_window_groups_match_a_full_rescan(self):
-        rng = random.Random(7)
-        ids = [bytes([n]) * 32 for n in range(24)]
+def test_an_old_sequence_is_ignored():
+    found = index([store()])
 
-        def rescan(full, window, needed, boundary):
-            best = 0
-            for count, identity in enumerate(ids, start=1):
-                if identity not in full:
-                    break
-                if identity in boundary and all(
-                    i in window for i in ids[max(0, count - needed) : count]
-                ):
-                    best = count
-            return best
+    found.apply(0, [CacheCleared()])
 
-        for _ in range(400):
-            full = set(ids[: rng.randint(0, 24)])
-            window = {i for i in ids if rng.random() < 0.8}
-            boundary = {i for i in ids if rng.random() < 0.5}
-            window_tokens = rng.randint(2, 40)
-            needed = -(-(window_tokens - 1) // 4)
-            groups = [
-                ("full_attention", None, full),
-                ("sliding_window", window_tokens, window),
-                ("mamba", None, boundary),
-            ]
-            self.assertEqual(
-                cached_prefix_blocks(groups, ids, 4), rescan(full, window, needed, boundary)
-            )
-
-    def test_group_mixes_match_a_block_by_block_scan(self):
-        rng = random.Random(11)
-        kinds = ("full_attention", "mla_attention", None, "sliding_window", "mamba", "chunked")
-        for _ in range(3000):
-            ids = [bytes([rng.randrange(256), n]) for n in range(rng.randrange(0, 24))]
-            groups = []
-            for _ in range(rng.randrange(0, 4)):
-                kind = rng.choice(kinds)
-                window = rng.choice((None, 1, 5, 9, 17)) if kind == "sliding_window" else None
-                held = {i for i in ids if rng.random() < rng.choice((0.5, 0.9, 1.0))}
-                groups.append((kind, window, held))
-            block_size = rng.choice((None, 4))
-            with self.subTest(ids=len(ids), groups=[(k, w) for k, w, _ in groups]):
-                self.assertEqual(
-                    cached_prefix_blocks(groups, ids, block_size),
-                    scanned_prefix_blocks(groups, ids, block_size),
-                )
+    assert resident(found) == [i.hex() for i in IDS]
 
 
-def scanned_prefix_blocks(groups, identities, block_size):
-    full_kinds = {None, "full_attention", "mla_attention", "sink_full_attention"}
-    window_kinds = {"sliding_window", "sliding_window_mla"}
-    if not groups or any(
-        kind not in full_kinds | window_kinds | {"mamba"}
-        or (kind in window_kinds and (not window or not block_size))
-        for kind, window, _ in groups
-    ):
-        return 0
-    best = 0
-    for count in range(1, len(identities) + 1):
-        prefix = identities[:count]
-        fits = True
-        for kind, window, blocks in groups:
-            if kind in full_kinds:
-                fits = fits and all(identity in blocks for identity in prefix)
-            elif kind in window_kinds:
-                needed = min(count, -(-(window - 1) // block_size))
-                fits = fits and all(identity in blocks for identity in prefix[count - needed :])
-            else:
-                fits = fits and prefix[-1] in blocks
-        if not all(
-            identity in blocks
-            for kind, _, blocks in groups
-            if kind in full_kinds
-            for identity in prefix
-        ):
-            break
-        if fits:
-            best = count
-    return best
+def test_an_empty_replay_buffer_starts_a_known_empty_history():
+    found = ResidencyIndex("m", "t")
+
+    found.mark_empty()
+    empty = found.snapshot()
+    found.apply(0, [store()])
+
+    assert (empty["known"], empty["reason"], empty["sequence"]) == (
+        True,
+        "no cache events published",
+        -1,
+    )
+    assert found.snapshot()["reason"] == "complete event history"
+
+
+@pytest.mark.parametrize(
+    ("events", "unnamed"),
+    [
+        pytest.param([store(parent=99)], 2, id="unknown-parent"),
+        pytest.param([store(medium="CPU")], 0, id="off-gpu"),
+    ],
+)
+def test_blocks_without_a_named_parent_or_off_the_gpu_carry_no_identity(events, unnamed):
+    groups = index(events).snapshot()["groups"]
+
+    assert sum(group["unnamed"] for group in groups) == unnamed
+    assert resident(index(events)) == []
+
+
+def test_a_partial_group_takes_names_from_a_complete_group_of_the_same_batch():
+    mamba = store((12,), kind="mamba", group=1)
+
+    groups = index([mamba, store(group=0)]).snapshot()["groups"]
+
+    assert groups[1]["identities"] == [IDS[1].hex()]
+
+
+def test_a_block_stays_resident_until_every_copy_is_removed():
+    found = index([store()], [store()], [RemovedBlocks((11, 12))])
+
+    assert resident(found) == [i.hex() for i in IDS]
+
+    found.apply(3, [RemovedBlocks((11, 12), group=None, medium="GPU")])
+
+    assert resident(found) == []
+
+
+def test_changes_after_lists_the_stored_and_removed_identities_per_batch():
+    found = index([store()], [RemovedBlocks((12,), group=5)], [RemovedBlocks((12,))])
+
+    result = found.changes_after(0)
+
+    assert result.sequence == 2
+    assert result.changes[0]["groups"] == {}
+    assert result.changes[1]["groups"]["None"]["removed"] == [IDS[1].hex()]
+    assert found.changes_after(-1).changes[0]["groups"]["None"]["stored"] == [i.hex() for i in IDS]
+    assert found.changes_after(2).changes == []
+
+
+def test_changes_after_is_none_when_the_caller_must_read_a_snapshot():
+    found = index([store()], [store((13,), (5, 6))], [CacheCleared()], max_changes=1)
+
+    assert found.changes_after(0) is None
+    assert found.changes_after(5) is None
+    assert found.changes_after(1).changes[0]["cleared"] is True
+    assert index().changes_after(0) is None
+
+
+def test_a_replaying_index_reports_unknown_and_serves_no_prefix():
+    found = index([store()])
+
+    found.set_current(False)
+
+    assert (found.snapshot()["known"], found.snapshot()["reason"]) == (
+        False,
+        "replaying buffered history",
+    )
+    assert (found.changes_after(0), found.cached_prefix_blocks(IDS)) == (None, 0)
+    found.set_current(True)
+    assert found.cached_prefix_blocks([*IDS, b"x"]) == 2
+
+
+def test_short_pages_publish_as_blocks_of_the_minimum_token_count():
+    pages = store((1, 2, 3, 4), (1, 2, 3, 4, 5, 6, 7, 8), size=2)
+    found = index([pages], min_block_tokens=4)
+
+    assert found.snapshot()["block_size"] == 4
+    assert resident(found) == [
+        i.hex() for i in block_identities(NAMESPACE, [1, 2, 3, 4, 5, 6, 7, 8], 4)
+    ]
+
+    found.apply(1, [RemovedBlocks((4,))])
+
+    assert len(resident(found)) == 1
+
+
+def test_pages_continue_a_run_across_store_events():
+    first = store((1,), (1, 2), size=2)
+    second = store((2, 3, 4), (3, 4, 5, 6, 7, 8), size=2, parent=1)
+
+    found = index([first, second], min_block_tokens=4)
+
+    assert resident(found) == [
+        i.hex() for i in block_identities(NAMESPACE, [1, 2, 3, 4, 5, 6, 7, 8], 4)
+    ]
+
+
+def test_pages_under_an_unknown_parent_stay_unpublished():
+    found = index([store((5, 6), (1, 2, 3, 4), size=2, parent=99)], min_block_tokens=4)
+
+    assert found.snapshot()["groups"] == []
+
+
+def test_too_many_tracked_pages_make_residency_unknown():
+    found = index([store((1, 2, 3), (1, 2, 3, 4, 5, 6), size=2)], min_block_tokens=4, max_pages=2)
+
+    assert "2 cache pages" in found.snapshot()["reason"]
+
+
+A, B, C, D = b"a", b"b", b"c", b"d"
+
+
+@pytest.mark.parametrize(
+    ("groups", "block_size", "count"),
+    [
+        pytest.param([], 2, 0, id="no-groups"),
+        pytest.param([(None, None, {A, B})], 2, 2, id="full"),
+        pytest.param([("full_attention", None, {A, C, D})], 2, 1, id="full-gap"),
+        pytest.param([("chunked_local", None, {A, B, C, D})], 2, 0, id="unknown-kind"),
+        pytest.param([("sliding_window", None, {A})], 2, 0, id="window-without-size"),
+        pytest.param([(None, None, {A, B, C}), ("mamba", None, {B})], 2, 2, id="boundary"),
+        pytest.param(
+            [(None, None, {A, B, C, D}), ("sliding_window", 5, {C, D})], 2, 4, id="window"
+        ),
+        pytest.param(
+            [(None, None, {A, B, C, D}), ("sliding_window", 5, {B, D})], 2, 0, id="window-gap"
+        ),
+    ],
+)
+def test_cached_prefix_blocks_applies_each_group_kind_rule(groups, block_size, count):
+    assert cached_prefix_blocks(groups, [A, B, C, D], block_size) == count

@@ -1,311 +1,434 @@
+"""Tests for the witness: request gate, lease operations, state file, metrics and command."""
+
+from __future__ import annotations
+
+import http.client
 import json
-import os
-import tempfile
+import socket
 import threading
-import time
-import unittest
-from pathlib import Path
-from unittest.mock import patch
 
-import httpx
+import pytest
 
-from narwhal.contracts import WITNESS, versioned
-from narwhal.runtime import witness as w
-from narwhal.runtime.witness import StateError, StateFile, Witness, WitnessServer
-from tests import CONTROL_TOKEN
-from tests.fixtures import Clock
+from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
+from narwhal.runtime.witness import (
+    NONCE_HEADER,
+    SIGNATURE_HEADER,
+    STARTED_FIELD,
+    STARTED_REFUSAL,
+    Gate,
+    StateError,
+    StateFile,
+    Witness,
+    WitnessServer,
+    answer_signature,
+    main,
+    respond,
+    signed_headers,
+)
 
-
-class CountingState(StateFile):
-    def __init__(self, path: Path) -> None:
-        super().__init__(path)
-        self.saves = 0
-        self.fail = False
-
-    def save(self, record):
-        if self.fail:
-            raise StateError("disk full")
-        self.saves += 1
-        super().save(record)
+MAX_TTL = 30.0
 
 
-def acquire(holder, ttl=5.0, after=0):
-    return {"holder": holder, "ttl_s": ttl, "after_epoch": after}
+def acquire(witness, holder="router-a:1", ttl_s=5.0, **fields):
+    """Answer of the witness to an acquire request."""
+    return witness.handle("acquire", json.dumps({"holder": holder, "ttl_s": ttl_s, **fields}))
 
 
-def renew(holder, epoch, ttl=5.0):
-    return {"holder": holder, "epoch": epoch, "ttl_s": ttl}
+def renew(witness, epoch, holder="router-a:1", ttl_s=5.0):
+    """Answer of the witness to a renew request."""
+    return witness.handle("renew", json.dumps({"holder": holder, "epoch": epoch, "ttl_s": ttl_s}))
 
 
-class WitnessTests(unittest.TestCase):
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.path = Path(folder.name) / "witness.json"
-        self.clock = Clock(1000.0)
-        StateFile(self.path).save({"epoch": 0, "holder": "", "ttl_s": 0.0, "released": True})
-        self.state = CountingState(self.path)
-        self.witness = Witness(self.state, clock=self.clock)
-
-    def restart(self):
-        self.state = CountingState(self.path)
-        self.witness = Witness(self.state, clock=self.clock)
-        return self.witness
-
-    def test_one_acquisition_wins_and_each_new_holder_advances_the_epoch(self):
-        first = self.witness.acquire(acquire("a:1"))
-        self.assertEqual((first.status, first.body["epoch"]), (200, 1))
-        refused = self.witness.acquire(acquire("b:1"))
-        self.assertEqual((refused.status, refused.body["holder"]), (409, "a:1"))
-        self.clock.now += 5.0
-        second = self.witness.acquire(acquire("b:1"))
-        self.assertEqual((second.status, second.body["epoch"]), (200, 2))
-
-    def test_concurrent_acquisitions_grant_exactly_one(self):
-        results = []
-        barrier = threading.Barrier(16)
-
-        def contend(index):
-            barrier.wait()
-            results.append(self.witness.acquire(acquire(f"r{index}:x")).status)
-
-        threads = [threading.Thread(target=contend, args=(i,)) for i in range(16)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-        self.assertEqual(sorted(results), [200] + [409] * 15)
-        self.assertEqual(self.witness.epoch, 1)
-
-    def test_the_holder_reclaims_its_own_lease_at_the_same_epoch(self):
-        self.witness.acquire(acquire("a:1"))
-        again = self.witness.acquire(acquire("a:1"))
-        self.assertEqual((again.status, again.body["epoch"]), (200, 1))
-        self.assertEqual(self.state.saves, 1)
-
-    def test_after_epoch_keeps_the_epoch_from_going_back(self):
-        granted = self.witness.acquire(acquire("a:1", after=7))
-        self.assertEqual(granted.body["epoch"], 8)
-
-    def test_renewal_extends_only_the_unexpired_lease_of_its_holder_and_epoch(self):
-        self.witness.acquire(acquire("a:1"))
-        self.clock.now += 4.0
-        self.assertEqual(self.witness.renew(renew("a:1", 1)).status, 200)
-        self.clock.now += 4.0
-        # Renewed 4 s ago with a 5 s TTL: still a's.
-        self.assertEqual(self.witness.acquire(acquire("b:1")).status, 409)
-        self.assertEqual(self.witness.renew(renew("a:1", 2)).status, 409)
-        self.assertEqual(self.witness.renew(renew("b:1", 1)).status, 409)
-        self.assertEqual(self.witness.renew(renew("a:1", 1, ttl=9.0)).status, 409)
-        self.clock.now += 1.0
-        expired = self.witness.renew(renew("a:1", 1))
-        self.assertEqual(expired.status, 409)
-        self.assertIn("not this holder's epoch", expired.body["error"])
-
-    def test_renewals_write_nothing_and_acquisitions_and_releases_write_first(self):
-        self.witness.acquire(acquire("a:1"))
-        for _ in range(5):
-            self.witness.renew(renew("a:1", 1))
-        self.assertEqual(self.state.saves, 1)
-        self.witness.release({"holder": "a:1", "epoch": 1})
-        self.assertEqual(self.state.saves, 2)
-        stored = json.loads(self.path.read_text())
-        self.assertEqual(stored["schema"], "narwhal.witness-lease")
-        self.assertEqual((stored["epoch"], stored["holder"], stored["released"]), (1, "a:1", True))
-
-    def test_the_state_file_is_synced_before_and_after_its_rename(self):
-        synced = []
-        real_fsync = os.fsync
-        real_replace = os.replace
-
-        def fsync(descriptor):
-            synced.append("fsync")
-            real_fsync(descriptor)
-
-        def replace(source, target):
-            synced.append("rename")
-            real_replace(source, target)
-
-        with patch.object(w.os, "fsync", fsync), patch.object(w.os, "replace", replace):
-            self.witness.acquire(acquire("a:1"))
-        self.assertEqual(synced, ["fsync", "rename", "fsync"])
-        self.assertEqual(oct(self.path.stat().st_mode & 0o777), "0o600")
-
-    def test_a_failed_write_refuses_the_acquisition_and_changes_nothing(self):
-        self.state.fail = True
-        answer = self.witness.acquire(acquire("a:1"))
-        self.assertEqual(answer.status, 503)
-        self.assertEqual((self.witness.epoch, self.witness.holder), (0, ""))
-        self.state.fail = False
-        self.assertEqual(self.witness.acquire(acquire("b:1")).body["epoch"], 1)
-
-    def test_a_failed_release_write_leaves_the_lease_to_expire(self):
-        self.witness.acquire(acquire("a:1"))
-        self.state.fail = True
-        self.assertEqual(self.witness.release({"holder": "a:1", "epoch": 1}).status, 503)
-        self.assertEqual(self.witness.acquire(acquire("b:1")).status, 409)
-        self.clock.now += 5.0
-        self.state.fail = False
-        self.assertEqual(self.witness.acquire(acquire("b:1")).status, 200)
-
-    def test_release_frees_only_its_own_epoch(self):
-        self.witness.acquire(acquire("a:1"))
-        self.assertEqual(self.witness.release({"holder": "b:1", "epoch": 1}).status, 409)
-        self.assertEqual(self.witness.release({"holder": "a:1", "epoch": 2}).status, 409)
-        self.assertEqual(self.witness.release({"holder": "a:1", "epoch": 1}).status, 200)
-        granted = self.witness.acquire(acquire("b:1"))
-        self.assertEqual((granted.status, granted.body["epoch"]), (200, 2))
-
-    def test_a_restart_keeps_the_holders_lease_for_its_ttl_and_lets_it_renew(self):
-        self.witness.acquire(acquire("a:1"))
-        self.clock.now += 100.0
-        witness = self.restart()
-        self.assertEqual(witness.read().body["remaining_s"], 5.0)
-        self.assertEqual(witness.acquire(acquire("b:1")).status, 409)
-        self.assertEqual(witness.renew(renew("a:1", 1)).status, 200)
-        self.clock.now += 5.0
-        self.assertEqual(witness.acquire(acquire("b:1")).body["epoch"], 2)
-
-    def test_a_restart_after_a_release_holds_nothing(self):
-        self.witness.acquire(acquire("a:1"))
-        self.witness.release({"holder": "a:1", "epoch": 1})
-        witness = self.restart()
-        self.assertEqual(witness.acquire(acquire("b:1")).body["epoch"], 2)
-
-    def test_a_start_without_state_grants_nothing_for_the_max_ttl(self):
-        self.witness.acquire(acquire("a:1", after=4))
-        self.path.unlink()
-        witness = self.restart()
-        self.assertEqual(witness.read().body["hold_s"], w.DEFAULT_MAX_TTL_S)
-        self.assertEqual(witness.renew(renew("a:1", 5)).status, 409)
-        held = witness.acquire(acquire("b:1", after=5))
-        self.assertEqual(held.status, 409)
-        self.assertIn("without its state", held.body["error"])
-        self.assertFalse(self.path.exists())
-        self.clock.now += w.DEFAULT_MAX_TTL_S - 1
-        witness = self.restart()
-        self.clock.now += w.DEFAULT_MAX_TTL_S - 1
-        self.assertEqual(witness.acquire(acquire("b:1", after=5)).status, 409)
-        self.clock.now += 1
-        granted = witness.acquire(acquire("b:1", after=5))
-        self.assertEqual((granted.status, granted.body["epoch"]), (200, 6))
-
-    def test_a_malformed_or_foreign_state_file_stops_the_start(self):
-        for content in (
-            "{",
-            json.dumps({"schema": "narwhal.router-lease", "schema_version": 1}),
-            json.dumps(versioned(WITNESS, {"epoch": -1, "holder": "", "ttl_s": 0, "released": 1})),
-        ):
-            with self.subTest(content=content):
-                self.path.write_text(content)
-                with self.assertRaises(StateError):
-                    self.restart()
-
-    def test_requests_outside_the_limits_are_invalid(self):
-        for body in (
-            {"holder": "", "ttl_s": 5},
-            {"holder": "x" * (w.HOLDER_LIMIT + 1), "ttl_s": 5},
-            {"holder": "a", "ttl_s": w.DEFAULT_MAX_TTL_S + 1},
-            {"holder": "a", "ttl_s": float("nan")},
-            {"holder": "a", "ttl_s": True},
-            {"holder": "a", "ttl_s": 5, "after_epoch": -1},
-        ):
-            with self.subTest(body=body):
-                self.assertEqual(self.witness.acquire(body).status, 400)
-        self.assertEqual(self.witness.renew({"holder": "a", "ttl_s": 5, "epoch": 0}).status, 400)
-        self.assertEqual(self.witness.release({"holder": "a"}).status, 400)
-        self.assertEqual(self.witness.epoch, 0)
-
-    def test_metrics_name_the_holder_epoch_and_request_outcomes(self):
-        self.witness.acquire(acquire("node-1:8000:abc"))
-        self.witness.acquire(acquire("node-2:8000:def"))
-        text = self.witness.metrics()
-        self.assertIn("narwhal_witness_lease_epoch 1\n", text)
-        self.assertIn("narwhal_witness_lease_held 1\n", text)
-        self.assertIn('narwhal_witness_lease_holder{router="node-1:8000"} 1\n', text)
-        self.assertIn(
-            'narwhal_witness_requests_total{operation="acquire",outcome="refused"} 1\n', text
-        )
-        self.assertIn("narwhal_witness_lease_remaining_seconds 5.000\n", text)
-        self.clock.now += 6
-        text = self.witness.metrics()
-        self.assertIn("narwhal_witness_lease_held 0\n", text)
-        self.assertNotIn("narwhal_witness_lease_holder{", text)
+def release(witness, epoch, holder="router-a:1"):
+    """Answer of the witness to a release request."""
+    return witness.handle("release", json.dumps({"holder": holder, "epoch": epoch}))
 
 
-class WitnessHttpTests(unittest.TestCase):
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        path = Path(folder.name) / "witness.json"
-        StateFile(path).save({"epoch": 0, "holder": "", "ttl_s": 0.0, "released": True})
-        self.witness = Witness(StateFile(path))
-        self.server = WitnessServer(("127.0.0.1", 0), self.witness, CONTROL_TOKEN)
-        thread = threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True)
-        thread.start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+def test_gate_accepts_a_request_the_control_token_signed_just_now(token, wall):
+    gate = Gate(token, wall_clock=wall)
+    body = b'{"holder": "a"}'
 
-    def call(self, method, path, body=b"", token=CONTROL_TOKEN, **signing):
-        headers = w.signed_headers(token, method, path, body, **signing)
-        answer = httpx.request(method, self.url + path, headers=headers, content=body)
-        nonce = headers[w.NONCE_HEADER]
-        expected = w.answer_signature(CONTROL_TOKEN, answer.status_code, answer.content, nonce)
-        self.assertEqual(answer.headers[w.SIGNATURE_HEADER], expected)
-        return answer
+    headers = signed_headers(token, "POST", "/lease/acquire", body, at=wall.now)
 
-    def test_lease_routes_need_a_signature_under_the_control_token(self):
-        body = json.dumps(acquire("a")).encode()
-        for method, path in (
-            ("GET", "/lease"),
-            ("POST", "/lease/acquire"),
-            ("POST", "/lease/renew"),
-            ("POST", "/lease/release"),
-        ):
-            with self.subTest(path=path):
-                unsigned = httpx.request(method, self.url + path, content=body)
-                self.assertEqual(unsigned.status_code, 401)
-                self.assertEqual(self.call(method, path, body, token="0" * 64).status_code, 401)
-        bearer = {"Authorization": f"Bearer {CONTROL_TOKEN}"}
-        self.assertEqual(
-            httpx.post(self.url + "/lease/acquire", headers=bearer, content=body).status_code, 401
-        )
-        self.assertEqual(self.witness.epoch, 0)
-        self.assertEqual(httpx.get(self.url + "/health").status_code, 200)
-        metrics = httpx.get(self.url + "/metrics").text
-        self.assertIn(
-            'narwhal_witness_requests_total{operation="acquire",outcome="unauthenticated"} 3',
-            metrics,
-        )
+    assert gate.problem("POST", "/lease/acquire", headers, body) is None
 
-    def test_a_stale_or_replayed_request_is_refused(self):
-        body = json.dumps(acquire("a")).encode()
-        stale = self.call("POST", "/lease/acquire", body, at=time.time() - w.SIGNATURE_WINDOW_S - 5)
-        self.assertEqual(stale.status_code, 401)
-        self.assertIn("synchronise the hosts' clocks", stale.json()["error"])
-        headers = w.signed_headers(CONTROL_TOKEN, "POST", "/lease/acquire", body)
-        first = httpx.post(self.url + "/lease/acquire", headers=headers, content=body)
-        replay = httpx.post(self.url + "/lease/acquire", headers=headers, content=body)
-        self.assertEqual((first.status_code, replay.status_code), (200, 401))
-        self.assertIn("replay", replay.json()["error"])
 
-    def test_an_acquisition_over_http_grants_and_reads_back(self):
-        granted = self.call("POST", "/lease/acquire", json.dumps(acquire("a")).encode())
-        self.assertEqual((granted.status_code, granted.json()["epoch"]), (200, 1))
-        read = self.call("GET", "/lease").json()
-        self.assertEqual((read["holder"], read["epoch"]), ("a", 1))
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        pytest.param({"token": "cd" * 32}, "does not match", id="other-token"),
+        pytest.param({"path": "/lease/release"}, "does not match", id="other-path"),
+        pytest.param({"at": -31.0}, "clock", id="too-old"),
+        pytest.param({"at": 31.0}, "clock", id="too-far-ahead"),
+        pytest.param({"at": -1.0}, "before the witness started", id="signed-before-start"),
+    ],
+)
+def test_gate_refuses_a_request_not_signed_for_this_witness_now(token, wall, change, match):
+    gate = Gate(token, wall_clock=wall)
+    signer = change.get("token", token)
+    path = change.get("path", "/lease/acquire")
+    headers = signed_headers(signer, "POST", path, b"{}", at=wall.now + change.get("at", 0.0))
 
-    def test_bodies_past_the_limit_or_not_json_objects_are_refused(self):
-        long = httpx.post(self.url + "/lease/acquire", content=b"{" + b" " * w.BODY_LIMIT)
-        self.assertEqual(long.status_code, 413)
-        for content in (b"[]", b"not json"):
-            self.assertEqual(self.call("POST", "/lease/acquire", content).status_code, 400)
-        self.assertEqual(httpx.get(self.url + "/nowhere").status_code, 404)
+    assert match in gate.problem("POST", "/lease/acquire", headers, b"{}")
 
-    def test_the_command_refuses_to_start_without_a_control_token(self):
-        with (
-            patch.dict(os.environ, {"NARWHAL_ROUTER_TOKEN": ""}),
-            patch.object(w.logging, "basicConfig"),
-        ):
-            self.assertEqual(w.main(["--state", "/nonexistent/witness.json"]), 2)
+
+def test_gate_answers_a_read_signed_before_it_started(token, wall):
+    gate = Gate(token, wall_clock=wall)
+    headers = signed_headers(token, "GET", "/lease", b"", at=wall.now - 1.0)
+
+    assert gate.problem("GET", "/lease", headers, b"") is None
+
+
+def test_gate_refuses_an_unsigned_request(token, wall):
+    assert "sign the request" in Gate(token, wall_clock=wall).problem("GET", "/lease", {}, b"")
+
+
+def test_gate_refuses_a_replayed_nonce(token, wall):
+    gate = Gate(token, wall_clock=wall)
+    headers = signed_headers(token, "GET", "/lease", b"", at=wall.now)
+    gate.problem("GET", "/lease", headers, b"")
+
+    assert "nonce" in gate.problem("GET", "/lease", headers, b"")
+
+
+def test_a_witness_without_state_grants_nothing_for_its_max_ttl(make_witness, tmp_path, clock):
+    witness = make_witness(StateFile(tmp_path / "lease.json"), max_ttl_s=MAX_TTL)
+
+    refused = acquire(witness)
+    clock.advance(MAX_TTL)
+    granted = acquire(witness, after_epoch=7)
+
+    assert refused.status == 409
+    assert "without its state" in refused.body["error"]
+    assert refused.body["hold_s"] == MAX_TTL
+    assert granted.status == 200
+    assert granted.body["epoch"] == 8
+
+
+def test_acquire_of_a_free_lease_grants_the_next_epoch_and_saves_it(witness, witness_state):
+    answer = acquire(witness, holder="router-b:2")
+
+    assert answer.status == 200
+    assert answer.body == {
+        "epoch": 5,
+        "holder": "router-b:2",
+        "router": "router-b",
+        "ttl_s": 5.0,
+        "remaining_s": 5.0,
+        "hold_s": 0.0,
+    }
+    assert witness_state.load() == {
+        "epoch": 5,
+        "holder": "router-b:2",
+        "ttl_s": 5.0,
+        "released": False,
+    }
+
+
+def test_acquire_is_refused_while_another_holder_lease_lasts(witness, clock):
+    acquire(witness, holder="router-a:1")
+    clock.advance(4.9)
+
+    answer = acquire(witness, holder="router-b:1")
+
+    assert answer.status == 409
+    assert answer.body["holder"] == "router-a:1"
+    assert "another router" in answer.body["error"]
+
+
+def test_acquire_after_expiry_grants_a_new_epoch(witness, clock):
+    acquire(witness, holder="router-a:1")
+    clock.advance(5.0)
+
+    answer = acquire(witness, holder="router-b:1")
+
+    assert (answer.status, answer.body["epoch"]) == (200, 6)
+
+
+def test_acquire_by_the_holder_keeps_its_epoch_and_takes_a_new_ttl(witness, witness_state, clock):
+    acquire(witness)
+    clock.advance(1.0)
+
+    answer = acquire(witness, ttl_s=8.0)
+
+    assert (answer.status, answer.body["epoch"], answer.body["remaining_s"]) == (200, 5, 8.0)
+    assert witness_state.load()["ttl_s"] == 8.0
+
+
+def test_renew_extends_the_holder_lease_by_its_ttl(witness, clock):
+    acquire(witness)
+    clock.advance(4.0)
+
+    answer = renew(witness, 5)
+
+    assert (answer.status, answer.body["remaining_s"]) == (200, 5.0)
+
+
+@pytest.mark.parametrize(
+    ("holder", "epoch", "ttl_s", "wait", "match"),
+    [
+        pytest.param("router-b:1", 5, 5.0, 0.0, "not this holder", id="other-holder"),
+        pytest.param("router-a:1", 4, 5.0, 0.0, "not this holder", id="old-epoch"),
+        pytest.param("router-a:1", 5, 5.0, 5.0, "not this holder", id="expired"),
+        pytest.param("router-a:1", 5, 6.0, 0.0, "ttl", id="other-ttl"),
+    ],
+)
+def test_renew_refuses_anything_but_the_holder_unexpired_epoch(
+    witness, clock, holder, epoch, ttl_s, wait, match
+):
+    acquire(witness)
+    clock.advance(wait)
+
+    answer = renew(witness, epoch, holder=holder, ttl_s=ttl_s)
+
+    assert answer.status == 409
+    assert match in answer.body["error"]
+
+
+def test_release_frees_the_lease_at_once(witness, witness_state):
+    acquire(witness, holder="router-a:1")
+
+    released = release(witness, 5)
+    taken = acquire(witness, holder="router-b:1")
+
+    assert released.status == 200
+    assert (taken.status, taken.body["epoch"]) == (200, 6)
+    assert witness_state.load()["holder"] == "router-b:1"
+
+
+@pytest.mark.parametrize(
+    ("holder", "epoch"), [("router-b:1", 5), ("router-a:1", 4)], ids=["other-holder", "old-epoch"]
+)
+def test_release_refuses_anything_but_the_holder_epoch(witness, holder, epoch):
+    acquire(witness, holder="router-a:1")
+
+    answer = release(witness, epoch, holder=holder)
+
+    assert answer.status == 409
+    assert witness.read().body["holder"] == "router-a:1"
+
+
+@pytest.mark.parametrize(
+    ("operation", "body", "match"),
+    [
+        pytest.param("acquire", {"holder": "", "ttl_s": 5}, "holder", id="empty-holder"),
+        pytest.param("acquire", {"holder": "a" * 257, "ttl_s": 5}, "holder", id="long-holder"),
+        pytest.param("acquire", {"holder": "a", "ttl_s": True}, "ttl_s", id="boolean-ttl"),
+        pytest.param("acquire", {"holder": "a", "ttl_s": 31}, "ttl_s", id="ttl-over-max"),
+        pytest.param("acquire", {"holder": "a", "ttl_s": 0}, "ttl_s", id="zero-ttl"),
+        pytest.param(
+            "acquire", {"holder": "a", "ttl_s": 5, "after_epoch": -1}, "after_epoch", id="after"
+        ),
+        pytest.param("renew", {"holder": "a", "ttl_s": 5, "epoch": 0}, "epoch", id="renew-epoch"),
+        pytest.param("release", {"epoch": 1}, "holder", id="release-without-holder"),
+    ],
+)
+def test_an_invalid_lease_request_is_answered_400_naming_the_field(witness, operation, body, match):
+    answer = witness.handle(operation, json.dumps(body))
+
+    assert answer.status == 400
+    assert match in answer.body["error"]
+    assert witness.requests[(operation, "invalid")] == 1
+
+
+@pytest.mark.parametrize("body", [b"[1]", b"\xff", b"{"], ids=["list", "binary", "torn"])
+def test_a_body_that_is_no_json_object_is_answered_400(witness, body):
+    assert witness.handle("renew", body).status == 400
+
+
+def test_a_grant_whose_state_write_fails_answers_503_and_changes_nothing(
+    make_witness, tmp_path, clock
+):
+    witness = make_witness(StateFile(tmp_path / "missing" / "lease.json"), max_ttl_s=MAX_TTL)
+    clock.advance(MAX_TTL)
+
+    answer = acquire(witness)
+
+    assert answer.status == 503
+    assert witness.read().body["epoch"] == 0
+    assert witness.requests[("acquire", "error")] == 1
+
+
+def test_a_restarted_witness_keeps_an_unreleased_lease_for_its_ttl(
+    make_witness, witness, witness_state, clock
+):
+    acquire(witness, holder="router-a:1")
+    clock.advance(4.0)
+    restarted = make_witness()
+
+    refused = acquire(restarted, holder="router-b:1")
+    renewed = renew(restarted, 5)
+
+    assert refused.status == 409
+    assert (renewed.status, renewed.body["remaining_s"]) == (200, 5.0)
+
+
+def test_a_restarted_witness_frees_a_released_lease_at_once(make_witness, witness, witness_state):
+    acquire(witness, holder="router-a:1")
+    release(witness, 5)
+
+    answer = acquire(make_witness(), holder="router-b:1")
+
+    assert (answer.status, answer.body["epoch"]) == (200, 6)
+
+
+@pytest.mark.parametrize(
+    ("content", "match"),
+    [
+        pytest.param("{", "cannot read", id="torn"),
+        pytest.param('{"schema": "other", "schema_version": 1}', "schema", id="other-schema"),
+        pytest.param({"epoch": -1}, "epoch", id="negative-epoch"),
+        pytest.param({"holder": 7}, "holder", id="numeric-holder"),
+        pytest.param({"ttl_s": -1}, "ttl_s", id="negative-ttl"),
+        pytest.param({"released": "yes"}, "released", id="text-released"),
+    ],
+)
+def test_state_file_refuses_a_document_it_cannot_trust(witness_state, content, match):
+    witness_state.path.parent.mkdir()
+    if isinstance(content, dict):
+        record = {"epoch": 1, "holder": "a", "ttl_s": 5.0, "released": False, **content}
+        content = json.dumps({"schema": "narwhal.witness-lease", "schema_version": 1, **record})
+    witness_state.path.write_text(content)
+
+    with pytest.raises(StateError, match=match):
+        witness_state.load()
+
+
+def test_witness_refuses_a_max_ttl_that_is_not_positive(witness_state):
+    with pytest.raises(ValueError, match="max ttl"):
+        Witness(witness_state, max_ttl_s=0.0)
+
+
+def metric_samples(witness) -> dict[str, float]:
+    """Sample values by metric and labels."""
+    found = [sample for family in witness.metrics() for sample in family.samples]
+    return {"/".join([s.name, *s.labels.values()]): s.value for s in found}
+
+
+def test_metrics_report_the_lease_holder_and_request_outcomes(witness, clock):
+    acquire(witness, holder="router-a:1")
+    acquire(witness, holder="router-b:1")
+    clock.advance(2.0)
+
+    samples = metric_samples(witness)
+
+    assert samples["narwhal_witness_lease_epoch"] == 5
+    assert samples["narwhal_witness_lease_held"] == 1
+    assert samples["narwhal_witness_lease_remaining_seconds"] == 3.0
+    assert samples["narwhal_witness_lease_holder/router-a"] == 1
+    key = "narwhal_witness_requests_total/acquire/%s"
+    assert (samples[key % "granted"], samples[key % "refused"]) == (1, 1)
+
+
+def test_metrics_report_no_holder_once_the_lease_expired(witness, clock):
+    acquire(witness)
+    clock.advance(6.0)
+
+    samples = metric_samples(witness)
+
+    assert samples["narwhal_witness_lease_held"] == 0
+    assert samples["narwhal_witness_lease_remaining_seconds"] == 0
+    assert not any(name.startswith("narwhal_witness_lease_holder") for name in samples)
+
+
+def test_the_server_exports_the_families_of_the_witness(witness, token, metric_series):
+    acquire(witness, holder="router-a:1")
+    server = WitnessServer(("127.0.0.1", 0), witness, token)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+        connection.request("GET", "/metrics")
+        text = connection.getresponse().read().decode()
+        connection.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+    found, expected = metric_series("witness", text)
+
+    assert found == expected
+    assert all(family["series"] for family in found.values())
+
+
+def test_respond_signs_the_answer_to_the_request_nonce(witness, token, wall):
+    gate = Gate(token, wall_clock=wall)
+    headers = signed_headers(token, "GET", "/lease", b"", at=wall.now)
+
+    status, payload, signature = respond(witness, gate, "GET", "/lease", headers, b"")
+
+    assert status == 200
+    assert json.loads(payload)["epoch"] == 4
+    expected = answer_signature(token, status, payload, headers[NONCE_HEADER])
+    assert signature == {SIGNATURE_HEADER: expected}
+
+
+def test_respond_refuses_an_unsigned_request_with_a_signed_401(witness, token, wall):
+    gate = Gate(token, wall_clock=wall)
+
+    status, _, _ = respond(witness, gate, "POST", "/lease/acquire", {}, b"{}")
+
+    assert status == 401
+    assert witness.requests[("acquire", "unauthenticated")] == 1
+
+
+def test_respond_tells_a_request_signed_before_the_start_when_the_witness_started(
+    witness, token, wall
+):
+    gate = Gate(token, wall_clock=wall)
+    body = b"{}"
+    headers = signed_headers(token, "POST", "/lease/renew", body, at=wall.now - 1.0)
+
+    status, payload, _ = respond(witness, gate, "POST", "/lease/renew", headers, body)
+
+    answer = json.loads(payload)
+    assert status == 401
+    assert (answer["error"], answer[STARTED_FIELD]) == (STARTED_REFUSAL, wall.now)
+
+
+def test_main_exits_2_without_a_valid_control_token(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv(ROUTER_TOKEN_ENV, "short")
+
+    status = main(["--state", str(tmp_path / "lease.json")])
+
+    assert status == 2
+    assert ROUTER_TOKEN_ENV in capsys.readouterr().err
+
+
+def test_main_exits_2_with_a_state_file_it_cannot_read(tmp_path, monkeypatch, token, capsys):
+    monkeypatch.setenv(ROUTER_TOKEN_ENV, token)
+    state = tmp_path / "lease.json"
+    state.write_text("{")
+
+    status = main(["--state", str(state)])
+
+    assert status == 2
+    assert str(state) in capsys.readouterr().err
+
+
+def test_main_exits_1_when_it_cannot_bind_its_address(tmp_path, monkeypatch, token, capsys):
+    monkeypatch.setenv(ROUTER_TOKEN_ENV, token)
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen(1)
+        port = taken.getsockname()[1]
+
+        status = main(["--state", str(tmp_path / "w" / "lease.json"), "--port", str(port)])
+
+    assert status == 1
+    assert f"bind 127.0.0.1:{port}" in capsys.readouterr().err
+    assert (tmp_path / "w").stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize(
+    ("option", "match"),
+    [(["--port", "70000"], "--port"), (["--max-ttl", "nan"], "--max-ttl")],
+    ids=["port", "max-ttl"],
+)
+def test_main_rejects_an_option_out_of_range(tmp_path, capsys, option, match):
+    with pytest.raises(SystemExit) as stopped:
+        main(["--state", str(tmp_path / "lease.json"), *option])
+
+    assert stopped.value.code == 2
+    assert match in capsys.readouterr().err

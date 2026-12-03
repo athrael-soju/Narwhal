@@ -1,4 +1,4 @@
-"""Several router processes against one set of simulated engines."""
+"""Rate sweep of several routers without a lease on shared simulated engines."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import httpx
 
 from narwhal.deployment import load_trial as trial
 from narwhal.deployment.ssh.reconcile import metric_values
-from narwhal.observability.metrics import exposition
+from narwhal.observability.metrics import families
 from tools.measurement.simulated_engine import ACTIVE_METRIC
 
 from .client import client_argv, sleep_until
@@ -40,6 +40,8 @@ SCALE_VERSION = 1
 
 @dataclass(frozen=True)
 class ScaleAllocation:
+    """CPUs assigned to several routers, the clients, the engines and the driver."""
+
     routers: list[int]
     router_siblings: list[int]
     clients: list[int]
@@ -50,7 +52,7 @@ class ScaleAllocation:
 def allocate_scale(
     cpus: list[int], siblings: dict[int, list[int]], routers: int, clients: int, engines: int
 ) -> ScaleAllocation:
-    """Assign routers, their idle siblings, clients, engines and the driver to CPUs."""
+    """Assign the first CPUs to the routers, leave their sibling threads idle and share the rest."""
     chosen = cpus[:routers]
     router_siblings = sorted(
         {cpu for router in chosen for cpu in siblings.get(router, []) if cpu not in chosen}
@@ -73,16 +75,16 @@ def allocate_scale(
 
 
 def engine_active(text: str) -> dict[str, float]:
-    """Prefill and decode requests in progress from simulated-engine /metrics text."""
+    """Prefill and decode requests in progress from a simulated engine's metrics text."""
     return {
         sample.labels["phase"]: sample.value
-        for sample in exposition.parse(text)
+        for sample in families.samples(text)
         if sample.name == ACTIVE_METRIC and sample.labels.get("phase") in ("prefill", "decode")
     }
 
 
 def disagreement_seconds(samples: list[dict]) -> int:
-    """Count samples in which the routers' prefill and decode pools differ."""
+    """Number of samples in which the routers reported different role pools."""
     return sum(
         len({json.dumps(router["pools"], sort_keys=True) for router in sample["routers"]}) > 1
         for sample in samples
@@ -90,7 +92,7 @@ def disagreement_seconds(samples: list[dict]) -> int:
 
 
 def resident_gap(samples: list[dict]) -> dict:
-    """Compare the routers' summed decode residents with the engines' active decode streams."""
+    """Mean decode residents counted by the routers and by the engines, and the mean gap."""
     routers, engines, gaps = [], [], []
     for sample in samples:
         counted: Counter[str] = Counter()
@@ -109,6 +111,11 @@ def resident_gap(samples: list[dict]) -> dict:
     }
 
 
+def scale_settings(args: argparse.Namespace) -> dict:
+    """Run settings of a scale run, which has no warmup."""
+    return {name: value for name, value in settings_of(args).items() if name != "warmup_s"}
+
+
 def scale_row(
     rate: float,
     offered: int,
@@ -117,7 +124,7 @@ def scale_row(
     edges: dict,
     window_s: float,
 ) -> dict:
-    """One rate: aggregate relay, per-router CPU and busy share, residents and role agreement."""
+    """Result row of one rate with the CPU and rejections of each router and role agreement."""
     routers = []
     edge_rows = zip(edges["start"], edges["before"], edges["after"], edges["drained"], strict=True)
     for index, (start, first, last, drained) in enumerate(edge_rows):
@@ -149,13 +156,14 @@ def scale_row(
 
 
 def select_scale_point(rows: list[dict]) -> dict | None:
-    """Return the highest offered rate without saturation rejections."""
+    """Reported point of a scale run, the highest rate without saturation rejections."""
     return highest_clean(
         rows, ("offered_rps", "relayed_frames_per_s", "requests_per_s", "role_disagreement_s")
     )
 
 
 def scale_text(doc: dict) -> str:
+    """Text table of a scale run with one line for each rate, the point and the stop reason."""
     lines = [
         f"{doc['label']} routers {doc['routers']} router_source {doc['router_source']}",
         "rate_rps frames_per_s requests_per_s rejections refused router_busy role_disagreement_s",
@@ -183,11 +191,10 @@ def scale_text(doc: dict) -> str:
 
 
 class ScaleRun:
-    """Simulated engines, `--routers` router processes without a lease, and a rate sweep."""
+    """One sweep of several routers that share the same engines."""
 
     def __init__(self, args: argparse.Namespace, out: Path, allocation: ScaleAllocation) -> None:
         self.args, self.out, self.allocation = args, out, allocation
-        # The single-router run supplies engine startup and child bookkeeping.
         self.engines_run = Run(
             args,
             args.router_src,
@@ -206,6 +213,7 @@ class ScaleRun:
         self.bases: list[str] = []
 
     async def execute(self) -> int:
+        """Run the sweep, write the report and return the exit code."""
         args, out = self.args, self.out
         out.mkdir(mode=0o700, parents=True)
         write_private(
@@ -213,7 +221,7 @@ class ScaleRun:
             {
                 "label": args.label,
                 "routers": args.routers,
-                "settings": settings_of(args),
+                "settings": scale_settings(args),
                 "allocation": asdict(self.allocation),
                 "router_src": str(Path(args.router_src).resolve()),
                 "started_at": time.time(),
@@ -257,7 +265,7 @@ class ScaleRun:
             "label": args.label,
             "routers": args.routers,
             "router_source": router_source,
-            "settings": settings_of(args),
+            "settings": scale_settings(args),
             "allocation": asdict(self.allocation),
             "rates": rows,
             "stopped_by": stopped_by,
@@ -270,7 +278,7 @@ class ScaleRun:
         return 1 if stopped_by == "client_failed" else 0
 
     async def start_routers(self, http: httpx.AsyncClient, fleet: Path) -> str:
-        """Start one router per router CPU with its own fleet state file, port and journal."""
+        """Start every router with an active controller and return their common source."""
         sources = []
         document = json.loads(fleet.read_text())
         for index, cpu in enumerate(self.allocation.routers):
@@ -314,7 +322,7 @@ class ScaleRun:
         return sources[0]
 
     async def router_edge(self, http: httpx.AsyncClient) -> list[dict]:
-        """Each router's CPU seconds, metrics and admission counters."""
+        """CPU time, metrics and admission counters of each router."""
         rows = []
         for base, process in zip(self.bases, self.routers, strict=True):
             cpu_s = proc_seconds(process.pid)
@@ -331,6 +339,7 @@ class ScaleRun:
         return rows
 
     async def sample(self, http: httpx.AsyncClient) -> dict:
+        """Role pools and residents of each router with the active requests of each engine."""
         states = await asyncio.gather(*(http.get(base + "/narwhal/state") for base in self.bases))
         engines = await asyncio.gather(
             *(http.get(line["url"] + "/metrics") for line in self.engines_run.engines)
@@ -350,6 +359,7 @@ class ScaleRun:
     async def offer(
         self, http: httpx.AsyncClient, rate: float, directory: Path
     ) -> tuple[list[dict], list[dict], dict, dict[str, int], float]:
+        """Offer one rate across the routers and return the client rows, samples and edges."""
         args = self.args
         directory.mkdir(mode=0o700, parents=True)
         requests = round(rate * args.duration)

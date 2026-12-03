@@ -1,3 +1,5 @@
+"""Capture of the KV cache layout of a TensorRT-LLM engine."""
+
 from __future__ import annotations
 
 import json
@@ -9,17 +11,17 @@ from ...deployment.launch_engine.check import require_cache_binding, require_che
 from ...deployment.launch_engine.docker import docker, serving_container
 from . import plan as policy
 
-# Each rank of the serving container writes its own layout record here.
 RANK_RECORD = "/tmp/narwhal-cache-layout.rank{rank}.json"
 
 
 def tensor_parallel_size(plan: dict) -> int:
+    """Tensor parallel size in the serving arguments of a plan."""
     args = plan["args"]
     return int(args[args.index(policy.SETTINGS.tensor_parallel_flag) + 1])
 
 
 def capture_cache(run: Path, plan: dict) -> None:
-    """Merge each rank's live cache layout from the serving container or launch directory."""
+    """Merge the cache layout written by each rank of the serving engine into one record."""
     require_checked(run, plan)
     destination = run / "cache-layout.json"
     if destination.exists():
@@ -29,7 +31,6 @@ def capture_cache(run: Path, plan: dict) -> None:
     merged: dict | None = None
     for rank in range(tensor_parallel_size(plan)):
         if native:
-            # A native engine's ranks write next to the launch's cache-layout.json.
             source = run / f"cache-layout.rank{rank}.json"
             if not source.is_file():
                 raise ValueError(f"rank {rank} has not recorded its cache layout; start the engine")

@@ -1,4 +1,4 @@
-"""Bounded FIFO admission with same-pass handoff, rechecks and cancellation cleanup."""
+"""Bounded first-in, first-out admission queue and its refusals."""
 
 from __future__ import annotations
 
@@ -13,15 +13,13 @@ T = TypeVar("T")
 
 
 class QueueFull(Exception):
-    """The admission queue is full."""
+    """Refusal of a request that finds the queue at capacity."""
+
+    pass
 
 
 class PlacementRefused(Exception):
-    """The cheapest placement exceeds the predictive admission budget.
-
-    `cause` is `queue`, `prompt` or `aggregate_unpriced` for the TTFT check, or the failed
-    decode check: `slot_wait`, `kv_capacity` or `tpot`.
-    """
+    """Refusal of a request whose cheapest placement fails an admission check."""
 
     def __init__(self, predicted_s: float, *, cause: str) -> None:
         super().__init__(f"{cause} refusal; cheapest placement prices TTFT at {predicted_s:.2f}s")
@@ -30,12 +28,7 @@ class PlacementRefused(Exception):
 
 
 class QueueExpired(Exception):
-    """A request exhausted its admission wait or the deadline its caller set.
-
-    `at_deadline` records whether the caller's deadline, not the queue's wait limit,
-    ended the wait. An event-loop timer can fire shortly before that deadline on the
-    router clock, so callers classify the expiry from this flag.
-    """
+    """Expiry of a request that waited in the queue to its wait limit or deadline."""
 
     def __init__(self, *, at_deadline: bool = False) -> None:
         super().__init__()
@@ -52,12 +45,7 @@ class _Waiter(Generic[T]):
 
 
 class AdmissionQueue(Generic[T]):
-    """Wait in FIFO order until a callback can atomically reserve capacity.
-
-    The callback returns None when capacity is unavailable. A waiter's callback runs in
-    the pass that frees capacity, so a reservation it makes belongs to its caller even
-    when the waiting task is cancelled before it resumes.
-    """
+    """Queue of requests that wait in arrival order for a reservation."""
 
     def __init__(
         self,
@@ -78,11 +66,7 @@ class AdmissionQueue(Generic[T]):
         return len(self._pending)
 
     def notify(self) -> None:
-        """Hand capacity to waiters in FIFO order until the oldest one cannot reserve.
-
-        Each granted waiter leaves the queue in this pass, so the next reservation sees
-        its claim. The oldest remaining waiter wakes to rerun its check and expiry.
-        """
+        """Grant reservations from the head of the queue until one is unavailable."""
         if self._passing:
             self._again = True
             return
@@ -111,7 +95,7 @@ class AdmissionQueue(Generic[T]):
             waiter.wake.set()
 
     def wake_all(self) -> None:
-        """Wake every waiter to rerun its check, as when a hold begins."""
+        """Wake every queued request so that it checks its admission again."""
         for waiter in self._pending:
             waiter.wake.set()
 
@@ -123,12 +107,7 @@ class AdmissionQueue(Generic[T]):
         wait_s: float | None = None,
         check: Callable[[], float | None] | None = None,
     ) -> T:
-        """Reserve immediately or wait within both the queue and request clocks.
-
-        `wait_s` shortens the queue's wait limit for this waiter. `check` runs when the
-        waiter enters the queue and each time it wakes. It raises to end the wait, or
-        returns the router-clock time at which it must run again, or None.
-        """
+        """Reservation for a request, taken at once or after a wait in the queue."""
         now = self._clock()
         if now >= deadline:
             raise QueueExpired(at_deadline=True)
@@ -155,7 +134,6 @@ class AdmissionQueue(Generic[T]):
                     raise waiter.error
                 if waiter.granted:
                     return cast(T, waiter.result)
-                # A due recheck runs its check; only the expiry timer ends the wait.
                 rechecking = recheck is not None and recheck < expires
                 bound = recheck if recheck is not None and rechecking else expires
                 remaining = bound - self._clock()
@@ -172,13 +150,11 @@ class AdmissionQueue(Generic[T]):
                 if not (waiter.granted or waiter.error is not None):
                     recheck = self._recheck(check)
         finally:
-            # A waiter that leaves without a grant passes its position to the next one.
             if waiter in self._pending:
                 del self._pending[waiter]
                 self.notify()
 
     def _recheck(self, check: Callable[[], float | None] | None) -> float | None:
-        """Run `check`; a recheck time not after now waits for the next wake or expiry."""
         if check is None:
             return None
         recheck = check()

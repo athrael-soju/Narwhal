@@ -1,4 +1,4 @@
-"""Run ordered external benchmark clients against a qualified Narwhal router."""
+"""Runner of ordered external benchmark clients against a qualified router."""
 
 from __future__ import annotations
 
@@ -19,6 +19,11 @@ from urllib.parse import urlsplit
 
 import httpx
 
+DESCRIPTION = (
+    "Run the external benchmark client of each plan point in order against a Narwhal router, and "
+    "stop at the first point that does not complete."
+)
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from narwhal.deployment.load_trial import poll_drain
 from narwhal.files import digest as file_digest
@@ -33,10 +38,12 @@ from tools.measurement.benchmark_evidence import EvidenceCollector
 
 
 def now() -> str:
+    """Current UTC time in ISO 8601 format."""
     return datetime.now(UTC).isoformat()
 
 
 def write_json(path: Path, value: object) -> None:
+    """Write a value as JSON to a new owner-only file."""
     with open(
         path, "x", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)
     ) as file:
@@ -45,6 +52,7 @@ def write_json(path: Path, value: object) -> None:
 
 
 def positive(value: object, name: str) -> float:
+    """A plan value as a float, required to be finite and positive."""
     if (
         isinstance(value, bool)
         or not isinstance(value, (int, float))
@@ -56,10 +64,12 @@ def positive(value: object, name: str) -> float:
 
 
 def identifier(value: object) -> bool:
+    """Whether a value is a nonempty string of letters, digits, hyphens and underscores."""
     return isinstance(value, str) and bool(value) and all(c.isalnum() or c in "-_" for c in value)
 
 
 def load_plan(path: Path) -> dict:
+    """Benchmark plan read from a JSON file and validated."""
     plan = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(plan, dict) or plan.get("schema") != 1:
         raise ValueError("benchmark plan requires schema 1")
@@ -162,6 +172,7 @@ def load_plan(path: Path) -> dict:
 
 
 def command_for(point: dict, base: str, model: str, directory: Path) -> list[str]:
+    """Client command of a point with the router URL, model and point directory filled in."""
     substitutions = {
         "base": base,
         "model": model,
@@ -181,6 +192,7 @@ def command_for(point: dict, base: str, model: str, directory: Path) -> list[str
 
 
 def probe(client: httpx.Client, base: str, model: str) -> dict:
+    """Readiness probe record with the condition of the router and its served model."""
     result: dict[str, Any] = {"at": now()}
     try:
         ready = client.get(base + "/ready")
@@ -203,6 +215,7 @@ def probe(client: httpx.Client, base: str, model: str) -> dict:
 
 
 def wait_for_drain(client: httpx.Client, base: str, timeout: float, poll_s: float = 0.25) -> dict:
+    """Wait until the router is idle and return the drain record with its timing."""
     start = time.monotonic()
     started_at = now()
 
@@ -220,6 +233,7 @@ def wait_for_drain(client: httpx.Client, base: str, timeout: float, poll_s: floa
 
 
 def run_client(command: list[str], directory: Path, timeout: float) -> dict:
+    """Run the client command with a timeout and return its exit record."""
     result: dict[str, Any] = {"started_at": now(), "argv": command, "exit_status": None}
     with (
         open(
@@ -248,7 +262,7 @@ def run_client(command: list[str], directory: Path, timeout: float) -> dict:
 
 
 def trace_rates(plan: dict) -> dict[str, dict]:
-    """Return each traced point's request count and offered rate, read from its trace file."""
+    """Offered rate of the trace of each point that names one."""
     rates = {}
     for point in plan["points"]:
         if "trace" in point:
@@ -260,6 +274,7 @@ def trace_rates(plan: dict) -> dict[str, dict]:
 
 
 def score_point(settings: dict, point: dict, directory: Path, rate: dict) -> dict:
+    """SLO attainment of one point from its client records."""
     records = (
         settings.get("client_records", DEFAULT_RECORDS)
         .replace("{point_dir}", str(directory))
@@ -281,6 +296,7 @@ def score_point(settings: dict, point: dict, directory: Path, rate: dict) -> dic
 
 
 def write_attainment(plan: dict, out: Path, scored: list[dict]) -> None:
+    """Write the attainment targets and the highest passing rate of each trace."""
     settings = plan["attainment"]
     write_json(
         out / "attainment.json",
@@ -302,10 +318,7 @@ def run(
     rates: dict[str, dict] | None = None,
     state_base: str | None = None,
 ) -> int:
-    """Run each point: offer load at `base`.
-
-    Drain state and evidence are read at `state_base`, which defaults to `base`.
-    """
+    """Run each point in order and stop at the first that does not complete."""
     rates = trace_rates(plan) if rates is None else rates
     state_base = state_base or base
     scored: list[dict] = []
@@ -377,20 +390,26 @@ def run(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    """Validate the plan and the options, write the manifest and run the points."""
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
-        "--base", required=True, help="private router URL, or the router pair's load balancer"
+        "--base", required=True, help="URL of the router, or of the load balancer of a router pair"
     )
     parser.add_argument(
         "--state-base",
-        help="the lease holder's own router URL, for the drain state and evidence reads, which a "
-        "load balancer at --base answers with 404 (default: --base)",
+        help="URL of the router that holds the lease. The drain waits and the evidence reads use "
+        "it (default: --base)",
     )
-    parser.add_argument("--model", required=True, help="expected served model ID")
-    parser.add_argument("--plan", required=True, type=Path)
-    parser.add_argument("--out", required=True, type=Path, help="fresh private run directory")
+    parser.add_argument("--model", required=True, help="model ID that the router must serve")
     parser.add_argument(
-        "--api-key-env", help="environment variable containing ingress bearer token"
+        "--plan",
+        required=True,
+        type=Path,
+        help="JSON file of the benchmark plan",
+    )
+    parser.add_argument("--out", required=True, type=Path, help="run directory. Must not exist")
+    parser.add_argument(
+        "--api-key-env", help="name of the environment variable that holds the bearer token"
     )
     args = parser.parse_args(argv)
     for option, value in (("--base", args.base), ("--state-base", args.state_base)):

@@ -1,4 +1,4 @@
-"""The variables a `narwhal deploy` action reads from the workstation and its fleet file."""
+"""Environment of a `narwhal deploy` action, built from its options and fleet file."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ DERIVED_ACTIONS = ("transfer-measure", "fabric", "shell", "tunnel")
 
 
 def followed_namespace(run: Path) -> str | None:
-    """Return the namespace of the fleet a Kubernetes run directory follows, or None."""
+    """Namespace of the Kubernetes fleet followed by a run directory, if recorded."""
     path = run / kubernetes_cli.FLEET_FILE
     try:
         found = json.loads(path.read_text())
@@ -31,21 +31,8 @@ def followed_namespace(run: Path) -> str | None:
 
 
 def environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[str, str] | None:
-    """Return the variables the action reads: the workstation's own and those the fleet file gives.
-
-    Return None after reporting every problem of the file.
-    """
+    """Environment of a deploy action, or None once invalid input is reported."""
     env = fleet_spec.workstation(environ)
-    if args.action in ("plan", "run") and (problems := fleet_spec.retired(environ)):
-        invalid(
-            args.action,
-            [
-                "the environment sets deployment variables, which narwhal deploy no longer "
-                "reads; unset them and set their fields in the fleet file",
-                *problems,
-            ],
-        )
-        return None
     target = getattr(args, "target", "ssh")
     if args.action in ATTACH_ACTIONS and args.fleet is None:
         if target != "kubernetes":
@@ -99,9 +86,6 @@ def environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[st
             env.update(loaded.env)
             if skipped and not written:
                 print(f"Note: {unsigned_note(args)}")
-        except fleet_spec.EnvFileRefused as error:
-            invalid(args.action, error.problems)
-            return None
         except (deploy_inputs.InputError, ValueError) as error:
             problems = getattr(error, "problems", None) or [str(error)]
             invalid(args.action, [fleet_spec.terms(problem) for problem in problems])

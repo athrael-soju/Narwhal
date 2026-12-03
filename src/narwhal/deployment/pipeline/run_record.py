@@ -1,4 +1,4 @@
-"""The run record (`run.json`) of a stage run, and the lock that gives one runner its directory."""
+"""Run record of a run directory: its file, lock, digest keying and validation."""
 
 from __future__ import annotations
 
@@ -43,16 +43,14 @@ STATUSES = (RUNNING, PASSED, FAILED, CANCELLED, TIMEOUT, INVALIDATED, INTERRUPTE
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _KEYED = re.compile(re.escape(KEYED) + r"[0-9a-f]{64}")
 SALT_TEMPORARY = re.compile(r"\." + re.escape(SALT) + r"-[0-9a-f]{32}")
-_HEX = re.compile(r"[0-9a-f]{64}")
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
 _MODE = re.compile(r"0[0-7]{3}")
 INSTANCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-# A Kubernetes Job name: a DNS-1123 label, since the Job controller copies it into a label.
 JOB = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
 
 
 class RunLocked(RuntimeError):
-    """Another runner owns the run directory, or the recorded owner still runs."""
+    """Refusal to use a run directory held by another runner."""
 
     def __init__(self, directory: Path, owner: Mapping[str, Any] | None, detail: str) -> None:
         self.directory = directory
@@ -62,24 +60,24 @@ class RunLocked(RuntimeError):
 
 
 def salt(directory: Path) -> bytes:
-    """Return the run directory's salt in `run.salt`, making it once (see `salt_file`)."""
+    """Secret salt of a run directory, created when missing."""
     secret = salt_file(directory / SALT)
     assert secret is not None
     return secret
 
 
 def find_salt(directory: Path) -> bytes | None:
-    """Return the run directory's salt, or None before a run has made one."""
+    """Secret salt of a run directory, or None when it has none."""
     return salt_file(directory / SALT, create=False)
 
 
 def keyed(secret: bytes, digest: str) -> str:
-    """Return the key of a `sha256:` digest of an input or a file under the run's salt."""
+    """Keyed form of a digest under the salt of a run."""
     return keyed_digest(secret, digest)
 
 
 def key_digests(record: dict[str, Any], secret: bytes, inputs: Container[str]) -> None:
-    """Key, in place, the digests of inputs and outputs that an earlier runner kept unkeyed."""
+    """Replace the plain input and output digests of a record with keyed digests."""
     for value in record.get("inputs", {}).values():
         if _digest(value["digest"]):
             value["digest"] = keyed(secret, value["digest"])
@@ -102,12 +100,12 @@ def key_digests(record: dict[str, Any], secret: bytes, inputs: Container[str]) -
 
 
 def key(stage: str, instance: str) -> str:
-    """Return the record key of one stage instance."""
+    """Record key of a stage or fact instance."""
     return f"{stage}[{instance}]" if instance else stage
 
 
 def owner() -> dict[str, Any]:
-    """Return this process's identity, as a run record names the runner that holds its lock."""
+    """Identity of the current process as the owner of a run lock."""
     pid = os.getpid()
     return {
         "pid": pid,
@@ -120,7 +118,7 @@ def owner() -> dict[str, Any]:
 
 
 def owner_running(recorded: Mapping[str, Any]) -> bool:
-    """Return whether the recorded owner is a live process on this host, by boot and start ticks."""
+    """Whether the recorded owner of a lock still runs on this host."""
     if recorded["hostname"] != socket.gethostname() or recorded["boot_id"] != processes.boot_id():
         return False
     try:
@@ -131,6 +129,7 @@ def owner_running(recorded: Mapping[str, Any]) -> bool:
 
 
 def describe(recorded: Mapping[str, Any]) -> str:
+    """Lock owner as text for a message."""
     return (
         f"pid {recorded['pid']} of {recorded['user']} on {recorded['hostname']} "
         f"({' '.join(recorded['argv'])})"
@@ -139,7 +138,7 @@ def describe(recorded: Mapping[str, Any]) -> str:
 
 @contextlib.contextmanager
 def locked(directory: Path) -> Iterator[None]:
-    """Hold the run directory's lock. A second holder is refused with the recorded owner."""
+    """Hold the exclusive lock of a run directory."""
     descriptor = os.open(directory / LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         try:
@@ -153,8 +152,6 @@ def locked(directory: Path) -> Iterator[None]:
 
 
 def _holder(directory: Path) -> Mapping[str, Any] | None:
-    # The holder names itself in the record just after it takes the lock. Until then the record
-    # can still name an earlier owner that has ended, so the check reports only a live owner.
     try:
         lock = read(directory)["lock"] if (directory / RECORD).exists() else None
     except (OSError, ContractVersionError):
@@ -166,10 +163,7 @@ def _holder(directory: Path) -> Mapping[str, Any] | None:
 
 
 def read(directory: Path) -> dict[str, Any]:
-    """Read and validate the run record. The result carries no schema fields.
-
-    The function refuses a record of an earlier version and says to start a new run directory.
-    """
+    """Run record of a directory, validated at the current schema version."""
     path = directory / RECORD
     try:
         document = json.loads(path.read_text())
@@ -195,7 +189,7 @@ def read(directory: Path) -> dict[str, Any]:
 
 
 def write(directory: Path, body: dict[str, Any]) -> None:
-    """Replace the run record atomically at mode 0600, as the current version."""
+    """Validate a run record and write it with keyed digests."""
     if not _keyed_body(body):
         key_digests(body, salt(directory), set(body.get("inputs", {})))
     validate(body, directory / RECORD)
@@ -203,7 +197,6 @@ def write(directory: Path, body: dict[str, Any]) -> None:
 
 
 def _keyed_body(body: Mapping[str, Any]) -> bool:
-    """Return whether every digest of an input and of an output in `body` is keyed."""
     inputs = body.get("inputs", {})
     stages_ = body.get("stages", {})
     return (
@@ -267,8 +260,7 @@ _OWNER = ("pid", "boot_id", "start_ticks", "hostname", "user", "argv")
 
 
 def validate(body: Mapping[str, Any], path: Path) -> None:
-    """Refuse a run record whose fields differ from the `narwhal.deployment-run` contract."""
-    keyed_digests = True
+    """Check the fields and values of a run record body."""
 
     def check(condition: bool, message: str) -> None:
         if not condition:
@@ -295,7 +287,7 @@ def validate(body: Mapping[str, Any], path: Path) -> None:
         check(
             isinstance(value, dict)
             and set(value) == {"digest", "source"}
-            and (_keyed(value["digest"]) if keyed_digests else _digest(value["digest"]))
+            and _keyed(value["digest"])
             and _text(value["source"]),
             f"inputs.{name} needs a digest and a source",
         )
@@ -303,12 +295,10 @@ def validate(body: Mapping[str, Any], path: Path) -> None:
     check(isinstance(body["stages"], dict), "stages must be an object")
     fields = set(_STAGE)
     for name, stage in body["stages"].items():
-        _validate_stage(name, stage, check, keyed_digests, set(body["inputs"]), fields)
+        _validate_stage(name, stage, check, set(body["inputs"]), fields)
 
 
-def _validate_stage(
-    name: str, stage: Any, check: Any, keyed_digests: bool, inputs: set[str], fields: set[str]
-) -> None:
+def _validate_stage(name: str, stage: Any, check: Any, inputs: set[str], fields: set[str]) -> None:
     where = f"stages.{name}"
     check(isinstance(stage, dict) and set(stage) == fields, f"{where} fields")
     check(_text(stage["stage"]) and _text(stage["scope"]), f"{where} needs stage and scope")
@@ -325,10 +315,7 @@ def _validate_stage(
     check(
         isinstance(digests, dict)
         and all(
-            # A product's digest stays unkeyed, since the record holds the product itself.
-            (_keyed(value) if key in inputs else _keyed(value) or _digest(value))
-            if keyed_digests
-            else _digest(value)
+            _keyed(value) if key in inputs else _keyed(value) or _digest(value)
             for key, value in digests.items()
         ),
         f"{where}.input_digests must map names to digests",
@@ -336,21 +323,10 @@ def _validate_stage(
     outputs = stage["outputs"]
     check(isinstance(outputs, list), f"{where}.outputs must be a list")
     for output in outputs:
-        # A version 2 record keeps the file's unkeyed `sha256`.
         check(
             isinstance(output, dict)
-            and (
-                (
-                    set(output) == {"path", "hmac_sha256", "size", "mode"}
-                    and _keyed(output["hmac_sha256"])
-                )
-                if keyed_digests
-                else (
-                    set(output) == {"path", "sha256", "size", "mode"}
-                    and isinstance(output["sha256"], str)
-                    and bool(_HEX.fullmatch(output["sha256"]))
-                )
-            )
+            and set(output) == {"path", "hmac_sha256", "size", "mode"}
+            and _keyed(output["hmac_sha256"])
             and _relative(output["path"])
             and _count(output["size"], 0)
             and isinstance(output["mode"], str)
@@ -447,7 +423,6 @@ def _validate_stage(
 
 
 def _reused(value: Any) -> bool:
-    """Return whether `value` names the earlier run a stage's evidence came from."""
     return (
         isinstance(value, dict)
         and set(value) == {"run_id", "run", "attempt", "measured_at", "digests"}
@@ -477,7 +452,6 @@ def _lock(value: Any, fields: set[str]) -> bool:
 
 
 def _relative(value: Any) -> bool:
-    """Return whether `value` is a path inside the run directory, never through `..`."""
     if not _text(value):
         return False
     path = PurePosixPath(value)

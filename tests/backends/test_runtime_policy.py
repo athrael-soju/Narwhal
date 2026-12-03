@@ -1,0 +1,177 @@
+"""Tests for the runtime validation of each launcher."""
+
+from __future__ import annotations
+
+import pytest
+
+from narwhal.backends import load
+
+PIN = "ab" * 32
+FULL = {
+    "vllm": {
+        "expected_packages": {"vllm": "0.30.0", "nixl-rocm": "0.7.0", "vllm-gguf-plugin": "1"},
+        "kv_lease_s": 6,
+        "gguf_plugin_python_sha256": PIN,
+        "gguf_plugin_extension_sha256": PIN,
+        "context_length": 8192,
+        "max_sequences": 8,
+        "tokenizer": "/model",
+        "prefix_caching": True,
+        "kv_events": True,
+        "extra_args": [
+            "--gpu-memory-utilization",
+            "0.5",
+            "--enforce-eager",
+            "--load-format",
+            "gguf",
+        ],
+        "environment": {"VLLM_LOGGING_LEVEL": "INFO", "LD_LIBRARY_PATH": "/opt/lib"},
+    },
+    "sglang": {
+        "expected_packages": {"sglang": "0.5.23", "mooncake-transfer-engine-cuda13": "0.3.6"},
+        "block_size": 1,
+        "max_sequences": 256,
+        "extra_args": ["--mem-fraction-static", "0.4", "--disable-overlap-schedule"],
+        "environment": {"MC_INTRANODE_NVLINK": "1"},
+    },
+    "trtllm": {
+        "connector": "nixl",
+        "block_size": 32,
+        "kv_lease_s": 6,
+        "memory_reserve_mib": 1024,
+        "bound_kv_cache": True,
+        "kv_events": False,
+        "extra_args": ["--free_gpu_memory_fraction", "1", "--trust_remote_code"],
+        "environment": {"TLLM_LOG_LEVEL": "INFO"},
+    },
+}
+
+
+def validate(name, record):
+    """Validate a runtime record with the launcher of a backend."""
+    load(name).engine_launcher().validate_runtime(record)
+
+
+@pytest.mark.parametrize("name", ["vllm", "sglang", "trtllm"])
+def test_validate_runtime_accepts_every_documented_field(runtime, name):
+    validate(name, runtime(name, **FULL[name]))
+
+
+@pytest.mark.parametrize(
+    ("fields", "problem"),
+    [
+        pytest.param({"model_dtype": "float32"}, "kv_cache_dtype", id="model-dtype"),
+        pytest.param({"kv_cache_dtype": "fp8"}, "kv_cache_dtype", id="kv-cache-dtype"),
+        pytest.param({"max_sequences": 0}, "runtime.max_sequences", id="max-sequences"),
+        pytest.param({"tokenizer": "--x"}, "runtime.tokenizer", id="tokenizer"),
+        pytest.param({"prefix_caching": "yes"}, "runtime.prefix_caching", id="prefix-caching"),
+        pytest.param(
+            {"kv_events": True, "prefix_caching": False}, "runtime.kv_events", id="events"
+        ),
+        pytest.param({"extra_args": ["--unknown"]}, "--unknown", id="unknown-option"),
+        pytest.param({"extra_args": "--x"}, "extra_args", id="args-not-list"),
+        pytest.param({"environment": {"OTHER_VAR": "1"}}, "OTHER_VAR", id="foreign-variable"),
+        pytest.param({"environment": {"UCX_TLS": "rc"}}, "UCX_TLS", id="managed-variable"),
+        pytest.param({"environment": {"UCX_X": "a\nb"}}, "UCX_X", id="multiline-value"),
+    ],
+)
+@pytest.mark.parametrize("name", ["vllm", "sglang", "trtllm"])
+def test_validate_runtime_rejects_what_no_backend_accepts(runtime, name, fields, problem):
+    with pytest.raises(ValueError, match=problem):
+        validate(name, runtime(name, **fields))
+
+
+@pytest.mark.parametrize(
+    ("name", "flag", "field"),
+    [
+        ("vllm", "--max-model-len", "context_length"),
+        ("vllm", "--kv-events-config", "kv_events"),
+        ("sglang", "--page-size", "block_size"),
+        ("sglang", "--disable-radix-cache", "prefix_caching"),
+        ("trtllm", "--max_batch_size", "max_sequences"),
+    ],
+)
+def test_validate_runtime_rejects_an_extra_argument_a_runtime_field_sets(
+    runtime, name, flag, field
+):
+    with pytest.raises(ValueError, match=f"sets {flag}, which runtime.{field} sets"):
+        validate(name, runtime(name, extra_args=[flag, "1"]))
+
+
+@pytest.mark.parametrize(
+    ("fields", "problem"),
+    [
+        pytest.param({"expected_packages": {"vllm": "0.30.0"}}, "NIXL", id="no-nixl"),
+        pytest.param({"expected_packages": {"vllm": "<1", "nixl": "1"}}, "resolved", id="range"),
+        pytest.param({"block_size": 0}, "runtime.block_size", id="block-size"),
+        pytest.param({"block_size": None}, "runtime.block_size", id="no-block-size"),
+        pytest.param({"kv_lease_s": 5}, "runtime.kv_lease_s", id="short-lease"),
+        pytest.param({"kv_lease_s": 6.0}, "runtime.kv_lease_s", id="float-lease"),
+        pytest.param({"gguf_plugin_python_sha256": PIN}, "gguf_plugin", id="one-pin"),
+        pytest.param({"gguf_plugin_python_sha256": "x", "gguf_plugin_extension_sha256": PIN},
+                     "gguf_plugin", id="bad-pin"),
+        pytest.param({"extra_args": ["--gpu-memory-utilization"]}, "--gpu-memory", id="no-value"),
+        pytest.param({"environment": {"VLLM_API_KEY": "k"}}, "VLLM_API_KEY", id="managed-key"),
+        pytest.param({"environment": {"VLLM_SKIP_COMPAT": "1"}}, "SKIP_COMPAT", id="skip-compat"),
+        pytest.param({"environment": {"VLLM_TOKEN": "t"}}, "VLLM_TOKEN", id="secret-name"),
+    ],
+)  # fmt: skip
+def test_vllm_validate_runtime_rejects_a_record_vllm_cannot_launch(runtime, fields, problem):
+    with pytest.raises(ValueError, match=problem):
+        validate("vllm", runtime("vllm", **fields))
+
+
+MOONCAKE = "mooncake-transfer-engine"
+
+
+@pytest.mark.parametrize(
+    ("fields", "problem"),
+    [
+        pytest.param({"connector": "nixl"}, "runtime.connector", id="connector"),
+        pytest.param({"expected_packages": {"sglang": "0.5.23"}}, MOONCAKE, id="no-mooncake"),
+        pytest.param({"expected_packages": {"sglang": "1", MOONCAKE: "1", f"{MOONCAKE}-cu12": "1"}},
+                     MOONCAKE, id="two-builds"),
+        pytest.param({"role": "decode"}, "runtime.role", id="role"),
+        pytest.param({"decode_cuda_graph_memory_gb": 0}, "graph_memory", id="zero-graphs"),
+        pytest.param({"decode_cuda_graph_memory_gb": True}, "graph_memory", id="bool-graphs"),
+        pytest.param({"decode_cuda_graph_memory_gb": float("nan")}, "graph_memory", id="nan"),
+        pytest.param({"block_size": 16}, "block_size must be 1", id="page-size"),
+        pytest.param({"max_sequences": 257}, "from 1 to 256", id="max-requests"),
+        pytest.param({"extra_args": ["--disable-cuda-graph"] * 2}, "repeats", id="repeated-flag"),
+        pytest.param({"environment": {"SGLANG_HOST_IP": "h"}}, "SGLANG_HOST_IP", id="managed"),
+    ],
+)  # fmt: skip
+def test_sglang_validate_runtime_rejects_a_record_sglang_cannot_launch(runtime, fields, problem):
+    with pytest.raises(ValueError, match=problem):
+        validate("sglang", runtime("sglang", **fields))
+
+
+SHARE = "--free_gpu_memory_fraction"
+
+
+@pytest.mark.parametrize(
+    ("fields", "problem"),
+    [
+        pytest.param({"connector": "mooncake"}, "runtime.connector", id="connector"),
+        pytest.param({"expected_packages": {"torch": "2"}}, "tensorrt_llm", id="no-tensorrt-llm"),
+        pytest.param({"block_size": 24}, "runtime.block_size", id="block-size"),
+        pytest.param({"kv_lease_s": 5}, "runtime.kv_lease_s", id="short-lease"),
+        pytest.param({"memory_reserve_mib": 0}, "runtime.memory_reserve_mib", id="reserve"),
+        pytest.param({"bound_kv_cache": "yes"}, "runtime.bound_kv_cache", id="bound-not-bool"),
+        pytest.param({"bound_kv_cache": True}, SHARE, id="bound-no-share"),
+        pytest.param({"bound_kv_cache": True, "extra_args": [SHARE, "1.5"]}, SHARE, id="high"),
+        pytest.param({"bound_kv_cache": True, "extra_args": [SHARE, "half"]}, SHARE, id="text"),
+        pytest.param({"environment": {"TRTLLM_UCX_INTERFACE": "e"}}, "TRTLLM_UCX", id="managed"),
+    ],
+)  # fmt: skip
+def test_trtllm_validate_runtime_rejects_a_record_trtllm_cannot_launch(runtime, fields, problem):
+    with pytest.raises(ValueError, match=problem):
+        validate("trtllm", runtime("trtllm", **fields))
+
+
+def test_trtllm_validate_runtime_requires_the_context_length(runtime):
+    record = runtime("trtllm")
+    del record["context_length"]
+
+    with pytest.raises(ValueError, match=r"runtime\.context_length is required"):
+        validate("trtllm", record)

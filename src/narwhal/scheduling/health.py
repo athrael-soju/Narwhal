@@ -1,7 +1,4 @@
-"""Detect sustained per-engine decode-latency drift.
-
-A window closes on the first tick at least `window_s` after it opened.
-"""
+"""Decode drift windows and health verdicts for each engine."""
 
 from __future__ import annotations
 
@@ -16,18 +13,13 @@ log = logging.getLogger("narwhal.health")
 
 @dataclass
 class _EngineDrift:
-    """Residual windows and verdict state for one engine."""
-
-    # Cap retained evidence if the monitoring loop stalls.
     residuals: deque[float] = field(default_factory=lambda: deque(maxlen=4096))
     window_since: float = 0.0
     score: float | None = None
     over: int = 0
     under: int = 0
     on_probation: bool = False
-    # Per-engine baselines absorb stable hardware and batch-shape offsets.
     baseline: float | None = None
-    # Closed windows with too few residuals to score.
     undersampled_windows: int = 0
     scored_windows: int = 0
     last_scored_at: float | None = None
@@ -35,12 +27,11 @@ class _EngineDrift:
     prefill_pauses: int = 0
 
 
-# Weight of each healthy window score in the baseline moving average.
 _BASELINE_ALPHA = 0.25
 
 
 class DriftTracker:
-    """Convert latency residual windows into health verdicts for the scheduler to apply."""
+    """Decode drift tracker with a health verdict for each engine."""
 
     def __init__(
         self,
@@ -62,13 +53,12 @@ class DriftTracker:
         self.probation_windows = probation_windows
         self.evict_windows = evict_windows
         self.recovery_windows = recovery_windows
-        # Probation placement penalty in seconds.
         self.penalty_s = penalty_s
         self.relative_band = relative_band
         self._engines: dict[str, _EngineDrift] = {}
 
     def note(self, iid: str, residual: float) -> None:
-        """Record one decode observed-to-predicted ratio."""
+        """Record one decode residual for an engine."""
         engine = self._engines.get(iid)
         if engine is None:
             engine = _EngineDrift(window_since=self._clock())
@@ -79,7 +69,7 @@ class DriftTracker:
         engine.residuals.append(residual)
 
     def pause_for_prefill(self, iid: str) -> None:
-        """Start a fresh drift window while preserving the baseline and probation."""
+        """Start a new drift window for an engine that takes prefill work."""
         engine = self._engines.setdefault(iid, _EngineDrift(window_since=self._clock()))
         if not engine.prefill_paused:
             engine.prefill_pauses += 1
@@ -89,23 +79,20 @@ class DriftTracker:
         engine.over = engine.under = 0
 
     def probation_set(self) -> set[str]:
-        """Return engines currently penalized by placement."""
+        """Engines on probation."""
         return {iid for iid, e in self._engines.items() if e.on_probation}
 
     def evicted(self, iid: str) -> None:
-        """Drop drift history after the scheduler confirms ejection."""
+        """Forget the drift history of an evicted engine."""
         self._engines.pop(iid, None)
 
     def score(self, iid: str) -> float | None:
-        """Return the engine's latest mean residual."""
+        """Latest mean residual of an engine."""
         engine = self._engines.get(iid)
         return engine.score if engine else None
 
     def window_stats(self) -> dict[str, dict[str, float | int | None]]:
-        """Return per-engine window counts and the age of the last scored window.
-
-        Counts reset only when a confirmed ejection drops the engine's record.
-        """
+        """Drift window counts and pause state of each engine."""
         now = self._clock()
         return {
             iid: {
@@ -121,10 +108,7 @@ class DriftTracker:
         }
 
     def tick(self) -> list[tuple[str, str]]:
-        """Close due windows and return `(verdict, iid)` pairs: `probation`, `evict` or `recover`.
-
-        A window with fewer than `min_samples` residuals closes without a verdict.
-        """
+        """Close the drift windows that are due and return their verdicts."""
         now = self._clock()
         scored: dict[str, float] = {}
         for iid, e in self._engines.items():
@@ -132,7 +116,6 @@ class DriftTracker:
                 continue
             e.window_since = now
             if len(e.residuals) < self.min_samples:
-                # Only a window that held residuals counts as undersampled.
                 if e.residuals:
                     e.undersampled_windows += 1
                     e.residuals.clear()
@@ -142,16 +125,13 @@ class DriftTracker:
             e.scored_windows += 1
             e.last_scored_at = now
             scored[iid] = e.score
-        # Three scored engines are required for a majority peer veto.
         quorum_size = len(scored)
 
         verdicts: list[tuple[str, str]] = []
         for iid, score in scored.items():
             e = self._engines[iid]
-            # The band scales with the engine's baseline.
             personal_band = self.band * max(e.baseline or 1.0, 1.0)
             past_band = score > personal_band
-            # Suppress verdicts when a majority of peers cross their own bands.
             others_over = 0
             for other_id, other_score in scored.items():
                 if other_id == iid:
@@ -166,11 +146,9 @@ class DriftTracker:
                 if majority_veto:
                     others = sorted(v for k, v in scored.items() if k != iid)
                     median_peer = others[len(others) // 2]
-                    # Preserve an outlier verdict during a fleet-wide surge.
                     if median_peer > 0 and score > self.relative_band * median_peer:
                         majority_veto = False
             if e.baseline is None:
-                # Seed a cold channel from peer baselines when available.
                 peers = sorted(
                     b
                     for other_id in scored
@@ -190,7 +168,6 @@ class DriftTracker:
                         personal_band,
                         e.over,
                     )
-                    # Keep probation until the scheduler confirms ejection.
                     verdicts.append(("evict", iid))
                 elif not e.on_probation and e.over >= self.probation_windows:
                     log.warning(
@@ -204,7 +181,6 @@ class DriftTracker:
                     verdicts.append(("probation", iid))
             else:
                 if past_band:
-                    # Hold both counters through fleet-wide surge windows.
                     continue
                 e.over = 0
                 e.under += 1

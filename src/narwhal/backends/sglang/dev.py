@@ -1,3 +1,5 @@
+"""Runtime settings and checks of an SGLang engine in a development fleet."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -8,6 +10,7 @@ IMPORT_CHECK = "from sglang.srt.server_args import ServerArgs\n"
 
 
 def runtime(template: dict, model_dir: Path, memory_fraction: float) -> dict:
+    """Runtime settings of a development engine from a template."""
     return {
         "backend": "sglang",
         "connector": template.get("connector", "mooncake"),
@@ -21,8 +24,6 @@ def runtime(template: dict, model_dir: Path, memory_fraction: float) -> dict:
             else {}
         ),
         "context_length": template["max_model_len"],
-        # Without it the launcher requests 256 running requests, more than SGLang serves from a
-        # small memory fraction.
         **({"max_sequences": template["max_num_seqs"]} if "max_num_seqs" in template else {}),
         "tokenizer": str(model_dir),
         "extra_args": [
@@ -34,4 +35,5 @@ def runtime(template: dict, model_dir: Path, memory_fraction: float) -> dict:
 
 
 def check_imports() -> None:
+    """Check that SGLang imports its server arguments."""
     run_import_check(IMPORT_CHECK, "SGLang")

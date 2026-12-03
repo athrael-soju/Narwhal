@@ -1,7 +1,4 @@
-"""The vLLM attestation inspections, which run with the Python of the engine image.
-
-Docker and a Kubernetes engine pod run them, so this module imports only the standard library.
-"""
+"""Python scripts that inspect the connector and model of a vLLM engine."""
 
 from __future__ import annotations
 
@@ -115,7 +112,7 @@ print({HANDSHAKE_POLICY_TAG!r} + json.dumps({{
 
 
 def connector_config(plan: dict) -> dict:
-    """Return the transfer configuration the serving arguments pass, which must be the plan's."""
+    """Connector configuration in the serving arguments of a plan."""
     arguments = plan["args"]
     connector = json.loads(arguments[arguments.index("--kv-transfer-config") + 1])
     if connector != plan["connector"]:
@@ -142,10 +139,10 @@ _ARGUMENTS = {
 
 
 def inspection(plan: dict, plan_sha256: str, name: str) -> list[str]:
-    """Return the interpreter arguments of one inspection of an engine served from its image."""
+    """Python arguments of a named inspection."""
     return _ARGUMENTS[name](plan, plan_sha256)
 
 
 def inspections(plan: dict, plan_sha256: str) -> dict[str, list[str]]:
-    """Return the interpreter arguments of every inspection."""
+    """Python arguments of every inspection, by name."""
     return {name: inspection(plan, plan_sha256, name) for name in _ARGUMENTS}

@@ -1,7 +1,4 @@
-"""`python -m narwhal.deployment.kubernetes_controller`: the fleet controller's process.
-
-Released images and the chart start the controller by this module's path.
-"""
+"""Entry point of the controller that runs the stage graph for a NarwhalFleet."""
 
 from __future__ import annotations
 
@@ -35,23 +32,38 @@ POD_NAME_ENV = "NARWHAL_POD_NAME"
 
 
 def _exit_now(signum: int, _frame: object) -> None:
-    # The next Lease holder adopts every running Job, so this process touches none.
     log.info("signal %d: stopping without touching any Job", signum)
     logging.shutdown()
     os._exit(0)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Run the controller until a signal ends the process."""
+def build_parser() -> argparse.ArgumentParser:
+    """Argument parser of the controller."""
     parser = argparse.ArgumentParser(
         prog="python -m narwhal.deployment.kubernetes_controller",
-        description="Run the stage graph for the namespace's NarwhalFleet.",
+        description="Reconcile the NarwhalFleet of the namespace by running its stage graph while "
+        "this pod holds the controller Lease.",
     )
-    parser.add_argument("--settings", type=Path, default=SETTINGS)
-    parser.add_argument("--state", type=Path, default=STATE)
+    parser.add_argument(
+        "--settings",
+        type=Path,
+        default=SETTINGS,
+        help="controller settings file, as JSON (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--state",
+        type=Path,
+        default=STATE,
+        help="directory of the state volume (default: %(default)s)",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the stage graph for the NarwhalFleet of the namespace under the controller lease."""
+    parser = build_parser()
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-    # httpx2 and httpx log each request at INFO, every poll of a running Job; warnings stay.
     for name in ("httpx", "httpx2"):
         logging.getLogger(name).setLevel(logging.WARNING)
     settings = Settings.load(args.settings).backed_by(read_state_exports(args.state))
@@ -72,7 +84,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         LEASE_SECONDS,
         safety_margin_s=LEASE_SECONDS - RENEW_DEADLINE_SECONDS,
     )
-    # Reads wait the client's default; writes wait less, so each lands inside the Lease.
     client = fenced_client(connection, lease, timeout_s=10.0, lost=lambda: os._exit(1))
     writer = fenced_client(
         connection, lease, timeout_s=WRITE_TIMEOUT_SECONDS, lost=lambda: os._exit(1)

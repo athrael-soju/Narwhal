@@ -1,4 +1,4 @@
-"""Check source Markdown links locally."""
+"""Check of the local links and anchors in the tracked Markdown files."""
 
 from __future__ import annotations
 
@@ -11,8 +11,12 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+DESCRIPTION = (
+    "Check the local links and anchors of the tracked Markdown files, print each dangling link "
+    "and exit 1 when there is one."
+)
+
 LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
-# A link whose text is an image, such as a badge.
 IMAGE_LINK = re.compile(r"\[!\[[^\]]*\]\([^)\s]+\)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 HTML_LINK = re.compile(r"<(?:a|img)\b[^>]*?\b(?:href|src)\s*=\s*[\"']([^\"']+)[\"']", re.I)
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,6 +24,7 @@ CANONICAL = "/athrael-soju/Narwhal/"
 
 
 def tracked_markdown() -> list[Path]:
+    """Markdown files tracked by git."""
     out = subprocess.run(
         ["git", "-C", str(ROOT), "ls-files", "--", "*.md"],
         capture_output=True,
@@ -30,7 +35,7 @@ def tracked_markdown() -> list[Path]:
 
 
 def prose(text: str) -> str:
-    """Return the text without fenced code blocks."""
+    """Markdown text with its fenced code blocks blanked."""
     lines = []
     fence = ""
     for line in text.splitlines():
@@ -48,7 +53,7 @@ def prose(text: str) -> str:
 
 
 def anchors(text: str) -> set[str]:
-    """Collect GitHub-style headings and explicit HTML anchors."""
+    """Anchors of a Markdown text, from its headings and its HTML id and name attributes."""
     result = set(re.findall(r'<[^>]+(?:id|name)=["\']([^"\']+)["\']', text))
     used: set[str] = set()
     previous = ""
@@ -75,7 +80,7 @@ def anchors(text: str) -> set[str]:
 
 
 def local_target(md: Path, target: str, root: Path) -> tuple[Path, str] | None:
-    """Resolve local and canonical repository links without network access."""
+    """File and fragment named by a link, or None for a link that leaves the repository."""
     url = urlsplit(target)
     path = unquote(url.path)
     if url.scheme or url.netloc:
@@ -93,6 +98,7 @@ def local_target(md: Path, target: str, root: Path) -> tuple[Path, str] | None:
 
 
 def dangling(files: list[Path], root: Path = ROOT) -> list[str]:
+    """Links that name a missing path or a missing anchor."""
     bad = []
     cache: dict[Path, set[str]] = {}
     for md in files:
@@ -115,7 +121,8 @@ def dangling(files: list[Path], root: Path = ROOT) -> list[str]:
 
 
 def main() -> int:
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    """Print the dangling links and return 1 when there are any."""
+    argparse.ArgumentParser(description=DESCRIPTION).parse_args()
     bad = dangling(tracked_markdown())
     for line in bad:
         print(line)

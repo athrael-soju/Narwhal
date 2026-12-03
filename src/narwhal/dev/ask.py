@@ -1,4 +1,4 @@
-"""Send prompts through a launched instance's router and report what the client observed."""
+"""The `narwhal dev ask` command, which sends prompts through the router of a workstation fleet."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ import httpx
 from . import lifecycle
 
 REQUEST_TIMEOUT_S = 300.0
-# The journal row of a request is written when its stream ends.
 JOURNAL_WAIT_S = 2.0
 JOURNAL_TAIL_BYTES = 1 << 20
 PHASES = ("launched", "ready", "degraded")
@@ -37,18 +36,20 @@ PROMPTS = (
 
 @dataclass(frozen=True)
 class Answer:
+    """Outcome of one streamed request: the reply, its timings and its token count."""
+
     ok: bool
     text: str = ""
     error: str = ""
     request_id: str | None = None
     ttft_s: float | None = None
-    # Seconds per output token after the first chunk of output, which counts as one token.
     tpot_s: float | None = None
     output_tokens: int | None = None
     seconds: float = 0.0
 
 
 def _body(model: str, prompt: str, max_tokens: int, extra: dict[str, Any]) -> dict[str, Any]:
+    """Streaming chat completion request for one prompt."""
     return {
         **extra,
         "model": model,
@@ -60,7 +61,7 @@ def _body(model: str, prompt: str, max_tokens: int, extra: dict[str, Any]) -> di
 
 
 def _piece(chunk: dict[str, Any]) -> tuple[str, bool]:
-    """Return a stream chunk's reply text and whether it carries output of any kind."""
+    """Reply text of a stream chunk, and whether the chunk carries output."""
     text, output = "", False
     choices = chunk.get("choices")
     for choice in choices if isinstance(choices, list) else []:
@@ -77,6 +78,7 @@ def _piece(chunk: dict[str, Any]) -> tuple[str, bool]:
 async def ask(
     client: httpx.AsyncClient, url: str, body: dict[str, Any], clock: Any = time.monotonic
 ) -> Answer:
+    """Send one streamed chat completion and time its first token and its token interval."""
     started = clock()
     first = last = None
     text, tokens, request_id = "", None, None
@@ -121,7 +123,7 @@ async def ask(
 
 
 def percentile(values: list[float], fraction: float) -> float | None:
-    """Return the nearest-rank percentile, or None without values."""
+    """Nearest-rank percentile of the values, or None without values."""
     if not values:
         return None
     ordered = sorted(values)
@@ -133,11 +135,12 @@ def _round(value: float | None, digits: int) -> float | None:
 
 
 def _spread(values: list[float]) -> dict[str, float | None]:
+    """Median and 95th percentile of the values."""
     return {"p50": _round(percentile(values, 0.5), 4), "p95": _round(percentile(values, 0.95), 4)}
 
 
 def _rows(journal: Path) -> list[dict]:
-    """Return the journal's last rows, newest first, skipping a line still being written."""
+    """Rows at the tail of the journal, newest first."""
     try:
         with journal.open("rb") as stream:
             stream.seek(0, 2)
@@ -157,7 +160,7 @@ def _rows(journal: Path) -> list[dict]:
 
 
 def _legs(journal: Path, request_id: str | None) -> dict[str, Any]:
-    """Return the engines that served a request, read from its journal row."""
+    """Engines that served the prefill and the decode of a request, read from the journal."""
     deadline = time.monotonic() + JOURNAL_WAIT_S
     while request_id is not None:
         for row in _rows(journal):
@@ -172,12 +175,12 @@ def _legs(journal: Path, request_id: str | None) -> dict[str, Any]:
 async def _many(
     url: str, bodies: list[dict[str, Any]], concurrency: int, transport: Any
 ) -> tuple[list[Answer], float]:
+    """Send the requests at the given concurrency and return the answers and the elapsed seconds."""
     gate = asyncio.Semaphore(concurrency)
     async with httpx.AsyncClient(
         timeout=REQUEST_TIMEOUT_S,
         trust_env=False,
         transport=transport,
-        # A request waiting for a pooled connection would count that wait in its first token.
         limits=httpx.Limits(max_connections=concurrency),
     ) as client:
 
@@ -199,6 +202,7 @@ def run(
     max_tokens: int = 128,
     transport: Any = None,
 ) -> dict:
+    """Send one prompt and report its reply, or send repeated requests and report their spread."""
     if prompt is None and repeat is None:
         raise ValueError("give a prompt, --repeat for the built-in prompts, or both")
     if (repeat is not None and repeat < 1) or concurrency < 1 or max_tokens < 1:
@@ -218,7 +222,6 @@ def run(
     else:
         prompts = [prompt or PROMPTS[i % len(PROMPTS)] for i in range(repeat)]
     if repeat is None:
-        # Decode greedily so the same prompt gets the same reply, unless the template samples.
         extra = {"temperature": 0, **extra}
     bodies = [_body(model, text, max_tokens, extra) for text in prompts]
     answers, seconds = asyncio.run(_many(url, bodies, concurrency, transport))

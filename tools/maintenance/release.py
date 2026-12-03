@@ -1,4 +1,4 @@
-"""Validate release identity and publish verified distributions without overwriting assets."""
+"""Release identity checks and publication of the GitHub release and its distributions."""
 
 from __future__ import annotations
 
@@ -15,6 +15,14 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+DESCRIPTION = (
+    "Check the release identity of the checkout and publish its GitHub release and distributions. "
+    "check compares the version metadata. candidate reports whether a commit is a release commit. "
+    "pypi-status reports the state of the version on PyPI. publish creates the tag and the GitHub "
+    "release of HEAD and uploads the missing distributions. title checks the PR title for a "
+    "conventional commit prefix."
+)
+
 REPOSITORY = "athrael-soju/Narwhal"
 RELEASE_BRANCH = "release-please--branches--main"
 INITIAL_RELEASE_BRANCH = "release/v0.1.0"
@@ -25,10 +33,12 @@ HEADING = re.compile(
 
 
 def command(*args: str) -> str:
+    """Output of a command that must succeed."""
     return subprocess.run(args, check=True, capture_output=True, text=True).stdout.strip()
 
 
 def api(path: str, *args: str) -> Any:
+    """Response of the GitHub API for a path of the repository."""
     endpoint = f"repos/{REPOSITORY}"
     if path:
         endpoint += f"/{path}"
@@ -37,6 +47,7 @@ def api(path: str, *args: str) -> Any:
 
 
 def one(pattern: str, text: str, name: str) -> str:
+    """The only match of a pattern in a text."""
     values = re.findall(pattern, text, flags=re.M)
     if len(values) != 1:
         raise ValueError(f"Expected one {name}, found {len(values)}")
@@ -44,6 +55,7 @@ def one(pattern: str, text: str, name: str) -> str:
 
 
 def version(root: Path) -> str:
+    """Package version, checked against the citation file."""
     value = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
     if not re.fullmatch(VERSION, value):
         raise ValueError("Release versions must use MAJOR.MINOR.PATCH")
@@ -58,6 +70,7 @@ def version(root: Path) -> str:
 
 
 def notes(root: Path, expected: str) -> str:
+    """Release notes of a version from the first section of the changelog."""
     text = (root / "CHANGELOG.md").read_text()
     matches = [m for m in HEADING.finditer(text) if (m[1] or m[2]) == expected]
     if len(matches) != 1:
@@ -73,6 +86,7 @@ def notes(root: Path, expected: str) -> str:
 
 
 def validate(root: Path, tag: str | None = None) -> str:
+    """Package version, checked against the release manifest, the tag and the changelog."""
     value = version(root)
     manifest = json.loads((root / ".release-please-manifest.json").read_text())
     if manifest.get(".") != value:
@@ -84,6 +98,7 @@ def validate(root: Path, tag: str | None = None) -> str:
 
 
 def release_pr(pr: dict, sha: str, value: str) -> bool:
+    """Whether a pull request is the merged release PR of a commit."""
     labels = {label["name"] for label in pr["labels"]}
     branch = pr["head"]["ref"]
     return (
@@ -98,13 +113,13 @@ def release_pr(pr: dict, sha: str, value: str) -> bool:
 
 
 def candidate(root: Path) -> tuple[str, int | None] | None:
+    """Version and release PR number when HEAD is a release commit, or None."""
     sha = command("git", "rev-parse", "HEAD")
     command("git", "diff", "--exit-code", "HEAD")
     command("git", "merge-base", "--is-ancestor", sha, "origin/main")
     value = version(root)
     prs = [pr for pr in api(f"commits/{sha}/pulls") if release_pr(pr, sha, value)]
     if not prs:
-        # A history-clean first release has no PR-associated root commit.
         if (
             value == "0.1.0"
             and command("git", "rev-parse", "origin/main") == sha
@@ -118,7 +133,7 @@ def candidate(root: Path) -> tuple[str, int | None] | None:
 
 
 def candidate_ref(sha: str) -> tuple[str, int | None] | None:
-    """Validate a merged release commit as data before a workflow checks it out."""
+    """Version and release PR number when the given commit is a release commit, or None."""
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("Release candidate must be a full commit SHA")
     if command("git", "cat-file", "-t", sha) != "commit":
@@ -149,6 +164,7 @@ def candidate_ref(sha: str) -> tuple[str, int | None] | None:
 
 
 def asset_matches(asset: dict, path: Path) -> bool:
+    """Whether a release asset has the content of a local file."""
     expected = hashlib.sha256(path.read_bytes()).hexdigest()
     digest = asset.get("digest")
     if digest:
@@ -168,6 +184,7 @@ def asset_matches(asset: dict, path: Path) -> bool:
 
 
 def verify_assets(assets: list[dict], files: dict[str, Path]) -> set[str]:
+    """Names of the release assets, each checked against its local file."""
     existing = set()
     for asset in assets:
         name = asset["name"]
@@ -178,7 +195,7 @@ def verify_assets(assets: list[dict], files: dict[str, Path]) -> set[str]:
 
 
 def pypi_status(root: Path, dist: Path) -> str:
-    """Return whether PyPI has the exact wheel and source archive for this release."""
+    """State of the version on PyPI: missing, partial or matching."""
     value = validate(root)
     files = {path.name: path for path in dist.iterdir() if path.is_file()}
     expected = {f"narwhal_inference-{value}-py3-none-any.whl", f"narwhal_inference-{value}.tar.gz"}
@@ -203,6 +220,7 @@ def pypi_status(root: Path, dist: Path) -> str:
 
 
 def release_by_tag(tag: str) -> dict | None:
+    """GitHub release of a tag, or None."""
     pages = json.loads(
         command("gh", "api", "--paginate", "--slurp", f"repos/{REPOSITORY}/releases")
     )
@@ -213,6 +231,7 @@ def release_by_tag(tag: str) -> dict | None:
 
 
 def publish(root: Path, dist: Path) -> None:
+    """Create the tag and the GitHub release of HEAD and upload the missing distributions."""
     if os.environ.get("NARWHAL_RELEASES_ENABLED") != "true":
         raise ValueError("Release publication is disabled")
     if api("")["private"]:
@@ -281,6 +300,7 @@ def publish(root: Path, dist: Path) -> None:
 
 
 def check_title(title: str) -> None:
+    """Check that a PR title has a conventional commit prefix."""
     if not re.fullmatch(
         r"(?:feat|fix|perf|docs|ci|build|test|refactor|chore|revert)(?:\([^()\n]+\))?!?: \S[^\n]*",
         title,
@@ -291,12 +311,35 @@ def check_title(title: str) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["check", "candidate", "publish", "pypi-status", "title"])
-    parser.add_argument("--release", action="store_true")
-    parser.add_argument("--tag")
-    parser.add_argument("--sha")
-    parser.add_argument("--dist", type=Path, default=Path("dist"))
+    """Run one release action."""
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
+    parser.add_argument(
+        "action",
+        choices=["check", "candidate", "publish", "pypi-status", "title"],
+        help="release action to run",
+    )
+    parser.add_argument(
+        "--release",
+        action="store_true",
+        help="check the version against the release manifest and the changelog as "
+        "well. Applies to check",
+    )
+    parser.add_argument(
+        "--tag",
+        help="release tag that must equal v<version>. Applies to check, which then "
+        "also checks the release manifest and the changelog",
+    )
+    parser.add_argument(
+        "--sha",
+        help="full SHA of the commit that candidate examines (default: HEAD)",
+    )
+    parser.add_argument(
+        "--dist",
+        type=Path,
+        default=Path("dist"),
+        help="directory of the distribution files. Applies to pypi-status and "
+        "publish (default: %(default)s)",
+    )
     args = parser.parse_args()
     root = Path.cwd()
     try:

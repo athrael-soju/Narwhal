@@ -1,18 +1,14 @@
+"""GPU and HCA inventory of an engine host."""
+
 from collections.abc import Callable
 
-# What `hca_counter_errors` and the Kubernetes interface probe report for an HCA port that exists
-# without its transmit counter file.
 HCA_COUNTERS_MISSING = "missing"
 
 
-# The annotations stay quoted: the remote probe defines no Callable.
 def gpu_inventory(
     command: "Callable[[list[str]], str]",
 ) -> "tuple[str, list[dict], list[str]]":
-    """Return the host's GPU runtime, its GPUs and the device nodes that every GPU needs.
-
-    Runs on engine hosts with the host's Python: imports only the standard library, inside itself.
-    """
+    """GPU runtime, GPUs and shared device nodes of the host."""
     import re
     from pathlib import Path
 
@@ -31,6 +27,7 @@ def gpu_inventory(
                 if " " in line
             )
             minor = int(properties.get("drm_render_minor", "0"))
+            # DRM render nodes take minors from 128.
             if minor >= 128:
                 location = int(properties["location_id"])
                 renders.setdefault(location, []).append("/dev/dri/renderD" + str(minor))
@@ -56,7 +53,6 @@ def gpu_inventory(
             if len(parts) < 4:
                 raise RuntimeError("nvidia-smi returned a GPU row without its PCI bus ID")
             ordinal, product, uuid, bus = parts[0], ",".join(parts[1:-2]), parts[-2], parts[-1]
-            # The device node carries the driver's minor number, not the index.
             domain, _, slot = bus.partition(":")
             folder = f"{int(domain, 16):04x}:{slot.lower()}"
             information = Path("/proc/driver/nvidia/gpus", folder, "information")
@@ -84,7 +80,6 @@ def gpu_inventory(
             for cells in lines
             if len(cells) == len(columns) + 1 and re.fullmatch(r"GPU[0-9]+", cells[0])
         }
-        # Without a full matrix the GPUs record no NVLink peers.
         if columns and set(peers) == set(columns):
             for gpu in gpus:
                 gpu["nvlink"] = peers.get(gpu["id"], [])
@@ -99,10 +94,7 @@ def gpu_inventory(
 
 
 def hca_inventory() -> "list[dict]":
-    """Return each port of the host's RDMA HCAs, as sysfs shows it.
-
-    Runs on hosts with the host's Python: imports only the standard library, inside the function.
-    """
+    """RDMA ports of the host with their state, link layer and GIDs."""
     from pathlib import Path
 
     def read(path: Path) -> str:
@@ -144,11 +136,7 @@ def hca_inventory() -> "list[dict]":
 
 
 def hca_counter_errors(ports: "list[str]", infiniband: str = "/sys/class/infiniband") -> "dict":
-    """Return each `<hca>:<port>` of `ports` with the reason its transmit counter is unreadable.
-
-    None when the counter reads as a number, and `HCA_COUNTERS_MISSING` when the port exists without
-    the counter file. Imports only the standard library, inside itself.
-    """
+    """Problem reading the transmit counter of each HCA port, None for a readable counter."""
     from pathlib import Path
 
     found: dict = {}
@@ -170,10 +158,7 @@ def hca_counter_errors(ports: "list[str]", infiniband: str = "/sys/class/infinib
 def driver_identity(
     command: "Callable[[list[str]], str]", infiniband: str = "/sys/class/infiniband"
 ) -> "dict":
-    """Return the versions under the host's GPUs and RDMA HCAs.
-
-    An empty string is a version the host does not report. Imports only the standard library.
-    """
+    """GPU driver, compute runtime and HCA firmware versions of the host."""
     import os
     import re
     from pathlib import Path

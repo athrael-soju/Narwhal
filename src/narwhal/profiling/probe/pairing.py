@@ -1,3 +1,5 @@
+"""HTTP transport that sends each probe request to an engine and its KV peer."""
+
 from __future__ import annotations
 
 import asyncio
@@ -22,18 +24,22 @@ COMPLETION_PATHS = frozenset(("/v1/completions", "/v1/chat/completions"))
 
 @dataclass(frozen=True)
 class Pairing:
+    """Role, peer and producer launch of a paired engine."""
+
     role: Role
     peer: str
-    # The launch record of whichever engine produces the KV.
     producer: Mapping[str, Any]
 
 
 def origin(url: str | httpx.URL) -> str:
+    """Scheme, host and port of a URL."""
     parsed = httpx.URL(url)
     return f"{parsed.scheme}://{parsed.host}:{parsed.port}"
 
 
 class _Joined(httpx.AsyncByteStream):
+    """Response stream that waits for the peer leg when it closes."""
+
     def __init__(
         self, inner: httpx.AsyncByteStream, peer: asyncio.Task[None], wait_s: float | None
     ):
@@ -48,18 +54,16 @@ class _Joined(httpx.AsyncByteStream):
     async def aclose(self) -> None:
         try:
             await self.inner.aclose()
-            # The peer leg finishes with its KV transfer; a lost one ends at the decode wait.
             with contextlib.suppress(TimeoutError, httpx.HTTPError):
                 async with asyncio.timeout(self.wait_s):
                     await asyncio.shield(self.peer)
         finally:
-            # A cancelled request takes its peer leg with it, so no leg outlives the request.
             if not self.peer.done():
                 await cancel_tasks([self.peer])
 
 
 class PairedTransport(httpx.AsyncBaseTransport):
-    """Send one leg of a concurrent handoff to one engine and its peer leg to the other."""
+    """Transport that sends the other handoff leg of each completion request to the peer engine."""
 
     def __init__(
         self, inner: httpx.AsyncBaseTransport, kv: KvHandoff, dialect: EngineDialect
@@ -70,14 +74,15 @@ class PairedTransport(httpx.AsyncBaseTransport):
         self.pairs: dict[str, Pairing] = {}
 
     def pair(self, url: str, role: Role, peer: str, producer: Mapping[str, Any] | None) -> None:
-        """Serve requests to `url` in `role`, with `peer` serving the other leg."""
+        """Pair an engine with a peer for the role that it serves."""
         self.pairs[origin(url)] = Pairing(role, origin(peer), producer or {})
 
     def unpair(self, url: str) -> None:
-        """Send requests to `url` to that engine alone again."""
+        """Remove the pairing of an engine."""
         self.pairs.pop(origin(url), None)
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        """Send a request, with the other handoff leg to the peer when the engine is paired."""
         pairing = self.pairs.get(origin(request.url))
         if pairing is None or request.method != "POST" or request.url.path not in COMPLETION_PATHS:
             return await self.inner.handle_async_request(request)
@@ -117,6 +122,7 @@ class PairedTransport(httpx.AsyncBaseTransport):
             await response.aclose()
 
     async def aclose(self) -> None:
+        """Close the wrapped transport."""
         await self.inner.aclose()
 
 
@@ -128,8 +134,8 @@ async def paired_transport(
     *,
     timeout_s: float,
 ) -> tuple[PairedTransport | None, dict[str, dict[str, Any]]]:
+    """Paired transport for a concurrent KV connector, with the attested launches of the engines."""
     if not kv.concurrent:
-        # A dialect whose engine reports no context limit reads it from the attested launch.
         if dialect.context_limit_flag is None:
             return None, {}
         return None, await attested_launches(specs, timeout_s=timeout_s)

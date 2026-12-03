@@ -1,705 +1,268 @@
-import argparse
-import asyncio
-import json
-import tempfile
-import time
-import unittest
-from collections.abc import Callable
-from pathlib import Path
-from unittest.mock import patch
+"""Tests for the router lease held on a witness server."""
+
+from __future__ import annotations
 
 import httpx
+import pytest
 
-from narwhal import cli
-from narwhal.runtime import standby
-from narwhal.runtime.lease import LeaseError, LeaseOptions
+from narwhal.runtime.lease import LeaseError
 from narwhal.runtime.witness import (
-    DEFAULT_MAX_TTL_S,
     NONCE_HEADER,
     SIGNATURE_HEADER,
-    SIGNATURE_WINDOW_S,
-    STARTED_FIELD,
-    STARTED_REFUSAL,
-    TIME_HEADER,
     Gate,
     StateFile,
-    Witness,
     answer_signature,
-    respond,
-    signed_headers,
 )
 from narwhal.runtime.witness_lease import WitnessLease, check_settings, check_url
-from tests import CONTROL_TOKEN
 
 URL = "http://witness:8470"
 TTL = 5.0
 MARGIN = 1.0
-RENEW_S = 1.0
-PROBE_S = 0.25
-STEP_S = 0.01
 
 
-class SplitBrain(AssertionError):
-    """Two routers were valid at once."""
+@pytest.fixture
+def gate(token, wall) -> Gate:
+    """Witness gate on the fake wall clock."""
+    return Gate(token, wall_clock=wall)
 
 
-class Real:
-    def __init__(self) -> None:
-        self.now = 0.0
+@pytest.fixture
+def make_witness_lease(witness, gate, witness_transport, token, clock, wall):
+    """Make a witness lease that reaches the witness in process."""
+
+    def make(holder="router-a:1", transport=None, **options) -> WitnessLease:
+        return WitnessLease(
+            URL,
+            holder,
+            TTL,
+            options.pop("token", token),
+            safety_margin_s=MARGIN,
+            transport=transport or witness_transport(witness, gate),
+            wall_clock=wall,
+            monotonic_clock=clock,
+            **options,
+        )
+
+    return make
 
 
-class HostClock:
-    """One host's clock: `offset + rate * real time`."""
+class Switch(httpx.BaseTransport):
+    """Transport that fails every request while it is down."""
 
-    def __init__(self, real: Real, offset: float = 0.0, rate: float = 1.0) -> None:
-        self.real, self.offset, self.rate = real, offset, rate
-
-    def __call__(self) -> float:
-        return self.offset + self.rate * self.real.now
-
-
-class Link:
-    def __init__(self) -> None:
-        self.cut = False
-        # The next request reaches the witness, but its reply is lost.
-        self.lose_reply = False
-        # The next request is held here, to be delivered later by the test.
-        self.hold = False
-        self.held: list[tuple[str, dict]] = []
-        self.held_requests: list[httpx.Request] = []
-
-
-class Network(httpx.BaseTransport):
-    def __init__(self, pair: "Pair", link: Link) -> None:
-        self.pair, self.link = pair, link
+    def __init__(self, inner: httpx.BaseTransport) -> None:
+        self.inner = inner
+        self.down = False
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        witness = self.pair.witness
-        if witness is None or self.link.cut:
-            raise httpx.ConnectTimeout("unreachable", request=request)
-        body = json.loads(request.content) if request.content else {}
-        operation = request.url.path.removeprefix("/lease").strip("/") or "read"
-        if self.link.hold:
-            self.link.hold = False
-            self.link.held.append((operation, body))
-            self.link.held_requests.append(request)
-            raise httpx.ReadTimeout("held", request=request)
-        headers = {
-            name: request.headers.get(name, "")
-            for name in (TIME_HEADER, NONCE_HEADER, SIGNATURE_HEADER)
-        }
-        status, payload, signature = respond(
-            witness, self.pair.gate, request.method, request.url.path, headers, request.content
-        )
-        if self.link.lose_reply:
-            self.link.lose_reply = False
-            raise httpx.ReadTimeout("reply lost", request=request)
-        return httpx.Response(status, content=payload, headers=signature)
+        """Pass the request on, or raise ConnectError while down."""
+        if self.down:
+            raise httpx.ConnectError("witness unreachable", request=request)
+        return self.inner.handle_request(request)
 
 
-class Router:
-    def __init__(
-        self, pair: "Pair", name: str, offset: float, rate: float, wall: float = 0.0
-    ) -> None:
-        self.name = name
-        self.link = Link()
-        self.alive = True
-        self.fenced = False
-        self.last_renewal: float | None = None
-        self.first_valid: float | None = None
-        clock = HostClock(pair.real, offset, rate)
-        self.lease = WitnessLease(
-            URL,
-            f"{name}:8000:{name * 8}",
-            pair.ttl,
-            CONTROL_TOKEN,
-            safety_margin_s=pair.margin,
-            transport=Network(pair, self.link),
-            monotonic_clock=clock,
-            wall_clock=HostClock(pair.real, 1.7e9 + wall, rate),
-        )
-
-    def serving(self) -> bool:
-        return self.alive and not self.fenced and self.lease.valid()
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://witness:8470",
+        "http://witness",
+        "http://witness:port",
+        "http://witness:8470/lease",
+        "http://witness:8470?a=1",
+        "http://user@witness:8470",
+        "http://:8470",
+    ],
+)
+def test_check_url_refuses_anything_but_an_http_origin(url):
+    with pytest.raises(ValueError, match="http://HOST:PORT"):
+        check_url(url)
 
 
-class Pair:
-    def __init__(
-        self,
-        directory: Path,
-        *,
-        clocks: dict[str, tuple[float, ...]] | None = None,
-        ttl: float = TTL,
-        margin: float = MARGIN,
-    ) -> None:
-        clocks = {"A": (0.0, 1.0), "B": (0.0, 1.0), "W": (0.0, 1.0), **(clocks or {})}
-        self.ttl, self.margin = ttl, margin
-        self.real = Real()
-        self.witness_clock = HostClock(self.real, *clocks["W"][:2])
-        wall = clocks["W"][2] if len(clocks["W"]) > 2 else 0.0
-        self.gate_clock = HostClock(self.real, 1.7e9 + wall, clocks["W"][1])
-        self.gate = Gate(CONTROL_TOKEN, self.gate_clock)
-        self.state = StateFile(directory / "witness.json")
-        self.state.save({"epoch": 0, "holder": "", "ttl_s": 0.0, "released": True})
-        self.witness: Witness | None = Witness(self.state, clock=self.witness_clock)
-        self.a = Router(self, "a", *clocks["A"])
-        self.b = Router(self, "b", *clocks["B"])
-        self.routers = (self.a, self.b)
-        self._next = {self.a.name: 0.0, self.b.name: 0.0}
-        self.events: list[tuple[float, str]] = []
-
-    def start(self) -> None:
-        self.assertion(self.a.lease.claim(), "A claims the free lease")
-        self.a.last_renewal = self.real.now
-        self.a.first_valid = self.real.now
-        self.assertion(not self.b.lease.claim(), "B is refused while A holds the lease")
-
-    @staticmethod
-    def assertion(value: bool, what: str) -> None:
-        if not value:
-            raise AssertionError(what)
-
-    def run(self, seconds: float, until: Callable[[], bool] | None = None) -> None:
-        end = self.real.now + seconds
-        while self.real.now < end:
-            self.real.now += STEP_S
-            for router in self.routers:
-                self._act(router)
-            self.check()
-            if until is not None and until():
-                return
-
-    def _act(self, router: Router) -> None:
-        if not router.alive or router.fenced or self.real.now < self._next[router.name]:
-            return
-        lease = router.lease
-        if lease.owned:
-            self._next[router.name] = self.real.now + RENEW_S
-            deadline = lease._valid_until
-            if lease.renew():
-                if lease._valid_until != deadline:
-                    router.last_renewal = self.real.now
-            else:
-                router.fenced = True
-                self.events.append((self.real.now, f"{router.name} fenced"))
-            return
-        self._next[router.name] = self.real.now + PROBE_S
-        try:
-            if lease.claim():
-                router.last_renewal = self.real.now
-                self.events.append((self.real.now, f"{router.name} claimed {lease.epoch}"))
-        except LeaseError:
-            pass
-
-    def check(self) -> None:
-        serving = [router for router in self.routers if router.serving()]
-        if len(serving) > 1:
-            raise SplitBrain(f"both routers serve at {self.real.now:.2f}s: {self.events}")
-        for router in serving:
-            if router.first_valid is None:
-                router.first_valid = self.real.now
-
-    def kill(self, router: Router) -> None:
-        router.alive = False
-        self.events.append((self.real.now, f"{router.name} killed"))
-
-    def stop_witness(self) -> None:
-        self.witness = None
-
-    def start_witness(self) -> None:
-        self.gate = Gate(CONTROL_TOKEN, self.gate_clock)
-        self.witness = Witness(self.state, clock=self.witness_clock)
+def test_check_url_returns_the_origin_without_a_trailing_slash():
+    assert check_url("http://witness:8470/") == URL
 
 
-class CaseTableTests(unittest.TestCase):
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.directory = Path(folder.name)
-
-    def pair(self, **options) -> Pair:
-        pair = Pair(self.directory, **options)
-        pair.start()
-        pair.run(3.0)
-        return pair
-
-    def assert_takeover(self, pair: Pair, bound_s: float) -> None:
-        """B serves, and within `bound_s` of A's last renewal that landed."""
-        pair.run(30.0, until=lambda: pair.b.first_valid is not None)
-        self.assertIsNotNone(pair.b.first_valid, pair.events)
-        assert pair.a.last_renewal is not None and pair.b.first_valid is not None
-        gap = pair.b.first_valid - pair.a.last_renewal
-        self.assertLessEqual(gap, bound_s, pair.events)
-        self.assertGreaterEqual(gap, TTL - MARGIN, pair.events)
-
-    def test_a_killed_primary_is_replaced_once_its_lease_expires(self):
-        pair = self.pair()
-        pair.kill(pair.a)
-        self.assert_takeover(pair, TTL + PROBE_S + STEP_S)
-
-    def test_a_released_lease_is_taken_at_the_next_claim(self):
-        pair = self.pair()
-        pair.a.lease.release()
-        pair.kill(pair.a)
-        released = pair.real.now
-        pair.run(1.0, until=lambda: pair.b.first_valid is not None)
-        assert pair.b.first_valid is not None
-        self.assertLessEqual(pair.b.first_valid - released, PROBE_S + STEP_S)
-
-    def test_a_primary_cut_from_the_witness_fences_before_the_standby_takes_over(self):
-        pair = self.pair()
-        pair.a.link.cut = True
-        self.assert_takeover(pair, TTL + PROBE_S + STEP_S)
-        self.assertFalse(pair.a.serving())
-        pair.a.link.cut = False
-        pair.run(10.0)
-        self.assertTrue(pair.b.serving())
-
-    def test_a_standby_cut_from_the_witness_never_serves(self):
-        pair = self.pair()
-        pair.b.link.cut = True
-        pair.run(30.0)
-        self.assertTrue(pair.a.serving())
-        self.assertIsNone(pair.b.first_valid)
-
-    def test_routers_cut_from_each_other_leave_the_primary_serving(self):
-        # The pair has no link between its routers: B claims at each probe, as a standby that
-        # cannot reach its primary does, and the witness refuses each claim.
-        pair = self.pair()
-        assert pair.witness is not None
-        refused = pair.witness.requests[("acquire", "refused")]
-        pair.run(30.0)
-        self.assertTrue(pair.a.serving())
-        self.assertIsNone(pair.b.first_valid)
-        self.assertGreaterEqual(
-            pair.witness.requests[("acquire", "refused")] - refused, 30.0 / PROBE_S - 2
-        )
-
-    def test_a_killed_standby_restarted_later_leaves_the_primary_serving(self):
-        pair = self.pair()
-        pair.kill(pair.b)
-        pair.run(2 * TTL)
-        pair.b = Router(pair, "b", 0.0, 1.0)
-        pair.routers = (pair.a, pair.b)
-        pair.run(2 * TTL)
-        self.assertTrue(pair.a.serving())
-        self.assertIsNone(pair.b.first_valid)
-
-    def test_a_lost_witness_fences_the_primary_and_no_router_serves(self):
-        pair = self.pair()
-        pair.stop_witness()
-        stopped = pair.real.now
-        pair.run(30.0)
-        self.assertFalse(pair.a.serving())
-        self.assertIsNone(pair.b.first_valid)
-        assert pair.a.last_renewal is not None
-        self.assertLess(pair.a.last_renewal, stopped)
-
-    def test_every_pair_cut_leaves_no_router_serving(self):
-        pair = self.pair()
-        pair.a.link.cut = pair.b.link.cut = True
-        pair.run(30.0)
-        self.assertFalse(pair.a.serving() or pair.b.serving())
-
-    def test_a_witness_restarted_within_the_deadline_keeps_the_primary(self):
-        pair = self.pair()
-        pair.stop_witness()
-        pair.run(1.5)
-        pair.start_witness()
-        pair.run(30.0)
-        self.assertTrue(pair.a.serving())
-        self.assertIsNone(pair.b.first_valid)
-
-    def test_a_restarted_witness_keeps_a_primary_whose_clock_runs_behind(self):
-        # A's wall clock reads 4.5 s behind the witness's, longer than A's deadline allows
-        # without a renewal: the witness's signed refusal names its start, and A signs from it.
-        pair = Pair(self.directory, clocks={"A": (0.0, 1.0, -4.5)})
-        # The witness ran for a minute before the routers started, so only the restart counts.
-        pair.real.now = -60.0
-        pair.gate = Gate(CONTROL_TOKEN, pair.gate_clock)
-        pair.real.now = 0.0
-        pair.start()
-        pair.run(3.0)
-        pair.stop_witness()
-        pair.run(0.5)
-        pair.start_witness()
-        # A start whose six-decimal stamp rounds down, as about a third of starts do. A request
-        # stamped at that rounded time would still be signed before the start.
-        started = float(f"{pair.gate.started_at:.6f}") + 3e-7
-        self.assertLess(float(f"{started:.6f}"), started)
-        pair.gate.started_at = started
-        pair.run(30.0)
-        self.assertTrue(pair.a.serving(), pair.events)
-        self.assertIsNone(pair.b.first_valid)
-        assert pair.witness is not None
-        self.assertGreaterEqual(pair.witness.requests[("renew", "granted")], 25)
-
-    def test_a_start_past_the_window_does_not_move_the_routers_stamp(self):
-        pair = Pair(self.directory)
-        lease = pair.a.lease
-        refusal = {"error": STARTED_REFUSAL, STARTED_FIELD: pair.gate_clock() + 3600}
-
-        def refuse(request: httpx.Request) -> httpx.Response:
-            payload = json.dumps(refusal).encode()
-            nonce = request.headers[NONCE_HEADER]
-            signature = answer_signature(CONTROL_TOKEN, 401, payload, nonce)
-            return httpx.Response(401, content=payload, headers={SIGNATURE_HEADER: signature})
-
-        lease._client._transport = httpx.MockTransport(refuse)
-        with self.assertRaisesRegex(LeaseError, "signed before the witness started"):
-            lease.claim()
-        self.assertEqual(lease._stamp_floor, 0.0)
-        lease._client._transport = httpx.MockTransport(
-            lambda request: httpx.Response(401, json=refusal)
-        )
-        with self.assertRaisesRegex(LeaseError, "no signature of this request"):
-            lease.claim()
-        self.assertEqual(lease._stamp_floor, 0.0)
-
-    def test_a_witness_restarted_after_the_deadline_hands_over_after_one_ttl(self):
-        pair = self.pair()
-        pair.stop_witness()
-        pair.run(10.0)
-        self.assertTrue(pair.a.fenced)
-        pair.start_witness()
-        restarted = pair.real.now
-        pair.run(30.0, until=lambda: pair.b.first_valid is not None)
-        assert pair.b.first_valid is not None
-        # The witness keeps A's lease one TTL from its start, as A might have renewed just
-        # before the stop.
-        self.assertGreaterEqual(pair.b.first_valid - restarted, TTL)
-        self.assertLessEqual(pair.b.first_valid - restarted, TTL + PROBE_S + STEP_S)
-        self.assertEqual(pair.b.lease.epoch, 2)
-
-    def test_a_witness_restarted_without_its_state_grants_nothing_for_the_max_ttl(self):
-        pair = self.pair()
-        epoch = pair.a.lease.epoch
-        pair.stop_witness()
-        pair.state.path.unlink()
-        pair.start_witness()
-        restarted = pair.real.now
-        pair.run(60.0, until=lambda: pair.b.first_valid is not None)
-        assert pair.b.first_valid is not None
-        self.assertTrue(pair.a.fenced)
-        self.assertGreaterEqual(pair.b.first_valid - restarted, DEFAULT_MAX_TTL_S)
-        self.assertEqual(pair.b.lease.epoch, epoch + 1)
-
-    def test_clock_offsets_change_nothing(self):
-        clocks = {"A": (-7200.0, 1.0, -20.0), "B": (3600.0, 1.0, 25.0), "W": (98765.0, 1.0, 3.0)}
-        for cut in (False, True):
-            with self.subTest(cut=cut):
-                pair = self.pair(clocks=clocks)
-                if cut:
-                    pair.a.link.cut = True
-                else:
-                    pair.kill(pair.a)
-                self.assert_takeover(pair, TTL + PROBE_S + STEP_S)
-
-    def test_a_router_whose_wall_clock_is_past_the_window_fences_and_never_serves(self):
-        pair = self.pair()
-        skewed = Router(pair, "b", 0.0, 1.0, wall=SIGNATURE_WINDOW_S + 30)
-        pair.b = skewed
-        pair.routers = (pair.a, skewed)
-        with self.assertRaisesRegex(LeaseError, "synchronise the hosts' clocks"):
-            skewed.lease.claim()
-        pair.kill(pair.a)
-        pair.run(30.0)
-        self.assertIsNone(skewed.first_valid)
-
-    def test_a_replayed_request_is_refused(self):
-        pair = self.pair()
-        pair.a.link.hold = True
-        pair.run(RENEW_S + STEP_S)
-        [request] = pair.a.link.held_requests
-        pair.a.link.hold = False
-        headers = {n: request.headers[n] for n in (TIME_HEADER, NONCE_HEADER, SIGNATURE_HEADER)}
-        assert pair.witness is not None
-        first = respond(pair.witness, pair.gate, "POST", "/lease/renew", headers, request.content)
-        again = respond(pair.witness, pair.gate, "POST", "/lease/renew", headers, request.content)
-        self.assertEqual((first[0], again[0]), (200, 401))
-        self.assertIn(b"replay", again[1])
-        forged = request.content.replace(b'"ttl_s": 5.0', b'"ttl_s": 30.0')
-        self.assertEqual(
-            respond(pair.witness, pair.gate, "POST", "/lease/renew", headers, forged)[0], 401
-        )
-
-    def test_a_restarted_witness_refuses_a_lease_change_signed_before_it_started(self):
-        pair = self.pair()
-        pair.a.link.hold = True
-        pair.run(RENEW_S + STEP_S)
-        [request] = pair.a.link.held_requests
-        pair.a.link.hold = False
-        headers = {n: request.headers[n] for n in (TIME_HEADER, NONCE_HEADER, SIGNATURE_HEADER)}
-        assert pair.witness is not None
-        first = respond(pair.witness, pair.gate, "POST", "/lease/renew", headers, request.content)
-        self.assertEqual(first[0], 200)
-        pair.stop_witness()
-        pair.start_witness()
-        assert pair.witness is not None
-        again = respond(pair.witness, pair.gate, "POST", "/lease/renew", headers, request.content)
-        self.assertEqual(again[0], 401)
-        self.assertIn(b"signed before the witness started", again[1])
-        self.assertEqual(pair.witness.requests[("renew", "unauthenticated")], 1)
-        reading = signed_headers(CONTROL_TOKEN, "GET", "/lease", b"", at=pair.gate_clock())
-        self.assertEqual(respond(pair.witness, pair.gate, "GET", "/lease", reading, b"")[0], 200)
-        pair.run(5.0)
-        self.assertTrue(pair.a.serving())
-        self.assertIsNone(pair.b.first_valid)
-
-    def test_a_forged_answer_is_not_believed(self):
-        pair = Pair(self.directory)
-        granted = {"epoch": 1, "holder": pair.a.lease.holder, "remaining_s": 5, "hold_s": 0}
-        pair.a.lease._client._transport = httpx.MockTransport(
-            lambda request: httpx.Response(
-                200, json=granted, headers={SIGNATURE_HEADER: "sha256=" + "0" * 64}
-            )
-        )
-        with self.assertRaisesRegex(LeaseError, "no signature of this request"):
-            pair.a.lease.claim()
-        self.assertFalse(pair.a.lease.owned)
-
-    def test_clock_rates_within_the_margin_keep_one_router(self):
-        # margin / (2 ttl) is 10 %. Each clock here is off by 5 % the unsafe way.
-        clocks = {"A": (0.0, 0.95), "B": (0.0, 1.05), "W": (0.0, 1.05)}
-        pair = self.pair(clocks=clocks)
-        pair.a.link.cut = True
-        pair.run(30.0, until=lambda: pair.b.first_valid is not None)
-        self.assertIsNotNone(pair.b.first_valid)
-
-    def test_clock_rates_past_the_margin_would_split_the_pair(self):
-        # The check above is not vacuous: a primary clock 30 % slow outlives the witness's TTL.
-        pair = self.pair(clocks={"A": (0.0, 0.7)})
-        pair.a.link.cut = True
-        with self.assertRaises(SplitBrain):
-            pair.run(30.0)
-
-    def test_a_lost_claim_reply_is_claimed_again_at_the_same_epoch(self):
-        pair = Pair(self.directory)
-        pair.a.link.lose_reply = True
-        with self.assertRaises(LeaseError):
-            pair.a.lease.claim()
-        self.assertFalse(pair.a.lease.owned)
-        self.assertFalse(pair.b.lease.claim())
-        self.assertTrue(pair.a.lease.claim())
-        self.assertEqual(pair.a.lease.epoch, 1)
-
-    def test_a_primary_fenced_past_the_witness_ttl_serves_again_at_the_next_epoch(self):
-        pair = self.pair()
-        epoch = pair.a.lease.epoch
-        pair.a.link.cut = pair.b.link.cut = True
-        pair.run(30.0, until=lambda: pair.a.fenced)
-        pair.run(TTL + 1.0)
-        pair.a.link.cut = False
-        record = pair.a.lease.read()
-        self.assertTrue(asyncio.run(standby._kept(pair.a.lease, epoch, record)))
-        self.assertEqual(pair.a.lease.epoch, epoch + 1)
-        self.assertTrue(pair.a.lease.valid())
-        pair.b.link.cut = False
-        self.assertFalse(pair.b.lease.claim())
-        pair.a.lease.release()
-        self.assertTrue(pair.b.lease.claim())
-        record = pair.a.lease.read()
-        self.assertFalse(asyncio.run(standby._kept(pair.a.lease, epoch + 1, record)))
-        assert pair.witness is not None
-        self.assertEqual(pair.witness.holder, pair.b.lease.holder)
-        self.assertEqual(pair.witness.epoch, epoch + 2)
-
-    def test_a_primary_fenced_inside_the_witness_ttl_keeps_its_epoch_and_a_later_one_not(self):
-        for since, kept in ((TTL - MARGIN / 2, True), (TTL + 1.0, False)):
-            with self.subTest(since_last_renewal=since):
-                pair = self.pair()
-                epoch = pair.a.lease.epoch
-                pair.b.alive = False
-                pair.a.link.cut = True
-                pair.run(30.0, until=lambda pair=pair: pair.a.fenced)
-                self.assertTrue(pair.a.fenced)
-                assert pair.a.last_renewal is not None
-                pair.run(pair.a.last_renewal + since - pair.real.now)
-                pair.a.link.cut = False
-                self.assertTrue(pair.a.lease.claim())
-                self.assertEqual(pair.a.lease.epoch == epoch, kept, pair.events)
-
-    def test_a_lost_renewal_reply_keeps_the_last_deadline(self):
-        pair = self.pair()
-        before = pair.a.lease._valid_until
-        pair.a.link.lose_reply = True
-        self.assertTrue(pair.a.lease.renew())
-        self.assertEqual(pair.a.lease._valid_until, before)
-        pair.run(20.0)
-        self.assertTrue(pair.a.serving())
-
-    def test_a_renewal_delivered_after_the_takeover_is_refused(self):
-        pair = self.pair()
-        pair.a.link.hold = True
-        pair.run(RENEW_S + STEP_S)
-        self.assertEqual(len(pair.a.link.held), 1)
-        pair.a.link.cut = True
-        self.assert_takeover(pair, TTL + PROBE_S + STEP_S)
-        operation, body = pair.a.link.held[0]
-        assert pair.witness is not None
-        late = getattr(pair.witness, operation)(body)
-        self.assertEqual(late.status, 409)
-        self.assertEqual(pair.witness.holder, pair.b.lease.holder)
+@pytest.mark.parametrize(
+    ("ttl", "margin", "match"),
+    [(float("inf"), 1.0, "ttl"), (5.0, 0.0, "safety margin"), (5.0, 5.0, "safety margin")],
+    ids=["infinite-ttl", "zero-margin", "margin-equal-to-ttl"],
+)
+def test_check_settings_refuses_a_timing_the_lease_cannot_fence_on(ttl, margin, match):
+    with pytest.raises(ValueError, match=match):
+        check_settings(ttl, margin)
 
 
-class WitnessLeaseTests(unittest.TestCase):
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.pair = Pair(Path(folder.name))
+def test_lease_refuses_an_empty_holder(token):
+    with pytest.raises(ValueError, match="holder"):
+        WitnessLease(URL, "", TTL, token)
 
-    def test_settings_and_urls_are_checked(self):
-        for ttl, margin in ((5, 0), (5, 5), (float("inf"), 1), (0, 0)):
-            with self.subTest(ttl=ttl, margin=margin), self.assertRaises(ValueError):
-                check_settings(ttl, margin)
-        for url in ("https://w:1", "http://w", "http://w:1/lease", "http://u@w:1", "w:1"):
-            with self.subTest(url=url), self.assertRaises(ValueError):
-                check_url(url)
-        self.assertEqual(check_url("http://10.0.0.3:8470/"), "http://10.0.0.3:8470")
 
-    def test_reads_map_the_witness_view_onto_this_hosts_clock(self):
-        lease = self.pair.a.lease
-        self.assertIsNone(lease.read())
+def test_claim_takes_the_next_epoch_and_is_valid_until_its_deadline(make_witness_lease, clock):
+    lease = make_witness_lease()
+
+    assert lease.claim()
+
+    assert (lease.epoch, lease.owned) == (5, True)
+    clock.advance(TTL - MARGIN - 0.01)
+    assert lease.valid()
+    clock.advance(0.01)
+    assert not lease.valid()
+
+
+def test_claim_is_refused_while_another_router_holds_the_lease(make_witness_lease):
+    make_witness_lease("router-a:1").claim()
+    other = make_witness_lease("router-b:1")
+
+    assert not other.claim()
+    assert not other.owned
+
+
+def test_renew_moves_the_deadline_from_when_it_was_sent(make_witness_lease, clock):
+    lease = make_witness_lease()
+    lease.claim()
+    clock.advance(3.0)
+
+    assert lease.renew()
+
+    clock.advance(TTL - MARGIN - 0.01)
+    assert lease.valid()
+
+
+def test_renew_fences_once_another_router_claimed_the_expired_lease(make_witness_lease, clock):
+    lease = make_witness_lease("router-a:1")
+    lease.claim()
+    clock.advance(TTL)
+    make_witness_lease("router-b:1").claim()
+
+    assert not lease.renew()
+    assert not lease.owned
+
+
+def test_renew_keeps_serving_through_an_unreachable_witness_until_the_deadline(
+    make_witness_lease, witness, gate, witness_transport, clock
+):
+    switch = Switch(witness_transport(witness, gate))
+    lease = make_witness_lease(transport=switch)
+    lease.claim()
+    switch.down = True
+
+    clock.advance(TTL - MARGIN - 0.01)
+    assert lease.renew()
+    clock.advance(0.01)
+    assert not lease.renew()
+    assert not lease.owned
+
+
+def test_release_frees_the_lease_for_another_router_at_once(make_witness_lease):
+    lease = make_witness_lease("router-a:1")
+    lease.claim()
+
+    lease.release()
+
+    assert not lease.owned
+    other = make_witness_lease("router-b:1")
+    assert other.claim()
+    assert other.epoch == 6
+
+
+def test_release_tolerates_an_unreachable_witness(
+    make_witness_lease, witness, gate, witness_transport
+):
+    switch = Switch(witness_transport(witness, gate))
+    lease = make_witness_lease(transport=switch)
+    lease.claim()
+    switch.down = True
+
+    lease.release()
+
+    assert not lease.owned
+
+
+def test_read_reports_the_holder_and_an_expiry_on_the_router_clock(make_witness_lease, wall):
+    make_witness_lease("router-a:1").claim()
+
+    record = make_witness_lease("router-b:1").read()
+
+    assert (record.epoch, record.holder, record.expires_at) == (5, "router-a:1", wall.now + TTL)
+
+
+def test_read_of_a_witness_that_never_granted_a_lease_returns_none(
+    make_witness, tmp_path, make_witness_lease, gate, witness_transport, clock
+):
+    fresh = make_witness(StateFile(tmp_path / "new.json"), max_ttl_s=10.0)
+    clock.advance(10.0)
+
+    assert make_witness_lease(transport=witness_transport(fresh, gate)).read() is None
+
+
+def test_read_counts_a_start_hold_as_a_held_lease(
+    make_witness, tmp_path, make_witness_lease, gate, witness_transport, wall
+):
+    fresh = make_witness(StateFile(tmp_path / "new.json"), max_ttl_s=10.0)
+
+    record = make_witness_lease(transport=witness_transport(fresh, gate)).read()
+
+    assert (record.epoch, record.holder, record.expires_at) == (0, "", wall.now + 10.0)
+
+
+def test_a_claim_after_a_lost_state_file_continues_from_the_epoch_the_router_saw(
+    make_witness_lease, make_witness, witness, tmp_path, gate, witness_transport, clock
+):
+    switch = Switch(witness_transport(witness, gate))
+    lease = make_witness_lease(transport=switch)
+    lease.claim()
+    lease.release()
+    restarted = make_witness(StateFile(tmp_path / "new.json"), max_ttl_s=10.0)
+    switch.inner = witness_transport(restarted, gate)
+    clock.advance(10.0)
+
+    assert lease.claim()
+    assert lease.epoch == 6
+
+
+def test_an_answer_without_the_token_signature_is_refused(make_witness_lease, gate, witness):
+    lease = make_witness_lease(token="cd" * 32)
+
+    with pytest.raises(LeaseError, match="NARWHAL_ROUTER_TOKEN"):
         lease.claim()
-        self.pair.real.now += 2.0
-        record = lease.read()
-        assert record is not None
-        self.assertEqual((record.epoch, record.holder), (1, lease.holder))
-        self.assertAlmostEqual(record.expires_at - record.updated_at, TTL - 2.0)
-        lease.release()
-        self.pair.real.now += 40.0
-        record = lease.read()
-        assert record is not None
-        self.assertAlmostEqual(record.updated_at - record.expires_at, 40.0)
 
-    def test_a_witness_on_its_start_hold_reads_as_held(self):
-        self.pair.state.path.unlink()
-        self.pair.start_witness()
-        record = self.pair.a.lease.read()
-        assert record is not None
-        self.assertEqual((record.epoch, record.holder), (0, ""))
-        self.assertAlmostEqual(record.expires_at - record.updated_at, DEFAULT_MAX_TTL_S)
+    assert not lease.owned
 
-    def test_a_refusal_loses_the_lease_and_an_unanswered_renewal_keeps_it_to_the_deadline(self):
-        lease = self.pair.a.lease
+
+def test_a_router_behind_a_restarted_witness_signs_from_its_start(
+    make_witness_lease, witness, token, witness_transport, wall
+):
+    ahead = Gate(token, wall_clock=lambda: wall.now + 5.0)
+    lease = make_witness_lease(transport=witness_transport(witness, ahead))
+
+    assert lease.claim()
+    assert lease.renew()
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [(503, b'{"error": "disk"}'), (200, b"[1]"), (200, b"not json"), (200, b'{"epoch": -1}')],
+    ids=["unavailable", "json-list", "no-json", "invalid-epoch"],
+)
+def test_claim_raises_on_an_answer_it_cannot_use(make_witness_lease, token, status, body):
+    def answer(request: httpx.Request) -> httpx.Response:
+        nonce = request.headers[NONCE_HEADER]
+        signature = answer_signature(token, status, body, nonce)
+        return httpx.Response(status, content=body, headers={SIGNATURE_HEADER: signature})
+
+    lease = make_witness_lease(transport=httpx.MockTransport(answer))
+
+    with pytest.raises(LeaseError, match="witness"):
         lease.claim()
-        self.pair.a.link.cut = True
-        self.pair.real.now += TTL - MARGIN - 0.1
-        self.assertTrue(lease.renew())
-        self.pair.real.now += 0.2
-        self.assertFalse(lease.renew())
-        self.assertFalse(lease.owned)
 
-    def test_a_wrong_token_or_a_malformed_answer_is_a_lease_error(self):
-        lease = WitnessLease(
-            URL,
-            "c:1",
-            TTL,
-            "f" * 64,
-            transport=Network(self.pair, Link()),
-        )
-        with self.assertRaisesRegex(LeaseError, "same NARWHAL_ROUTER_TOKEN"):
-            lease.claim()
-        broken = WitnessLease(
-            URL,
-            "c:1",
-            TTL,
-            CONTROL_TOKEN,
-            transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"epoch": -1})),
-        )
-        with self.assertRaises(LeaseError):
-            broken.read()
-        with self.assertRaises(LeaseError):
-            broken.claim()
-        self.assertFalse(broken.owned)
-
-    def test_an_answer_signature_outside_ascii_is_a_lease_error(self):
-        # The client reads a header byte outside ASCII as Latin-1.
-        forged = WitnessLease(
-            URL,
-            "c:1",
-            TTL,
-            CONTROL_TOKEN,
-            transport=httpx.MockTransport(
-                lambda request: httpx.Response(
-                    200, json={"epoch": 1}, headers={SIGNATURE_HEADER: b"sha256=\xff"}
-                )
-            ),
-        )
-        for request in (forged.read, forged.claim):
-            with self.subTest(request=request.__name__), self.assertRaises(LeaseError):
-                request()
-        self.assertFalse(forged.owned)
-        forged._owned, forged._valid_until, forged.epoch = True, float("inf"), 1
-        self.assertTrue(forged.renew())
-
-    def test_a_request_signature_outside_ascii_is_refused_with_an_answer(self):
-        assert self.pair.witness is not None
-        headers = signed_headers(CONTROL_TOKEN, "GET", "/lease", b"", at=self.pair.gate_clock())
-        headers[SIGNATURE_HEADER] = "sha256=\xff"
-        witness, gate = self.pair.witness, self.pair.gate
-        status, payload, _ = respond(witness, gate, "GET", "/lease", headers, b"")
-        self.assertEqual(status, 401)
-        self.assertIn(b"does not match the router control token", payload)
-
-    def test_requests_time_out_well_inside_the_deadline(self):
-        lease = WitnessLease(URL, "c:1", 3.0, CONTROL_TOKEN, safety_margin_s=1.0)
-        self.assertEqual(lease._client.timeout.read, 0.5)
+    assert not lease.owned
 
 
-class ServeOptionsTests(unittest.TestCase):
-    def test_the_witness_excludes_the_other_leases_and_needs_a_positive_margin(self):
-        for argv, message in (
-            (["--lease-url", URL, "--lease-path", "/x/y"], "give one of"),
-            (["--lease-url", URL, "--kubernetes-lease", "l"], "give one of"),
-            (["--lease-url", "https://w:1"], "--lease-url"),
-            (["--lease-url", URL, "--lease-safety-margin", "0"], "safety margin"),
-        ):
-            with (
-                self.subTest(argv=argv),
-                patch.object(cli.FleetConfig, "load"),
-                patch.object(cli, "_port_in_use", return_value=None),
-                patch("sys.stderr"),
-                self.assertRaises(SystemExit),
-                patch.object(cli.argparse.ArgumentParser, "error", side_effect=SystemExit) as error,
-            ):
-                try:
-                    cli.serve(["--fleet", "f.json", *argv])
-                finally:
-                    self.assertIn(message, error.call_args.args[0])
+def test_claim_raises_when_the_witness_is_unreachable(
+    make_witness_lease, witness, gate, witness_transport
+):
+    switch = Switch(witness_transport(witness, gate))
+    switch.down = True
+    lease = make_witness_lease(transport=switch)
 
-    def test_a_first_start_follows_the_witnesss_record(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        pair = Pair(Path(folder.name))
-        # The first start's lease signs with this host's real clock, so A signs with it too.
-        pair.gate = Gate(CONTROL_TOKEN)
-        pair.a.lease._wall_clock = time.time
-        args = argparse.Namespace(kubernetes_lease="", standby_max_handoff_age=30.0)
-
-        def first_start() -> bool:
-            transport = Network(pair, Link())
-            original = httpx.Client.__init__
-
-            def client(self, *a, **k):
-                original(self, *a, **{**k, "transport": transport})
-
-            with (
-                patch.object(httpx.Client, "__init__", client),
-                patch.dict("os.environ", {"NARWHAL_ROUTER_TOKEN": CONTROL_TOKEN}),
-            ):
-                options = LeaseOptions(url=URL, ttl_s=TTL, safety_margin_s=MARGIN)
-                lease = options.build("first-start", CONTROL_TOKEN)
-                assert lease is not None
-                return cli._first_start(lease, args)
-
-        self.assertTrue(first_start())
-        pair.a.lease.claim()
-        self.assertFalse(first_start())
-        pair.a.lease.release()
-        pair.real.now += 10.0
-        self.assertFalse(first_start())
-        pair.real.now += 30.0
-        self.assertTrue(first_start())
-        pair.stop_witness()
-        self.assertFalse(first_start())
+    with pytest.raises(LeaseError, match="cannot reach"):
+        lease.claim()

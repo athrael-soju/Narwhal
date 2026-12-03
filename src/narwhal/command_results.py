@@ -1,4 +1,4 @@
-"""Versioned outcomes for finite operator commands."""
+"""Command results in JSON, with status, data, artifacts and redacted errors."""
 
 from __future__ import annotations
 
@@ -34,6 +34,8 @@ EXIT_CODES = {
 
 @dataclass
 class _Result:
+    """Result of the command in progress."""
+
     command: str
     operation: str
     status: str | None = None
@@ -47,35 +49,41 @@ _active: ContextVar[_Result | None] = ContextVar("command_result", default=None)
 
 
 def json_mode() -> bool:
-    """Return whether the current invocation requested the result contract."""
+    """Whether the command in progress reports a JSON result."""
     return _active.get() is not None
 
 
 def add_format(parser: argparse.ArgumentParser) -> None:
-    """Advertise the shared output selector in command help."""
-    parser.add_argument("--format", choices=("text", "json"), default="text", help="output format")
+    """Add the `--format` option that selects text or JSON output."""
+    parser.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+        help="output format. json prints one command result document on stdout and all other "
+        "output on stderr (default: %(default)s)",
+    )
 
 
 def protect_environment(name: str) -> None:
-    """Redact the value of environment variable `name` from command output."""
+    """Mark the value of an environment variable as a secret to redact from the result."""
     if (result := _active.get()) is not None and name and (value := os.environ.get(name)):
         result.secrets.add(value)
 
 
 def set_operation(operation: str) -> None:
-    """Name the selected finite operation."""
+    """Set the operation named in the command result."""
     if (result := _active.get()) is not None:
         result.operation = operation
 
 
 def set_data(data: Mapping[str, Any]) -> None:
-    """Merge `data` into the result's structured operation data."""
+    """Add fields to the data of the command result."""
     if (result := _active.get()) is not None:
         result.data.update(data)
 
 
 def set_status(status: str) -> None:
-    """Select a documented outcome and its process exit code."""
+    """Set the status of the command result."""
     if status not in EXIT_CODES:
         raise ValueError(f"unknown command status {status!r}")
     if (result := _active.get()) is not None:
@@ -83,6 +91,7 @@ def set_status(status: str) -> None:
 
 
 def _signature(path: Path) -> tuple[int, int] | None:
+    """Modification time and size of a file, or None when the file is missing."""
     try:
         stat = path.stat()
         return stat.st_mtime_ns, stat.st_size
@@ -91,7 +100,7 @@ def _signature(path: Path) -> tuple[int, int] | None:
 
 
 def add_artifact(kind: str, path: str | Path) -> None:
-    """Track an artifact path with its signature before the command changes it."""
+    """Register a file as an artifact of the command result."""
     if (result := _active.get()) is not None:
         resolved = Path(path).expanduser().absolute()
         result.artifacts.setdefault(resolved, (kind, _signature(resolved)))
@@ -106,7 +115,7 @@ def record_error(
     field: str | None = None,
     context: Mapping[str, Any] | None = None,
 ) -> None:
-    """Append a stable error code and the applicable operation context."""
+    """Add an error to the command result."""
     if (result := _active.get()) is not None:
         row: dict[str, Any] = {"code": code, "message": message, "command": result.command}
         row.update(
@@ -122,6 +131,8 @@ def record_error(
 
 
 class _RedactedStream:
+    """Text stream that redacts each line and keeps the last argument error."""
+
     def __init__(self, stream: TextIO, redact: Callable[[str], str]) -> None:
         self.stream = stream
         self.redact = redact
@@ -129,6 +140,7 @@ class _RedactedStream:
         self.argument_error = ""
 
     def write(self, value: str) -> int:
+        """Redact and forward each complete line."""
         self.pending += value
         while "\n" in self.pending:
             line, self.pending = self.pending.split("\n", 1)
@@ -139,19 +151,20 @@ class _RedactedStream:
         return len(value)
 
     def flush(self) -> None:
+        """Forward the pending partial line, redacted."""
         if self.pending:
             self.stream.write(self.redact(self.pending))
             self.pending = ""
         self.stream.flush()
 
     def isatty(self) -> bool:
-        """Return False: the JSON result owns standard output, so nothing draws a terminal view."""
+        """Whether the stream is a terminal, which it never is."""
         return False
 
 
 @contextmanager
 def _child_stdout(diagnostics: _RedactedStream) -> Iterator[None]:
-    # Python stream replacement leaves inherited descriptors 1 and 2 unchanged.
+    """Capture the output of child processes and replay it through the diagnostics stream."""
     with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as capture:
         saved_stdout, saved_stderr = os.dup(1), os.dup(2)
         original_stream = diagnostics.stream
@@ -182,7 +195,7 @@ def _child_stdout(diagnostics: _RedactedStream) -> Iterator[None]:
 
 
 def output_arguments(argv: list[str]) -> tuple[list[str], bool]:
-    """Strip `--format` from `argv`. Return the rest and whether JSON was requested."""
+    """Arguments without the `--format` option, and whether JSON output was requested."""
     stripped: list[str] = []
     requested = False
     index = 0
@@ -203,6 +216,7 @@ def output_arguments(argv: list[str]) -> tuple[list[str], bool]:
 
 
 def _exception(exc: BaseException) -> tuple[str, str]:
+    """Result status and error code of an exception."""
     if isinstance(exc, KeyboardInterrupt):
         return "interrupted", "stage_cancelled" if hasattr(exc, "stage") else "interrupted"
     if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)) or (
@@ -230,7 +244,7 @@ def invoke(
     operation: str = "run",
     capture_child_stdout: bool = True,
 ) -> int:
-    """Run one finite command, emitting exactly one requested JSON result."""
+    """Run a command and, when JSON output is requested, print its result as one JSON document."""
     arguments, requested = output_arguments(list(sys.argv[1:] if argv is None else argv))
     if not requested:
         return callback(arguments)

@@ -42,6 +42,7 @@ dependencies = [
   "httpx2>=2.16.2",
   "lightkube>=1.0.2,<2",
   "msgpack>=1.2.2",
+  "prometheus-client>=0.26.0",
   "pydantic>=2.13.5",
   "pyyaml>=6.0.3",
   "pyzmq>=27.2.0",
@@ -53,6 +54,11 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "coverage==7.16.1",
+  "pytest==9.2.0",
+  "pytest-cov==7.1.0",
+  "pytest-subprocess==1.6.0",
+  "pytest-timeout==2.4.0",
+  "pytest-xdist==3.8.0",
   "ruff==0.16.7",
   "mypy==2.3.1",
   "pre-commit>=4",
@@ -62,8 +68,7 @@ dev = [
   "narwhal-inference[gateway]",
 ]
 docs = [
-  "mkdocs-material==9.7.7",
-  "mkdocs-glightbox==0.5.2",
+  "zensical==0.1.5",
 ]
 # Envoy ext_proc protos come from envoyproxy/data-plane-api as xds-protos.
 gateway = [
@@ -130,21 +135,49 @@ narwhal = ["py.typed", "fleet.example.json"]
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PERF", "RUF", "S", "D"]
-ignore = ["D1"]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PERF", "RUF", "S", "D", "PT", "TID251"]
+ignore = ["D104", "D105", "D107", "D401"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "pep257"
 
 [tool.ruff.lint.per-file-ignores]
-"tools/*.py" = ["E402", "E731", "S"]
-"tests/*.py" = ["E731", "S"]
+"src/**/*.py" = ["TID251", "PT"]
+"tools/*.py" = ["E402", "E731", "S", "TID251", "PT"]
+"overrides/**/*.py" = ["TID251", "PT"]
+"tests/*.py" = ["D103", "E731", "S"]
 "src/narwhal/deployment/*.py" = ["S"]
 "src/narwhal/backends/vllm/*.py" = ["S"]
 "src/narwhal/backends/sglang/*.py" = ["S"]
 "src/narwhal/backends/llamacpp/*.py" = ["S"]
 "src/narwhal/backends/trtllm/*.py" = ["S"]
 "src/narwhal/observability/stack/**/*.py" = ["S"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers -p no:cacheprovider"
+timeout = 5
+timeout_func_only = true
+markers = [
+  "slow: starts a real process; may take 30 s",
+]
+
+# `make unit` enforces fail_under. The suite measures 83% on every supported Python.
+[tool.coverage.run]
+source = ["narwhal"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 82
+show_missing = true
+skip_covered = true
+skip_empty = true
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"time.sleep".msg = "Advance the clock double; tests do not wait."
+"asyncio.sleep".msg = "Advance the clock double; tests do not wait."
+"unittest.mock".msg = "Use real objects, fixtures and monkeypatch."
+"unittest.TestCase".msg = "Tests are pytest functions."
 
 [tool.mypy]
 python_version = "3.11"

@@ -1,7 +1,4 @@
-"""Refuse a container whose checks would not hold, then run the command.
-
-Run the container with `--userns host` where the daemon remaps, and mount `/dev` read-only.
-"""
+"""Entry point of the host image, with the checks of its container."""
 
 from __future__ import annotations
 
@@ -11,18 +8,18 @@ from collections.abc import Sequence
 from pathlib import Path
 
 HOST_DEV_ENV = "NARWHAL_HOST_DEV"
-# The identity map of all 2^32 IDs, as the initial user namespace shows it.
+# The initial user namespace of Linux maps all 4294967295 IDs to themselves.
 IDENTITY = ("0", "0", "4294967295")
 
 
 def identity_map(text: str) -> bool:
-    """Whether `text`, a `uid_map` or `gid_map`, maps every ID to itself."""
+    """Whether an ID map is the identity map of the host."""
     rows = [line.split() for line in text.splitlines() if line.strip()]
     return rows == [list(IDENTITY)]
 
 
 def device_number(value: str) -> str:
-    """Return `value`, a device number in decimal or as `<major>:<minor>`, as `<major>:<minor>`."""
+    """Device number as major:minor."""
     if value.isdigit():
         number = int(value)
         try:
@@ -33,10 +30,7 @@ def device_number(value: str) -> str:
 
 
 def host_dev(mountinfo: str, host_device: str = "") -> bool:
-    """Return whether `mountinfo` mounts the host's /dev read-only.
-
-    The last mount at /dev hides any earlier one.
-    """
+    """Whether /dev is the /dev of the host, mounted read-only."""
     found = False
     for line in mountinfo.splitlines():
         head, separator, tail = line.partition(" - ")
@@ -52,7 +46,7 @@ def host_dev(mountinfo: str, host_device: str = "") -> bool:
 
 
 def problems(proc: Path = Path("/proc/self")) -> list[str]:
-    """Return the messages that say what keeps this container from running a host step."""
+    """Reasons that keep the container from running a host step."""
     found = []
     for name in ("uid_map", "gid_map"):
         try:
@@ -82,6 +76,7 @@ def problems(proc: Path = Path("/proc/self")) -> list[str]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run a command in the host image after checking the container."""
     command = list(sys.argv[1:] if argv is None else argv)
     if not command:
         print("narwhal-host: name the command to run", file=sys.stderr)
@@ -96,7 +91,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OSError as error:
         print(f"narwhal-host: cannot run {command[0]}: {error}", file=sys.stderr)
         return 127
-    return 0  # pragma: no cover - execvp does not return
+    return 0  # pragma: no cover
 
 
 if __name__ == "__main__":

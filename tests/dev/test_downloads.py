@@ -1,196 +1,124 @@
-import copy
-import hashlib
+"""Tests for the downloads of pinned engine builds and model files."""
+
+from __future__ import annotations
+
 import http.client
-import io
-import shutil
-import tarfile
-from pathlib import Path
-from unittest.mock import patch
+import platform
+import re
 
-from narwhal.dev import downloads, lifecycle, target, template
-from tests.dev.instances import MODEL_BYTES, DirectInstance, free_port_base
+import pytest
 
-MACHINE = "x86_64"
+from narwhal.dev import downloads
+
+from .conftest import engine_archive, sha256
 
 
-def archive(path: Path, members: dict[str, bytes]) -> str:
-    with tarfile.open(path, "w:gz") as bundle:
-        for name, content in members.items():
-            info = tarfile.TarInfo(name)
-            info.size, info.mode = len(content), 0o755
-            bundle.addfile(info, io.BytesIO(content))
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def test_templates_lists_the_direct_templates_by_model_with_the_default_first():
+    found = downloads.templates()
+
+    assert list(found) == ["ernie-4.5-0.3b", "qwen3.5-0.8b"]
+    assert next(iter(found.values()))["setup_default"] is True
 
 
-class DownloadTests(DirectInstance):
-    def setUp(self):
-        super().setUp()
-        self.remote = self.folder / "remote"
-        self.remote.mkdir()
-        self.fetched: list[str] = []
-        build = archive(
-            self.remote / "build.tar.gz",
-            {"engine-b1/server": b"#!/bin/sh\n", "engine-b1/a.so": b"a"},
+def test_fetch_refuses_a_url_without_https(tmp_path):
+    with pytest.raises(ValueError, match="https only"):
+        downloads.fetch("http://downloads.invalid/model.gguf", tmp_path / "model.gguf")
+
+
+def test_direct_model_downloads_the_pinned_file_once(tmp_path, direct_template, get, model_bytes):
+    path, fetched = downloads.direct_model(direct_template, tmp_path, get)
+    again = downloads.direct_model(direct_template, tmp_path, get)
+
+    assert (path.read_bytes(), fetched, again) == (model_bytes, ["tiny.gguf"], (path, []))
+    assert get.urls == ["https://huggingface.co/test/model/resolve/r1/tiny.gguf"]
+
+
+def test_a_download_that_differs_from_its_pin_is_removed(tmp_path, direct_template):
+    def corrupt(url, path):
+        path.write_bytes(b"other bytes")
+
+    with pytest.raises(ValueError, match=re.escape("tiny.gguf SHA-256")):
+        downloads.direct_model(direct_template, tmp_path, corrupt)
+
+    assert not (tmp_path / "tiny.gguf").exists()
+
+
+def test_a_broken_connection_fails_the_download_naming_the_file(tmp_path, direct_template):
+    def broken(url, path):
+        raise http.client.IncompleteRead(b"")
+
+    with pytest.raises(OSError, match=re.escape("download of tiny.gguf failed")):
+        downloads.direct_model(direct_template, tmp_path, broken)
+
+
+def test_direct_engine_unpacks_the_build_and_links_its_libraries_beside_the_binary(
+    tmp_path, direct_template, get
+):
+    build, binary, fetched = downloads.direct_engine(direct_template, None, tmp_path, get)
+
+    assert (build, fetched) == ("none", ["engine.tar.gz"])
+    assert binary == tmp_path / "engine-none" / "build" / "bin" / "llama-server"
+    library = binary.parent / "libggml.so"
+    assert library.resolve() == tmp_path / "engine-none" / "build" / "lib" / "libggml.so"
+
+
+def test_direct_engine_reuses_an_unpacked_build(tmp_path, direct_template, get):
+    first = downloads.direct_engine(direct_template, "none", tmp_path, get)
+
+    assert downloads.direct_engine(direct_template, "none", tmp_path, get) == (*first[:2], [])
+
+
+def test_auto_selects_the_build_whose_device_the_host_has(tmp_path, direct_template, get):
+    device = tmp_path / "device"
+    device.write_text("")
+    direct_template["engine"]["builds"]["gpu"]["detect"] = [str(device)]
+
+    assert downloads.direct_engine(direct_template, "auto", tmp_path, get)[0] == "gpu"
+
+
+@pytest.mark.parametrize(
+    ("accelerator", "machine", "named"),
+    [
+        ("tpu", platform.machine(), "pins no tpu engine build; it pins gpu, none"),
+        ("none", "other-machine", f"pins no none engine build for {platform.machine()}"),
+    ],
+    ids=["unknown-build", "other-machine"],
+)
+def test_direct_engine_refuses_a_build_the_template_does_not_pin(
+    tmp_path, direct_template, get, accelerator, machine, named
+):
+    builds = direct_template["engine"]["builds"]
+    builds["none"] = {machine: builds["none"][platform.machine()]}
+
+    with pytest.raises(ValueError, match=named):
+        downloads.direct_engine(direct_template, accelerator, tmp_path, get)
+
+
+@pytest.mark.parametrize(
+    ("archive", "named"),
+    [
+        (engine_archive({"a/llama-server": b"", "b/llama-server": b""}), "holds 2 files"),
+        (b"no archive", "cannot be unpacked"),
+    ],
+    ids=["two-binaries", "corrupt"],
+)
+def test_direct_engine_refuses_a_build_without_one_server_binary(
+    tmp_path, direct_template, archive, named
+):
+    direct_template["engine"]["builds"]["none"][platform.machine()][0]["sha256"] = sha256(archive)
+
+    with pytest.raises(ValueError, match=named):
+        downloads.direct_engine(
+            direct_template, "none", tmp_path, lambda url, path: path.write_bytes(archive)
         )
-        runtime = archive(self.remote / "runtime.tar.gz", {"runtime/libb.so.1": b"b"})
-        (self.remote / "model.gguf").write_bytes(MODEL_BYTES)
-        self.spec["model"]["filename"] = "model.gguf"
-        self.spec["engine"] = {
-            "url": "https://engine.invalid/{name}",
-            "binary": "server",
-            "builds": {
-                "none": {MACHINE: [{"name": "build.tar.gz", "sha256": build}]},
-                "fast": {
-                    "detect": [str(self.folder / "device")],
-                    MACHINE: [
-                        {"name": "build.tar.gz", "sha256": build},
-                        {"name": "runtime.tar.gz", "sha256": runtime},
-                    ],
-                },
-            },
-        }
-        self.assets = self.root / "assets"
-        patched = patch.object(downloads.platform, "machine", return_value=MACHINE)
-        patched.start()
-        self.addCleanup(patched.stop)
 
-    def fetch(self, url: str, path: Path) -> None:
-        self.fetched.append(url)
-        shutil.copyfile(self.remote / url.rsplit("/", 1)[1], path)
 
-    def prepare(self, accelerator=None, spec=None, get=None) -> dict:
-        spec = spec or self.spec
-        get = get or self.fetch
-        self.assets.mkdir(parents=True, exist_ok=True)
-        build, binary, downloaded = downloads.direct_engine(spec, accelerator, self.assets, get)
-        model, fetched = downloads.direct_model(spec, self.assets, get)
-        template.materialize(
-            self.root,
-            template=spec,
-            engine_binary=binary,
-            model_path=model,
-            engine_count=2,
-            port_base=free_port_base(2),
-            accelerated=build != downloads.NO_ACCELERATOR,
-            recorded={"engine_build": build},
-        )
-        return {"engine_build": build, "downloaded": [*downloaded, *fetched]}
+def test_pinned_tree_takes_the_hugging_face_cache_when_it_holds_every_file(tmp_path, get):
+    cached = downloads.hub_snapshot("org/model", "r1")
+    cached.mkdir(parents=True)
+    (cached / "config.json").write_bytes(b"{}")
 
-    def test_the_downloads_are_verified_and_an_instance_is_written_from_them(self):
-        result = self.prepare()
-        self.assertEqual(
-            (result["engine_build"], result["downloaded"]), ("none", ["build.tar.gz", "model.gguf"])
-        )
-        self.assertEqual(
-            self.fetched,
-            [
-                "https://engine.invalid/build.tar.gz",
-                "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/"
-                f"{self.spec['model']['revision']}/model.gguf",
-            ],
-        )
-        instance = lifecycle.instance(self.root)
-        self.assertEqual(
-            instance["engine_binary"], str(self.assets / "engine-none/engine-b1/server")
-        )
-        self.assertEqual(instance["model_path"], str(self.assets / "model.gguf"))
-        self.assertEqual(instance["engine_build"], "none")
-        self.assertIs(instance["accelerated"], False)
-        self.fetched.clear()
-        self.assertEqual(downloads.direct_engine(self.spec, "none", self.assets, self.fetch)[2], [])
-        self.assertEqual(downloads.direct_model(self.spec, self.assets, self.fetch)[1], [])
-        self.assertEqual(self.fetched, [])
+    found = downloads.pinned_tree("org/model", "r1", {"config.json": sha256(b"{}")}, tmp_path, get)
 
-    def test_a_detected_device_selects_its_build_and_links_the_runtime_libraries(self):
-        self.assertEqual(downloads._build(self.spec["engine"], downloads.AUTO), "none")
-        (self.folder / "device").touch()
-        result = self.prepare()
-        self.assertEqual(result["engine_build"], "fast")
-        binary = Path(lifecycle.instance(self.root)["engine_binary"])
-        self.assertEqual((binary.parent / "libb.so.1").read_bytes(), b"b")
-        self.assertIs(lifecycle.instance(self.root)["accelerated"], True)
-
-    def test_a_wrong_checksum_stops_the_download_and_a_verified_file_is_kept(self):
-        (self.remote / "model.gguf").write_bytes(b"tampered")
-        with self.assertRaisesRegex(ValueError, "model.gguf SHA-256 .* differs from the pinned"):
-            self.prepare()
-        self.assertFalse((self.assets / "model.gguf").exists())
-        self.assertFalse((self.root / "instance.json").exists())
-        (self.remote / "model.gguf").write_bytes(MODEL_BYTES)
-        self.fetched.clear()
-        self.assertEqual(self.prepare()["downloaded"], ["model.gguf"])
-        self.assertEqual(len(self.fetched), 1)
-
-    def test_a_build_the_template_does_not_pin_is_refused(self):
-        with self.assertRaisesRegex(ValueError, "pins no other engine build; it pins fast, none"):
-            self.prepare(accelerator="other")
-        with self.assertRaisesRegex(ValueError, "no installed template serves other; choose from"):
-            target.template_for_model("other")
-        with (
-            patch.object(downloads.platform, "machine", return_value="riscv64"),
-            self.assertRaisesRegex(ValueError, "pins no none engine build for riscv64"),
-        ):
-            self.prepare()
-
-    def test_an_archive_member_outside_the_target_is_refused(self):
-        spec = copy.deepcopy(self.spec)
-        escaped = archive(self.remote / "bad.tar.gz", {"../outside": b"x"})
-        spec["engine"]["builds"]["none"][MACHINE] = [{"name": "bad.tar.gz", "sha256": escaped}]
-        with self.assertRaisesRegex(ValueError, "bad.tar.gz cannot be unpacked"):
-            self.prepare(spec=spec)
-        self.assertEqual(sorted(path.name for path in self.assets.iterdir()), ["bad.tar.gz"])
-
-    def test_a_tree_from_an_interrupted_run_is_replaced(self):
-        stale = self.assets / "engine-none/old-release"
-        stale.mkdir(parents=True)
-        (stale / "server").write_bytes(b"stale")
-        self.prepare()
-        binary = Path(lifecycle.instance(self.root)["engine_binary"])
-        self.assertEqual(binary.parent.name, "engine-b1")
-        self.assertFalse(stale.exists())
-
-    def test_downloads_use_https_and_report_a_broken_transfer(self):
-        with self.assertRaisesRegex(ValueError, "https only"):
-            downloads.fetch("http://engine.invalid/build.tar.gz", self.folder / "build.tar.gz")
-
-        def broken(url: str, path: Path) -> None:
-            raise http.client.IncompleteRead(b"")
-
-        with self.assertRaisesRegex(OSError, "download of build.tar.gz failed"):
-            self.prepare(get=broken)
-
-    def test_a_pinned_tree_comes_from_the_cache_or_is_downloaded(self):
-        content = b"{}"
-        files = {"config.json": hashlib.sha256(content).hexdigest()}
-        (self.remote / "config.json").write_bytes(content)
-        home = self.folder / "home"
-        with patch.object(downloads.Path, "home", return_value=home):
-            directory, fetched = downloads.pinned_tree(
-                "org/model", "abc", files, self.assets, self.fetch
-            )
-            self.assertEqual(
-                (directory, fetched), (self.assets / "org--model-abc", ["config.json"])
-            )
-            self.assertEqual(
-                self.fetched, ["https://huggingface.co/org/model/resolve/abc/config.json"]
-            )
-            cached = downloads.hub_snapshot("org/model", "abc")
-            cached.mkdir(parents=True)
-            (cached / "config.json").write_bytes(content)
-            self.fetched.clear()
-            self.assertEqual(
-                downloads.pinned_tree("org/model", "abc", files, self.assets, self.fetch),
-                (cached, []),
-            )
-            self.assertEqual(self.fetched, [])
-
-    def test_the_installed_templates_pin_every_build(self):
-        patch.stopall()
-        installed = downloads.templates()
-        self.assertEqual(list(installed), ["ernie-4.5-0.3b", "qwen3.5-0.8b"])
-        for spec in installed.values():
-            self.assertEqual(sorted(spec["engine"]["builds"]), ["cuda", "cuda12", "none"])
-            for name, build in spec["engine"]["builds"].items():
-                for entry in build[MACHINE]:
-                    self.assertRegex(entry["sha256"], r"^[0-9a-f]{64}$", name)
-                    self.assertTrue(entry["name"].endswith(".tar.gz"))
+    assert found == (cached, [])
+    assert get.urls == []

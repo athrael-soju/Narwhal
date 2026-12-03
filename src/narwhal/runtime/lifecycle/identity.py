@@ -1,3 +1,5 @@
+"""Attestation and process identity checks of the engines."""
+
 from __future__ import annotations
 
 import asyncio
@@ -40,7 +42,7 @@ async def attest_member(
     payload: Any = None,
     identify: IdentityRead | None = None,
 ) -> AttestedIdentity:
-    """Read an engine's attestation, unless `payload` holds it, then its identity in that order."""
+    """Attested identity of an engine, with its trust revoked when attestation fails."""
     transport = router.lifecycle_transport if transport is None else transport
     router.attested_specs[endpoint(spec.url)] = spec
     if payload is None:
@@ -62,18 +64,11 @@ async def attest_member(
 
 
 async def live_process_start(router: NarwhalRouter, url: str) -> float:
-    """Read the process start of the engine at `url` with no credential, in one request.
-
-    Every read goes over the router's one `process_client`, built on the first read, and
-    opens its own TCP connection.
-    """
+    """Process start time read from the sidecar of an attested engine."""
     spec = router.attested_specs.get(endpoint(url))
     if spec is None:
         raise ValueError(f"{url} is no engine the router attested")
     if router.process_client is None:
-        # Behind a forwarding address, a kept connection can stay with a replaced process
-        # while new connections reach its successor. So each read opens a new connection,
-        # as the data connection it vouches for did.
         router.process_client = httpx.AsyncClient(
             timeout=router.cfg.health_timeout_s,
             transport=router.lifecycle_transport,
@@ -83,10 +78,7 @@ async def live_process_start(router: NarwhalRouter, url: str) -> float:
 
 
 def exclude_refused(router: NarwhalRouter, url: str) -> None:
-    """Hold the member at `url` out of placement once a refused health connection revoked its trust.
-
-    The hold is no ejection: one refusal neither skips `recovery.liveness_misses` nor restarts.
-    """
+    """Hold the engine at a URL out of placement after it refused a connection."""
     for spec in router.membership:
         if (
             endpoint(spec.url) != endpoint(url)
@@ -95,7 +87,7 @@ def exclude_refused(router: NarwhalRouter, url: str) -> None:
         ):
             continue
         if router.scheduler.availability.hold_unattested(spec.iid):
-            reason = "health connection refused; the engine must attest again"
+            reason = "connection refused; the engine must attest again"
             log.warning("held %s out of placement: %s", spec.iid, reason)
             router.lifecycle._emit(
                 "process_excluded",
@@ -109,6 +101,7 @@ def exclude_refused(router: NarwhalRouter, url: str) -> None:
 async def check_process_identities(
     router: NarwhalRouter, engines: list[str] | None = None
 ) -> list[str]:
+    """Attest the engines in service and eject those whose process changed or cannot be verified."""
     from ..standby import controls_fleet
 
     cfg: FleetConfig = router.cfg
@@ -148,7 +141,6 @@ async def check_process_identities(
                 router.trust.grant(spec.url, start)
                 router.attested(spec.iid, payload)
                 if manager.process_starts.get(spec.iid) != start:
-                    # A new engine process starts in its launch role. A known one keeps its role.
                     switched = await router.resume_role(spec.iid)
                     if switched is not None:
                         return None, f"role switch failed: {switched}"
@@ -191,7 +183,7 @@ async def capture_process_identities(
     specs: dict[str, EngineSpec],
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[dict[str, float], dict[str, str]]:
-    """Read each engine's process start for its drain record, with no credential."""
+    """Process start times of engines before a drain, with the failure of each unreadable one."""
     starts: dict[str, float] = {}
     failures: dict[str, str] = {}
     if cfg.engine_contract is None or cfg.contract_missing():
@@ -210,6 +202,7 @@ async def capture_process_identities(
 
 
 async def allow_profile_recovery(router: NarwhalRouter, iid: str) -> bool:
+    """Check that a recovering engine still matches its profiles, and eject it when it does not."""
     from ..standby import controls_fleet
 
     manager = router.lifecycle

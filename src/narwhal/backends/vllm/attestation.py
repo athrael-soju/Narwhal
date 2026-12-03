@@ -1,3 +1,5 @@
+"""Attestation captures and contract evidence of a vLLM engine."""
+
 from __future__ import annotations
 
 import hashlib
@@ -46,16 +48,14 @@ __all__ = ["MODEL_DIMENSIONS_CAPTURE", "MODEL_DIMENSIONS_CAPTURE_TAG", "NIXL_CAP
 
 
 def parse_nixl_capture(output: str) -> dict:
+    """NIXL connector record in the output of an inspection."""
     return parse_tagged_capture(output, NIXL_CAPTURE_TAG, "NIXL")
 
 
 def live_inspection(
     run: Path, plan: dict, identity: LiveEngine, name: str, log: Path
 ) -> subprocess.CompletedProcess:
-    """Run an inspection in the live engine, or read the output of the one its pod ran.
-
-    Neither run enables the cache capture hook.
-    """
+    """Run a named inspection in the live engine and log its output."""
     plan_hash = digest(run / "launch.json")
     if isinstance(identity, PodEngine):
         argv = inspection(plan, plan_hash, name)
@@ -77,6 +77,7 @@ def live_inspection(
 
 
 def capture_model_dimensions(run: Path, out: Path) -> Path:
+    """Record the model dimensions of the live engine and return the record path."""
     plan, checked, plan_hash = checked_plan(run)
     identity = live_identity(run, plan, checked)
     destination = out / "model-dimensions.live.json"
@@ -120,6 +121,7 @@ def capture_model_dimensions(run: Path, out: Path) -> Path:
 
 
 def capture_nixl(run: Path, out: Path) -> Path:
+    """Record the NIXL connector protocol version of the live engine."""
     plan, checked, plan_hash = checked_plan(run)
     identity = live_identity(run, plan, checked)
     log = out / "nixl-connector-version.log"
@@ -139,13 +141,11 @@ def capture_nixl(run: Path, out: Path) -> Path:
     return destination
 
 
-# In the pinned API, NixlConnector is an alias of NixlPullConnector. The factory reports a
-# class by its own name, so a class named NixlConnector is another implementation.
 TRANSFER_MODES = {"NixlPullConnector": "pull", "NixlPushConnector": "push"}
 
 
 def resolved_connectors(log: str, plan_hash: str) -> set[str]:
-    """Connector classes the runtime check resolved, in check attempts of the plan `plan_hash`."""
+    """Connector classes resolved by the runtime checks of a plan in a log."""
     resolved = set()
     attempt = None
     for line in log.splitlines():
@@ -163,10 +163,7 @@ def resolved_connectors(log: str, plan_hash: str) -> set[str]:
 
 
 def pod_check_connectors(run: Path, checked: dict, plan_hash: str) -> tuple[set[str], dict]:
-    """Return the connector classes that the pod's runtime check resolved, with their record hashes.
-
-    The second value maps each record to its SHA-256.
-    """
+    """Connector classes resolved by the runtime checks of a pod, with the record digests."""
     resolved = set()
     sources = {}
     for path in sorted((run / POD_RECORDS / checked["pod_uid"]).glob("runtime-check-*.json")):
@@ -186,6 +183,7 @@ def pod_check_connectors(run: Path, checked: dict, plan_hash: str) -> tuple[set[
 
 
 def capture_transfer_mode(run: Path, out: Path) -> Path:
+    """Record the transfer mode of the connector class resolved for the plan."""
     plan, checked, plan_hash = checked_plan(run)
     native = plan.get("backend") == "native"
     identity = live_identity(run, plan, checked)
@@ -224,14 +222,11 @@ def capture_transfer_mode(run: Path, out: Path) -> Path:
     return destination
 
 
-# The connector factory logs each connector it creates, once per worker and scheduler:
-#   [factory.py:62] Creating v1 connector with name: NixlPullConnector and engine_id: <id>
-# Other connector lines name the configured alias, not the resolved class.
 CREATED_CONNECTOR = re.compile(r"\bCreating v1 connector with name: (\w+) and engine_id: ")
 
 
 def check_startup_connector(attempt: Path) -> None:
-    """Require that the serving process created the connector class that the attempt names."""
+    """Check that the engine created the connector resolved for the plan."""
     startup_log = attempt / STARTUP_LOG
     expected = read_json(attempt / "transfer-mode.json")["resolved_connector"].rsplit(".", 1)[-1]
     created = set(CREATED_CONNECTOR.findall(startup_log.read_text(errors="replace")))
@@ -248,14 +243,14 @@ def check_startup_connector(attempt: Path) -> None:
 
 
 def transfer_binding(checked: dict, identity: LiveEngine) -> dict:
-    """Bind the transfer mode to the image the runtime check ran, or to the native process."""
+    """Process or image that binds a transfer record to the live engine."""
     if isinstance(identity, dict):
         return {"process": identity}
     return {"image_id": engine_image(checked, identity)}
 
 
 def capture_http_identity(run: Path, out: Path) -> None:
-    """Write the live engine's /version and /metrics into `out`."""
+    """Record the version and metrics of the live engine after checking both against the launch."""
     plan, checked, _ = checked_plan(run)
     identity = live_identity(run, plan, checked)
     with httpx.Client(timeout=10, headers=launch_headers(run, plan)) as client:
@@ -272,9 +267,8 @@ def capture_http_identity(run: Path, out: Path) -> None:
 
 
 def attestation_captures(context: CaptureContext) -> list[Capture]:
+    """Captures that an attestation of a vLLM engine needs."""
     run, attempt, plan = context.run, context.attempt, context.plan
-    # A pod's cache capture hook writes the layout in the engine volume, which the attempt
-    # keeps. A container's capture-cache writes it in the launch directory.
     layout = (
         [
             Capture(
@@ -314,6 +308,7 @@ def attestation_captures(context: CaptureContext) -> list[Capture]:
 
 
 def option(args: list[str], name: str) -> str:
+    """Value of a serving argument that appears once."""
     if args.count(name) != 1:
         raise ValueError(f"Serving plan requires one {name} argument")
     index = args.index(name)
@@ -323,6 +318,7 @@ def option(args: list[str], name: str) -> str:
 
 
 def attention_backends(log: str) -> str:
+    """Attention backends resolved in a startup log."""
     names = set()
     for pattern in (
         r"\bUsing (?:AttentionBackendEnum\.)?([A-Za-z][A-Za-z0-9_]*) (?:attention )?backend\b",
@@ -337,11 +333,13 @@ def attention_backends(log: str) -> str:
 
 
 def nixl_package(plan: dict) -> str | None:
+    """Name of the NIXL package in a launch plan."""
     packages = plan["expected_packages"]
     return next((name for name in ("nixl", "nixl-rocm") if packages.get(name)), None)
 
 
 def attestation_evidence(context: AttestationContext) -> AttestationEvidence:
+    """Contract fields of a vLLM engine with the capture that backs each."""
     run, plan, checked, plan_hash = context.run, context.plan, context.checked, context.plan_hash
     attempt, identity = context.attempt, context.identity
     registration = read_json(attempt / "cache-registration.json")

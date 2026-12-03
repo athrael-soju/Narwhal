@@ -1,3 +1,5 @@
+"""Profiling sweep of one engine."""
+
 from __future__ import annotations
 
 import math
@@ -31,6 +33,7 @@ from .warm import apply_cached_fit, probe_cached_prefill
 def prefill_fields(
     coefficients: tuple[float, float, float, float | None], block_tokens: int | None
 ) -> dict[str, Any]:
+    """Profile fields of a cold prefill fit."""
     a, b, c, split = coefficients
     return {
         "ttft_a": a,
@@ -50,6 +53,7 @@ async def _require_cold(
     timeout_s: float | None,
     evidence: dict[str, object] | None,
 ) -> None:
+    """Raise RuntimeError when the engine served prefix-cache hits during cold profiling."""
     after = await prefix_cache_hits(client, url, metrics, timeout_s or 30.0)
     hit_tokens = None if before is None or after is None or after < before else after - before
     if evidence is not None:
@@ -62,12 +66,7 @@ async def _require_cold(
 
 
 def covered_decode_requests(decode: list[tuple[float, float, float]]) -> float:
-    """Return the cohort of the measured decode cell that held the most KV tokens.
-
-    The profile's request and KV bounds then meet at a measured cell. A larger cohort measured
-    only at shorter inputs would otherwise claim coverage of requests and KV tokens that no
-    cell held together.
-    """
+    """Request count of the decode sample with the most KV tokens."""
     return max(decode, key=lambda row: (row[1], row[0]))[0]
 
 
@@ -87,6 +86,8 @@ async def profile_instance(
     roles: Callable[[Role], Awaitable[None]] | None = None,
     prefill_on_decode: bool = False,
 ) -> Profile:
+    """Profile measured on one engine by its prefill, decode and warm prefill sweeps."""
+
     async def serve_as(role: Role) -> None:
         if roles is not None:
             await roles(role)
@@ -94,7 +95,6 @@ async def profile_instance(
     s = sweep or Sweep()
     print(f"  {iid}")
     if s.warmup_requests:
-        # Kernels an engine builds on first use would otherwise slow the sweep's first points.
         warm_input = min(s.prefill_lens)
         if max_model_len is not None:
             warm_input = max(1, min(warm_input, max_model_len - s.decode_tokens - 1))
@@ -234,7 +234,6 @@ async def profile_instance(
             )
             slowdown, max_share = fit_prefill_slowdown(runs)
         except (ValueError, RuntimeError, httpx.HTTPError) as exc:
-            # The engine keeps its profile without the fit, so placement never borrows it.
             print(f"    prefill share left unfitted: {exc}")
             if evidence is not None:
                 evidence["prefill_share"] = {"samples": share_samples, "reason": str(exc)}

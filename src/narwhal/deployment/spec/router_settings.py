@@ -1,4 +1,4 @@
-"""The router settings of a `NarwhalFleet`: three sections of the fleet file."""
+"""Router settings of a fleet: their schema, environment variable and checks."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ _DECIMAL = r"^(0|[1-9][0-9]{0,6})(\.[0-9]{1,6})?$"
 
 @dataclass(frozen=True)
 class Setting:
-    """One field of the router settings."""
+    """One router setting with its type, default and description."""
 
     path: tuple[str, ...]
     kind: str
@@ -27,16 +27,18 @@ class Setting:
 
     @property
     def field(self) -> str:
-        """The field's path under spec, in the spec's camelCase."""
+        """Camel-case path of the setting in the fleet spec."""
         return ".".join(camel(part) for part in self.path)
 
 
 def camel(name: str) -> str:
+    """Camel-case form of a snake-case name."""
     head, *rest = name.split("_")
     return head + "".join(part[:1].upper() + part[1:] for part in rest)
 
 
 def _s(path: str, kind: str, default: Any, description: str, *choices: str) -> Setting:
+    """Setting declared by its dotted path."""
     return Setting(tuple(path.split(".")), kind, default, description, choices)
 
 
@@ -54,12 +56,17 @@ SETTINGS: tuple[Setting, ...] = (
     _s("controller.flip_history", "int", 1000, "Role changes the controller keeps in history"),
     _s("controller.thresholds.expand", "decimal", "1.0", "Pressure that grows a role"),
     _s("controller.thresholds.shrink", "decimal", "0.5", "Pressure that shrinks a role"),
-    _s("controller.thresholds.cooldown_s", "decimal", "10.0", "Seconds between role changes"),
+    _s(
+        "controller.thresholds.cooldown_s",
+        "decimal",
+        "10.0",
+        "Seconds after a move to decode before the next move to decode",
+    ),
     _s(
         "controller.thresholds.sustained_intervals",
         "int",
         3,
-        "Ticks a pressure must last before a role changes",
+        "Evaluations in a row a pressure must last before a role changes",
     ),
     _s("controller.thresholds.dwell_s", "decimal", "0.0", "Seconds an engine stays in a role"),
     _s("controller.thresholds.panic_ratio", "decimal", "0.0", "Pressure that skips the cooldown"),
@@ -155,12 +162,13 @@ SETTINGS: tuple[Setting, ...] = (
         "Fraction of the TTFT target added to the admission budget",
     ),
     _s("serving.max_connections", "int", 768, "Requests in flight at once, the in-flight limit"),
-    _s("serving.queue_capacity", "int", 0, "Requests that wait for a seat; 0 answers 429 at once"),
+    _s("serving.queue_capacity", "int", 0, "Requests that wait for a seat; 0 returns 429 at once"),
     _s(
         "serving.queue_timeout_s",
         "decimal",
         "0.0",
-        "Seconds a queued request waits for prefill; positive with a queue",
+        "Seconds a request waits in the admission queue and for a prefill seat; positive with a "
+        "queue",
     ),
     _s(
         "serving.max_attempts", "int", 2, "Complete prefill and decode attempts per request, 1 to 3"
@@ -238,6 +246,7 @@ SETTINGS: tuple[Setting, ...] = (
 
 
 def _leaf(setting: Setting, max_length: int = 16) -> dict[str, Any]:
+    """Schema of one setting."""
     description = f"{setting.description}. Default {json.dumps(setting.default)}"
     if setting.kind == "bool":
         return {"type": "boolean", "description": description}
@@ -264,7 +273,7 @@ def _leaf(setting: Setting, max_length: int = 16) -> dict[str, Any]:
 
 
 def schema(section: str, description: str) -> dict[str, Any]:
-    """Return the schema of one section, from `SETTINGS`."""
+    """Schema of one settings section of the fleet spec."""
     root: dict[str, Any] = {"type": "object", "description": description, "properties": {}}
     for setting in SETTINGS:
         if setting.path[0] != section:
@@ -286,7 +295,7 @@ def _value(setting: Setting, value: Any) -> Any:
 
 
 def sections(spec: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the fleet-file sections a fleet's spec sets, with fleet-file keys and values."""
+    """Settings set in a fleet spec, keyed as in the fleet configuration."""
     found: dict[str, Any] = {}
     for setting in SETTINGS:
         node: Any = spec
@@ -302,7 +311,7 @@ def sections(spec: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def env(spec: Mapping[str, Any]) -> dict[str, str]:
-    """Return the variable that carries the sections, when the spec sets any."""
+    """Environment variable that carries the settings of a fleet spec, when any are set."""
     found = sections(spec)
     if not found:
         return {}
@@ -310,7 +319,7 @@ def env(spec: Mapping[str, Any]) -> dict[str, str]:
 
 
 def merge(fleet: dict[str, Any], settings: Mapping[str, Any]) -> None:
-    """Write `settings`, sections as `sections()` gives them, over the fleet file's own."""
+    """Merge settings into a fleet configuration."""
 
     def into(target: dict[str, Any], source: Mapping[str, Any]) -> None:
         for key, value in source.items():
@@ -323,7 +332,7 @@ def merge(fleet: dict[str, Any], settings: Mapping[str, Any]) -> None:
 
 
 def read(env: Mapping[str, str]) -> dict[str, Any]:
-    """Return the sections the variable carries, or none."""
+    """Settings carried by the stage environment."""
     text = env.get(ENV)
     if not text:
         return {}
@@ -334,7 +343,7 @@ def read(env: Mapping[str, str]) -> dict[str, Any]:
 
 
 def _option(args: Sequence[str], name: str) -> str | None:
-    """Return the last value `args` give the narwhal-serve option `name`, as argparse takes it."""
+    """Last value of an option in the router arguments."""
     found = None
     for index, argument in enumerate(args):
         if argument == name and index + 1 < len(args):
@@ -345,10 +354,7 @@ def _option(args: Sequence[str], name: str) -> str | None:
 
 
 def drain_seconds(fleet: Mapping[str, Any], args: Sequence[str] = ()) -> float:
-    """Return the seconds a stopping router may spend on its requests in flight.
-
-    A supervisor gives the router this long, and its stop grace on top, before SIGKILL.
-    """
+    """Seconds a router takes to drain: its graceful timeout plus its shutdown drain."""
     from ...config.model import FleetConfig
 
     serving = fleet.get("serving")
@@ -369,7 +375,7 @@ def drain_seconds(fleet: Mapping[str, Any], args: Sequence[str] = ()) -> float:
 
 
 def lease_safety_margin(args: Sequence[str] = ()) -> float:
-    """Return the seconds a router fences before its lease expires."""
+    """Lease safety margin of a router, from its arguments or the default."""
     from ...runtime.lease import DEFAULT_SAFETY_MARGIN_S
 
     value = _option(args, "--lease-safety-margin")
@@ -379,13 +385,11 @@ def lease_safety_margin(args: Sequence[str] = ()) -> float:
         raise ValueError(f"the router's --lease-safety-margin {value!r} is no number") from None
 
 
-# The check fleet has no engine_contract. A run writes the attested one before a router reads
-# the fleet file.
 _CONTRACT_SUPPLIED = "recovery.engine_restart_policy whole_wave requires a complete engine_contract"
 
 
 def problems(env: Mapping[str, str]) -> list[str]:
-    """Return what the router's own fleet-file check refuses in the sections, by spec field."""
+    """Problems of the settings in the environment, in the terms of the fleet spec."""
     try:
         found = read(env)
     except ValueError as error:

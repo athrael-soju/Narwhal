@@ -1,3 +1,5 @@
+"""Runtime check of a vLLM engine image."""
+
 from __future__ import annotations
 
 import inspect
@@ -14,11 +16,11 @@ from .runtime import engine_arguments
 
 
 def probe(context: CheckContext) -> list[str]:
+    """Python arguments that check the packages, connector and tokenizer of the image."""
     plan = context.plan
     ds_required = model_conv_state_layers(Path(plan["model_dir"]))
     if ds_required and context.environment.get("VLLM_SSM_CONV_STATE_LAYOUT") != "DS":
         raise ValueError("Convolutional SSM transfer requires VLLM_SSM_CONV_STATE_LAYOUT=DS")
-    # Tokenizer metadata resolves in the serving namespace, including image-local paths.
     script = (
         "from pathlib import Path\n"
         + inspect.getsource(requires_remote_code)

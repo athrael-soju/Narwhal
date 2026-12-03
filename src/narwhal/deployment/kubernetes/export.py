@@ -1,4 +1,4 @@
-"""Export Jobs, which copy a fleet's evidence out of the state volume for the workstation."""
+"""Export of a run directory from the state volume: the request, the Job and its script."""
 
 from __future__ import annotations
 
@@ -24,10 +24,8 @@ EXPORT_RESERVE = 64 * 1024
 EXPORT_SECONDS = 300
 EXPORT_TTL_SECONDS = 600
 MAX_ATTEMPTS = 64
-# Stays inside the 256 KiB the API server allows a fleet's annotations.
 REQUEST_MAX_BYTES = 64 * 1024
 KEPT_ANSWERS = 4
-# One request per fleet this often, so a loop of requests cannot start Jobs faster.
 EXPORT_INTERVAL_SECONDS = 5.0
 RUNNING = "an export is running; retry"
 SUMMARY = "narwhal-export "
@@ -36,13 +34,11 @@ _AFTER_ENV = "NARWHAL_EXPORT_AFTER"
 _BYTES_ENV = "NARWHAL_EXPORT_BYTES"
 _CAPPED_ENV = "NARWHAL_EXPORT_CAPPED"
 NONCE = re.compile(r"[0-9a-f]{32}")
-# The directory of one stage instance's attempts: `stages/<stage>[/<instance>]`.
 INSTANCE_DIRECTORY = re.compile(
     r"stages/[a-z0-9]([-a-z0-9]*[a-z0-9])?(/[A-Za-z0-9][A-Za-z0-9._-]*)?"
 )
 SAFE_PATH = re.compile(r"(?:[A-Za-z0-9_.+-]+/)*[A-Za-z0-9_.+-]+")
 TEMPORARY = r"\..+(-[0-9a-f]{32}|\.[0-9]+|\.[0-9]+\.export)"
-# Statuses after which an attempt's directory never changes.
 FINISHED = (
     run_record.PASSED,
     run_record.FAILED,
@@ -51,7 +47,6 @@ FINISHED = (
     run_record.INVALIDATED,
 )
 
-# The export Job's program, standard library only.
 SCRIPT = f"""import base64, gzip, hashlib, json, os, re, sys
 root = sys.argv[1]
 attempts = json.loads(os.environ[{_ATTEMPTS_ENV!r}])
@@ -127,13 +122,14 @@ print({kubernetes_gate.MANIFEST!r} + json.dumps(manifest, sort_keys=True), flush
 
 @dataclass(frozen=True)
 class Request:
-    """What the workstation asks of one export."""
+    """Export request with a nonce, the attempts held by the workstation and a resume point."""
 
     nonce: str
     held: Mapping[str, Sequence[int]] = field(default_factory=dict)
     after: str = ""
 
     def value(self) -> str:
+        """JSON text of the request."""
         held = {name: sorted(set(numbers)) for name, numbers in sorted(self.held.items())}
         text = json.dumps(
             {"nonce": self.nonce, "held": held, "after": self.after},
@@ -149,7 +145,7 @@ class Request:
 
     @classmethod
     def parse(cls, text: str) -> Request:
-        """Return the request an annotation holds, or raise ValueError for one no export runs."""
+        """Request parsed from its JSON text."""
         if not isinstance(text, str) or len(text.encode()) > REQUEST_MAX_BYTES:
             raise ValueError(f"{EXPORT_REQUEST} must be JSON of at most {REQUEST_MAX_BYTES} bytes")
         try:
@@ -179,7 +175,7 @@ class Request:
 
 
 def safe_path(name: str) -> bool:
-    """Return whether `name` is a run-relative file name of plain parts, none `.`, `..` or empty."""
+    """Whether a name is a relative file path with safe characters and no parent part."""
     parts = name.split("/")
     return (
         len(name) <= 1024
@@ -189,7 +185,7 @@ def safe_path(name: str) -> bool:
 
 
 def finished_attempts(record: Mapping[str, Any]) -> list[tuple[str, int]]:
-    """Return every attempt directory of the record that will not change again."""
+    """Finished attempts of a run record as pairs of stage directory and attempt number."""
     found = []
     for entry in record.get("stages", {}).values():
         directory = str(entry["directory"])
@@ -203,14 +199,13 @@ def finished_attempts(record: Mapping[str, Any]) -> list[tuple[str, int]]:
 
 
 def wanted(record: Mapping[str, Any], request: Request, directory: Path) -> list[str]:
-    """Return the attempt directories the workstation lacks for `request`, in path order."""
+    """Finished attempt directories not yet held by the workstation."""
     attempts = []
     for parent, number in finished_attempts(record):
         if number in request.held.get(parent, ()):
             continue
         relative = f"{parent}/attempt-{number}"
         path = directory / relative
-        # A link would point an export elsewhere.
         parts = [
             directory / Path(*relative.split("/")[:n]) for n in range(1, relative.count("/") + 2)
         ]
@@ -221,7 +216,7 @@ def wanted(record: Mapping[str, Any], request: Request, directory: Path) -> list
 
 
 def finished(job: Mapping[str, Any]) -> bool:
-    """Return whether an export Job has completed or failed, so it starts no pod again."""
+    """Whether a Job completed or failed."""
     conditions = (job.get("status") or {}).get("conditions") or []
     return any(
         c.get("type") in ("Complete", "Failed") and c.get("status") == "True" for c in conditions
@@ -229,12 +224,12 @@ def finished(job: Mapping[str, Any]) -> bool:
 
 
 def in_flight(answer: Mapping[str, Any]) -> bool:
-    """Whether an answer names an export Job whose pod has not yet ended."""
+    """Whether an answer names a Job that has not finished."""
     return bool(answer.get("job")) and "sha256" not in answer and not answer.get("error")
 
 
 def kept(answers: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Return the newest `KEPT_ANSWERS` answers and the ones dropped, an answer in flight last."""
+    """Answers that fit the kept count, and the answers dropped."""
     found = [dict(answer) for answer in answers]
     dropped = []
     while len(found) > KEPT_ANSWERS:
@@ -244,6 +239,7 @@ def kept(answers: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], li
 
 
 def job_name(uid: str, nonce: str) -> str:
+    """Name of the export Job for a fleet UID and a request nonce."""
     return f"{EXPORT}-{hashlib.sha256(f'{uid}:{nonce}'.encode()).hexdigest()[:12]}"
 
 
@@ -258,10 +254,7 @@ def job(
     claim: str,
     runs: str,
 ) -> dict[str, Any]:
-    """Return the export Job of `request`.
-
-    The fleet owns the Job without controlling it, so stopping the fleet leaves an export to finish.
-    """
+    """Export Job that prints the run record and the wanted attempts to its log."""
     name = job_name(owner.uid, request.nonce)
     capped = len(attempts) > MAX_ATTEMPTS
     attempts = list(attempts)[:MAX_ATTEMPTS]

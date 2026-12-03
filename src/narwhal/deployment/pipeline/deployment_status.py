@@ -1,4 +1,4 @@
-"""The deployment status document that `narwhal deploy run` gives each router to export."""
+"""Deployment status document built from a run record."""
 
 from __future__ import annotations
 
@@ -23,7 +23,6 @@ def _ended(entry: Mapping[str, Any] | None) -> float | None:
 
 
 def _measured(entry: Mapping[str, Any]) -> float | None:
-    """Return when a passed stage's evidence was measured."""
     reused = entry.get("reused")
     if reused is not None and entry["status"] == PASSED:
         return float(reused["measured_at"])
@@ -31,10 +30,7 @@ def _measured(entry: Mapping[str, Any]) -> float | None:
 
 
 def slo(record: Mapping[str, Any], directory: Path) -> dict[str, Any] | None:
-    """Return the SLO targets that `fleet-limits` wrote for the run in `directory`.
-
-    The value is None until `fleet-limits` passes, and when its fleet file is unreadable.
-    """
+    """SLO targets and their origin, from the passed fleet-limits stage."""
     entry = next(
         (
             entry
@@ -69,7 +65,7 @@ def build(
     previous: Mapping[str, Any] | None = None,
     engine_nodes: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Return the status of the run in `directory`, whose stages run in `order` to `last_stage`."""
+    """Deployment status document of a run, up to its last stage."""
     covered = set(order[: order.index(last_stage) + 1])
     entries = [entry for entry in record["stages"].values() if entry["stage"] in covered]
     stages = [
@@ -83,8 +79,6 @@ def build(
             entries, key=lambda entry: (order.index(entry["stage"]), entry["instance"])
         )
     ]
-    # A stage of a capability that no engine has runs no instance. The run passed when the
-    # last stage passed and every recorded stage before it passed.
     ran = {entry["stage"] for entry in entries}
     passed = last_stage in ran and all(entry["status"] == PASSED for entry in entries)
     ends = [_ended(entry) for entry in entries]

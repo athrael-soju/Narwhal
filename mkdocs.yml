@@ -41,14 +41,34 @@ plugins:
   - search
   - glightbox:
       manual: true
-      background: none
-
-hooks:
-  - overrides/hooks/llms_txt.py
-  - overrides/hooks/panel_rows.py
+  - llmstxt:
+      sections:
+        Get started:
+          - index.md
+          - get-started/*.md
+        Deploy:
+          - deploy/*.md
+        Measure:
+          - measure/*.md
+        Observe:
+          - observe/*.md
+        Operate:
+          - operate/*.md
+        Troubleshooting:
+          - troubleshooting/*.md
+        Concepts:
+          - concepts/*.md
+        Reference:
+          - reference/*.md
+          - reference/cli/*.md
+          - reference/configuration/*.md
+          - reference/http-api/*.md
+          - reference/telemetry/*.md
+          - reference/files/*.md
 
 validation:
-  anchors: warn
+  invalid_links: warn
+  invalid_link_anchors: warn
 
 markdown_extensions:
   - admonition
@@ -63,110 +83,119 @@ markdown_extensions:
       permalink: true
 
 nav:
-  - Home: index.md
-  - Installing from PyPI: Install-from-PyPI.md
-  - Narwhal dev:
-      - Quick start: dev/Quick-Start.md
-      - Reading the live view: dev/Live-View.md
-      - Command reference: cli/Dev.md
-      - llama.cpp engines: dev/Llama-Cpp-Engines.md
-      - vLLM, SGLang and TensorRT-LLM engines: Dev-Runtime.md
-      - Installing the CUDA runtime: dev/CUDA-Runtime.md
-      - RTX 5090 reference: dev/RTX-5090-Reference.md
-      - Recovery and qualification: dev/Recovery-and-Qualification.md
-  - Deploying a fleet:
-      - Overview: Deploy.md
-      - Getting started:
-          - Overview and SSH hosts: deploy/Getting-Started.md
-          - SSH hosts: deploy/getting-started/SSH.md
-          - Kubernetes: deploy/getting-started/Kubernetes.md
-      - Command reference: cli/Deploy.md
-      - Discovering the deployment: deploy/01-Discover.md
-      - Pulling the release images: deploy/02-Install.md
-      - Validating and starting engines: deploy/03-Validate-Engines.md
-      - Qualifying the transfer fabric: deploy/04-Qualify-Fabric.md
-      - Attesting live engines: deploy/05-Attest.md
-      - Profiling and preflight: deploy/06-Profile-and-Preflight.md
-      - Serving and measuring: deploy/07-Serve-and-Measure.md
-      - Deploying on Kubernetes: deploy/Kubernetes.md
-      - NarwhalFleet reference: deploy/NarwhalFleet.md
-      - Choosing the API group: deploy/API-Group.md
-  - Deployment operations:
-      - Measuring a fleet:
-          - Overview: Measure.md
-          - Measurement contract and profiling: measure/01-Profile.md
-          - Targets and deployment freeze: measure/02-Targets-and-Freeze.md
-          - Synthetic load trial: measure/03-Load-Trial.md
-          - Reconciling and accepting: measure/04-Reconcile-and-Accept.md
-          - Ordered benchmark points: measure/05-Benchmark-Runner.md
-          - Benchmark evidence bundle: measure/06-Benchmark-Evidence.md
-          - Cache-aware placement trial: measure/08-Cache-Aware-Trial.md
-          - Benchmarking the router: measure/09-Router-Benchmark.md
-          - Shifting-demand traces: measure/10-Trace-Replay.md
-      - Setting up observability:
-          - Overview: Observability.md
-          - Starting and verifying monitoring: observability/01-Start-and-Verify.md
-          - Accessing dashboards and isolating listeners: observability/02-Access.md
-          - Reading the dashboard: observability/05-Dashboard.md
-          - Alerts, troubleshooting and captures: observability/03-Telemetry-and-Recovery.md
-          - Monitoring a WSL2 development fleet: observability/04-WSL2.md
-      - Operating Narwhal:
-          - Overview: Operate.md
-          - Production boundary and router pair: operate/01-Start-Routers.md
-          - Router state and placement monitoring: operate/02-Monitor.md
-          - Engine restart and process replacement: operate/03-Restart-Engines.md
-          - Upgrade and rollback: operate/04-Upgrade-and-Validate.md
-          - Release drills: operate/05-Release-Drills.md
-          - Controlling the fleet: operate/06-Controlling-the-Fleet.md
-          - Choosing admission, queue and retry settings: operate/07-Admission-Queue-and-Retry-Settings.md
-          - Joining and removing engines: operate/08-Joining-and-Removing-Engines.md
-      - Troubleshooting a fleet:
-          - Overview: Troubleshoot.md
-          - Engine and whole-wave recovery: troubleshoot/01-Engine-Recovery.md
-          - Router failover and rollback: troubleshoot/02-Router-Recovery.md
+  - Narwhal: index.md
+  - Get started:
+    - get-started/index.md
+    - Local quick start: get-started/local-quick-start.md
+    - SSH quick start: get-started/ssh-quick-start.md
+    - Kubernetes quick start: get-started/kubernetes-quick-start.md
+  - Deploy:
+    - deploy/index.md
+    - Running a local fleet: deploy/local.md
+    - SSH host preparation: deploy/ssh-hosts.md
+    - Deploying to SSH hosts: deploy/ssh.md
+    - Helm chart installation: deploy/helm-chart.md
+    - Deploying to Kubernetes: deploy/kubernetes.md
+    - Rerunning a deployment: deploy/rerun.md
+    - Qualifying the transfer fabric: deploy/fabric.md
+    - Serving through a gateway: deploy/gateway.md
+    - Verifying a release: deploy/release.md
+    - Running a router over existing engines: deploy/manual.md
+  - Measure:
+    - measure/index.md
+    - Profiling engines: measure/profiling.md
+    - Running preflight and calibration: measure/preflight.md
+    - Running a capacity trial: measure/capacity-trial.md
+  - Observe:
+    - observe/index.md
+    - Setting up monitoring: observe/monitoring.md
+    - Reading the live view: observe/live-view.md
+    - Reading the dashboard: observe/dashboard.md
+  - Operate:
+    - operate/index.md
+    - Checking fleet state: operate/state.md
+    - Draining and readmitting engines: operate/drain.md
+    - Restarting engines: operate/restart-engines.md
+    - Adding and removing engines: operate/membership.md
+    - Recovering a router: operate/routers.md
+    - Upgrading a fleet: operate/upgrade.md
+    - Collecting diagnostics: operate/diagnostics.md
+  - Troubleshooting:
+    - troubleshooting/index.md
+    - Deployment stages: troubleshooting/deploy.md
+    - Kubernetes fleets: troubleshooting/kubernetes.md
+    - Local fleets: troubleshooting/local.md
+    - Engines: troubleshooting/engines.md
+    - Routers and failover: troubleshooting/routers.md
+    - Requests and latency: troubleshooting/requests.md
   - Concepts:
-      - Overview: Core-Concepts.md
-      - Request flow and topology: concepts/01-Request-and-Topology.md
-      - Role control and capacity floors: concepts/02-Role-Control.md
-      - Failure, readmission, and state: concepts/03-Failure-and-State.md
+    - concepts/index.md
+    - Architecture: concepts/architecture.md
+    - Role control: concepts/role-control.md
+    - Placement: concepts/placement.md
+    - Prefix residency: concepts/prefix-residency.md
+    - Admission and retries: concepts/admission.md
+    - KV handoff: concepts/kv-handoff.md
+    - Engine health: concepts/engine-health.md
+    - Engine lifecycle and membership: concepts/engine-lifecycle.md
+    - Router lease and failover: concepts/router-failover.md
+    - Engine attestation: concepts/attestation.md
+    - Profiles and cost models: concepts/profiles.md
+    - Fabric qualification: concepts/fabric-qualification.md
+    - Deployment stages and reuse: concepts/deployment-stages.md
+    - Kubernetes controller: concepts/kubernetes-controller.md
+    - Security model: concepts/security.md
   - Reference:
-      - Configuration:
-          - Overview: Configuration.md
-          - Fleet schema and contract: configuration/01-Fleet-Schema.md
-          - Serving and role control: configuration/02-Serving-and-Role-Control.md
-          - Recovery and validation: configuration/03-Recovery-and-Validation.md
-          - Deployment inputs and SSH trust: configuration/04-Deployment-Inputs.md
-          - Engine endpoints and launch: configuration/05-Engine-Launch.md
-          - Fabric and operations: configuration/06-Fabric-and-Operations.md
-      - CLI:
-          - Overview: CLI-Reference.md
-          - narwhal config: Config-Inspection.md
-          - Command results: Command-Results.md
-          - narwhal diagnostics: Diagnostic-Bundles.md
-          - narwhal dev: cli/Dev.md
-          - narwhal deploy: cli/Deploy.md
-          - narwhal fleet: cli/Fleet.md
-          - narwhal-engine: cli/Engine.md
-          - narwhal-attest: cli/Attest.md
-          - narwhal-serve: cli/Serve.md
-          - narwhal-profile: cli/Profile.md
-          - narwhal-check: cli/Check.md
-          - narwhal-witness: cli/Witness.md
-      - HTTP API:
-          - Overview: HTTP-API.md
-          - Completion requests: http-api/01-Requests.md
-          - Admission and responses: http-api/02-Admission-and-Responses.md
-          - Backend execution and failures: http-api/03-Backend-and-Failures.md
-          - Model, health, and metrics: http-api/04-Inspection.md
-          - Live router and scheduler state: http-api/05-Live-State.md
-          - SLO and demand accounting: http-api/06-SLO-and-Demand.md
-          - State handoff and lifecycle: http-api/07-Handoff-and-Lifecycle.md
-          - Engine membership: http-api/08-Engine-Membership.md
-      - Telemetry and artifacts:
-          - Overview: Telemetry-and-Artifacts.md
-          - Request journal: telemetry/01-Journal.md
-          - Engine profiles and capacity: telemetry/02-Profiles.md
-          - Metrics and role controller state: telemetry/03-Metrics-and-Control.md
-          - Engine monitoring and failures: telemetry/04-Failures.md
-          - Interface versions and compatibility: telemetry/05-Compatibility.md
-          - Deployment run record: telemetry/06-Deployment-Runs.md
+    - reference/index.md
+    - CLI:
+      - "`narwhal`": reference/cli/narwhal.md
+      - "`narwhal deploy`": reference/cli/deploy.md
+      - "`narwhal fleet`": reference/cli/fleet.md
+      - "`narwhal dev`": reference/cli/dev.md
+      - "`narwhal-serve`": reference/cli/narwhal-serve.md
+      - "`narwhal-engine`": reference/cli/narwhal-engine.md
+      - "`narwhal-check`": reference/cli/narwhal-check.md
+      - "`narwhal-profile`": reference/cli/narwhal-profile.md
+      - "`narwhal-attest`": reference/cli/narwhal-attest.md
+      - "`narwhal-witness`": reference/cli/narwhal-witness.md
+      - Module commands: reference/cli/modules.md
+    - Configuration:
+      - NarwhalFleet: reference/configuration/narwhalfleet.md
+      - Engines and model: reference/configuration/engines.md
+      - SSH target: reference/configuration/ssh.md
+      - Local target and dev templates: reference/configuration/local.md
+      - SLO and role control: reference/configuration/role-control.md
+      - Serving: reference/configuration/serving.md
+      - Engine recovery: reference/configuration/recovery.md
+      - Profiling, calibration and fabric: reference/configuration/measurement.md
+      - NarwhalFleet status: reference/configuration/status.md
+      - Router fleet file: reference/configuration/router-fleet-file.md
+      - Engine launch settings: reference/configuration/engine-launch.md
+      - Environment variables: reference/configuration/environment.md
+      - Helm chart values: reference/configuration/helm-values.md
+    - HTTP API:
+      - Completion routes: reference/http-api/completions.md
+      - Inspection routes: reference/http-api/inspection.md
+      - State route: reference/http-api/state.md
+      - Control routes: reference/http-api/control.md
+      - Attestation sidecar routes: reference/http-api/sidecar.md
+      - Witness routes: reference/http-api/witness.md
+    - Telemetry:
+      - Traffic metrics: reference/telemetry/traffic-metrics.md
+      - Role control metrics: reference/telemetry/control-metrics.md
+      - Engine and runtime metrics: reference/telemetry/engine-metrics.md
+      - Deployment and process metrics: reference/telemetry/process-metrics.md
+      - Alert rules: reference/telemetry/alerts.md
+    - Files:
+      - Run directory: reference/files/run-directory.md
+      - Run record and deployment status: reference/files/run-record.md
+      - Request journal: reference/files/journal.md
+      - Profile and calibration files: reference/files/profiles.md
+      - Router state files: reference/files/router-state.md
+      - Command results and contract versions: reference/files/command-results.md
+      - Diagnostic bundle: reference/files/diagnostic-bundle.md
+      - Attestation and fabric evidence: reference/files/evidence.md
+      - Release manifest: reference/files/release-manifest.md
+      - Capacity trial files: reference/files/capacity-trial.md
+    - Deployment stages: reference/stages.md
+    - Engine backends: reference/backends.md
