@@ -242,7 +242,7 @@ def environ(monkeypatch: pytest.MonkeyPatch) -> Callable[[Mapping[str, str]], No
 
 @pytest.fixture
 def pod_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[Path], Path]:
-    """Write the ConfigMaps, model and HCA seen by an engine pod."""
+    """Write the ConfigMaps, model and HCA for an engine pod."""
     root = tmp_path / "pod"
     monkeypatch.setattr(pod, "ROOT", root)
     # The pod runs its steps under `python3 -B`.
