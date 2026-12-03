@@ -25,7 +25,7 @@ def add_version_argument(parser: argparse.ArgumentParser) -> None:
         "--version",
         action="version",
         version=f"narwhal-inference {version}",
-        help="print this environment's Narwhal distribution version and exit",
+        help="print the version of the installed narwhal-inference distribution and exit",
     )
 
 
@@ -44,9 +44,9 @@ def add_tool_metrics_argument(parser: argparse.ArgumentParser) -> None:
     """Add the `--metrics-url` option of a tool that serves its progress as metrics."""
     parser.add_argument(
         "--metrics-url",
-        help="serve the operation, its engines and its progress at URL/metrics, where URL is "
-        f"http://host:port, while the operation runs (default: ${METRICS_URL_ENV}, else no "
-        "endpoint)",
+        help="http://host:port address of a metrics listener. Its /metrics route reports the "
+        "operation, its engines and its progress while the operation runs (default: "
+        f"${METRICS_URL_ENV}, or no listener when it is unset)",
     )
 
 

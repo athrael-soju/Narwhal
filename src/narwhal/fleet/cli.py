@@ -29,19 +29,19 @@ from .watch import READ_SECONDS, Reader
 
 TIMEOUT_SECONDS = 600.0
 DESCRIPTIONS = {
-    "status": "Print the fleet's membership, the router that holds the lease, whether each "
-    "router is ready, and every engine that differs from the fleet file.",
-    "drain": "Take each engine out of placement with the router's lifecycle drain, one request "
-    "per engine, at the router that controls the fleet.",
-    "readmit": "Return each drained or blocked engine to placement once the router's "
-    "readmission checks pass, one request per engine.",
-    "reset": "Return the fleet to its fleet file: readmit each drained or blocked engine and "
-    "join each engine the file names that is not a member, reporting each change. Members the "
-    "file does not name stay.",
-    "watch": "Redraw each engine's role and requests in flight, the time to first token and "
-    "time per output token at the median and the 95th percentile, the throughput and the role "
-    "switches of a deployed fleet on SSH hosts, from the state and metrics of the router that "
-    "controls it. It follows a takeover and sends no action.",
+    "status": "Print the readiness of each router, the router that holds the lease, the "
+    "membership and every engine that differs from the fleet file.",
+    "drain": "Take each named engine out of placement with one drain request per engine to the "
+    "router that controls the fleet.",
+    "readmit": "Return each named engine that is drained or blocked to placement with one "
+    "request per engine. The router readmits an engine when its readmission checks pass.",
+    "reset": "Readmit each drained or blocked engine and join each engine that the fleet file "
+    "names and the membership lacks. Report each change. Members that the file does not name "
+    "stay.",
+    "watch": "Redraw the role and the requests in flight of each engine of a fleet on SSH "
+    "hosts, from the state and metrics of its router. Each frame also shows the time to first "
+    "token and the time per output token at the median and the 95th percentile, the throughput "
+    "and the role switches. After a takeover, the view reads the router that holds the lease.",
 }
 OUTCOMES: dict[str, tuple[str, int, str | None]] = {
     actions.OK: ("success", 0, None),
@@ -70,14 +70,14 @@ def add_commands(commands: Any) -> None:
     """Add `narwhal fleet` and its actions to the parser."""
     fleet = commands.add_parser(
         "fleet",
-        help="Read, drain, readmit and reset a deployed fleet at the router that controls it",
-        description="Act on a deployed fleet at the router that holds the lease. status reports "
-        "the fleet against its fleet file. drain and readmit take engines out of placement and "
-        "back. reset returns the fleet to its fleet file. On SSH hosts, the routers come from "
-        "the fleet file, and the command reaches each router through an SSH forward to its "
-        "host. It calls a router from --router directly. On Kubernetes, the fleet controller "
-        "runs each request. watch redraws the live view of a fleet on SSH hosts.",
-        epilog="Documentation: https://athrael-soju.github.io/Narwhal/cli/Fleet/",
+        help="Report, drain, readmit, reset and watch a deployed fleet at the router that holds "
+        "the lease",
+        description="Report, drain, readmit, reset and watch a deployed fleet at the router that "
+        "holds the lease. status compares the fleet with its fleet file. drain takes engines out "
+        "of placement and readmit returns them. reset returns the fleet to its fleet file. watch "
+        "redraws the live view of a fleet on SSH hosts. On SSH hosts, the command reaches each "
+        "router that the fleet file names through an SSH forward to its host, and calls a "
+        "router from --router directly. On Kubernetes, the fleet controller runs each request.",
     )
     verbs = fleet.add_subparsers(dest="action", required=True)
     for name, description in DESCRIPTIONS.items():
@@ -89,25 +89,25 @@ def add_commands(commands: Any) -> None:
             "--target",
             choices=("ssh", "kubernetes"),
             default="ssh",
-            help="where the fleet runs: SSH hosts, whose routers this command calls over SSH, or "
-            "a Kubernetes cluster, whose fleet controller runs the request (default: "
-            "%(default)s)",
+            help="target that runs the fleet. With ssh, the command calls the routers over SSH. "
+            "With kubernetes, the fleet controller runs the request (default: %(default)s)",
         )
         verb.add_argument(
             "--fleet",
             type=Path,
             metavar="FILE",
-            help="the fleet file that narwhal deploy reads. On SSH hosts, it names the routers "
-            "and its secrets file holds the control token. On Kubernetes, its metadata.namespace "
-            "names the fleet (default: narwhal-fleet.yaml, where it exists and neither --router, "
-            "--namespace nor --run is given)",
+            help="fleet file that narwhal deploy reads. On SSH hosts, it names the routers and "
+            "its secrets file holds the control token. On Kubernetes, its metadata.namespace "
+            "names the fleet (default: narwhal-fleet.yaml when it exists and --router, "
+            "--namespace and --run are absent)",
         )
         verb.add_argument(
             "--run",
             type=Path,
-            help="run directory of narwhal deploy run. It holds the fleet file that its routers "
-            "loaded, which status compares and reset returns to, and it receives the action log "
-            "(default: the one narwhal deploy keeps for the fleet, where it exists)",
+            help="run directory of narwhal deploy run. On SSH hosts, it holds the fleet file "
+            "that the routers loaded, which status compares with the fleet and reset returns the "
+            "fleet to. drain, readmit and reset append to its action log (default: the run "
+            "directory that narwhal deploy names after the fleet, when it exists)",
         )
         verb.add_argument(
             "--router",
@@ -115,9 +115,9 @@ def add_commands(commands: Any) -> None:
             action="append",
             default=[],
             metavar="URL",
-            help="on SSH hosts, a router to call directly at this URL, in place of reaching "
-            "those that the fleet file names over SSH. Use the local end of a tunnel, or a router "
-            "of a fleet started by hand. Repeat for each router of a pair",
+            help="base URL of a router to call directly, such as the local end of a tunnel. "
+            "Applies on SSH hosts and replaces the routers that the fleet file names. Repeat the "
+            "option for each router of a pair",
         )
         if name == "watch":
             verb.add_argument(
@@ -130,34 +130,35 @@ def add_commands(commands: Any) -> None:
             verb.add_argument(
                 "--once",
                 action="store_true",
-                help="take two readings one interval apart, print that frame and exit",
+                help="print one frame from two readings one interval apart and exit",
             )
             verb.set_defaults(namespace=None, timeout=None)
             continue
         verb.add_argument(
             "--namespace",
             metavar="NAME",
-            help="on Kubernetes without --fleet, the namespace whose fleet to act on (default: "
-            "the one the run directory follows)",
+            help="Kubernetes namespace of the fleet. Applies with --target kubernetes (default: "
+            "the namespace of the fleet file or of the run directory)",
         )
         if name == "drain":
             verb.add_argument(
                 "--deadline",
                 type=_deadline,
                 metavar="SECONDS",
-                help="the router's drain deadline for each engine (default: the router's 300)",
+                help=f"seconds that the router allows each engine to drain, at most "
+                f"{MAX_DEADLINE_SECONDS:g} (default: 300)",
             )
             verb.add_argument(
                 "--wait",
                 action="store_true",
-                help="on SSH hosts, wait until each engine is drained or past its deadline",
+                help="wait until each engine is drained or past its deadline. Applies on SSH hosts",
             )
         verb.add_argument(
             "--timeout",
             type=positive_seconds,
             metavar="SECONDS",
-            help=f"how long each request, wait or controller answer may take (default: "
-            f"{TIMEOUT_SECONDS:g})",
+            help="seconds allowed for each router request, for the wait of --wait and for the "
+            f"answer of the fleet controller (default: {TIMEOUT_SECONDS:g})",
         )
 
 

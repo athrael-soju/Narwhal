@@ -55,7 +55,13 @@ def json_mode() -> bool:
 
 def add_format(parser: argparse.ArgumentParser) -> None:
     """Add the `--format` option that selects text or JSON output."""
-    parser.add_argument("--format", choices=("text", "json"), default="text", help="output format")
+    parser.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+        help="output format. json prints one command result document on stdout and all other "
+        "output on stderr (default: %(default)s)",
+    )
 
 
 def protect_environment(name: str) -> None:
