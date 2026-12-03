@@ -95,7 +95,7 @@ def engine_values() -> Document:
 
 @pytest.fixture
 def fleet_document() -> Document:
-    """Smallest fleet file that `plan` and `run` accept."""
+    """Smallest fleet file accepted by `plan` and `run`."""
     return {
         "apiVersion": "narwhal-inference.com/v1alpha1",
         "kind": "NarwhalFleet",
@@ -144,7 +144,7 @@ def write_record(directory: Path) -> None:
 
 
 class Kubectl:
-    """Answer kubectl calls from the fleet, pods and logs a test sets."""
+    """Answer kubectl calls from the fleet, pods and logs set by a test."""
 
     def __init__(self, fp: Any) -> None:
         self.fleet: Document | None = None
@@ -259,7 +259,7 @@ def export_log(root: Path, attempts: list[str], after: str = "", budget: int = 8
 
 @pytest.fixture
 def session(run_dir: Path, kubectl: Kubectl) -> cli.Session:
-    """Workstation session on a fake clock that keeps its printed lines."""
+    """Workstation session on a fake clock, with printed lines kept."""
     slept: list[float] = []
     lines: list[str] = []
     env = {"NARWHAL_KUBERNETES_NAMESPACE": NAMESPACE}

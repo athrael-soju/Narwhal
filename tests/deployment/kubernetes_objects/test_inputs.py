@@ -11,7 +11,7 @@ REVISION = "0123456789abcdef0123456789abcdef01234567"
 
 
 def problems(env: dict[str, str | None]) -> list[str]:
-    """Collect the problems `inputs.inputs` finds in `env`."""
+    """Collect the problems found by `inputs.inputs` in `env`."""
     with pytest.raises(InputError) as error:
         inputs.inputs({name: value for name, value in env.items() if value is not None})
     return list(error.value.problems)
