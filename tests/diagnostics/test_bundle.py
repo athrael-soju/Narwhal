@@ -1,4 +1,4 @@
-"""Test `narwhal diagnostics collect` bundles."""
+"""Test the bundles written by `narwhal diagnostics collect`."""
 
 from __future__ import annotations
 

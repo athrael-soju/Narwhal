@@ -1,4 +1,4 @@
-"""Test writing and verifying directed KV evidence."""
+"""Test the directed KV evidence written by `--evidence-out` and checked by `--verify-evidence`."""
 
 from __future__ import annotations
 
