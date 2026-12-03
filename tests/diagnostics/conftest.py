@@ -1,4 +1,4 @@
-"""Build the fleets, profiles, engine routes and clock for the diagnostics tests."""
+"""Fixtures for the diagnostics tests."""
 
 from __future__ import annotations
 
