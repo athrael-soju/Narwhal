@@ -1,0 +1,105 @@
+"""Test the router settings sections, their variable and the router check."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from narwhal.deployment.spec import router_settings
+from narwhal.deployment.spec.router_settings import ENV
+
+
+def test_sections_gives_the_fleet_file_keys_and_values_of_the_spec_settings():
+    spec = {
+        "controller": {"minPrefill": 2, "thresholds": {"cooldownS": "5.5"}},
+        "serving": {"admission": "open", "preFillOnDecode": True},
+        "recovery": {"health": "not a section"},
+        "slo": {"ttftS": "1"},
+    }
+
+    assert router_settings.sections(spec) == {
+        "controller": {"min_prefill": 2, "thresholds": {"cooldown_s": 5.5}},
+        "serving": {"admission": "open"},
+    }
+
+
+def test_env_carries_the_sections_in_one_variable_that_read_returns():
+    env = router_settings.env({"recovery": {"resume": True, "ejectAfter": 4}})
+
+    assert router_settings.read(env) == {"recovery": {"resume": True, "eject_after": 4}}
+    assert router_settings.env({"slo": {}}) == {}
+    assert router_settings.read({}) == {}
+
+
+def test_read_refuses_a_variable_with_a_section_the_router_lacks():
+    with pytest.raises(ValueError, match=ENV):
+        router_settings.read({ENV: json.dumps({"other": {}})})
+
+
+def test_merge_writes_the_settings_over_the_fleet_file_sections():
+    fleet = {"serving": {"admission": "open", "max_connections": 8}}
+
+    router_settings.merge(fleet, {"serving": {"max_connections": 16}, "recovery": {"resume": True}})
+
+    assert fleet == {
+        "serving": {"admission": "open", "max_connections": 16},
+        "recovery": {"resume": True},
+    }
+
+
+def test_problems_names_each_spec_field_the_router_refuses():
+    env = router_settings.env(
+        {"serving": {"maxConnections": 0}, "controller": {"reactive": {"windowS": "0"}}}
+    )
+
+    problems = router_settings.problems(env)
+
+    assert problems[0].startswith("spec.serving.maxConnections must be at least 1")
+    assert problems[1].startswith("spec.controller.reactive.windowS must be positive")
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [{}, {"serving": {"maxConnections": 5}}, {"recovery": {"engineRestartPolicy": "whole_wave"}}],
+    ids=["none", "valid", "whole-wave-needs-a-contract-the-run-writes"],
+)
+def test_problems_accepts_settings_the_router_accepts(spec):
+    assert router_settings.problems(router_settings.env(spec)) == []
+
+
+def test_problems_reports_a_malformed_variable():
+    assert router_settings.problems({ENV: json.dumps({"other": {}})})[0].startswith(ENV)
+
+
+@pytest.mark.parametrize(
+    ("fleet", "args", "seconds"),
+    [
+        ({}, [], 30.0),
+        ({"serving": {"graceful_timeout_s": 5}}, ["--shutdown-drain", "2"], 7.0),
+        ({"serving": {"graceful_timeout_s": 5}}, ["--graceful-timeout=3"], 3.0),
+    ],
+)
+def test_drain_seconds_adds_the_shutdown_drain_to_the_graceful_timeout(fleet, args, seconds):
+    assert router_settings.drain_seconds(fleet, args) == seconds
+
+
+def test_drain_seconds_refuses_an_option_that_is_no_number():
+    with pytest.raises(ValueError, match="graceful timeout or shutdown drain"):
+        router_settings.drain_seconds({}, ["--shutdown-drain", "soon"])
+
+
+def test_lease_safety_margin_takes_the_last_option_or_the_default():
+    assert router_settings.lease_safety_margin(["--lease-safety-margin", "2", "--x"]) == 2.0
+    assert router_settings.lease_safety_margin() == 1.0
+    with pytest.raises(ValueError, match="'soon' is no number"):
+        router_settings.lease_safety_margin(["--lease-safety-margin=soon"])
+
+
+def test_schema_describes_each_setting_of_a_section_by_its_camel_case_field():
+    schema = router_settings.schema("serving", "Serving")
+
+    assert schema["properties"]["maxConnections"]["type"] == "integer"
+    assert schema["properties"]["admission"]["enum"] == ["predictive", "open"]
+    assert schema["properties"]["prefillOnDecode"]["type"] == "boolean"
+    assert schema["properties"]["requestTimeoutS"]["type"] == "string"
