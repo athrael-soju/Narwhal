@@ -1,4 +1,4 @@
-"""Test the runtime records each launcher discovers from image and model facts."""
+"""Test launcher discovery of runtime records from image and model facts."""
 
 from __future__ import annotations
 
