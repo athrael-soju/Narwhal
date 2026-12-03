@@ -1,4 +1,4 @@
-"""Give a fake router pair, clients of the pair and a `narwhal fleet` command that reaches it."""
+"""Fixtures for the fleet tests."""
 
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ class Fleet:
         }
 
     def set(self, iid: str, **record: Any) -> None:
-        """Give engine `iid` this lifecycle record and make `iid` a member."""
+        """Set the lifecycle record of engine `iid` and make it a member."""
         self.lifecycle["engines"][iid] = record
         if all(entry["iid"] != iid for entry in self.membership["engines"]):
             self.membership["engines"].append({"iid": iid, "role": "decode"})
@@ -106,7 +106,7 @@ class Fleet:
         return httpx.Response(200, json={})
 
     def client(self, *urls: str) -> RouterClient:
-        """Return a client of `urls` that reaches this fleet, with both routers as the default."""
+        """Client for `urls`, or for both routers by default."""
         return RouterClient(
             urls or self.urls, timeout_s=1.0, transport=httpx.MockTransport(self.handle), retry_s=0
         )
@@ -114,19 +114,19 @@ class Fleet:
 
 @pytest.fixture
 def fleet() -> Fleet:
-    """Return a fleet of two active engines that match the fleet file."""
+    """Fleet of two active engines matching the fleet file."""
     return Fleet()
 
 
 @pytest.fixture
 def client(fleet: Fleet) -> RouterClient:
-    """Return a client of both routers of `fleet`."""
+    """Client for both routers of `fleet`."""
     return fleet.client()
 
 
 @pytest.fixture
 def configured() -> list[dict[str, Any]]:
-    """Return the engines of the fleet file of `fleet`."""
+    """Engines from the fleet file of `fleet`."""
     return [
         {"iid": "p0", "url": "http://p0:8000", "role": "prefill"},
         {"iid": "d0", "url": "http://d0:8000", "role": "decode"},
@@ -137,7 +137,7 @@ def configured() -> list[dict[str, Any]]:
 def narwhal_fleet(
     fleet: Fleet, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> Callable[..., int]:
-    """Return a function that runs `narwhal fleet` with both routers of `fleet` in `tmp_path`."""
+    """Run `narwhal fleet` against both routers of `fleet` in `tmp_path`."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("NARWHAL_ROUTER_TOKEN", raising=False)
     transport = httpx.MockTransport(fleet.handle)

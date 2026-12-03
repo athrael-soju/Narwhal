@@ -27,7 +27,7 @@ class Writer:
 
 
 def samples(text: str) -> dict[str, str]:
-    """Return each sample line of `text` as a map from series to value."""
+    """Map each sample line of `text` from series to value."""
     return dict(line.rsplit(" ", 1) for line in text.splitlines() if not line.startswith("#"))
 
 

@@ -15,7 +15,7 @@ from narwhal.gateway import picker as p
 
 
 def headers(**metadata: dict) -> pb.ProcessingRequest:
-    """Return a request headers message that carries `metadata` as filter metadata."""
+    """Build a request headers message with `metadata` as filter metadata."""
     request = pb.ProcessingRequest(request_headers=pb.HttpHeaders())
     for namespace, fields in metadata.items():
         request.metadata_context.filter_metadata[namespace].update(fields)
@@ -23,7 +23,7 @@ def headers(**metadata: dict) -> pb.ProcessingRequest:
 
 
 async def process(processor: ext_proc.Processor, *requests: pb.ProcessingRequest) -> list:
-    """Return the responses of one `Process` stream to `requests`."""
+    """Run one `Process` stream over `requests` and collect the responses."""
 
     async def stream():
         for request in requests:
