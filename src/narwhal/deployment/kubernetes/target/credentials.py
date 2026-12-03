@@ -1,3 +1,5 @@
+"""Credential HMACs of a fleet, taken by a key-check Job and recorded in the run directory."""
+
 from __future__ import annotations
 
 import json
@@ -68,16 +70,21 @@ _RECORDED = {"hmac_sha256": "hmac", "control_hmac_sha256": "control_hmac"}
 
 
 class KeyRefused(InputError):
+    """Input error for an engine API key that is too weak."""
+
     pass
 
 
 class Credentials:
+    """Credential inputs of a deployment: the salt, the HMACs and the key-check Job."""
+
     def __init__(self, deployment: KubernetesDeployment) -> None:
         self.deployment = deployment
         self._credential: dict[str, str] | None = None
         self.key_checked_at: float | None = None
 
     def keyed(self, inputs: Mapping[str, Input], *, observe: bool) -> dict[str, Input]:
+        """Inputs with each credential fact extended by the HMAC of its key."""
         found = dict(inputs)
         if not any(fact in found for fact in KEYED_FACTS.values()):
             return found
@@ -94,6 +101,7 @@ class Credentials:
         return found
 
     def located(self, inputs: Mapping[str, Input]) -> dict[str, Input]:
+        """Inputs with the cluster fact extended by a stale node inventory."""
         found = dict(inputs)
         stale = placement.stale_inventory(self.deployment.directory)
         if stale is not None and "cluster" in found:
@@ -108,6 +116,7 @@ class Credentials:
         return live is not None and live["metadata"].get("uid") == self.deployment.env[FLEET_UID]
 
     def recorded_credential(self) -> dict[str, str] | None:
+        """Salt and HMACs recorded in the run directory, or None."""
         path = self.deployment.directory / CREDENTIAL_FILE
         if not path.is_file():
             return None
@@ -125,6 +134,7 @@ class Credentials:
         return {field: found[field] for field in ("salt", *fields)}
 
     def key_hmacs(self, *, observe: bool) -> dict[str, str]:
+        """HMAC of each credential, recorded or taken by a new key-check Job."""
         recorded = self.recorded_credential()
         if not observe:
             return {
@@ -143,6 +153,7 @@ class Credentials:
         return digests
 
     def save_credential(self) -> None:
+        """Write the salt and HMACs to the run directory once it holds a run record."""
         if (
             self._credential is None
             or not (self.deployment.directory / run_record.RECORD).is_file()
@@ -156,6 +167,7 @@ class Credentials:
         os.replace(pending, path)
 
     def _key_check(self, salt: str) -> dict[str, str]:
+        """HMACs reported by a key-check Job that runs under the salt."""
         cluster = self.deployment.cluster()
         name = kubernetes_objects.job_name(
             KEY_CHECK, self.deployment.env[FLEET_UID], KEY_CHECK, "", 0, 0

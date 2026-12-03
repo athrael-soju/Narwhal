@@ -1,3 +1,5 @@
+"""Tests for engine-held roles, stale handoffs and the restore of recorded roles."""
+
 from __future__ import annotations
 
 import httpx
@@ -17,6 +19,8 @@ P, D = "http://p:8000", "http://d:8000"
 
 
 class HeldRoles(EngineHeldRoles):
+    """Role switcher that keeps roles in memory and fails for broken engines."""
+
     def __init__(self, roles: dict[str, Role] | None = None, broken: tuple[str, ...] = ()):
         super().__init__()
         self.roles = dict(roles or {})
@@ -24,6 +28,7 @@ class HeldRoles(EngineHeldRoles):
         self.switches: list[tuple[str, Role]] = []
 
     async def change_role(self, client, base, role, launch) -> bool:
+        """Set the role of an engine and record the switch."""
         if base in self.broken:
             raise httpx.ConnectError(f"{base} down")
         if self.roles.get(base) is role:
@@ -33,6 +38,7 @@ class HeldRoles(EngineHeldRoles):
         return True
 
     async def role(self, client, base):
+        """Role held for an engine."""
         if base in self.broken:
             raise httpx.ConnectError(f"{base} down")
         return self.roles.get(base)

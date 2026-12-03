@@ -1,3 +1,5 @@
+"""Run record of a run directory: its file, lock, digest keying and validation."""
+
 from __future__ import annotations
 
 import contextlib
@@ -49,6 +51,8 @@ JOB = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
 
 
 class RunLocked(RuntimeError):
+    """Refusal to use a run directory held by another runner."""
+
     def __init__(self, directory: Path, owner: Mapping[str, Any] | None, detail: str) -> None:
         self.directory = directory
         self.owner = owner
@@ -57,20 +61,24 @@ class RunLocked(RuntimeError):
 
 
 def salt(directory: Path) -> bytes:
+    """Secret salt of a run directory, created when missing."""
     secret = salt_file(directory / SALT)
     assert secret is not None
     return secret
 
 
 def find_salt(directory: Path) -> bytes | None:
+    """Secret salt of a run directory, or None when it has none."""
     return salt_file(directory / SALT, create=False)
 
 
 def keyed(secret: bytes, digest: str) -> str:
+    """Keyed form of a digest under the salt of a run."""
     return keyed_digest(secret, digest)
 
 
 def key_digests(record: dict[str, Any], secret: bytes, inputs: Container[str]) -> None:
+    """Replace the plain input and output digests of a record with keyed digests."""
     for value in record.get("inputs", {}).values():
         if _digest(value["digest"]):
             value["digest"] = keyed(secret, value["digest"])
@@ -93,10 +101,12 @@ def key_digests(record: dict[str, Any], secret: bytes, inputs: Container[str]) -
 
 
 def key(stage: str, instance: str) -> str:
+    """Record key of a stage or fact instance."""
     return f"{stage}[{instance}]" if instance else stage
 
 
 def owner() -> dict[str, Any]:
+    """Identity of the current process as the owner of a run lock."""
     pid = os.getpid()
     return {
         "pid": pid,
@@ -109,6 +119,7 @@ def owner() -> dict[str, Any]:
 
 
 def owner_running(recorded: Mapping[str, Any]) -> bool:
+    """Whether the recorded owner of a lock still runs on this host."""
     if recorded["hostname"] != socket.gethostname() or recorded["boot_id"] != processes.boot_id():
         return False
     try:
@@ -119,6 +130,7 @@ def owner_running(recorded: Mapping[str, Any]) -> bool:
 
 
 def describe(recorded: Mapping[str, Any]) -> str:
+    """Lock owner as text for a message."""
     return (
         f"pid {recorded['pid']} of {recorded['user']} on {recorded['hostname']} "
         f"({' '.join(recorded['argv'])})"
@@ -127,6 +139,7 @@ def describe(recorded: Mapping[str, Any]) -> str:
 
 @contextlib.contextmanager
 def locked(directory: Path) -> Iterator[None]:
+    """Hold the exclusive lock of a run directory."""
     descriptor = os.open(directory / LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         try:
@@ -151,6 +164,7 @@ def _holder(directory: Path) -> Mapping[str, Any] | None:
 
 
 def read(directory: Path) -> dict[str, Any]:
+    """Run record of a directory, validated at the current schema version."""
     path = directory / RECORD
     try:
         document = json.loads(path.read_text())
@@ -176,6 +190,7 @@ def read(directory: Path) -> dict[str, Any]:
 
 
 def write(directory: Path, body: dict[str, Any]) -> None:
+    """Validate a run record and write it with keyed digests."""
     if not _keyed_body(body):
         key_digests(body, salt(directory), set(body.get("inputs", {})))
     validate(body, directory / RECORD)
@@ -246,6 +261,7 @@ _OWNER = ("pid", "boot_id", "start_ticks", "hostname", "user", "argv")
 
 
 def validate(body: Mapping[str, Any], path: Path) -> None:
+    """Check the fields and values of a run record body."""
     keyed_digests = True
 
     def check(condition: bool, message: str) -> None:

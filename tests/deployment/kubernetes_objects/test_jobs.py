@@ -1,3 +1,5 @@
+"""Tests for the returned files, failure causes and pod states of gate Jobs."""
+
 from __future__ import annotations
 
 import base64
@@ -11,6 +13,7 @@ from narwhal.deployment.kubernetes import jobs
 
 
 def returned(files: dict[str, bytes], manifest: dict | None = None) -> str:
+    """Job log that returns the files, with their manifest or the given one."""
     lines = [
         f"narwhal-file {name} {base64.b64encode(data).decode()}" for name, data in files.items()
     ]
@@ -147,6 +150,7 @@ def test_on_state_returns_the_volume_path_of_a_container_path():
 
 
 def pod(phase: str = "Running", **status) -> dict:
+    """Pod in a phase with extra status fields."""
     return {
         "metadata": {"name": "p", "uid": "u"},
         "spec": {"nodeName": "n"},
@@ -155,6 +159,7 @@ def pod(phase: str = "Running", **status) -> dict:
 
 
 def disruption(status: str = "True") -> dict:
+    """DisruptionTarget condition of a preempted pod."""
     return {"type": "DisruptionTarget", "status": status, "reason": "PreemptionByScheduler"}
 
 
@@ -175,10 +180,12 @@ def test_disrupted_names_why_the_cluster_ended_a_pod(found, cause):
 
 
 def waiting(reason: str) -> dict:
+    """Status of a gate container that waits for a reason."""
     return {"name": "gate", "state": {"waiting": {"reason": reason, "message": "m"}}}
 
 
 def unscheduled(message: str) -> dict:
+    """PodScheduled condition of an unschedulable pod."""
     return {
         "type": "PodScheduled",
         "status": "False",
@@ -226,6 +233,7 @@ def test_refused_check_reads_the_runtime_check_container(state, cause):
 
 
 def stamped(spec: dict, inputs: dict | None = None) -> dict:
+    """Job stamped with the digest of a spec and its inputs."""
     return jobs.stamp({"metadata": {"labels": {"a": "b"}}, "spec": spec}, inputs)
 
 

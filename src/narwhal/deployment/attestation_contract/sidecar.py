@@ -1,3 +1,5 @@
+"""Attestation sidecar of an engine: serving its document and verifying it against the engine."""
+
 from __future__ import annotations
 
 import asyncio
@@ -68,6 +70,7 @@ POD_LAUNCH = "launch"
 
 
 def residency_arguments(plan: dict, checked: dict) -> list[str]:
+    """Sidecar arguments for KV events, when the checked engine has prefix caching and KV events."""
     events = plan.get("kv_events")
     if events is None or not checked.get("prefix_caching") or not checked.get("kv_events"):
         return []
@@ -76,6 +79,7 @@ def residency_arguments(plan: dict, checked: dict) -> list[str]:
 
 
 def attestation_url(plan: dict) -> tuple[SplitResult, str, int]:
+    """Sidecar attestation URL of the plan's engine, with its host and port."""
     role = plan.get("role", "")
     if not re.fullmatch(r"engine-[1-9][0-9]*", role):
         raise ValueError("Serving plan has an invalid engine role")
@@ -88,6 +92,7 @@ def attestation_url(plan: dict) -> tuple[SplitResult, str, int]:
 
 
 def require_live_process_start(run: Path, plan: dict, process_start: float) -> None:
+    """Check that the engine still reports the process start captured by its attestation."""
     reader = engine_backend(plan.get("engine")).identity
     live = asyncio.run(
         fetch_engine_identity(plan["endpoint"], headers=launch_headers(run, plan), reader=reader)
@@ -101,6 +106,7 @@ def require_live_process_start(run: Path, plan: dict, process_start: float) -> N
 
 
 def _unnamed(host: str) -> bool:
+    """Whether a host is a loopback or wildcard address."""
     try:
         address = ipaddress.ip_address(host.strip("[]"))
     except ValueError:
@@ -111,6 +117,7 @@ def _unnamed(host: str) -> bool:
 def hca_arguments(
     run: Path, plan: dict, engine: PodEngine | None = None, host: str = ""
 ) -> list[str]:
+    """Sidecar arguments that name the HCA of an engine sending KV over RDMA."""
     path = run / env_file_name(plan)
     if not env_matches(run, plan):
         raise ValueError(f"{path.name} differs from the serving plan; prepare a fresh launch")
@@ -138,6 +145,7 @@ def hca_arguments(
 
 
 def engine_ready(run: Path, plan: dict) -> bool:
+    """Whether the engine answers /health."""
     try:
         with httpx.Client(timeout=5, headers=launch_headers(run, plan)) as client:
             return client.get(plan["endpoint"].rstrip("/") + "/health").status_code == 200
@@ -146,6 +154,7 @@ def engine_ready(run: Path, plan: dict) -> bool:
 
 
 def checked_pod(run: Path) -> dict:
+    """Runtime check of this pod, bound to the launch plan run by the pod."""
     hooks = pod_path(pod_steps.HOOKS) / "launch.json"
     if digest(run / "launch.json") != digest(hooks):
         raise ValueError(f"{run} holds another launch plan than the {hooks} this pod runs")
@@ -160,6 +169,8 @@ def checked_pod(run: Path) -> dict:
 
 
 class _Waiting:
+    """Wait between polls that prints each new reason once."""
+
     def __init__(self) -> None:
         self.reported = ""
 
@@ -171,6 +182,8 @@ class _Waiting:
 
 
 class EvidenceServer:
+    """HTTP server for the pod evidence while the sidecar waits for the engine."""
+
     def __init__(
         self, host: str, port: int, pod_evidence: Path, headers: Mapping[str, str] | None
     ) -> None:
@@ -211,12 +224,14 @@ class EvidenceServer:
         self.stop()
 
     def stop(self) -> None:
+        """Stop the server and close its socket."""
         if self.thread.is_alive():
             self.server.shutdown()
         self.server.server_close()
 
 
 def await_launch(run: Path, pod_evidence: Path) -> Path:
+    """Wait for the check of the pod's records and write the launch directory of the pod."""
     plan = read_json(run / "launch.json")
     require_pod_evidence(plan, pod_evidence)
     wait = _Waiting()
@@ -252,6 +267,7 @@ def await_launch(run: Path, pod_evidence: Path) -> Path:
 
 
 def unreachable(error: PodIdentityError) -> bool:
+    """Whether a pod identity error came from an API server that may answer later."""
     cause = error.__cause__
     if isinstance(cause, urllib.error.HTTPError):
         return cause.code == 429 or cause.code >= 500
@@ -259,6 +275,7 @@ def unreachable(error: PodIdentityError) -> bool:
 
 
 def await_pod_engine(run: Path, plan: dict) -> PodEngine:
+    """Wait until the engine of the pod runs and answers /health."""
     wait = _Waiting()
     while True:
         try:
@@ -277,6 +294,7 @@ def await_pod_engine(run: Path, plan: dict) -> PodEngine:
 
 
 def pod_attempt(run: Path, plan: dict, pod_evidence: Path) -> tuple[Path, PodEngine]:
+    """Published attempt of the pod's engine, captured first when none exists."""
     engine = await_pod_engine(run, plan)
     home = engine_home(pod_evidence, engine.identity.container_id)
     if not (home / PUBLISHED).exists():
@@ -295,6 +313,7 @@ def pod_attempt(run: Path, plan: dict, pod_evidence: Path) -> tuple[Path, PodEng
 
 
 def hold(run: Path, engine: PodEngine) -> None:
+    """Wait for a new engine container after a refused attestation."""
     print(
         f"narwhal-attest: published no attestation of engine container "
         f"{engine.identity.container_id}; waiting for a new engine container",
@@ -310,6 +329,7 @@ def hold(run: Path, engine: PodEngine) -> None:
 
 
 def serve(run: Path, pod_evidence: Path | None = None) -> int:
+    """Serve the attestation document of an engine once it matches the current evidence."""
     plan = read_json(run / "launch.json")
     backend = engine_backend(plan.get("engine"))
     evidence: Callable[[], dict] | None = None
@@ -369,6 +389,7 @@ def serve(run: Path, pod_evidence: Path | None = None) -> int:
 
 
 def pod_verification(pod_evidence: Path, checked: dict) -> tuple[Path, dict]:
+    """Evidence directory and identity record of the live engine container of the checked pod."""
     recorded = [
         read_json(published_attempt(published.parent) / IDENTITY_RECORD)
         for published in sorted((pod_evidence / CONTAINERS).glob(f"*/{PUBLISHED}"))
@@ -403,6 +424,7 @@ def pod_verification(pod_evidence: Path, checked: dict) -> tuple[Path, dict]:
 
 
 def verify(run: Path, pod_evidence: Path | None = None, into: Path | None = None) -> Path:
+    """Check the running sidecar against the live engine and return the directory of the check."""
     plan = read_json(run / "launch.json")
     recorded = None
     if require_pod_evidence(plan, pod_evidence):
@@ -448,6 +470,7 @@ def verify(run: Path, pod_evidence: Path | None = None, into: Path | None = None
 
 
 def pod_failures(payload: dict, recorded: dict) -> list[str]:
+    """Mismatches between the attestation of a sidecar and the recorded engine container."""
     failures = []
     launch = attested_launch(payload)
     if launch.get("image_id") != recorded["image_id"]:

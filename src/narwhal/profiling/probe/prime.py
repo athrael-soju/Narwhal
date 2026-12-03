@@ -1,3 +1,5 @@
+"""Warm-up requests sent before a sweep phase."""
+
 from __future__ import annotations
 
 import httpx
@@ -19,6 +21,7 @@ async def prime_engine(
     chars_per_token: float = 3.8,
     observation_timeout_s: float | None = None,
 ) -> None:
+    """Send discarded warm-up requests to an engine."""
     if requests < 1:
         return
     prompt, _ = await make_prompt(

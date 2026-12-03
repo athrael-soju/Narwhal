@@ -1,3 +1,5 @@
+"""Deployment status document built from a run record."""
+
 from __future__ import annotations
 
 import json
@@ -28,6 +30,7 @@ def _measured(entry: Mapping[str, Any]) -> float | None:
 
 
 def slo(record: Mapping[str, Any], directory: Path) -> dict[str, Any] | None:
+    """SLO targets and their origin, from the passed fleet-limits stage."""
     entry = next(
         (
             entry
@@ -62,6 +65,7 @@ def build(
     previous: Mapping[str, Any] | None = None,
     engine_nodes: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    """Deployment status document of a run, up to its last stage."""
     covered = set(order[: order.index(last_stage) + 1])
     entries = [entry for entry in record["stages"].values() if entry["stage"] in covered]
     stages = [

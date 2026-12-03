@@ -1,3 +1,5 @@
+"""Shell for the fabric tests that runs each command as a Job on a node."""
+
 from __future__ import annotations
 
 import shlex
@@ -23,12 +25,15 @@ if TYPE_CHECKING:
 
 
 def model_config(deployment: KubernetesDeployment, role: str) -> bytes:
+    """Model config.json of an engine, as read by discover."""
     return (
         deployment.recorded("discover") / "inspection" / role / "model-config.json"
     ).read_bytes()
 
 
 class JobShell:
+    """Shell that runs fabric scripts and samples as Jobs on the engine nodes."""
+
     def __init__(
         self,
         deployment: KubernetesDeployment,
@@ -75,6 +80,7 @@ class JobShell:
         payload: Path | None = None,
         reason: str | None = None,
     ) -> str:
+        """Run a script as a Job on a node and return its output."""
         del stage, operation, payload, reason
         context = self.context
         if context is None:
@@ -82,6 +88,7 @@ class JobShell:
         return self.deployment.gates.gate(context, self._gate(host, script)).output
 
     def sample(self, plan: fabric.Fabric, where: str, sample: fabric.Sample) -> bytes:
+        """Run one fabric sample as a server Job and a client Job and return the client report."""
         context = self._context()
         deployment = self.deployment
         for host in (sample.source.host, sample.destination.host):

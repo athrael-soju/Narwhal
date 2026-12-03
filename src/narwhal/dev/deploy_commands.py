@@ -1,3 +1,5 @@
+"""The `narwhal deploy` actions of the local target."""
+
 from __future__ import annotations
 
 import argparse
@@ -20,6 +22,7 @@ from . import target as local_target
 
 
 def local_command(args: argparse.Namespace) -> int:
+    """Run a `narwhal deploy` action on the local target and return its exit status."""
     directory = (args.run or local_target.DEFAULT_RUN).expanduser().absolute()
     try:
         if args.action == "init":

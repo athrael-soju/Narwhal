@@ -1,3 +1,5 @@
+"""Tests for stage time limits, interruption and supervised stage commands."""
+
 from __future__ import annotations
 
 import json

@@ -1,3 +1,5 @@
+"""Progress metrics served by a Narwhal tool while its operation runs."""
+
 from __future__ import annotations
 
 import contextlib
@@ -14,6 +16,8 @@ METRICS_URL_ENV = "NARWHAL_TOOL_METRICS_URL"
 
 
 class ToolActivity:
+    """Operation, engines in use and step progress of a running Narwhal tool."""
+
     def __init__(self, operation: str) -> None:
         self.operation = operation
         self._lock = threading.Lock()
@@ -23,20 +27,24 @@ class ToolActivity:
         self._count: Callable[[], int] | None = None
 
     def use(self, iids: Iterable[str]) -> None:
+        """Set the engines that receive the requests of the operation."""
         with self._lock:
             self._engines = frozenset(iids)
 
     def plan(self, total: int, count: Callable[[], int] | None = None) -> None:
+        """Set the number of planned steps and reset the completed steps."""
         with self._lock:
             self._total = total
             self._completed = 0
             self._count = count
 
     def advance(self, steps: int = 1) -> None:
+        """Add completed steps to the progress."""
         with self._lock:
             self._completed += steps
 
     def freeze(self) -> None:
+        """Fix the completed steps at the latest reading of the shared count."""
         completed, _ = self._progress()
         with self._lock:
             self._count = None
@@ -51,6 +59,7 @@ class ToolActivity:
         return completed, total
 
     def render(self) -> str:
+        """Prometheus exposition text of the operation, its engines and its progress."""
         with self._lock:
             engines = sorted(self._engines)
         completed, total = self._progress()
@@ -85,6 +94,7 @@ class ToolActivity:
 
 
 def listen_address(url: str, source: str = METRICS_URL_ENV) -> tuple[str, int]:
+    """Host and port of a tool metrics URL."""
     try:
         parsed = urlsplit(url)
         port = parsed.port
@@ -114,6 +124,7 @@ class _Server6(_Server):
 
 @contextlib.contextmanager
 def serve_tool_metrics(activity: ToolActivity, url: str | None) -> Iterator[None]:
+    """Serve the activity at /metrics on the URL while the block runs."""
     if not url:
         yield
         return

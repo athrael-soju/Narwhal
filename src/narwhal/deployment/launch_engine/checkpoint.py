@@ -1,3 +1,5 @@
+"""Checkpoint manifest and file digests of a model directory."""
+
 from __future__ import annotations
 
 import hashlib
@@ -12,12 +14,14 @@ FAILURE = "Checkpoint inspection failed: "
 
 
 def json_digest(value: object) -> str:
+    """SHA-256 of a value in canonical JSON."""
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
 
 
 def file_status(relative: str, info: os.stat_result) -> list:
+    """Size, inode and timestamps that identify one version of a file."""
     return [relative, info.st_size, info.st_ino, info.st_mtime_ns, info.st_ctime_ns]
 
 
@@ -66,6 +70,7 @@ def _inside_mount(root: Path, parts: tuple[str, ...]) -> bool:
         if path.is_symlink():
             links += 1
             target = os.readlink(path)
+            # Linux follows at most 40 symbolic links in one path.
             if links > 40 or os.path.isabs(target):
                 return False
             resolved.pop()
@@ -74,6 +79,7 @@ def _inside_mount(root: Path, parts: tuple[str, ...]) -> bool:
 
 
 def hash_regular_file(path: Path, relative: str) -> tuple[str, list]:
+    """SHA-256 and status of a file that stayed unchanged while it was read."""
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as source:
         before = os.fstat(source.fileno())
@@ -90,6 +96,7 @@ def hash_regular_file(path: Path, relative: str) -> tuple[str, list]:
 
 
 def inspect_checkpoint(root: Path, *, contained: bool = True) -> dict:
+    """Manifest of a model directory with the digest of every file."""
     files = []
     statuses = []
     for relative, path in _files(root, contained=contained):
@@ -108,12 +115,14 @@ def inspect_checkpoint(root: Path, *, contained: bool = True) -> dict:
 
 
 def checkpoint_status(root: Path, *, contained: bool = True) -> str:
+    """Digest of the file statuses of a model directory."""
     return json_digest(
         [file_status(relative, path.stat()) for relative, path in _files(root, contained=contained)]
     )
 
 
 def main() -> int:
+    """Print the checkpoint manifest of the model directory named on standard input."""
     try:
         inputs = json.load(sys.stdin)
         result = inspect_checkpoint(

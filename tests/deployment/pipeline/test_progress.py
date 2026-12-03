@@ -1,3 +1,5 @@
+"""Tests for the progress views and printed summaries of the deploy commands."""
+
 from __future__ import annotations
 
 import io
@@ -17,14 +19,17 @@ pytestmark = pytest.mark.usefixtures("rich_loaded")
 
 @pytest.fixture
 def screen():
+    """Console of 120 by 60 characters that writes to a string."""
     return Console(file=io.StringIO(), width=120, height=60, color_system=None)
 
 
 def shown(console):
+    """Text printed on a console so far."""
     return console.file.getvalue()
 
 
 def view(console, **options):
+    """Run view that redraws only on request."""
     return progress.View(console, refresh_per_second=0, **options)
 
 
@@ -227,6 +232,7 @@ def test_view_estimates_a_stage_from_its_earlier_attempts(screen):
 
 
 def plan_rows(*decisions):
+    """Plan rows of the given decisions."""
     return [
         {
             "stage": d.key,

@@ -1,3 +1,5 @@
+"""Schema of the image, release, router, SLO, measurement and timeout sections of a NarwhalFleet."""
+
 from __future__ import annotations
 
 from ....profiling.calibration import MIN_SAMPLES_PER_GROUP

@@ -1,3 +1,5 @@
+"""Names, images and digests of the fake cluster in the fleet fixtures and reference layouts."""
+
 NAMESPACE = "fleet"
 NODES = {"engine-1": "gpu-a", "engine-2": "gpu-b"}
 IMAGE = "registry.example/engine@sha256:" + "e" * 64

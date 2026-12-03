@@ -1,3 +1,5 @@
+"""Validation and adjustment of the launch record of each engine."""
+
 from __future__ import annotations
 
 import copy
@@ -11,6 +13,7 @@ from narwhal.deployment.launch_engine.plan import check_shared_memory, gpu_trans
 
 
 def selected_launch(document: dict, role: str, env: dict[str, str]) -> dict:
+    """Validated launch record of one engine role from the launch config."""
     if document.get("schema") != "narwhal.engine-launch" or document.get("schema_version") != 1:
         raise ValueError("Launch config requires narwhal.engine-launch schema version 1")
     if role not in document.get("engines", {}):
@@ -110,6 +113,7 @@ def selected_launch(document: dict, role: str, env: dict[str, str]) -> dict:
 
 
 def expose_colocated_gpus(launches: dict[str, dict], hosts: list[list[str]]) -> None:
+    """Make the GPUs of the other CUDA engines on a host visible to each of them."""
     for roles in hosts:
         cuda = [
             role
@@ -127,6 +131,7 @@ def expose_colocated_gpus(launches: dict[str, dict], hosts: list[list[str]]) -> 
 
 
 def select_intra_host_transport(launches: dict[str, dict], hosts: list[list[str]]) -> None:
+    """Add the backend's intra-host environment when all engines share one host and NVLink."""
     groups = [found for roles in hosts if (found := [role for role in roles if role in launches])]
     if len(groups) != 1:
         return
@@ -150,6 +155,7 @@ def select_intra_host_transport(launches: dict[str, dict], hosts: list[list[str]
 
 
 def load_launches(path: Path, roles: list[str], envs: dict[str, dict[str, str]]) -> dict[str, dict]:
+    """Validated launch records of the given roles, read from the launch config."""
     if not path.is_file():
         raise ValueError("NARWHAL_LAUNCH_CONFIG must select the supplied per-engine launch file")
     document = json.loads(path.read_text())
@@ -157,6 +163,7 @@ def load_launches(path: Path, roles: list[str], envs: dict[str, dict[str, str]])
 
 
 def profiling_limits(launches: dict[str, dict], fleet: dict) -> dict:
+    """Profiling limits document with the sequence limit of each engine."""
     limits = {}
     for role, record in launches.items():
         runtime = record.get("runtime", {})
@@ -171,6 +178,7 @@ def profiling_limits(launches: dict[str, dict], fleet: dict) -> dict:
 
 
 def check_hardware(fleet: dict, launches: dict[str, dict]) -> None:
+    """Check that the hardware section of the fleet matches every launch record."""
     hardware = fleet.get("hardware") or {}
     for role, record in launches.items():
         declared = {

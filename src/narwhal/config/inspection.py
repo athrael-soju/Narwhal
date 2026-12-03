@@ -1,3 +1,5 @@
+"""Effective configuration document of a fleet file."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -9,6 +11,7 @@ from .serialization import document
 
 
 def inspect_config(config: FleetConfig, source: str | Path) -> dict[str, Any]:
+    """Effective configuration of a fleet file: settings, derived limits and artifact paths."""
     settings = document(config)
     for engine in settings["engines"]:
         engine.setdefault("pin", False)

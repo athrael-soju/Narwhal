@@ -1,3 +1,5 @@
+"""HAProxy configuration of the load balancer in front of the router pair."""
+
 from __future__ import annotations
 
 import json
@@ -18,10 +20,12 @@ SERVING_ROUTES = _serving_routes()
 
 
 def shipped() -> str:
+    """HAProxy configuration shipped with the package."""
     return resources.files(__package__).joinpath(CONFIG).read_text()
 
 
 def route_rules() -> str:
+    """HAProxy rules that deny every request outside the serving routes."""
     lines = []
     methods = sorted({method for method, _ in SERVING_ROUTES})
     for method in methods:
@@ -34,6 +38,7 @@ def route_rules() -> str:
 
 
 def render(text: str, bind: str, routers: tuple[str, str]) -> str:
+    """HAProxy configuration with the bind address, router addresses and route rules filled in."""
     for name, address in zip(("A", "B"), routers, strict=True):
         placeholder = f"ROUTER_{name}_ADDRESS:8000"
         if text.count(placeholder) != 1:

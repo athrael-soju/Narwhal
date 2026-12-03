@@ -1,3 +1,5 @@
+"""Tests for the residency index, its change history and cached prefix lengths."""
+
 from __future__ import annotations
 
 import pytest
@@ -12,10 +14,12 @@ IDS = block_identities(NAMESPACE, TOKENS, 2)
 
 
 def store(hashes=(11, 12), tokens=TOKENS, size=2, **fields) -> StoredBlocks:
+    """Stored event of two blocks of two tokens."""
     return StoredBlocks(tuple(hashes), fields.pop("parent", None), tuple(tokens), size, **fields)
 
 
 def index(*batches, **options) -> ResidencyIndex:
+    """Residency index with one batch of events applied for each sequence."""
     found = ResidencyIndex("m", "t", **options)
     for sequence, events in enumerate(batches):
         found.apply(sequence, events)
@@ -23,6 +27,7 @@ def index(*batches, **options) -> ResidencyIndex:
 
 
 def resident(found: ResidencyIndex) -> list[str]:
+    """Resident identities in the snapshot of an index."""
     return [i for group in found.snapshot()["groups"] for i in group["identities"]]
 
 

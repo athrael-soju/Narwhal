@@ -1,3 +1,5 @@
+"""Run directories of the fleets on the state volume."""
+
 from __future__ import annotations
 
 import contextlib
@@ -18,10 +20,12 @@ RUNS = "runs"
 
 
 def run_directory(state: Path, namespace: str, uid: str) -> Path:
+    """Run directory of a fleet on the state volume."""
     return state / RUNS / namespace / uid
 
 
 def read_record(directory: Path) -> dict[str, Any] | None:
+    """Run record of a directory, or None when it is absent or unreadable."""
     try:
         return run_record.read(directory) if (directory / run_record.RECORD).is_file() else None
     except (OSError, ValueError) as exc:
@@ -30,6 +34,7 @@ def read_record(directory: Path) -> dict[str, Any] | None:
 
 
 def read_private(path: Path) -> dict[str, Any] | None:
+    """JSON object of a regular file owned by this user, or None."""
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except FileNotFoundError:
@@ -58,6 +63,7 @@ _UID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 def prune_runs(
     state: Path, namespace: str, keep: str, retain: int, source: str | None = None
 ) -> list[str]:
+    """Delete the oldest run directories of earlier fleets and return the UIDs kept."""
     parent = state / RUNS / namespace
     found = []
     for path in parent.iterdir() if parent.is_dir() else ():
@@ -87,11 +93,13 @@ def _prune_work_tree(tree: Path) -> None:
 
 
 def write_private(directory: Path, name: str, document: Mapping[str, Any]) -> None:
+    """Write a JSON document into a checked run directory."""
     check_directory(directory)
     stages.write_evidence(directory / name, dict(document))
 
 
 def private_dirs(path: Path) -> None:
+    """Create the missing directories of a path with mode 0700."""
     missing = []
     while not path.exists():
         missing.append(path)

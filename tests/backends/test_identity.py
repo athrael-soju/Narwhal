@@ -1,3 +1,5 @@
+"""Tests for the identity readers and KV leases of each backend."""
+
 from __future__ import annotations
 
 import json
@@ -11,10 +13,12 @@ METRICS = "# HELP process_start_time_seconds Start.\nprocess_start_time_seconds 
 
 
 def identity(name):
+    """Identity reader of a backend."""
     return load(name).identity
 
 
 def attestation(*args, **launch):
+    """Attestation payload with launch arguments."""
     return {"launch": {"args": list(args), **launch}}
 
 
@@ -52,6 +56,7 @@ def test_parse_process_start_rejects_a_missing_or_invalid_start(metrics):
 
 
 def nixl_launch(lease=None, connector="NixlConnector", flag="--kv-transfer-config"):
+    """Attestation of a vLLM launch with a NIXL connector configuration."""
     extra = {} if lease is None else {"kv_lease_duration": lease}
     config = json.dumps({"kv_connector": connector, "kv_connector_extra_config": extra})
     return attestation(flag + config) if flag.endswith("=") else attestation(flag, config)
@@ -115,6 +120,7 @@ async def test_host_start_identity_requires_the_process_start_from_the_host(engi
 
 
 def trtllm_launch(transceiver, *args):
+    """Attestation of a TensorRT-LLM launch with a transceiver configuration."""
     config = json.dumps({"cache_transceiver_config": transceiver})
     return attestation(*args, config_files={"engine.json": config})
 

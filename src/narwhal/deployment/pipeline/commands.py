@@ -1,3 +1,5 @@
+"""Stage time limits, remote command errors and interruption of running commands."""
+
 from __future__ import annotations
 
 import math
@@ -47,6 +49,7 @@ MIN_STAGE_LIMIT_S = 0.001
 
 
 def stage_limit(env: Mapping[str, str], stage: str) -> float:
+    """Time limit of a stage in seconds, from the environment or the default."""
     default = STAGE_LIMITS[stage]
     for name in (
         "NARWHAL_STAGE_" + re.sub(r"[^A-Z0-9]", "_", stage.upper()) + "_TIMEOUT_SECONDS",
@@ -64,6 +67,8 @@ def stage_limit(env: Mapping[str, str], stage: str) -> float:
 
 
 class RemoteError(RuntimeError):
+    """Failure of a remote operation on a host, with its log."""
+
     def __init__(self, host: str, stage: str, operation: str, log: Path, cause: str = ""):
         self.stage = stage
         self.context = {"host": host, "operation": operation, "log": str(log)}
@@ -71,6 +76,8 @@ class RemoteError(RuntimeError):
 
 
 class RemoteTimeout(TimeoutError):
+    """Remote operation that exceeded the time limit of its stage."""
+
     def __init__(self, host: str, stage: str, operation: str, log: Path, limit: float):
         self.stage = stage
         self.context = {
@@ -85,10 +92,14 @@ class RemoteTimeout(TimeoutError):
 
 
 class CommandCancelled(KeyboardInterrupt):
+    """Interruption of a running remote command."""
+
     pass
 
 
 class Interruption:
+    """Interrupt request for the remote commands of one task."""
+
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._pending = False
@@ -96,6 +107,7 @@ class Interruption:
         self._hit: set[str] = set()
 
     def interrupt(self) -> None:
+        """Interrupt the running commands, or the next command to start when none is running."""
         with self._lock:
             if not self._running:
                 self._pending = True
@@ -132,12 +144,14 @@ _THREAD = threading.local()
 
 
 def current_interruption() -> Interruption | None:
+    """Interruption that covers the current thread, if any."""
     found: Interruption | None = getattr(_THREAD, "interruption", None)
     return found
 
 
 @contextmanager
 def interruptible(interruption: Interruption | None) -> Iterator[None]:
+    """Place the commands of the current thread under an interruption."""
     previous = current_interruption()
     _THREAD.interruption = interruption
     try:
@@ -147,6 +161,8 @@ def interruptible(interruption: Interruption | None) -> Iterator[None]:
 
 
 class Shell(Protocol):
+    """Runner of scripts on the hosts of a fleet."""
+
     def run(
         self,
         host: Host,
@@ -156,4 +172,6 @@ class Shell(Protocol):
         *,
         payload: Path | None = None,
         reason: str | None = None,
-    ) -> str: ...
+    ) -> str:
+        """Run a script on a host for a stage and return its output."""
+        ...

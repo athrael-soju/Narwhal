@@ -1,3 +1,5 @@
+"""Identity and KV transfer timeout of a TensorRT-LLM engine."""
+
 from __future__ import annotations
 
 import json
@@ -20,6 +22,7 @@ DEFAULT_TRANSFER_TIMEOUT_MS = 60000
 
 
 def transfer_timeout_ms(config: str) -> int | None:
+    """KV transfer timeout in an engine configuration file."""
     try:
         document = json.loads(config)
     except ValueError:
@@ -34,6 +37,8 @@ def transfer_timeout_ms(config: str) -> int | None:
 
 
 class TrtllmIdentity(HostStartReader):
+    """Identity reader of a TensorRT-LLM engine."""
+
     engine_name = "TensorRT-LLM"
     contract_fields = frozenset(EngineContract().fields()) - {
         "connector_version",
@@ -49,9 +54,11 @@ class TrtllmIdentity(HostStartReader):
     async def version(
         self, client: httpx.AsyncClient, base: str, headers: Mapping[str, str] | None = None
     ) -> str:
+        """Version reported by the engine."""
         return await read_string(client, base, VERSION_PATH, "version", headers)
 
     def kv_lease(self, attestation: Any) -> int | None:
+        """KV lease in seconds from the transfer timeout of the attested configuration."""
         files = attested_launch(attestation).get("config_files")
         if not isinstance(files, dict) or not files:
             return None

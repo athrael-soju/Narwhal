@@ -1,3 +1,5 @@
+"""Tests for the deployment status document and its metrics."""
+
 from __future__ import annotations
 
 import json
@@ -10,6 +12,7 @@ from narwhal.observability.metrics.exposition import parse, values
 
 @pytest.fixture
 def status() -> dict:
+    """Deployment status with valid and invalid timestamps, two stages and two engines."""
     return {
         "schema": "narwhal.deployment-status",
         "schema_version": 1,

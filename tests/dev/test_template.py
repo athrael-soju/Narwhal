@@ -1,3 +1,5 @@
+"""Tests for the host checks of a template that launches its engines."""
+
 from __future__ import annotations
 
 import copy
@@ -17,6 +19,7 @@ A, B = "GPU-a", "GPU-b"
 
 @pytest.fixture
 def launched_template(model_bytes, port_base):
+    """Template that launches its engines, with the test model, tokenizer and free ports."""
     spec = copy.deepcopy(template.default_template())
     spec["model"].update(filename="tiny.gguf", sha256=sha256(model_bytes))
     spec["model"]["tokenizer_sha256"] = {"config.json": sha256(TOKENIZER)}
@@ -35,6 +38,7 @@ def launched_template(model_bytes, port_base):
 
 @pytest.fixture
 def gpus(fp):
+    """Register the GPUs that nvidia-smi lists, each with its used and total memory."""
 
     def register(*rows, returncode=0):
         names = "".join(f"{name}, {uuid}\n" for name, uuid, *_ in rows)
@@ -49,6 +53,7 @@ def gpus(fp):
 
 @pytest.fixture
 def materialize(tmp_path, launched_template, model_bytes, fp):
+    """Write a launched-engine instance in the test run directory."""
     fp.register([sys.executable, "-c", fp.any()], occurrences=2)
     model = tmp_path / "model" / "tiny.gguf"
     model.parent.mkdir()

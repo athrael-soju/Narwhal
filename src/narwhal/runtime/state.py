@@ -1,3 +1,5 @@
+"""Handoff document of the router state: snapshot, signature, validation, storage and restore."""
+
 from __future__ import annotations
 
 import asyncio
@@ -47,6 +49,8 @@ HANDOFF_COUNTERS = (
 
 @dataclass
 class HandoffReport:
+    """Result of applying a handoff: whether it applied, the reason and the state restored."""
+
     applied: bool
     why: str = ""
     gap_s: float | None = None
@@ -62,6 +66,7 @@ class HandoffReport:
 
 
 def snapshot(router: NarwhalRouter) -> dict[str, Any]:
+    """Handoff document of the current router state."""
     controller = router.controller
     out = {
         "at": time.time(),
@@ -94,14 +99,19 @@ SIGNATURE_HEADER = "X-Narwhal-Handoff-Signature"
 
 
 class HandoffRefused(ValueError):
+    """Handoff rejected by the standby."""
+
     pass
 
 
 class HandoffIncompatible(HandoffRefused):
+    """Handoff written in a schema version that this router cannot read."""
+
     pass
 
 
 def incompatibility(doc: dict[str, Any]) -> str:
+    """Reason the schema version of a handoff is unreadable, or an empty string."""
     spec = CONTRACTS[HANDOFF]
     version = doc.get("schema_version")
     if (
@@ -120,11 +130,13 @@ def incompatibility(doc: dict[str, Any]) -> str:
 
 
 def _signed(doc: dict[str, Any], body: bytes) -> bytes:
+    """Bytes covered by the handoff signature."""
     head = json.dumps([HANDOFF, doc.get("epoch"), doc.get("holder"), doc.get("at")])
     return head.encode() + b"\n" + body
 
 
 def sign(doc: dict[str, Any], body: bytes, token: str) -> str:
+    """HMAC-SHA256 signature of a handoff body under the control token."""
     if not token:
         raise HandoffRefused("no control token to sign the handoff with")
     digest = hmac.new(token.encode(), _signed(doc, body), hashlib.sha256).hexdigest()
@@ -132,6 +144,7 @@ def sign(doc: dict[str, Any], body: bytes, token: str) -> str:
 
 
 def verified(body: bytes, signature: str | None, token: str) -> dict[str, Any]:
+    """Handoff document parsed from a signed body, refused on a bad signature or schema."""
     try:
         doc = json.loads(body)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -146,6 +159,7 @@ def verified(body: bytes, signature: str | None, token: str) -> dict[str, Any]:
 
 
 def validate(doc: Any) -> dict[str, Any]:
+    """Handoff document, checked against its schema and field rules."""
     validate_document(doc, HANDOFF)
     epoch = doc.get("epoch", 0)
     holder = doc.get("holder", "")
@@ -234,6 +248,7 @@ def _validate_membership(membership: Any) -> None:
 
 
 def membership_of(doc: dict[str, Any]) -> Membership | None:
+    """Engine membership saved in a handoff, or None when the handoff holds none."""
     from ..serving.router.membership import Membership
 
     saved = doc.get("membership")
@@ -246,6 +261,7 @@ def membership_of(doc: dict[str, Any]) -> Membership | None:
 
 
 def _merged(router: NarwhalRouter, saved: Membership) -> Membership:
+    """Saved membership with this router's own entry for each engine that it already serves."""
     from ..serving.router.membership import Membership
 
     current = router.membership
@@ -265,6 +281,7 @@ def _merged(router: NarwhalRouter, saved: Membership) -> Membership:
 
 
 def _adoption_problem(router: NarwhalRouter, saved: Membership) -> tuple[str, ProfileStore | None]:
+    """Reason this router cannot adopt a saved membership, with the profile store when it can."""
     current = router.membership
     if saved.generation < current.generation:
         return (
@@ -297,6 +314,8 @@ def _adoption_problem(router: NarwhalRouter, saved: Membership) -> tuple[str, Pr
 
 
 class HandoffWriter:
+    """Handoff file writer that drops a write older than the last one written."""
+
     def __init__(self, path: Path) -> None:
         self.path = path
         self._lock = threading.Lock()
@@ -304,10 +323,12 @@ class HandoffWriter:
         self._written = 0
 
     def take(self) -> int:
+        """Next sequence number for a write."""
         self._issued += 1
         return self._issued
 
     def write(self, sequence: int, doc: dict[str, Any]) -> None:
+        """Write a handoff unless a later one is already on disk."""
         with self._lock:
             if sequence <= self._written:
                 return
@@ -316,6 +337,7 @@ class HandoffWriter:
 
 
 def writer(router: NarwhalRouter) -> HandoffWriter:
+    """Handoff writer of the router for its state path."""
     found = getattr(router, "handoff_writer", None)
     if found is None or found.path != router.cfg.state_path:
         found = HandoffWriter(router.cfg.state_path)
@@ -324,11 +346,13 @@ def writer(router: NarwhalRouter) -> HandoffWriter:
 
 
 def save(router: NarwhalRouter, doc: dict[str, Any]) -> None:
+    """Write a handoff document to the state path of the router."""
     handoffs = writer(router)
     handoffs.write(handoffs.take(), doc)
 
 
 async def publish(router: NarwhalRouter, doc: dict[str, Any] | None = None) -> None:
+    """Write the current handoff off the event loop, and finish the write even when cancelled."""
     handoffs = writer(router)
     sequence = handoffs.take()
     written = asyncio.ensure_future(
@@ -344,6 +368,7 @@ async def publish(router: NarwhalRouter, doc: dict[str, Any] | None = None) -> N
 
 
 def persist(router: NarwhalRouter) -> None:
+    """Save the current handoff and log a failed write."""
     try:
         save(router, snapshot(router))
     except OSError as exc:
@@ -351,6 +376,7 @@ def persist(router: NarwhalRouter) -> None:
 
 
 def write(path: Path, doc: dict[str, Any]) -> None:
+    """Validate a handoff and write it to disk atomically."""
     validate(doc)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
@@ -366,6 +392,7 @@ def write(path: Path, doc: dict[str, Any]) -> None:
 
 
 def load(path: Path) -> dict[str, Any] | None:
+    """Handoff document at a path, or None when the file is missing or unreadable."""
     try:
         doc = json.loads(path.read_text())
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -381,6 +408,7 @@ def _totals(router: NarwhalRouter) -> dict[str, int]:
 
 
 def _restore_reasons(router: NarwhalRouter, saved: Any) -> None:
+    """Restore the outcome reason counts and count the remainder as unclassified."""
     for terminal, counts in router.outcome_reasons.items():
         counts.clear()
         entries = saved.get(terminal) if isinstance(saved, dict) else None
@@ -398,6 +426,7 @@ def _restore_reasons(router: NarwhalRouter, saved: Any) -> None:
 
 
 def apply(router: NarwhalRouter, doc: dict[str, Any] | None) -> HandoffReport:
+    """Restore the router state saved in a handoff and report what was applied."""
     now_wall = time.time()
     if doc is None:
         return HandoffReport(applied=False, why="no handoff file")

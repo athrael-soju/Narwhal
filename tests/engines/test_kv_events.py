@@ -1,3 +1,5 @@
+"""Tests for cache event decoding and the block identities of stored events."""
+
 from __future__ import annotations
 
 import msgpack
@@ -14,6 +16,7 @@ from narwhal.engines.prefix import CacheNamespace, block_identities
 
 
 def batch(*events: object) -> bytes:
+    """Packed cache event batch."""
     return msgpack.packb([1.0, list(events)])
 
 
@@ -61,6 +64,7 @@ def test_decode_batch_rejects_a_malformed_batch(payload, named):
 
 
 def stored(**fields) -> StoredBlocks:
+    """Stored event of two blocks of two tokens."""
     base = {
         "block_hashes": (11, 12),
         "parent_hash": None,

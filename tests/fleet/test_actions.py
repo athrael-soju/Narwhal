@@ -1,3 +1,5 @@
+"""Tests for the drain, readmit and reset actions and their outcomes."""
+
 from __future__ import annotations
 
 import httpx
@@ -13,6 +15,7 @@ JOIN = "/narwhal/engines"
 
 
 def outcomes(document):
+    """Action, engine and outcome of each change."""
     return [(c["action"], c["engine"], c["outcome"]) for c in document["changes"]]
 
 

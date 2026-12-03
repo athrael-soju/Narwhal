@@ -1,3 +1,5 @@
+"""Tests for the identity, records and model files of a pod engine."""
+
 from __future__ import annotations
 
 import json
@@ -10,6 +12,7 @@ from narwhal.deployment.launch_engine import checkpoint
 
 @pytest.fixture
 def inspections(pod_root, engine):
+    """Function that writes the inspection records of the engine."""
 
     def write(records: dict) -> None:
         engine.directory.mkdir(parents=True, exist_ok=True)
@@ -70,6 +73,7 @@ def test_recorded_inspection_refuses_a_failed_or_other_inspection(
 
 @pytest.fixture
 def model(pod_root):
+    """Status digest of a model directory under the pod root."""
     root = pod_root / "model"
     root.mkdir()
     (root / "config.json").write_text("{}")

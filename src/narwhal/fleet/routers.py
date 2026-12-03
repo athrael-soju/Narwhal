@@ -1,3 +1,5 @@
+"""HTTP client that follows the router in control of a fleet across a router pair."""
+
 from __future__ import annotations
 
 import asyncio
@@ -13,10 +15,14 @@ STATE_PATH = "/narwhal/state"
 
 
 class NoController(httpx.HTTPError):
+    """Error for a fleet in which no router holds control."""
+
     pass
 
 
 class RouterClient:
+    """Client of the routers of a fleet, which sends each request to the router in control."""
+
     def __init__(
         self,
         urls: Sequence[str],
@@ -60,9 +66,11 @@ class RouterClient:
 
     @property
     def url(self) -> str:
+        """URL of the router that answered last."""
         return self.urls[self._current]
 
     async def read(self, path: str, deadline: float) -> httpx.Response:
+        """Response of the first router that does not answer 503, retried until the deadline."""
         while True:
             refused: httpx.Response | None = None
             failure: httpx.HTTPError | None = None
@@ -85,9 +93,11 @@ class RouterClient:
             await asyncio.sleep(min(self._retry_s, remaining))
 
     async def get(self, path: str, timeout_s: float) -> httpx.Response:
+        """Response of the current router to a GET."""
         return await self._client.get(self.url + path, timeout=timeout_s)
 
     async def each(self, path: str, timeout_s: float) -> list[tuple[str, httpx.Response | None]]:
+        """Response of every router to a GET, with None for a router that did not answer."""
 
         async def one(url: str) -> tuple[str, httpx.Response | None]:
             try:
@@ -98,6 +108,7 @@ class RouterClient:
         return list(await asyncio.gather(*(one(url) for url in self.urls)))
 
     async def act(self, method: str, path: str, deadline: float, **kwargs: Any) -> httpx.Response:
+        """Send a request to the router that controls the fleet."""
         if len(self.urls) > 1:
             response = await self.read(STATE_PATH, deadline)
             if response.status_code == 503:
@@ -109,11 +120,13 @@ class RouterClient:
         return await self._client.request(method, self.url + path, **kwargs)
 
     def _order(self) -> list[int]:
+        """Router indexes in the order to try, starting at the current router."""
         count = len(self.urls)
         return [(self._current + step) % count for step in range(count)]
 
 
 def _origin(url: str) -> str:
+    """Scheme, host and port of a URL."""
     parsed = httpx.URL(url)
     port = f":{parsed.port}" if parsed.port is not None else ""
     host = f"[{parsed.host}]" if ":" in parsed.host else parsed.host
@@ -121,6 +134,7 @@ def _origin(url: str) -> str:
 
 
 def refusal(response: httpx.Response) -> str:
+    """Status and error message of a router response that refused a request."""
     try:
         error = response.json()["error"]
         message, reason = error["message"], error.get("reason")

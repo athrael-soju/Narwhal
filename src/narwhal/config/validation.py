@@ -1,3 +1,5 @@
+"""Checks of a fleet configuration across its fields."""
+
 from __future__ import annotations
 
 import math
@@ -13,6 +15,7 @@ if TYPE_CHECKING:
 
 
 def validate(config: FleetConfig, source: str = "config") -> None:
+    """Check a fleet configuration and raise one error that lists every problem."""
     problems: list[str] = []
     _check_limits(config, problems)
     _check_reactive(config, problems)

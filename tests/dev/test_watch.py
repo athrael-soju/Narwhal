@@ -1,3 +1,5 @@
+"""Tests for the figures and frames of `narwhal dev watch`."""
+
 from __future__ import annotations
 
 import io
@@ -22,6 +24,7 @@ DECISION = {
 
 
 def readings(*answers):
+    """Fetch that returns each answer in turn and raises an answer that is an exception."""
     queue = iter(answers)
 
     def fetch(url):

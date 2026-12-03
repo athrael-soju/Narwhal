@@ -1,3 +1,5 @@
+"""Check of the local links and anchors in the tracked Markdown files."""
+
 from __future__ import annotations
 
 import argparse
@@ -19,6 +21,7 @@ CANONICAL = "/athrael-soju/Narwhal/"
 
 
 def tracked_markdown() -> list[Path]:
+    """Markdown files tracked by git."""
     out = subprocess.run(
         ["git", "-C", str(ROOT), "ls-files", "--", "*.md"],
         capture_output=True,
@@ -29,6 +32,7 @@ def tracked_markdown() -> list[Path]:
 
 
 def prose(text: str) -> str:
+    """Markdown text with its fenced code blocks blanked."""
     lines = []
     fence = ""
     for line in text.splitlines():
@@ -46,6 +50,7 @@ def prose(text: str) -> str:
 
 
 def anchors(text: str) -> set[str]:
+    """Anchors of a Markdown text, from its headings and its HTML id and name attributes."""
     result = set(re.findall(r'<[^>]+(?:id|name)=["\']([^"\']+)["\']', text))
     used: set[str] = set()
     previous = ""
@@ -72,6 +77,7 @@ def anchors(text: str) -> set[str]:
 
 
 def local_target(md: Path, target: str, root: Path) -> tuple[Path, str] | None:
+    """File and fragment named by a link, or None for a link that leaves the repository."""
     url = urlsplit(target)
     path = unquote(url.path)
     if url.scheme or url.netloc:
@@ -89,6 +95,7 @@ def local_target(md: Path, target: str, root: Path) -> tuple[Path, str] | None:
 
 
 def dangling(files: list[Path], root: Path = ROOT) -> list[str]:
+    """Links that name a missing path or a missing anchor."""
     bad = []
     cache: dict[Path, set[str]] = {}
     for md in files:
@@ -111,6 +118,7 @@ def dangling(files: list[Path], root: Path = ROOT) -> list[str]:
 
 
 def main() -> int:
+    """Print the dangling links and return 1 when there are any."""
     argparse.ArgumentParser(description=DESCRIPTION).parse_args()
     bad = dangling(tracked_markdown())
     for line in bad:

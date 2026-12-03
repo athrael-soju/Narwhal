@@ -1,3 +1,5 @@
+"""Tests for request residency, decode timing and the decode correction."""
+
 from __future__ import annotations
 
 import pytest
@@ -8,6 +10,7 @@ from narwhal.types import Instance, Role
 
 @pytest.fixture
 def monitor(clock, store, make_profile):
+    """Monitor over p0, d1 and d2 with a constant 0.25 s profiled token interval."""
     monitor = InstanceMonitor(
         clock,
         store,
@@ -24,6 +27,7 @@ def monitor(clock, store, make_profile):
 
 @pytest.fixture
 def stream(monitor, clock, request_for):
+    """Prefill a request on p0 and stream it on a decode engine with the given gaps."""
 
     def run(rid: str, gaps: list[float], on: str = "d1", input_len: int = 100):
         monitor.dispatched("p0", request_for(rid, input_len))
@@ -249,6 +253,7 @@ def test_running_prefill_is_free_without_a_profile(clock, request_for):
 
 @pytest.fixture
 def lending(monitor, store, make_profile, stream, request_for, clock):
+    """Monitor whose d1 can lend prefill, with one stream running on it."""
     store.put(
         make_profile(
             "d1",

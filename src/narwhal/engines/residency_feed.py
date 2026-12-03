@@ -1,3 +1,5 @@
+"""Subscription that feeds the cache events of an engine into its residency index."""
+
 from __future__ import annotations
 
 import logging
@@ -19,6 +21,8 @@ def _frames(frames: list[bytes]) -> tuple[bytes, bytes, bytes]:
 
 
 class ResidencyFeed:
+    """Background subscriber that applies live and replayed cache events to a residency index."""
+
     def __init__(
         self,
         index: ResidencyIndex,
@@ -48,9 +52,11 @@ class ResidencyFeed:
             return None
 
     def start(self) -> None:
+        """Start the subscriber thread."""
         self._thread.start()
 
     def stop(self) -> None:
+        """Stop the subscriber thread and close its sockets."""
         self._stop.set()
         self._thread.join(timeout=5)
         self._context.term()

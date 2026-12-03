@@ -1,3 +1,5 @@
+"""GPU and HCA inventory of an engine host."""
+
 from collections.abc import Callable
 
 HCA_COUNTERS_MISSING = "missing"
@@ -6,6 +8,7 @@ HCA_COUNTERS_MISSING = "missing"
 def gpu_inventory(
     command: "Callable[[list[str]], str]",
 ) -> "tuple[str, list[dict], list[str]]":
+    """GPU runtime, GPUs and shared device nodes of the host."""
     import re
     from pathlib import Path
 
@@ -24,6 +27,7 @@ def gpu_inventory(
                 if " " in line
             )
             minor = int(properties.get("drm_render_minor", "0"))
+            # DRM render nodes take minors from 128.
             if minor >= 128:
                 location = int(properties["location_id"])
                 renders.setdefault(location, []).append("/dev/dri/renderD" + str(minor))
@@ -90,6 +94,7 @@ def gpu_inventory(
 
 
 def hca_inventory() -> "list[dict]":
+    """RDMA ports of the host with their state, link layer and GIDs."""
     from pathlib import Path
 
     def read(path: Path) -> str:
@@ -131,6 +136,7 @@ def hca_inventory() -> "list[dict]":
 
 
 def hca_counter_errors(ports: "list[str]", infiniband: str = "/sys/class/infiniband") -> "dict":
+    """Problem reading the transmit counter of each HCA port, None for a readable counter."""
     from pathlib import Path
 
     found: dict = {}
@@ -152,6 +158,7 @@ def hca_counter_errors(ports: "list[str]", infiniband: str = "/sys/class/infinib
 def driver_identity(
     command: "Callable[[list[str]], str]", infiniband: str = "/sys/class/infiniband"
 ) -> "dict":
+    """GPU driver, compute runtime and HCA firmware versions of the host."""
     import os
     import re
     from pathlib import Path

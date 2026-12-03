@@ -1,3 +1,5 @@
+"""Stage graph of `narwhal deploy`: scopes, stages and the facts that rerun them."""
+
 from __future__ import annotations
 
 from .graph import INPUT, LIVE, PRODUCT, Fact, Relation, Rerun, Scope, Stage, StageGraph
@@ -35,6 +37,7 @@ _ACCESS = "Running discovery and access checks"
 
 
 def _section(page: str, title: str) -> tuple[str, str]:
+    """Section title and anchored link of a gate page."""
     anchor = "".join(c for c in title.lower() if c.isalnum() or c in " -").replace(" ", "-")
     return title, f"{page}#{anchor}"
 

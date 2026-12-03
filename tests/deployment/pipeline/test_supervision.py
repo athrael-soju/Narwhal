@@ -1,3 +1,5 @@
+"""Tests for the supervision of Docker containers and process groups."""
+
 from __future__ import annotations
 
 import math
@@ -29,10 +31,13 @@ NAME = f"narwhal-{RUN_ID}-router"
 
 
 def done(code=0, stdout="", stderr=""):
+    """Completed process with an exit code and output."""
     return subprocess.CompletedProcess([], code, stdout, stderr)
 
 
 class Docker:
+    """Fake Docker command runner over a table of containers."""
+
     def __init__(self):
         self.containers = {}
         self.calls = []
@@ -41,6 +46,7 @@ class Docker:
         self.started = {}
 
     def add(self, name, **state):
+        """Add a running container of this run, with the given state changes."""
         self.containers[name] = {
             "id": "c" * 64,
             "image": "sha256:image",
@@ -54,6 +60,7 @@ class Docker:
         }
 
     def find(self, target):
+        """Container with a name or an ID."""
         found = self.containers.get(target)
         return found or next((c for c in self.containers.values() if c["id"] == target), None)
 
@@ -91,20 +98,24 @@ class Docker:
 
 @pytest.fixture
 def docker():
+    """Fake Docker with no containers."""
     return Docker()
 
 
 @pytest.fixture
 def containers(docker):
+    """Container supervisor of the test run over the fake Docker."""
     return Containers(RUN_ID, runner=docker)
 
 
 @pytest.fixture
 def recorded():
+    """Recorded identity of the router container with one restart."""
     return DockerContainer(NAME, "c" * 64, "sha256:image", "2026-01-01T00:00:00Z", 1)
 
 
 def spec(tmp_path, **fields):
+    """Process spec of the router container."""
     values = {
         "name": "router",
         "argv": ("docker", "run", "-d", "--name", NAME, "image"),

@@ -1,3 +1,5 @@
+"""Builders for the fields and CEL rules of the NarwhalFleet schema."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -7,10 +9,12 @@ from .patterns import DECIMAL, DOT_SEGMENT, HOST_PATH_REFUSED, NORMALISED
 
 
 def cel_rule(rule: str, message: str) -> dict:
+    """CEL validation rule with its message."""
     return {"rule": rule, "message": message}
 
 
 def cel_match(pattern: str) -> str:
+    """CEL expression that matches the value against a pattern."""
     if "'" in pattern:
         raise ValueError("a CEL pattern must not hold a single quote")
     return f"self.matches(r'{pattern}')"
@@ -27,6 +31,7 @@ def string_field(
     rules: Sequence[dict] = (),
     format: str | None = None,
 ) -> dict:
+    """Schema of a string field."""
     node: dict[str, Any] = {"type": "string", "description": description, "maxLength": max_length}
     if min_length is not None:
         node["minLength"] = min_length
@@ -46,6 +51,7 @@ def string_field(
 def integer_field(
     description: str, minimum: int, maximum: int, *, default: int | None = None
 ) -> dict:
+    """Schema of an integer field with its range."""
     node: dict[str, Any] = {
         "type": "integer",
         "description": description,
@@ -60,6 +66,7 @@ def integer_field(
 def boolean_field(
     description: str, *, default: bool | None = None, rules: Sequence[dict] = ()
 ) -> dict:
+    """Schema of a boolean field."""
     node: dict[str, Any] = {"type": "boolean", "description": description}
     if default is not None:
         node["default"] = default
@@ -76,6 +83,7 @@ def object_field(
     rules: Sequence[dict] = (),
     default: Mapping[str, Any] | None = None,
 ) -> dict:
+    """Schema of an object field with its properties."""
     node: dict[str, Any] = {
         "type": "object",
         "description": description,
@@ -99,6 +107,7 @@ def array_field(
     map_keys: Sequence[str] = (),
     rules: Sequence[dict] = (),
 ) -> dict:
+    """Schema of an array field, a map list when it has keys."""
     node: dict[str, Any] = {"type": "array", "description": description, "items": items}
     if min_items is not None:
         node["minItems"] = min_items
@@ -120,6 +129,7 @@ def decimal_field(
     at_least_one: bool = False,
     default: str | None = None,
 ) -> dict:
+    """Schema of a decimal number written as a string."""
     rules = []
     if at_least_one:
         rules.append(cel_rule("double(self) >= 1.0", "must be at least 1"))
@@ -129,6 +139,7 @@ def decimal_field(
 
 
 def lengths_field(description: str, *, default: Sequence[int] | None = None) -> dict:
+    """Schema of a list of token counts."""
     node = array_field(description, integer_field("A token count", 1, 10_000_000), 64, min_items=1)
     if default is not None:
         node["default"] = list(default)
@@ -142,6 +153,7 @@ UNRESERVED = cel_rule(
 
 
 def read_only_field() -> dict:
+    """Schema of the readOnly field of a model volume, which is always true."""
     return boolean_field(
         "Always true: engines read the model and never write it",
         default=True,
@@ -150,6 +162,7 @@ def read_only_field() -> dict:
 
 
 def absolute_path_field(description: str, *, host: bool = False) -> dict:
+    """Schema of a normalised absolute path, with host system directories refused on request."""
     rules = [cel_rule("!" + cel_match(DOT_SEGMENT), "must not hold a . or .. segment")]
     if host:
         rules.append(

@@ -1,3 +1,5 @@
+"""Tests for the cache event decoders and metric readers of each backend."""
+
 from __future__ import annotations
 
 import msgpack
@@ -8,10 +10,12 @@ from narwhal.engines.kv_events import CacheCleared, RemovedBlocks, StoredBlocks
 
 
 def batch(*events, extra=()):
+    """Packed cache event batch."""
     return msgpack.packb([1.5, list(events), *extra])
 
 
 def stored(**fields):
+    """Stored-blocks item of two blocks of two tokens."""
     return {
         "type": "BlockStored",
         "block_hashes": [11, 12],
@@ -102,6 +106,7 @@ BLOCK_TOKENS = "trtllm_kv_cache_tokens_per_block 32\n"
 
 
 def metrics(name):
+    """Metric reader of a backend."""
     return load(name).metrics
 
 

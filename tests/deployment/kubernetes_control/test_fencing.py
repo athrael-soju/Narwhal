@@ -1,3 +1,5 @@
+"""Tests for the writes refused once the controller Lease is lost."""
+
 from __future__ import annotations
 
 import httpx2
@@ -15,11 +17,13 @@ from .conftest import FakeApi, FakeLease
 
 @pytest.fixture
 def sent():
+    """List of the HTTP methods sent."""
     return []
 
 
 @pytest.fixture
 def make_client(sent):
+    """Factory for a fenced client on a mock transport that records each lost Lease."""
 
     def answer(request):
         sent.append(request.method)

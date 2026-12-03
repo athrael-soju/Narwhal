@@ -1,3 +1,5 @@
+"""Tests for the checkpoint manifest and its handling of links."""
+
 from __future__ import annotations
 
 import io

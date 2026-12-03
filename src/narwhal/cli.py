@@ -1,3 +1,5 @@
+"""Command line of `narwhal-serve`, which runs a router over an engine fleet."""
+
 from __future__ import annotations
 
 import argparse
@@ -46,6 +48,7 @@ LOG_LEVELS = {
 
 
 def _first_start(lease: RouterLease, args: argparse.Namespace) -> bool:
+    """Whether the lease is absent, free or stale enough for this router to start as the primary."""
     try:
         record = lease.read()
     except (LeaseError, ValueError):
@@ -60,6 +63,7 @@ def _first_start(lease: RouterLease, args: argparse.Namespace) -> bool:
 
 
 def serve(argv: list[str] | None = None) -> int:
+    """Run a router over the fleet named on the command line and return its exit status."""
     ap = _parser()
     args = ap.parse_args(argv if argv is not None else sys.argv[1:])
     if not 0 <= args.port <= 65535:
@@ -266,6 +270,7 @@ def _configure_logging(level: str) -> None:
 
 
 def _lease_options(ap: argparse.ArgumentParser, args: argparse.Namespace) -> LeaseOptions:
+    """Lease options of the command line, checked together with the standby options."""
     for name in ("standby_probe_interval", "standby_max_handoff_age"):
         value = getattr(args, name)
         if value is not None and not math.isfinite(value):
@@ -300,6 +305,7 @@ def _lease_options(ap: argparse.ArgumentParser, args: argparse.Namespace) -> Lea
 
 
 def _run(app: FastAPI, cfg: FleetConfig, args: argparse.Namespace) -> int:
+    """Serve the app until the router stops and return its exit status."""
     config = uvicorn.Config(
         app,
         host=args.host,
@@ -326,11 +332,14 @@ def _run(app: FastAPI, cfg: FleetConfig, args: argparse.Namespace) -> int:
 
 
 class YieldingServer(uvicorn.Server):
+    """Uvicorn server that serves through a drain period and hands over control when it stops."""
+
     def __init__(self, config: uvicorn.Config, *, drain_s: float = SHUTDOWN_DRAIN_S) -> None:
         super().__init__(config)
         self.drain_s = drain_s
 
     async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        """Stop the router after the drain period and the handover of control."""
         state = getattr(self.config.app, "state", None)
         yield_control = getattr(state, "yield_control", None)
         if yield_control is None:
@@ -366,6 +375,7 @@ class YieldingServer(uvicorn.Server):
 
 
 def _port_in_use(port: int, host: str = "127.0.0.1") -> str | None:
+    """Reason that the router cannot bind the address, or None when it can."""
     try:
         check_http_bind(host, port)
     except OSError as error:

@@ -1,3 +1,5 @@
+"""Direct start of a llama.cpp server on a workstation."""
+
 from __future__ import annotations
 
 import os
@@ -23,16 +25,21 @@ def _positive(timings: Any, name: str) -> float:
 
 
 class LlamacppDirect(DirectStart):
+    """Command, environment and probe of a llama.cpp server started as a process."""
+
+    # llama.cpp reads its API key from LLAMA_API_KEY.
     key_variable = "LLAMA_API_KEY"
 
     def environment(
         self, binary: Path, inherited: Mapping[str, str] | None = None
     ) -> dict[str, str]:
+        """Environment that lets the binary load the libraries next to it."""
         search = (os.environ if inherited is None else inherited).get("LD_LIBRARY_PATH")
         beside = str(binary.resolve().parent)
         return {"LD_LIBRARY_PATH": os.pathsep.join(filter(None, [beside, search]))}
 
     def check(self, binary: Path, runtime: dict[str, Any]) -> str:
+        """Check the build of the binary against the template and return its version."""
         try:
             result = subprocess.run(
                 [str(binary), "--version"],
@@ -55,6 +62,7 @@ class LlamacppDirect(DirectStart):
         return f"b{build}-{found.group(2)}"
 
     def command(self, binary: Path, engine: DirectEngine) -> list[str]:
+        """Command line that starts one engine."""
         runtime = engine.runtime
         slots = runtime["slots"]
         return [
@@ -86,6 +94,7 @@ class LlamacppDirect(DirectStart):
         ]
 
     def probe(self, served_name: str) -> tuple[str, dict[str, Any]]:
+        """Path and body of the request that measures an engine."""
         body = {
             "model": served_name,
             "prompt": PROBE_PROMPT,
@@ -97,9 +106,11 @@ class LlamacppDirect(DirectStart):
         return "/v1/completions", body
 
     def probe_requests(self, runtime: dict[str, Any]) -> int:
+        """Number of probe requests to send at once."""
         return int(runtime["slots"])
 
     def figures(self, reply: dict[str, Any], runtime: dict[str, Any]) -> NominalFigures:
+        """Nominal speeds and capacity of an engine from a probe reply."""
         timings = reply.get("timings")
         return NominalFigures(
             prefill_token_s=_positive(timings, "prompt_per_token_ms"),

@@ -1,3 +1,5 @@
+"""Stage graphs of the local target, for launched engines and for engines that start directly."""
+
 from __future__ import annotations
 
 from dataclasses import replace
@@ -25,6 +27,7 @@ _DEPLOY_FACTS = {fact.name: fact for fact in deploy_graph.FACTS}
 def _stage(
     name: str, scope: str, after: tuple[str, ...] = (), produces: tuple[str, ...] = ()
 ) -> Stage:
+    """Deploy stage of that name, with the scope and order of the local target."""
     return replace(
         _DEPLOY_STAGES[name],
         scope=scope,
@@ -36,6 +39,7 @@ def _stage(
 
 
 def _shared(name: str, stages: tuple[Stage, ...], scope: str | None = None) -> Fact:
+    """Deploy fact of that name, with only the reruns of the local stages."""
     fact = _DEPLOY_FACTS[name]
     names = {stage.name for stage in stages}
     return replace(
@@ -54,6 +58,7 @@ def _verify() -> Stage:
 
 
 def _verified(what: str) -> Fact:
+    """Fact that reruns `verify` when the verified router restarted or is no longer ready."""
     return Fact(
         "verification",
         LIVE,
@@ -65,11 +70,13 @@ def _verified(what: str) -> Fact:
 
 
 def _router_restarted(stages: tuple[Stage, ...]) -> Fact:
+    """Fact for a restarted router, which also reruns `verify`."""
     fact = _shared("router_identity", stages, scope=RUN)
     return replace(fact, reruns=(*fact.reruns, Rerun("verify")))
 
 
 def _inputs(files: str) -> tuple[Fact, ...]:
+    """Input facts whose change reruns every stage from `package` onward."""
     return (
         Fact(
             "instance",
@@ -100,6 +107,7 @@ def _inputs(files: str) -> tuple[Fact, ...]:
 
 
 def _engines_restarted(reruns: tuple[Rerun, ...]) -> Fact:
+    """Fact for an engine process that restarted."""
     return replace(
         _DEPLOY_FACTS["engine_identity"],
         scope=RUN,

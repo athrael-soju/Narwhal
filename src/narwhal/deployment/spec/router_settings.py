@@ -1,3 +1,5 @@
+"""Router settings of a fleet: their schema, environment variable and checks."""
+
 from __future__ import annotations
 
 import json
@@ -15,6 +17,8 @@ _DECIMAL = r"^(0|[1-9][0-9]{0,6})(\.[0-9]{1,6})?$"
 
 @dataclass(frozen=True)
 class Setting:
+    """One router setting with its type, default and description."""
+
     path: tuple[str, ...]
     kind: str
     default: Any
@@ -23,15 +27,18 @@ class Setting:
 
     @property
     def field(self) -> str:
+        """Camel-case path of the setting in the fleet spec."""
         return ".".join(camel(part) for part in self.path)
 
 
 def camel(name: str) -> str:
+    """Camel-case form of a snake-case name."""
     head, *rest = name.split("_")
     return head + "".join(part[:1].upper() + part[1:] for part in rest)
 
 
 def _s(path: str, kind: str, default: Any, description: str, *choices: str) -> Setting:
+    """Setting declared by its dotted path."""
     return Setting(tuple(path.split(".")), kind, default, description, choices)
 
 
@@ -233,6 +240,7 @@ SETTINGS: tuple[Setting, ...] = (
 
 
 def _leaf(setting: Setting, max_length: int = 16) -> dict[str, Any]:
+    """Schema of one setting."""
     description = f"{setting.description}. Default {json.dumps(setting.default)}"
     if setting.kind == "bool":
         return {"type": "boolean", "description": description}
@@ -259,6 +267,7 @@ def _leaf(setting: Setting, max_length: int = 16) -> dict[str, Any]:
 
 
 def schema(section: str, description: str) -> dict[str, Any]:
+    """Schema of one settings section of the fleet spec."""
     root: dict[str, Any] = {"type": "object", "description": description, "properties": {}}
     for setting in SETTINGS:
         if setting.path[0] != section:
@@ -280,6 +289,7 @@ def _value(setting: Setting, value: Any) -> Any:
 
 
 def sections(spec: Mapping[str, Any]) -> dict[str, Any]:
+    """Settings set in a fleet spec, keyed as in the fleet configuration."""
     found: dict[str, Any] = {}
     for setting in SETTINGS:
         node: Any = spec
@@ -295,6 +305,7 @@ def sections(spec: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def env(spec: Mapping[str, Any]) -> dict[str, str]:
+    """Environment variable that carries the settings of a fleet spec, when any are set."""
     found = sections(spec)
     if not found:
         return {}
@@ -302,6 +313,7 @@ def env(spec: Mapping[str, Any]) -> dict[str, str]:
 
 
 def merge(fleet: dict[str, Any], settings: Mapping[str, Any]) -> None:
+    """Merge settings into a fleet configuration."""
 
     def into(target: dict[str, Any], source: Mapping[str, Any]) -> None:
         for key, value in source.items():
@@ -314,6 +326,7 @@ def merge(fleet: dict[str, Any], settings: Mapping[str, Any]) -> None:
 
 
 def read(env: Mapping[str, str]) -> dict[str, Any]:
+    """Settings carried by the stage environment."""
     text = env.get(ENV)
     if not text:
         return {}
@@ -324,6 +337,7 @@ def read(env: Mapping[str, str]) -> dict[str, Any]:
 
 
 def _option(args: Sequence[str], name: str) -> str | None:
+    """Last value of an option in the router arguments."""
     found = None
     for index, argument in enumerate(args):
         if argument == name and index + 1 < len(args):
@@ -334,6 +348,7 @@ def _option(args: Sequence[str], name: str) -> str | None:
 
 
 def drain_seconds(fleet: Mapping[str, Any], args: Sequence[str] = ()) -> float:
+    """Seconds a router takes to drain: its graceful timeout plus its shutdown drain."""
     from ...config.model import FleetConfig
 
     serving = fleet.get("serving")
@@ -354,6 +369,7 @@ def drain_seconds(fleet: Mapping[str, Any], args: Sequence[str] = ()) -> float:
 
 
 def lease_safety_margin(args: Sequence[str] = ()) -> float:
+    """Lease safety margin of a router, from its arguments or the default."""
     from ...runtime.lease import DEFAULT_SAFETY_MARGIN_S
 
     value = _option(args, "--lease-safety-margin")
@@ -367,6 +383,7 @@ _CONTRACT_SUPPLIED = "recovery.engine_restart_policy whole_wave requires a compl
 
 
 def problems(env: Mapping[str, str]) -> list[str]:
+    """Problems of the settings in the environment, in the terms of the fleet spec."""
     try:
         found = read(env)
     except ValueError as error:

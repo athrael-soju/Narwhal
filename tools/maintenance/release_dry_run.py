@@ -1,3 +1,5 @@
+"""Rehearsal of the release publishing steps against a loopback registry, with no network access."""
+
 from __future__ import annotations
 
 import argparse
@@ -31,6 +33,7 @@ REGISTRY_IMAGE = (
     "registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c"
 )
 SOURCE = "https://github.com/athrael-soju/Narwhal"
+# Port 9 is the discard service, so a request through this proxy fails.
 DEAD_PROXY = "http://127.0.0.1:9"
 OFFLINE_SIGN = (
     "--yes", "--tlog-upload=false", "--use-signing-config=false", "--new-bundle-format=true"
@@ -39,10 +42,12 @@ OFFLINE_VERIFY = ("--insecure-ignore-tlog=true", "--new-bundle-format=true")
 
 
 def report(check: str, **fields: object) -> None:
+    """Print the result of one check as a JSON line."""
     print(json.dumps({"check": check, **fields}), flush=True)
 
 
 def offline_environment(scratch: Path) -> dict[str, str]:
+    """Environment that keeps the release tools in a scratch home and off the network."""
     home = scratch / "home"
     home.mkdir(exist_ok=True)
     return {
@@ -66,10 +71,12 @@ def offline_environment(scratch: Path) -> dict[str, str]:
 
 
 def sign_command(cosign: str, key: Path, reference: str) -> list[str]:
+    """Cosign command that signs an image or chart in the local registry."""
     return [cosign, "sign", *OFFLINE_SIGN, "--allow-http-registry", "--key", str(key), reference]
 
 
 def attest_command(cosign: str, key: Path, predicate: Path, reference: str) -> list[str]:
+    """Cosign command that attaches an SBOM attestation to an image."""
     return [
         cosign, "attest", *OFFLINE_SIGN, "--allow-http-registry", "--key", str(key),
         "--type", "spdxjson", "--predicate", str(predicate), reference,
@@ -77,6 +84,7 @@ def attest_command(cosign: str, key: Path, predicate: Path, reference: str) -> l
 
 
 def verify_command(cosign: str, key: Path, reference: str, attestation: bool = False) -> list[str]:
+    """Cosign command that verifies the signature or the SBOM attestation of a reference."""
     action = ["verify-attestation", "--type", "spdxjson"] if attestation else ["verify"]
     return [
         cosign, *action, *OFFLINE_VERIFY, "--allow-http-registry", "--key", str(key),
@@ -87,6 +95,7 @@ def verify_command(cosign: str, key: Path, reference: str, attestation: bool = F
 def run(
     args: Sequence[str], env: dict[str, str] | None = None, cwd: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
+    """Run a command and exit with its output when it fails."""
     result = subprocess.run(list(args), env=env, cwd=cwd, capture_output=True, text=True)
     if result.returncode != 0:
         raise SystemExit(
@@ -97,10 +106,12 @@ def run(
 
 
 def refused(args: Sequence[str], env: dict[str, str]) -> bool:
+    """Whether a command fails."""
     return subprocess.run(list(args), env=env, capture_output=True, text=True).returncode != 0
 
 
 def wait_for_registry(address: str, timeout: float = 30.0) -> None:
+    """Wait until the local registry answers."""
     deadline = time.monotonic() + timeout
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     while True:
@@ -116,20 +127,24 @@ def wait_for_registry(address: str, timeout: float = 30.0) -> None:
 
 
 def project_version() -> str:
+    """Version of the package in pyproject.toml."""
     return tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 
 
 def sign_blob_command(cosign: str, key: Path, bundle: Path, blob: Path) -> list[str]:
+    """Cosign command that signs a file into a bundle."""
     return [cosign, "sign-blob", *OFFLINE_SIGN, "--key", str(key), "--bundle", str(bundle),
             str(blob)]  # fmt: skip
 
 
 def verify_blob_command(cosign: str, key: Path, bundle: Path, blob: Path) -> list[str]:
+    """Cosign command that verifies a file against its bundle."""
     return [cosign, "verify-blob", *OFFLINE_VERIFY, "--key", str(key), "--bundle", str(bundle),
             str(blob)]  # fmt: skip
 
 
 def loopback(address: str) -> str:
+    """Registry address, checked to be a loopback address with a port."""
     host, _, port = address.rpartition(":")
     if host not in ("localhost", "127.0.0.1") or not port.isdigit() or not 0 < int(port) < 65536:
         raise SystemExit(f"--registry {address}: name a loopback registry, localhost:<port>")
@@ -137,6 +152,7 @@ def loopback(address: str) -> str:
 
 
 def host_platform(docker: str) -> str:
+    """Platform of the Docker server, as os/architecture."""
     found = run([docker, "version", "--format", "{{.Server.Os}}/{{.Server.Arch}}"]).stdout
     return found.strip()
 
@@ -148,6 +164,7 @@ def dry_run(
     registry: str | None = None,
     keep: Path | None = None,
 ) -> None:
+    """Build, push, sign and verify the images, charts and manifest against a local registry."""
     cosign, syft, helm = (str(tools / name) for name in ("cosign", "syft", "helm"))
     for tool in (cosign, syft, helm):
         if not os.access(tool, os.X_OK):
@@ -308,6 +325,7 @@ def dry_run(
 
 
 def main() -> None:
+    """Run the release rehearsal."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("--tools", type=Path, required=True, help="directory of cosign, syft, helm")
     parser.add_argument("--version", default=None, help="chart version (pyproject.toml's)")

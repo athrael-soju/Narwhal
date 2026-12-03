@@ -1,3 +1,5 @@
+"""Pinned helm, kubeconform, cluster and release tool binaries for the chart and release checks."""
+
 from __future__ import annotations
 
 import argparse
@@ -120,14 +122,17 @@ ARCHES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm
 
 
 def sha256(data: bytes) -> str:
+    """SHA-256 of the data as hex."""
     return hashlib.sha256(data).hexdigest()
 
 
 def installed(path: Path, pinned: str) -> bool:
+    """Whether the path holds a regular file with the pinned SHA-256."""
     return path.is_file() and not path.is_symlink() and sha256(path.read_bytes()) == pinned
 
 
 def install(directory: Path, e2e: bool = False, release: bool = False) -> None:
+    """Download each pinned tool that the directory lacks and write its verified binary there."""
     if sys.platform != "linux":
         raise SystemExit(
             "chart_tools installs Linux binaries; install helm and kubeconform yourself"
@@ -170,6 +175,7 @@ def install(directory: Path, e2e: bool = False, release: bool = False) -> None:
 
 
 def main() -> None:
+    """Install the pinned tools in the directory given on the command line."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "directory", type=Path, help="directory for the helm and kubeconform binaries"

@@ -1,3 +1,5 @@
+"""Tests for the lifecycle of a workstation fleet: status, lock, teardown and router token."""
+
 from __future__ import annotations
 
 import json

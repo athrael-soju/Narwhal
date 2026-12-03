@@ -1,3 +1,5 @@
+"""Tests for checkpoint sources, signed requests and fetches."""
+
 from __future__ import annotations
 
 import datetime
@@ -21,10 +23,12 @@ S3_SOURCE = Source(model_fetch.OBJECT, "models-1/team/m")
 
 
 def blob_id(data: bytes) -> str:
+    """Git blob ID of data."""
     return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
 
 
 def serve_hub(web, files=FILES, *, sha256=None) -> None:
+    """Serve a Hub revision and its files from the fake web."""
     siblings = []
     for name, data in files.items():
         if name == "weights/model.bin":
@@ -40,6 +44,7 @@ def serve_hub(web, files=FILES, *, sha256=None) -> None:
 
 
 def listing(keys: dict[str, bytes], *, etags: bool = True, token: str = "") -> bytes:
+    """S3 bucket listing page of the given keys."""
     contents = "".join(
         f"<Contents><Key>{key}</Key><Size>{len(data)}</Size>"
         + (
@@ -58,6 +63,7 @@ def listing(keys: dict[str, bytes], *, etags: bool = True, token: str = "") -> b
 
 
 def serve_bucket(web, *, etags: bool = True) -> None:
+    """Serve a bucket listing in two pages and its objects from the fake web."""
     keys = {f"team/m/{name}": data for name, data in FILES.items()}
     first, second = dict(list(keys.items())[:1]), dict(list(keys.items())[1:])
 
@@ -412,6 +418,7 @@ def test_hub_head_refuses_an_answer_without_a_commit(web):
 
 
 def write_spec(tmp_path: Path, expected: str) -> Path:
+    """Write the request of a volume stage for the Hub source."""
     spec = tmp_path / "spec.json"
     spec.write_text(
         json.dumps({"tree_sha256": expected, "source": model_fetch.source_fields(HUB_SOURCE)})

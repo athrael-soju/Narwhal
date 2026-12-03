@@ -1,3 +1,5 @@
+"""Readers of the Prometheus metrics exposed by an engine."""
+
 from __future__ import annotations
 
 import math
@@ -11,10 +13,13 @@ from ..observability.metrics.exposition import Sample, parse
 
 @dataclass(frozen=True)
 class Series:
+    """Metric series with its value in the sample or in a label."""
+
     name: str | None = None
     label: str | None = None
 
     def values(self, samples: Iterable[Sample]) -> list[float]:
+        """Finite values of the series in the samples."""
         found = []
         for sample in samples:
             if self.name is not None and sample.name != self.name:
@@ -32,6 +37,8 @@ class Series:
 
 
 class EngineMetrics(ABC):
+    """Metric names and readers of an engine backend."""
+
     path: ClassVar[str] = "/metrics"
     dashboard_series: ClassVar[Mapping[str, str]] = {}
     transfer_series: ClassVar[str | None] = None
@@ -40,18 +47,22 @@ class EngineMetrics(ABC):
     prefix_hits_series: ClassVar[Series | None]
 
     def kv_capacity(self, metrics: str) -> int | None:
+        """KV cache capacity reported by the engine."""
         values = [int(value) for value in _read(self.kv_capacity_series, metrics)]
         return min(values) if values else None
 
     def cache_block_tokens(self, metrics: str) -> int | None:
+        """Tokens in a cache block, when the engine reports one size."""
         values = {int(value) for value in _read(self.block_tokens_series, metrics)}
         return values.pop() if len(values) == 1 and min(values) > 0 else None
 
     def prefix_cache_hits(self, metrics: str) -> int | None:
+        """Total prefix cache hits reported by the engine."""
         values = _read(self.prefix_hits_series, metrics)
         return round(sum(values)) if values else None
 
     def transfer_totals(self, metrics: str) -> tuple[float, float] | None:
+        """Count and total seconds of the KV transfers reported by the engine."""
         if self.transfer_series is None:
             return None
         samples = self.transfer_samples(parse(metrics))
@@ -62,6 +73,7 @@ class EngineMetrics(ABC):
         return sum(count), sum(seconds)
 
     def transfer_samples(self, samples: list[Sample]) -> list[Sample]:
+        """Samples that count toward the transfer totals."""
         return samples
 
 

@@ -1,3 +1,5 @@
+"""Tests for the generated chart files and reference layouts."""
+
 from __future__ import annotations
 
 import dataclasses
@@ -50,6 +52,7 @@ def test_yaml_lines_rejects_a_value_without_a_yaml_form(value):
 
 @pytest.fixture
 def group_file(monkeypatch, tmp_path):
+    """Missing group template in the test directory, set as the only generated chart file."""
     path = tmp_path / "templates" / "_group.tpl"
     monkeypatch.setattr(crd_schema, "ROOT", tmp_path)
     monkeypatch.setattr(crd_schema, "FILES", {path: crd_schema.group_template})

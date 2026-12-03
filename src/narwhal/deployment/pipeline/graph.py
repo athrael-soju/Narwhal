@@ -1,3 +1,5 @@
+"""Stage graph: scopes, stages and the facts whose changes rerun stages."""
+
 from __future__ import annotations
 
 import re
@@ -18,6 +20,8 @@ _FACT_NAME = re.compile(r"[a-z][a-z0-9_]*")
 
 @dataclass(frozen=True)
 class Scope:
+    """Kind of instance that a stage runs once for, such as a host or an engine."""
+
     name: str
     noun: str
     meaning: str
@@ -26,6 +30,8 @@ class Scope:
 
 @dataclass(frozen=True)
 class Relation:
+    """Link from the instances of one scope to the instances of another."""
+
     name: str
     source: str
     target: str
@@ -34,6 +40,8 @@ class Relation:
 
 @dataclass(frozen=True)
 class Stage:
+    """Stage of a run, with its scope, prerequisites and products."""
+
     name: str
     scope: str
     section: str
@@ -47,6 +55,8 @@ class Stage:
 
 @dataclass(frozen=True)
 class Rerun:
+    """Stage rerun by a changed fact, and the instances it reruns for."""
+
     stage: str
     via: str | None = None
     every: bool = False
@@ -56,6 +66,8 @@ class Rerun:
 
 @dataclass(frozen=True)
 class Fact:
+    """Input, product or live observation whose change reruns stages."""
+
     name: str
     kind: str
     scope: str
@@ -66,6 +78,8 @@ class Fact:
 
 
 class StageGraph:
+    """Validated graph of stages and of the facts that rerun them."""
+
     def __init__(
         self,
         scopes: Iterable[Scope],
@@ -83,23 +97,29 @@ class StageGraph:
         self._validate()
 
     def order(self) -> tuple[str, ...]:
+        """Stage names in run order."""
         return tuple(self.stages)
 
     def producer(self, fact: str) -> str:
+        """Stage that produces a fact."""
         if fact not in self._producers:
             raise ValueError(f"fact {fact} has no producing stage")
         return self._producers[fact]
 
     def upstream(self, stage: str) -> frozenset[str]:
+        """Stages that a stage runs after, directly or through other stages."""
         return self._upstream[stage]
 
     def downstream(self, stage: str) -> tuple[str, ...]:
+        """Stages that run after a stage, directly or through other stages."""
         return tuple(name for name in self.stages if stage in self._upstream[name])
 
     def reruns(self, fact: str) -> tuple[Rerun, ...]:
+        """Reruns of a fact, with each onward rerun expanded to the later stages."""
         return self._reruns[fact]
 
     def reruns_of(self, stage: str) -> tuple[tuple[Fact, Rerun], ...]:
+        """Facts that rerun a stage, each with its rerun."""
         return tuple(
             (fact, rerun)
             for fact in self.facts.values()
@@ -108,6 +128,7 @@ class StageGraph:
         )
 
     def definition(self, stage: str) -> str:
+        """Digest of the definition of a stage and of the facts that rerun it."""
         spec = self.stages[stage]
         return canonical_digest(
             {
@@ -123,6 +144,7 @@ class StageGraph:
         )
 
     def document(self) -> dict[str, Any]:
+        """Graph as a JSON document."""
         return {
             "scopes": [vars(scope) for scope in self.scopes.values()],
             "relations": [vars(relation) for relation in self.relations.values()],
@@ -137,9 +159,11 @@ class StageGraph:
         }
 
     def digest(self) -> str:
+        """Digest of the graph document."""
         return canonical_digest(self.document())
 
     def markdown(self, capabilities: Mapping[str, str], docs: str = "") -> str:
+        """Markdown tables of the stages and of the stages that each change reruns."""
         used = {stage.capability for stage in self.stages.values() if stage.capability}
         if missing := sorted(name for name in used if name not in capabilities):
             raise ValueError(f"no description for capabilities: {', '.join(missing)}")

@@ -1,3 +1,5 @@
+"""Tests for the ejections and probes that follow failed engine legs."""
+
 from __future__ import annotations
 
 import asyncio
@@ -15,12 +17,14 @@ TWO_DECODES = [("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE)]
 
 @pytest.fixture
 async def fleet(build, connect, make_config):
+    """Client and router of a fleet with two decode engines that ejects after one failure."""
     cfg = make_config(TWO_DECODES, eject_after=1, serving=ServingPolicy(max_attempts=1))
     app = build(cfg)
     return await connect(app), app.state.router
 
 
 async def probed(client, router):
+    """Probe counts in the state document once the running probes finish."""
     await asyncio.gather(*router.verifier.tasks)
     return (await client.get("/narwhal/state")).json()["breaker"]["probes"]
 

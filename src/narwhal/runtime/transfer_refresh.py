@@ -1,3 +1,5 @@
+"""Refresh of the transfer state of decode engines with a stale handoff path."""
+
 from __future__ import annotations
 
 import asyncio
@@ -13,12 +15,15 @@ log = logging.getLogger("narwhal.transfer_refresh")
 
 
 class TransferRefresh:
+    """Running transfer refreshes and the engine held out of placement for one."""
+
     def __init__(self) -> None:
         self.tasks: set[asyncio.Task[None]] = set()
         self.held: str | None = None
 
 
 def stale_consumers(router: NarwhalRouter) -> dict[str, list[str]]:
+    """Decode engines with a stale handoff path, each with the prefill engines on that path."""
     held = router.transfer_refresh.held
     live = router.scheduler.live_instances()
     if held is not None and held in router.monitor.instances:
@@ -47,6 +52,7 @@ async def _refresh(router: NarwhalRouter, iid: str, producers: list[str]) -> Non
 
 
 def refresh_consumers(router: NarwhalRouter) -> None:
+    """Refresh one idle stale decode engine, or hold a busy one out of placement for its refresh."""
     state = router.transfer_refresh
     if not router.role_switch.engine_held or state.tasks:
         return
@@ -75,6 +81,7 @@ def refresh_consumers(router: NarwhalRouter) -> None:
 
 
 async def refresh_idle_consumers(router: NarwhalRouter) -> None:
+    """Refresh every idle decode engine with a stale handoff path."""
     if not router.role_switch.engine_held:
         return
     instances = router.monitor.instances

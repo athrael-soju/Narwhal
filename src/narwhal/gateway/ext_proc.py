@@ -1,3 +1,5 @@
+"""Envoy ext_proc service that routes each request to the router holding the Lease."""
+
 from __future__ import annotations
 
 import asyncio
@@ -20,6 +22,7 @@ from .picker import Pick, Picker
 log = logging.getLogger("narwhal.gateway.ext_proc")
 
 SERVICE = "envoy.service.ext_proc.v3.ExternalProcessor"
+# Header and metadata names of the Gateway API Inference Extension endpoint picker protocol.
 DESTINATION = "x-gateway-destination-endpoint"
 METADATA_NAMESPACE = "envoy.lb"
 SUBSET_NAMESPACE = "envoy.lb.subset_hint"
@@ -32,6 +35,7 @@ NO_ROUTER = "no_router"
 
 
 def subset(request: Any) -> list[str] | None:
+    """Endpoint subset hint of a request, or None when the gateway sent none."""
     namespaces = request.metadata_context.filter_metadata
     if SUBSET_NAMESPACE not in namespaces:
         return None
@@ -49,6 +53,7 @@ def _header(key: str, value: str) -> Any:
 
 
 def routed(destination: str) -> Any:
+    """Response that sends the request to a destination endpoint."""
     metadata = struct_pb2.Struct()
     metadata.update({METADATA_NAMESPACE: {DESTINATION: destination}})
     return pb.ProcessingResponse(
@@ -62,6 +67,7 @@ def routed(destination: str) -> Any:
 
 
 def refused(reason: str) -> Any:
+    """Immediate HTTP 503 response with the reason no router was picked."""
     body = {
         "error": {
             "message": "No router holds the fleet's Lease and is ready",
@@ -94,12 +100,15 @@ def _body(field: str, chunk: Any, streamed: bool) -> Any:
 
 
 class Processor(pb_grpc.ExternalProcessorServicer):
+    """Servicer of ext_proc that picks the router for each request."""
+
     def __init__(self, picker: Picker, hold_s: float = 0.0, interval_s: float = 0.05) -> None:
         self.picker = picker
         self.hold_s = hold_s
         self.interval_s = interval_s
 
     async def choose(self, hint: list[str] | None) -> Pick:
+        """Pick a router, and hold the request up to the hold time while none is ready."""
         found = self.picker.pick(hint, count=False)
         held = False
         if found.reason and self.hold_s > 0:
@@ -113,6 +122,7 @@ class Processor(pb_grpc.ExternalProcessorServicer):
         return found
 
     async def Process(self, requests: AsyncIterator[Any], context: Any) -> AsyncIterator[Any]:
+        """Answer the ext_proc messages of one HTTP request."""
         request_streamed = response_streamed = True
         async for request in requests:
             if request.HasField("protocol_config"):
@@ -138,15 +148,19 @@ class Processor(pb_grpc.ExternalProcessorServicer):
 
 
 class Health:
+    """Liveness and readiness of the picker for the gRPC health service."""
+
     def __init__(self) -> None:
         self.servicer = health.aio.HealthServicer()
         self.ready: bool | None = None
 
     async def start(self) -> None:
+        """Report liveness as serving and readiness as not serving."""
         await self.servicer.set(LIVENESS, health_pb2.HealthCheckResponse.SERVING)
         await self.update(False)
 
     async def update(self, ready: bool) -> None:
+        """Set the readiness reported by the health service."""
         if ready == self.ready:
             return
         self.ready = ready
@@ -162,6 +176,7 @@ class Health:
 def server(
     picker: Picker, health_service: Health, address: str, hold_s: float = 0.0
 ) -> tuple[Any, int]:
+    """Server for gRPC with the ext_proc and health services, and its listening port."""
     found = grpc.aio.server()
     pb_grpc.add_ExternalProcessorServicer_to_server(Processor(picker, hold_s), found)
     health_pb2_grpc.add_HealthServicer_to_server(health_service.servicer, found)

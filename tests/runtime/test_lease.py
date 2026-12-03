@@ -1,3 +1,5 @@
+"""Tests for the file lease and the lease options."""
+
 from __future__ import annotations
 
 import fcntl
@@ -24,6 +26,7 @@ MARGIN = 1.0
 
 @pytest.fixture
 def make_file_lease(lease_path, clock, wall):
+    """Make a file lease on the fake clocks, with a 5 s TTL and a 1 s margin."""
 
     def make(holder: str = "router-a:1", **options) -> FileLease:
         return FileLease(
@@ -41,6 +44,7 @@ def make_file_lease(lease_path, clock, wall):
 
 
 def stored(path) -> dict:
+    """Lease document stored at a path."""
     return json.loads(path.read_text())
 
 
@@ -357,6 +361,7 @@ def test_options_build_a_file_lease_even_when_its_directory_is_missing(tmp_path,
 
 @pytest.fixture
 def url_lease(token):
+    """Witness lease built from the lease options."""
     lease = LeaseOptions(url="http://witness:8470/").build("router-a:1", token)
     yield lease
     lease.close()

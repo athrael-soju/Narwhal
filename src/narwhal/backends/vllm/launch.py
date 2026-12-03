@@ -1,3 +1,5 @@
+"""Launcher of vLLM engines."""
+
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
@@ -30,6 +32,8 @@ class VllmLauncher(
     LiveModelDimensions,
     ModelFormats,
 ):
+    """Launch plan, runtime check and attestation captures of a vLLM engine."""
+
     runtime_script = LAUNCHER
     cache_hook = Path(__file__).with_name("cache_capture_hook.py")
     side_channel = "NIXL"
@@ -50,19 +54,23 @@ class VllmLauncher(
     pod_inspections: ClassVar[ModuleType] = inspections
 
     def validate_runtime(self, runtime: dict) -> None:
+        """Validate the runtime settings of a launch."""
         policy.validate_runtime(runtime)
 
     def discovered_runtime(
         self, observed: dict, setting: Callable[[str, str], str], connector: str
     ) -> dict:
+        """Runtime settings for the discovered image and model."""
         return discovery.runtime(observed, setting)
 
     def sequence_limit(self, runtime: dict) -> int:
+        """Maximum concurrent sequences in the runtime settings."""
         return discovery.sequence_limit(runtime)
 
     def engine_env(
         self, host: str, side_channel_port: int, api_key: str, bind_host: str | None = None
     ) -> dict[str, str]:
+        """Environment that sets the NIXL side channel and the API key of an engine."""
         return {
             "NIXL_HOST_IP": host,
             "VLLM_NIXL_SIDE_CHANNEL_HOST": host,
@@ -71,9 +79,11 @@ class VllmLauncher(
         }
 
     def side_channel_address(self, env: Mapping[str, str]) -> tuple[str, int]:
+        """Host and port of the NIXL side channel in an engine environment."""
         return env["VLLM_NIXL_SIDE_CHANNEL_HOST"], int(env["VLLM_NIXL_SIDE_CHANNEL_PORT"])
 
     def check_model(self, runtime: dict, model: str) -> None:
+        """Check that the model is a directory or a GGUF file with its pinned plugin."""
         if not model.endswith(".gguf"):
             if not Path(model).is_dir():
                 raise ValueError("vLLM launches take a model directory or a .gguf model file")
@@ -93,6 +103,7 @@ class VllmLauncher(
         kv_events: dict | None,
         evict_peers: bool,
     ) -> tuple[list[str], dict]:
+        """Serving arguments and connector configuration of an engine."""
         return policy.serve_args(
             record,
             model=model,
@@ -104,31 +115,41 @@ class VllmLauncher(
         )
 
     def runtime_pins(self, runtime: dict) -> dict:
+        """GGUF plugin digests pinned in the runtime settings."""
         return policy.runtime_pins(runtime)
 
     def memory_fraction(self, args: list[str]) -> str | None:
+        """GPU memory fraction in the serving arguments."""
         return policy.memory_fraction(args)
 
     def runtime_probe(self, context: CheckContext) -> list[str]:
+        """Python arguments of the runtime check."""
         return runtime_check.probe(context)
 
     def measure_cache(self, run: Path, plan: dict) -> None:
+        """Record the KV cache layout from a sizing container."""
         captures.measure_cache(run, plan)
 
     def capture_cache(self, run: Path, plan: dict) -> None:
+        """Record the KV cache layout of the serving container."""
         captures.capture_cache(run, plan)
 
     def model_dimensions(self, run: Path, plan: dict) -> None:
+        """Record the model dimensions resolved by the engine image."""
         captures.model_dimensions(run, plan)
 
     def cache_layout(self, source: Path) -> str:
+        """KV cache layout name in a layout record."""
         return captures.resolved_layout(source)
 
     def capture_model_dimensions(self, run: Path, out: Path) -> Path:
+        """Record the model dimensions of the live engine and return the record path."""
         return attestation.capture_model_dimensions(run, out)
 
     def transfer_package(self, plan: dict) -> str | None:
+        """Name of the NIXL package in a launch plan."""
         return attestation.nixl_package(plan)
 
     def check_dev_files(self, runtime: dict) -> None:
+        """Check the installed GGUF plugin against the pinned digests."""
         dev.check_plugin(runtime)

@@ -1,3 +1,5 @@
+"""Dialect of an engine backend's HTTP API."""
+
 from __future__ import annotations
 
 import secrets
@@ -9,6 +11,8 @@ from .prefix import non_negative_ints
 
 
 class EngineDialect(ABC):
+    """Paths, request fields and response formats of an engine backend's HTTP API."""
+
     name: ClassVar[str]
     health_path: ClassVar[str] = "/health"
     tokenize_path: ClassVar[str | None] = "/tokenize"
@@ -39,21 +43,29 @@ class EngineDialect(ABC):
     transfer_report_headers: ClassVar[Mapping[str, str]] = {}
 
     @abstractmethod
-    def request_id(self, rid: str) -> tuple[dict[str, str], dict[str, Any]]: ...
+    def request_id(self, rid: str) -> tuple[dict[str, str], dict[str, Any]]:
+        """Headers and body fields that carry a request ID to the engine."""
+        ...
 
     @abstractmethod
-    def token_id_fields(self) -> dict[str, Any]: ...
+    def token_id_fields(self) -> dict[str, Any]:
+        """Body fields that make the engine return token IDs."""
+        ...
 
     def leg_transfer_seconds(self, payloads: list[dict[str, Any]]) -> float | None:
+        """KV transfer time reported in the payloads of a leg."""
         return None
 
     def stream_refused_fields(self, endpoint: str) -> tuple[str, ...]:
+        """Body fields that the engine refuses on a streaming endpoint."""
         return ()
 
     def streams_token_ids(self, endpoint: str) -> bool:
+        """Whether the engine streams token IDs on an endpoint."""
         return self.token_ids
 
     def tokenize_request(self, model: str | None, body: dict[str, Any]) -> dict[str, Any]:
+        """Body of a tokenize request for a completion or chat request."""
         payload: dict[str, Any] = {"model": model}
         if "messages" in body:
             payload["messages"] = body["messages"]
@@ -67,6 +79,7 @@ class EngineDialect(ABC):
         return payload
 
     def render_request(self, model: str | None, body: dict[str, Any]) -> dict[str, Any]:
+        """Body of a request that renders chat messages into a prompt."""
         payload: dict[str, Any] = {"model": model, "messages": body["messages"]}
         for field_name in self.render_passthrough:
             if field_name in body:
@@ -74,25 +87,30 @@ class EngineDialect(ABC):
         return payload
 
     def render_response(self, payload: dict[str, Any]) -> str | None:
+        """Rendered prompt in a render response."""
         prompt = payload.get("prompt")
         return prompt if isinstance(prompt, str) else None
 
     def rendered_tokenize_request(
         self, model: str | None, prompt: str, body: dict[str, Any]
     ) -> dict[str, Any]:
+        """Body of a tokenize request for a rendered prompt."""
         return {"model": model, "prompt": prompt, "add_special_tokens": False}
 
     def tokenize_response(self, payload: dict[str, Any]) -> int | None:
+        """Token count in a tokenize response."""
         try:
             return int(payload["count"])
         except (KeyError, TypeError, ValueError):
             return None
 
     def context_limit(self, payload: dict[str, Any], model: str) -> int | None:
+        """Context length of a model in the engine's reply."""
         limit = payload.get("max_model_len")
         return limit if type(limit) is int and limit > 0 else None
 
     def tokenize_token_ids(self, payload: dict[str, Any]) -> list[int] | None:
+        """Token IDs in a tokenize response, when they agree with its count."""
         tokens = payload.get("tokens")
         if (
             not isinstance(tokens, list)
@@ -103,16 +121,21 @@ class EngineDialect(ABC):
         return tokens
 
     def stream_output_tokens(self, payload: dict[str, Any]) -> int | None:
+        """Output token count reported in a stream frame."""
         return None
 
     def decode_probe_extras(self, tokens: int) -> dict[str, Any]:
+        """Body fields that make a probe decode an exact number of tokens."""
         return {"min_tokens": tokens, "ignore_eos": True}
 
     def peerless_fields(self) -> dict[str, Any] | None:
+        """Body fields that let an engine serve a request without a handoff peer."""
         return None
 
     def cache_reset_params(self, wait_s: float) -> dict[str, Any]:
+        """Query parameters of a cache reset request."""
         return {}
 
     def cold_probe_extras(self) -> dict[str, Any]:
+        """Body fields that keep a probe from hitting the prefix cache."""
         return {"cache_salt": secrets.token_urlsafe(32)}

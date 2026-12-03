@@ -1,3 +1,5 @@
+"""Tests for decode drift windows and health verdicts."""
+
 from __future__ import annotations
 
 import pytest
@@ -7,6 +9,7 @@ from narwhal.scheduling.health import DriftTracker
 
 @pytest.fixture
 def tracker(clock):
+    """Drift tracker with 10 s windows: probation after 2, eviction after 3, recovery after 2."""
     return DriftTracker(
         clock=clock,
         window_s=10.0,
@@ -21,6 +24,7 @@ def tracker(clock):
 
 @pytest.fixture
 def run(tracker, clock):
+    """Close drift windows with the given residual for each engine."""
 
     def close(residuals: dict[str, float], windows: int = 1) -> list[tuple[str, str]]:
         verdicts = []

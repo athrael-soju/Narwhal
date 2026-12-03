@@ -1,3 +1,5 @@
+"""Prometheus discovery targets for the routers, sidecars and witness of a deployment."""
+
 from __future__ import annotations
 
 import argparse
@@ -28,6 +30,8 @@ FLEET_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
 
 @dataclass(frozen=True)
 class TargetContract:
+    """Origins that Prometheus scrapes for one fleet, with its Alertmanager."""
+
     routers: tuple[str, ...]
     targets: str
     sidecars: tuple[str, ...] = ()
@@ -37,10 +41,12 @@ class TargetContract:
 
     @property
     def engine_targets_url(self) -> str:
+        """URL that serves the engine targets of the fleet."""
         return f"http://{self.targets}{ENGINE_TARGETS_PATH}"
 
 
 def metrics_authority(url: str) -> str:
+    """Host and port of a metrics URL that is a bare HTTP origin."""
     try:
         parsed = urlsplit(url)
         port = parsed.port
@@ -75,10 +81,12 @@ def _write_json(path: Path, value: object) -> None:
 
 
 def router_urls(values: Sequence[str]) -> list[str]:
+    """URLs split from repeated option values with commas between the URLs."""
     return [url.strip() for value in values for url in value.split(",") if url.strip()]
 
 
 def alertmanager_origin(url: str) -> tuple[str, str, str]:
+    """Scheme, authority and path of an Alertmanager URL."""
     try:
         parsed = urlsplit(url)
         port = parsed.port
@@ -100,6 +108,7 @@ def load_contract(
     alertmanager: str | None = None,
     witness: str | None = None,
 ) -> TargetContract:
+    """Target contract validated from the URLs of a deployment."""
     routers = tuple(metrics_authority(url) for url in router_urls(urls))
     if not routers:
         raise ValueError(f"--router-url or {ROUTER_URL_ENV} requires at least one router origin")
@@ -140,6 +149,7 @@ def write_contract(
     contract: TargetContract,
     targets_dir: Path = DEFAULT_TARGETS_DIR,
 ) -> None:
+    """Write the router, sidecar and witness target files of a contract."""
     _write_json(targets_dir / "router.json", [{"targets": list(contract.routers)}])
     _write_json(
         targets_dir / "sidecars.json",
@@ -156,12 +166,14 @@ def write_targets(
     targets_url: str | None = None,
     targets_dir: Path = DEFAULT_TARGETS_DIR,
 ) -> TargetContract:
+    """Validate the router URLs and write their target files."""
     contract = load_contract(urls, targets_url)
     write_contract(contract, targets_dir)
     return contract
 
 
 def main() -> int:
+    """Run the command that writes the router discovery targets."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "--router-url",

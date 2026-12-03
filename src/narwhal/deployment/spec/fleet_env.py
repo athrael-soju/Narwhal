@@ -1,3 +1,5 @@
+"""Stage environment of a NarwhalFleet on Kubernetes and the checks of its model volume."""
+
 from __future__ import annotations
 
 import json
@@ -60,6 +62,7 @@ _TYPES: dict[str, tuple[type, ...]] = {
 def structural_problems(
     value: Any, schema: Mapping[str, Any] = SCHEMA, path: str = ""
 ) -> list[str]:
+    """Problems of a value against the structural schema of a NarwhalFleet."""
     where = path or "the fleet"
     kind = schema.get("type")
     if kind is not None:
@@ -135,10 +138,12 @@ def _joined(env: dict[str, str], name: str, block: Mapping[str, Any], field: str
 
 
 def stage_timeout_env(stage: str) -> str:
+    """Name of the environment variable that carries the timeout of a stage."""
     return "NARWHAL_STAGE_" + re.sub(r"[^A-Z0-9]", "_", stage.upper()) + "_TIMEOUT_SECONDS"
 
 
 def normalised(path: str) -> bool:
+    """Whether a path is absolute and normalised, with no dot segments."""
     return bool(re.fullmatch(NORMALISED, path)) and not re.search(DOT_SEGMENT, path)
 
 
@@ -147,6 +152,8 @@ STATE_EXPORTS = "stateExports"
 
 @dataclass(frozen=True)
 class VolumePolicy:
+    """Model volume sources and locations allowed by the cluster admin."""
+
     sources: tuple[str, ...] = ("persistentVolumeClaim",)
     host_path_prefixes: tuple[str, ...] = ()
     nfs_servers: tuple[str, ...] = ()
@@ -168,6 +175,7 @@ class VolumePolicy:
 
     @classmethod
     def from_values(cls, values: Mapping[str, Any]) -> VolumePolicy:
+        """Policy read from the chart values."""
         default = cls()
         return cls(
             tuple(values.get("modelVolumeSources", default.sources)),
@@ -180,6 +188,7 @@ class VolumePolicy:
 
 
 def _unescaped(field: str) -> str:
+    """Mountinfo field with its octal escapes decoded."""
     return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), field)
 
 
@@ -188,6 +197,7 @@ def _host(server: str) -> str:
 
 
 def state_exports(mountinfo: str, mount_point: str) -> tuple[tuple[str, str], ...]:
+    """NFS server and path pairs of the export mounted at a mount point, read from mountinfo."""
     found: list[str] | None = None
     for line in mountinfo.splitlines():
         fields = line.split()
@@ -224,12 +234,14 @@ def _path_of(*parts: str) -> str:
 
 
 def _overlaps(path: str, other: str) -> bool:
+    """Whether one path equals, holds or lies in the other."""
     if path == other or "/" in (path, other):
         return True
     return path.startswith(other + "/") or other.startswith(path + "/")
 
 
 def _check_state_exports(field: str, server: str, path: str, policy: VolumePolicy) -> None:
+    """Refuse a model location that overlaps the export behind the state volume."""
     for state_server, state_path in policy.state_exports:
         if _host(server) == state_server and _overlaps(path, state_path):
             raise ValueError(
@@ -239,6 +251,7 @@ def _check_state_exports(field: str, server: str, path: str, policy: VolumePolic
 
 
 def check_model_volume(fleet: Mapping[str, Any], policy: VolumePolicy) -> None:
+    """Check the model volume of a fleet against the policy of the cluster admin."""
     source = block(block(block(fleet, "spec"), "engines"), "modelVolume")
     if len(source) != 1 or next(iter(source)) not in MODEL_VOLUME_SOURCES:
         raise ValueError(
@@ -318,6 +331,7 @@ def _check_host_path(path: str, prefixes: Sequence[str]) -> None:
 
 
 def model_volume(spec: Mapping[str, Any]) -> dict:
+    """Kubernetes volume source of the model of a fleet."""
     [(kind, settings)] = block(spec, "modelVolume").items()
     settings = dict(settings) if isinstance(settings, Mapping) else {}
     if kind == "hostPath":
@@ -328,12 +342,14 @@ def model_volume(spec: Mapping[str, Any]) -> dict:
 
 
 def node_ports(engines: Mapping[str, Any], engine: int) -> dict[str, Any]:
+    """Ports of an engine, from its own entry, the shared ports and the defaults."""
     nodes = engines.get("nodes") or []
     own = block(nodes[engine - 1], "ports") if engine <= len(nodes) else {}
     return {**default_ports(engine), **block(engines, "ports"), **own}
 
 
 def check_router_margin(fleet: Mapping[str, Any], picker_margin: float) -> None:
+    """Check that the lease safety margin of the routers fits within the endpoint picker's."""
     routers = block(block(fleet, "spec"), "routers")
     margin = router_settings.lease_safety_margin([str(a) for a in routers.get("args") or ()])
     if margin > picker_margin:
@@ -346,6 +362,7 @@ def check_router_margin(fleet: Mapping[str, Any], picker_margin: float) -> None:
 
 
 def gpu_ids_problems(engines: Mapping[str, Any]) -> list[str]:
+    """Problems of the GPU ID launch entries that disagree with gpusPerEngine."""
     per = engines.get("gpusPerEngine")
     if per is None:
         return []
@@ -369,6 +386,7 @@ def spec_env(
     policy: VolumePolicy,
     picker_margin: float | None = None,
 ) -> dict[str, str]:
+    """Stage environment variables of a fleet on Kubernetes."""
     metadata = block(fleet, "metadata")
     if metadata.get("name") != NAME:
         raise ValueError(f"a namespace holds one {KIND}, and it is named {NAME}")
@@ -529,6 +547,7 @@ VARIABLE_FACTS: tuple[tuple[str, str | None], ...] = (
 
 
 def variable_fact(name: str) -> str | None:
+    """Fact that a fleet variable feeds, when it feeds one."""
     for pattern, fact in VARIABLE_FACTS:
         if re.fullmatch(pattern, name):
             return fact
@@ -569,10 +588,12 @@ _EITHER = re.compile(r"\bNARWHAL_([A-Z][A-Z0-9_]*[A-Z0-9]) or NARWHAL_NODE_([1-9
 
 
 def _launch(name: str) -> bool:
+    """Whether a variable can be a launch entry."""
     return re.fullmatch(LAUNCH_REFUSED, name) is None
 
 
 def _field(node: str | None, name: str) -> str | None:
+    """Fleet field that sets a variable, or its launch entry when no field does."""
     if node is not None and name in NODE_FIELDS:
         return f"spec.engines.nodes[{int(node) - 1}].{NODE_FIELDS[name]}"
     if node is None and name in SHARED_FIELDS:
@@ -584,6 +605,7 @@ def _field(node: str | None, name: str) -> str | None:
 
 
 def fleet_terms(message: str) -> str:
+    """Message with each environment variable replaced by the fleet field that sets it."""
 
     def either(match: re.Match[str]) -> str:
         name, node = match[1], match[2]

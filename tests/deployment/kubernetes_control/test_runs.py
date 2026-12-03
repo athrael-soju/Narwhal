@@ -1,3 +1,5 @@
+"""Tests for run directory pruning, private files, router storage changes and pass outcomes."""
+
 from __future__ import annotations
 
 import json
@@ -17,6 +19,7 @@ OLD = [f"00000000-0000-4000-8000-00000000000{n}" for n in range(4)]
 
 
 def make_run(state, uid, mtime, record=None):
+    """Create the run directory of a fleet with a modification time and an optional record."""
     directory = runs.run_directory(state, "ns", uid)
     directory.mkdir(parents=True)
     if record is not None:
@@ -113,6 +116,7 @@ def test_quantity_reads_a_kubernetes_quantity(text, value):
 
 
 def claim_template(storage_class="fast", size="1Gi"):
+    """Router StatefulSet with one volume claim template."""
     template = {
         "metadata": {"name": "router-state"},
         "spec": {"storageClassName": storage_class, "resources": {"requests": {"storage": size}}},

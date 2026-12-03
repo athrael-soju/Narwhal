@@ -1,3 +1,5 @@
+"""Tests for the narwhal deploy commands on SSH hosts."""
+
 from __future__ import annotations
 
 import json
@@ -16,6 +18,7 @@ PLATFORM = "narwhal-platform linux/amd64\n"
 
 @pytest.fixture
 def checked(answer, round_trip):
+    """Function that registers the host check answers of both hosts."""
 
     def register(a=None, b=None, config=CONFIG, image=PLATFORM):
         answer(round_trip(a), destination=A)
@@ -30,6 +33,7 @@ def checked(answer, round_trip):
 
 @pytest.fixture
 def accessed(fleet_file, deploy, checked, answer):
+    """Result of a run that reached the access stage."""
     checked()
     answer("host-a\n", destination=A)
     answer("host-b\n", destination=B)
@@ -40,6 +44,7 @@ def accessed(fleet_file, deploy, checked, answer):
 
 @pytest.fixture
 def inventory(tmp_path):
+    """Hosts file of two engine hosts with the router on node-1."""
     path = tmp_path / "hosts.local.json"
     hosts = [
         {"id": "node-1", "ssh_env": "NARWHAL_NODE_1_SSH", "roles": ["engine-1", "router"]},
@@ -50,6 +55,7 @@ def inventory(tmp_path):
 
 
 def messages(result):
+    """Error messages of a command result."""
     return [error["message"] for error in result["errors"]]
 
 
@@ -317,6 +323,7 @@ def test_status_of_a_run_that_stopped_at_a_failed_stage_exits_1(
 
 @pytest.fixture
 def recorded(fleet_file, write_record, entry):
+    """Function that writes the run record of the default run directory of the fleet."""
 
     def write(*entries, target="ssh"):
         return write_record(

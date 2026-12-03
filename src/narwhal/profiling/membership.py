@@ -1,3 +1,5 @@
+"""Profile and calibration checks for a proposed engine set."""
+
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
@@ -14,6 +16,7 @@ from .store import ProfileStore
 def engine_set_problem(
     store: ProfileStore, engines: Collection[str], noun: str, *, exact: bool = True
 ) -> str | None:
+    """Problem that names engines without a profile and profiles without an engine, or None."""
     missing, extra = store.engine_set_diff(engines)
     if not exact:
         extra = []
@@ -41,6 +44,7 @@ async def generation_problems(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> list[str]:
+    """Problems with stored profiles whose generation differs from the running engines."""
     problems: list[str] = []
     for spec in engines:
         if cfg.engine_contract is not None and (problem := nominal_problem(store, spec.iid)):
@@ -66,6 +70,8 @@ async def generation_problems(
 
 @dataclass(frozen=True)
 class EngineSetEvidence:
+    """Profile store, calibration check and problems found for an engine set."""
+
     profiles: ProfileStore | None
     calibration: CalibrationCheck
     problems: tuple[str, ...]
@@ -78,6 +84,7 @@ async def check_engine_set(
     live: Collection[str] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> EngineSetEvidence:
+    """Profile and calibration evidence for a proposed engine set, with every problem found."""
     ids = [spec.iid for spec in engines]
     try:
         store = ProfileStore(cfg.profiles_path)

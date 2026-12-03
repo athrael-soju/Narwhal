@@ -1,3 +1,5 @@
+"""Start, identity and termination of engines that run as native processes."""
+
 from __future__ import annotations
 
 import asyncio
@@ -44,6 +46,7 @@ from ..pipeline import stages
 
 
 def process_identity(pid: int) -> dict[str, int | str]:
+    """PID, boot ID and start ticks of a process group leader."""
     boot_id = processes.boot_id()
     found = processes.stat(pid)
     if not found.running or os.getpgid(pid) != pid:
@@ -52,6 +55,7 @@ def process_identity(pid: int) -> dict[str, int | str]:
 
 
 def native_identity(run: Path, plan: dict, pid: int | str) -> EngineIdentity:
+    """Identity reported over HTTP by a native engine."""
     backend = engine_backend(plan.get("engine"))
     headers = launch_headers(run, plan)
     return asyncio.run(
@@ -65,6 +69,7 @@ def native_identity(run: Path, plan: dict, pid: int | str) -> EngineIdentity:
 
 
 def owns_process(identity: dict) -> bool:
+    """Whether the recorded identity still names a live process group leader."""
     try:
         return process_identity(identity["pid"]) == identity
     except (FileNotFoundError, ProcessLookupError, ValueError):
@@ -72,6 +77,7 @@ def owns_process(identity: dict) -> bool:
 
 
 def group_members(identity: dict) -> dict[int, int]:
+    """Running processes in the group of a recorded engine, with their start ticks."""
     if processes.boot_id() != identity["boot_id"]:
         return {}
     leader = identity["pid"]
@@ -109,6 +115,7 @@ def _signal_members(members: dict[int, int], sig: signal.Signals) -> None:
 
 
 def _checked_plan(run: Path, plan: dict) -> dict:
+    """Runtime check of a native plan whose model, hooks and configuration are unchanged."""
     if plan.get("backend") != "native":
         raise ValueError("native start requires a native launch plan")
     checked = read_checked(run)
@@ -205,6 +212,7 @@ def _wait_ready(run: Path, plan: dict, identity: dict, seconds: int) -> None:
 
 
 def terminate(identity: dict, grace_seconds: float = 10.0) -> None:
+    """Stop every process in the group of a native engine, with SIGKILL after the grace period."""
     members = group_members(identity)
     if not owns_process(identity):
         detail = (
@@ -237,6 +245,7 @@ def terminate(identity: dict, grace_seconds: float = 10.0) -> None:
 
 
 def stop(run: Path) -> None:
+    """Terminate the native engine of a launch directory and record the stop."""
     identity = json.loads((run / "native-process.json").read_text())
     terminate(identity)
     remove_kv_events_directory(json.loads((run / "launch.json").read_text()))
@@ -250,6 +259,7 @@ STARTUP_RECORDS = ("shared-start.json", "native-start.json", "container.id", "na
 
 
 def own_gpu(run: Path, plan: dict) -> str:
+    """UUID of the single GPU assigned to a native engine."""
     selected = read_env(run / "engine.env").get("CUDA_VISIBLE_DEVICES", "")
     if not re.fullmatch(r"GPU-[0-9A-Za-z-]+", selected):
         raise ValueError(
@@ -273,6 +283,7 @@ def _memory_fraction(plan: dict) -> Decimal:
 
 
 def validate_native_runs(runs: list[Path]) -> list[tuple[Path, dict]]:
+    """Launch directories and plans of native engines that each own a GPU, validated for a start."""
     if not 1 <= len(runs) <= 8 or len(set(runs)) != len(runs):
         raise ValueError("native start requires one to eight distinct launch directories")
     selected = [(run, load(run)) for run in runs]
@@ -294,6 +305,7 @@ def validate_native_runs(runs: list[Path]) -> list[tuple[Path, dict]]:
 
 
 def start_shared(runs: list[Path], ready_seconds: int = READY_SECONDS) -> None:
+    """Start native engines that share one GPU."""
     if ready_seconds < 1:
         raise ValueError("ready_seconds must be positive")
     selected = validate_shared_runs(runs, backend="native")
@@ -302,6 +314,7 @@ def start_shared(runs: list[Path], ready_seconds: int = READY_SECONDS) -> None:
 
 
 def start_each(runs: list[Path], ready_seconds: int = READY_SECONDS) -> None:
+    """Start native engines that each own a GPU."""
     if ready_seconds < 1:
         raise ValueError("ready_seconds must be positive")
     selected = validate_native_runs(runs)
@@ -310,6 +323,7 @@ def start_each(runs: list[Path], ready_seconds: int = READY_SECONDS) -> None:
 
 
 def _start(selected: list[tuple[Path, dict]], ready_seconds: int, *, shared: bool) -> None:
+    """Start each engine within its GPU memory budget and stop the started ones on a failure."""
     record_name = "shared-start.json" if shared else "native-start.json"
     started: list[Path] = []
     baseline_used: int | None = None

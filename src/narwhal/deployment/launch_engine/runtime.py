@@ -1,3 +1,5 @@
+"""Salt files, keyed digests and code digests of a launch directory."""
+
 from __future__ import annotations
 
 import ast
@@ -14,6 +16,7 @@ KEYED = "hmac-sha256:"
 
 
 def salt_file(path: Path, *, create: bool = True) -> bytes | None:
+    """Salt held in a private file, created when absent."""
     if create and not path.exists() and not path.is_symlink():
         temporary = path.with_name(f".{path.name}-{secrets.token_hex(16)}")
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
@@ -49,10 +52,12 @@ def salt_file(path: Path, *, create: bool = True) -> bytes | None:
 
 
 def keyed_digest(secret: bytes, digest: str) -> str:
+    """Digest keyed with a secret salt."""
     return KEYED + hmac.new(secret, digest.encode(), hashlib.sha256).hexdigest()
 
 
 def code_digest(path: Path) -> str:
+    """Digest of the code in a Python file, with its docstrings left out."""
     tree = ast.parse(path.read_text())
     for node in ast.walk(tree):
         if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):

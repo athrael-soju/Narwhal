@@ -1,3 +1,5 @@
+"""Reactive role controller and its urgent recovery signals."""
+
 from __future__ import annotations
 
 import logging
@@ -17,6 +19,8 @@ log = logging.getLogger("narwhal.controller")
 
 @dataclass
 class PrefillUrgency:
+    """Pending signal that a waiting request is projected to miss the TTFT target."""
+
     signalled_at: float
     initial_projected_ttft_s: float
     signals: int = 1
@@ -24,12 +28,15 @@ class PrefillUrgency:
 
 @dataclass(frozen=True)
 class PrefillRecovery:
+    """Confirmed TTFT risk passed to an urgent evaluation."""
+
     signalled_at: float
     initial_projected_ttft_s: float
     signals: int
     projection: PrefillProjection
 
     def details(self, now: float) -> dict[str, object]:
+        """Recovery fields for a controller decision record."""
         return {
             **self.projection.details(),
             "initial_projected_ttft_s": rounded(self.initial_projected_ttft_s),
@@ -40,16 +47,21 @@ class PrefillRecovery:
 
 @dataclass
 class DecodeUrgency:
+    """Pending signal that a request was refused for decode slot wait."""
+
     signalled_at: float
     signals: int = 1
 
 
 @dataclass(frozen=True)
 class DecodeRecovery:
+    """Slot refusal signal passed to an urgent evaluation."""
+
     signalled_at: float
     signals: int
 
     def details(self, now: float) -> dict[str, object]:
+        """Recovery fields for a controller decision record."""
         return {
             "urgent_signals": self.signals,
             "event_to_evaluation_s": rounded(max(0.0, now - self.signalled_at)),
@@ -57,6 +69,8 @@ class DecodeRecovery:
 
 
 class ReactiveController:
+    """Role controller that moves engines between prefill and decode as demand changes."""
+
     def __init__(
         self,
         monitor: InstanceMonitor,
@@ -109,6 +123,7 @@ class ReactiveController:
         )
 
     def membership_changed(self) -> None:
+        """Reset the pending proposal and role switch state after the fleet membership changes."""
         self.reactive.reset(self)
         self.scheduler.roles.membership_changed()
 
@@ -121,14 +136,17 @@ class ReactiveController:
     def saw_arrival(
         self, input_len: int, *, wanted_len: int | None = None, at: float | None = None
     ) -> ArrivalObservation:
+        """Record the prompt length and requested output of an arriving request."""
         return self.demand.saw_arrival(input_len, wanted_len=wanted_len, at=at)
 
     def saw_completion(
         self, input_len: int, wanted_len: int, observed_len: int, *, at: float | None = None
     ) -> None:
+        """Record the output length of a finished request."""
         self.demand.saw_completion(input_len, wanted_len, observed_len, at=at)
 
     def note_prefill_risk(self, request: Request, *, at: float | None = None) -> bool:
+        """Arm an urgent evaluation when a request is projected to miss the TTFT target."""
         seen = self._clock() if at is None else at
         projection = self.scorer.project_prefill(seen, request)
         if projection is None or not projection.breached:
@@ -147,6 +165,7 @@ class ReactiveController:
         return True
 
     def consume_prefill_risk(self, now: float) -> PrefillRecovery | None:
+        """Clear the pending TTFT risk and return a recovery when the breach still stands."""
         urgency = self._prefill_urgency
         if urgency is None:
             return None
@@ -162,10 +181,12 @@ class ReactiveController:
         )
 
     def clear_prefill_risk(self) -> None:
+        """Drop the pending TTFT risk."""
         self._prefill_urgency = None
 
     @property
     def prefill_risk_pending(self) -> bool:
+        """Whether a TTFT risk waits for an evaluation."""
         return self._prefill_urgency is not None
 
     def _rearm_prefill_risk(self, now: float) -> bool:
@@ -179,6 +200,7 @@ class ReactiveController:
         return True
 
     def note_slot_refusal(self, *, at: float | None = None) -> bool:
+        """Arm an early decode evaluation after a slot wait refusal."""
         if self.decode_recovery_enabled and not self.scheduler.roles.decode_move_waits():
             if self._decode_urgency is None:
                 self._decode_urgency = DecodeUrgency(
@@ -189,6 +211,7 @@ class ReactiveController:
         return self.decode_risk_pending
 
     def consume_decode_risk(self) -> DecodeRecovery | None:
+        """Clear the pending slot refusal signal and return a recovery when a refusal is recent."""
         urgency = self._decode_urgency
         if urgency is None or not self.decode_risk_pending:
             return None
@@ -203,20 +226,24 @@ class ReactiveController:
         return DecodeRecovery(signalled_at=urgency.signalled_at, signals=urgency.signals)
 
     def clear_decode_risk(self) -> None:
+        """Drop the pending slot refusal signal."""
         self._decode_urgency = None
 
     @property
     def decode_risk_pending(self) -> bool:
+        """Whether a slot refusal signal waits for an evaluation."""
         return self._decode_urgency is not None and (
             self._decode_evaluated_at is None
             or self._clock() - self._decode_evaluated_at >= self.step_s
         )
 
     def sample(self) -> None:
+        """Record the decode load resident on the fleet."""
         self.demand.sample()
 
     @property
     def last_demand(self) -> Demand:
+        """Demand from the latest full-window estimate."""
         return self.demand.last_demand
 
     @last_demand.setter
@@ -241,6 +268,7 @@ class ReactiveController:
         )
 
     def step(self, *, urgent: bool = False, scheduled: bool | None = None) -> Instance | None:
+        """Run one role evaluation and return the engine that moved."""
         advances_cadence = not urgent if scheduled is None else scheduled
         recovery = (
             self.consume_prefill_risk(self._clock())
@@ -261,6 +289,7 @@ class ReactiveController:
         return moved
 
     def within_floors(self, prefill: int) -> bool:
+        """Whether a prefill engine count keeps both role minimums."""
         return (
             self.scheduler.min_prefill
             <= prefill
@@ -268,6 +297,7 @@ class ReactiveController:
         )
 
     def restore_floor(self) -> int:
+        """Move a decode engine to prefill when live prefill is below its minimum."""
         live = self.scheduler.live_instances()
         target = self._clamp_prefill_target(
             min(

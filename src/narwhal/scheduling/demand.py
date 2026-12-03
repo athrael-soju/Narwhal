@@ -1,3 +1,5 @@
+"""Prefill and decode demand estimated from arrivals and completions."""
+
 from __future__ import annotations
 
 import math
@@ -13,6 +15,8 @@ from .prefill import batched_prefill_seconds, warm_prefill_time
 from .scheduler.placement import GlobalScheduler
 from .window import Cohort, DemandWindow, weighted_median
 
+# Delivered fraction of the requested output by prompt and request bucket, and median output
+# by prompt bucket.
 OutputEstimates = tuple[dict[tuple[int, int], float], dict[int, float]]
 CAPACITY_STEPS_PER_OCTAVE = 16
 
@@ -23,6 +27,8 @@ _PRICE_MEMO_SETS = 64
 
 @dataclass(frozen=True)
 class Demand:
+    """Prefill and decode work of the offered load, in engines."""
+
     prefill_engines: float
     decode_engines: float
     arrivals: int
@@ -34,11 +40,14 @@ class Demand:
 
 @dataclass(frozen=True)
 class Arrival:
+    """Prompt length of an arrival and the tokens each engine caches for it."""
+
     input_len: int
     cached: tuple[tuple[str, int], ...] = ()
 
     @classmethod
     def of(cls, input_len: int, cached_tokens: Mapping[str, int] | None = None) -> Arrival:
+        """Arrival for a prompt length and the cached tokens of each engine."""
         return cls(input_len, tuple(sorted((cached_tokens or {}).items())))
 
 
@@ -50,6 +59,8 @@ def _merge_arrivals(a: Arrival, b: Arrival) -> Arrival:
 
 
 class DemandModel:
+    """Demand estimator fed by arrivals, completions and resident decode load."""
+
     def __init__(
         self,
         monitor: InstanceMonitor,
@@ -99,11 +110,13 @@ class DemandModel:
         self.last_demand = Demand(0.0, 0.0, 0, 0)
 
     def resolve_unsized(self, *, at: float, retain: bool) -> None:
+        """Settle a pending offer of unknown size, and keep it in the history on request."""
         self.unsized_pending -= 1
         if retain:
             self.unsized.add(True, at=at)
 
     def arrival_count(self, since: float | None = None) -> int:
+        """Number of sized and unsized arrivals since a time."""
         return self.arrivals.count(since) + self.unsized.count(since) + self.unsized_pending
 
     def saw_arrival(
@@ -113,6 +126,7 @@ class DemandModel:
         wanted_len: int | None = None,
         at: float | None = None,
     ) -> ArrivalObservation:
+        """Record the prompt length and requested output of an arriving request."""
         seen = self._clock() if at is None else at
         arrival = self.arrivals.add(Arrival(input_len), at=seen)
         expected = None
@@ -129,12 +143,14 @@ class DemandModel:
         at: float,
         cached_tokens: dict[str, int] | None = None,
     ) -> Cohort[Arrival] | None:
+        """Update a recorded arrival with its final size and cached tokens."""
         arrival, expected = observation
         repriced = self.arrivals.replace(arrival, Arrival.of(input_len, cached_tokens), at=at)
         self.expected_decode.replace(expected, (input_len, max(0, wanted_len)), at=at)
         return repriced
 
     def reprice_arrival(self, request: Request) -> None:
+        """Update the recorded arrival of a request with its current cache evidence."""
         if request.demand_arrival is None or request.arrived_at is None:
             return
         request.demand_arrival = self.arrivals.replace(
@@ -151,9 +167,11 @@ class DemandModel:
         *,
         at: float | None = None,
     ) -> None:
+        """Record the output length of a finished request."""
         self.observed_decode.add((input_len, max(0, wanted_len), max(0, observed_len)), at=at)
 
     def sample(self) -> None:
+        """Record the decode load resident on the fleet as a fraction of its TPOT capacity."""
         resident = 0.0
         for inst in self.monitor.instances.values():
             profile = self.scheduler.profiles.get(inst.iid)
@@ -187,6 +205,7 @@ class DemandModel:
         correction: float | None = None,
         resident_s: float | None = None,
     ) -> tuple[float, float]:
+        """Prefill and decode demand over a window, in engines."""
         window = horizon_s if horizon_s is not None else window_s
         profiles = tuple(
             row
@@ -209,6 +228,7 @@ class DemandModel:
         return priced.prefill_engines, priced.decode_engines
 
     def resident_demand(self, now: float, window_s: float) -> float:
+        """Mean resident decode load over a window, in engines."""
         residents = list(self.residency.rows(now - window_s))
         count = sum(row.count for row in residents)
         return sum(row.value * row.count for row in residents) / count if count else 0.0
@@ -226,6 +246,7 @@ class DemandModel:
         prefill_iids: Collection[str] | None = None,
         resident_s: float | None = None,
     ) -> Demand:
+        """Demand over a window, priced with a given set of engine profiles."""
         window = horizon_s if horizon_s is not None else window_s
         span = min(window, max(step_s, now - self.started_at))
         h0 = now - window
@@ -361,6 +382,7 @@ class DemandModel:
     def _output_estimates(
         self,
     ) -> OutputEstimates:
+        """Output length estimates learned from the completion history."""
         rows = list(self.observed_decode.rows())
         if any(row.overflow for row in rows):
             return self._learned
@@ -385,6 +407,7 @@ class DemandModel:
         return self._learned
 
     def history_summary(self) -> dict[str, dict[str, int | float]]:
+        """Size and bounds of each demand history."""
         return {
             "unsized": {**self.unsized.summary(), "pending": self.unsized_pending},
             "arrivals": self.arrivals.summary(),
@@ -394,6 +417,7 @@ class DemandModel:
         }
 
     def refresh_output_estimates(self) -> OutputEstimates:
+        """Output length estimates recomputed from the completion history."""
         return self._estimate_snapshot()[1]
 
     def _estimate_snapshot(self) -> tuple[float, OutputEstimates, int]:
@@ -410,6 +434,7 @@ class DemandModel:
         return self._estimates
 
     def output_estimator(self) -> Callable[[Request], int]:
+        """Estimator of the expected output length of a request."""
         _, estimates, fleet = self._current_snapshot()
         estimated = self._estimated
 
@@ -424,6 +449,7 @@ class DemandModel:
         return estimate
 
     def current_estimates(self) -> OutputEstimates:
+        """Output length estimates, refreshed at most once per window."""
         return self._current_snapshot()[1]
 
     def _current_snapshot(self) -> tuple[float, OutputEstimates, int]:
@@ -438,6 +464,7 @@ class DemandModel:
         wanted_len: int,
         estimates: OutputEstimates | None = None,
     ) -> int:
+        """Expected output length for a prompt length and requested output, or 0 when unknown."""
         input_bucket = self._shape_bucket(input_len)
         ratios, outputs = self._output_estimates() if estimates is None else estimates
         if wanted_len > 0:
@@ -452,4 +479,5 @@ class DemandModel:
 
 
 def rounded(value: float, digits: int = 6) -> float | None:
+    """Value rounded for a report, or None when it is not finite."""
     return round(value, digits) if math.isfinite(value) else None

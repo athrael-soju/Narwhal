@@ -1,3 +1,5 @@
+"""The `narwhal fleet` command for fleets on SSH hosts and on Kubernetes."""
+
 from __future__ import annotations
 
 import argparse
@@ -50,6 +52,7 @@ OUTCOMES: dict[str, tuple[str, int, str | None]] = {
 
 
 def _deadline(value: str) -> float:
+    """Drain deadline in seconds parsed from a command-line value."""
     seconds = positive_seconds(value)
     if seconds > MAX_DEADLINE_SECONDS:
         raise argparse.ArgumentTypeError(f"Use at most {MAX_DEADLINE_SECONDS:g} seconds")
@@ -57,12 +60,14 @@ def _deadline(value: str) -> float:
 
 
 def _router(value: str) -> str:
+    """Router base URL parsed from a command-line value."""
     if not value.startswith(("http://", "https://")) or "@" in value:
         raise argparse.ArgumentTypeError("Use the router's base URL, such as http://host:8000")
     return value.rstrip("/")
 
 
 def add_commands(commands: Any) -> None:
+    """Add `narwhal fleet` and its actions to the parser."""
     fleet = commands.add_parser(
         "fleet",
         help="Read, drain, readmit and reset a deployed fleet at the router that controls it",
@@ -157,6 +162,7 @@ def add_commands(commands: Any) -> None:
 
 
 def _defaults(args: argparse.Namespace) -> None:
+    """Fill in the default fleet file and the run directory that `narwhal deploy` keeps for it."""
     from ..deployment.pipeline import command_rows
     from ..deployment.spec import deploy_init
 
@@ -170,6 +176,7 @@ def _defaults(args: argparse.Namespace) -> None:
 
 
 def _check(args: argparse.Namespace) -> None:
+    """Reject options that do not fit the target or the action."""
     _defaults(args)
     if args.action == "watch" and args.target == "kubernetes":
         raise ValueError(
@@ -209,6 +216,7 @@ def _json(path: Path) -> Any:
 
 
 def run_engines(directory: Path) -> list[dict[str, Any]]:
+    """Engines of the fleet file loaded by the routers of an SSH run."""
     from ..deployment.pipeline import run_record
     from ..deployment.pipeline.runner.contract import check_directory
 
@@ -230,6 +238,7 @@ def run_engines(directory: Path) -> list[dict[str, Any]]:
 
 
 def run_variables(directory: Path) -> dict[str, str]:
+    """Deployment variables recorded by the `discover` stage of a run."""
     from ..deployment.pipeline import run_record
     from ..deployment.spec.role_env import read_environment
 
@@ -241,6 +250,7 @@ def run_variables(directory: Path) -> dict[str, str]:
 
 
 def _loaded(args: argparse.Namespace) -> dict[str, str]:
+    """Deployment variables of the fleet file, or none without a fleet file."""
     from ..deployment.spec import fleet_spec
     from ..deployment.spec.inputs import InputError
 
@@ -257,12 +267,14 @@ ROUTERS = (("NARWHAL_ROUTER_URL", "router"), ("NARWHAL_STANDBY_ROUTER_URL", "sta
 
 
 def _urls(args: argparse.Namespace, loaded: Mapping[str, str]) -> list[str]:
+    """Router URLs from `--router`, or from the fleet file."""
     return list(args.router) or [
         loaded[name].rstrip("/") for name, _ in ROUTERS if loaded.get(name)
     ]
 
 
 def _logs(directory: Path | None) -> Path:
+    """Directory for the logs of the SSH forwards."""
     if directory is None:
         return Path("runs") / f"access-{uuid.uuid4().hex}"
     return directory / "live" / "fleet"
@@ -272,15 +284,20 @@ _FORWARD_CAUSE = re.compile(r": (ssh exited -?\d+|no forward listened within [0-
 
 
 class Unreachable(Exception):
+    """Error for a router that the SSH forward cannot reach."""
+
     pass
 
 
 @dataclasses.dataclass(frozen=True)
 class Reach:
+    """SSH forwards to the routers and the local socket of each router URL."""
+
     sockets: Mapping[str, Path]
     held: Sequence[Any]
 
     def check(self) -> None:
+        """Raise when an SSH forward has ended."""
         from ..deployment.pipeline.commands import RemoteError
 
         for item in self.held:
@@ -291,6 +308,7 @@ class Reach:
 
 
 def _unreachable(error: Exception) -> Unreachable:
+    """Error that names the host, the cause from the forward log and the log to inspect."""
     context = getattr(error, "context", {})
     host, log = context.get("host", "a router's host"), context.get("log", "")
     ended = _FORWARD_CAUSE.search(str(error))
@@ -315,6 +333,7 @@ def _unreachable(error: Exception) -> Unreachable:
 
 @contextlib.contextmanager
 def forwarded(env: Mapping[str, str], logs: Path) -> Iterator[Reach]:
+    """Hold an SSH forward to each router that the fleet file names."""
     from ..deployment.pipeline.commands import RemoteError
     from ..deployment.provision import discovery
     from ..deployment.spec.hosts import SSH
@@ -353,6 +372,7 @@ async def _perform(
     env: Mapping[str, str],
     sockets: Mapping[str, Path] | None = None,
 ) -> dict[str, Any]:
+    """Run the action through a router client."""
     async with RouterClient(
         urls, timeout_s=timeout, headers=headers(token) if token else None, sockets=sockets
     ) as client:
@@ -369,6 +389,7 @@ async def _perform(
 
 
 def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
+    """Run the action at the routers of a fleet on SSH hosts."""
     from ..deployment.pipeline import run_record
     from ..deployment.spec import fleet_spec
 
@@ -404,6 +425,7 @@ def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
 
 
 def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
+    """Send the action as a request to the fleet controller of a Kubernetes fleet."""
     from ..deployment.kubernetes import cli as kubernetes_cli
     from ..deployment.kubernetes import cluster as cluster_client
     from ..deployment.pipeline.runner.contract import check_directory
@@ -447,6 +469,7 @@ def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
 
 
 def _follow(args: argparse.Namespace, once: bool) -> dict[str, Any]:
+    """Show the live view of the router in control and return the last frame."""
     from ..deployment.spec import fleet_spec
     from ..dev import watch
 
@@ -481,6 +504,7 @@ def _follow(args: argparse.Namespace, once: bool) -> dict[str, Any]:
 
 
 def _watch(args: argparse.Namespace) -> int:
+    """Run `narwhal fleet watch` and return its exit status."""
     from ..dev import watch
 
     context = "fleet watch"
@@ -518,6 +542,7 @@ def _watch(args: argparse.Namespace) -> int:
 
 
 def _failed(code: str, error: Exception) -> int:
+    """Record a failed `watch` and return its exit status."""
     results.record_error(code, str(error), stage="watch")
     results.set_status("error")
     print(f"narwhal: fleet watch: {error}", file=sys.stderr)
@@ -525,6 +550,7 @@ def _failed(code: str, error: Exception) -> int:
 
 
 def relaunch_hint(document: Mapping[str, Any], engine: str) -> str:
+    """Instruction to relaunch an engine whose peers cannot transfer KV to it."""
     if document.get("target") == "kubernetes":
         return (
             f"{engine} needs a relaunch: its peers' KV transfers to its process fail, as after "
@@ -539,6 +565,7 @@ def relaunch_hint(document: Mapping[str, Any], engine: str) -> str:
 
 
 def _print(document: Mapping[str, Any]) -> None:
+    """Print an action document as text."""
     if document["action"] == "status":
         for router in document.get("routers") or []:
             state = "ready" if router["ready"] else f"not ready ({router['reason'] or 'no reason'})"
@@ -580,6 +607,7 @@ def _print(document: Mapping[str, Any]) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
+    """Run the selected `narwhal fleet` action, log it and return its exit status."""
     results.set_operation("fleet " + args.action)
     if args.action == "watch":
         return _watch(args)

@@ -1,3 +1,5 @@
+"""Redaction of credentials from text and structured values."""
+
 from __future__ import annotations
 
 import os
@@ -32,14 +34,17 @@ _SHORT = 4
 
 
 def credential_name(name: str) -> bool:
+    """Whether the name of an environment variable suggests a credential."""
     return bool(_CREDENTIAL_NAME.search(name))
 
 
 def credential_field(name: str) -> bool:
+    """Whether a field name ends in a credential word."""
     return bool(_CREDENTIAL_FIELD.search(_CAMEL_BOUNDARY.sub("_", name)))
 
 
 def _assigned(match: re.Match[str]) -> str:
+    """Assignment with its value redacted, except a decimal number, and its quotes kept."""
     value = match[2]
     if _NUMBER.fullmatch(value):
         return match[0]
@@ -54,6 +59,8 @@ def _basic(match: re.Match[str]) -> str:
 
 
 class Redactor:
+    """Redactor of known secrets and of credential patterns."""
+
     every_env_reference = False
     every_field_type = False
 
@@ -64,6 +71,7 @@ class Redactor:
         self.secrets |= {value for value in extra if value}
 
     def references(self, value: Any) -> None:
+        """Collect the secrets that a structure holds in credential fields or names by variable."""
         if isinstance(value, Mapping):
             for key, item in value.items():
                 if str(key).endswith("_env") and isinstance(item, str):
@@ -78,6 +86,7 @@ class Redactor:
                 self.references(item)
 
     def text(self, value: str, extra: Iterable[str] = ()) -> str:
+        """Text with the known secrets and the credential patterns redacted."""
         secrets = self.secrets | {secret for secret in extra if secret}
         for secret in sorted(secrets, key=len, reverse=True):
             if len(secret) < _SHORT:
@@ -92,6 +101,7 @@ class Redactor:
         return _ASSIGNED.sub(_assigned, value)
 
     def value(self, value: Any, keep: Callable[[str, str], bool] | None = None) -> Any:
+        """Copy of a structure with its credential fields and its strings redacted."""
         if isinstance(value, Mapping):
             result = {}
             for key, item in value.items():
@@ -122,4 +132,5 @@ class Redactor:
 
 
 def redact_secrets(text: str, extra: Iterable[str] = ()) -> str:
+    """Text with the credentials of the environment and the extra secrets redacted."""
     return Redactor(extra).text(text)

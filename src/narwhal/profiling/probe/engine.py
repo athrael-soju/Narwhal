@@ -1,3 +1,5 @@
+"""Engine queries for the probes: metrics, token counts, context limit and sized prompts."""
+
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
@@ -24,6 +26,7 @@ async def _engine_metrics(
 async def kv_capacity(
     client: httpx.AsyncClient, url: str, metrics: EngineMetrics, timeout_s: float = 30.0
 ) -> int | None:
+    """KV capacity of an engine in tokens, read from its metrics."""
     text = await _engine_metrics(client, url, metrics, timeout_s)
     return None if text is None else metrics.kv_capacity(text)
 
@@ -31,6 +34,7 @@ async def kv_capacity(
 async def cache_block_tokens(
     client: httpx.AsyncClient, url: str, metrics: EngineMetrics, timeout_s: float = 30.0
 ) -> int | None:
+    """KV cache block size of an engine in tokens, read from its metrics."""
     text = await _engine_metrics(client, url, metrics, timeout_s)
     return None if text is None else metrics.cache_block_tokens(text)
 
@@ -38,6 +42,7 @@ async def cache_block_tokens(
 async def prefix_cache_hits(
     client: httpx.AsyncClient, url: str, metrics: EngineMetrics, timeout_s: float = 30.0
 ) -> int | None:
+    """Prefix-cache hit counter of an engine, read from its metrics."""
     text = await _engine_metrics(client, url, metrics, timeout_s)
     return None if text is None else metrics.prefix_cache_hits(text)
 
@@ -91,6 +96,7 @@ async def count_tokens(
     dialect: EngineDialect,
     timeout_s: float = 30.0,
 ) -> int:
+    """Token count of a prompt, reported by the tokenizer of the engine."""
     body = await _tokenize_response(client, url, model, prompt, dialect, timeout_s)
     count = dialect.tokenize_response(body)
     if count is None:
@@ -109,6 +115,7 @@ async def engine_context_limit(
     *,
     launch: Mapping[str, Any] | None = None,
 ) -> int:
+    """Context limit of an engine in tokens, from its attested launch or a live probe."""
     flag = dialect.context_limit_flag
     if flag is not None:
         value = attested_option({"launch": launch}, flag)
@@ -145,6 +152,7 @@ async def make_prompt(
     prefix: str = "",
     max_input_tokens: int | None = None,
 ) -> tuple[str, int]:
+    """Prompt sized to a target token count on an engine, with its token count."""
     word = "benchmark "
     if max_input_tokens is not None and max_input_tokens < 1:
         raise ValueError("max_input_tokens must be positive")
@@ -186,6 +194,7 @@ def completion_body(
     dialect: EngineDialect,
     extras: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Non-streaming completion request body of a probe."""
     return {
         "model": model,
         "prompt": prompt,

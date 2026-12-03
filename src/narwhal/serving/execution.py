@@ -1,3 +1,5 @@
+"""Execution of a request: admission pricing, prefill, handoff, decode and retries."""
+
 from __future__ import annotations
 
 import asyncio
@@ -58,6 +60,8 @@ SLOT_HEADROOM_SHARE = 0.5
 
 @dataclass
 class PreparedAttempt:
+    """Engines and handoff of an attempt that is ready for decode."""
+
     prefill: Instance
     decode: Instance
     handoff: HandoffLegs
@@ -65,6 +69,7 @@ class PreparedAttempt:
 
 
 def request_error(router: NarwhalRouter, body: dict[str, Any]) -> JSONResponse | None:
+    """Error response for a body that cannot be served across a split, or None."""
     asked = body.get("model")
     if asked and asked != router.cfg.model:
         return error_response(
@@ -105,6 +110,7 @@ def _status_of(exc: BaseException) -> int:
 
 
 def _failed_leg(state: RequestLifecycle, inst: Instance, exc: Exception, *, decode: bool) -> None:
+    """Record a failed leg against its engine for retries, the breaker and quarantine."""
     if isinstance(exc, RequestExpired | ResponseLimitExceeded):
         return
     router = state.router
@@ -192,6 +198,7 @@ async def _place(
 
 
 def _seated_decode_engines(router: NarwhalRouter, request: Request, exclude: set[str]) -> set[str]:
+    """Decode engines with no free seat, less the first to free one when all are full."""
     pool = router.scheduler.live_instances(Role.DECODE, exclude=exclude)
     seats = {inst.iid: decode_seats(router, inst.iid) for inst in pool}
     full = {inst.iid for inst in pool if seats[inst.iid] and len(inst.decode) >= seats[inst.iid]}
@@ -216,6 +223,7 @@ def _seated_decode_engines(router: NarwhalRouter, request: Request, exclude: set
 
 
 def _price_admission(state: RequestLifecycle, prefill: Instance) -> float:
+    """Projected TTFT of a request on a prefill engine, saved as its admission price."""
     router, req = state.router, state.request
     placement = router.scheduler.prefill_admission_price(req, prefill)
     elapsed = max(0.0, router._clock() - state.arrived)
@@ -270,6 +278,7 @@ def _note_slot_refusal(router: NarwhalRouter, req: Request) -> None:
 
 
 def price_waiting(state: RequestLifecycle) -> float | None:
+    """Time by which a queued request must start prefill to meet its TTFT budget, or None."""
     router, req = state.router, state.request
     if router.cfg.admission != "predictive" or state.attempts:
         return None
@@ -414,6 +423,7 @@ async def prepare_attempt(
     body: dict[str, Any],
     headers: dict[str, str],
 ) -> PreparedAttempt:
+    """Place prefill and decode and start the prefill leg, with retries after a failure."""
     while True:
         try:
             return await _prepare_once(state, endpoint, body, headers)
@@ -490,6 +500,7 @@ async def serve_request(
     body: dict[str, Any],
     headers: dict[str, str],
 ) -> StreamingResponse | JSONResponse:
+    """Serve one sized request and return its stream, its JSON body or its error response."""
     router, req = state.router, state.request
     body = {**body, "model": router.cfg.model}
     engine_headers = forward_headers(headers)
@@ -705,6 +716,7 @@ async def run_decode(
     *,
     streaming: bool = False,
 ) -> AsyncGenerator[RelayBatch, None]:
+    """Relay the decode output of an attempt, with a new attempt after a retryable failure."""
     try:
         while True:
             buffered: list[RelayBatch] = []

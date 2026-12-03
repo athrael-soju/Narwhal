@@ -1,3 +1,5 @@
+"""Tests for the validation of the Kubernetes run inputs."""
+
 from __future__ import annotations
 
 import pytest
@@ -9,6 +11,7 @@ REVISION = "0123456789abcdef0123456789abcdef01234567"
 
 
 def problems(env: dict[str, str | None]) -> list[str]:
+    """Problems reported by inputs for an environment."""
     with pytest.raises(InputError) as error:
         inputs.inputs({name: value for name, value in env.items() if value is not None})
     return list(error.value.problems)
@@ -222,6 +225,7 @@ def test_tolerations_refuses_anything_but_a_list_of_objects(value):
 
 
 def node(name: str, labels: dict | None = None, **allocatable: str) -> dict:
+    """Node with labels and allocatable resources."""
     return {
         "metadata": {"name": name, "labels": labels or {}},
         "status": {"allocatable": allocatable},

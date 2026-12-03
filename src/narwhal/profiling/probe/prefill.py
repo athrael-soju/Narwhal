@@ -1,3 +1,5 @@
+"""Cold prefill probe."""
+
 from __future__ import annotations
 
 import statistics
@@ -21,6 +23,7 @@ async def probe_prefill(
     max_model_len: int | None = None,
     observation_timeout_s: float | None = None,
 ) -> list[tuple[float, float]]:
+    """Input length and elapsed time of each cold one-token completion on an engine."""
     prompts: list[tuple[str, int]] = []
     for target in lens:
         prompt, n = await make_prompt(

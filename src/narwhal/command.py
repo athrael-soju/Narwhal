@@ -1,3 +1,5 @@
+"""Entry point and parser of the `narwhal` command."""
+
 from __future__ import annotations
 
 import argparse
@@ -8,6 +10,7 @@ from .cli_support import add_version_argument
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the `narwhal` command and return its exit status."""
     arguments = list(sys.argv[1:] if argv is None else argv)
     selected, _ = results.output_arguments(arguments)
     return results.invoke(
@@ -58,6 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _main(argv: list[str]) -> int:
+    """Parse the arguments and run the selected subcommand."""
     from .config import cli as config_cli
     from .deployment import cli as deploy_cli
     from .dev import cli as dev_cli

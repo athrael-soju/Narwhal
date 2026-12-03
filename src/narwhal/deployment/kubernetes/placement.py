@@ -1,3 +1,5 @@
+"""Engine node placement, node probes and node loss risks of a Kubernetes fleet."""
+
 from __future__ import annotations
 
 import json
@@ -23,6 +25,8 @@ from .inputs import engine_nodes
 
 
 class NodeLost(Interrupted):
+    """Interruption of a run by an engine node that is not Ready or left the cluster."""
+
     pass
 
 
@@ -33,6 +37,7 @@ TOPOLOGY_ENV = "topology.env"
 
 
 def engines_stopped_at(directory: Path) -> float | None:
+    """Latest time at which a discover attempt stopped the engines, or None."""
     found = []
     for marker in (directory / "stages" / "discover").glob(f"attempt-*/{ENGINES_STOPPED_FILE}"):
         try:
@@ -44,6 +49,7 @@ def engines_stopped_at(directory: Path) -> float | None:
 
 
 def stale_inventory(directory: Path) -> dict[str, Any] | None:
+    """Record of a node inventory found stale by discover, or None."""
     try:
         found = read_json(directory / STALE_INVENTORY_FILE)
     except (OSError, ValueError):
@@ -52,6 +58,8 @@ def stale_inventory(directory: Path) -> dict[str, Any] | None:
 
 
 class EnginesStopped(remote.StepFailed):
+    """Step failure after discovery stopped the engines and left the fleet not serving."""
+
     def __init__(self, error: BaseException) -> None:
         if isinstance(error, remote.StepFailed):
             self.host, self.context = error.host, dict(error.context)
@@ -74,6 +82,7 @@ PROBE_TOOLS = (("ip", "iproute2"), ("tr", "coreutils"), ("cat", "coreutils"))
 
 
 def interface_script(image: str, hca_ports: Sequence[str] = ()) -> str:
+    """Shell script that probes the interfaces, HCA counters and listening ports of a node."""
     checks = ""
     for tool, package in PROBE_TOOLS:
         missing = shlex.quote(
@@ -97,6 +106,7 @@ def interface_script(image: str, hca_ports: Sequence[str] = ()) -> str:
 
 
 def hca_readings(output: str) -> dict[str, str | None]:
+    """Failure to read each HCA port counter in the probe output, or None for a good read."""
     found: dict[str, str | None] = {}
     for line in output.splitlines():
         if not line.startswith("narwhal-hca "):
@@ -115,6 +125,7 @@ shutil.copytree(published_attempt(Path(sys.argv[1])), sys.argv[2])
 
 
 def node_loss_risks(nodes: Mapping[str, str]) -> list[str]:
+    """Nodes whose loss leaves fewer engines than the routers need to serve."""
     held: dict[str, list[str]] = {}
     for role, node in nodes.items():
         held.setdefault(node, []).append(role)
@@ -128,6 +139,7 @@ def node_loss_risks(nodes: Mapping[str, str]) -> list[str]:
 
 
 def placement_roles(nodes: Mapping[str, str]) -> dict[str, str]:
+    """Starting role of each engine, from the nodes that hold the engines."""
     grouped: dict[str, list[str]] = {}
     for role, node in nodes.items():
         grouped.setdefault(node, []).append(f"n{node_number(role)}")
@@ -136,6 +148,7 @@ def placement_roles(nodes: Mapping[str, str]) -> dict[str, str]:
 
 
 def role_loss_risks(nodes: Mapping[str, str], roles: Mapping[str, str] | None = None) -> list[str]:
+    """Nodes whose loss leaves a starting role with no engine."""
     started = dict(roles) if roles else placement_roles(nodes)
     held: dict[str, list[str]] = {}
     for role, node in nodes.items():
@@ -158,6 +171,7 @@ def role_loss_risks(nodes: Mapping[str, str], roles: Mapping[str, str] | None = 
 
 
 def node_loss_note(nodes: Mapping[str, str], roles: Mapping[str, str] | None = None) -> str:
+    """Operator note on the nodes whose loss stops serving or empties a role."""
     notes = []
     if risks := node_loss_risks(nodes):
         notes.append(
@@ -175,10 +189,12 @@ def node_loss_note(nodes: Mapping[str, str], roles: Mapping[str, str] | None = N
 
 
 def pointer(key: str) -> str:
+    """JSON Pointer token for a key."""
     return key.replace("~", "~0").replace("/", "~1")
 
 
 def recorded_topology(directory: Path) -> dict[str, str]:
+    """Topology environment written by the passed discover stage of a run."""
     try:
         entry = run_record.read(directory)["stages"].get(key("discover", ""))
         if entry is None or entry["status"] != PASSED:
@@ -189,11 +205,14 @@ def recorded_topology(directory: Path) -> dict[str, str]:
 
 
 def recorded_engine_nodes(directory: Path) -> dict[str, str]:
+    """Node of each engine in the recorded topology of a run."""
     return engine_nodes(recorded_topology(directory))
 
 
 @dataclass(frozen=True)
 class EngineNodes:
+    """Node of each engine of a fleet, with the nodes that are not Ready."""
+
     nodes: dict[str, str]
     lost: dict[str, str]
     roles: dict[str, str] = field(default_factory=dict)
@@ -205,6 +224,7 @@ class EngineNodes:
         env: Mapping[str, str],
         roles: Mapping[str, str] | None = None,
     ) -> EngineNodes:
+        """Engine nodes of an environment, checked against the live nodes."""
         nodes = engine_nodes(env)
         lost = {}
         for name in sorted(set(nodes.values())):
@@ -213,12 +233,14 @@ class EngineNodes:
         return cls(nodes, lost, dict(roles or {}))
 
     def rows(self) -> list[dict[str, Any]]:
+        """One status row per engine with its node and readiness."""
         return [
             {"iid": f"n{node_number(role)}", "node": node, "ready": node not in self.lost}
             for role, node in self.nodes.items()
         ]
 
     def condition(self) -> tuple[bool, str, str]:
+        """Status, reason and message of the node readiness condition of the fleet."""
         if not self.lost:
             message = "every engine node is Ready"
             if note := node_loss_note(self.nodes, self.roles or None):
@@ -255,10 +277,12 @@ class EngineNodes:
 
 
 def read_json(path: Path) -> Any:
+    """Parsed JSON content of a file."""
     return json.loads(path.read_text())
 
 
 def held_hca(rdma: fabric.Rdma | None, roles: Sequence[str]) -> str:
+    """Shell check that a Job holds the HCA used by the engines for KV transfer."""
     if rdma is None:
         return ""
     return (

@@ -1,3 +1,5 @@
+"""Steps that run inside an engine pod: checkpoint, runtime check and serve."""
+
 from __future__ import annotations
 
 import hashlib
@@ -34,14 +36,18 @@ NODE_NAME_ENV = "NARWHAL_NODE_NAME"
 
 
 class StepFailure(Exception):
+    """Failure of a pod step."""
+
     pass
 
 
 def local(path: Path) -> Path:
+    """Location of a pod path under the directory that holds the mounts."""
     return ROOT / path.relative_to("/")
 
 
 def file_digest(path: Path) -> str:
+    """SHA-256 of a file."""
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
@@ -50,6 +56,7 @@ def file_digest(path: Path) -> str:
 
 
 def delivered_files() -> dict[str, dict[str, str]]:
+    """Digests of the files in the hook and tool mounts."""
     return {
         str(root): {
             name: file_digest(local(root) / name)
@@ -61,11 +68,13 @@ def delivered_files() -> dict[str, dict[str, str]]:
 
 
 def launch_plan() -> tuple[dict, str]:
+    """Launch plan delivered to the pod and its digest."""
     path = local(HOOKS) / "launch.json"
     return json.loads(path.read_text()), file_digest(path)
 
 
 def record_header(plan_sha256: str) -> dict:
+    """Plan digest, pod, node and delivered files named by every pod record."""
     return {
         "plan_sha256": plan_sha256,
         "pod_uid": os.environ[POD_UID_ENV],
@@ -75,12 +84,14 @@ def record_header(plan_sha256: str) -> dict:
 
 
 def write_record(name: str, record: dict) -> None:
+    """Write a pod record atomically to the state volume."""
     pending = local(STATE) / f".{name}.{os.getpid()}"
     pending.write_text(json.dumps(record, indent=2) + "\n")
     os.replace(pending, local(STATE) / name)
 
 
 def network_device(plan: dict) -> dict:
+    """Transfer device record of a plan that transfers over network devices."""
     return {
         "verbs_device": None,
         "hca": None,
@@ -90,6 +101,7 @@ def network_device(plan: dict) -> dict:
 
 
 def transfer_device(plan: dict) -> dict:
+    """Transfer device of the container, the one allocated HCA under RDMA."""
     if plan["kubernetes"]["hca"] is None:
         return network_device(plan)
     names = sorted(path.name for path in local(VERBS_DEVICES).glob("uverbs*"))
@@ -116,6 +128,7 @@ def transfer_device(plan: dict) -> dict:
 
 
 def delivered_module(name: str) -> ModuleType:
+    """Python module loaded from the tool mount."""
     path = local(TOOLS) / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"narwhal_pod_{name}", path)
     if spec is None or spec.loader is None:
@@ -126,27 +139,32 @@ def delivered_module(name: str) -> ModuleType:
 
 
 def probe_environment(device: dict) -> dict[str, str]:
+    """Environment of the runtime check with the transfer device selected."""
     return {**os.environ, "UCX_NET_DEVICES": device["ucx_net_devices"]}
 
 
 def judge(plan: dict, device: dict, output: str) -> dict:
+    """Verdict of the delivered verdict module on runtime check output."""
     return delivered_module("verdict").verdict(
         delivered_module("probe_reader"), plan, probe_environment(device), output
     )
 
 
 def fail(message: str) -> int:
+    """Print a failure and return exit code 1."""
     print(f"narwhal: {message}", file=sys.stderr)
     return 1
 
 
 def hand_over(user: int) -> None:
+    """Give the user of the attestation sidecar write access to the state volume."""
     directory = local(STATE)
     os.chown(directory, user, -1)
     directory.chmod(0o775)
 
 
 def checkpoint(user: int) -> int:
+    """Record the digests of the model files and compare them with the plan."""
     hand_over(user)
     plan, plan_sha256 = launch_plan()
     header = record_header(plan_sha256)
@@ -172,6 +190,7 @@ def checkpoint(user: int) -> int:
 
 
 def runtime_check(seconds: float, probe: list[str]) -> int:
+    """Run the runtime check and record its output and verdict."""
     plan, plan_sha256 = launch_plan()
     header = record_header(plan_sha256)
     try:
@@ -228,6 +247,7 @@ def _text(output: str | bytes | None) -> str:
 
 
 def passed_records(plan: dict, plan_sha256: str) -> dict:
+    """Runtime record of this pod, after checks that both earlier steps passed."""
     records = {}
     for name in (CHECKPOINT_RECORD, RUNTIME_RECORD):
         try:
@@ -254,11 +274,14 @@ def passed_records(plan: dict, plan_sha256: str) -> dict:
 
 
 def process_name() -> str:
+    """Name of this process from its PID and start time."""
     stat = local(PROC / "self" / "stat").read_text()
+    # Field 22 of /proc/<pid>/stat is the start time of the process.
     return f"{stat.split(' ', 1)[0]}-{stat.rsplit(')', 1)[1].split()[19]}"
 
 
 def process_directory() -> Path:
+    """Create the directory of this engine process and remove those of earlier processes."""
     root = local(ENGINE)
     name = process_name()
     for entry in root.iterdir():
@@ -274,6 +297,7 @@ def process_directory() -> Path:
 
 
 def inspect(plan: dict, plan_sha256: str, device: dict, directory: Path) -> None:
+    """Run the inspections of the engine backend and record their output."""
     if not (local(TOOLS) / f"{INSPECTIONS_MODULE}.py").exists():
         return
     commands = delivered_module(INSPECTIONS_MODULE).inspections(plan, plan_sha256)
@@ -356,6 +380,7 @@ emit(pending)
 
 
 def tee_command(path: Path, variables: Sequence[str]) -> list[str]:
+    """Command that copies engine output to the startup log with credentials redacted."""
     full = STARTUP_LOG_FULL.decode()
     return [
         sys.executable,
@@ -371,6 +396,7 @@ def tee_command(path: Path, variables: Sequence[str]) -> list[str]:
 
 
 def tee(path: Path, variables: Sequence[str]) -> None:
+    """Send the output of this process through the startup log copier."""
     reader, writer = os.pipe()
     subprocess.Popen(tee_command(path, variables), stdin=reader)
     os.close(reader)
@@ -380,6 +406,7 @@ def tee(path: Path, variables: Sequence[str]) -> None:
 
 
 def serve(variables: list[str], arguments: list[str]) -> int:
+    """Replace this process with the engine once the pod records pass."""
     if not all(VARIABLE.fullmatch(name) for name in variables):
         return fail("the credential variables must be environment variable names")
     plan, plan_sha256 = launch_plan()
@@ -414,6 +441,7 @@ def serve(variables: list[str], arguments: list[str]) -> int:
 
 
 def main(argv: list[str]) -> int:
+    """Run the pod step named in the arguments."""
     if argv[:1] == ["checkpoint"] and len(argv) == 2 and argv[1].isdigit():
         return checkpoint(int(argv[1]))
     if argv[:1] == ["runtime-check"] and len(argv) > 2:

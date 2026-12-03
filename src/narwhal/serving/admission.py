@@ -1,3 +1,5 @@
+"""Bounded first-in, first-out admission queue and its refusals."""
+
 from __future__ import annotations
 
 import asyncio
@@ -11,10 +13,14 @@ T = TypeVar("T")
 
 
 class QueueFull(Exception):
+    """Refusal of a request that finds the queue at capacity."""
+
     pass
 
 
 class PlacementRefused(Exception):
+    """Refusal of a request whose cheapest placement fails an admission check."""
+
     def __init__(self, predicted_s: float, *, cause: str) -> None:
         super().__init__(f"{cause} refusal; cheapest placement prices TTFT at {predicted_s:.2f}s")
         self.predicted_s = predicted_s
@@ -22,6 +28,8 @@ class PlacementRefused(Exception):
 
 
 class QueueExpired(Exception):
+    """Expiry of a request that waited in the queue to its wait limit or deadline."""
+
     def __init__(self, *, at_deadline: bool = False) -> None:
         super().__init__()
         self.at_deadline = at_deadline
@@ -37,6 +45,8 @@ class _Waiter(Generic[T]):
 
 
 class AdmissionQueue(Generic[T]):
+    """Queue of requests that wait in arrival order for a reservation."""
+
     def __init__(
         self,
         capacity: int,
@@ -56,6 +66,7 @@ class AdmissionQueue(Generic[T]):
         return len(self._pending)
 
     def notify(self) -> None:
+        """Grant reservations from the head of the queue until one is unavailable."""
         if self._passing:
             self._again = True
             return
@@ -84,6 +95,7 @@ class AdmissionQueue(Generic[T]):
             waiter.wake.set()
 
     def wake_all(self) -> None:
+        """Wake every queued request so that it checks its admission again."""
         for waiter in self._pending:
             waiter.wake.set()
 
@@ -95,6 +107,7 @@ class AdmissionQueue(Generic[T]):
         wait_s: float | None = None,
         check: Callable[[], float | None] | None = None,
     ) -> T:
+        """Reservation for a request, taken at once or after a wait in the queue."""
         now = self._clock()
         if now >= deadline:
             raise QueueExpired(at_deadline=True)

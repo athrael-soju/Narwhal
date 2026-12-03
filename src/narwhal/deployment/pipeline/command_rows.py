@@ -1,3 +1,5 @@
+"""Result rows and printed lines of the `narwhal deploy` commands."""
+
 from __future__ import annotations
 
 import argparse
@@ -15,10 +17,12 @@ from .deploy_graph import DEPLOY_GRAPH, TRIAL_STAGE
 
 
 def access_logs() -> Path:
+    """New log directory for a command that has no run directory."""
     return Path("runs") / f"access-{uuid.uuid4().hex}"
 
 
 def invalid(action: str, problems: Sequence[str]) -> None:
+    """Report the input problems of a deploy action and set the invalid input status."""
     for problem in problems:
         results.record_error("invalid_input", problem, stage="inputs")
         print(f"narwhal: deploy {action}: {problem}", file=sys.stderr)
@@ -26,6 +30,7 @@ def invalid(action: str, problems: Sequence[str]) -> None:
 
 
 def reuse_row(check: Any) -> tuple[dict[str, Any], str]:
+    """Result row and printed phrase of one evidence reuse check."""
     row = {
         "run_id": check.run_id,
         "reused": check.reusable,
@@ -40,6 +45,7 @@ def reuse_row(check: Any) -> tuple[dict[str, Any], str]:
 
 
 def decision_rows(decisions: Any, console: Any = None) -> list[dict[str, Any]]:
+    """Print the plan decision of each stage and return the result rows."""
     rows = []
     shown = []
     for decision in decisions:
@@ -72,6 +78,7 @@ def decision_rows(decisions: Any, console: Any = None) -> list[dict[str, Any]]:
 def stage_rows(
     record: Mapping[str, Any], directory: Path, quiet: bool = False
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Print the recorded state of each stage and return every row and the stopped rows."""
     rows = []
     stopped = []
     for name, entry in record["stages"].items():
@@ -101,6 +108,7 @@ def stage_rows(
 
 
 def slo_row(record: Mapping[str, Any], directory: Path) -> dict[str, Any] | None:
+    """Print the SLO targets written by the fleet-limits stage and return them."""
     targets = deployment_status.slo(record, directory)
     if targets is not None:
         print(f"slo: ttft {targets['ttft_s']}s, tpot {targets['tpot_s']}s, {targets['origin']}")
@@ -108,6 +116,7 @@ def slo_row(record: Mapping[str, Any], directory: Path) -> dict[str, Any] | None
 
 
 def live_rows(checks: Any, quiet: bool = False) -> list[dict[str, Any]]:
+    """Print each live check and return the checks as result rows."""
     for check in checks:
         if not quiet:
             print(f"{check.key}: {check.state}{': ' + check.detail if check.detail else ''}")
@@ -115,6 +124,7 @@ def live_rows(checks: Any, quiet: bool = False) -> list[dict[str, Any]]:
 
 
 def stopped_stages(stopped: list[dict[str, Any]]) -> None:
+    """Record each failed or timed-out stage as a failed gate."""
     for row in stopped:
         results.record_error(
             "failed_gate",
@@ -126,6 +136,7 @@ def stopped_stages(stopped: list[dict[str, Any]]) -> None:
 
 
 def until(args: argparse.Namespace, last_stage: str) -> str:
+    """Stage at which the run stops, from `--until`, `--trial` or the last stage."""
     if args.until:
         return str(args.until)
     if args.trial:
@@ -134,6 +145,7 @@ def until(args: argparse.Namespace, last_stage: str) -> str:
 
 
 def degraded(checks: Any, *, unobserved: bool = False) -> bool:
+    """Whether any live check found a recorded fact that no longer holds."""
     fine = ("holds", "restarted and checked", *(("not observed",) if unobserved else ()))
     return any(check.state not in fine for check in checks)
 
@@ -142,6 +154,7 @@ RUNS = Path(".narwhal/runs")
 
 
 def default_run(args: argparse.Namespace) -> Path:
+    """Run directory named after the fleet of the fleet file."""
     if args.fleet is None:
         raise ValueError("--run: name the run directory that holds the run record")
     try:

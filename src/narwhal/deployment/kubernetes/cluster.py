@@ -1,3 +1,5 @@
+"""Kubernetes cluster access through the API client or kubectl."""
+
 from __future__ import annotations
 
 import json
@@ -41,23 +43,39 @@ VERBS = {
 
 
 class Cluster(Protocol):
+    """Namespaced object operations of a Kubernetes cluster used by a deployment."""
+
     namespace: str
 
-    def get(self, kind: Kind, name: str) -> dict[str, Any] | None: ...
+    def get(self, kind: Kind, name: str) -> dict[str, Any] | None:
+        """Object of a kind by name, or None when it does not exist."""
+        ...
 
-    def list(self, kind: Kind, labels: Mapping[str, str] | None = None) -> list[dict[str, Any]]: ...
+    def list(self, kind: Kind, labels: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+        """Objects of a kind that carry the labels."""
+        ...
 
-    def create(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]: ...
+    def create(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        """Create an object and return it as stored."""
+        ...
 
-    def apply(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]: ...
+    def apply(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        """Create or update an object with server-side apply."""
+        ...
 
     def patch(
         self, kind: Kind, name: str, operations: Sequence[Mapping[str, Any]]
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Apply JSON patch operations to an object."""
+        ...
 
-    def delete(self, kind: Kind, name: str, *, uid: str | None = None) -> bool: ...
+    def delete(self, kind: Kind, name: str, *, uid: str | None = None) -> bool:
+        """Delete an object in the background and return whether one was deleted."""
+        ...
 
-    def log(self, pod: str, container: str) -> bytes: ...
+    def log(self, pod: str, container: str) -> bytes:
+        """Log of one container of a pod."""
+        ...
 
 
 def _typed(kind: Kind, items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -65,35 +83,46 @@ def _typed(kind: Kind, items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any
 
 
 class ApiCluster:
+    """Cluster reached through the Kubernetes API client."""
+
     def __init__(self, client: ApiClient) -> None:
         self.client = client
         self.namespace = client.namespace
 
     def get(self, kind: Kind, name: str) -> dict[str, Any] | None:
+        """Object of a kind by name, or None when it does not exist."""
         return self.client.get(kind, name)
 
     def list(self, kind: Kind, labels: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+        """Objects of a kind that carry the labels."""
         return _typed(kind, self.client.list(kind, labels=labels).items)
 
     def create(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        """Create an object and return it as stored."""
         return self.client.create(kind, obj)
 
     def apply(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        """Create or update an object with server-side apply."""
         return self.client.apply(kind, obj, force=True)
 
     def patch(
         self, kind: Kind, name: str, operations: Sequence[Mapping[str, Any]]
     ) -> dict[str, Any]:
+        """Apply JSON patch operations to an object."""
         return self.client.patch(kind, name, operations)
 
     def delete(self, kind: Kind, name: str, *, uid: str | None = None) -> bool:
+        """Delete an object in the background and return whether one was deleted."""
         return self.client.delete(kind, name, propagation=kubernetes_objects.BACKGROUND, uid=uid)
 
     def log(self, pod: str, container: str) -> bytes:
+        """Log of one container of a pod."""
         return self.client.log(pod, container=container, limit_bytes=LOG_BYTES)
 
 
 class Answered:
+    """Cluster wrapper that reports each call answered by the API server."""
+
     def __init__(self, cluster: Cluster, answered: Callable[[], None]) -> None:
         self.cluster = cluster
         self.answered = answered
@@ -110,30 +139,39 @@ class Answered:
         return found
 
     def get(self, kind: Kind, name: str) -> dict[str, Any] | None:
+        """Object of a kind by name, or None when it does not exist."""
         return self._call(lambda: self.cluster.get(kind, name))
 
     def list(self, kind: Kind, labels: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+        """Objects of a kind that carry the labels."""
         return self._call(lambda: self.cluster.list(kind, labels))
 
     def create(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        """Create an object and return it as stored."""
         return self._call(lambda: self.cluster.create(kind, obj))
 
     def apply(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        """Create or update an object with server-side apply."""
         return self._call(lambda: self.cluster.apply(kind, obj))
 
     def patch(
         self, kind: Kind, name: str, operations: Sequence[Mapping[str, Any]]
     ) -> dict[str, Any]:
+        """Apply JSON patch operations to an object."""
         return self._call(lambda: self.cluster.patch(kind, name, operations))
 
     def delete(self, kind: Kind, name: str, *, uid: str | None = None) -> bool:
+        """Delete an object in the background and return whether one was deleted."""
         return self._call(lambda: self.cluster.delete(kind, name, uid=uid))
 
     def log(self, pod: str, container: str) -> bytes:
+        """Log of one container of a pod."""
         return self._call(lambda: self.cluster.log(pod, container))
 
 
 class KubectlCluster:
+    """Cluster reached through kubectl, with a log file for each call."""
+
     def __init__(self, env: Mapping[str, str], logs: Path) -> None:
         self.namespace = env.get(NAMESPACE, "")
         self.context = env.get(CONTEXT, "")
@@ -177,6 +215,7 @@ class KubectlCluster:
     def kubectl(
         self, *args: str, data: str | None = None, timeout: float = 120, write: bool = False
     ) -> str:
+        """Run kubectl in the namespace and context of the fleet and return its output."""
         context = ["--context", self.context] if self.context else []
         argv = [self.kubectl_path, *args[:1], *context, "--namespace", self.namespace, *args[1:]]
         return self._run(argv, data, timeout, write=write)
@@ -186,12 +225,14 @@ class KubectlCluster:
         return f"{kind.plural}.{kind.group}" if kind.group else kind.plural
 
     def get(self, kind: Kind, name: str) -> dict[str, Any] | None:
+        """Object of a kind by name, or None when it does not exist."""
         output = self.kubectl(
             "get", self._resource(kind), name, "--ignore-not-found", "--output", "json"
         )
         return json.loads(output) if output.strip() else None
 
     def list(self, kind: Kind, labels: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+        """Objects of a kind that carry the labels."""
         selector = ",".join(f"{name}={value}" for name, value in sorted((labels or {}).items()))
         args = ["get", self._resource(kind), "--output", "json"]
         if selector:
@@ -199,12 +240,14 @@ class KubectlCluster:
         return _typed(kind, json.loads(self.kubectl(*args))["items"])
 
     def create(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        """Create an object and return it as stored."""
         output = self.kubectl(
             "create", "--filename", "-", "--output", "json", data=json.dumps(obj), write=True
         )
         return dict(json.loads(output))
 
     def apply(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        """Create or update an object with server-side apply."""
         output = self.kubectl(
             "apply",
             "--server-side",
@@ -222,6 +265,7 @@ class KubectlCluster:
     def patch(
         self, kind: Kind, name: str, operations: Sequence[Mapping[str, Any]]
     ) -> dict[str, Any]:
+        """Apply JSON patch operations to an object."""
         output = self.kubectl(
             "patch",
             self._resource(kind),
@@ -237,6 +281,7 @@ class KubectlCluster:
         return dict(json.loads(output))
 
     def delete(self, kind: Kind, name: str, *, uid: str | None = None) -> bool:
+        """Delete an object in the background and return whether one was deleted."""
         if uid is not None:
             options = {
                 "apiVersion": "v1",
@@ -269,6 +314,7 @@ class KubectlCluster:
         return bool(output.strip())
 
     def log(self, pod: str, container: str) -> bytes:
+        """Log of one container of a pod."""
         output = self.kubectl(
             "logs", f"pod/{pod}", "--container", container, f"--limit-bytes={LOG_BYTES + 1}"
         )
@@ -281,6 +327,7 @@ class KubectlCluster:
 def kubectl_error(
     argv: Sequence[str], status: int, cause: str, log: Path, *, write: bool
 ) -> KubernetesError:
+    """Kubernetes error that matches a failed kubectl call."""
     detail = cause.strip().splitlines()[-1] if cause.strip() else "no output"
     message = f"{shlex.join(argv[:3])} exited {status}: {detail}; inspect {log}"
     if "(AlreadyExists)" in cause or "(Conflict)" in cause:

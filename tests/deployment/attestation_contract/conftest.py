@@ -1,3 +1,5 @@
+"""Fixtures for the attestation tests: launch directories, a docker fake and a pod engine."""
+
 from __future__ import annotations
 
 import json
@@ -16,6 +18,7 @@ from narwhal.files import digest
 CID = "c" * 64
 IMAGE_ID = "sha256:" + "d" * 64
 STARTED = "2026-01-02T03:04:05.500000Z"
+# STARTED in seconds since the epoch.
 STARTED_S = 1767323045.5
 ENV = "VLLM_API_KEY=engine-key\nUCX_TLS=tcp\n"
 POD_UID = "0f0e0d0c-0b0a-0908-0706-050403020100"
@@ -30,6 +33,7 @@ CONFIG = {
 
 @pytest.fixture(autouse=True)
 def one_trusted_certificate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CA bundle with one certificate, set as SSL_CERT_FILE."""
     bundle = Path(certifi.where()).read_text()
     end = "-----END CERTIFICATE-----\n"
     (tmp_path / "ca.pem").write_text(bundle[: bundle.index(end) + len(end)])
@@ -38,6 +42,7 @@ def one_trusted_certificate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
 
 @pytest.fixture
 def launch(tmp_path: Path) -> Callable[..., Path]:
+    """Function that writes a checked launch directory of a container engine."""
 
     def write(
         name: str = "run", checked: dict | None = None, env: str = ENV, **plan: object
@@ -72,6 +77,7 @@ def launch(tmp_path: Path) -> Callable[..., Path]:
 
 @pytest.fixture
 def docker(fp) -> Callable[..., None]:
+    """Function that registers the docker inspect output of the engine container."""
 
     def answer(running: bool = True, image: str = IMAGE_ID, started: str = STARTED) -> None:
         state = {"Running": running, "StartedAt": started}
@@ -86,6 +92,7 @@ def docker(fp) -> Callable[..., None]:
 
 @pytest.fixture
 def engine() -> PodEngine:
+    """Pod engine with a fixed identity and an allocated HCA."""
     identity = PodIdentity(
         namespace="serving",
         pod="engine-1-0",
@@ -108,6 +115,7 @@ def engine() -> PodEngine:
 
 @pytest.fixture
 def pod_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Empty pod root in the test directory."""
     root = tmp_path / "pod"
     root.mkdir()
     monkeypatch.setattr(pod_engine, "POD_ROOT", root)

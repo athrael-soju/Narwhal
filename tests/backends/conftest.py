@@ -1,3 +1,5 @@
+"""Fixtures for the backend tests: runtime records, engine clients and launch directories."""
+
 from __future__ import annotations
 
 import copy
@@ -38,16 +40,19 @@ RUNTIMES: dict[str, dict[str, Any]] = {
 
 @pytest.fixture
 def runtime() -> Callable[..., dict[str, Any]]:
+    """Factory of runtime records of a backend with fields replaced."""
     return lambda backend, **fields: {**copy.deepcopy(RUNTIMES[backend]), **fields}
 
 
 @pytest.fixture
 def setting() -> Callable[[Mapping[str, str]], Callable[[str, str], str]]:
+    """Factory of launch setting readers over a mapping."""
     return lambda values: lambda name, default: values.get(name, default)
 
 
 @pytest.fixture
 def engine_client() -> Callable[..., httpx.AsyncClient]:
+    """Factory of HTTP clients that answer engine paths from a table."""
 
     def build(routes: Mapping[str, Any], seen: list | None = None, **options: Any):
         def handle(request: httpx.Request) -> httpx.Response:
@@ -66,6 +71,8 @@ def engine_client() -> Callable[..., httpx.AsyncClient]:
 
 
 class FakeCalls:
+    """Fake engine calls that record each request."""
+
     def __init__(self, props: dict[str, Any]) -> None:
         self.props = props
         self.gets: list[tuple[str, str]] = []
@@ -73,12 +80,14 @@ class FakeCalls:
         self.failure: Exception | None = None
 
     async def get(self, url: str, path: str, *, timeout_s: float) -> dict[str, Any]:
+        """Record the request and return the engine properties."""
         self.gets.append((url, path))
         return self.props
 
     async def post(
         self, url: str, path: str, body: dict[str, Any], *, timeout_s: float
     ) -> dict[str, Any]:
+        """Record the request and return a saved slot, or raise the set failure."""
         self.posts.append((url, path, body))
         if self.failure is not None:
             raise self.failure
@@ -87,11 +96,13 @@ class FakeCalls:
 
 @pytest.fixture
 def engine_calls() -> FakeCalls:
+    """Fake calls to an engine with two slots."""
     return FakeCalls({"total_slots": 2})
 
 
 @pytest.fixture
 def launch_dir(tmp_path: Path) -> Callable[..., tuple[Path, dict[str, Any]]]:
+    """Factory of run directories with a launch plan and its checked record."""
 
     def write(plan: dict[str, Any], **checked: Any) -> tuple[Path, dict[str, Any]]:
         run = tmp_path / "run"
@@ -107,6 +118,7 @@ def launch_dir(tmp_path: Path) -> Callable[..., tuple[Path, dict[str, Any]]]:
 
 @pytest.fixture
 def distribution(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str, str], Path]:
+    """Function that installs the metadata of a package on the import path."""
     site = tmp_path / "site"
     site.mkdir()
     monkeypatch.syspath_prepend(str(site))

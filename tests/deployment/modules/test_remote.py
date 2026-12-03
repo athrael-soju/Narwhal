@@ -1,3 +1,5 @@
+"""Tests for the host scripts and the steps run over SSH."""
+
 from __future__ import annotations
 
 import base64
@@ -80,6 +82,7 @@ def test_shell_script_loads_the_role_environment_in_the_image():
 
 
 def line(prefix: str, name: str, data: bytes) -> str:
+    """Host output line that returns a file."""
     return f"{prefix}{name} {base64.b64encode(data).decode()}"
 
 
@@ -113,6 +116,7 @@ def test_files_refuses_an_unsafe_or_unreadable_file(output, named):
 
 
 def step(tmp_path, command: str, role: str | None = None, **fields) -> Step:
+    """Step that runs a command in a deployment directory under the test directory."""
     (tmp_path / "deploy").mkdir(exist_ok=True)
     return Step(HOST, "roles", "check", str(tmp_path / "deploy"), role, command, **fields)
 

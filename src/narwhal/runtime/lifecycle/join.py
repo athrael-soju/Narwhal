@@ -1,3 +1,5 @@
+"""Validation and admission of a new engine into the membership."""
+
 from __future__ import annotations
 
 import asyncio
@@ -26,6 +28,8 @@ log = logging.getLogger("narwhal.lifecycle")
 
 @dataclass
 class JoinOutcome:
+    """Result of a join request: the generation, the checks and the refusal or failures."""
+
     iid: str
     joined: bool
     generation: int
@@ -35,6 +39,7 @@ class JoinOutcome:
 
     @property
     def error(self) -> str:
+        """Refusal or failures of the join as one message."""
         return self.refused or "; ".join(self.failures)
 
 
@@ -42,6 +47,7 @@ IID = re.compile(r"[A-Za-z0-9._-]+")
 
 
 def spec_problem(spec: EngineSpec) -> str:
+    """Problem with the iid or the URLs of an engine entry, or an empty string."""
     if not IID.fullmatch(spec.iid):
         return "iid must be nonempty and hold only letters, digits, '.', '_' and '-'"
     for name, url in (("url", spec.url), ("attestation_url", spec.attestation_url)):
@@ -52,6 +58,7 @@ def spec_problem(spec: EngineSpec) -> str:
 
 
 def join_refusal(router: NarwhalRouter, spec: EngineSpec) -> str:
+    """Reason an engine cannot join the membership, or an empty string."""
     cfg = router.cfg
     if problem := spec_problem(spec):
         return problem
@@ -76,6 +83,7 @@ def join_refusal(router: NarwhalRouter, spec: EngineSpec) -> str:
 
 
 def _forget_candidate(router: NarwhalRouter, spec: EngineSpec) -> None:
+    """Drop the router state kept for a candidate that did not join."""
     if spec.iid not in router.membership:
         for table in (router.sequence_limits, router.kv_leases, router.launches):
             table.pop(spec.iid, None)
@@ -103,6 +111,7 @@ async def join_engine(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> JoinOutcome:
+    """Validate a new engine and add it to the membership when every check passes."""
     manager = router.lifecycle
     current = router.membership
     counts = manager.membership_counts.joins

@@ -1,3 +1,5 @@
+"""HTTP client for the prefill, decode, tokenize, health and probe requests sent to engines."""
+
 from __future__ import annotations
 
 import asyncio
@@ -40,6 +42,8 @@ T = TypeVar("T")
 
 
 class EngineError(RuntimeError):
+    """Failed request leg against an engine."""
+
     def __init__(self, leg: str, url: str, status: int, detail: str) -> None:
         super().__init__(f"{leg} leg against {url} failed ({status}): {detail[:240]}")
         self.leg = leg
@@ -88,10 +92,12 @@ _PROBE_PROMPT = "breaker verification"
 
 
 def first_output_timeout(exc: BaseException) -> TypeGuard[EngineError]:
+    """Whether an error is a decode leg that produced no first token in time."""
     return isinstance(exc, EngineError) and exc.detail.startswith(FIRST_OUTPUT_DETAIL)
 
 
 def leg_failure_class(exc: BaseException) -> str | None:
+    """Failure class of a leg error, or None when the error does not count against the engine."""
     if isinstance(exc, httpx.PoolTimeout):
         return None
     if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
@@ -116,18 +122,24 @@ def leg_failure_class(exc: BaseException) -> str | None:
 
 @dataclass(frozen=True)
 class Tokenization:
+    """Token count of a prompt, with the token IDs when the engine returns them."""
+
     count: int
     token_ids: tuple[int, ...] | None
 
 
 @dataclass(frozen=True)
 class ProbeLeg:
+    """Outcome of one leg of an inference probe."""
+
     failed: str | None = None
     inconclusive: bool = False
 
 
 @dataclass(frozen=True)
 class InferenceProbe:
+    """Outcomes of the prefill and decode legs of an inference probe."""
+
     prefill: ProbeLeg
     decode: ProbeLeg
 
@@ -189,6 +201,8 @@ class _HandoffCalls:
 
 
 class EngineClient:
+    """Client that runs the prefill and decode legs of a request and checks engines."""
+
     def __init__(
         self,
         *,
@@ -281,6 +295,7 @@ class EngineClient:
         await asyncio.shield(found[1])
 
     def guard(self, url: str, headers: dict[str, str]) -> dict[str, Any]:
+        """Request extensions that check the engine process on each new connection."""
         gate = self._gate()
         if gate is None:
             return {}
@@ -290,6 +305,7 @@ class EngineClient:
         return {"trace": on_connect(lambda: self._vouch(url, asyncio.get_running_loop().time()))}
 
     def request_hook(self, url: str) -> Callable[[httpx.Request], Awaitable[None]]:
+        """Request hook that applies the process check of an engine."""
 
         async def hook(request: httpx.Request) -> None:
             headers: dict[str, str] = {}
@@ -315,6 +331,7 @@ class EngineClient:
             raise
 
     async def aclose(self) -> None:
+        """Close the connections to the engines."""
         await self._wire.aclose()
         await self._control.aclose()
 
@@ -326,6 +343,7 @@ class EngineClient:
         )
 
     async def healthy(self, url: str) -> bool | None:
+        """Health of an engine, or None when the check is inconclusive."""
         loop = asyncio.get_running_loop()
         started = [loop.time()]
 
@@ -359,12 +377,14 @@ class EngineClient:
     async def token_count(
         self, url: str, body: dict[str, Any], timeout_s: float, *, strict: bool = False
     ) -> int | None:
+        """Prompt token count of a request, counted by an engine."""
         result = await self.tokenize(url, body, timeout_s, strict=strict)
         return None if result is None else result.count
 
     async def tokenize(
         self, url: str, body: dict[str, Any], timeout_s: float, *, strict: bool = False
     ) -> Tokenization | None:
+        """Tokenization of a request's prompt by an engine."""
         dialect = self.dialect
         if dialect.tokenize_path is None:
             return None
@@ -453,6 +473,7 @@ class EngineClient:
         *,
         request_id: str | None = None,
     ) -> PrefillResult:
+        """Run the prefill leg and return its handoff descriptor."""
         result = await self.run_prefill(url, endpoint, body, headers, request_id=request_id)
         if result is None:
             raise TypeError(f"connector {self.kv.name!r} has no prefill descriptor")
@@ -468,6 +489,7 @@ class EngineClient:
         *,
         request_id: str | None = None,
     ) -> PrefillResult | None:
+        """Run the prefill leg and return the handoff descriptor when the connector produces one."""
         leg = self._prefill_leg(body, rendezvous)
         if not self.kv.staged:
             r = await self._post_prefill(url, endpoint, leg, headers, request_id)
@@ -545,6 +567,8 @@ class EngineClient:
         *,
         producer: Mapping[str, Any] | None = None,
     ) -> HandoffLegs:
+        """Start the prefill leg of a request and return its handoff."""
+
         def leg(rendezvous: dict[str, Any] | None) -> Awaitable[PrefillResult | None]:
             if rendezvous is None:
                 return self.prefill(url, endpoint, body, headers)
@@ -563,6 +587,7 @@ class EngineClient:
         *,
         trailer: bool = False,
     ) -> AsyncGenerator[list[SseEvent], None]:
+        """Stream the decode leg of a handoff as batches of SSE events."""
         leg = partial(
             self.decode,
             url,
@@ -652,6 +677,7 @@ class EngineClient:
         trailer: bool = False,
         prefill: asyncio.Future[Any] | None = None,
     ) -> AsyncGenerator[list[SseEvent], None]:
+        """Stream the decode leg as batches of SSE events, within its first-token limit."""
         try:
             leg = self.kv.decode_body(
                 body, result=kv_params, rendezvous=rendezvous, url=url, endpoint=endpoint
@@ -804,6 +830,7 @@ class EngineClient:
         deadline_s: float | None = None,
         producer: Mapping[str, Any] | None = None,
     ) -> InferenceProbe | None:
+        """Send a one-token request through prefill and decode and return both outcomes."""
         if not self.model:
             return None
         prompt = f"{uuid4().hex} {_PROBE_PROMPT}"
@@ -964,6 +991,7 @@ class EngineClient:
 
 
 def client_options(cfg: FleetConfig) -> dict[str, Any]:
+    """Engine client options from a fleet configuration."""
     backend = load_backend(cfg.backend)
     return {
         "timeout_s": cfg.request_timeout_s,

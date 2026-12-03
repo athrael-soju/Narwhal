@@ -1,3 +1,5 @@
+"""Fixtures for the fleet tests: a fake router pair and the `narwhal fleet` command over it."""
+
 from __future__ import annotations
 
 import functools
@@ -27,6 +29,8 @@ REFUSAL = {
 
 
 class Fleet:
+    """Fake router pair with fleet state, lifecycle and membership behind a mock transport."""
+
     def __init__(self) -> None:
         self.urls = [HOLDER, STANDBY]
         self.holder: str | None = HOLDER
@@ -50,16 +54,19 @@ class Fleet:
         }
 
     def set(self, iid: str, **record: Any) -> None:
+        """Set the lifecycle record of an engine and add the engine to the membership."""
         self.lifecycle["engines"][iid] = record
         if all(entry["iid"] != iid for entry in self.membership["engines"]):
             self.membership["engines"].append({"iid": iid, "role": "decode"})
 
     def wave(self, *members: str, state: str = "drained") -> None:
+        """Hold a whole-wave restart whose members are in one lifecycle state."""
         self.lifecycle["wave"] = {"id": "w1", "active": True}
         for iid in members:
             self.set(iid, state=state, wave_id="w1")
 
     def handle(self, request: httpx.Request) -> httpx.Response:
+        """Answer a router request as the holder or as the standby."""
         origin = f"{request.url.scheme}://{request.url.netloc.decode()}"
         path = request.url.path
         if origin in self.down:
@@ -98,6 +105,7 @@ class Fleet:
         return httpx.Response(200, json={})
 
     def client(self, *urls: str) -> RouterClient:
+        """Router client over the fake routers."""
         return RouterClient(
             urls or self.urls, timeout_s=1.0, transport=httpx.MockTransport(self.handle), retry_s=0
         )
@@ -105,16 +113,19 @@ class Fleet:
 
 @pytest.fixture
 def fleet() -> Fleet:
+    """Fake router pair with one prefill engine and one decode engine."""
     return Fleet()
 
 
 @pytest.fixture
 def client(fleet: Fleet) -> RouterClient:
+    """Router client over both fake routers."""
     return fleet.client()
 
 
 @pytest.fixture
 def configured() -> list[dict[str, Any]]:
+    """Engine entries of a fleet file that matches the fake fleet."""
     return [
         {"iid": "p0", "url": "http://p0:8000", "role": "prefill"},
         {"iid": "d0", "url": "http://d0:8000", "role": "decode"},
@@ -125,6 +136,7 @@ def configured() -> list[dict[str, Any]]:
 def narwhal_fleet(
     fleet: Fleet, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> Callable[..., int]:
+    """Run `narwhal fleet` against the fake router pair."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("NARWHAL_ROUTER_TOKEN", raising=False)
     transport = httpx.MockTransport(fleet.handle)

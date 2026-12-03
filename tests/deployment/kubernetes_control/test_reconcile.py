@@ -1,3 +1,5 @@
+"""Tests for the outcomes of a reconcile pass: ready, stalled, retrying and stopped."""
+
 from __future__ import annotations
 
 import copy
@@ -35,11 +37,13 @@ OTHER_UID = "00000000-0000-4000-8000-0000000000ff"
 
 
 def reconcile_once(controller):
+    """Deliver the pending events and reconcile one fleet."""
     controller.pump()
     return controller.work_once()
 
 
 def store(api, fleet, **spec):
+    """Store the next generation of the fleet with spec changes."""
     edited = copy.deepcopy(fleet)
     edited["spec"].update(spec)
     edited["metadata"]["generation"] = edited["metadata"].get("generation", 1) + 1
@@ -84,6 +88,7 @@ def test_a_pass_that_finds_nothing_new_writes_no_status(controller, api, live_fl
 
 
 def binding(api, actions):
+    """Store the binding of the admission policy with the validation actions."""
     api.put(
         reconcile.VALIDATING_ADMISSION_POLICY_BINDING,
         {
@@ -94,6 +99,7 @@ def binding(api, actions):
 
 
 def router_set(api, fleet):
+    """Store a router StatefulSet with a claim template of storage class fast."""
     template = {"metadata": {"name": "router-state"}, "spec": {"storageClassName": "fast"}}
     api.put(
         STATEFUL_SET,

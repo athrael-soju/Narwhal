@@ -1,3 +1,5 @@
+"""Start times of engine processes and containers on a host."""
+
 from __future__ import annotations
 
 import contextlib
@@ -22,6 +24,7 @@ _STARTED_AT = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?Z")
 
 
 def container_start(container: str) -> float:
+    """Start time of a running Docker container in epoch seconds."""
     result = subprocess.run(  # noqa: S603
         ["docker", "inspect", "--format", "{{.State.Running}} {{.State.StartedAt}}", container],  # noqa: S607
         capture_output=True,
@@ -36,6 +39,7 @@ def container_start(container: str) -> float:
 
 
 def started_at_seconds(started: str) -> float:
+    """Epoch seconds of a container start timestamp."""
     match = _STARTED_AT.fullmatch(started)
     if match is None:
         raise ValueError(f"container start {started!r} is not a UTC RFC 3339 time")
@@ -101,6 +105,7 @@ def _record(directory: int, name: str, reported: int) -> None:
 
 
 def boot_time() -> int:
+    """Boot time of the host, recorded once for each boot."""
     reported = _reported_boot_time()
     try:
         name = f"boot-{processes.boot_id(BOOT_ID)}"
@@ -135,6 +140,7 @@ def _warn(error: Exception) -> None:
 
 
 def native_start(pid: int) -> float:
+    """Start time of a running process in epoch seconds."""
     found = processes.stat(pid)
     if not found.running:
         raise ValueError(f"process {pid} is not running")
@@ -142,6 +148,7 @@ def native_start(pid: int) -> float:
 
 
 def process_clock(*, container: str | None = None, pid: int | None = None) -> Callable[[], float]:
+    """Reader of the start time of an engine container or process."""
     if container is not None and pid is None:
         return lambda: container_start(container)
     if pid is not None and container is None:

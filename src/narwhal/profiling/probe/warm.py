@@ -1,3 +1,5 @@
+"""Warm prefill probe and fit for prompts with a cached prefix."""
+
 from __future__ import annotations
 
 import math
@@ -25,6 +27,7 @@ async def _complete(
     body: dict[str, Any],
     timeout_s: float | None,
 ) -> tuple[int, float]:
+    """Prompt tokens and elapsed time of a one-token completion."""
     start = time.monotonic()
     r = await client.post(f"{url}/v1/completions", json=body, timeout=timeout_s or 300.0)
     elapsed = time.monotonic() - start
@@ -62,6 +65,7 @@ async def probe_cached_prefill(
     max_model_len: int | None = None,
     block_tokens: int | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
+    """Warm and cold samples of each prefix and suffix case, and the reason for an early stop."""
     timeout = observation_timeout_s or 30.0
     exact = dialect.tokenize_path is not None
     samples: list[dict[str, Any]] = []
@@ -161,6 +165,7 @@ async def probe_cached_prefill(
 def apply_cached_fit(
     profile: Profile, samples: list[dict[str, Any]]
 ) -> tuple[Profile, dict[str, Any]]:
+    """Profile with the warm prefill fit of the samples, and the fit evidence."""
     cases: dict[tuple[Any, Any], dict[str, list[float]]] = {}
     for sample in samples:
         case = cases.setdefault(

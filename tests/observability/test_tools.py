@@ -1,3 +1,5 @@
+"""Tests for the progress metrics of a tool and their listener."""
+
 from __future__ import annotations
 
 import socket
@@ -14,6 +16,7 @@ from narwhal.observability.tools import (
 
 
 def series(activity: ToolActivity) -> list:
+    """Samples rendered by an activity."""
     return parse(activity.render())
 
 

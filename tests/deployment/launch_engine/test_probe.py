@@ -1,3 +1,5 @@
+"""Tests for the live engine probe and the probe command."""
+
 from __future__ import annotations
 
 import json
@@ -20,6 +22,7 @@ STARTED_S = 1767225600.0
 
 @pytest.fixture
 def started_run(prepared, fp):
+    """Checked launch directory with a recorded running container."""
     run = prepared()
     write_checked(run)
     (run / "container.id").write_text(CID + "\n")
@@ -35,6 +38,7 @@ def started_run(prepared, fp):
 
 
 def engine(**overrides):
+    """Fake engine transport that passes every probe route unless overridden."""
     routes = {
         "/health": httpx.Response(200, text=""),
         "/version": httpx.Response(200, json={"version": ENGINE_VERSION}),

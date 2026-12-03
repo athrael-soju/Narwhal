@@ -1,3 +1,5 @@
+"""ASGI middleware that admits completion requests and authenticates control requests."""
+
 from __future__ import annotations
 
 import asyncio
@@ -26,6 +28,8 @@ CONTROL_BODY_LIMIT = 64 * 1024
 
 
 class BodyTooLarge(Exception):
+    """Request body over the byte limit."""
+
     pass
 
 
@@ -44,6 +48,8 @@ async def _overloaded(
 
 
 class ServingIngress:
+    """Middleware that bounds completions in flight and requires the token on control routes."""
+
     def __init__(self, app: ASGIApp, router: NarwhalRouter, control_token: str = "") -> None:
         self.app, self.router, self.control_token = app, router, control_token
 
@@ -137,6 +143,7 @@ class ServingIngress:
 
 
 async def bounded_body(request: Request, limit: int) -> bytes:
+    """Request body, read up to a byte limit."""
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > limit:
@@ -148,6 +155,7 @@ async def bounded_body(request: Request, limit: int) -> bytes:
 async def serve_connected(
     router: NarwhalRouter, request: Request, body: dict, headers: dict[str, str]
 ) -> Response:
+    """Serve a completion and cancel it when the client disconnects before the response."""
 
     async def disconnected() -> None:
         while (await request.receive())["type"] != "http.disconnect":

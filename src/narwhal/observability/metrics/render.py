@@ -1,3 +1,5 @@
+"""Router metrics page assembled from every metric group."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -30,6 +32,7 @@ def render(
     requests: Mapping[str, int] | None = None,
     adopted: AdoptedCounts | None = None,
 ) -> str:
+    """Exposition text of the router metrics for one state snapshot."""
     if adopted is not None:
         state = adopted.local(state)
     out: list[str] = []

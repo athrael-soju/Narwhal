@@ -1,3 +1,5 @@
+"""Stages that start, profile and verify a workstation fleet."""
+
 from __future__ import annotations
 
 import contextlib
@@ -71,6 +73,7 @@ SUPERVISOR = ProcessGroups()
 
 
 def launches(run: Path) -> dict[str, list[Path]]:
+    """Launch directories of each engine, one for each attempt in order."""
     found: dict[str, list[tuple[int, Path]]] = {}
     for attempt in (run / RECORD / "stages" / "engine-prepare").glob("engine-*/attempt-*"):
         engine = attempt.parent.name
@@ -82,6 +85,7 @@ def launches(run: Path) -> dict[str, list[Path]]:
 
 
 def supervisor(run: Path, name: str) -> ProcessGroups:
+    """Process supervisor of a named process, which gives the router the drain time of the fleet."""
     if name != "router":
         return SUPERVISOR
     try:
@@ -93,14 +97,17 @@ def supervisor(run: Path, name: str) -> ProcessGroups:
 
 
 def process_group(identity: Mapping[str, Any]) -> ProcessGroup:
+    """Process group of a recorded identity."""
     return ProcessGroup(identity["pid"], identity["boot_id"], identity["start_ticks"])
 
 
 def _running(identity: Mapping[str, Any]) -> bool:
+    """Whether the recorded process still runs."""
     return SUPERVISOR.check(process_group(identity)).state == "running"
 
 
 def _started(launch: Path) -> bool:
+    """Whether the engine of a launch directory was started."""
     return any((launch / name).exists() for name in native_engine.STARTUP_RECORDS)
 
 
@@ -113,6 +120,7 @@ ROUTER_TOKEN_FILE = "router-token"  # noqa: S105
 
 
 def router_token(root: Path) -> str:
+    """Router control token from the environment, or from a file created in the run directory."""
     if exported := os.environ.get(ROUTER_TOKEN_ENV, ""):
         if problem := token_problem(exported):
             raise ValueError(problem)
@@ -127,6 +135,7 @@ def router_token(root: Path) -> str:
 
 
 def _key_variable(fleet: dict) -> str | None:
+    """Name of the environment variable that holds the engine API key, or None without a key."""
     configured = fleet.get("engine", {}).get("engine_api_key_env")
     if configured:
         return str(configured)
@@ -134,6 +143,7 @@ def _key_variable(fleet: dict) -> str | None:
 
 
 def _wait(url: str, identity: Mapping[str, Any], seconds: float = HEALTH_SECONDS) -> None:
+    """Wait until a URL answers 200, and fail when the process exits or the deadline passes."""
     deadline = time.monotonic() + seconds
     with httpx.Client(timeout=2, trust_env=False) as client:
         while time.monotonic() < deadline:
@@ -149,6 +159,7 @@ def _wait(url: str, identity: Mapping[str, Any], seconds: float = HEALTH_SECONDS
 
 
 def _free(url: str) -> None:
+    """Check that the port of a URL is free."""
     address = urlsplit(url)
     if address.hostname is None or address.port is None:
         raise ValueError(f"{url} names no host and port")
@@ -157,6 +168,7 @@ def _free(url: str) -> None:
 
 @contextlib.contextmanager
 def _undisturbed() -> Iterator[None]:
+    """Ignore SIGINT and SIGTERM while the block runs."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
@@ -169,6 +181,7 @@ def _undisturbed() -> Iterator[None]:
 
 
 def _profiles(run: Path, fleet: dict, spec: dict) -> None:
+    """Profile the engines in the starting split, or in every split when they share a GPU."""
     count = len(fleet["engines"])
     shared = any("shared_device" in engine for engine in fleet["engines"])
     colocated = shared and "neighbour_prefill_rps" in spec["profile"]
@@ -209,6 +222,8 @@ def _profiles(run: Path, fleet: dict, spec: dict) -> None:
 
 
 class _Launch:
+    """Stage actions and live probes of one start of a workstation fleet."""
+
     def __init__(
         self, root: Path, run: Path, config: dict, spec: dict, state: dict, resuming: bool
     ) -> None:
@@ -223,9 +238,11 @@ class _Launch:
 
     @property
     def graph(self) -> StageGraph:
+        """Stage graph of the instance."""
         return DIRECT_GRAPH if self.direct else LAUNCHED_GRAPH
 
     def runner(self) -> Runner:
+        """Stage runner with the actions and probes of the instance."""
         actions: dict[str, Callable[[StageContext], Outcome | None]] = (
             {
                 "package": self.package,
@@ -269,6 +286,7 @@ class _Launch:
         )
 
     def execute(self) -> None:
+        """Run the stages and raise the cause of a failed stage."""
         runner = self.runner()
         try:
             result = runner.run(self.inputs())
@@ -286,6 +304,7 @@ class _Launch:
         _report_stale(result.stale_lock)
 
     def inputs(self) -> dict[str, Input]:
+        """Input facts of the run: the instance files, the Narwhal source and the engine API key."""
         files: tuple[str, ...] = ("instance.json", "template.json", "fleet.json")
         if not self.direct:
             files += ("engine-launch.json",)
@@ -305,6 +324,8 @@ class _Launch:
     def _announced(
         self, action: Callable[[StageContext], Outcome | None]
     ) -> Callable[[StageContext], Outcome | None]:
+        """Action that first prints the stage at which a resumed run continues."""
+
         def announced(context: StageContext) -> Outcome | None:
             if self.resuming:
                 self.resuming = False
@@ -318,9 +339,11 @@ class _Launch:
         return announced
 
     def process_running(self, instance: str, recorded: Any) -> Any:
+        """Recorded process identity, or None when the process no longer runs."""
         return recorded if _running(recorded) else None
 
     def verification_holds(self, instance: str, recorded: Any) -> Any:
+        """Recorded verification, or None when the router restarted or is not ready."""
         if not _running(recorded["router"]) or not Path(recorded["evidence"]).is_dir():
             return None
         try:
@@ -331,9 +354,11 @@ class _Launch:
         return recorded if ready else None
 
     def engines_running(self, instance: str, recorded: Any) -> Any:
+        """Recorded engine identities, or None when an engine no longer runs."""
         return recorded if all(map(_running, recorded.values())) else None
 
     def launch_usable(self, instance: str, recorded: Any) -> Any:
+        """Recorded launch directory, or None when its start left engines that no longer all run."""
         directory = self.run / RECORD / recorded["directory"]
         if not (directory / "launch.json").is_file():
             return None
@@ -347,17 +372,20 @@ class _Launch:
         return recorded
 
     def _record(self, name: str, group: ProcessGroup) -> None:
+        """Add a process to the lifecycle state."""
         processes = [*self.state["processes"], {"name": name, "identity": group.leader()}]
         lifecycle.write(self.root / "lifecycle.json", {**self.state, "processes": processes})
         self.state["processes"] = processes
 
     def _forget(self, name: str) -> None:
+        """Stop a process and remove it from the lifecycle state."""
         for record in [r for r in self.state["processes"] if r["name"] == name]:
             supervisor(self.run, name).stop(process_group(record["identity"]))
             self.state["processes"].remove(record)
             lifecycle.write(self.root / "lifecycle.json", self.state)
 
     def _abandon(self, names: Sequence[str], error: BaseException) -> None:
+        """Stop the named processes after a failure and note each cleanup error on the failure."""
         with _undisturbed():
             for name in names:
                 try:
@@ -373,6 +401,7 @@ class _Launch:
         environment: Mapping[str, str],
         url: str,
     ) -> ProcessGroup:
+        """Start a supervised process on a free port and record it."""
         self._forget(name)
         _free(url)
         lifecycle.write(context.directory / f"{name}.command.json", {"argv": argv})
@@ -399,6 +428,7 @@ class _Launch:
         url: str,
         checks: Sequence[tuple[str, float]],
     ) -> Outcome:
+        """Start a process and wait for its health checks."""
         group = self._start(context, name, argv, environment, url)
         try:
             for route, seconds in checks:
@@ -415,6 +445,7 @@ class _Launch:
         return context.directory / f"{name}.log"
 
     def package(self, context: StageContext) -> None:
+        """Write the fleet file of the run and the launch selection of each engine."""
         fleet = lifecycle.read(self.root / "fleet.json")
         fleet.setdefault("recovery", {})["state_path"] = str(self.run / "router-state.json")
         variable = _key_variable(fleet)
@@ -431,6 +462,7 @@ class _Launch:
         lifecycle.write(context.directory / "fleet.json", fleet)
 
     def start_router(self, context: StageContext) -> Outcome:
+        """Start the router on the profiled fleet and wait until it is healthy."""
         self._forget("router")
         source = "package" if self.direct else "finalize-fleet"
         fleet = lifecycle.read(context.outputs(source) / "fleet.json")
@@ -466,6 +498,7 @@ class _Launch:
         )
 
     def verify(self, context: StageContext) -> Outcome:
+        """Send a routed request and save the evidence that the fleet serves."""
         evidence = context.directory
         fleet = lifecycle.read(self.run / "fleet.json")
         router = self.config["router_url"]
@@ -517,6 +550,7 @@ class _Launch:
         )
 
     def _arithmetic(self, client: httpx.Client, fleet: dict, evidence: Path) -> None:
+        """Check that a routed `2 + 3` returns `5`."""
         payload = {
             "model": fleet["model"],
             "temperature": 0,
@@ -549,6 +583,7 @@ class _Launch:
         return context.outputs("engine-prepare", engine) / engine
 
     def prepare_engine(self, context: StageContext) -> Outcome:
+        """Write the launch directory of one engine."""
         package = context.outputs("package")
         fleet = lifecycle.read(package / "fleet.json")
         index = self.engines.index(context.instance)
@@ -597,6 +632,7 @@ class _Launch:
         )
 
     def check_engine(self, context: StageContext) -> None:
+        """Run the launch checks of one engine."""
         lifecycle._run(
             context.directory,
             "narwhal.deployment.launch_engine.cli",
@@ -605,6 +641,7 @@ class _Launch:
         )
 
     def start_engines(self, context: StageContext) -> Outcome:
+        """Start the launched engines, or adopt the running engines of an interrupted start."""
         runs = [self._engine_run(context, engine) for engine in self.engines]
         started = [_started(run) for run in runs]
         if any(started):
@@ -654,6 +691,7 @@ class _Launch:
         )
 
     def capture_attestation(self, context: StageContext) -> Outcome:
+        """Capture the attestation of one engine."""
         engine_run = self._engine_run(context, context.instance)
         if not (engine_run / PUBLISHED).exists():
             lifecycle._run(
@@ -667,6 +705,7 @@ class _Launch:
         )
 
     def start_sidecar(self, context: StageContext) -> Outcome:
+        """Start the attestation sidecar of one engine."""
         number = self.engines.index(context.instance) + 1
         fleet = lifecycle.read(context.outputs("package") / "fleet.json")
         url = fleet["engines"][number - 1]["attestation_url"]
@@ -690,16 +729,19 @@ class _Launch:
         )
 
     def finalize(self, context: StageContext) -> None:
+        """Write the fleet file with the engine contract attested by every sidecar."""
         path = context.directory / "fleet.json"
         lifecycle.write(path, lifecycle.read(context.outputs("package") / "fleet.json"))
         finalize_fleet(path)
 
     def profile(self, context: StageContext) -> None:
+        """Profile the launched engines."""
         fleet = lifecycle.read(context.outputs("finalize-fleet") / "fleet.json")
         lifecycle.write(context.directory / "fleet.json", fleet)
         _profiles(context.directory, fleet, self.spec)
 
     def start_direct_engines(self, context: StageContext) -> Outcome:
+        """Start each engine directly from the binary and wait until all are healthy."""
         fleet = lifecycle.read(context.outputs("package") / "fleet.json")
         start = direct._direct_start(self.spec)
         binary = Path(self.config["engine_binary"])
@@ -748,6 +790,7 @@ class _Launch:
         )
 
     def profile_direct(self, context: StageContext) -> None:
+        """Write a nominal profile of each engine from short measured requests."""
         fleet = lifecycle.read(context.outputs("package") / "fleet.json")
         store = ProfileStore(context.directory / "profiles.json")
         start = direct._direct_start(self.spec)
@@ -765,10 +808,12 @@ class _Launch:
 
 
 def run(root: Path, run: Path, config: dict, spec: dict, state: dict, resuming: bool) -> None:
+    """Run the launch stages of a fleet."""
     _Launch(root, run, config, spec, state, resuming).execute()
 
 
 def planned(root: Path, run: Path, config: dict, spec: dict, state: dict) -> RunResult:
+    """Stage decisions of a run, made without executing a stage."""
     launch = _Launch(root, run, config, spec, state, False)
     return launch.runner().plan(launch.inputs())
 
@@ -776,10 +821,12 @@ def planned(root: Path, run: Path, config: dict, spec: dict, state: dict) -> Run
 def inspected(
     root: Path, run: Path, config: dict, spec: dict, state: dict
 ) -> tuple[dict[str, Any], tuple[LiveCheck, ...]]:
+    """Run record and live checks of the fleet."""
     return _Launch(root, run, config, spec, state, False).runner().inspect(refresh=False)
 
 
 def verification(run: Path) -> str | None:
+    """Evidence directory of the passed `verify` stage, or None."""
     from narwhal.deployment.pipeline import run_record
 
     if not (run / RECORD / run_record.RECORD).is_file():
@@ -791,6 +838,7 @@ def verification(run: Path) -> str | None:
 
 
 def _report_closed_metrics(client: httpx.Client, fleet: Mapping[str, Any]) -> None:
+    """Warn when the engines refuse a metrics request that carries no API key."""
     engine = fleet.get("engine", {})
     if not engine.get("engine_api_key_env") or not fleet.get("engines"):
         return

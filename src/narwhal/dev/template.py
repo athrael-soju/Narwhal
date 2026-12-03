@@ -1,3 +1,5 @@
+"""Dev templates and the instance files written from a template for a workstation fleet."""
+
 from __future__ import annotations
 
 import copy
@@ -26,10 +28,12 @@ _PORT_RANGE_OFFSETS = {"engine_first": 1, "attestation_first": 101, "side_channe
 
 
 def reference() -> dict:
+    """Installed reference template."""
     return _read_template("reference-v1.json")
 
 
 def default_template() -> dict:
+    """Installed template used when none is given."""
     return _read_template("small-cuda-v1.json")
 
 
@@ -42,6 +46,8 @@ def _read_template(filename: str) -> dict:
 
 
 def _gpu_rows() -> list[dict[str, str]]:
+    """Name and UUID of each GPU listed by nvidia-smi."""
+    # WSL2 installs nvidia-smi under /usr/lib/wsl/lib.
     executable = shutil.which("nvidia-smi") or "/usr/lib/wsl/lib/nvidia-smi"
     try:
         result = subprocess.run(  # noqa: S603
@@ -67,6 +73,8 @@ def _gpu_rows() -> list[dict[str, str]]:
 
 
 class _Ifaddrs(ctypes.Structure):
+    """The `ifaddrs` structure filled by `getifaddrs` of libc."""
+
     pass
 
 
@@ -82,6 +90,7 @@ _Ifaddrs._fields_ = [
 
 
 def _ipv4_addresses(interface: str) -> list[str]:
+    """IPv4 addresses of a network interface and its aliases."""
     libc = ctypes.CDLL(None, use_errno=True)
     name = os.fsencode(interface)
     head = ctypes.POINTER(_Ifaddrs)()
@@ -96,6 +105,7 @@ def _ipv4_addresses(interface: str) -> list[str]:
             if entry.ifa_addr and label and (label == name or label.startswith(name + b":")):
                 family = ctypes.c_ushort.from_address(entry.ifa_addr).value
                 if family == socket.AF_INET:
+                    # sockaddr_in holds the address after a 2-byte family and a 2-byte port.
                     raw = ctypes.string_at(entry.ifa_addr + 4, 4)
                     found.append(socket.inet_ntop(socket.AF_INET, raw))
             node = entry.ifa_next
@@ -105,6 +115,7 @@ def _ipv4_addresses(interface: str) -> list[str]:
 
 
 def _address(interface: str) -> str:
+    """The single IPv4 address of the fabric interface."""
     if not interface or not all(char.isalnum() or char in "_.-" for char in interface):
         raise ValueError("fabric interface must be a Linux network interface name")
     try:
@@ -128,12 +139,14 @@ def _check_packages(packages: dict[str, str]) -> None:
 
 
 def model_files(model: dict, model_path: Path) -> dict[Path, str]:
+    """Pinned SHA-256 of each model file, keyed by path."""
     if "filename" in model:
         return {model_path: model["sha256"]}
     return {model_path / name: expected for name, expected in model["files_sha256"].items()}
 
 
 def _port_layout(template: dict, count: int) -> tuple[dict[str, int], set[int]]:
+    """Ports of the template, checked for range and collisions across the engines."""
     ports = template["ports"]
     if not 2 <= count <= 8:
         raise ValueError("Narwhal shared-device fleet requires 2 to 8 engines")
@@ -164,15 +177,18 @@ _MIB = ("engine_memory_mib", "device_memory_mib")
 
 
 def _sized_in_mib(spec: dict) -> bool:
+    """Whether the template sizes the engine memory in MiB."""
     return any(name in spec["allocation"] for name in _MIB)
 
 
 def _fraction(mib: int, total_mib: int) -> float:
+    """Share of the GPU memory that covers the MiB, rounded up to four decimals."""
     share = (Decimal(mib) / Decimal(total_mib)).quantize(Decimal("0.0001"), rounding=ROUND_CEILING)
     return float(min(share, Decimal(1)))
 
 
 def _check_budgets(allocation: dict, count: int) -> None:
+    """Reject engine memory fractions that exceed the allowance of the GPU."""
     fraction = Decimal(str(allocation["gpu_memory_utilization"]))
     allowance = Decimal(str(allocation["device_allowance"]))
     if (
@@ -185,12 +201,14 @@ def _check_budgets(allocation: dict, count: int) -> None:
 
 
 def instance_gpus(value: dict) -> list[str]:
+    """GPU UUIDs of an instance: one shared GPU, or one GPU for each engine."""
     return list(value["gpu_uuids"]) if "gpu_uuids" in value else [value["gpu_uuid"]]
 
 
 def _select_gpus(
     rows: list[dict[str, str]], gpu_uuid: str | None, gpu_uuids: list[str] | None, count: int
 ) -> list[dict[str, str]]:
+    """GPUs of the engines: the one shared GPU, or the listed GPU of each engine."""
     if gpu_uuids is None:
         selected = [row for row in rows if gpu_uuid is None or row["uuid"] == gpu_uuid]
         if len(selected) != 1:
@@ -217,10 +235,12 @@ def _check_gpu_list(gpu_uuids: list[str], count: int) -> None:
 
 
 def starts_directly(value: dict) -> bool:
+    """Whether the template or instance starts its engines directly from a binary."""
     return value.get("start") == "direct"
 
 
 def check_instance_ports(value: dict, root: Path) -> None:
+    """Reject an instance that lacks a port range of launched engines."""
     ports = value.get("ports")
     missing = sorted(set(_PORT_RANGE_OFFSETS) - set(ports)) if isinstance(ports, dict) else []
     if missing:
@@ -249,6 +269,7 @@ def materialize(
     engine_memory_mib: int | None = None,
     device_memory_mib: int | None = None,
 ) -> Path:
+    """Check the host against the template and write the instance files of launched engines."""
     output = output.expanduser().resolve()
     if (output / "instance.json").exists():
         raise ValueError(f"{output} already holds an instance")
@@ -361,6 +382,7 @@ def _materialize_direct(
     refused: tuple[tuple[str, object], ...],
     **settings: Any,
 ) -> Path:
+    """Write a direct-start instance after refusing the settings of launched engines."""
     from . import direct
 
     refused_names = [field for field, value in refused if value is not None]
@@ -372,6 +394,7 @@ def _materialize_direct(
 
 
 def _apply_settings(spec: dict, allocation: dict[str, Any], port_base: int | None) -> None:
+    """Apply the engine count, memory sizing and port base overrides to the template."""
     given = {
         kind: [name for name in names if allocation[name] is not None]
         for kind, names in (("fractions", _FRACTIONS), ("mib", _MIB))
@@ -398,6 +421,7 @@ def _apply_settings(spec: dict, allocation: dict[str, Any], port_base: int | Non
 def _check_model(
     model: dict, model_dir: Path | None, model_path: Path | None
 ) -> tuple[Path, Path, Path]:
+    """Tokenizer directory, model path and config path, checked against the pinned digests."""
     hub = Path.home() / ".cache/huggingface/hub"
     snapshot = hub / ("models--" + model["repository"].replace("/", "--")) / "snapshots"
     model_path = model_path or snapshot / model["revision"] / model.get("filename", "")
@@ -434,6 +458,7 @@ def _check_model(
 def _allocate_gpus(
     spec: dict, gpu_uuid: str | None, gpu_uuids: list[str] | None, count: int
 ) -> list[dict[str, str]]:
+    """GPUs of the engines, with the memory budgets checked against the free VRAM."""
     if gpu_uuids is not None:
         _check_gpu_list(gpu_uuids, count)
     per_gpu = count if gpu_uuids is None else 1
@@ -497,6 +522,7 @@ def _documents(
     count: int,
     fabric_interface: str,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Engine launch document and fleet file of the instance."""
     launch: dict[str, Any] = {
         "schema": "narwhal.engine-launch",
         "schema_version": 1,
@@ -577,6 +603,7 @@ def _documents(
 def _write_instance(
     output: Path, spec: dict, fleet: dict, launch: dict, instance: dict[str, Any]
 ) -> None:
+    """Write the instance files, and remove them all when one write fails."""
     written: list[Path] = []
     try:
         for name, document in (

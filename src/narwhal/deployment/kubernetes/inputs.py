@@ -1,3 +1,5 @@
+"""Environment inputs of a Kubernetes deployment run and their validation."""
+
 from __future__ import annotations
 
 import json
@@ -109,6 +111,7 @@ TRANSPORT = "TRANSFER_TRANSPORT"
 
 
 def engine_nodes(env: Mapping[str, str]) -> dict[str, str]:
+    """Kubernetes node of each engine, in engine order."""
     found = {
         f"engine-{match[1]}": value
         for name, value in env.items()
@@ -118,6 +121,7 @@ def engine_nodes(env: Mapping[str, str]) -> dict[str, str]:
 
 
 def target_env(env: Mapping[str, str]) -> dict[str, str]:
+    """Environment with the model directory, run directory and router URL used in the cluster."""
     return {
         **env,
         "NARWHAL_MODEL_DIR": MODEL,
@@ -137,6 +141,7 @@ def _object(env: Mapping[str, str], name: str) -> dict[str, Any]:
 
 
 def control_token_secret(env: Mapping[str, str]) -> dict[str, str]:
+    """Name and key of the Secret that holds the router control token."""
     if env.get(ROUTER_TOKEN_ENV):
         raise ValueError(
             f"{ROUTER_TOKEN_ENV} holds the router control token; the routers read it from the "
@@ -154,6 +159,7 @@ def control_token_secret(env: Mapping[str, str]) -> dict[str, str]:
 
 
 def model_token_secret(env: Mapping[str, str]) -> dict[str, str] | None:
+    """Name and key of the Secret that holds the model token, or None."""
     value = env.get(MODEL_TOKEN_SECRET_ENV, "")
     if not value:
         return None
@@ -167,6 +173,7 @@ def model_token_secret(env: Mapping[str, str]) -> dict[str, str] | None:
 
 
 def model_source(env: Mapping[str, str]) -> model_fetch.Source | None:
+    """Model source that a Kubernetes fleet fetches its checkpoint from, or None."""
     found = model_fetch.source({k: v for k, v in env.items() if k != model_fetch.TOKEN_ENV})
     if found is not None and found.kind not in (model_fetch.HUB, model_fetch.OBJECT):
         raise ValueError(
@@ -179,6 +186,7 @@ def model_source(env: Mapping[str, str]) -> model_fetch.Source | None:
 
 
 def fact_of(name: str) -> str | None:
+    """Input fact that an environment variable belongs to, or None."""
     if not name.startswith("NARWHAL_") or _NOT_INPUTS.fullmatch(name) or name in SSH_ONLY:
         return None
     if name in WORKSTATION_INPUTS:
@@ -191,6 +199,7 @@ def fact_of(name: str) -> str | None:
 
 
 def engine_backend_name(env: Mapping[str, str]) -> str:
+    """Name of the engine backend of the fleet."""
     return env.get("NARWHAL_ENGINE_BACKEND") or engine_backend().name
 
 
@@ -200,6 +209,7 @@ LABEL_VALUE = re.compile(rf"({_LABEL_NAME})?")
 
 
 def node_choice(env: Mapping[str, str]) -> tuple[int | None, dict[str, str]]:
+    """Engine node count and node selector of the fleet."""
     count = env.get(NODE_COUNT_ENV)
     if count is not None and (not count.isdecimal() or not 1 <= int(count) <= MAX_NODE_COUNT):
         raise ValueError(f"spec.engines.nodeCount must lie from 1 to {MAX_NODE_COUNT}")
@@ -218,6 +228,7 @@ def node_choice(env: Mapping[str, str]) -> tuple[int | None, dict[str, str]]:
 
 
 def tolerations(env: Mapping[str, str]) -> list[dict[str, Any]]:
+    """Tolerations of the engine pods."""
     try:
         value = json.loads(env.get(TOLERATIONS_ENV) or "[]")
     except ValueError:
@@ -228,6 +239,7 @@ def tolerations(env: Mapping[str, str]) -> list[dict[str, Any]]:
 
 
 def offered_gpu(nodes: Sequence[Mapping[str, Any]]) -> tuple[str, str]:
+    """GPU resource offered by the nodes, and the problem when they offer several."""
     offered = sorted(
         {
             name
@@ -247,6 +259,7 @@ def offered_gpu(nodes: Sequence[Mapping[str, Any]]) -> tuple[str, str]:
 def selected_nodes(
     listed: Sequence[Mapping[str, Any]], selector: Mapping[str, str]
 ) -> tuple[list[Mapping[str, Any]], list[str]]:
+    """Nodes that match the selector, and a note for each node skipped."""
     if not selector:
         return list(listed), []
     kept, skipped = [], []
@@ -279,6 +292,7 @@ def _overlaps(first: range, second: range) -> bool:
 def port_problems(
     env: Mapping[str, str], nodes: Mapping[str, str], *, named: bool = True
 ) -> list[str]:
+    """Problems with the engine ports, such as an overlap between two engines on one node."""
     problems: list[str] = []
     remedy = (
         "give each engine on one node its own ports in engines.nodes[].ports"
@@ -334,6 +348,7 @@ def port_problems(
 
 
 def transport_problems(env: Mapping[str, str], nodes: Mapping[str, str]) -> list[str]:
+    """Problems with the transfer transport of the engines."""
     problems: list[str] = []
     named = {role: discovery.value(env, node_number(role), TRANSPORT) for role in nodes}
     problems.extend(
@@ -353,6 +368,7 @@ def transport_problems(env: Mapping[str, str], nodes: Mapping[str, str]) -> list
 
 
 def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dict[str, Input]:
+    """Validated input facts of a Kubernetes deployment run."""
     policy = policy or VolumePolicy()
     problems: list[str] = []
     env = target_env(env)

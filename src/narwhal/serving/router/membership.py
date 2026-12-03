@@ -1,3 +1,5 @@
+"""Versioned engine membership of a fleet."""
+
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
@@ -8,6 +10,8 @@ from ...config import EngineSpec
 
 @dataclass(frozen=True)
 class Membership:
+    """Engine set of a fleet at one generation."""
+
     generation: int
     specs: tuple[EngineSpec, ...]
     _by_id: dict[str, EngineSpec] = field(init=False, repr=False, compare=False)
@@ -24,24 +28,30 @@ class Membership:
 
     @classmethod
     def initial(cls, specs: Iterable[EngineSpec]) -> Membership:
+        """Membership at generation 0 for the configured engines."""
         return cls(0, tuple(specs))
 
     @property
     def ids(self) -> list[str]:
+        """Engine ids in membership order."""
         return [spec.iid for spec in self.specs]
 
     def spec(self, iid: str) -> EngineSpec:
+        """Entry of an engine."""
         return self._by_id[iid]
 
     def by_id(self) -> dict[str, EngineSpec]:
+        """Engine entries by id."""
         return dict(self._by_id)
 
     def joined(self, spec: EngineSpec) -> Membership:
+        """Next generation with an engine added."""
         if spec.iid in self._by_id:
             raise ValueError(f"engine {spec.iid!r} is already a member")
         return Membership(self.generation + 1, (*self.specs, spec))
 
     def left(self, iid: str) -> Membership:
+        """Next generation with an engine removed."""
         if iid not in self._by_id:
             raise ValueError(f"engine {iid!r} is not a member")
         return Membership(self.generation + 1, tuple(s for s in self.specs if s.iid != iid))

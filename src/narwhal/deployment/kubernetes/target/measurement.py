@@ -1,3 +1,5 @@
+"""Measurement stages of the Kubernetes target, from cache capture to the fleet limits."""
+
 from __future__ import annotations
 
 import hashlib
@@ -40,11 +42,14 @@ ROUTER_HOME = "/narwhal-router"
 
 
 class Measurement:
+    """Stages that measure the engines and the fabric and derive the fleet limits."""
+
     def __init__(self, deployment: KubernetesDeployment) -> None:
         self.deployment = deployment
         self._fabric: tuple[str, fabric.Fabric] | None = None
 
     def cache_capture(self, context: StageContext) -> Outcome:
+        """Capture the cache layout published by an engine and return its geometry digest."""
         role = context.instance
         self.deployment.engine_stages.published(context, role, "published")
         source = context.directory / "published" / "cache-layout.json"
@@ -55,6 +60,7 @@ class Measurement:
         return Outcome({"cache_geometry": cache_groups.geometry_digest(layout)})
 
     def transfer_measure(self, context: StageContext) -> Outcome:
+        """Measure a KV handoff from an engine to its peer and return the geometry digest."""
         env = self.deployment.stage_env()
         package = self.deployment.package()
         engines, peers, prompt = fabric.measure_handoffs(
@@ -86,6 +92,7 @@ class Measurement:
         return Outcome({"handoff_geometry": digest})
 
     def cache_groups(self, context: StageContext) -> None:
+        """Group the engines by their captured cache layouts and transfers."""
         layouts, transfers = cache_groups.captured(
             context, self.deployment.env.get("NARWHAL_ENGINE_BACKEND"), self.deployment.engines()
         )
@@ -98,6 +105,7 @@ class Measurement:
         )
 
     def fabric_plan(self) -> fabric.Fabric:
+        """Fabric test plan for the current cache groups."""
         groups = self.deployment.recorded("cache-groups") / cache_groups.EVIDENCE
         cache = file_digest(groups)
         if self._fabric is None or self._fabric[0] != cache:
@@ -113,6 +121,7 @@ class Measurement:
         return self._fabric[1]
 
     def fabric_budget(self, context: StageContext) -> None:
+        """Write the fabric budget of a cache group."""
         plan = self.fabric_plan()
         group = next(group for group in plan.groups if group.name == context.instance)
         launch = plan.engines[group.name].launch.read_bytes()
@@ -120,6 +129,7 @@ class Measurement:
         fabric.write_budget(plan, group, model, launch, context.directory / "budget")
 
     def fabric_edge(self, context: StageContext) -> Outcome:
+        """Measure one directed fabric edge with Jobs on its two nodes."""
         plan = self.fabric_plan()
         return Outcome(
             fabric.edge_stage(
@@ -131,6 +141,7 @@ class Measurement:
         )
 
     def attest_capture(self, context: StageContext) -> Outcome:
+        """Capture the attestation of an engine and check its cache layout against its group."""
         role = context.instance
         self.deployment.engine_stages.published(context, role, "attestation")
         self._representative_check(context, role)
@@ -163,6 +174,7 @@ class Measurement:
             )
 
     def finalize_fleet(self, context: StageContext) -> None:
+        """Finalize the fleet file on the state volume in a Job."""
         work = self.deployment.state_dir(context)
         fleet = (self.deployment.package() / "fleet.json").read_bytes()
         self.deployment.gates.narwhal_gate(
@@ -177,6 +189,7 @@ class Measurement:
         )
 
     def profile(self, context: StageContext) -> None:
+        """Profile the engines in a Job that writes to the state volume."""
         values = settings(self.deployment.env)
         work = self.deployment.state_dir(context)
         fleet = target_stages.profile_fleet(
@@ -205,6 +218,7 @@ class Measurement:
         )
 
     def calibrate(self, context: StageContext) -> None:
+        """Calibrate the first-token time in a Job that writes to the state volume."""
         values = settings(self.deployment.env)
         work = self.deployment.state_dir(context)
         source = context.outputs("profile") / "host" / "fleet.json"
@@ -228,6 +242,7 @@ class Measurement:
         )
 
     def fleet_limits(self, context: StageContext) -> None:
+        """Write the limits into the fleet file and copy it and the profiles to the state volume."""
         values = settings(self.deployment.env)
         profiled = context.outputs("profile") / "host"
         calibrated = context.outputs("calibrate") / "host"
@@ -276,5 +291,6 @@ class Measurement:
         return f"{STATE}/deploy/{context.run_id}/{relative}"
 
     def limits_file(self, context: StageContext) -> str:
+        """Path of the fleet file written by fleet-limits, relative to the state volume."""
         relative = context.outputs("fleet-limits").relative_to(context.run_directory).as_posix()
         return f"deploy/{context.run_id}/{relative}/fleet.json"

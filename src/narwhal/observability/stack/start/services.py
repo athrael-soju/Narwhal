@@ -1,3 +1,5 @@
+"""Services, listeners and pinned images of the monitoring stack."""
+
 from __future__ import annotations
 
 import ipaddress
@@ -23,21 +25,27 @@ RENDERER_IMAGE = (
 
 
 class StartupError(RuntimeError):
+    """Failure that stops the startup of the monitoring stack."""
+
     pass
 
 
 @dataclass(frozen=True)
 class Listener:
+    """Host and port that a service listens on."""
+
     host: str
     port: int
 
     @property
     def display(self) -> str:
+        """Listener as host:port, with an IPv6 host in brackets."""
         host = f"[{self.host}]" if ":" in self.host and not self.host.startswith("[") else self.host
         return f"{host}:{self.port}"
 
     @property
     def authority(self) -> str:
+        """Authority that reaches the listener from this host."""
         host = self.host
         if host in {"", "0.0.0.0"}:
             host = "127.0.0.1"
@@ -49,11 +57,14 @@ class Listener:
 
     @property
     def url(self) -> str:
+        """HTTP URL that reaches the listener from this host."""
         return f"http://{self.authority}"
 
 
 @dataclass(frozen=True)
 class Service:
+    """Stack service with its listener, pinned image and expected version."""
+
     name: str
     label: str
     listener: Listener
@@ -63,6 +74,8 @@ class Service:
 
 @dataclass(frozen=True)
 class Container:
+    """State of a service container read from Docker."""
+
     cid: str
     image: str
     status: str
@@ -76,6 +89,7 @@ _HOST_NAME = re.compile(
 
 
 def bindable(host: str) -> bool:
+    """Whether a host is an IP address or a valid host name."""
     try:
         ipaddress.ip_address(host)
     except ValueError:
@@ -84,6 +98,7 @@ def bindable(host: str) -> bool:
 
 
 def loopback(host: str) -> bool:
+    """Whether a host is localhost or a loopback address."""
     if host == "localhost":
         return True
     try:
@@ -93,6 +108,7 @@ def loopback(host: str) -> bool:
 
 
 def parse_prometheus_listener(value: str) -> Listener:
+    """Listener parsed from the address:port value of Prometheus."""
     raw = value.strip()
     if raw.startswith("["):
         end = raw.find("]")
@@ -121,6 +137,7 @@ DEFAULT_GRAFANA_BIND_ADDRESS = "127.0.0.1"
 
 
 def grafana_bind_host(value: str) -> str:
+    """Validated bind address of Grafana."""
     raw = value.strip()
     if not raw:
         raise StartupError("NARWHAL_GRAFANA_BIND_ADDRESS requires an address")
@@ -140,6 +157,7 @@ def grafana_bind_host(value: str) -> str:
 
 
 def configured_services(env: Mapping[str, str]) -> tuple[Service, Service]:
+    """Prometheus and Grafana services with the listeners set in the environment."""
     prometheus = parse_prometheus_listener(
         env.get("NARWHAL_PROMETHEUS_LISTEN_ADDRESS", DEFAULT_PROMETHEUS_LISTEN_ADDRESS)
     )
@@ -165,6 +183,7 @@ def configured_services(env: Mapping[str, str]) -> tuple[Service, Service]:
 
 
 def configured_listener(config: Mapping[str, object], service: str) -> str:
+    """Listener of a service in the configuration of a container, as host:port."""
     if service == "prometheus":
         command = config.get("Cmd")
         for value in command if isinstance(command, list) else []:

@@ -1,3 +1,5 @@
+"""Tests for the export requests served by the controller."""
+
 from __future__ import annotations
 
 import hashlib
@@ -15,6 +17,7 @@ SECOND = "1" * 32
 
 
 def request_export(api, controller, value):
+    """Annotate the fleet with an export request and deliver the event."""
     fleet = api.get(FLEET, "fleet")
     fleet["metadata"]["annotations"] = {kubernetes_export.EXPORT_REQUEST: value}
     api.put(FLEET, fleet, event="MODIFIED")
@@ -22,11 +25,13 @@ def request_export(api, controller, value):
 
 
 def exports(api):
+    """Export answers in the fleet status by nonce."""
     return {entry["nonce"]: entry for entry in status(api).get("exports", [])}
 
 
 @pytest.fixture
 def ran(controller, api, live_fleet):
+    """Controller after one pass, on an API that leaves new Jobs running."""
     controller.pump()
     controller.work_once()
     api.run_job = None

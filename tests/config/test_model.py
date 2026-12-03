@@ -1,3 +1,5 @@
+"""Tests for the fleet configuration, the engine contract and endpoint references."""
+
 from __future__ import annotations
 
 import re

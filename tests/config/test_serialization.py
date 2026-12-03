@@ -1,3 +1,5 @@
+"""Tests for the fleet file document and the effective configuration."""
+
 from __future__ import annotations
 
 import json
@@ -20,6 +22,7 @@ DERIVED_LIMITS = (
 
 
 def layout(node: object, prefix: str = "") -> set[str]:
+    """Dotted key paths of a document, with `*` for list items."""
     if isinstance(node, list):
         return set().union(*(layout(item, f"{prefix}*.") for item in node))
     if isinstance(node, dict):

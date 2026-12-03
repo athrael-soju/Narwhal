@@ -1,3 +1,5 @@
+"""Placement of requests on engines through the prefill and decode queues."""
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -15,6 +17,7 @@ if TYPE_CHECKING:
 
 
 def placement_hold(router: NarwhalRouter, phase: Phase) -> str:
+    """Reason the router holds placement in a phase, or an empty string."""
     if router.lifecycle_blocked:
         return router.lifecycle_blocked
     if phase is Phase.PREFILL and (router.failover_blocked or not control_ready(router)):
@@ -27,6 +30,8 @@ def placement_hold(router: NarwhalRouter, phase: Phase) -> str:
 
 
 class Dispatcher:
+    """Prefill and decode queues that place each request on an engine with a free seat."""
+
     def __init__(self, router: NarwhalRouter) -> None:
         self.router = router
         self.queues = {
@@ -37,10 +42,12 @@ class Dispatcher:
         }
 
     def notify(self) -> None:
+        """Let the queued requests of both phases try to place."""
         for queue in self.queues.values():
             queue.notify()
 
     def wake_all(self) -> None:
+        """Wake every queued request of both phases."""
         for queue in self.queues.values():
             queue.wake_all()
 
@@ -54,6 +61,7 @@ class Dispatcher:
         wait_s: float | None = None,
         check: Callable[[], float | None] | None = None,
     ) -> Instance:
+        """Engine for a request, chosen once an engine of its phase has a free seat."""
         router = self.router
         phase = request.phase
         role = Role.PREFILL if phase is Phase.PREFILL else Role.DECODE

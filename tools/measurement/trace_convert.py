@@ -1,3 +1,5 @@
+"""Conversion of public LLM inference traces to mooncake_trace files for timestamped replay."""
+
 from __future__ import annotations
 
 import argparse
@@ -24,6 +26,8 @@ COLUMNS = {
 
 @dataclass(frozen=True, slots=True)
 class Arrival:
+    """One trace request with its arrival time, token lengths and optional hash IDs."""
+
     at_s: float
     input_length: int
     output_length: int
@@ -32,16 +36,20 @@ class Arrival:
 
 @dataclass(frozen=True)
 class Conversion:
+    """Request counts and time spans of one converted trace."""
+
     requests: int
     skipped: int
     source_span_s: float
     replay_span_s: float
 
     def offered_rps(self) -> float | None:
+        """Mean offered rate of the replay in requests per second."""
         return mean_rate(self.requests, self.replay_span_s)
 
 
 def mean_rate(requests: int, span_s: float) -> float | None:
+    """Mean request rate over a span, or None for fewer than two requests or an empty span."""
     if requests < 2 or span_s <= 0:
         return None
     return (requests - 1) / span_s
@@ -114,6 +122,7 @@ def _mooncake_rows(path: Path) -> Iterator[Arrival]:
 
 
 def read_arrivals(path: Path, kind: str) -> Iterator[Arrival]:
+    """Requests of a trace file in the Azure, BurstGPT or mooncake format."""
     if kind == "mooncake":
         return _mooncake_rows(path)
     if kind in COLUMNS:
@@ -128,6 +137,7 @@ def convert(
     duration_s: float | None = None,
     max_total_tokens: int | None = None,
 ) -> tuple[list[dict], Conversion]:
+    """Clip, filter and rescale arrivals into mooncake_trace records with a conversion summary."""
     if not (math.isfinite(time_scale) and time_scale > 0):
         raise ValueError("time scale must be finite and positive")
     if not (math.isfinite(start_s) and start_s >= 0):
@@ -174,6 +184,7 @@ def convert(
 
 
 def write_trace(path: Path, records: list[dict]) -> None:
+    """Write the records to a new owner-only JSONL file."""
     with open(
         path, "x", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)
     ) as stream:
@@ -182,6 +193,7 @@ def write_trace(path: Path, records: list[dict]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Convert one trace file and print the conversion summary as JSON."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("--format", required=True, choices=FORMATS, help="source trace format")
     parser.add_argument("--input", required=True, type=Path, help="source trace file")

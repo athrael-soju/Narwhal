@@ -1,3 +1,5 @@
+"""Router view of the prefix cache blocks resident on each engine."""
+
 from __future__ import annotations
 
 import asyncio
@@ -14,6 +16,8 @@ from ..engines.residency import cached_prefix_blocks
 
 @dataclass
 class EngineResidency:
+    """Cached prefix blocks of one engine, as last synchronised from its sidecar."""
+
     iid: str
     known: bool = False
     reason: str = "not yet synchronised"
@@ -25,11 +29,13 @@ class EngineResidency:
     resyncs: int = 0
 
     def cached_prefix_blocks(self, identities: Sequence[bytes]) -> int:
+        """Number of leading prompt blocks held in the cache of the engine."""
         if not self.known:
             return 0
         return cached_prefix_blocks(self.groups.values(), identities, self.block_size)
 
     def forget(self, reason: str) -> None:
+        """Mark the cache contents of the engine as unknown, with the reason."""
         self.known = False
         self.reason = reason
         self.epoch = None
@@ -45,12 +51,15 @@ def _sidecar_base(spec: EngineSpec) -> str | None:
 
 
 class ResidencySubscriptions:
+    """Residency views of every engine, kept current from the engine sidecars."""
+
     def __init__(self, engines: Sequence[EngineSpec]) -> None:
         self.views: dict[str, EngineResidency] = {}
         self._specs: dict[str, EngineSpec] = {}
         self.sync(engines)
 
     def sync(self, engines: Sequence[EngineSpec]) -> None:
+        """Match the views to the engine set, with an empty view for each new or changed engine."""
         specs = {spec.iid: spec for spec in engines}
         for iid in set(self.views) - set(specs):
             del self.views[iid]
@@ -61,9 +70,11 @@ class ResidencySubscriptions:
         self._specs = specs
 
     def view(self, iid: str) -> EngineResidency:
+        """Residency view of an engine."""
         return self.views[iid]
 
     def block_sizes(self) -> set[int]:
+        """Cache block sizes of the engines with a known view."""
         return {view.block_size for view in self.views.values() if view.known and view.block_size}
 
     def match(
@@ -71,6 +82,7 @@ class ResidencySubscriptions:
         identities_by_size: dict[int, list[bytes]],
         engines: Iterable[str] | None = None,
     ) -> tuple[dict[str, int], dict[str, int], dict[int, list[bytes]]]:
+        """Cached prompt tokens and view sequence of each engine, with the matched identities."""
         views = (
             self.views.items()
             if engines is None
@@ -96,6 +108,7 @@ class ResidencySubscriptions:
         )
 
     def snapshot(self) -> dict[str, dict[str, Any]]:
+        """Residency state of each engine for the inspection routes."""
         return {
             iid: {
                 "known": view.known,
@@ -110,6 +123,7 @@ class ResidencySubscriptions:
         }
 
     async def refresh(self, client: httpx.AsyncClient) -> None:
+        """Update every view from the cache events or the snapshot of its sidecar."""
         await asyncio.gather(*(self._refresh_one(client, iid) for iid in self._specs))
 
     async def _refresh_one(self, client: httpx.AsyncClient, iid: str) -> None:
@@ -132,6 +146,7 @@ class ResidencySubscriptions:
             view.forget(f"residency refresh failed: {detail}")
 
     async def _follow(self, client: httpx.AsyncClient, base: str, view: EngineResidency) -> bool:
+        """Apply the new cache events and return whether the view stayed in step."""
         response = await client.get(
             base + RESIDENCY_PATH + "/events", params={"after": view.sequence}
         )
@@ -150,6 +165,7 @@ class ResidencySubscriptions:
         return True
 
     async def _resync(self, client: httpx.AsyncClient, base: str, view: EngineResidency) -> None:
+        """Replace a view with the full snapshot of its sidecar."""
         response = await client.get(base + RESIDENCY_PATH)
         if response.status_code == 404:
             view.forget("engine publishes no cache events")

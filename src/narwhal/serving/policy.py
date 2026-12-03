@@ -1,3 +1,5 @@
+"""Serving policy settings."""
+
 from __future__ import annotations
 
 import math
@@ -8,6 +10,8 @@ from .retry import RetryPolicy
 
 @dataclass(frozen=True)
 class ServingPolicy:
+    """Queue, retry, body size and prefill placement settings of the serving path."""
+
     queue_capacity: int = 0
     queue_timeout_s: float = 0.0
     max_attempts: int = 2
@@ -20,6 +24,7 @@ class ServingPolicy:
     prefill_on_decode: bool = False
 
     def validate(self) -> None:
+        """Reject serving settings that are out of range."""
         for name in ("queue_capacity", "retry_budget"):
             value = getattr(self, name)
             if type(value) is not int or value < 0:
@@ -49,4 +54,5 @@ class ServingPolicy:
             raise ValueError("serving.prefill_on_decode must be a boolean")
 
     def retry_policy(self) -> RetryPolicy:
+        """Retry policy built from the serving settings."""
         return RetryPolicy(self.max_attempts, self.retry_base_s, self.retry_cap_s)

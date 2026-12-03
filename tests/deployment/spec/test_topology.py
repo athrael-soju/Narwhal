@@ -1,3 +1,5 @@
+"""Tests for the machines, engine layout, transport and derived settings of a fleet."""
+
 from __future__ import annotations
 
 import pytest
@@ -8,6 +10,7 @@ from narwhal.deployment.spec.topology import RDMA, TCP, Machine
 
 @pytest.fixture
 def machines(observation):
+    """Function that builds machines from host observations."""
 
     def build(*hosts, rdma=True):
         return [
@@ -23,6 +26,7 @@ def machines(observation):
 
 
 def gpus(count):
+    """GPU IDs of a machine with a given GPU count."""
     return [str(n) for n in range(count)]
 
 
@@ -380,6 +384,7 @@ def test_gpus_per_engine_refuses_a_value_below_one(value):
 
 
 def node(name, *, ready="True", gpu=2, rdma=0, cordoned=False, taints=(), since=None):
+    """Kubernetes node with a Ready condition and allocatable GPUs."""
     condition = {"type": "Ready", "status": ready} | (
         {"lastTransitionTime": since} if since else {}
     )

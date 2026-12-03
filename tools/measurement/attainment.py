@@ -1,3 +1,5 @@
+"""SLO attainment of trace replays and the highest offered rate that meets it."""
+
 from __future__ import annotations
 
 import hashlib
@@ -16,6 +18,7 @@ UNITS = {"ns": 1e-9, "us": 1e-6, "ms": 1e-3, "s": 1.0}
 
 
 def trace_rate(path: Path) -> dict[str, Any]:
+    """Request count, replay span, offered rate and digest of a mooncake trace file."""
     stamps = [arrival.at_s for arrival in read_arrivals(path, "mooncake")]
     span = max(stamps) - min(stamps) if stamps else 0.0
     rate = mean_rate(len(stamps), span)
@@ -52,6 +55,7 @@ def _tokens(metrics: Mapping[str, Any]) -> float | None:
 
 
 def within_slo(row: Mapping[str, Any], ttft_s: float, tpot_s: float) -> bool:
+    """Whether a request completed within the TTFT and TPOT targets."""
     if client_row(dict(row))["outcome"] != "completed":
         return False
     metrics = row.get("metrics") or {}
@@ -66,6 +70,7 @@ def within_slo(row: Mapping[str, Any], ttft_s: float, tpot_s: float) -> bool:
 
 
 def score(path: Path, offered: int, ttft_s: float, tpot_s: float, share: float) -> dict[str, Any]:
+    """Share of a trace's offered requests served within the SLO at one point."""
     recorded = passed = completed = timed = 0
     with path.open(encoding="utf-8") as stream:
         for line, text in enumerate(stream, 1):
@@ -106,6 +111,7 @@ def score(path: Path, offered: int, ttft_s: float, tpot_s: float, share: float) 
 
 
 def highest_rates(points: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Highest offered rate of each trace that meets the attainment share, as do all lower rates."""
     traces: dict[str, list[Mapping[str, Any]]] = {}
     for point in points:
         traces.setdefault(point["trace"], []).append(point)

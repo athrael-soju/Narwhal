@@ -1,3 +1,5 @@
+"""Scores of engine splits and projections of prefill TTFT."""
+
 from __future__ import annotations
 
 import math
@@ -15,6 +17,8 @@ CACHE_RECHECK_S = 0.25
 
 @dataclass(frozen=True)
 class SplitScore:
+    """Projected SLO ratios of one split of engines between prefill and decode."""
+
     prefill: int
     decode: int
     ttft_ratio: float
@@ -34,6 +38,8 @@ class SplitScore:
 
 @dataclass(frozen=True)
 class PrefillProjection:
+    """Projected TTFT of a waiting request on the live prefill pool."""
+
     rid: str
     at: float
     projected_ttft_s: float
@@ -44,13 +50,16 @@ class PrefillProjection:
 
     @property
     def ratio(self) -> float:
+        """Projected TTFT as a fraction of the TTFT target."""
         return self.projected_ttft_s / self.ttft_slo_s
 
     @property
     def breached(self) -> bool:
+        """Whether the projected TTFT exceeds the target."""
         return self.projected_ttft_s > self.ttft_slo_s
 
     def details(self) -> dict[str, object]:
+        """Projection fields for a controller decision record."""
         return {
             "trigger_rid": self.rid,
             "projected_ttft_s": rounded(self.projected_ttft_s),
@@ -64,6 +73,8 @@ class PrefillProjection:
 
 @dataclass(frozen=True)
 class SplitSnapshot:
+    """Fleet state and demand captured for scoring splits in one evaluation."""
+
     at: float
     demand: Demand
     current_prefill: int
@@ -92,6 +103,7 @@ class SplitSnapshot:
 
     @property
     def prefill_recovery_ratio(self) -> float:
+        """Prefill pressure that counts queued prefill work against the TTFT target."""
         if self.queued_prefill_s <= 0 or self.current_prefill <= 0:
             return self.prefill_pressure
         return max(
@@ -102,6 +114,7 @@ class SplitSnapshot:
     def score(
         self, prefill: int, demand: Demand | None = None, *, include_resident: bool = True
     ) -> SplitScore:
+        """Score of the split with a given number of prefill engines."""
         decode = self.current_prefill + self.current_decode - prefill
         priced = next(
             (row for candidate_prefill, row in self.demand_options if candidate_prefill == prefill),
@@ -234,18 +247,22 @@ class SplitSnapshot:
 
 
 class SplitScorer:
+    """Builder of split snapshots and prefill projections from live fleet state."""
+
     def __init__(self, demand: DemandModel) -> None:
         self.demand = demand
         self.monitor = demand.monitor
         self.scheduler = demand.scheduler
 
     def recheck(self, waiting: Iterable[Request]) -> None:
+        """Refresh the cache evidence of waiting requests."""
         for row in waiting:
             self.scheduler.recheck_evidence(row, CACHE_RECHECK_S)
 
     def decode_wait_ratios(
         self, decodes: Iterable[int], refused_s: float = 0.0, refused_span_s: float = 0.0
     ) -> tuple[tuple[int, float], ...]:
+        """Projected decode slot wait over its budget, for each decode engine count."""
         current = len(self.monitor.pool(Role.DECODE))
         handoff = self.scheduler.handoff_s() * current / self.scheduler.slo.ttft_s
         queued = [r for inst in self.monitor.instances.values() for r in inst.prefill.values()]
@@ -292,6 +309,7 @@ class SplitScorer:
         *,
         additional_prefill: tuple[Instance, ...] = (),
     ) -> PrefillProjection | None:
+        """Projected TTFT of one waiting request, or of the worst one, on the prefill pool."""
         pool = [*self.scheduler.live_instances(Role.PREFILL), *additional_prefill]
         if not pool:
             return None
@@ -370,6 +388,7 @@ class SplitScorer:
         prefills: Collection[int] | None = None,
         refused_span_s: float = 0.0,
     ) -> SplitSnapshot:
+        """Snapshot of fleet state and demand for scoring splits."""
         instances = tuple(self.scheduler.live_instances())
         profiles = tuple(
             profile
@@ -507,6 +526,7 @@ def decision_details(
     candidate: SplitScore,
     demand: Demand,
 ) -> dict[str, object]:
+    """Decision record fields for a move from the current split to a candidate."""
     return {
         "current_prefill": current.prefill,
         "current_decode": current.decode,

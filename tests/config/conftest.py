@@ -1,3 +1,5 @@
+"""Fixtures for the configuration tests: fleet documents, a configuration and fleet file writers."""
+
 from __future__ import annotations
 
 import copy
@@ -74,16 +76,19 @@ COMPLETE_FLEET = """{
 
 @pytest.fixture
 def fleet() -> Document:
+    """Minimal fleet document."""
     return json.loads(FLEET)
 
 
 @pytest.fixture
 def complete_fleet() -> Document:
+    """Fleet document that sets every field."""
     return json.loads(COMPLETE_FLEET)
 
 
 @pytest.fixture
 def config() -> FleetConfig:
+    """Fleet configuration of two engines with default settings."""
     return FleetConfig(
         model="m",
         engines=[EngineSpec("e0", "http://e0:8000"), EngineSpec("e1", "http://e1:8000")],
@@ -93,6 +98,7 @@ def config() -> FleetConfig:
 
 @pytest.fixture
 def write_fleet(tmp_path: Path) -> Callable[[object], Path]:
+    """Write a document, text or bytes as a new fleet file."""
     names = (tmp_path / f"fleet-{n}.json" for n in itertools.count())
 
     def write(document: object) -> Path:
@@ -108,6 +114,7 @@ def write_fleet(tmp_path: Path) -> Callable[[object], Path]:
 
 @pytest.fixture
 def fleet_with(fleet: Document, write_fleet: Callable[[object], Path]) -> Callable[..., Path]:
+    """Write a fleet file from the fleet document with dotted settings applied."""
 
     def write(settings: Mapping[str, object], base: Document | None = None) -> Path:
         document = copy.deepcopy(fleet if base is None else base)

@@ -1,3 +1,5 @@
+"""Tests for SLO and threshold validation, the outcome window and the prefill floor."""
+
 from __future__ import annotations
 
 import math

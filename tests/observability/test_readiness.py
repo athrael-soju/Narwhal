@@ -1,3 +1,5 @@
+"""Tests for the readiness checks of the stack services and their target collection."""
+
 from __future__ import annotations
 
 import io
@@ -21,20 +23,24 @@ PAIR = load_contract(["http://10.0.0.1:8000,http://10.0.0.2:8000"], "http://10.0
 
 
 def target(pool: str, authority: str, health: str = "up", **labels: str) -> dict:
+    """Active target row of Prometheus."""
     url = f"http://{authority}/metrics"
     return {"scrapePool": pool, "scrapeUrl": url, "health": health, "labels": labels}
 
 
 def active(*rows: dict) -> tuple[int, dict]:
+    """Targets answer of Prometheus with the given rows."""
     return 200, {"data": {"activeTargets": list(rows)}}
 
 
 def ready(*values: tuple[str, str]) -> tuple[int, dict]:
+    """Query answer of Prometheus with one narwhal_router_ready value for each instance."""
     result = [{"metric": {"instance": i}, "value": [0, v]} for i, v in values]
     return 200, {"data": {"result": result}}
 
 
 def refusal(body: str) -> urllib.error.HTTPError:
+    """HTTP 503 of the engine targets route with a body."""
     return urllib.error.HTTPError(ENGINES, 503, "Unavailable", {}, io.BytesIO(body.encode()))
 
 
@@ -45,6 +51,7 @@ STANDBY = '{"error": {"message": "standby", "reason": "lease_held"}}'
 
 @pytest.fixture
 def wait(stack, clock):
+    """Runner of wait_ready on the fake stack and the fake clock."""
 
     def run(get, timeout_s=60.0):
         services = (PROMETHEUS, GRAFANA)
@@ -57,6 +64,7 @@ def wait(stack, clock):
 
 @pytest.fixture
 def collect(clock):
+    """Runner of wait_collection with a 1 s timeout on the fake clock."""
 
     def run(contract, get):
         return wait_collection(

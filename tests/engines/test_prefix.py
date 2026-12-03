@@ -1,3 +1,5 @@
+"""Tests for the block identities of token prefixes."""
+
 from __future__ import annotations
 
 import pytest

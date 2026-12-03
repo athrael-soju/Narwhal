@@ -1,3 +1,5 @@
+"""First-token budget estimate reported by the deploy commands."""
+
 from __future__ import annotations
 
 import argparse
@@ -18,22 +20,27 @@ ESTIMATE_FIELDS = {
 
 
 def estimate_field(name: str) -> str:
+    """NarwhalFleet field behind an estimate variable."""
     return ESTIMATE_FIELDS.get(name, name)
 
 
 @dataclasses.dataclass
 class Estimated:
+    """Estimate data and notes of one command, with an exit code when the gate fails."""
+
     data: dict[str, Any] | None
     notes: list[str]
     code: int | None = None
 
 
 def config_path(argument: str) -> Path:
+    """Path of the config.json named by a --model argument."""
     path = Path(argument)
     return path if path.suffix == ".json" else path / "config.json"
 
 
 def workstation_config(argument: str) -> dict[str, Any]:
+    """Model configuration read from the workstation path named by --model."""
     path = config_path(argument)
     try:
         config = json.loads(path.read_text())
@@ -56,6 +63,7 @@ def estimate(
     action: str = "plan",
     source: str = "the model's config.json",
 ) -> Estimated:
+    """Estimate the first-token budget against the TTFT target and record a gate that fails."""
     if config is None:
         return Estimated(None, [missing])
     try:
@@ -84,6 +92,7 @@ UNDERIVED = (
 
 
 def priced(env: Mapping[str, str], source: str) -> str:
+    """Note that names the GPU count and transport priced by the estimate."""
     found = feasibility.settings(env)
     gpus = f"{found.gpus} {'GPU' if found.gpus == 1 else 'GPUs'}"
     return (

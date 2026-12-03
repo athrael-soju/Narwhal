@@ -1,3 +1,5 @@
+"""Tests for the load phases and the report of `narwhal dev demo`."""
+
 from __future__ import annotations
 
 import io
@@ -13,10 +15,12 @@ SPLIT = {"pools": {"prefill": ["n1"], "decode": ["n2", "n3"]}, "control": {"flip
 
 
 def fetch(url):
+    """Fixed router state and empty metrics."""
     return SPLIT, metrics()
 
 
 def served(body: dict) -> httpx.Response:
+    """Streamed reply of one token."""
     return httpx.Response(200, content=stream(token("a")))
 
 

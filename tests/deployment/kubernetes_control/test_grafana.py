@@ -1,3 +1,5 @@
+"""Tests for the generated Grafana admin Secret."""
+
 from __future__ import annotations
 
 import pytest
@@ -18,12 +20,14 @@ LABELS = {"app.kubernetes.io/name": "grafana", "team": "monitoring"}
 
 @pytest.fixture
 def grafana(make_controller, settings_values):
+    """Grafana admin worker of a controller with grafanaAdmin set."""
     settings = Settings.of({**settings_values, "grafanaAdmin": ADMIN})
     return make_controller(settings=settings).grafana
 
 
 @pytest.fixture
 def owner(api):
+    """Grafana Deployment stored in the fake API."""
     return api.put(DEPLOYMENT, {"metadata": {"name": "grafana", "labels": LABELS}})
 
 

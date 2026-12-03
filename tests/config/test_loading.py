@@ -1,3 +1,5 @@
+"""Tests for the loading of fleet files and the problems that it reports."""
+
 from __future__ import annotations
 
 import hashlib
@@ -22,6 +24,7 @@ OPTIONAL = [section for section in SECTIONS if section not in ("", "slo", "engin
 
 
 def label(dotted: str) -> str:
+    """Dotted path with its list indexes in brackets."""
     return re.sub(r"\.(\d+)", r"[\1]", dotted)
 
 

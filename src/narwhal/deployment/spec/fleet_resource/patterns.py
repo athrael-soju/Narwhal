@@ -1,3 +1,5 @@
+"""Regular expressions shared by the NarwhalFleet schema and its checks."""
+
 from __future__ import annotations
 
 CONTROL = r"[\x00-\x1f\x7f-\x9f]"

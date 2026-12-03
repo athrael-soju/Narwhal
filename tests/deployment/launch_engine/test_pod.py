@@ -1,3 +1,5 @@
+"""Tests for the checkpoint, runtime check and serve steps of an engine pod."""
+
 from __future__ import annotations
 
 import json
@@ -13,21 +15,25 @@ from .conftest import HCA, POD_UID, container_command
 
 @pytest.fixture
 def pod_run(prepared_kubernetes, pod_root):
+    """Kubernetes launch directory and the state directory of its pod."""
     run = prepared_kubernetes()
     return run, pod_root(run)
 
 
 def runtime_check_argv(run):
+    """Arguments of the runtime check step in the rendered pod."""
     command = container_command(run, "runtime-check")
     return command[command.index("runtime-check") :]
 
 
 def serve_argv(run):
+    """Arguments of the serve step in the rendered pod."""
     command = container_command(run, "engine")
     return command[command.index("serve") :]
 
 
 def record(state, name):
+    """Pod record read from the state directory."""
     return json.loads((state / name).read_text())
 
 
@@ -143,6 +149,7 @@ def test_the_runtime_check_fails_without_the_planned_hca(pod_run, fp, capsys, la
 
 @pytest.fixture
 def passed_pod(prepared_kubernetes, pod_steps):
+    """Kubernetes launch directory whose pod passed its checkpoint and runtime check."""
     run = prepared_kubernetes()
     return run, pod_steps(run)
 

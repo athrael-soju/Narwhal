@@ -1,3 +1,5 @@
+"""Watches that feed the Lease and the router pods to the picker."""
+
 from __future__ import annotations
 
 import logging
@@ -18,9 +20,13 @@ RELEASED_SILENCE_S = 30.0
 
 
 class WatchClient(Protocol):
+    """Kubernetes API operations used by a watch."""
+
     def get(
         self, kind: k.Kind, name: str, *, namespace: str | None = None
-    ) -> dict[str, Any] | None: ...
+    ) -> dict[str, Any] | None:
+        """Object by name, or None when it does not exist."""
+        ...
 
     def watch(
         self,
@@ -32,7 +38,9 @@ class WatchClient(Protocol):
         fields: Mapping[str, str] | None = None,
         timeout_s: float = k.WATCH_TIMEOUT_S,
         read_timeout_s: float | None = None,
-    ) -> Iterator[k.WatchEvent]: ...
+    ) -> Iterator[k.WatchEvent]:
+        """Watch events of a kind since a resource version."""
+        ...
 
 
 def _version(obj: Mapping[str, Any]) -> str:
@@ -40,6 +48,8 @@ def _version(obj: Mapping[str, Any]) -> str:
 
 
 class NamedWatch:
+    """Watch of one named object that delivers each change to a callback."""
+
     def __init__(
         self,
         client: WatchClient,
@@ -64,6 +74,7 @@ class NamedWatch:
         self._silence = silence
 
     def run(self, stop: threading.Event) -> None:
+        """Read the object and follow its changes until the stop event is set."""
         failures = 0
         while not stop.is_set():
             try:
@@ -110,6 +121,7 @@ class NamedWatch:
 
 
 def lease_silence(lease: Mapping[str, Any], picker: Picker) -> float | None:
+    """Seconds a Lease watch may stay silent before it is read again, or None for no bound."""
     spec = lease.get("spec") or {}
     duration = spec.get("leaseDurationSeconds")
     if not isinstance(duration, int | float) or isinstance(duration, bool) or duration <= 0:
@@ -120,6 +132,7 @@ def lease_silence(lease: Mapping[str, Any], picker: Picker) -> float | None:
 
 
 def watches(clients: Callable[[], WatchClient], picker: Picker, lease: str) -> list[NamedWatch]:
+    """Watches of the Lease and of each router pod, each with its own client."""
 
     def lease_seen(obj: dict[str, Any] | None, written: bool) -> None:
         picker.observe_lease(obj, written=written)

@@ -1,3 +1,5 @@
+"""Tests for the runtime checks of each backend and the readers of their output."""
+
 from __future__ import annotations
 
 import json
@@ -15,14 +17,17 @@ SERVE_ARGS = ["-m", "api", "--model", "/m", "--host", "h", "--port", "1", "--blo
 
 
 def reader(name):
+    """Probe reader of a backend."""
     return load(name).engine_launcher().probe_reader
 
 
 def vllm_plan(**connector_extra):
+    """Launch plan of vLLM with extra connector configuration."""
     return {"connector": {"kv_connector_extra_config": connector_extra}}
 
 
 def vllm_output(ucx="1.22.0", settings=1, ready=1, runtimes=1, extra=()):
+    """Output of a vLLM runtime check."""
     lines = [TAG + json.dumps({"vllm_api_version": "0.30.0", "ucx_version": ucx})] * runtimes
     lines += ["NARWHAL_TOKENIZER_READY=1"] * ready
     lines += ['NARWHAL_CACHE_SETTINGS={"prefix_caching": true, "kv_events": null}'] * settings
@@ -93,6 +98,7 @@ def test_launcher_probe_result_rejects_any_other_number_of_records(name, count):
 
 
 def vllm_context(tmp_path, model, environment=None):
+    """Check context of a vLLM plan for a model configuration."""
     model_dir = tmp_path / "model"
     model_dir.mkdir()
     (model_dir / "config.json").write_text(json.dumps(model))
@@ -135,6 +141,7 @@ def test_vllm_runtime_probe_rejects_an_ssm_model_without_the_ds_layout(tmp_path)
 
 @pytest.fixture
 def trtllm_image(tmp_path, monkeypatch, distribution):
+    """Fake image with the tensorrt_llm package and trtllm-serve on the path."""
     distribution("tensorrt_llm", "1.4.0")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()

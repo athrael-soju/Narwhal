@@ -1,3 +1,5 @@
+"""Tests for the private action log of `narwhal fleet`."""
+
 from __future__ import annotations
 
 import json

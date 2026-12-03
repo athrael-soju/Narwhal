@@ -1,3 +1,5 @@
+"""Runtime settings of an SGLang launch, derived from the discovered image and model."""
+
 from __future__ import annotations
 
 import re
@@ -20,6 +22,7 @@ IMAGE_PACKAGES = "sglang|torch|" + "|".join(
 
 
 def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) -> dict:
+    """Runtime settings for the discovered image, model and launch settings."""
     dtype, context_length, args, environment, _ = discovered_settings(observed, setting, [])
     fields = discovered_launch_settings(setting)
     if observed.get("requires_trust_remote_code") and "--trust-remote-code" not in args:
@@ -50,6 +53,7 @@ def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) 
 
 
 def at_least(version: str, release: tuple[int, int, int]) -> bool:
+    """Whether a version is at least a release, with the pre-releases of that release excluded."""
     match = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?(.*)", version.split("+")[0].strip().lower())
     if match is None:
         return False
@@ -60,4 +64,5 @@ def at_least(version: str, release: tuple[int, int, int]) -> bool:
 
 
 def sequence_limit(runtime: dict) -> int:
+    """Maximum running requests in the runtime settings."""
     return count(runtime, SETTINGS, "max_sequences") or MAX_RUNNING_REQUESTS

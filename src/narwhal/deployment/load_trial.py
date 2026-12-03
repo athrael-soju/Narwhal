@@ -1,3 +1,5 @@
+"""Synthetic token-length workload sent through the router for the capacity trial."""
+
 from __future__ import annotations
 
 import argparse
@@ -39,12 +41,14 @@ SEED_PROMPT = (
 
 
 def private_json(path: Path, value: object) -> None:
+    """Write a new private JSON file."""
     with open(path, "x", opener=lambda p, flags: os.open(p, flags, 0o600)) as stream:
         json.dump(value, stream, indent=2, allow_nan=False)
         stream.write("\n")
 
 
 def provenance() -> dict:
+    """Host, build and command that identify a trial run."""
     meta = build.stamp()["meta"]
     return {
         "host": platform.node(),
@@ -64,10 +68,12 @@ MIN_SHARED_POOL = 16
 
 
 def load_workload(path: Path) -> dict:
+    """Validated workload read from a file."""
     return validate_workload(json.loads(path.read_text()))
 
 
 def validate_workload(value: dict) -> dict:
+    """Check a workload document and return it."""
     if value.get("schema") != 1 or value.get("kind") not in (
         "synthetic-token-length",
         SHARED_PREFIX,
@@ -104,6 +110,7 @@ def _tokens(seed: int | str, pool: list[int], count: int) -> list[int]:
 
 
 def prompt_for(workload: dict, sequence: int, run_seed: int = 0) -> list[int]:
+    """Prompt token IDs of one request of a workload."""
     pool, seed, length = workload["token_pool"], workload["seed"], workload["input_tokens"]
     if workload["kind"] != SHARED_PREFIX:
         return _tokens(seed + sequence, pool, length)
@@ -119,6 +126,7 @@ def prompt_for(workload: dict, sequence: int, run_seed: int = 0) -> list[int]:
 
 
 def body_for(workload: dict, sequence: int, run_seed: int = 0) -> dict:
+    """Completion request body of one request of a workload."""
     return {
         "model": workload["model"],
         "prompt": prompt_for(workload, sequence, run_seed),
@@ -135,6 +143,7 @@ def body_for(workload: dict, sequence: int, run_seed: int = 0) -> dict:
 
 
 def warmup_body(workload: dict, sequence: int, run_seed: int = 0) -> dict:
+    """Completion request body of the warmup request, with a prefix outside every family."""
     if workload["kind"] == SHARED_PREFIX:
         workload = {**workload, "families": 0}
     return body_for(workload, sequence, run_seed)
@@ -149,6 +158,7 @@ async def request_one(
     timeout: float,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
+    """Send one streamed completion and record its outcome, TTFT and TPOT."""
     started = clock()
     row: dict[str, Any] = {
         "client_rid": rid,
@@ -248,6 +258,7 @@ async def request_one(
 
 
 def idle(state: dict) -> bool:
+    """Whether the router state shows no admitted, retained or resident work."""
     admission = state["admission"]
     return (
         all(
@@ -262,6 +273,7 @@ def idle(state: dict) -> bool:
 async def poll_drain(
     client: httpx.AsyncClient, base: str, timeout: float, poll_s: float = 1
 ) -> dict[str, Any]:
+    """Poll the router state until it is idle, the deadline passes or a read fails."""
     deadline = time.monotonic() + timeout
     result: dict[str, Any] = {"condition": "timeout", "polls": 0}
     while True:
@@ -288,6 +300,7 @@ async def poll_drain(
 
 
 async def drain(client: httpx.AsyncClient, base: str, timeout: float) -> dict:
+    """Wait for the router to drain and return its idle state."""
     result = await poll_drain(client, base, timeout)
     if result["condition"] == "idle":
         return result["last_state"]
@@ -297,6 +310,7 @@ async def drain(client: httpx.AsyncClient, base: str, timeout: float) -> dict:
 
 
 def summary(rows: list[dict], args: argparse.Namespace, elapsed: float) -> dict[str, Any]:
+    """Attainment, throughput and latency percentiles of a trial."""
     valid = len(rows) == args.requests and all(
         r["sent"] and r["schedule_lag_s"] <= args.max_lag for r in rows
     )
@@ -340,6 +354,7 @@ def summary(rows: list[dict], args: argparse.Namespace, elapsed: float) -> dict[
 
 
 async def prepare(client: httpx.AsyncClient, base: str, args: argparse.Namespace) -> None:
+    """Seed a token pool from the model served by the router and write the workload."""
     response = await client.get(base + "/v1/models")
     response.raise_for_status()
     models = response.json()["data"]
@@ -415,6 +430,7 @@ async def run_trial(
     state: httpx.AsyncClient | None = None,
     state_base: str | None = None,
 ) -> int:
+    """Offer the workload at its rate, record every request and write the summary."""
     state = state or client
     state_base = state_base or base
     run_id = getattr(args, "run_id", uuid.uuid4().hex)
@@ -505,6 +521,7 @@ async def run_trial(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Prepare a workload or run a trial from the command line."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("command", choices=("prepare", "run"))
     parser.add_argument("--base", required=True)

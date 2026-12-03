@@ -1,3 +1,5 @@
+"""Tests for the cluster writes, stop, time limit and records of a Kubernetes deployment."""
+
 from __future__ import annotations
 
 import json
@@ -32,15 +34,18 @@ UNKNOWN = OutcomeUnknown(0, "Timeout", "no answer")
 
 @pytest.fixture
 def cluster(api):
+    """Cluster over the fake API."""
     return ApiCluster(api)  # type: ignore[arg-type]
 
 
 def owned(name, component="", **metadata):
+    """Metadata of an object owned by the fleet."""
     labels = {COMPONENT: component} if component else {}
     return {"metadata": {"name": name, "labels": labels, "ownerReferences": [OWNER], **metadata}}
 
 
 def config_map(name="settings"):
+    """ConfigMap owned by the fleet."""
     return {"apiVersion": "v1", "kind": "ConfigMap", **owned(name)}
 
 

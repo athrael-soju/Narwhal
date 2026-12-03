@@ -1,3 +1,5 @@
+"""Role cycle replay through a development fleet, with a verdict on the role changes."""
+
 from __future__ import annotations
 
 import argparse
@@ -24,6 +26,7 @@ DESCRIPTION = "Replay the template's workloads through a verified four-engine de
 
 
 def plan(root: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Instance record and template of a run directory, checked for the role cycle recipe."""
     instance = lifecycle.instance(root)
     template = lifecycle.read(root / "template.json")
     recipe = template["role_cycle"]
@@ -36,6 +39,7 @@ def plan(root: Path) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 def check_config(path: Path, template: dict[str, Any]) -> dict[str, Any]:
+    """Effective fleet configuration, checked against the replay template."""
     effective = document(FleetConfig.load(path))
     for key in ("controller", "slo"):
         if effective[key] != template[key]:
@@ -51,6 +55,7 @@ def assess(
     reports: list[dict[str, Any]],
     recipe: dict[str, Any],
 ) -> dict[str, Any]:
+    """Replay verdict from the role changes between two router states and the phase reports."""
     roles = {iid: role for role, ids in before["pools"].items() for iid in ids}
     splits = [[len(before["pools"]["prefill"]), len(before["pools"]["decode"])]]
     previous = before["flips"]
@@ -82,6 +87,7 @@ def assess(
 
 
 def phase_report(directory: Path, phase: dict[str, Any]) -> dict[str, Any]:
+    """Load trial summary of one phase with its pass verdict."""
     report = lifecycle.read(directory / "summary.json")
     rows = [json.loads(line) for line in (directory / "requests.jsonl").read_text().splitlines()]
     valid = (
@@ -108,6 +114,7 @@ def phase_report(directory: Path, phase: dict[str, Any]) -> dict[str, Any]:
 async def replay(
     client: httpx.AsyncClient, out: Path, instance: dict[str, Any], template: dict[str, Any]
 ) -> dict[str, Any]:
+    """Run each phase of the role cycle against the router and write the states and the summary."""
     recipe = template["role_cycle"]
     timeout = recipe["timeout_s"]
     base = instance["router_url"]
@@ -166,6 +173,7 @@ async def replay(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Check the fleet against the replay template, run the role cycle and print the result."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "--run", type=Path, default=Path("runs/dev"), help="the fleet's run directory"

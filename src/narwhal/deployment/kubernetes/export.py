@@ -1,3 +1,5 @@
+"""Export of a run directory from the state volume: the request, the Job and its script."""
+
 from __future__ import annotations
 
 import hashlib
@@ -120,11 +122,14 @@ print({kubernetes_gate.MANIFEST!r} + json.dumps(manifest, sort_keys=True), flush
 
 @dataclass(frozen=True)
 class Request:
+    """Export request with a nonce, the attempts held by the workstation and a resume point."""
+
     nonce: str
     held: Mapping[str, Sequence[int]] = field(default_factory=dict)
     after: str = ""
 
     def value(self) -> str:
+        """JSON text of the request."""
         held = {name: sorted(set(numbers)) for name, numbers in sorted(self.held.items())}
         text = json.dumps(
             {"nonce": self.nonce, "held": held, "after": self.after},
@@ -140,6 +145,7 @@ class Request:
 
     @classmethod
     def parse(cls, text: str) -> Request:
+        """Request parsed from its JSON text."""
         if not isinstance(text, str) or len(text.encode()) > REQUEST_MAX_BYTES:
             raise ValueError(f"{EXPORT_REQUEST} must be JSON of at most {REQUEST_MAX_BYTES} bytes")
         try:
@@ -169,6 +175,7 @@ class Request:
 
 
 def safe_path(name: str) -> bool:
+    """Whether a name is a relative file path with safe characters and no parent part."""
     parts = name.split("/")
     return (
         len(name) <= 1024
@@ -178,6 +185,7 @@ def safe_path(name: str) -> bool:
 
 
 def finished_attempts(record: Mapping[str, Any]) -> list[tuple[str, int]]:
+    """Finished attempts of a run record as pairs of stage directory and attempt number."""
     found = []
     for entry in record.get("stages", {}).values():
         directory = str(entry["directory"])
@@ -191,6 +199,7 @@ def finished_attempts(record: Mapping[str, Any]) -> list[tuple[str, int]]:
 
 
 def wanted(record: Mapping[str, Any], request: Request, directory: Path) -> list[str]:
+    """Finished attempt directories not yet held by the workstation."""
     attempts = []
     for parent, number in finished_attempts(record):
         if number in request.held.get(parent, ()):
@@ -207,6 +216,7 @@ def wanted(record: Mapping[str, Any], request: Request, directory: Path) -> list
 
 
 def finished(job: Mapping[str, Any]) -> bool:
+    """Whether a Job completed or failed."""
     conditions = (job.get("status") or {}).get("conditions") or []
     return any(
         c.get("type") in ("Complete", "Failed") and c.get("status") == "True" for c in conditions
@@ -214,10 +224,12 @@ def finished(job: Mapping[str, Any]) -> bool:
 
 
 def in_flight(answer: Mapping[str, Any]) -> bool:
+    """Whether an answer names a Job that has not finished."""
     return bool(answer.get("job")) and "sha256" not in answer and not answer.get("error")
 
 
 def kept(answers: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Answers that fit the kept count, and the answers dropped."""
     found = [dict(answer) for answer in answers]
     dropped = []
     while len(found) > KEPT_ANSWERS:
@@ -227,6 +239,7 @@ def kept(answers: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], li
 
 
 def job_name(uid: str, nonce: str) -> str:
+    """Name of the export Job for a fleet UID and a request nonce."""
     return f"{EXPORT}-{hashlib.sha256(f'{uid}:{nonce}'.encode()).hexdigest()[:12]}"
 
 
@@ -241,6 +254,7 @@ def job(
     claim: str,
     runs: str,
 ) -> dict[str, Any]:
+    """Export Job that prints the run record and the wanted attempts to its log."""
     name = job_name(owner.uid, request.nonce)
     capped = len(attempts) > MAX_ATTEMPTS
     attempts = list(attempts)[:MAX_ATTEMPTS]

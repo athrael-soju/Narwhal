@@ -1,3 +1,5 @@
+"""Schema of spec.ssh in a NarwhalFleet."""
+
 from __future__ import annotations
 
 from collections.abc import Sequence

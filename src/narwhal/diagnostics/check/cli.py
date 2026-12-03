@@ -1,3 +1,5 @@
+"""Command line of narwhal-check for preflight, first-token calibration and KV evidence checks."""
+
 from __future__ import annotations
 
 import argparse
@@ -20,6 +22,7 @@ from .preflight import run
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run narwhal-check and return its exit status."""
     return results.invoke("narwhal-check", argv, _main, operation="check")
 
 

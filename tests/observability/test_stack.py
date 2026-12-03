@@ -1,3 +1,5 @@
+"""Tests for the Compose project of the monitoring stack."""
+
 from __future__ import annotations
 
 import base64
@@ -17,12 +19,14 @@ from narwhal.observability.stack.start.stack import (
 
 @pytest.fixture
 def state(tmp_path, monkeypatch):
+    """State directory of the stack under the test directory."""
     monkeypatch.chdir(tmp_path)
     return tmp_path / "runs" / "observability"
 
 
 @pytest.fixture
 def compose(state, fp):
+    """Builder for Compose stacks with the renderer token in the test directory."""
 
     def build(env=None, fleet="default"):
         return ComposeStack(env=env or {}, token_path=state / "renderer-token", fleet=fleet)
@@ -107,6 +111,7 @@ def test_retire_others_removes_the_containers_of_other_projects_of_this_stack(
 
 
 def ps(fp, *ids):
+    """Register the Compose listing of the Prometheus containers."""
     fp.register(
         ["docker", "compose", fp.any(), "ps", "--all", "--quiet", "prometheus"],
         stdout="\n".join(ids),

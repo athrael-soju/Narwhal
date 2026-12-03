@@ -1,3 +1,5 @@
+"""Checks of the installed package: entry points, package data, commands and HTTP contracts."""
+
 import argparse
 import asyncio
 import importlib.metadata
@@ -24,6 +26,7 @@ DESCRIPTION = "Check installed entry points, package data and HTTP contracts out
 
 
 async def check_http() -> None:
+    """Check the model, state, lifecycle and metrics routes of an installed router."""
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         cfg = FleetConfig(
@@ -53,6 +56,7 @@ async def check_http() -> None:
 
 
 def check_offline_config() -> None:
+    """Check that narwhal config reads a fleet file with no engine running and writes no file."""
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         fleet = root / "fleet.json"
@@ -103,6 +107,7 @@ def check_offline_config() -> None:
 
 
 def check_command_results() -> None:
+    """Check the JSON result and the exit code of installed commands."""
     from narwhal.contracts import COMMAND_RESULT, validate_document
 
     cases = [
@@ -125,6 +130,7 @@ def check_command_results() -> None:
 
 
 def check_diagnostics() -> None:
+    """Check the redacted bundle of diagnostics collect for a healthy and a degraded router."""
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -212,6 +218,7 @@ def check_diagnostics() -> None:
 
 
 def check_stage_supervisor() -> None:
+    """Check that the stage supervisor runs a command and stops one that exceeds its timeout."""
     from narwhal.deployment.pipeline import stages
 
     with tempfile.TemporaryDirectory() as folder:
@@ -241,6 +248,7 @@ def check_stage_supervisor() -> None:
 
 
 def check_cli_failures() -> None:
+    """Check that each command reports a bad input on stderr with its exit code and no traceback."""
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         missing = root / "missing.json"
@@ -328,6 +336,7 @@ def check_cli_failures() -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run every check against the installed package."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("--expected-version", required=True)
     parser.add_argument("--source-root", type=Path, required=True)

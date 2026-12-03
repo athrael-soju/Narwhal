@@ -1,3 +1,5 @@
+"""Metrics of the vLLM server."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -9,6 +11,8 @@ TRANSFER_SERIES = "vllm:nixl_xfer_time_seconds"
 
 
 class VllmMetrics(EngineMetrics):
+    """Metric names and dashboard queries of the vLLM server."""
+
     transfer_series: ClassVar[str | None] = TRANSFER_SERIES
     kv_capacity_series = Series(label="kv_cache_size_tokens")
     block_tokens_series = Series("vllm:cache_config_info", "block_size")

@@ -1,3 +1,5 @@
+"""Narwhal, a framework for disaggregated LLM inference."""
+
 from importlib.metadata import PackageNotFoundError
 
 from .provenance import installed_version

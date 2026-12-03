@@ -1,3 +1,5 @@
+"""Tests for the router lease held on a witness server."""
+
 from __future__ import annotations
 
 import httpx
@@ -20,11 +22,13 @@ MARGIN = 1.0
 
 @pytest.fixture
 def gate(token, wall) -> Gate:
+    """Witness gate on the fake wall clock."""
     return Gate(token, wall_clock=wall)
 
 
 @pytest.fixture
 def make_witness_lease(witness, gate, witness_transport, token, clock, wall):
+    """Make a witness lease that reaches the witness in process."""
 
     def make(holder="router-a:1", transport=None, **options) -> WitnessLease:
         return WitnessLease(
@@ -43,11 +47,14 @@ def make_witness_lease(witness, gate, witness_transport, token, clock, wall):
 
 
 class Switch(httpx.BaseTransport):
+    """Transport that fails every request while it is down."""
+
     def __init__(self, inner: httpx.BaseTransport) -> None:
         self.inner = inner
         self.down = False
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
+        """Pass the request on, or raise ConnectError while down."""
         if self.down:
             raise httpx.ConnectError("witness unreachable", request=request)
         return self.inner.handle_request(request)

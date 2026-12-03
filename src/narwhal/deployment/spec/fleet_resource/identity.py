@@ -1,3 +1,5 @@
+"""Names, annotations, environment variables and limits of the NarwhalFleet resource."""
+
 from __future__ import annotations
 
 from ....contracts import API_GROUP as GROUP
@@ -20,6 +22,7 @@ NAME = "fleet"
 
 
 def qualified(name: str) -> str:
+    """Name qualified by the Narwhal API group."""
     return f"{GROUP}/{name}"
 
 
@@ -50,6 +53,7 @@ TIMEOUT_STAGES = (
 
 
 def stage_condition(stage: str) -> str:
+    """Condition type that reports a stage of the Kubernetes graph."""
     if stage not in STAGES:
         raise ValueError(f"{stage} is not a stage of the Kubernetes graph")
     return STAGE_CONDITION + stage

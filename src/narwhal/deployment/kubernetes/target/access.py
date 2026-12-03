@@ -1,3 +1,5 @@
+"""Access and model stages of the Kubernetes target."""
+
 from __future__ import annotations
 
 import json
@@ -35,10 +37,13 @@ if TYPE_CHECKING:
 
 
 class Access:
+    """Stages that check the cluster access and fetch the checkpoint."""
+
     def __init__(self, deployment: KubernetesDeployment) -> None:
         self.deployment = deployment
 
     def access(self, context: StageContext) -> None:
+        """Check the fleet and its engine nodes and record the node inventory."""
         cluster = self.deployment.cluster(context)
         problems = []
         found = cluster.get(kubernetes_target.FLEET, fleet_resource.NAME)
@@ -152,6 +157,7 @@ class Access:
             )
 
     def model(self, context: StageContext) -> None:
+        """Fetch the checkpoint into the model volume with model-fetch Jobs."""
         found = model_source(self.deployment.env)
         assert found is not None
         volume = json.loads(self.deployment.env[MODEL_VOLUME])

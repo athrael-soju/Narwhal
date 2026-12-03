@@ -1,3 +1,5 @@
+"""Runner of one gate command in a cluster, with its inputs archive and returned files."""
+
 from __future__ import annotations
 
 import argparse
@@ -21,6 +23,7 @@ KEEP_ENV = "NARWHAL_GATE_KEEP"
 
 
 def unpack(archive: Path, into: Path) -> None:
+    """Unpack an inputs archive into a new directory."""
     into.mkdir(mode=0o700, parents=True)
     with tarfile.open(archive, "r:gz") as tar:
         for member in tar.getmembers():
@@ -43,6 +46,7 @@ def unpack(archive: Path, into: Path) -> None:
 
 
 def pack(files: dict[str, bytes], modes: dict[str, int] | None = None) -> bytes:
+    """Reproducible gzip tar archive of files."""
     buffer = io.BytesIO()
     with (
         gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as zipped,
@@ -58,6 +62,7 @@ def pack(files: dict[str, bytes], modes: dict[str, int] | None = None) -> bytes:
 
 
 def returned(names: list[str]) -> dict[str, Path]:
+    """Existing files named by NAME=PATH items, with every file of a named tree."""
     found: dict[str, Path] = {}
     for item in names:
         name, _, path = item.partition("=")
@@ -72,6 +77,7 @@ def returned(names: list[str]) -> dict[str, Path]:
 
 
 def emit(files: dict[str, bytes]) -> None:
+    """Print files as narwhal-file-gz lines, followed by their manifest."""
     manifest = {}
     for name, data in sorted(files.items()):
         packed = gzip.compress(data, compresslevel=6, mtime=0)
@@ -81,6 +87,7 @@ def emit(files: dict[str, bytes]) -> None:
 
 
 def run(inputs: Path | None, into: Path | None, names: list[str], command: list[str]) -> int:
+    """Run a gate command on its unpacked inputs and print the files it returns."""
     if inputs is not None and into is not None:
         unpack(inputs, into)
     status = subprocess.run(command, stdout=sys.stderr, check=False).returncode
@@ -97,6 +104,7 @@ def run(inputs: Path | None, into: Path | None, names: list[str], command: list[
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the gate command named on the command line."""
     parser = argparse.ArgumentParser(prog="python -m narwhal.deployment.kubernetes_gate")
     actions = parser.add_subparsers(dest="action", required=True)
     action = actions.add_parser("run", help="run one gate command and return its files")

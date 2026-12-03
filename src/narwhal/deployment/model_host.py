@@ -1,3 +1,5 @@
+"""Host script that stages a checkpoint tree in the model directory."""
+
 from __future__ import annotations
 
 import fcntl
@@ -22,6 +24,7 @@ _CHUNK = 8 * 1024 * 1024
 
 
 def load_checkpoint(source: str) -> types.ModuleType:
+    """Checkpoint module built from the source sent in the request."""
     module = types.ModuleType("narwhal_checkpoint")
     exec(compile(source, "checkpoint.py", "exec"), module.__dict__)
     return module
@@ -32,6 +35,7 @@ def _excluded(relative: PurePosixPath) -> bool:
 
 
 def safe_name(name: str) -> PurePosixPath:
+    """Validated relative path of a tree entry."""
     path = PurePosixPath(name)
     if (
         not name
@@ -45,6 +49,7 @@ def safe_name(name: str) -> PurePosixPath:
 
 
 def staged(checkpoint: Any, root: Path, expected: str) -> str | None:
+    """Status digest of a model directory that already holds the expected tree."""
     if root.is_symlink() or not (root / "config.json").is_file():
         return None
     try:
@@ -81,6 +86,7 @@ def _mark(root: Path, tree: str, status: str) -> None:
 
 @contextmanager
 def locked(target: Path) -> Iterator[None]:
+    """Hold the exclusive lock of a model directory."""
     target.parent.mkdir(parents=True, exist_ok=True)
     lock = target.parent / f".{target.name}.narwhal-lock"
     fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -176,6 +182,7 @@ def stage(
     stream: IO[bytes] | None = None,
     source: Path | None = None,
 ) -> dict[str, str]:
+    """Stage a checkpoint tree in the model directory from a tar stream or a source directory."""
     _check_target(target)
     with locked(target):
         _clear(target)
@@ -206,6 +213,7 @@ def stage(
 
 
 def promote(checkpoint: Any, tree: Path, manifest: dict[str, Any], root: Path) -> str:
+    """Make a mounted root hold exactly the fetched tree and return its status digest."""
     wanted = [str(row["path"]) for row in manifest["files"]]
     scratch = root / ".cache" / "huggingface"
     scratch.mkdir(parents=True, exist_ok=True)
@@ -254,6 +262,7 @@ def promote(checkpoint: Any, tree: Path, manifest: dict[str, Any], root: Path) -
 
 
 def status(checkpoint: Any, target: Path) -> str | None:
+    """Status digest of the checkpoint in a directory."""
     try:
         return str(checkpoint.checkpoint_status(target))
     except (OSError, ValueError):
@@ -261,6 +270,7 @@ def status(checkpoint: Any, target: Path) -> str | None:
 
 
 def main() -> int:
+    """Answer one model request read from standard input."""
     stdin = sys.stdin.buffer
     try:
         request = json.loads(stdin.readline())

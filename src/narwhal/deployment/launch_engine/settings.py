@@ -1,3 +1,5 @@
+"""Mapping of runtime settings to the launch flags of an engine."""
+
 from __future__ import annotations
 
 import json
@@ -12,6 +14,8 @@ KV_SIDE_CHANNEL_PORT_ENV = "NARWHAL_KV_SIDE_CHANNEL_PORT"
 
 @dataclass(frozen=True)
 class Setting:
+    """Launch flag, default and bounds of one runtime setting."""
+
     flag: str | None = None
     on: tuple[str, ...] = ()
     off: tuple[str, ...] = ()
@@ -24,6 +28,8 @@ class Setting:
 
 @dataclass(frozen=True)
 class LaunchSettings:
+    """Launch flags of an engine for its model, parallelism, cache events and settings."""
+
     entrypoint: tuple[str, ...]
     model_flag: str
     tensor_parallel_flag: str
@@ -34,6 +40,7 @@ class LaunchSettings:
 
 
 def mapped_flags(mapping: LaunchSettings) -> dict[str, str]:
+    """Runtime setting behind each launch flag of an engine."""
     flags = {mapping.kv_events_flag: "kv_events"}
     for name, setting in mapping.settings.items():
         for flag in (setting.flag, *setting.on[:1], *setting.off[:1]):
@@ -43,6 +50,7 @@ def mapped_flags(mapping: LaunchSettings) -> dict[str, str]:
 
 
 def check_settings(runtime: dict, mapping: LaunchSettings) -> None:
+    """Reject runtime settings that are out of bounds or repeated in extra_args."""
     extra = runtime.get("extra_args", [])
     flags = mapped_flags(mapping)
     for arg in extra:
@@ -81,12 +89,14 @@ def check_settings(runtime: dict, mapping: LaunchSettings) -> None:
 
 
 def switch(runtime: dict, mapping: LaunchSettings, name: str) -> bool:
+    """Whether a switch setting is on, from the runtime record or the engine default."""
     if name in runtime:
         return bool(runtime[name])
     return mapping.settings[name].default is not False
 
 
 def count(runtime: dict, mapping: LaunchSettings, name: str) -> int | None:
+    """Value of a count setting, from the runtime record or the engine default."""
     setting = mapping.settings[name]
     if name in runtime:
         return int(runtime[name])
@@ -102,6 +112,7 @@ def _always(setting: Setting) -> bool:
 
 
 def setting_args(runtime: dict, mapping: LaunchSettings, name: str) -> list[str]:
+    """Launch arguments of one runtime setting."""
     setting = mapping.settings[name]
     if name in SWITCHES:
         if name not in runtime:
@@ -115,6 +126,7 @@ def setting_args(runtime: dict, mapping: LaunchSettings, name: str) -> list[str]
 
 
 def kv_event_args(runtime: dict, mapping: LaunchSettings, kv_events: dict | None) -> list[str]:
+    """Launch arguments that configure or turn off cache-event publication."""
     if kv_events is not None:
         config = {
             **mapping.kv_events_fields,
@@ -139,6 +151,7 @@ def serve_args(
     port: int,
     kv_events: dict | None,
 ) -> list[str]:
+    """Engine command line built from a launch record in the argument layout of the engine."""
     runtime = record["runtime"]
     slots = {
         "common": [

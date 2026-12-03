@@ -1,3 +1,5 @@
+"""Tests for the launch settings resolved from discovery."""
+
 from __future__ import annotations
 
 import hashlib
@@ -19,6 +21,7 @@ from narwhal.deployment.launch_engine.plan import (
 
 
 def policy(**entries: str):
+    """Fake reader of launch settings with the given entries."""
     return lambda name, default: entries.get(name, default)
 
 

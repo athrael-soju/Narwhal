@@ -1,3 +1,5 @@
+"""Attestation document of an engine, derived from its plan, runtime check and captures."""
+
 from __future__ import annotations
 
 import os
@@ -38,6 +40,8 @@ MODEL_FIELDS = ("model_architecture", "kv_heads", "head_size", "hidden_layers")
 
 @dataclass(frozen=True)
 class AttestationContext:
+    """Plan, runtime check, live identity and model dimensions passed to an engine backend."""
+
     run: Path
     attempt: Path
     plan: dict
@@ -48,15 +52,19 @@ class AttestationContext:
 
     @property
     def startup_log(self) -> Path:
+        """Path of the startup log saved in the attempt."""
         return self.attempt / STARTUP_LOG
 
     @property
     def native(self) -> bool:
+        """Whether the engine runs as a native process."""
         return self.plan.get("backend") == "native"
 
 
 @dataclass(frozen=True)
 class AttestationEvidence:
+    """Engine version, contract fields and their source files reported by an engine backend."""
+
     engine_version: object
     contract: dict
     sources: dict[str, Path]
@@ -65,6 +73,7 @@ class AttestationEvidence:
 
 
 def launch_args(args: list[str], per_launch: frozenset[str]) -> list[str]:
+    """Launch arguments without the values of the flags that vary between launches."""
     kept: list[str] = []
     skip = False
     for arg in args:
@@ -79,6 +88,7 @@ def launch_args(args: list[str], per_launch: frozenset[str]) -> list[str]:
 def bound_dimensions(
     run: Path, attempt: Path, plan: dict, checked: dict, plan_hash: str, identity: LiveEngine
 ) -> tuple[dict, Path]:
+    """Model dimensions of the attempt and their source file, checked against the plan."""
     capable = isinstance(plan_launcher(plan), LiveModelDimensions)
     source = attempt / ("model-dimensions.live.json" if capable else "model-dimensions.json")
     dimensions = read_json(source)
@@ -111,6 +121,7 @@ def bound_dimensions(
 
 
 def planned_launch(plan: dict, image: str) -> dict:
+    """Launch section of the attestation document, taken from the plan."""
     engine = plan_launcher(plan)
     launch = {
         "args": launch_args(plan["args"], engine.launch_varying_flags),
@@ -131,10 +142,12 @@ def planned_launch(plan: dict, image: str) -> dict:
 
 
 def engine_document(run: Path, attempt: Path) -> dict:
+    """Attestation document of a live engine."""
     return attested(run, attempt)[0]
 
 
 def attested(run: Path, attempt: Path) -> tuple[dict, float | None]:
+    """Attestation document of a live engine and the process start captured with it."""
     plan, checked, plan_hash = checked_plan(run)
     engine = plan_launcher(plan)
     native = plan.get("backend") == "native"
@@ -192,6 +205,7 @@ def attested(run: Path, attempt: Path) -> tuple[dict, float | None]:
 
 
 def generate(run: Path, attempt: Path) -> Path:
+    """Write the validated attestation document of an engine into the attempt."""
     plan = read_json(run / "launch.json")
     record = engine_document(run, attempt)
     role = plan["role"]

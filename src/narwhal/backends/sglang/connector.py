@@ -1,3 +1,5 @@
+"""KV handoff between SGLang engines through a bootstrap room."""
+
 from __future__ import annotations
 
 import secrets
@@ -11,13 +13,17 @@ FAKE_BOOTSTRAP_HOST = "2.2.2.2"
 
 
 class SglangRendezvous(RendezvousConnector):
+    """Handoff in which both legs join the bootstrap room of the prefill engine."""
+
     diagnostics_fields: ClassVar[tuple[str, ...]] = BOOTSTRAP_FIELDS
     decode_wait_s: ClassVar[float] = 30.0
 
     def handoff_bound(self, lease_s: int) -> float:
+        """Seconds that a handoff stays usable under a KV lease."""
         return float(lease_s)
 
     def rendezvous(self, producer: Mapping[str, Any]) -> dict[str, Any]:
+        """Bootstrap address of the producer with a new room for the request."""
         bootstrap = producer.get("bootstrap")
         fields: dict[str, Any] = dict(bootstrap) if isinstance(bootstrap, Mapping) else {}
         fields["bootstrap_room"] = secrets.randbits(63)
@@ -26,6 +32,7 @@ class SglangRendezvous(RendezvousConnector):
     def prefill_body(
         self, body: dict[str, Any], rendezvous: dict[str, Any] | None
     ) -> dict[str, Any]:
+        """Request body of the prefill leg, with the bootstrap fields."""
         return {**body, **(rendezvous or {})}
 
     def decode_body(
@@ -37,6 +44,7 @@ class SglangRendezvous(RendezvousConnector):
         url: str = "",
         endpoint: str = "",
     ) -> dict[str, Any]:
+        """Request body of the decode leg, with the bootstrap fields."""
         return {**_lengths(body), **(rendezvous or {}), "stream": True}
 
 
@@ -49,5 +57,7 @@ def _lengths(body: dict[str, Any]) -> dict[str, Any]:
 
 
 class MooncakeConnector(SglangRendezvous):
+    """SGLang handoff over the Mooncake transfer engine."""
+
     name = "mooncake"
     contract_name = "mooncake"

@@ -1,3 +1,5 @@
+"""HTTP/1.1 client with pooled keep-alive connections for engine requests."""
+
 from __future__ import annotations
 
 import asyncio
@@ -19,6 +21,7 @@ Vouch = Callable[[float], Awaitable[None]]
 
 
 async def dial_tcp(host: str, port: int) -> socket.socket:
+    """Open a non-blocking TCP socket to an engine."""
     loop = asyncio.get_running_loop()
     failure: OSError | None = None
     for family, kind, proto, _, address in await loop.getaddrinfo(
@@ -181,6 +184,8 @@ class _Connection(asyncio.Protocol):
 
 
 class WireResponse:
+    """Engine response read from a pooled connection."""
+
     def __init__(self, connection: _Connection) -> None:
         self._connection = connection
         self.status_code = connection.status
@@ -188,18 +193,22 @@ class WireResponse:
         self.body = b""
 
     async def aiter_bytes(self) -> AsyncIterator[bytes]:
+        """Body chunks as they arrive."""
         async for chunk in self._connection.chunks():
             yield chunk
 
     async def aread(self) -> bytes:
+        """Read the rest of the body and return the whole body."""
         self.body += b"".join([chunk async for chunk in self._connection.chunks()])
         return self.body
 
     @property
     def text(self) -> str:
+        """Body decoded as UTF-8."""
         return self.body.decode("utf-8", "replace")
 
     def json(self) -> Any:
+        """Body parsed as JSON."""
         return json.loads(self.body)
 
 
@@ -318,6 +327,8 @@ class _Pool:
 
 
 class WireClient:
+    """Client that posts JSON to engines over pooled keep-alive connections."""
+
     def __init__(
         self,
         *,
@@ -354,6 +365,7 @@ class WireClient:
         on_connection: Callable[[], None] | None = None,
         vouch: Vouch | None = None,
     ) -> AsyncIterator[WireResponse]:
+        """Post a JSON body and yield the response once its headers arrive."""
         parts = urlsplit(url)
         host = parts.hostname or ""
         port = parts.port or 80
@@ -398,6 +410,7 @@ class WireClient:
         on_connection: Callable[[], None] | None = None,
         vouch: Vouch | None = None,
     ) -> WireResponse:
+        """Post a JSON body and return the response with its body read."""
         async with self.stream(
             url,
             body,
@@ -411,6 +424,7 @@ class WireClient:
         return response
 
     async def aclose(self) -> None:
+        """Close the idle connections of every pool."""
         for pool in self._pools.values():
             pool.close()
         self._pools.clear()

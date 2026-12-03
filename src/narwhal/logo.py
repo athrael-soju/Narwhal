@@ -1,3 +1,5 @@
+"""Narwhal logo as terminal art."""
+
 from __future__ import annotations
 
 import itertools
@@ -32,6 +34,7 @@ STYLES = {"t": "bright_cyan", "b": "bright_white"}
 
 
 def art(rows: tuple[tuple[str, str], ...] = LARGE) -> Text:
+    """Logo as styled text for the terminal."""
     drawn = Text(no_wrap=True)
     for row, (characters, parts) in enumerate(rows):
         if row:

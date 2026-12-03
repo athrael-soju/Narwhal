@@ -1,3 +1,5 @@
+"""Parsing of the SSE streams sent by engines."""
+
 from __future__ import annotations
 
 import codecs
@@ -14,6 +16,8 @@ _LINE_END = re.compile(r"\r\n|\r|\n")
 
 @dataclass(slots=True)
 class SseEvent:
+    """One line of an SSE stream with its parsed JSON data."""
+
     line: str
     data: dict[str, Any] | None = None
     done: bool = False
@@ -21,6 +25,7 @@ class SseEvent:
 
 
 def parse_event(line: str) -> SseEvent:
+    """SSE event parsed from one line."""
     if not line.startswith("data:"):
         return SseEvent(line)
     payload = line[5:].strip()
@@ -38,15 +43,19 @@ def parse_event(line: str) -> SseEvent:
 
 
 class SseSplitter:
+    """Incremental splitter of an SSE byte stream into lines."""
+
     def __init__(self) -> None:
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._partial = ""
         self._cr = False
 
     def feed(self, chunk: bytes) -> list[str]:
+        """Lines completed by a chunk."""
         return self._split(self._decoder.decode(chunk))
 
     def finish(self) -> list[str]:
+        """Lines left at the end of the stream."""
         lines = self._split(self._decoder.decode(b"", final=True))
         if self._partial:
             lines.append(self._partial)
@@ -65,6 +74,7 @@ class SseSplitter:
 
 
 async def sse_batches(chunks: AsyncIterator[bytes]) -> AsyncGenerator[list[SseEvent], None]:
+    """SSE events of a byte stream, grouped by the chunk that carried them."""
     splitter = SseSplitter()
     async for chunk in chunks:
         batch = [parse_event(line) for line in splitter.feed(chunk) if line]
@@ -76,12 +86,14 @@ async def sse_batches(chunks: AsyncIterator[bytes]) -> AsyncGenerator[list[SseEv
 
 
 async def sse_events(chunks: AsyncIterator[bytes]) -> AsyncGenerator[SseEvent, None]:
+    """SSE events of a byte stream."""
     async for batch in sse_batches(chunks):
         for event in batch:
             yield event
 
 
 def event_object(line: str) -> dict[str, Any] | None:
+    """JSON object of an SSE data line, or None for a line without one."""
     if not line.startswith("data:"):
         return None
     payload = line[5:].strip()
@@ -94,6 +106,7 @@ def event_object(line: str) -> dict[str, Any] | None:
 
 
 def event_choices(obj: dict[str, Any]) -> list[dict[str, Any]]:
+    """Validated choices of an SSE data object."""
     choices = obj.get("choices", [])
     if not isinstance(choices, list) or any(not isinstance(choice, dict) for choice in choices):
         raise ValueError("SSE choices must be an array of objects")
@@ -105,6 +118,7 @@ def event_choices(obj: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def token_ids(choices: list[dict[str, Any]]) -> tuple[int, ...] | None:
+    """Token IDs carried by the choices, or None when a choice with output lacks valid IDs."""
     tokens: list[int] = []
     for choice in choices:
         delta = choice.get("delta") or {}
@@ -149,10 +163,12 @@ def _text_parts(event: SseEvent) -> list[str]:
 
 
 def sse_token_count(event: SseEvent) -> int:
+    """Number of choices in an event that carry output."""
     return len(_text_parts(event))
 
 
 def sse_token_ids(event: SseEvent) -> tuple[int, ...] | None:
+    """Token IDs carried by an event, or None when they are missing or invalid."""
     if event.data is None:
         return ()
     try:
@@ -162,6 +178,7 @@ def sse_token_ids(event: SseEvent) -> tuple[int, ...] | None:
 
 
 def sse_finished(event: SseEvent) -> bool:
+    """Whether an event carries a finish reason."""
     obj = event.data
     if obj is None:
         return False
@@ -172,6 +189,7 @@ def sse_finished(event: SseEvent) -> bool:
 
 
 def sse_token_bearing(event: SseEvent, dialect: EngineDialect, endpoint: str | None = None) -> bool:
+    """Whether an event carries output tokens in the dialect of its engine."""
     if dialect.token_ids if endpoint is None else dialect.streams_token_ids(endpoint):
         ids = sse_token_ids(event)
         return ids is None or bool(ids)
@@ -179,6 +197,7 @@ def sse_token_bearing(event: SseEvent, dialect: EngineDialect, endpoint: str | N
 
 
 def rewrite_sse(event: SseEvent, *, strip: tuple[str, ...]) -> str:
+    """SSE line of an event with the named fields removed."""
     obj = event.data
     if obj is None:
         return event.line
@@ -191,6 +210,7 @@ def rewrite_sse(event: SseEvent, *, strip: tuple[str, ...]) -> str:
 
 
 def sse_error(event: SseEvent) -> tuple[int, str] | None:
+    """Status and detail of an error reported inside an event."""
     obj = event.data
     if obj is None or obj.get("error") is None:
         return None

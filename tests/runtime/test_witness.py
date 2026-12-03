@@ -1,3 +1,5 @@
+"""Tests for the witness: request gate, lease operations, state file, metrics and command."""
+
 from __future__ import annotations
 
 import json
@@ -25,14 +27,17 @@ MAX_TTL = 30.0
 
 
 def acquire(witness, holder="router-a:1", ttl_s=5.0, **fields):
+    """Answer of the witness to an acquire request."""
     return witness.handle("acquire", json.dumps({"holder": holder, "ttl_s": ttl_s, **fields}))
 
 
 def renew(witness, epoch, holder="router-a:1", ttl_s=5.0):
+    """Answer of the witness to a renew request."""
     return witness.handle("renew", json.dumps({"holder": holder, "epoch": epoch, "ttl_s": ttl_s}))
 
 
 def release(witness, epoch, holder="router-a:1"):
+    """Answer of the witness to a release request."""
     return witness.handle("release", json.dumps({"holder": holder, "epoch": epoch}))
 
 
@@ -292,6 +297,7 @@ def test_witness_refuses_a_max_ttl_that_is_not_positive(witness_state):
 
 
 def metric_samples(text: str) -> dict[str, str]:
+    """Sample values by metric and labels."""
     return dict(
         line.rsplit(" ", 1) for line in text.splitlines() if line and not line.startswith("#")
     )

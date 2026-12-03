@@ -1,3 +1,5 @@
+"""Fleet file and engine profiles for simulated engines."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -16,6 +18,8 @@ MAX_CONNECTIONS = 4096
 
 @dataclass(frozen=True)
 class Shape:
+    """Engine counts, request size, engine pacing and SLO targets of a benchmark fleet."""
+
     engines: int
     prefill_engines: int
     input_tokens: int
@@ -28,6 +32,7 @@ class Shape:
 
 
 def engine_roles(engines: list[dict], prefill_engines: int) -> dict[str, Role]:
+    """Role of each engine, with the first engines in prefill and the rest in decode."""
     return {
         line["iid"]: Role.PREFILL if index < prefill_engines else Role.DECODE
         for index, line in enumerate(engines)
@@ -35,6 +40,7 @@ def engine_roles(engines: list[dict], prefill_engines: int) -> dict[str, Role]:
 
 
 def write_fleet(out: Path, engines: list[dict], shape: Shape) -> Path:
+    """Write a fleet file and profiles that match the pacing of the simulated engines."""
     path = out / "fleet.json"
     roles = engine_roles(engines, shape.prefill_engines)
     FleetConfig(

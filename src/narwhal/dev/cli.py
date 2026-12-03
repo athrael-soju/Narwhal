@@ -1,3 +1,5 @@
+"""The `narwhal dev` command: `ask`, `watch` and `demo` on the fleet of a workstation."""
+
 from __future__ import annotations
 
 import argparse
@@ -19,6 +21,7 @@ from . import target as local_target
 
 
 def add_commands(commands: Any) -> None:
+    """Add `narwhal dev` and its `ask`, `watch` and `demo` commands to the parser."""
     dev = commands.add_parser(
         "dev",
         help="Exercise a fleet that narwhal deploy runs on this workstation",
@@ -124,6 +127,7 @@ def add_commands(commands: Any) -> None:
 
 
 def check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Reject `narwhal dev` arguments that are out of range."""
     if args.action in ("watch", "demo") and not (
         math.isfinite(args.interval) and args.interval > 0
     ):
@@ -140,6 +144,7 @@ def check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -
 
 
 def run(args: argparse.Namespace) -> int:
+    """Run the selected `narwhal dev` command and return its exit status."""
     results.set_operation("dev " + args.action)
     root = args.run.expanduser().absolute()
     results.set_data({"run": str(root)})
@@ -215,6 +220,7 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _demo(root: Path, args: argparse.Namespace) -> dict:
+    """Write the fleet file and start the fleet when needed, then run the demo."""
     path = root / local_target.FLEET_FILE
     fields = {
         field: value

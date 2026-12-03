@@ -1,3 +1,5 @@
+"""Tests for the NarwhalFleet CRD, its schema defaults and its digest."""
+
 from __future__ import annotations
 
 import copy

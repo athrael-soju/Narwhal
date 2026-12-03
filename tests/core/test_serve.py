@@ -1,3 +1,5 @@
+"""Tests for the exit status of `narwhal-serve` on bad arguments, a port in use and a bad fleet."""
+
 from __future__ import annotations
 
 import socket

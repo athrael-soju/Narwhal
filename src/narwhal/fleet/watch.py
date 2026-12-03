@@ -1,3 +1,5 @@
+"""Synchronous reader of router state and metrics for `narwhal fleet watch`."""
+
 from __future__ import annotations
 
 import asyncio
@@ -15,6 +17,8 @@ READ_SECONDS = 5.0
 
 
 class Reader:
+    """Reader of the state and metrics of the router in control, for the live view."""
+
     def __init__(
         self,
         client: RouterClient,
@@ -53,9 +57,11 @@ class Reader:
 
     @property
     def url(self) -> str:
+        """URL of the router that answered last."""
         return self.client.url
 
     def fetch(self, url: str) -> tuple[dict[str, Any], str]:
+        """State and metrics text of the router in control."""
         try:
             return self._loop.run_until_complete(self._read())
         except httpx.HTTPError:

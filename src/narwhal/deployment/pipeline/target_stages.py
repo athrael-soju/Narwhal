@@ -1,3 +1,5 @@
+"""Stage arguments, fleet files and outcomes shared by the deployment targets."""
+
 from __future__ import annotations
 
 import json
@@ -26,6 +28,7 @@ LIMITS_FILES = (
 
 
 def capable(env: Mapping[str, str], capability: str) -> bool | None:
+    """Whether the fleet has a capability, or None for an unknown capability."""
     backend = launcher(env.get("NARWHAL_ENGINE_BACKEND"))
     if capability == CACHE_CAPTURE:
         return cache_capture(backend) is not None
@@ -37,12 +40,14 @@ def capable(env: Mapping[str, str], capability: str) -> bool | None:
 
 
 def profile_fleet(source: Path, work: str) -> dict[str, Any]:
+    """Fleet file of the profile stage, with its profiles in the work directory."""
     fleet = _json(source)
     fleet["profiles"]["path"] = f"{work}/profiles.json"
     return fleet
 
 
 def profile_args(values: Settings, fleet: str, limits: str, backend: str | None) -> list[str]:
+    """Command line of `narwhal-profile` for the profile stage."""
     args = [
         "narwhal-profile",
         "--fleet",
@@ -64,6 +69,7 @@ def profile_args(values: Settings, fleet: str, limits: str, backend: str | None)
 
 
 def calibrate_args(values: Settings, fleet: str, out: str, base: str | None = None) -> list[str]:
+    """Command line of the first-token calibration for the calibrate stage."""
     return [
         "narwhal-check",
         "--fleet",
@@ -82,6 +88,7 @@ def calibrate_args(values: Settings, fleet: str, out: str, base: str | None = No
 
 
 def calibration_base(context: StageContext, values: Settings, fleet: Path) -> Path | None:
+    """Latest earlier attempt whose incomplete calibration this attempt can extend."""
     earlier = sorted(
         (
             (int(found.name.removeprefix("attempt-")), found)
@@ -119,6 +126,7 @@ def limits_fleet(
     work: str,
     state_path: str,
 ) -> tuple[dict[str, Any], float, feasibility.Targets]:
+    """Fleet file with the calibrated first-token timeout, the candidate deadline and the SLO."""
     profiled = context.outputs("profile") / "host"
     calibrated = context.outputs("calibrate") / "host"
     artifact = _json(calibrated / "first-token-calibration.json")
@@ -137,6 +145,7 @@ def limits_fleet(
 
 
 def attestation_outcome(path: Path, role: str) -> Outcome:
+    """Stage outcome with the binding and engine contract of an attestation."""
     document = AttestationDocument.load(path)
     if document.launch is None:
         raise ValueError(f"{role}: the attestation holds no launch evidence")
@@ -149,6 +158,7 @@ def attestation_outcome(path: Path, role: str) -> Outcome:
 def restarted_engines(
     previous: Path, before: Mapping[str, Any], state: Mapping[str, Any]
 ) -> tuple[list[str], list[str]]:
+    """Restarted engines as instance ids, and as labels with their last starts under the router."""
     restarted = sorted(
         role for role, engine in state["engines"].items() if before["engines"].get(role) != engine
     )

@@ -1,3 +1,5 @@
+"""Validation of completion bodies and assembly of a streamed answer into one response."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -9,6 +11,7 @@ UNCOUNTED_RENDER_FIELDS = ("truncate_prompt_tokens", "documents", "reasoning_eff
 
 
 def output_cap(body: dict[str, Any]) -> int:
+    """Output token limit of a request body, or 0 when the body sets none."""
     for name in ("max_completion_tokens", "max_tokens"):
         value = body.get(name)
         if isinstance(value, int) and not isinstance(value, bool) and value > 0:
@@ -27,6 +30,7 @@ def _multimodal(body: dict[str, Any]) -> bool:
 
 
 def cacheable_render(body: dict[str, Any]) -> bool:
+    """Whether the tokenized prompt of a body can be matched against the prefix caches."""
     return not _multimodal(body) and all(
         body.get(field) is None for field in UNCOUNTED_RENDER_FIELDS
     )
@@ -35,6 +39,7 @@ def cacheable_render(body: dict[str, Any]) -> bool:
 def completion_body_error(
     body: Any, reserved: tuple[str, ...] = ()
 ) -> tuple[str, str | None] | None:
+    """Message and parameter of the first invalid field in a completion body, or None."""
     if not isinstance(body, dict):
         return "the request body must be a JSON object", None
     model = body.get("model")
@@ -135,6 +140,7 @@ def _chat_delta(
 def reassemble(
     events: list[SseEvent], *, endpoint: str, choice_fields: tuple[str, ...] = ()
 ) -> dict[str, Any]:
+    """Non-streaming completion response built from the SSE events of the decode stream."""
     chat = endpoint == "/v1/chat/completions"
     merged: dict[str, Any] = {"index": 0, "finish_reason": "stop"}
     message: dict[str, Any] = {"role": "assistant", "content": None}

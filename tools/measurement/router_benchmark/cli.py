@@ -1,3 +1,5 @@
+"""Command line of the router benchmark with its run, compare, scale and client commands."""
+
 from __future__ import annotations
 
 import argparse
@@ -32,10 +34,12 @@ LABEL = re.compile(r"[A-Za-z0-9._-]+")
 
 
 def rate_list(text: str) -> list[float]:
+    """Rates of a comma-separated list."""
     return [float(value) for value in text.split(",")]
 
 
 def parser_for() -> argparse.ArgumentParser:
+    """Argument parser of the router benchmark."""
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument("--out", required=True, type=Path, help="fresh private output directory")
     shared.add_argument("--python", default=sys.executable, help="interpreter for every child")
@@ -86,6 +90,7 @@ def parser_for() -> argparse.ArgumentParser:
 
 
 def check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Reject options that are out of range or inconsistent with each other."""
     rates = args.rates
     if any(not math.isfinite(rate) or rate <= 0 for rate in rates) or any(
         later <= earlier for earlier, later in pairwise(rates)
@@ -135,6 +140,7 @@ def check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the selected benchmark command with the driver pinned to its CPU."""
     parser = parser_for()
     args = parser.parse_args(argv)
     if args.command == "client":

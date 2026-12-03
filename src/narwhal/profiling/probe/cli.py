@@ -1,3 +1,5 @@
+"""Command line of narwhal-profile."""
+
 from __future__ import annotations
 
 import argparse
@@ -39,6 +41,7 @@ def _int_list(text: str) -> tuple[int, ...]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run narwhal-profile and return its exit status."""
     return results.invoke("narwhal-profile", argv, _main, operation="profile")
 
 

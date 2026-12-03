@@ -1,3 +1,5 @@
+"""Tests for the restart counts read from Docker and the kubelet."""
+
 from __future__ import annotations
 
 import pytest

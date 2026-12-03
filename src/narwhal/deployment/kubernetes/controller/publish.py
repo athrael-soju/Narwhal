@@ -1,3 +1,5 @@
+"""Fleet status published by the controller from the run record."""
+
 from __future__ import annotations
 
 import math
@@ -80,6 +82,7 @@ def _condition(kind: str, status: bool | None, reason: str, message: str) -> dic
 
 
 def stage_order(until: str | None) -> tuple[str, ...]:
+    """Stages up to and including spec.until."""
     if until is None:
         return STAGES
     return STAGES[: STAGES.index(until) + 1]
@@ -87,6 +90,8 @@ def stage_order(until: str | None) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class Progress:
+    """Stage conditions, stage counts and serving state derived from a run record."""
+
     conditions: tuple[dict[str, Any], ...]
     stages: dict[str, dict[str, Any]]
     stage: str
@@ -105,6 +110,7 @@ def progress(
     was_serving: bool = False,
     engines_stopped_at: float | None = None,
 ) -> Progress:
+    """Progress of a fleet, derived from its run record."""
     entries = list((record or {}).get("stages", {}).values())
     order = stage_order(until)
     conditions = []
@@ -171,10 +177,12 @@ def progress(
 
 
 def _since(entry: Mapping[str, Any], stopped_at: float | None) -> bool:
+    """Whether a stage entry started after the engines were last stopped."""
     return stopped_at is None or entry["started_at"] > stopped_at
 
 
 def _checked(record: Mapping[str, Any] | None, stopped_at: float | None) -> set[str]:
+    """Engines whose engine-check passed after the engines were last stopped."""
     return {
         entry["instance"]
         for entry in ((record or {}).get("stages") or {}).values()
@@ -190,6 +198,7 @@ def _on_ready_nodes(
     nodes: EngineNodes,
     stopped_at: float | None = None,
 ) -> str:
+    """Engine count without the checked engines on nodes that are not Ready."""
     return _without(
         engines,
         record,
@@ -204,6 +213,7 @@ def _without(
     roles: set[str],
     stopped_at: float | None = None,
 ) -> str:
+    """Engine count without the checked engines of the given roles."""
     if not roles:
         return engines
     passed, _, total = engines.partition("/")
@@ -212,6 +222,7 @@ def _without(
 
 
 def _engine_count(record: Mapping[str, Any] | None, spec: Mapping[str, Any]) -> int:
+    """Number of engines derived by discover, or named by the spec."""
     entry = ((record or {}).get("stages") or {}).get("discover") or {}
     derived = ((entry.get("products") or {}).get("topology") or {}).get("engines")
     if entry.get("status") == PASSED and isinstance(derived, list) and derived:
@@ -220,6 +231,8 @@ def _engine_count(record: Mapping[str, Any] | None, spec: Mapping[str, Any]) -> 
 
 
 def _same_status(desired: Mapping[str, Any], live: Mapping[str, Any]) -> bool:
+    """Whether two statuses match apart from the transition times of their conditions."""
+
     def comparable(status: Mapping[str, Any]) -> dict[str, Any]:
         found = {k: v for k, v in status.items() if k != "conditions"}
         found["conditions"] = {
@@ -237,6 +250,7 @@ def _timed(
     generation: int,
     now: str,
 ) -> list[dict[str, Any]]:
+    """Conditions with the observed generation and the time of their last transition."""
     before = {c.get("type"): c for c in live}
     found = []
     for condition in conditions:
@@ -249,10 +263,13 @@ def _timed(
 
 
 class Publisher:
+    """Writer of the fleet status and of the ConfigMaps read by the routers and Prometheus."""
+
     def __init__(self, controller: Controller) -> None:
         self.controller = controller
 
     def deployment_status(self, deployment: KubernetesDeployment) -> None:
+        """Publish the deployment status and the sidecar targets, and log a failure of either."""
         try:
             deployment.routers.publish_deployment_status(self.controller.settings.fleet)
         except (KubernetesError, OSError, ValueError, LookupError, TypeError) as exc:
@@ -270,6 +287,7 @@ class Publisher:
         directory: Path | None = None,
         started: int | None = None,
     ) -> None:
+        """Write the fleet status for the outcome of a pass."""
         cached = self.controller.informer.get(kubernetes_api.key(fleet))
         with self.controller.status_lock:
             self._publish_now(fleet, cached, outcome, directory=directory, started=started)
@@ -441,6 +459,7 @@ class Publisher:
         self.controller.written[uid] = dict(written.get("status") or desired)
 
     def _pinned_tree(self, directory: Path | None, spec: Mapping[str, Any]) -> str | None:
+        """Checkpoint tree digest pinned by discover, or None when the spec names one."""
         if directory is None or (spec.get("engines") or {}).get("model", {}).get("treeSha256"):
             return None
         found = runs.read_private(directory / target_nodes.TREE_PIN_FILE)

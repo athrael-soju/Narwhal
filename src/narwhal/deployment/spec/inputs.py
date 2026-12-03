@@ -1,3 +1,5 @@
+"""Measurement settings read from the stage environment and the facts that digest each variable."""
+
 from __future__ import annotations
 
 import json
@@ -69,6 +71,8 @@ FABRIC_TEST = re.compile(r"NARWHAL_(FABRIC_TEST_PORT|(NODE_[1-9][0-9]*_)?RDMA_.*
 
 
 class InputError(ValueError):
+    """Problems of the fleet inputs, reported together."""
+
     def __init__(self, problems: Sequence[str]) -> None:
         self.problems = tuple(problems)
         super().__init__("; ".join(problems))
@@ -109,6 +113,8 @@ def _integer(env: Mapping[str, str], name: str, problems: list[str], minimum: in
 
 @dataclass(frozen=True)
 class Settings:
+    """SLO, profiling and calibration settings of a run."""
+
     ttft_s: float | None
     tpot_s: float | None
     router_overhead_s: float
@@ -124,6 +130,7 @@ class Settings:
 
 
 def settings(env: Mapping[str, str]) -> Settings:
+    """Validated settings read from the stage environment."""
     problems: list[str] = []
     ttft = _positive(env, "NARWHAL_TTFT_S", problems) if env.get("NARWHAL_TTFT_S") else None
     tpot = _positive(env, "NARWHAL_TPOT_S", problems) if env.get("NARWHAL_TPOT_S") else None
@@ -171,6 +178,7 @@ def limits_slo(
     profiles: Path,
     context: StageContext,
 ) -> feasibility.Targets:
+    """Set the SLO targets of the fleet from its measurements and write their evidence."""
     targets = feasibility.slo_targets(
         fleet,
         ttft_s=values.ttft_s,
@@ -211,6 +219,7 @@ _CLAIMED = _claimed()
 
 
 def digested_by(name: str) -> tuple[str, ...]:
+    """Facts whose digests include an environment variable."""
     if name in _CLAIMED:
         return _CLAIMED[name]
     if FABRIC_TEST.fullmatch(name):
@@ -221,6 +230,7 @@ def digested_by(name: str) -> tuple[str, ...]:
 
 
 def claimed_by(name: str) -> str | None:
+    """Fact that owns an environment variable, when one does."""
     if name in _CLAIMED:
         return _CLAIMED[name][0]
     if FABRIC_TEST.fullmatch(name):
@@ -231,9 +241,11 @@ def claimed_by(name: str) -> str | None:
 
 
 def node_number(role: str) -> int:
+    """Number of an engine role."""
     return int(role.split("-")[1])
 
 
 def recovery_url(page: str) -> str:
+    """Documentation URL of a recovery page."""
     path, _, anchor = page.partition("#")
     return DOCS + path.removesuffix(".md") + "/" + (f"#{anchor}" if anchor else "")
