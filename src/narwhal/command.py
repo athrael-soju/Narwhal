@@ -27,14 +27,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="narwhal",
         description="Deploy a fleet to SSH hosts, a Kubernetes cluster or this workstation. Act on "
-        "a deployed fleet. Exercise a workstation's fleet. Inspect fleet files and collect "
-        "diagnostics",
+        "a deployed fleet, exercise a workstation's fleet, validate router fleet files and "
+        "collect diagnostics.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            "Documentation: https://athrael-soju.github.io/Narwhal/CLI-Reference/\n\n"
             "Installed commands:\n"
-            "  narwhal          Deploy and act on a fleet, exercise a workstation's fleet, inspect "
-            "fleet files and collect diagnostics\n"
+            "  narwhal          Deploy and act on a fleet, exercise a workstation's fleet, "
+            "validate router fleet files and collect diagnostics\n"
             "  narwhal-engine   Prepare and launch checked engine processes\n"
             "  narwhal-check    Run deployment preflight gates\n"
             "  narwhal-attest   Serve engine identity and attestation for one engine\n"
@@ -52,7 +51,9 @@ def build_parser() -> argparse.ArgumentParser:
     from .diagnostics import bundle
     from .fleet import cli as fleet_cli
 
-    config_cli.configure_parser(commands.add_parser("config", help="Inspect fleet files offline"))
+    config_cli.configure_parser(
+        commands.add_parser("config", help=config_cli.DESCRIPTION.removesuffix("."))
+    )
     bundle.add_commands(commands)
     deploy_cli.add_commands(commands)
     fleet_cli.add_commands(commands)

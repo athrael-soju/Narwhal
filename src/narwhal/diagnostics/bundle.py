@@ -36,6 +36,12 @@ SNAPSHOTS = (
     ("metrics", "/metrics"),
 )
 DIAGNOSTIC_HEADERS = {"x-narwhal-diagnostic": "true"}
+DESCRIPTION = "Collect router snapshots and run files into a redacted diagnostic bundle."
+COLLECT_DESCRIPTION = (
+    "Save the router's /health, /ready, /narwhal/state, /narwhal/lifecycle and /metrics responses "
+    "and the selected files, redacted, in a new bundle directory with a manifest. The bundle "
+    "leaves out credential files."
+)
 _REQUEST_FILES = {"journal.jsonl", "completion.json"}
 _REQUEST_KEY = re.compile(
     r"^(?:messages|prompt|content|completion|request_body|response_body|text|input|output)$",
@@ -386,55 +392,72 @@ def add_commands(commands: Any) -> None:
     """Add the `diagnostics collect` command to the command parser."""
     diagnostic = commands.add_parser(
         "diagnostics",
-        help="Collect private router and run diagnostics",
-        description="Read router endpoints and selected local artifacts into a private bundle.",
+        help=DESCRIPTION.removesuffix("."),
+        description=DESCRIPTION,
     )
     actions = diagnostic.add_subparsers(dest="action", required=True)
     collect_parser = actions.add_parser(
         "collect",
-        help="Collect bounded GET snapshots and selected artifacts",
-        description=(
-            "Fetch bounded router snapshots and copy selected artifacts into a fresh bundle."
-        ),
+        help=COLLECT_DESCRIPTION,
+        description=COLLECT_DESCRIPTION,
     )
     from ..command_results import add_format
 
     add_format(collect_parser)
-    collect_parser.add_argument("--router", required=True, help="Router HTTP base URL")
     collect_parser.add_argument(
-        "--out", type=Path, required=True, help="Fresh bundle directory in an existing parent"
+        "--router", required=True, help="base URL of the router, with the http or https scheme"
     )
-    collect_parser.add_argument("--fleet", type=Path, help="Fleet JSON to include")
+    collect_parser.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="bundle directory to create. Its parent directory must exist",
+    )
+    collect_parser.add_argument("--fleet", type=Path, help="fleet file to copy into the bundle")
     selection = collect_parser.add_mutually_exclusive_group()
     selection.add_argument(
         "--instance",
         type=Path,
-        help="Select the current run from a local fleet's run directory, such as runs/dev",
+        help="run directory of a local fleet, such as runs/dev. The bundle takes its "
+        "instance.json, lifecycle.json and fleet.json, and the files of the run that "
+        "lifecycle.json names",
     )
-    selection.add_argument("--run", type=Path, help="Select an existing run directory")
+    selection.add_argument(
+        "--run",
+        type=Path,
+        help="run directory whose logs, stage records and engine files go into the bundle",
+    )
     collect_parser.add_argument(
         "--artifact",
         type=Path,
         action="append",
         default=[],
-        help="Additional regular file; repeatable",
+        help="additional regular file to copy. Repeat the option for each file",
     )
     collect_parser.add_argument(
         "--include-request-content",
         action="store_true",
-        help="Include journal/completion artifacts and request fields",
+        help="include journal.jsonl, completion.json and the request and response fields that "
+        "redaction otherwise removes",
     )
     collect_parser.add_argument(
-        "--source-timeout", type=float, default=5.0, help="Seconds allowed for each source"
+        "--source-timeout",
+        type=float,
+        default=5.0,
+        help="seconds allowed for each source (default: %(default)s)",
     )
     collect_parser.add_argument(
-        "--timeout", type=float, default=30.0, help="Overall collection budget in seconds"
+        "--timeout",
+        type=float,
+        default=30.0,
+        help="seconds allowed for the whole collection (default: %(default)s)",
     )
     collect_parser.add_argument(
         "--max-source-bytes",
         type=int,
         default=8 * 1024 * 1024,
-        help="Maximum bytes read from each source",
+        help="byte limit of each source. The bundle keeps the first bytes of a longer source "
+        "(default: %(default)s)",
     )
 
 
