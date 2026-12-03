@@ -60,6 +60,7 @@ These targets run the checks:
 | `make links`               | Checks links and HTML targets in unfenced Markdown, heading anchors, and canonical Narwhal URLs                                                |
 | `make docs-build`          | Builds the public site in strict mode and reports navigation, asset, and rendering errors                                                      |
 | `make test`                | Runs the unit suite                                                                                                                            |
+| `make suite`               | Checks the tests against their budgets and rules                                                                                               |
 | `make generate`            | Regenerates the chart files, doc tables and reference layouts from their sources                                                              |
 | `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin` and fetches the schemas that validate the chart's manifests                         |
 | `make chart-e2e`           | Installs the pinned kind and kubectl too, then runs the chart and the fleet controller on kind and fails over its router pair                   |
@@ -89,6 +90,20 @@ On the GitHub-hosted runners, the suite covers:
 - `make check`
 - the unit suite and installed-wheel checks on Python 3.11 through 3.15
 - the documentation build and unit suite from an extracted source distribution on Python 3.12
+
+### Test suite rules
+
+`make suite` runs `tools/maintenance/check_tests.py`, and `make check` includes it. It fails when:
+
+- a test module holds more than 400 lines
+- a package's tests hold more than 0.6 lines per line of the source they cover
+- a test names no behaviour, or names one that no inventory under `tests/inventory/` holds or that an inventory retired
+- a package's test module defines a fixture, a helper function or a class, which belong in `tests/support/` and `tests/conftest.py`
+- a test module imports a private name from `narwhal` or `tools`
+- two tests have the same body
+- a test module sits directly under `tests/`
+
+A test names its behaviours with `@pytest.mark.behaviour("CFG-012")`. Ruff refuses `time.sleep`, `asyncio.sleep`, `unittest.mock` and `unittest.TestCase` in tests. A test has 1 s to run, or 10 s when marked `slow`.
 
 ### Chart checks
 
