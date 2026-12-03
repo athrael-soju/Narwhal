@@ -1,0 +1,221 @@
+"""Test first-token calibration evidence against the fleet and its running engines."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+
+from narwhal.profiling.calibration import (
+    CalibrationCheck,
+    candidate_deadline,
+    evidence_problems,
+    verify_calibration,
+)
+
+from .conftest import calibration_document, fleet_config
+
+DELETE = object()
+
+
+def edit(document: dict[str, Any], path: tuple[Any, ...], value: Any) -> None:
+    """Replace the value at `path`, calling `value` on the old one when callable."""
+    *parents, last = path
+    node = document
+    for part in parents:
+        node = node[part]
+    if value is DELETE:
+        del node[last]
+    else:
+        node[last] = value(node[last]) if callable(value) else value
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    """Two-engine fleet with its calibration file in the test directory."""
+    return fleet_config(tmp_path, first_token_calibration_path=tmp_path / "calibration.json")
+
+
+@pytest.fixture
+def document(cfg, engines):
+    """Complete calibration of `cfg` against the fake engines."""
+    return calibration_document(cfg, engines)
+
+
+def test_a_complete_calibration_has_no_problems(cfg, document):
+    assert evidence_problems(cfg, document) == []
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "problem"),
+    [
+        (("status",), "incomplete", "failed, expired, or insufficient"),
+        (("changed_generations",), ["e0"], "changed_generations must be an empty list"),
+        (("generation_errors",), DELETE, "generation_errors must be an empty list"),
+        (("model",), "other", "model differs"),
+        (("contract_fingerprint",), "abc", "engine contract differs"),
+        (("engine_urls", "e1"), DELETE, "no samples for e1"),
+        (("engine_urls", "e1"), "http://moved:8000", "addresses differ from the fleet for e1"),
+        (("captured_at_unix",), 0, "no valid capture time"),
+        (("process_starts", "e1"), DELETE, "lacks a process start"),
+        (("duration_s",), True, "lacks its run duration"),
+        (("samples_per_group",), 99, "at least 100 samples"),
+        (("input_tokens",), [100, 100], "at least 100 samples"),
+        (("attempts",), {}, "no group and raw-attempt records"),
+        (("attempts", 0, "round"), DELETE, "attempts lack round records"),
+        (("attempts", 0, "round"), 0, "attempts lack round records"),
+        (("attempts", 0, "producer"), 3, "malformed raw attempts"),
+        (("attempts", 0, "attempt"), 0, "invalid attempt index"),
+        (("attempts", 0, "first_token_seconds"), -1.0, "invalid raw timing"),
+        (("attempts", 0, "status"), "failed", "incomplete attempts"),
+        (("groups", 0, "failed"), 1, "incomplete attempts"),
+        (("groups", 0, "p99_seconds"), 9.0, "incorrect p99_seconds"),
+        (("groups", 0, "candidate_deadline_s"), DELETE, "has no candidate deadline"),
+        (("groups", 0), "row", "malformed group"),
+        (("groups", 0, "producer"), DELETE, "malformed group key"),
+        (("groups",), lambda rows: rows[1:], "raw attempts do not match its groups"),
+        (("groups",), lambda rows: rows[1:], "does not cover every directed pair"),
+        (("groups",), lambda rows: [*rows, rows[0]], "repeats a group"),
+        (("candidate_deadline_s",), None, "no valid candidate deadline"),
+        (("candidate_deadline_s",), 3.0, "raise engine.first_token_timeout_s"),
+        (("candidate_deadline_s",), 0.9, "candidate differs from its measured groups"),
+    ],
+)
+def test_evidence_problems_name_each_gap_in_the_calibration(cfg, document, path, value, problem):
+    edit(document, path, value)
+    problems = evidence_problems(cfg, document)
+    assert any(problem in found for found in problems), problems
+
+
+def test_evidence_problems_stop_at_an_unknown_schema(cfg, document):
+    document["schema_version"] = 2
+    assert evidence_problems(cfg, document) == [
+        "first-token calibration has an unknown schema or version"
+    ]
+
+
+def test_evidence_problems_reject_a_group_for_an_engine_outside_the_set(cfg, document):
+    del document["engine_urls"]["e1"]
+    del document["process_starts"]["e1"]
+    problems = evidence_problems(cfg, document, engines=cfg.engines[:1])
+    assert any("group for an unrecorded engine" in found for found in problems)
+
+
+def write(cfg, document) -> None:
+    """Write `document` as the fleet's first-token calibration file."""
+    cfg.first_token_calibration_path.write_text(json.dumps(document))
+
+
+@pytest.mark.anyio
+async def test_verify_calibration_measures_a_matching_calibration(cfg, document, engines):
+    write(cfg, document)
+
+    check = await verify_calibration(cfg, transport=engines.transport)
+
+    assert check.status == "measured"
+    assert check.engines == {"e0": "measured", "e1": "measured"}
+    assert check.candidate_deadline_s == document["candidate_deadline_s"]
+    assert check.longest_input_tokens == 100
+    assert check.view()["status"] == "measured"
+
+
+@pytest.mark.anyio
+async def test_verify_calibration_without_a_path_is_uncalibrated(cfg):
+    cfg.first_token_calibration_path = None
+    assert (await verify_calibration(cfg)).status == "uncalibrated"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("content", "problem"),
+    [(None, "is unreadable"), ("{", "is unreadable"), ("[]", "must be a JSON object")],
+    ids=["missing", "not-json", "not-an-object"],
+)
+async def test_verify_calibration_rejects_an_unreadable_file(cfg, content, problem):
+    if content is not None:
+        cfg.first_token_calibration_path.write_text(content)
+
+    check = await verify_calibration(cfg)
+
+    assert check.status == "rejected"
+    assert str(cfg.first_token_calibration_path) in check.problems[0]
+    assert problem in check.problems[0]
+
+
+@pytest.mark.anyio
+async def test_verify_calibration_rejects_a_restarted_engine(cfg, document, engines):
+    write(cfg, document)
+    engines["e1"].start = 2000.0
+
+    check = await verify_calibration(cfg, transport=engines.transport)
+
+    assert check.status == "rejected"
+    assert check.problems == ("e1 process differs from first-token calibration",)
+
+
+@pytest.mark.anyio
+async def test_verify_calibration_names_an_engine_whose_generation_is_unreadable(
+    cfg, document, engines
+):
+    write(cfg, document)
+    engines["e1"].statuses["/version"] = 503
+
+    check = await verify_calibration(cfg, transport=engines.transport)
+
+    assert check.status == "rejected"
+    assert check.problems[0].startswith("e1 process generation unreadable")
+
+
+@pytest.mark.anyio
+async def test_verify_calibration_reads_only_the_live_engines(cfg, document, engines):
+    write(cfg, document)
+    engines["e1"].statuses["/version"] = 503
+
+    check = await verify_calibration(cfg, live={"e0"}, transport=engines.transport)
+
+    assert check.status == "measured"
+    assert check.engines == {"e0": "measured"}
+
+
+@pytest.mark.anyio
+async def test_verify_calibration_requires_generation_evidence(cfg, document):
+    del document["generations"]
+    write(cfg, document)
+
+    check = await verify_calibration(cfg)
+
+    assert check.status == "rejected"
+    assert "no process-generation evidence" in check.problems[-1]
+
+
+def test_a_check_at_new_process_starts_reuses_the_calibration():
+    check = CalibrationCheck(
+        "measured",
+        candidate_deadline_s=0.75,
+        engines={"e0": "measured", "e1": "measured"},
+        process_starts={"e0": 1000.0, "e1": 1000.0},
+    )
+
+    moved = check.at_starts({"e1": 2000.0})
+
+    assert (moved.status, moved.engines) == ("reused", {"e0": "measured", "e1": "reused"})
+    assert "reused for e1" in moved.summary(2.5)
+    assert "measured on the running engines" in check.summary(2.5)
+
+
+def test_a_check_without_engines_ignores_process_starts():
+    check = CalibrationCheck("uncalibrated")
+    assert check.at_starts({"e0": 1.0}) is check
+
+
+def test_candidate_deadline_pads_the_larger_of_the_maximum_and_scaled_p99():
+    samples = [0.1] * 99 + [1.0]
+    assert candidate_deadline(samples) == pytest.approx((0.1, 1.0, 1.5))
+    assert candidate_deadline([1.0, 2.0])[2] == pytest.approx(2.9)
+
+
+@pytest.mark.parametrize("samples", [[], [0.1, -0.1], [float("nan")]])
+def test_candidate_deadline_rejects_samples_that_are_not_completed_timings(samples):
+    with pytest.raises(ValueError, match="finite completed timings"):
+        candidate_deadline(samples)
