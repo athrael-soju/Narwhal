@@ -1,1 +1,93 @@
+---
+description: The prefill and decode legs of a request, the KV connector of each backend, the handoff time bound and the transfer transport.
+---
+
 # KV handoff
+
+This page explains how the KV cache of a request passes from the prefill engine to the decode engine, and what differs between the connectors. For the connectors that each backend supports, see [Engine backends](../reference/backends.md).
+
+## Two legs
+
+The router serves each request with two engine calls:
+
+- **Prefill leg**: The router sends the request body to the prefill engine with `max_tokens` set to 1 and `stream` set to false. The engine processes the prompt, which fills its KV cache. The router discards the token that the engine returns.
+- **Decode leg**: The router sends the original prompt to the decode engine with `stream` set to true. The decode engine takes the KV cache from the prefill engine and generates the whole output.
+
+The KV connector adds the fields that tell the two engines about each other. `engine.connector` in the router fleet file names it, and every engine of a fleet uses the same one. The router never carries the KV cache itself. The cache moves between the engines.
+
+With a sequential connector, the decode leg can run on the engine that ran the prefill. The decode leg then carries no handoff fields, and no transfer takes place. The scheduler avoids this when another decode engine is available.
+
+## Connectors
+
+| Backend | Connector | Leg order | Handoff |
+| --- | --- | --- | --- |
+| vLLM | `nixl` | Sequential | The prefill response names the prefill engine and the KV blocks. The decode request carries those parameters, and the decode engine pulls the blocks. |
+| TensorRT-LLM | `ucx` or `nixl` | Sequential | The prefill leg is a context-only request. The decode leg is a generation-only request with the parameters and the prompt token IDs that the prefill leg returned. |
+| SGLang | `mooncake` | Concurrent | Both legs carry the bootstrap address of the prefill engine and a room number that the router generates for the request. |
+| llama.cpp | `slot-file` | Sequential, staged | The router saves the slot of the prefill engine to a file and restores the file into a slot of the decode engine. |
+
+### Sequential connectors
+
+The prefill leg finishes before the router places the decode leg. The prefill response must hold the handoff parameters of the connector. A response without them fails the attempt with the failure class `kv_handoff`. See [Engine health](engine-health.md).
+
+With the TensorRT-LLM connectors, an output limit below 2 tokens returns HTTP 400, because the decode leg returns at least 2 tokens.
+
+### Concurrent connector
+
+The router places both engines first. It then starts the prefill leg in the background and sends the decode leg at once. While the prefill leg runs, the decode leg has 30 s to return its first token. When the prefill leg fails, the router ends the decode leg and reports the prefill failure.
+
+### Staged connector
+
+A llama.cpp server holds each prompt in a numbered slot. The router runs the handoff in steps:
+
+1. It claims a free slot on the prefill engine and runs the prefill leg in that slot.
+2. It asks the prefill engine to save the slot to a file.
+3. It claims a free slot on the decode engine and asks that engine to restore the file.
+4. It runs the decode leg in the restored slot.
+
+A request waits for a slot when an engine has none free. Both engines must read the same directory for slot files.
+
+## Handoff bound
+
+With a sequential connector, the prefill engine keeps the KV cache of a request for a limited time. The router reads that time, the KV lease, from the attested launch settings of each engine:
+
+| Backend | KV lease | Bound |
+| --- | --- | --- |
+| vLLM | `kv_lease_duration` of the NIXL connector configuration | The lease less one sixth |
+| TensorRT-LLM | The KV transfer timeout of the engine configuration | The lease less one sixth |
+| SGLang, llama.cpp | None | None |
+
+vLLM starts the lease when the prefill completes. The router must dispatch the decode leg within the bound after the prefill leg ends. A request that waits longer for a decode seat fails the attempt as an expired handoff. An expired handoff is transient, so the router can run a new attempt. A request with no attempt left answers HTTP 504 with `handoff_expired`.
+
+`handoff` in `GET /narwhal/state` reports `kv_lease_s`, `renewal_s` and `bound_s` for each engine.
+
+## First token limit
+
+The decode engine must return its first token within `engine.first_token_timeout_s` of the decode call. The limit includes the time of the KV transfer. With the concurrent connector, the limit starts when the prefill leg ends.
+
+A decode leg that misses the limit fails the attempt. The router also records the event as a risk for the role controller, which then collects demand evidence again before it moves a decode engine to prefill. See [Role control](role-control.md).
+
+A deployment calibrates the limit from measured handoffs. See [Running preflight and calibration](../measure/preflight.md).
+
+After the first token, the decode leg fails when the engine sends nothing for `engine.decode_read_timeout_s`.
+
+## Stale handoff paths
+
+An SGLang engine holds its own role, and a decode engine keeps a transfer endpoint for each prefill engine that it has received from. A prefill engine opens a new endpoint each time it enters the prefill role. A decode engine that still holds the old endpoint cannot receive from it, and a handoff through the old endpoint times out after 30 s.
+
+The router tracks this with a generation for each prefill engine, which it advances at each entry into prefill. A handoff path is stale when the decode engine last received from an earlier generation of the prefill engine.
+
+- Placement avoids a stale pair when a fresh one exists.
+- The `transfer_refresh` stage of the monitoring loop refreshes one idle decode engine with a stale path in each pass. A refresh switches the engine to prefill and back to decode.
+- When a prefill engine has no decode engine with a fresh path, the router holds the least loaded stale decode engine out of placement until it is idle, then refreshes it.
+
+Backends with router-assigned roles have no stale paths.
+
+## Transport
+
+A deployment launches the engines with one of two KV transports:
+
+- **`ucx_tcp`**: UCX over TCP.
+- **`ucx_rdma`**: UCX over RDMA, through the host channel adapter (HCA) of each engine machine.
+
+The `discover` stage of a deployment chooses `ucx_rdma` when the engines span machines and every one of those machines has an active HCA port. It chooses `ucx_tcp` otherwise. A fleet can set the transport itself. For the fields, see [Engine launch settings](../reference/configuration/engine-launch.md). For the checks that a transport must pass before a fleet serves, see [Fabric qualification](fabric-qualification.md).
