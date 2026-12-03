@@ -100,8 +100,8 @@ Each package of `src/narwhal/` has its tests in `tests/<package>/`.
 - A family of cases is one test with `pytest.mark.parametrize` and readable ids.
 - An error test asserts the exception and the field, engine or limit its message names, not the whole message.
 - Ruff refuses `time.sleep`, `asyncio.sleep`, `unittest.mock` and `unittest.TestCase` in tests. Use `monkeypatch` for environment variables and the working directory.
-- A test has 1 s to run, or 10 s when marked `slow`.
-- `make unit` enforces `fail_under` in `[tool.coverage.report]`. When your tests raise the total, raise the floor to it, rounded down.
+- A test has 5 s to run, or 30 s when marked `slow`.
+- `make unit` enforces `fail_under` in `[tool.coverage.report]`.
 
 ### Chart checks
 

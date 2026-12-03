@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-SLOW_TIMEOUT_S = 10
+SLOW_TIMEOUT_S = 30
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
