@@ -74,7 +74,7 @@ The router then projects the decode slots of the fleet: when each resident strea
 - **`kv_capacity`**: The KV tokens of the streams that would run at the same time as the request exceed the decode token limits of the engines.
 - **`tpot`**: No decode engine would keep its streams within `slo.tpot_s` with the request when the request starts to decode, although an idle engine would.
 
-A `slot_wait` refusal is also a signal for the role controller. See [Role control](role-control.md).
+A `slot_wait` refusal is also a signal for the role controller. See [Role control](role-control.md#decode-slot-wait).
 
 ### Refusal response
 

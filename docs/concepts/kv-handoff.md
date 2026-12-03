@@ -65,7 +65,7 @@ vLLM starts the lease when the prefill completes. The router must dispatch the d
 
 The decode engine must return its first token within `engine.first_token_timeout_s` of the decode call. The limit includes the time of the KV transfer. With the concurrent connector, the limit starts when the prefill leg ends.
 
-A decode leg that misses the limit fails the attempt. The router also records the event as a risk for the role controller, which then collects demand evidence again before it moves a decode engine to prefill. See [Role control](role-control.md).
+A decode leg that misses the limit fails the attempt. The router also records the event as a risk for the role controller, which then collects demand evidence again before it moves a decode engine to prefill. See [Role control](role-control.md#demand-evidence).
 
 A deployment calibrates the limit from measured handoffs. See [Running preflight and calibration](../measure/preflight.md).
 
