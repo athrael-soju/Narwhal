@@ -1,1 +1,199 @@
+---
+description: Path of the router's request journal and every field of its metadata, request and event rows.
+---
+
 # Request journal
+
+The router appends one JSON object per line to its request journal: a metadata row when it starts, one row for each client request that ends, and one row for each fleet event. This page lists every field of each row. For the schema versions that this build writes and reads, see [Command results and contract versions](command-results.md).
+
+## Path
+
+`narwhal-serve --journal PATH` sets the file. Without the option, the router writes `journal.jsonl` in the directory of the profile store that `profiles.path` names in the [router fleet file](../configuration/router-fleet-file.md).
+
+| Target | Journal file |
+| --- | --- |
+| SSH hosts | `journal.jsonl` in the attempt directory of the `router-start` stage on each router host. `router.json` of that stage records the path in `journal`. |
+| Local | `journal.jsonl` in the `run-<id>` directory of the [run directory](run-directory.md). |
+
+The router creates the parent directory, opens the file for appending and writes each row as it happens. It never rotates or truncates the file.
+
+## Metadata row
+
+The router writes one metadata row each time it opens the journal. The row has one key, `meta`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `meta.schema` | string | `narwhal.journal`. |
+| `meta.schema_version` | integer | Version of the journal schema. This build writes `1`. |
+| `meta.package` | string | `narwhal-inference`. |
+| `meta.version` | string | Installed Narwhal version, or `unknown` without distribution metadata. |
+| `meta.git` | string or null | Output of `git describe --always --dirty` when the package runs from a Narwhal checkout. |
+| `meta.source` | string | `sha256:` digest of the Python source of the package. |
+
+## Fields of every other row
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `schema` | string | `narwhal.journal`. |
+| `schema_version` | integer | Version of the journal schema. |
+| `run` | string | ID of this start of the router: the start time in whole seconds, a hyphen and eight hexadecimal digits. `/narwhal/state` reports the same value in `journal_run`. |
+
+A row with a `terminal` field is a request row. A row with an `event` field is an event row.
+
+## Request row
+
+The router writes one request row when a client request ends, whatever its outcome. Times ending in `_s` are seconds. `arrived` and the `at` of an attempt failure are readings of the router's monotonic clock, so they compare only with other rows of the same `run`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `rid` | string | Request ID that the router assigned, a UUID. |
+| `client_rid` | string or null | Value of the request's `x-request-id` header. |
+| `arrived` | float | Arrival time. |
+| `input_len` | integer | Prompt length in tokens. `0` until the router sizes the prompt. |
+| `input_sized` | boolean | Whether the router sized the prompt. |
+| `wanted_len` | integer | Output length that the request asked for, in tokens. |
+| `output_len` | integer or null | Output tokens. The router counts token IDs when the engine streams them and takes the engine's reported count otherwise. |
+| `ttft_s` | float or null | Time from arrival to the end of prefill. The router compares it with `slo.ttft_s`. |
+| `tpot_s` | float or null | Time from the end of prefill to the last token, divided by `output_len - 1`. Null for fewer than two output tokens. |
+| `first_byte_s` | float or null | Time from arrival to the first output token. |
+| `decode_tpot_s` | float or null | Time from the first to the last output token, divided by `output_len - 1`. |
+| `queue_wait_s` | float | Time waited in all queues. |
+| `queue_waits` | object | Time waited in each of the `admission`, `prefill` and `decode` queues. A stage the request never waited in is null. |
+| `admission_price` | object or null | Latest TTFT price that admission computed. See [Admission price](#admission-price). |
+| `duration_s` | float | Time from arrival to the end of the request. |
+| `attempts` | integer | Dispatch attempts. |
+| `decode_attempts` | integer | Decode attempts. |
+| `attempt_failures` | list | One object for each failed attempt. See [Attempt failures](#attempt-failures). |
+| `decode_tokens_observed` | integer or null | Decode tokens that the router observed. Null when the engine streams no token IDs or the output length is unknown. |
+| `upstream_seconds` | object | Time spent in engine calls, under `prefill` and `decode`. |
+| `prefill_iid` | string or null | Engine that served prefill in the last attempt. |
+| `prefill_role` | string or null | Role of that engine when it served prefill. |
+| `decode_iid` | string or null | Engine that served decode in the last attempt. |
+| `crossed` | boolean | Whether decode ran on another engine than prefill. |
+| `cached_tokens` | object | Prompt tokens that each engine held as a resident prefix, by engine ID. |
+| `cache_placement` | object or null | Record of a cache-aware placement. See [Cache placement](#cache-placement). |
+| `token_accounting` | string | Source of `output_len`: `token_ids`, `reported` or `unavailable`. |
+| `error` | string or null | Error text. |
+| `status` | integer or null | HTTP status. `200` once output started. Null for a request cancelled before output. |
+| `error_type` | string or null | Error type sent to the client. Null on a completed request. |
+| `error_code` | string or null | Error code sent to the client. |
+| `reason` | string or null | Reason label that the outcome metrics carry. `unclassified` when an outcome that counts reasons gave none. |
+| `terminal` | string | Outcome. See [Outcomes](#outcomes). |
+
+A request row also holds these fields when they apply:
+
+| Field | Type | Written when |
+| --- | --- | --- |
+| `refused`, `rejected` or `expired` | `true` | `terminal` has that value. |
+| `cancelled` | `true` | `terminal` is `cancelled`. |
+| `cancelled_phase` | string | `terminal` is `cancelled`. Phase of the request when the client left. |
+| `refused_cause` | string | An admission check refused the request: `prompt`, `queue`, `aggregate_unpriced` or `decode`. |
+| `readiness_reason` | string | The router was not ready. The value is the reason that `/ready` reports. |
+| `standby_refusal` | `true` | A router that retries refusals on its peer rejected the request before counting it as offered. |
+
+### Outcomes
+
+| `terminal` | Meaning |
+| --- | --- |
+| `completed` | The request produced its output. |
+| `failed` | The request failed after the router accepted it. |
+| `refused` | An admission check refused the request with HTTP 429. |
+| `rejected` | The router rejected the request before admission: the in-flight limit, or a router that is not ready. |
+| `expired` | The request passed its deadline. A cancellation at or after the deadline is recorded as `expired`. |
+| `cancelled` | The client disconnected. |
+| `invalid` | The request body was invalid or too large. |
+
+For the status codes and error types of each outcome, see [Completion routes](../http-api/completions.md).
+
+### Admission price
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `attempt` | integer | Attempt that the price belongs to. |
+| `own_prefill_s` | float or null | Prefill time of this prompt alone on the cheapest engine. |
+| `backlog_s` | float or null | Priced placement minus `own_prefill_s`. |
+| `elapsed_s` | float | Time since arrival when the router priced the request. |
+| `handoff_s` | float | KV handoff time that the scheduler adds. |
+| `price_s` | float or null | Placement price plus `elapsed_s` plus `handoff_s`. Null when no engine has a price. |
+
+### Attempt failures
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `at` | float | Time of the failure. |
+| `attempt` | integer | Attempt number. |
+| `phase` | string | Phase of the request when it failed. |
+| `reason` | string | Failure reason label. |
+| `prefill_iid`, `decode_iid` | string or null | Engines of the attempt. |
+| `error_type` | string | Class name of the exception. |
+| `error_message` | string | First 240 characters of the error. |
+| `status` | integer or null | HTTP status of the engine error. |
+| `transient` | boolean | Whether the error is retryable. |
+| `output_started` | boolean | Whether the client had received output. |
+| `retry_scheduled` | boolean | Whether the router scheduled a retry. |
+| `backoff_s` | float or null | Delay before the retry. |
+| `retry_reason` | string | `allowed`, or why no retry followed: `not_dispatched`, `output_started`, `attempt_limit`, `non_transient`, `original_deadline` or `shared_budget`. |
+
+For the retry rules, see [Admission and retries](../../concepts/admission.md).
+
+### Cache placement
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `placed_iid` | string | Engine that the request was placed on. |
+| `placed_cached_tokens` | integer | Prompt tokens resident on that engine. |
+| `evidence_sequence` | integer or null | Sequence number of the residency evidence used. |
+| `predicted_prefill_s` | float | Prefill time predicted with the resident prefix. |
+| `cold_prefill_s` | float | Prefill time predicted without it. |
+| `cold_choice_iid` | string | Engine that the request would get without residency evidence. |
+
+For how placement uses resident prefixes, see [Prefix residency](../../concepts/prefix-residency.md).
+
+## Event rows
+
+Each event row holds `event`, the time `at` and the fields of its event. `at` is wall-clock time for `engine_lifecycle` events and a reading of the router's clock for the others.
+
+| `event` | Fields | Written when |
+| --- | --- | --- |
+| `engine_lifecycle` | `action` and the fields in [Lifecycle actions](#lifecycle-actions) | A drain, restart, readmission, join or leave changes state. |
+| `engine_ejected` | `iid`, `cause` | The router removes an engine from placement. |
+| `engine_readmitted` | `iid`, `evidence` | An ejected engine returns to placement. |
+| `engine_hold_started` | `iid`, `kind`, `duration_s` | A hold starts. `kind` is the hold kind. `duration_s` is null for a hold that lasts until inference verification. |
+| `engine_hold_ended` | `iid`, `kind`, `cause`, `held_s` | A hold ends. |
+| `engine_probe` | `iid`, `kind`, `outcome` and, for some outcomes, `reason`, `prefill_class` or `decode_class` | A verification probe of a suspect engine ends. `kind` is `verify_health` or `verify_inference`. |
+| `below_floor` | `live_prefill`, `min_prefill`, `ejected`, `quarantined` | Live prefill engines fall below `min_prefill`. |
+| `below_floor_recovered` | `duration_s`, `live_prefill`, `min_prefill` | Live prefill engines reach `min_prefill` again. |
+| `decode_floor_restored` | `iid`, `live_decode`, `min_decode` | The router moves a prefill engine to decode to restore `min_decode`. |
+| `controller_decision` | `prefill`, `decode`, `by`, `reason`, `result`, `applied` and the details of the decision | The role controller records a decision. `applied` is true when `result` is `applied`. |
+| `monitoring_stage_failure` | `stage`, `class`, `consecutive` | A stage of the monitoring pass raises. `class` is the exception class. |
+| `monitoring_degraded` | `stage`, `class`, `core_consecutive` | Consecutive failed monitoring passes reach the failure limit. |
+| `monitoring_recovered` | | A monitoring pass succeeds after monitoring was degraded. |
+
+For ejections, holds and probes, see [Engine health](../../concepts/engine-health.md). For controller decisions, see [Role control](../../concepts/role-control.md).
+
+### Lifecycle actions
+
+| `action` | Fields |
+| --- | --- |
+| `drain_started` | `iid`, `wave_id` |
+| `wave_started` | `engines`, `wave_id` |
+| `drain_blocked` | `iid`, `error`, `wave_id` |
+| `process_recorded` | `iid`, `process_start`, `wave_id` |
+| `drain_complete` | `iid`, `wave_id` |
+| `drain_deadline_exceeded` | `iid`, `resident`, `wave_id` |
+| `wave_ready_to_stop` | `engines`, `wave_id` |
+| `restart_required` | `wave_id`, `reason` |
+| `recovery_validation_started` | `iid`, `wave_id` |
+| `validation_started` | `iid`, `wave_id` |
+| `validation_failed` | `iid`, `error`, `wave_id` |
+| `readmitted` | `iid`, `process_start`, `wave_id` |
+| `wave_readmitted` | `engines`, `wave_id` |
+| `process_excluded` | `iid`, `reason`, `previous_process_start`, `observed_process_start` |
+| `profile_recovery_blocked` | `iid`, `error` |
+| `join_started` | `iid`, `generation` |
+| `join_refused` | `iid`, `generation`, `error` |
+| `joined` | `iid`, `generation`, `process_start`, `role` |
+| `leave_started` | `iid`, `generation` |
+| `left` | `iid`, `generation`, `process_start` |
+
+The router keeps the last 200 lifecycle events in memory and serves them in the `events` field of the lifecycle document. See [Router state files](router-state.md#lifecycle-document).
