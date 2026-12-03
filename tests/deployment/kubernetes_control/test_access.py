@@ -33,7 +33,7 @@ def run_access(api, fleet, settings, make_deployment):
 
 
 def access_failure(run_access, **options):
-    """Run access and give its failure message."""
+    """Run access and return the failure message."""
     with pytest.raises(StageFailed) as raised:
         run_access(**options)
     return raised.value.record["failure"]["message"]

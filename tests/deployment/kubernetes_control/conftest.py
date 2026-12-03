@@ -1,4 +1,4 @@
-"""Share a fake API, a fake Lease, settings and fleets across the controller tests."""
+"""Fixtures for the controller tests."""
 
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ KEY_REPORT = {"hmac_sha256": "e" * 64, "control_hmac_sha256": "f" * 64, "engine_
 
 
 class FakeApi:
-    """Answer the `ApiClient` verbs from memory and raise the errors a test queues."""
+    """Answer the `ApiClient` verbs from memory and raise queued errors."""
 
     def __init__(self) -> None:
         self.namespace = NAMESPACE
