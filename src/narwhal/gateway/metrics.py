@@ -29,7 +29,7 @@ def render(picker: Picker) -> str:
         ),
         *metric_lines(
             NO_ROUTER,
-            "Requests the endpoint picker answered with 503, by reason.",
+            "Requests the endpoint picker returned 503 for, by reason.",
             "counter",
             [({"reason": reason}, refusals.get(reason, 0)) for reason in REASONS],
         ),

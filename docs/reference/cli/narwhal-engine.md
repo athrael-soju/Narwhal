@@ -5,7 +5,15 @@ description: "The 12 subcommands of narwhal-engine and every option, with types 
 
 # `narwhal-engine`
 
-`narwhal-engine` inspects an engine host, writes and checks the launch directory of an engine, and starts, probes and stops engines, with 12 subcommands. This page is the option reference. To bring up engines by hand, see [Running a router over existing engines](../../deploy/manual.md).
+`narwhal-engine` prepares, checks and starts the engines of one host, with 12 subcommands:
+
+| Task | Subcommands |
+| --- | --- |
+| Inspect a host | [`inspect-host`](#narwhal-engine-inspect-host) |
+| Prepare a launch | [`prepare`](#narwhal-engine-prepare), [`check`](#narwhal-engine-check), [`measure-cache`](#narwhal-engine-measure-cache), [`model-dimensions`](#narwhal-engine-model-dimensions) |
+| Manage a running engine | [`start`](#narwhal-engine-start), [`start-shared`](#narwhal-engine-start-shared), [`start-native`](#narwhal-engine-start-native), [`logs`](#narwhal-engine-logs), [`probe`](#narwhal-engine-probe), [`capture-cache`](#narwhal-engine-capture-cache), [`stop-native`](#narwhal-engine-stop-native) |
+
+To bring up engines by hand, see [Running a router over existing engines](../../deploy/manual.md).
 
 ## Options
 
@@ -22,7 +30,7 @@ narwhal-engine [-h] [--format {text,json}] [--version]
 
 ## `narwhal-engine inspect-host`
 
-Check this engine host against the launch record that NARWHAL_ENGINE_LAUNCH_CONFIG names and write host-inspection.json.
+Check this engine host against the launch record in NARWHAL_ENGINE_LAUNCH_CONFIG and write host-inspection.json.
 
 ```text
 narwhal-engine inspect-host [-h] --out OUT [--backend {container,native}]
@@ -30,7 +38,7 @@ narwhal-engine inspect-host [-h] --out OUT [--backend {container,native}]
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--out` | path | | Directory for the evidence files, created when absent. It must not hold them already. Required. |
+| `--out` | path | | Directory for the evidence files, created when absent. It must not contain them already. Required. |
 | `--backend` | `container` or `native` | `container` | Launch backend of the engine. |
 
 ## `narwhal-engine prepare`
@@ -57,7 +65,7 @@ narwhal-engine check [-h] [--pod-evidence POD_EVIDENCE] --run RUN
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--pod-evidence` | path | | Directory with checkpoint.json and runtime-check.json of the engine pod. Required for a Kubernetes plan and rejected for any other plan. |
-| `--run` | path | | Launch directory that prepare wrote. Required. |
+| `--run` | path | | Launch directory from prepare. Required. |
 
 A Kubernetes plan requires `--pod-evidence`, and every other plan rejects it.
 
@@ -71,9 +79,9 @@ narwhal-engine measure-cache [-h] --run RUN
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--run` | path | | Launch directory that prepare wrote. Required. |
+| `--run` | path | | Launch directory from prepare. Required. |
 
-The launch directory must hold no `container.id`, `cache-probe.id` or `cache-layout.json`. `measure-cache` rejects a Kubernetes or native plan.
+The launch directory must not contain `container.id`, `cache-probe.id` or `cache-layout.json`. `measure-cache` rejects a Kubernetes or native plan.
 
 ## `narwhal-engine model-dimensions`
 
@@ -85,7 +93,7 @@ narwhal-engine model-dimensions [-h] --run RUN
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--run` | path | | Launch directory that prepare wrote. Required. |
+| `--run` | path | | Launch directory from prepare. Required. |
 
 `model-dimensions` rejects a Kubernetes or native plan.
 
@@ -99,7 +107,7 @@ narwhal-engine start [-h] --run RUN [--ready-seconds READY_SECONDS] [--replace-u
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--run` | path | | Launch directory that prepare wrote. Required. |
+| `--run` | path | | Launch directory from prepare. Required. |
 | `--ready-seconds` | integer | no wait | Seconds to wait for the health endpoint of the engine, at least 1. |
 | `--replace-unrecorded` | flag | | Remove the container that an interrupted start of this launch directory left and set its start records aside, then start. Rejected once a later stage used the engine. |
 
@@ -115,7 +123,7 @@ narwhal-engine logs [-h] --run RUN
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--run` | path | | Launch directory that prepare wrote. Required. |
+| `--run` | path | | Launch directory from prepare. Required. |
 
 `logs` rejects a Kubernetes or native plan.
 
@@ -130,7 +138,7 @@ narwhal-engine probe [-h] --run RUN --out OUT
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--run` | path | | Checked launch directory of the running engine. Required. |
-| `--out` | path | | Directory for the evidence files, created when absent. It must not hold them already. Required. |
+| `--out` | path | | Directory for the evidence files, created when absent. It must not contain them already. Required. |
 
 `probe` rejects a Kubernetes plan.
 
@@ -144,7 +152,7 @@ narwhal-engine capture-cache [-h] --run RUN
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--run` | path | | Launch directory that prepare wrote. Required. |
+| `--run` | path | | Launch directory from prepare. Required. |
 
 `capture-cache` rejects a Kubernetes plan. It accepts a native plan only for an engine backend that captures natively.
 
@@ -163,11 +171,11 @@ narwhal-engine start-shared [-h] --run RUN [--ready-seconds READY_SECONDS]
 | `--ready-seconds` | integer | `180` | Seconds to wait for each engine to become ready, at least 1. |
 | `--backend` | `container` or `native` | `container` | Launch backend of every plan. |
 
-`--run` names two to eight distinct launch directories. `--ready-seconds` is at least 1. Every plan uses the backend that `--backend` names and the same `shared_device` group, GPU and `device_allowance`.
+`--run` lists two to eight distinct launch directories. `--ready-seconds` is at least 1. Every plan uses the `--backend` backend and the same `shared_device` group, GPU and `device_allowance`.
 
 ## `narwhal-engine start-native`
 
-Start one to eight checked native plans, each on the GPU that its CUDA_VISIBLE_DEVICES names, and write native-start.json to each launch directory.
+Start one to eight checked native plans, each on the GPU in its CUDA_VISIBLE_DEVICES, and write native-start.json to each launch directory.
 
 ```text
 narwhal-engine start-native [-h] --run RUN [--ready-seconds READY_SECONDS]
@@ -178,7 +186,7 @@ narwhal-engine start-native [-h] --run RUN [--ready-seconds READY_SECONDS]
 | `--run` | path, repeatable | | Checked native launch directory. Repeat for one to eight engines, each on its own GPU. Required. |
 | `--ready-seconds` | integer | `180` | Seconds to wait for each engine to become ready, at least 1. |
 
-`--run` names one to eight distinct launch directories of native plans with no `shared_device`, each on a different GPU. `--ready-seconds` is at least 1.
+`--run` lists one to eight distinct launch directories of native plans with no `shared_device`, each on a different GPU. `--ready-seconds` is at least 1.
 
 ## `narwhal-engine stop-native`
 
@@ -190,4 +198,4 @@ narwhal-engine stop-native [-h] --run RUN
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--run` | path | | Native launch directory that holds native-process.json. Required. |
+| `--run` | path | | Native launch directory that contains native-process.json. Required. |

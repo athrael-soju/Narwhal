@@ -535,7 +535,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--unix-socket",
         type=Path,
         help="Unix socket that carries every request, such as the socket of an SSH forward. "
-        "--base then gives the scheme, the Host header and the path",
+        "--base then sets the scheme, the Host header and the path",
     )
     parser.add_argument(
         "--state-socket",
@@ -557,13 +557,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--api-key-env",
-        help="name of the environment variable that holds the bearer token of the requests",
+        help="name of the environment variable that contains the bearer token of the requests",
     )
+    parser.add_argument("--workload", type=Path, help="workload file from prepare. run requires it")
     parser.add_argument(
-        "--workload", type=Path, help="workload file that prepare wrote. run requires it"
-    )
-    parser.add_argument(
-        "--expected-model", help="served model name that the workload must hold. Applies to run"
+        "--expected-model", help="served model name the workload must contain. Applies to run"
     )
     parser.add_argument(
         "--input-tokens",
@@ -592,8 +590,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--families",
         type=int,
-        help="number of distinct prefixes of a shared-prefix workload. 0 gives every prompt its "
-        "own prefix. Applies to prepare, with --prefix-tokens",
+        help="number of distinct prefixes of a shared-prefix workload. With 0, every prompt has "
+        "its own prefix. Applies to prepare, with --prefix-tokens",
     )
     parser.add_argument(
         "--run-seed",

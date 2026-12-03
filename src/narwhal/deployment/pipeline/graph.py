@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from narwhal.contracts import canonical_digest
 
@@ -38,9 +38,16 @@ class Relation:
     meaning: str
 
 
+class Gate(NamedTuple):
+    """Numbered group of stages that the deploy progress view shows under one heading."""
+
+    number: int
+    title: str
+
+
 @dataclass(frozen=True)
 class Stage:
-    """Stage of a run, with its scope, prerequisites and products."""
+    """Stage of a run, with its scope, prerequisites, products and recovery page."""
 
     name: str
     scope: str
@@ -51,6 +58,7 @@ class Stage:
     capability: str | None = None
     reusable: bool = False
     concurrent: bool = False
+    gate: Gate | None = None
 
 
 @dataclass(frozen=True)
@@ -161,64 +169,6 @@ class StageGraph:
     def digest(self) -> str:
         """Digest of the graph document."""
         return canonical_digest(self.document())
-
-    def markdown(self, capabilities: Mapping[str, str], docs: str = "") -> str:
-        """Markdown tables of the stages and of the stages that each change reruns."""
-        used = {stage.capability for stage in self.stages.values() if stage.capability}
-        if missing := sorted(name for name in used if name not in capabilities):
-            raise ValueError(f"no description for capabilities: {', '.join(missing)}")
-        reuse = any(stage.reusable for stage in self.stages.values())
-        together = any(stage.concurrent for stage in self.stages.values())
-        columns = (["Reusable"] if reuse else []) + (["Concurrent"] if together else [])
-        lines = [
-            "| Stage | Runs | After |"
-            + "".join(f" {name} |" for name in columns)
-            + " Gate section |",
-            "| --- | --- | --- |" + " --- |" * len(columns) + " --- |",
-        ]
-        for stage in self.stages.values():
-            after = ", ".join(f"`{name}`" for name in stage.after)
-            runs = self.scopes[stage.scope].meaning + self._where(stage.name, ", ", capabilities)
-            flags = (stage.reusable,) * reuse + (stage.concurrent,) * together
-            marks = "".join(" Yes |" if flag else " No |" for flag in flags)
-            lines.append(
-                f"| `{stage.name}` | {runs} | {after} |{marks} "
-                f"[{stage.section}]({docs}{stage.page}) |"
-            )
-        lines += ["", "| Change | Recorded as | Reruns |", "| --- | --- | --- |"]
-        for fact in self.facts.values():
-            recorded = fact.digest + (", checked live on every run" if fact.kind == LIVE else "")
-            if fact.per_run and reuse:
-                recorded += ". It names the run, so reuse from an earlier run leaves it out"
-            reruns = self._reruns_text(fact, capabilities)
-            lines.append(f"| {fact.change} | {recorded} | {reruns} |")
-        return "\n".join(lines) + "\n"
-
-    def _reruns_text(self, fact: Fact, capabilities: Mapping[str, str]) -> str:
-        groups: dict[str, list[str]] = {}
-        for rerun in fact.reruns:
-            name = f"`{rerun.stage}`" + self._where(rerun.stage, " ", capabilities)
-            name += f" {rerun.note}" if rerun.note else ""
-            name += " and every stage after it" if rerun.onward else ""
-            groups.setdefault(self._qualifier(fact, rerun), []).append(name)
-        return "; ".join(
-            ", ".join(names) + (f" for {qualifier}" if qualifier else "")
-            for qualifier, names in groups.items()
-        )
-
-    def _where(self, stage: str, separator: str, capabilities: Mapping[str, str]) -> str:
-        capability = self.stages[stage].capability
-        return f"{separator}on {capabilities[capability]}" if capability else ""
-
-    def _qualifier(self, fact: Fact, rerun: Rerun) -> str:
-        if rerun.via is not None:
-            return self.relations[rerun.via].meaning
-        if rerun.every:
-            return f"every {self.scopes[self.stages[rerun.stage].scope].noun}"
-        scope = self.scopes[fact.scope]
-        if self.stages[rerun.stage].scope == fact.scope and not scope.single:
-            return f"that {scope.noun}"
-        return ""
 
     def _validate(self) -> None:
         for relation in self.relations.values():

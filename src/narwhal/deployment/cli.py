@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import command_results as results
-from ..cli_support import failure, positive_seconds
+from ..cli_support import documentation, failure, positive_seconds
 from ..dev import target as local_target
 from ..dev.deploy_commands import local_command
 from . import remote
@@ -64,11 +64,12 @@ DESCRIPTIONS = {
     "plan": "Check the deployment inputs and print whether run would run or skip each stage, "
     "and why. On SSH hosts, also check the Docker daemon and the listening ports of each "
     "host.",
-    "run": "Deploy the fleet of a fleet file by running each stage whose recorded result no "
-    "longer holds. Stop at the first stage that fails. On SSH hosts with no fleet file, "
-    "write one first from --hosts, --known-hosts and --model, as init does, and check each "
-    "host as plan does. With --trial, also run the capacity trial. With --target kubernetes, "
-    "apply the NarwhalFleet and follow its controller until the fleet is ready.",
+    "run": "Deploy the fleet of a fleet file by running each stage whose recorded result is no "
+    "longer current. Stop at the first stage that fails. On SSH hosts with no fleet file, "
+    "write one first from --hosts, --known-hosts and --model, as init does, and check "
+    "each host as plan does. With --trial, also run the capacity trial. With --target "
+    "kubernetes, apply the NarwhalFleet and follow its controller until the fleet is "
+    "ready.",
     "status": "Print the state and evidence of each stage from the run record and check "
     "whether each process that the run started still runs.",
     "down": "Stop the monitoring stack, load balancer, routers, sidecars and engines that the "
@@ -152,6 +153,7 @@ def add_commands(commands: Any) -> None:
         "cache-groups groups the engines that share a fabric budget. fabric qualifies every "
         "directed edge between engine hosts. shell opens a shell on the host of a role. tunnel "
         "forwards workstation ports to the host of a role.",
+        epilog=documentation("reference/cli/deploy.md"),
     )
     actions = deploy.add_subparsers(dest="action", required=True)
     for name, description in DESCRIPTIONS.items():
@@ -203,7 +205,7 @@ def add_commands(commands: Any) -> None:
             action.add_argument(
                 "--run",
                 type=Path,
-                help="run directory that holds the run record. run creates it (default: "
+                help="run directory for the run record. run creates it (default: "
                 f"{RUNS}/NAME, where NAME is spec.ssh.monitoring.fleetName on SSH hosts or "
                 f"metadata.namespace with --target kubernetes, and {LOCAL_RUN} with --target "
                 "local)",
@@ -337,7 +339,7 @@ def add_commands(commands: Any) -> None:
                 "--run",
                 type=Path,
                 required=True,
-                help="run directory whose roles stage wrote the launch records",
+                help="run directory where the roles stage wrote the launch records",
             )
             action.add_argument(
                 "--cache-layout",
@@ -375,8 +377,8 @@ def add_commands(commands: Any) -> None:
             action.add_argument(
                 "--retained",
                 type=Path,
-                help="earlier fabric output directory whose samples to reuse while their "
-                "links hold",
+                help="earlier fabric output directory whose samples to reuse while their links "
+                "are unchanged",
             )
         if name == "shell":
             action.add_argument(
@@ -389,7 +391,7 @@ def add_commands(commands: Any) -> None:
                 type=Path,
                 help="run directory whose roles stage passed. The shell then opens in the host "
                 "image with the role environment loaded (default: the run directory of the "
-                f"fleet under {RUNS} when it holds a run record)",
+                f"fleet under {RUNS} when it has a run record)",
             )
         if name == "tunnel":
             action.add_argument(
@@ -400,7 +402,7 @@ def add_commands(commands: Any) -> None:
             action.add_argument(
                 "--run",
                 type=Path,
-                help="run directory whose record names the host of the role. Applies without "
+                help="run directory whose record has the host of the role. Applies without "
                 f"--hosts (default: {RUNS}/NAME, where NAME is spec.ssh.monitoring.fleetName)",
             )
             action.add_argument(
@@ -438,7 +440,7 @@ def _first_run_options(action: argparse.ArgumentParser) -> None:
     first.add_argument(
         "--known-hosts",
         metavar="FILE",
-        help="known-hosts file that holds the key of each host",
+        help="known-hosts file with the key of each host",
     )
     first.add_argument(
         "--jump", metavar="DESTINATION", help="jump host through which to reach the hosts"
@@ -477,23 +479,23 @@ def _first_run_options(action: argparse.ArgumentParser) -> None:
     first.add_argument(
         "--model-token-env",
         metavar="NAME",
-        help="environment variable on this workstation that holds the token of a private "
+        help="environment variable on this workstation that contains the token of a private "
         "hf:// or s3:// source",
     )
     first.add_argument(
         "--gpus-per-engine",
         type=_gpus_per_engine,
         metavar="N",
-        help="number of GPUs of each engine. Each host runs as many engines as its GPUs hold, "
-        "and N must divide the GPU count of each host (default: discover derives two engines "
-        "on one host, or one engine on each of several hosts)",
+        help="number of GPUs of each engine. Each host runs as many engines as its GPUs allow, "
+        "and N must divide the GPU count of each host (default: discover derives two "
+        "engines on one host, or one engine on each of several hosts)",
     )
     first.add_argument(
         "--interface",
         metavar="NAME",
-        help="network interface that every host serves on. The routers, HAProxy, the engines "
-        "and their sidecars take its address on their host. Each host must hold one address "
-        "on it (default: the interface of the default route)",
+        help="network interface that every host serves on. The routers, HAProxy, the engines and "
+        "their sidecars take its address on their host. Each host must have one address on "
+        "it (default: the interface of the default route)",
     )
 
 
@@ -550,27 +552,27 @@ def _init_options(action: argparse.ArgumentParser) -> None:
     action.add_argument(
         "--model-token-env",
         metavar="NAME",
-        help="environment variable on this workstation that holds the token of a private "
-        "hf:// or s3:// source. init fetches with the token and writes it to the secrets file "
-        "as modelToken. Applies with --target ssh",
+        help="environment variable on this workstation that contains the token of a private "
+        "hf:// or s3:// source. init fetches with the token and writes it to the secrets "
+        "file as modelToken. Applies with --target ssh",
     )
     action.add_argument(
         "--gpus-per-engine",
         type=_gpus_per_engine,
         metavar="N",
-        help="number of GPUs of each engine. Each host runs as many engines as its GPUs hold, "
-        "and N must divide the GPU count of each host. init names each engine in "
-        "spec.engines.nodes. Applies with --target ssh (default: discover derives two engines "
-        "on one host, or one engine on each of several hosts)",
+        help="number of GPUs of each engine. Each host runs as many engines as its GPUs allow, "
+        "and N must divide the GPU count of each host. init lists each engine in "
+        "spec.engines.nodes. Applies with --target ssh (default: discover derives two "
+        "engines on one host, or one engine on each of several hosts)",
     )
     action.add_argument(
         "--interface",
         metavar="NAME",
         help="network interface that every host serves on, written as "
         "spec.engines.fabricInterface. The routers, HAProxy, the engines and their sidecars "
-        "take its address on their host. Each host must hold one address on it. Over ucx_tcp, "
-        "init writes no fabricInterface for a bridge. Applies with --target ssh (default: the "
-        "interface of the default route)",
+        "take its address on their host. Each host must have one address on it. Over "
+        "ucx_tcp, init writes no fabricInterface for a bridge. Applies with --target ssh "
+        "(default: the interface of the default route)",
     )
     action.add_argument(
         "--run",
@@ -616,8 +618,8 @@ def _init_options(action: argparse.ArgumentParser) -> None:
     action.add_argument(
         "--known-hosts",
         metavar="FILE",
-        help="known-hosts file that holds the key of each host, written as "
-        "spec.ssh.knownHosts. Applies with --target ssh",
+        help="known-hosts file with the key of each host, written as spec.ssh.knownHosts. "
+        "Applies with --target ssh",
     )
     action.add_argument(
         "--jump",

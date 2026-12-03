@@ -68,8 +68,7 @@ ROUTE_FIELDS = ("dst", "from", "gateway", "via", "dev", "prefsrc", "table")
 PROMPT_TOKENS = WORKLOAD[0][1]
 TRANSFER_FILES = ("before.prom", "after.prom", "transfer.json")
 CACHE_INPUTS = ("accelerator", "tensor_parallel_size", "gpu_visibility_env", "runtime")
-_PAGE = "deploy/04-Qualify-Fabric.md"
-BELOW_BUDGET = _PAGE + "#troubleshooting-an-edge-below-its-budget"
+BELOW_BUDGET = "troubleshooting/deploy.md#fabric-edge-measures-below-the-budget"
 
 
 class FabricFailure(RuntimeError):

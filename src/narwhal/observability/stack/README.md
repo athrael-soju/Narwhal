@@ -1,6 +1,6 @@
 # Observability asset contracts
 
-For setup, listeners and recovery, see Setting up observability.
+For setup, listeners and recovery, see [Setting up monitoring](https://athrael-soju.github.io/Narwhal/observe/monitoring/).
 
 ## Dashboard
 

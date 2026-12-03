@@ -2,7 +2,7 @@
 #
 # It adds the vLLM GGUF plugin to the vLLM 0.30.0 image, applies the plugin sources the Narwhal
 # vLLM dev templates qualify, and fails the build unless the packages and the plugin digests
-# match those templates. See docs/deploy/01-Discover.md, "Building a GGUF engine image".
+# match those templates. See docs/deploy/release.md, "Build an engine image for GGUF models".
 FROM vllm/vllm-openai:v0.30.0@sha256:8a69ffad015f138d7170c4ddc429e230a3bc1c1719f67e14324749df200a4b90
 
 ARG GGUF_PLUGIN_REVISION=d4c1f0d082fc7cd4350da56689109a01c1f29d6c

@@ -102,10 +102,10 @@ def build_parser() -> argparse.ArgumentParser:
         "shared-start.json to each launch directory. Check that each engine becomes ready and "
         "that the GPU memory in use stays within the device allowance. Stop every started "
         "engine when one fails. Applies to container and native plans.",
-        "start-native": "Start one to eight checked native plans, each on the GPU that its "
-        "CUDA_VISIBLE_DEVICES names, and write native-start.json to each launch directory. "
-        "Check the free GPU memory before each start and wait for each engine to become ready. "
-        "Stop every started engine when one fails.",
+        "start-native": "Start one to eight checked native plans, each on the GPU in its "
+        "CUDA_VISIBLE_DEVICES, and write native-start.json to each launch "
+        "directory. Check the free GPU memory before each start and wait for "
+        "each engine to become ready. Stop every started engine when one fails.",
         "stop-native": "Stop the process group of the native engine that a launch directory "
         "recorded and write native-stop.json. Fail when the recorded PID or start time differs "
         "from the running process.",
@@ -142,7 +142,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     for command in ("check", "model-dimensions", "start", "logs", *capture_actions):
         public[command].add_argument(
-            "--run", type=Path, required=True, help="launch directory that prepare wrote"
+            "--run", type=Path, required=True, help="launch directory from prepare"
         )
     public["start"].add_argument(
         "--ready-seconds",
@@ -195,7 +195,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--run",
         type=Path,
         required=True,
-        help="native launch directory that holds native-process.json",
+        help="native launch directory that contains native-process.json",
     )
     validation.add_arguments(public)
     return parser

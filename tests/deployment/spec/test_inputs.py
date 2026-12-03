@@ -103,7 +103,12 @@ def test_node_number_reads_the_number_of_an_engine_or_router_role():
 
 @pytest.mark.parametrize(
     ("page", "url"),
-    [("deploy/Deploy.md#gates", "deploy/Deploy/#gates"), ("Deploy.md", "Deploy/")],
+    [
+        ("measure/preflight.md#run-preflight", "measure/preflight/#run-preflight"),
+        ("deploy/rerun.md", "deploy/rerun/"),
+        ("troubleshooting/index.md#deploy", "troubleshooting/#deploy"),
+        ("index.md", ""),
+    ],
 )
 def test_recovery_url_names_the_published_page_of_a_docs_section(page, url):
     assert inputs.recovery_url(page) == inputs.DOCS + url

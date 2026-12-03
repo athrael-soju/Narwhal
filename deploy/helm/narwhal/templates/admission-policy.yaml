@@ -1,4 +1,4 @@
-{{- /* The namespace's admission policy. docs/deploy/Kubernetes.md, "Security and access", states what it enforces. */ -}}
+{{- /* The namespace's admission policy. docs/concepts/security.md, "Admission policy", states what it enforces. */ -}}
 {{- $name := printf "%s-narwhal" .Release.Namespace }}
 {{- $model := include "narwhal.fleet.modelVolume" . }}
 {{- $controllerName := include "narwhal.controller" . }}

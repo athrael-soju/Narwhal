@@ -73,7 +73,6 @@ _MARKS = {
     DONE: ("✓", "+"),
     STOPPED: ("✗", "x"),
 }
-_GATE_PAGE = re.compile(r"(?:.*/)?(\d+)-([A-Za-z-]+)\.md")
 _KEY = re.compile(r"([^\[\]]+)(?:\[(.*)\])?")
 _RETRY = re.compile(r"attempt \d+ (?!passed)\w+|resumes interrupted attempt \d+")
 
@@ -106,12 +105,8 @@ def terminal(json: bool) -> Console | None:
 
 
 def gate(stage: Stage) -> tuple[int, str]:
-    """Gate number and title of a stage, from its documentation page."""
-    found = _GATE_PAGE.fullmatch(stage.page.partition("#")[0])
-    if found is None:
-        return 0, ""
-    words = found[2].replace("-", " ")
-    return int(found[1]), words[:1] + words[1:].lower()
+    """Gate number and title of a stage, or 0 and no title for a stage outside every gate."""
+    return (stage.gate.number, stage.gate.title) if stage.gate else (0, "")
 
 
 def split(name: str) -> tuple[str, str]:

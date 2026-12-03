@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .. import command_results as results
-from ..cli_support import failure, positive_seconds
+from ..cli_support import documentation, failure, positive_seconds
 from ..deployment.kubernetes.fleet import MAX_DEADLINE_SECONDS
 from ..runtime.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
 from . import actions, record
@@ -35,9 +35,9 @@ DESCRIPTIONS = {
     "router that controls the fleet.",
     "readmit": "Return each named engine that is drained or blocked to placement with one "
     "request per engine. The router readmits an engine when its readmission checks pass.",
-    "reset": "Readmit each drained or blocked engine and join each engine that the fleet file "
-    "names and the membership lacks. Report each change. Members that the file does not name "
-    "stay.",
+    "reset": "Readmit each drained or blocked engine and join each engine that is in the fleet "
+    "file and missing from the membership. Report each change. Members that the file "
+    "does not name stay.",
     "watch": "Redraw the role and the requests in flight of each engine of a fleet on SSH "
     "hosts, from the state and metrics of its router. Each frame also shows the time to first "
     "token and the time per output token at the median and the 95th percentile, the throughput "
@@ -78,6 +78,7 @@ def add_commands(commands: Any) -> None:
         "redraws the live view of a fleet on SSH hosts. On SSH hosts, the command reaches each "
         "router that the fleet file names through an SSH forward to its host, and calls a "
         "router from --router directly. On Kubernetes, the fleet controller runs each request.",
+        epilog=documentation("reference/cli/fleet.md"),
     )
     verbs = fleet.add_subparsers(dest="action", required=True)
     for name, description in DESCRIPTIONS.items():
@@ -96,18 +97,18 @@ def add_commands(commands: Any) -> None:
             "--fleet",
             type=Path,
             metavar="FILE",
-            help="fleet file that narwhal deploy reads. On SSH hosts, it names the routers and "
-            "its secrets file holds the control token. On Kubernetes, its metadata.namespace "
-            "names the fleet (default: narwhal-fleet.yaml when it exists and --router, "
+            help="fleet file that narwhal deploy reads. On SSH hosts, it lists the routers and "
+            "its secrets file has the control token. On Kubernetes, its metadata.namespace "
+            "identifies the fleet (default: narwhal-fleet.yaml when it exists and --router, "
             "--namespace and --run are absent)",
         )
         verb.add_argument(
             "--run",
             type=Path,
-            help="run directory of narwhal deploy run. On SSH hosts, it holds the fleet file "
-            "that the routers loaded, which status compares with the fleet and reset returns the "
+            help="run directory of narwhal deploy run. On SSH hosts, it contains the fleet file "
+            "the routers loaded, which status compares with the fleet and reset returns the "
             "fleet to. drain, readmit and reset append to its action log (default: the run "
-            "directory that narwhal deploy names after the fleet, when it exists)",
+            "directory that narwhal deploy creates for the fleet, when it exists)",
         )
         verb.add_argument(
             "--router",
@@ -116,7 +117,7 @@ def add_commands(commands: Any) -> None:
             default=[],
             metavar="URL",
             help="base URL of a router to call directly, such as the local end of a tunnel. "
-            "Applies on SSH hosts and replaces the routers that the fleet file names. Repeat the "
+            "Applies on SSH hosts and replaces the routers in the fleet file. Repeat the "
             "option for each router of a pair",
         )
         if name == "watch":
@@ -158,7 +159,7 @@ def add_commands(commands: Any) -> None:
             type=positive_seconds,
             metavar="SECONDS",
             help="seconds allowed for each router request, for the wait of --wait and for the "
-            f"answer of the fleet controller (default: {TIMEOUT_SECONDS:g})",
+            f"response of the fleet controller (default: {TIMEOUT_SECONDS:g})",
         )
 
 

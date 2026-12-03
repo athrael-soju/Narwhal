@@ -41,14 +41,34 @@ plugins:
   - search
   - glightbox:
       manual: true
-      background: none
-
-hooks:
-  - overrides/hooks/llms_txt.py
-  - overrides/hooks/panel_rows.py
+  - llmstxt:
+      sections:
+        Get started:
+          - index.md
+          - get-started/*.md
+        Deploy:
+          - deploy/*.md
+        Measure:
+          - measure/*.md
+        Observe:
+          - observe/*.md
+        Operate:
+          - operate/*.md
+        Troubleshooting:
+          - troubleshooting/*.md
+        Concepts:
+          - concepts/*.md
+        Reference:
+          - reference/*.md
+          - reference/cli/*.md
+          - reference/configuration/*.md
+          - reference/http-api/*.md
+          - reference/telemetry/*.md
+          - reference/files/*.md
 
 validation:
-  anchors: warn
+  invalid_links: warn
+  invalid_link_anchors: warn
 
 markdown_extensions:
   - admonition
@@ -65,13 +85,12 @@ markdown_extensions:
 nav:
   - Narwhal: index.md
   - Get started:
-    - Get started: get-started/index.md
-    - Installation: get-started/installation.md
+    - get-started/index.md
     - Local quick start: get-started/local-quick-start.md
     - SSH quick start: get-started/ssh-quick-start.md
     - Kubernetes quick start: get-started/kubernetes-quick-start.md
   - Deploy:
-    - Deploy: deploy/index.md
+    - deploy/index.md
     - Running a local fleet: deploy/local.md
     - SSH host preparation: deploy/ssh-hosts.md
     - Deploying to SSH hosts: deploy/ssh.md
@@ -83,17 +102,17 @@ nav:
     - Verifying a release: deploy/release.md
     - Running a router over existing engines: deploy/manual.md
   - Measure:
-    - Measure: measure/index.md
+    - measure/index.md
     - Profiling engines: measure/profiling.md
     - Running preflight and calibration: measure/preflight.md
     - Running a capacity trial: measure/capacity-trial.md
   - Observe:
-    - Observe: observe/index.md
+    - observe/index.md
     - Setting up monitoring: observe/monitoring.md
     - Reading the live view: observe/live-view.md
     - Reading the dashboard: observe/dashboard.md
   - Operate:
-    - Operate: operate/index.md
+    - operate/index.md
     - Checking fleet state: operate/state.md
     - Draining and readmitting engines: operate/drain.md
     - Restarting engines: operate/restart-engines.md
@@ -102,7 +121,7 @@ nav:
     - Upgrading a fleet: operate/upgrade.md
     - Collecting diagnostics: operate/diagnostics.md
   - Troubleshooting:
-    - Troubleshooting: troubleshooting/index.md
+    - troubleshooting/index.md
     - Deployment stages: troubleshooting/deploy.md
     - Kubernetes fleets: troubleshooting/kubernetes.md
     - Local fleets: troubleshooting/local.md
@@ -110,7 +129,7 @@ nav:
     - Routers and failover: troubleshooting/routers.md
     - Requests and latency: troubleshooting/requests.md
   - Concepts:
-    - Concepts: concepts/index.md
+    - concepts/index.md
     - Architecture: concepts/architecture.md
     - Role control: concepts/role-control.md
     - Placement: concepts/placement.md
@@ -127,7 +146,7 @@ nav:
     - Kubernetes controller: concepts/kubernetes-controller.md
     - Security model: concepts/security.md
   - Reference:
-    - Reference: reference/index.md
+    - reference/index.md
     - CLI:
       - "`narwhal`": reference/cli/narwhal.md
       - "`narwhal deploy`": reference/cli/deploy.md

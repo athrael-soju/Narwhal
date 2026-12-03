@@ -74,7 +74,7 @@ def render_availability(state: dict) -> list[str]:
     out: list[str] = []
     out += metric_lines(
         "narwhal_ejected_instances",
-        "Instances the breaker currently holds out of scheduling and both loads",
+        "Instances the breaker currently keeps out of scheduling and both loads",
         "gauge",
         [({}, len(state.get("ejected", [])))],
     )

@@ -301,7 +301,7 @@ def test_a_failed_stage_ends_the_run_with_its_record_and_recovery(
 
     assert raised.value.key == "check[h1]"
     assert entry["status"] == "failed"
-    assert entry["failure"]["recovery"] == "gates/02-Serve.md#checking"
+    assert entry["failure"]["recovery"] == "serve.md#checking"
     assert "check[h2]" not in run_record.read(run_dir)["stages"]
 
 

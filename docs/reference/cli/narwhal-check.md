@@ -5,7 +5,17 @@ description: "Every option of narwhal-check, with types and defaults, and every 
 
 # `narwhal-check`
 
-`narwhal-check` runs the preflight gates on the running engines of a fleet and on their measured profiles. It also measures the first-token time with `--calibrate-first-token` and verifies saved directed KV evidence with `--verify-evidence`. This page is the option reference. For the procedure, see [Running preflight and calibration](../../measure/preflight.md).
+`narwhal-check` runs in one of three modes on the running engines of a fleet. The options select the mode:
+
+| Mode | Select with | Result |
+| --- | --- | --- |
+| Preflight | `--fleet` and none of the options below. `--ring`, `--no-kv` and `--repeats` narrow or repeat the KV probes. | Runs the [gates](#gates) and prints each check. With `--evidence-out`, also writes the directed KV evidence file. |
+| First-token calibration | `--calibrate-first-token` with `--input-tokens`, `--observation-timeout-s` and `--calibration-out`. | Measures the first-token time of every directed engine pair and writes the calibration file. |
+| Evidence verification | `--verify-evidence`. | Checks a saved directed KV evidence file against the current fleet, profiles and engine processes. |
+
+`--print-example-config` and `--print-contract-versions` print a document and exit without a fleet.
+
+The exit status separates a failed gate from a missing input. A failed gate, an evidence problem or an incomplete calibration exits with status 1, and so does a skipped gate with `--evidence-out`. A missing or conflicting option exits with status 2 and a usage message, before any engine is contacted. A fleet file that does not load or an option value the fleet rejects also exits with status 2. An I/O or HTTP error during the checks exits with status 1. For the procedure, see [Running preflight and calibration](../../measure/preflight.md).
 
 ## Options
 
@@ -46,9 +56,9 @@ narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
 - `--calibrate-first-token` requires `--input-tokens`, `--observation-timeout-s` and `--calibration-out`.
 - `--calibrate-first-token` rejects `--evidence-out`, `--verify-evidence`, `--ring`, `--no-kv` and a `--repeats` other than 1.
 - `--input-tokens`, `--calibration-out`, `--calibration-base`, `--pairs-with`, `--router-url`, `--observation-timeout-s` and a `--samples` other than 100 require `--calibrate-first-token`.
-- `--input-tokens` holds distinct positive counts. `--samples` is at least 1.
+- `--input-tokens` lists distinct positive counts. `--samples` is at least 1.
 - `--observation-timeout-s` is above `engine.first_token_timeout_s` and at most `serving.request_timeout_s`.
-- `--router-url` is an `http://` or `https://` URL. `--pairs-with` names an engine of the fleet file.
+- `--router-url` is an `http://` or `https://` URL. `--pairs-with` is an engine of the fleet file.
 - `--evidence-out` rejects `--ring`, `--no-kv` and `--verify-evidence`, and requires `engine_contract` in the fleet file.
 - `--verify-evidence` rejects `--metrics-url`.
 - `--calibration-out` and `--evidence-out` name paths that do not exist.
@@ -59,13 +69,13 @@ narwhal-check [-h] [--version] [--format {text,json}] [--fleet FLEET] [--ring]
 
 | Gate | Checks |
 | --- | --- |
-| `reach` | `/health` of each engine answers HTTP 200. The later gates run on the engines that answer. |
+| `reach` | `/health` of each engine returns HTTP 200. The later gates run on the engines that respond. |
 | `calibration` | The first-token calibration evidence of the fleet is valid. A fleet with no evidence gets a warning. |
 | `contract` | Each live engine runs the engine version of `engine_contract`, and its attestation matches the contract. Without a contract, the live engines must run one version. |
-| `profile` | Each configured engine has a valid profile, and the profile store holds no row of an engine that is not configured. |
+| `profile` | Each configured engine has a valid profile, and the profile store has no row for an engine that is not configured. |
 | `profile generation` | The generation of each profile equals the generation that its live engine attests. |
 | `model` | `/v1/models` of each live engine lists the model of the fleet. |
-| `pace` | A timed prefill on each live engine takes at most 1.5 times the fleet median, when three or more engines answer, and at most 1.5 times the time that its own profile predicts. |
+| `pace` | A timed prefill on each live engine takes at most 1.5 times the fleet median, when three or more engines respond, and at most 1.5 times the time its own profile predicts. |
 | `tokenize` | The tokenize route of each live engine returns an exact token count. The gate is skipped when `engine.tokenize` is off or the dialect has no such route. |
 | `hca` | Each engine with a KV peer on the same host publishes readable HCA counters. |
 | `produce` | A prefill probe on each live engine returns handoff parameters. |

@@ -29,15 +29,15 @@ IMAGES = object_field(
     {
         "haproxy": string_field(
             "The HAProxy image of a router pair, by registry digest. SSH hosts run the release "
-            "manifest's, which this field may only repeat. On Kubernetes, by default the "
-            "manifest of spec.release names it, and without spec.release the narwhal chart's "
+            "manifest's, which this field may only repeat. On Kubernetes, the default is the "
+            "image in the spec.release manifest, and without spec.release the narwhal chart's "
             "images.haproxy",
             512,
             pattern=ENGINE_IMAGE,
         ),
         "host": string_field(
             "The narwhal-host image, by registry digest, which the fabric Jobs run iperf3 and "
-            "ib_write_bw from. By default the manifest of spec.release names it; without "
+            "ib_write_bw from. The default is the image in the spec.release manifest; without "
             "spec.release, the narwhal chart's images.host",
             512,
             pattern=DIGEST,
@@ -51,8 +51,8 @@ RELEASE = object_field(
     "The Narwhal release the fleet deploys: narwhal deploy reads its release manifest, from "
     "--release-manifest or the GitHub release, and refuses one whose SHA-256 differs. On "
     "Kubernetes the controller reads the narwhal chart's releaseManifest, refuses the fleet "
-    "unless it matches and names the chart's images, and runs its images wherever the fleet "
-    "names none",
+    "unless it matches and lists the chart's images, and runs its images wherever the fleet sets "
+    "none",
     {
         "version": string_field(
             "The release, MAJOR.MINOR.PATCH",

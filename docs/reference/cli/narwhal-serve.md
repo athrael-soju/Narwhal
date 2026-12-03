@@ -5,7 +5,13 @@ description: "Every option of narwhal-serve, with types and defaults: listener, 
 
 # `narwhal-serve`
 
-`narwhal-serve` runs a router over the engines of a router fleet file. This page is the option reference. To start a router by hand, see [Running a router over existing engines](../../deploy/manual.md).
+`narwhal-serve` runs a router over the engines of a router fleet file. This command starts a router on port 8000 at an address that clients reach:
+
+```bash
+narwhal-serve --fleet fleet.json --host <router-address> --port 8000
+```
+
+The router reads its control token from `NARWHAL_ROUTER_TOKEN` and does not start without one. Without `--host`, it binds `127.0.0.1`. For the fleet file, the sidecars and the profiles that the router needs before it starts, see [Running a router over existing engines](../../deploy/manual.md).
 
 ## Options
 
@@ -39,7 +45,7 @@ narwhal-serve [-h] [--version] --fleet FLEET [--host HOST] [--port PORT]
 | `--first-start-primary` | flag | | Start as the primary when the lease is absent or has never been held, or when a file or witness lease has no holder or expired more than `--standby-max-handoff-age` seconds ago. Start as the standby of `--standby-of` otherwise. |
 | `--standby-probe-interval` | float | 0.25 | Seconds between the standby's probes of the primary. Positive. |
 | `--standby-takeover-after` | integer | 4 | Consecutive failed probes before the standby attempts a takeover. At least 1. |
-| `--standby-max-handoff-age` | float | `30.0` | Oldest handoff state in seconds that the standby takes over with. Positive. |
+| `--standby-max-handoff-age` | float | `30.0` | Maximum age in seconds of the handoff state the standby takes over with. Positive. |
 | `--lease-path` | string | | Lease file on storage that the primary and the standby share. |
 | `--lease-witness` | string | | Marker file on the storage of `--lease-path`. The router reads and writes the lease only while the file exists. |
 | `--kubernetes-lease` | string | | Name of the coordination.k8s.io Lease that elects the primary. The router reaches it in the namespace of its pod with the ServiceAccount of the pod. Excludes `--lease-path` and `--lease-url`. |

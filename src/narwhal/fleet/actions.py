@@ -18,6 +18,7 @@ LIFECYCLE_PATH = "/narwhal/lifecycle"
 DRAIN_PATH = "/narwhal/lifecycle/drain"
 READMIT_PATH = "/narwhal/lifecycle/readmit"
 MEMBERSHIP_PATH = "/narwhal/engines"
+READMIT_WAVE = "https://athrael-soju.github.io/Narwhal/operate/restart-engines/#readmit-the-wave"
 READY_PATH = "/ready"
 STANDING_BY = "shadowing"
 READ_SECONDS = 10.0
@@ -430,7 +431,7 @@ async def readmit(
             error = (
                 f"the router holds a whole-wave restart whose members {', '.join(missing)} "
                 "this readmission does not name; readmit every member of the wave, as "
-                "docs/operate/03-Restart-Engines.md describes"
+                f"{READMIT_WAVE} describes"
             )
             changes.append(
                 {

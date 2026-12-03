@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import io
 import re
+from dataclasses import replace
 
 import pytest
 from rich.console import Console
 
+from narwhal.deployment.kubernetes.graph import KUBERNETES_GRAPH
 from narwhal.deployment.pipeline import progress
 from narwhal.deployment.pipeline.deploy_graph import DEPLOY_GRAPH
 from narwhal.deployment.pipeline.runner.contract import Decision, StageFailed
+from narwhal.dev.graph import LAUNCHED_GRAPH
 
 STAGES = list(DEPLOY_GRAPH.stages.values())
 
@@ -33,16 +36,59 @@ def view(console, **options):
     return progress.View(console, refresh_per_second=0, **options)
 
 
+DEPLOY_GATES = {
+    1: ("Discover", ["access", "model", "discover"]),
+    2: ("Install", ["images", "roles"]),
+    3: (
+        "Validate engines",
+        [
+            "engine-inspect",
+            "engine-prepare",
+            "engine-check",
+            "engine-start",
+            "engine-probe",
+            "cache-capture",
+            "cache-groups",
+        ],
+    ),
+    4: ("Qualify fabric", ["transfer-measure", "fabric-budget", "fabric-edge"]),
+    5: (
+        "Attest",
+        ["fleet-inventory", "attest-capture", "sidecar-start", "sidecar-verify", "finalize-fleet"],
+    ),
+    6: ("Profile and preflight", ["profile", "calibrate", "fleet-limits", "preflight"]),
+    7: (
+        "Serve and measure",
+        ["witness-start", "router-start", "load-balancer", "monitoring", "trial"],
+    ),
+}
+
+
+def test_gate_names_the_gate_of_every_deploy_stage():
+    found = {name: progress.gate(stage) for name, stage in DEPLOY_GRAPH.stages.items()}
+
+    assert found == {
+        name: (number, title) for number, (title, names) in DEPLOY_GATES.items() for name in names
+    }
+
+
+def test_gate_does_not_depend_on_the_recovery_page():
+    stage = replace(DEPLOY_GRAPH.stages["engine-check"], page="troubleshooting/index.md")
+
+    assert progress.gate(stage) == (3, "Validate engines")
+
+
 @pytest.mark.parametrize(
-    ("name", "gate"),
+    ("graph", "name", "gate"),
     [
-        ("access", (1, "Discover")),
-        ("engine-check", (3, "Validate engines")),
-        ("trial", (7, "Serve and measure")),
+        (KUBERNETES_GRAPH, "install", (0, "")),
+        (KUBERNETES_GRAPH, "cache-capture", (3, "Validate engines")),
+        (LAUNCHED_GRAPH, "package", (0, "")),
+        (LAUNCHED_GRAPH, "profile", (6, "Profile and preflight")),
     ],
 )
-def test_gate_names_the_gate_page_of_a_stage(name, gate):
-    assert progress.gate(DEPLOY_GRAPH.stages[name]) == gate
+def test_gate_of_a_stage_outside_the_deploy_graph(graph, name, gate):
+    assert progress.gate(graph.stages[name]) == gate
 
 
 @pytest.mark.parametrize(
@@ -119,14 +165,14 @@ def test_view_summary_of_a_failed_run_opens_the_stopped_gate(make_runner, fleet,
 
     shown_view.failed(
         progress.Failure(
-            "check[h1]", "failed", "boom", "h1.log", "stages/check", "gates/02", ("check[h2]",)
+            "check[h1]", "failed", "boom", "h1.log", "stages/check", "serve.md", ("check[h2]",)
         )
     )
 
     text = shown(screen)
     assert "check[h1] failed" in text
     assert "Also failed: check[h2]" in text
-    assert "Recovery gates/02" in text
+    assert "Recovery serve.md" in text
     assert "check" in text.split("2 Serve")[1]
 
 

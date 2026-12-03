@@ -208,8 +208,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--overwrite",
         action="store_true",
-        help="replace the profile store and the sample sidecar of a live sweep. With --only, "
-        "the new store holds the profiles of the selected engines only",
+        help="replace the profile store and the sample sidecar of a live sweep. With --only, the "
+        "new store has the profiles of the selected engines only",
     )
     ap.add_argument(
         "--prefill-lens",
