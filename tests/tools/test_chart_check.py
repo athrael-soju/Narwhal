@@ -1,0 +1,110 @@
+"""Test the lint, render and validate steps behind `make chart-check`."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from tools.maintenance import chart_check
+
+MANIFEST = "kind: ConfigMap\n"
+# Each stand-in appends its arguments to calls.log. `helm template` prints MANIFEST.
+# A stand-in exits 1 when the file named after its first argument exists.
+STAND_IN = """#!/bin/sh
+here=$(dirname "$0")
+echo "$(basename "$0") $*" >> "$here/calls.log"
+if [ -e "$here/fail-$(basename "$0")-$1" ]; then echo "refused by $1" >&2; exit 1; fi
+if [ "$1" = template ]; then printf 'kind: ConfigMap\\n'; fi
+"""
+
+
+@pytest.fixture
+def tools(tmp_path: Path) -> Path:
+    """Install stand-ins for helm and kubeconform, and return their directory."""
+    directory = tmp_path / "bin"
+    directory.mkdir()
+    for name in ("helm", "kubeconform"):
+        (directory / name).write_text(STAND_IN)
+        os.chmod(directory / name, 0o755)
+    return directory
+
+
+@pytest.fixture
+def check(tools, argv, tmp_path):
+    """Run `main()` on a chart directory with the stand-ins, and return the output directory."""
+
+    def run() -> Path:
+        argv(
+            *("--chart", str(tmp_path / "chart"), "--schemas", str(tmp_path / "schemas")),
+            *("--out", str(tmp_path / "out"), "--kube-version", "1.35.0"),
+            *("--helm", str(tools / "helm"), "--kubeconform", str(tools / "kubeconform")),
+        )
+        chart_check.main()
+        return tmp_path / "out"
+
+    return run
+
+
+def calls(tools: Path) -> list[list[str]]:
+    return [line.split() for line in (tools / "calls.log").read_text().splitlines()]
+
+
+def test_main_lints_renders_and_validates_each_release(check, tools, tmp_path, capsys):
+    out = check()
+
+    for name, build in chart_check.RELEASES.items():
+        assert json.loads((out / f"{name}.json").read_text()) == build()
+        assert (out / f"{name}.manifests.yaml").read_text() == MANIFEST
+    ran = calls(tools)
+    assert [call[:2] for call in ran] == [
+        ["helm", "lint"],
+        ["helm", "template"],
+        ["kubeconform", "-strict"],
+    ] * len(chart_check.RELEASES)
+    lint, template, validate = ran[:3]
+    values = str(out / "defaults.json")
+    assert lint[2:] == ["--strict", str(tmp_path / "chart"), "--namespace", "example", "-f", values]
+    assert template[-6:] == ["--kube-version", "1.35.0", "--namespace", "example", "-f", values]
+    assert validate[-1] == str(out / "defaults.manifests.yaml")
+    location = f"{tmp_path / 'schemas'}/{{{{.Group}}}}/{{{{.ResourceKind}}}}"
+    assert location + "_{{.ResourceAPIVersion}}.json" in validate
+    assert capsys.readouterr().out.splitlines() == [
+        f"{name}: linted, rendered and validated" for name in chart_check.RELEASES
+    ]
+
+
+@pytest.mark.parametrize(
+    ("failing", "ran"),
+    [
+        ("helm-lint", [["helm", "lint"]]),
+        ("helm-template", [["helm", "lint"], ["helm", "template"]]),
+        (
+            "kubeconform--strict",
+            [["helm", "lint"], ["helm", "template"], ["kubeconform", "-strict"]],
+        ),
+    ],
+    ids=["lint", "template", "kubeconform"],
+)
+def test_main_exits_1_at_the_first_command_that_fails(check, tools, capsys, failing, ran):
+    (tools / f"fail-{failing}").touch()
+
+    with pytest.raises(SystemExit) as raised:
+        check()
+
+    assert raised.value.code == 1
+    assert [call[:2] for call in calls(tools)] == ran
+    assert f"refused by {ran[-1][1]}" in capsys.readouterr().err
+
+
+def test_releases_cover_each_monitoring_and_gateway_mode_and_direct_engines():
+    built = {name: build() for name, build in chart_check.RELEASES.items()}
+
+    assert set(built["defaults"]) == {"images"}
+    assert "prometheus" in built["values"]["monitoring"]
+    assert built["cluster-values"]["monitoring"]["serviceMonitors"]["enabled"] is True
+    assert built["direct-values"]["directEngines"]["count"] == 2
+    assert built["route-values"]["gateway"]["mode"] == "httpRoute"
+    assert built["pool-values"]["gateway"]["mode"] == "inferencePool"

@@ -231,7 +231,15 @@ With `monitoring.dashboardConfigMap.enabled`, the chart runs no Grafana. It rend
 
 ## Checking the chart
 
-`make chart-check` installs the pinned helm and kubeconform into `local/bin`, and fetches the Prometheus Operator v0.95.2 CRD schemas that `tools/maintenance/operator_schemas.py` pins and the Gateway API schemas.
+`make chart-check` installs the pinned helm and kubeconform into `local/bin`. It runs `helm lint --strict` and renders the chart for each of these releases:
+
+- no values but the release's image stamps, as the released chart installs
+- a release with the state claim and the chart's own Prometheus and Grafana
+- the same release with the cluster's Prometheus and Grafana
+- a release behind a Gateway, in each mode
+- a release with direct engines
+
+It verifies the manifests against the Kubernetes API schemas, the Prometheus Operator v0.95.2 CRDs that `tools/maintenance/operator_schemas.py` pins and the Gateway API CRDs that `tools/maintenance/gateway_crds.py` pins. The values and manifests of each release stay under `runs/chart`.
 
 `python -m tools.maintenance.chart_live --kubeconfig <file> --namespace <ns> --release <name>` checks an installed release against an API server: the controller's grants, the objects it builds, the pods the admission policy must refuse and its model volume rules. With `--lifecycle <chart> <values> --upgrade-set <key>=<value>`, it also uninstalls, installs, upgrades, uninstalls and installs the release again with the admission policy in place.
 
