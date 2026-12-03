@@ -41,14 +41,34 @@ plugins:
   - search
   - glightbox:
       manual: true
-      background: none
-
-hooks:
-  - overrides/hooks/llms_txt.py
-  - overrides/hooks/panel_rows.py
+  - llmstxt:
+      sections:
+        Get started:
+          - index.md
+          - get-started/*.md
+        Deploy:
+          - deploy/*.md
+        Measure:
+          - measure/*.md
+        Observe:
+          - observe/*.md
+        Operate:
+          - operate/*.md
+        Troubleshooting:
+          - troubleshooting/*.md
+        Concepts:
+          - concepts/*.md
+        Reference:
+          - reference/*.md
+          - reference/cli/*.md
+          - reference/configuration/*.md
+          - reference/http-api/*.md
+          - reference/telemetry/*.md
+          - reference/files/*.md
 
 validation:
-  anchors: warn
+  invalid_links: warn
+  invalid_link_anchors: warn
 
 markdown_extensions:
   - admonition

@@ -221,7 +221,7 @@ To contribute a Narwhal dev template for a new small CUDA GPU, follow the checks
 | `docs/`        | Repository documentation and GitHub Pages source |
 | `deploy/`      | Optional deployment infrastructure               |
 | `tests/`       | Unit tests and shared fixtures                   |
-| `overrides/`   | MkDocs theme template and build hooks            |
+| `overrides/`   | Theme template of the documentation site         |
 
 ### Source responsibilities
 

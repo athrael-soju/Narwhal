@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% macro page_title() -%}
-  {%- if page.is_homepage -%}
+  {%- if page.is_homepage or page.canonical_url == config.site_url -%}
     {{ config.site_name }} - {{ config.site_description }}
   {%- elif page.meta and page.meta.title -%}
     {{ page.meta.title }} - {{ config.site_name }}
