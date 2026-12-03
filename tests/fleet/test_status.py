@@ -1,3 +1,5 @@
+"""Tests for the `status` report of a fleet against its fleet file and its routers."""
+
 from __future__ import annotations
 
 import pytest

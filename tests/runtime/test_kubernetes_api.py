@@ -1,3 +1,5 @@
+"""Tests for the Kubernetes API client, the informer and the work queue."""
+
 from __future__ import annotations
 
 import json
@@ -14,6 +16,7 @@ LEASE_PATH = "/apis/coordination.k8s.io/v1/namespaces/ns/leases"
 
 
 def lease(name="narwhal-router", version="1") -> dict:
+    """Lease object in namespace ns."""
     return {
         "apiVersion": "coordination.k8s.io/v1",
         "kind": "Lease",
@@ -23,27 +26,32 @@ def lease(name="narwhal-router", version="1") -> dict:
 
 
 def status(code: int, reason: str) -> httpx2.Response:
+    """Status response of the API server for a code and reason."""
     body = {"kind": "Status", "code": code, "reason": reason, "message": f"{reason} here"}
     return httpx2.Response(code, json=body)
 
 
 @pytest.fixture
 def requests() -> list[httpx2.Request]:
+    """Requests received by the fake API server."""
     return []
 
 
 @pytest.fixture
 def delays() -> list[float]:
+    """Backoff delays that the client slept."""
     return []
 
 
 @pytest.fixture
 def answers() -> list:
+    """Scripted answers of the fake API server."""
     return []
 
 
 @pytest.fixture
 def make_client(requests, delays, answers):
+    """Make an API client that reads its answers from the script."""
 
     def make(token=None) -> k.ApiClient:
         def answer(request: httpx2.Request) -> httpx2.Response:
@@ -66,6 +74,7 @@ def make_client(requests, delays, answers):
 
 @pytest.fixture
 def client(make_client) -> k.ApiClient:
+    """API client without a token."""
     return make_client()
 
 
@@ -143,6 +152,7 @@ def test_service_account_token_reports_a_missing_file(tmp_path):
 
 @pytest.fixture
 def account(tmp_path):
+    """Service account directory with a namespace, a token and a CA bundle."""
     (tmp_path / "namespace").write_text("narwhal\n")
     (tmp_path / "token").write_text("abc.def.ghi")
     shutil.copy(certifi.where(), tmp_path / "ca.crt")
@@ -222,6 +232,7 @@ def test_get_refuses_a_name_that_would_change_the_request_path(client):
 
 @pytest.fixture
 def token_file(tmp_path):
+    """Token file that holds the token old."""
     path = tmp_path / "token"
     path.write_text("old")
     return path
@@ -229,6 +240,7 @@ def token_file(tmp_path):
 
 @pytest.fixture
 def token_client(make_client, token_file) -> k.ApiClient:
+    """API client that sends the token of the token file."""
     return make_client(k.ServiceAccountToken(token_file))
 
 
@@ -457,14 +469,18 @@ def test_apply_sends_a_server_side_apply_as_the_field_manager(client, answers, r
 
 
 class Source:
+    """Fake informer source that serves scripted listings and watches."""
+
     def __init__(self, listings, watches) -> None:
         self.listings = list(listings)
         self.watches = list(watches)
 
     def list(self, kind, *, namespace=None, labels=None):
+        """Next scripted listing."""
         return self.listings.pop(0)
 
     def watch(self, kind, *, resource_version, namespace=None, labels=None, timeout_s=0.0):
+        """Events of the next scripted watch, raised when it is an exception."""
         events = self.watches.pop(0)
         if isinstance(events, Exception):
             raise events
@@ -472,6 +488,7 @@ class Source:
 
 
 def obj(name, version) -> dict:
+    """Object in namespace ns at a resource version."""
     return {"metadata": {"name": name, "namespace": "ns", "resourceVersion": version}}
 
 

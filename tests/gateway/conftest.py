@@ -1,3 +1,5 @@
+"""Fixtures for the gateway tests: clock, Lease and Pod objects and a synced picker."""
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -9,11 +11,13 @@ from narwhal.gateway.picker import Picker
 
 @pytest.fixture
 def clock() -> list[float]:
+    """Fake clock reading in a one-item list, at t=1000 s."""
     return [1000.0]
 
 
 @pytest.fixture
 def lease() -> Callable[..., dict]:
+    """Make a Lease object held by router-0 at epoch 1 for 5 s."""
 
     def build(holder: object = "router-0:boot-1", *, version="1", epoch=1, **spec) -> dict:
         spec = {"holderIdentity": holder, "leaseTransitions": epoch, **spec}
@@ -25,6 +29,7 @@ def lease() -> Callable[..., dict]:
 
 @pytest.fixture
 def pod() -> Callable[..., dict]:
+    """Make a ready router Pod object."""
 
     def build(ip: str = "10.0.0.1", container: str = "containerd://a") -> dict:
         router = {"name": "router", "containerID": container, "state": {"running": {}}}
@@ -37,6 +42,7 @@ def pod() -> Callable[..., dict]:
 
 @pytest.fixture
 def picker(clock, lease, pod) -> Picker:
+    """Picker of router-0 and router-1 that has seen the Lease and both pods."""
     found = Picker(("router-0", "router-1"), 8000, clock=lambda: clock[0])
     found.observe_lease(lease(), written=True)
     found.observe_pod("router-0", pod())

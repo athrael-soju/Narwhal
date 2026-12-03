@@ -1,3 +1,5 @@
+"""Tests for the cache layout and inspection captures of vLLM and TensorRT-LLM."""
+
 from __future__ import annotations
 
 import hashlib
@@ -30,15 +32,18 @@ PLAN = {
 
 
 def launcher(name):
+    """Launcher of a backend."""
     return load(name).engine_launcher()
 
 
 def capture(run, plan, name):
+    """Action of a named vLLM attestation capture."""
     context = CaptureContext(run, run.parent / "attempt", plan)
     return next(c for c in launcher("vllm").attestation_captures(context) if c.name == name).action
 
 
 def layout(run, *ranks, **fields):
+    """Write a cache layout record with a layout name for each rank."""
     record = {
         "image": "engine:1",
         "model_config_sha256": "m",
@@ -159,6 +164,7 @@ def test_inspections_pass_valid_scripts_and_the_plans_connector():
 
 @pytest.fixture
 def trtllm_run(launch_dir):
+    """Run directory of a checked native TensorRT-LLM launch with two ranks."""
     plan = {
         **BINDING,
         "backend": "native",
@@ -171,6 +177,7 @@ def trtllm_run(launch_dir):
 
 
 def write_rank(run, rank, **fields):
+    """Write the cache layout record of one rank."""
     record = {
         **BINDING,
         "launch_config_sha256": "l",

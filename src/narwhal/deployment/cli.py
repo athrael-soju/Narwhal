@@ -1,3 +1,5 @@
+"""The `narwhal deploy` command, its actions and their options."""
+
 from __future__ import annotations
 
 import argparse
@@ -97,6 +99,7 @@ LOCAL_FLEET = local_target.FLEET_FILE
 
 
 def forward_ports(value: str) -> tuple[int, int]:
+    """Local and remote ports parsed from LOCAL_PORT:REMOTE_PORT."""
     if not re.fullmatch(r"[0-9]{1,5}:[0-9]{1,5}", value):
         raise argparse.ArgumentTypeError("Use LOCAL_PORT:REMOTE_PORT")
     local, remote = map(int, value.split(":"))
@@ -126,6 +129,7 @@ def _gpus_per_engine(value: str) -> int:
 
 
 def role_file(value: str) -> tuple[str, Path]:
+    """Engine role and path parsed from ROLE=PATH."""
     role, separator, path = value.partition("=")
     if not separator or not re.fullmatch(r"engine-[1-9][0-9]*", role) or not path:
         raise argparse.ArgumentTypeError("Use ROLE=PATH with an engine-<n> role")
@@ -133,6 +137,7 @@ def role_file(value: str) -> tuple[str, Path]:
 
 
 def add_commands(commands: Any) -> None:
+    """Add the `narwhal deploy` command and its actions to the parser."""
     deploy = commands.add_parser(
         "deploy",
         help="Deploy a fleet on SSH hosts or a Kubernetes cluster, or run one of its stages alone",
@@ -765,6 +770,7 @@ def _dispatch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
 
 
 def run(args: argparse.Namespace) -> int:
+    """Run a `narwhal deploy` action and return its exit code."""
     results.set_operation("deploy " + args.action)
     context = f"deploy {args.action}"
     try:

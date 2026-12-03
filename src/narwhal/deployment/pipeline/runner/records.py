@@ -1,3 +1,5 @@
+"""Stage entries of the run record over the course of an attempt."""
+
 from __future__ import annotations
 
 import json
@@ -30,6 +32,8 @@ if TYPE_CHECKING:
 
 
 class Records:
+    """Writer of the stage entries of the run record."""
+
     def __init__(self, run: Run) -> None:
         self.run = run
 
@@ -42,6 +46,7 @@ class Records:
         *,
         resume: bool = False,
     ) -> None:
+        """Run one attempt of a stage instance and record its result."""
         name = key(spec.name, instance)
         entry = self.entry(spec, instance, previous, reasons, resume=resume)
         attempt = entry["attempt"]
@@ -71,6 +76,7 @@ class Records:
         entry: dict[str, Any],
         keep: Callable[[list[dict[str, Any]]], None],
     ) -> tuple[list[dict[str, Any]], set[Path], dict[str, Any]]:
+        """Run the stage action and return its outputs, live paths and products."""
         self.run.runner.observer.started(spec.name, context.instance, context.attempt)
         outcome = (
             self.run.execute_action(self.run.runner.actions[spec.name], context, entry) or Outcome()
@@ -93,6 +99,7 @@ class Records:
         error: BaseException,
         interrupted: str | None = None,
     ) -> BaseException:
+        """Record how a failed attempt ended and return the exception to raise."""
         name = key(spec.name, entry["instance"])
         if interrupted == run_module.SIGNAL or (
             interrupted is None and isinstance(error, KeyboardInterrupt)
@@ -130,6 +137,7 @@ class Records:
         *,
         resume: bool = False,
     ) -> dict[str, Any]:
+        """New running entry for the next attempt of a stage instance."""
         attempt = 1 if previous is None else previous["attempt"] + (0 if resume else 1)
         parts = (spec.name, instance) if instance else (spec.name,)
         relative = Path("stages", *parts, f"attempt-{attempt}")
@@ -176,6 +184,7 @@ class Records:
         products: Mapping[str, Any],
         reused: Mapping[str, Any] | None = None,
     ) -> None:
+        """Record a stage instance as passed, with its outputs and products."""
         for fact, value in products.items():
             self.run.values[key(fact, instance)] = value
         with self.run.writing():
@@ -201,6 +210,7 @@ class Records:
         self.run.passed.add(key(spec.name, instance))
 
     def forget(self, stage: str, instance: str) -> None:
+        """Drop the record of a stage instance that left the fleet."""
         if instance in self.run.instances_of(self.run.graph.stages[stage]):
             raise ValueError(f"{key(stage, instance)} still runs, so its record stays")
         with self.run.writing():
@@ -208,6 +218,7 @@ class Records:
                 run_record.write(self.run.directory, self.run.record)
 
     def record_jobs(self, name: str, jobs: Sequence[str]) -> None:
+        """Record the Kubernetes Jobs created by a running stage instance."""
         entry = self.run.record["stages"][name]
         if entry["status"] != RUNNING:
             raise ValueError(f"{name} is not running, so it creates no Job")
@@ -221,6 +232,7 @@ class Records:
             run_record.write(self.run.directory, self.run.record)
 
     def record_job_uid(self, name: str, job: str, uid: str) -> None:
+        """Record the uid of a Job created by a running stage instance."""
         entry = self.run.record["stages"][name]
         if entry["status"] != RUNNING:
             raise ValueError(f"{name} is not running, so it creates no Job")
@@ -233,6 +245,7 @@ class Records:
             run_record.write(self.run.directory, self.run.record)
 
     def jobs_deleted(self, name: str, jobs: Sequence[str]) -> None:
+        """Remove deleted Jobs from the stale Jobs of a running stage instance."""
         entry = self.run.record["stages"][name]
         if entry["status"] != RUNNING:
             raise ValueError(f"{name} is not running, so it deletes no Job")

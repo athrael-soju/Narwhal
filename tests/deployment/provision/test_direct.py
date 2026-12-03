@@ -1,3 +1,5 @@
+"""Tests for the direct engine set values and the measurement of nominal figures."""
+
 from __future__ import annotations
 
 import functools
@@ -17,6 +19,7 @@ FLEET = {
 
 
 def values(count=4, cpu="4"):
+    """Direct engine set values of a llama.cpp fleet."""
     return direct_values(
         backend="llamacpp",
         runtime=RUNTIME,
@@ -65,6 +68,7 @@ def test_fleet_engines_make_the_first_half_prefill():
 
 @pytest.fixture
 def engines(monkeypatch):
+    """Fake engines that answer the measurement requests with fixed timings."""
     timings = {"n1": [2.0, 4.0], "n2": [10.0, 10.0]}
 
     def reply(request):

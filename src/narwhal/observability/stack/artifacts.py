@@ -1,3 +1,5 @@
+"""Prometheus and Grafana files staged in the mount directories of the monitoring stack."""
+
 from __future__ import annotations
 
 import base64
@@ -37,6 +39,7 @@ BACKEND_BADGES = "<<backend_badges>>"
 
 
 def _directory(path: Path, mode: int) -> None:
+    """Create a mount directory with a mode and refuse a symlink in its place."""
     if path.is_symlink():
         raise ValueError(f"Monitoring mount directory must be a real directory: {path}")
     path.mkdir(mode=mode, parents=True, exist_ok=True)
@@ -44,6 +47,7 @@ def _directory(path: Path, mode: int) -> None:
 
 
 def tool_target(env: Mapping[str, str]) -> str | None:
+    """Scrape target of the tool metrics URL in the environment, or None when it is unset."""
     url = env.get(TOOL_METRICS_URL_ENV, "")
     if not url:
         return None
@@ -54,6 +58,7 @@ def tool_target(env: Mapping[str, str]) -> str | None:
 
 
 def _placeholders(value: object) -> set[str]:
+    """Names of the placeholders in a dashboard value."""
     if isinstance(value, str):
         return {match[0] for match in _PLACEHOLDER.findall(value)}
     if isinstance(value, Mapping):
@@ -68,11 +73,13 @@ def _icon(png: bytes) -> str:
 
 
 def _backend_badges() -> dict[str, Any]:
+    """Grafana value mapping from each backend name to its icon."""
     options = {name: {"text": _icon(load_backend(name).icon)} for name in backend_names()}
     return {"type": "value", "options": options}
 
 
 def render_dashboard(source: Mapping[str, Any]) -> dict[str, Any]:
+    """Dashboard with each series placeholder filled by the queries of every backend."""
     mappings = [load_backend(name).metrics.dashboard_series for name in backend_names()]
     series = {key for mapping in mappings for key in mapping}
 
@@ -116,6 +123,8 @@ def render_dashboard(source: Mapping[str, Any]) -> dict[str, Any]:
     return cast(dict[str, Any], rendered)
 
 
+# The opening brace of a PromQL selector. Grafana writes a variable as ${name} and a legend field
+# as {{label}}.
 _SELECTOR = re.compile(r"(?<![$\{])\{(?!\{)(\}?)")
 FLEET_MATCHER = 'fleet=~"$fleet"'
 FLEET_VARIABLE = {
@@ -143,6 +152,7 @@ FLEET_VARIABLE = {
 
 
 def scope_to_fleet(dashboard: Any) -> Any:
+    """Dashboard with the fleet matcher in every query and a fleet variable."""
 
     def scoped(value: Any, key: str = "") -> Any:
         if isinstance(value, str) and key in ("expr", "query"):
@@ -162,10 +172,12 @@ def scope_to_fleet(dashboard: Any) -> Any:
 
 
 def narwhal_dashboard(source: Mapping[str, Any]) -> dict[str, Any]:
+    """Shipped dashboard rendered for every backend and scoped to one fleet."""
     return cast(dict[str, Any], scope_to_fleet(render_dashboard(source)))
 
 
 def _write(target: Path, data: bytes) -> None:
+    """Replace a file atomically with data that every user can read."""
     descriptor, temporary = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
     try:
         with os.fdopen(descriptor, "wb") as output:
@@ -184,6 +196,7 @@ def _write_targets(target: Path, authority: str | None) -> None:
 
 
 def render_prometheus(text: str, contract: TargetContract) -> str:
+    """Prometheus configuration with its placeholders filled from a target contract."""
     scheme, authority, path = contract.alertmanager or ("http", "", "/")
     for placeholder, value in (
         ("<<targets>>", contract.targets),
@@ -204,6 +217,7 @@ def stage_artifacts(
     root: Path = MOUNTS,
     source: Path = BASE,
 ) -> None:
+    """Write the Prometheus and Grafana files, the dashboard and the target files to the mounts."""
     _directory(root, 0o700)
     for relative in (
         "prometheus",

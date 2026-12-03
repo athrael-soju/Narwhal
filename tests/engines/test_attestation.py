@@ -1,3 +1,5 @@
+"""Tests for attestation documents, identity reads and verification against the live engine."""
+
 from __future__ import annotations
 
 import copy
@@ -33,6 +35,7 @@ SIDECAR = "http://e0:8010/v1/attestation"
 
 
 def redigest(payload: dict) -> dict:
+    """Payload with its attestation digest computed again."""
     body = {key: value for key, value in payload.items() if key != "attestation_digest"}
     return payload | {"attestation_digest": canonical_digest(body)}
 
@@ -47,6 +50,7 @@ def test_a_made_attestation_verifies_against_its_contract_and_identity(
 
 
 def tamper(payload: dict, change) -> dict:
+    """Copy of a payload with a change applied."""
     edited = copy.deepcopy(payload)
     change(edited)
     return edited
@@ -273,6 +277,7 @@ async def test_attest_spec_reports_a_live_engine_that_restarted(fleet, document,
 
 @pytest.fixture
 def guarded(fleet, monkeypatch):
+    """SGLang fleet with an engine API key."""
     monkeypatch.setenv("NARWHAL_TEST_KEY", "secret")
     return replace(fleet, backend="sglang", connector="", engine_api_key_env="NARWHAL_TEST_KEY")
 

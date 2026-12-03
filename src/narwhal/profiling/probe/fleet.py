@@ -1,3 +1,5 @@
+"""Live profiling sweep across the engines of a fleet."""
+
 from __future__ import annotations
 
 import asyncio
@@ -51,12 +53,14 @@ PHASE_WAIT_S = 3600.0
 
 
 def device_key(spec: EngineSpec) -> str:
+    """Shared-device group of an engine, or a key of its own for a dedicated device."""
     return spec.shared_device.group if spec.shared_device is not None else f"engine:{spec.iid}"
 
 
 def _profile_lanes(
     targets: list[EngineSpec], *, colocated: bool, paired: bool = False
 ) -> list[list[EngineSpec]]:
+    """Lanes of engines, profiled in order within a lane and concurrently across lanes."""
     if colocated or (paired and any(spec.shared_device is not None for spec in targets)):
         return [list(targets)]
     if paired:
@@ -79,6 +83,7 @@ def _pool_size(
     limits: dict[str, int] | None = None,
     targets: list[EngineSpec] | None = None,
 ) -> int:
+    """HTTP connections needed by the sweep at its largest decode cohort."""
     limits = limits or {}
     largest = max(
         (
@@ -163,6 +168,7 @@ def _pair_roles(
     switched: set[str] | None = None,
     key: EngineKey | None = None,
 ) -> Callable[[Role], Awaitable[None]]:
+    """Callback that places an engine and its peer in the roles of a sweep phase."""
     engine_key = key or EngineKey(cfg)
 
     async def serve_as(role: Role) -> None:
@@ -193,6 +199,7 @@ def _lane_worker(
     phases: Any,
     done: MutableSequence[str],
 ) -> int:
+    """Profile one lane in a worker process."""
     return asyncio.run(
         run(
             cfg,
@@ -210,6 +217,7 @@ def _lane_worker(
 
 
 def _stand_in(phases: Any) -> None:
+    """Take the place of a finished lane at the phase barrier."""
     with contextlib.suppress(threading.BrokenBarrierError):
         while True:
             phases.wait(PHASE_WAIT_S)
@@ -229,6 +237,7 @@ async def _run_lanes_apart(
     observation_timeout_s: float | None,
     activity: ToolActivity,
 ) -> int:
+    """Profile each lane in its own process and merge the results into the store."""
     loop = asyncio.get_running_loop()
     store.path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=store.path.parent) as folder:
@@ -323,6 +332,7 @@ async def run(
     no_router: bool = False,
     drain_checked: bool = False,
 ) -> int:
+    """Profile the selected engines and write their profiles and the sample sidecar."""
     activity = activity or ToolActivity("profiling")
     if observation_timeout_s is not None and (
         not math.isfinite(observation_timeout_s) or observation_timeout_s <= 0
@@ -543,6 +553,8 @@ def _used_engines(
 
 @dataclass
 class _Profiler:
+    """State of one sweep and the steps that profile one engine."""
+
     cfg: FleetConfig
     client: httpx.AsyncClient
     key: EngineKey
@@ -567,6 +579,7 @@ class _Profiler:
     done: MutableSequence[str]
 
     async def profile_engine(self, spec: EngineSpec, lane: list[EngineSpec]) -> None:
+        """Measure one engine and record its profile or its failure."""
         max_model_len, engine_sweep, engine_evidence = await self._engine_sweep(spec)
         colocation = self._colocation(spec)
         try:
@@ -779,6 +792,8 @@ class _Profiler:
 
 @dataclass
 class _Colocation:
+    """Shared-device neighbours and neighbour load of one target engine."""
+
     group: str | None = None
     members: list[EngineSpec] = field(default_factory=list)
     partner: EngineSpec | None = None
@@ -787,6 +802,8 @@ class _Colocation:
 
 
 class _KeptRoles:
+    """Context manager that restores the roles of the engines switched by the sweep."""
+
     def __init__(
         self,
         cfg: FleetConfig,
@@ -804,6 +821,7 @@ class _KeptRoles:
         self.error: str | None = None
 
     def control(self) -> httpx.AsyncClient:
+        """HTTP client for role control requests."""
         return self.key.client(timeout=self.cfg.health_timeout_s)
 
     async def __aenter__(self) -> _KeptRoles:

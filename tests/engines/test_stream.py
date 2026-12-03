@@ -1,3 +1,5 @@
+"""Tests for the parsing of engine SSE streams."""
+
 from __future__ import annotations
 
 import pytest
@@ -20,6 +22,7 @@ from narwhal.engines.stream import (
 
 
 async def chunks(*parts: bytes):
+    """Byte stream of the parts."""
     for part in parts:
         yield part
 

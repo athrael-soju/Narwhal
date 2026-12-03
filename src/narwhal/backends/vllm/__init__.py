@@ -1,3 +1,5 @@
+"""The vLLM engine backend."""
+
 from __future__ import annotations
 
 from importlib import resources
@@ -17,6 +19,8 @@ if TYPE_CHECKING:
 
 
 class VllmFabric(FabricLifecycle):
+    """Peer release schedule and dual-stack bind of the NIXL fabric."""
+
     release_after_s = (65.0, 125.0, 245.0, 485.0, 965.0, 1925.0, 3845.0)
     release_retry_s = 5.0
     fabric_dual_stack = True
@@ -29,6 +33,7 @@ def _launcher() -> EngineLauncher:
 
 
 def backend() -> EngineBackend:
+    """Build the vLLM backend."""
     return EngineBackend(
         name="vllm",
         label="vLLM",

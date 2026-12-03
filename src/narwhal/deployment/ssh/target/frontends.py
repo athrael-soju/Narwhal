@@ -1,3 +1,5 @@
+"""Load balancer and monitoring stages of an SSH deployment."""
+
 from __future__ import annotations
 
 import shlex
@@ -26,10 +28,13 @@ if TYPE_CHECKING:
 
 
 class Frontends:
+    """Stage actions and live probes of the load balancer and the monitoring stack."""
+
     def __init__(self, deployment: Deployment) -> None:
         self.deployment = deployment
 
     def load_balancer(self, context: StageContext) -> Outcome:
+        """Start HAProxy in front of the router pair and check that it serves."""
         routers = pair(self.deployment.env)
         host = self.deployment.owner("load-balancer")
         env, remote_dir, _ = self.deployment.package_of(context)
@@ -106,6 +111,7 @@ class Frontends:
         )
 
     def monitoring(self, context: StageContext) -> Outcome:
+        """Start the monitoring stack on the host of the primary router."""
         from ....observability.stack.start.stack import PROJECT_LABEL, project_name
 
         values = settings(self.deployment.env)
@@ -167,6 +173,7 @@ class Frontends:
         return Outcome({"monitoring_identity": identity}, ())
 
     def balancer_running(self, instance: str, recorded: Any) -> Any:
+        """Recorded load balancer identity when its container still runs."""
         return self.deployment.engine_stages.container_state(
             self.deployment.live_ssh(),
             self.deployment.host(recorded["host"]),
@@ -175,6 +182,7 @@ class Frontends:
         )
 
     def monitoring_running(self, instance: str, recorded: Any) -> Any:
+        """Recorded monitoring identity when every container still runs."""
         containers = " ".join(shlex.quote(cid) for cid in recorded["containers"].values())
         output = self.deployment.live_ssh().run(
             self.deployment.host(recorded["host"]),

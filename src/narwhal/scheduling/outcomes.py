@@ -1,3 +1,5 @@
+"""Bounded history of SLO outcomes."""
+
 from __future__ import annotations
 
 import math
@@ -5,6 +7,8 @@ from collections.abc import Callable
 
 
 class OutcomeWindow:
+    """Bucketed counts of the requests that met the TTFT and TPOT targets."""
+
     def __init__(self, clock: Callable[[], float], bucket_s: float, retained_s: float) -> None:
         self._clock = clock
         if not (math.isfinite(bucket_s) and bucket_s > 0):
@@ -19,6 +23,7 @@ class OutcomeWindow:
         self.pruned_outcomes = 0
 
     def note_outcome(self, ttft_ok: bool, tpot_ok: bool, *, at: float | None = None) -> None:
+        """Record whether one finished request met its TTFT and TPOT targets."""
         now = self._clock() if at is None else at
         index = math.floor(now / self.bucket_s)
         bucket = self.buckets.get(index)
@@ -38,6 +43,7 @@ class OutcomeWindow:
             self.pruned_outcomes += self.buckets.pop(index)[2]
 
     def outcome_counts(self, since_s: float) -> tuple[int, int, int]:
+        """TTFT passes, TPOT passes and total outcomes since a time."""
         start = math.floor(since_s / self.bucket_s)
         ttft_ok = tpot_ok = total = 0
         for index, bucket in self.buckets.items():
@@ -48,6 +54,7 @@ class OutcomeWindow:
         return ttft_ok, tpot_ok, total
 
     def outcome_summary(self) -> dict[str, int | float]:
+        """Size and coverage of the retained outcome history."""
         outcomes = sum(bucket[2] for bucket in self.buckets.values())
         covered_s = 0.0
         if self.buckets:

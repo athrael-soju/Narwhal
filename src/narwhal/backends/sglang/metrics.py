@@ -1,3 +1,5 @@
+"""Metrics of the SGLang server."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -13,6 +15,8 @@ _RUNNING = Series("sglang:num_running_reqs")
 
 
 class SglangMetrics(EngineMetrics):
+    """Metric names and dashboard queries of the SGLang server."""
+
     transfer_series: ClassVar[str | None] = TRANSFER_SERIES
     kv_capacity_series = Series("sglang:max_total_num_tokens")
     block_tokens_series = Series("sglang:page_size")
@@ -40,10 +44,12 @@ class SglangMetrics(EngineMetrics):
     }
 
     def prefix_cache_hits(self, metrics: str) -> int | None:
+        """Total cached prompt tokens, or zero for a running engine that reports none yet."""
         hits = super().prefix_cache_hits(metrics)
         if hits is not None:
             return hits
         return 0 if _RUNNING.values(parse(metrics)) else None
 
     def transfer_samples(self, samples: list[Sample]) -> list[Sample]:
+        """Samples of the stage that transfers KV to the decode engine."""
         return [s for s in samples if s.labels.get("stage") == TRANSFER_STAGE]

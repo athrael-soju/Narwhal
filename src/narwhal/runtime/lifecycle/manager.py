@@ -1,3 +1,5 @@
+"""Drain, restart wave and readmission state of the engines."""
+
 from __future__ import annotations
 
 import asyncio
@@ -20,11 +22,15 @@ HELD_REASON_MAX = 300
 
 @dataclass
 class RecoveryRetry:
+    """Attempt count and next due time of an automatic readmission retry."""
+
     attempts: int
     due_at: float
 
 
 class LifecycleManager:
+    """Drain records, restart waves and process identities of the engines of a fleet."""
+
     def __init__(self, router: NarwhalRouter) -> None:
         self.router = router
         self.records: dict[str, DrainRecord] = {}
@@ -42,6 +48,7 @@ class LifecycleManager:
     def begin(
         self, engines: list[str], *, wave: bool, deadline_s: float, restart: bool = True
     ) -> bool:
+        """Start draining one engine or the whole wave, and return whether a new drain started."""
         ids = list(dict.fromkeys(engines))
         if self.router.cfg.engine_restart_policy == "whole_wave" and not wave:
             raise LifecycleError("engine_restart_policy requires a whole-wave drain")
@@ -110,12 +117,14 @@ class LifecycleManager:
             self.membership_counts.leaves["cancelled"] += 1
 
     def forget(self, iid: str) -> None:
+        """Drop the lifecycle state of an engine that left the membership."""
         self.records.pop(iid, None)
         self.process_starts.pop(iid, None)
         self.retries.pop(iid, None)
         self.relaunch.discard(iid)
 
     def held_out(self) -> dict[str, str]:
+        """Engines out of service, each with the reason."""
         held = {}
         for iid in self.router.membership.ids:
             record = self.records.get(iid)
@@ -129,6 +138,7 @@ class LifecycleManager:
         return held
 
     def recovery_held(self, iid: str) -> bool:
+        """Whether an ejected engine is blocked after a failed recovery validation."""
         record = self.records.get(iid)
         return (
             record is not None
@@ -139,11 +149,13 @@ class LifecycleManager:
         )
 
     def retry_later(self, iid: str) -> float:
+        """Seconds until the next automatic readmission retry of an engine."""
         now = self.router._clock()
         retry = self.retries.setdefault(iid, RecoveryRetry(0, now + RECOVERY_RETRY_S[0]))
         return max(0.0, retry.due_at - now)
 
     def due_retries(self) -> list[str]:
+        """Engines whose automatic readmission retry is due."""
         now = self.router._clock()
         for iid in list(self.retries):
             if not self.recovery_held(iid):
@@ -163,6 +175,7 @@ class LifecycleManager:
         return due
 
     def record_old_identity(self, iid: str, process_start: float | None, error: str = "") -> None:
+        """Record the process start of a draining engine, or block the drain when it is unknown."""
         record = self.records[iid]
         if process_start is None:
             record.state = "blocked"
@@ -184,6 +197,7 @@ class LifecycleManager:
     def bind_drain_identities(
         self, capture: list[str], starts: dict[str, float], failures: dict[str, str]
     ) -> dict[str, str]:
+        """Record the process starts captured for a drain and return the remaining failures."""
         remaining = dict(failures)
         for iid in capture:
             start = starts.get(iid)
@@ -195,6 +209,7 @@ class LifecycleManager:
         return remaining
 
     def start_recovery_validation(self, engines: list[str], *, wave: bool = False) -> bool:
+        """Mark ejected engines as validating, and return whether validation may start."""
         if self.router.cfg.engine_restart_policy == "whole_wave":
             self.require_restart_wave("engine recovery requires a managed whole-wave restart")
             return False
@@ -237,6 +252,7 @@ class LifecycleManager:
         return True
 
     def require_restart_wave(self, reason: str, *, reset: bool = False) -> None:
+        """Block the fleet until every engine restarts in one wave."""
         if self.wave_id and not reset:
             return
         now = time.time()
@@ -257,6 +273,7 @@ class LifecycleManager:
         self._emit("restart_required", wave_id=self.wave_id, reason=reason)
 
     def check_readmission(self, engines: list[str], *, wave: bool) -> None:
+        """Reject a readmission request that does not match the active wave."""
         if wave:
             expected = {
                 iid for iid, record in self.records.items() if record.wave_id == self.wave_id
@@ -273,6 +290,7 @@ class LifecycleManager:
             raise LifecycleError("readmission must name exactly one engine")
 
     def mark_validating(self, engines: list[str]) -> None:
+        """Move drained engines to validating, or reject the request for any other state."""
         self.refresh()
         for iid in engines:
             record = self.records.get(iid)
@@ -291,6 +309,7 @@ class LifecycleManager:
             self._emit("validation_started", iid=iid, wave_id=record.wave_id)
 
     def validation_failed(self, outcome: ValidationOutcome) -> None:
+        """Block the validating engines with the failures of the outcome."""
         for iid, record in self.records.items():
             if record.state != "validating":
                 continue
@@ -310,6 +329,7 @@ class LifecycleManager:
             )
 
     def readmitted(self, engines: list[str], outcome: ValidationOutcome) -> None:
+        """Return validated engines to service and close the wave once all are active."""
         engines = [iid for iid in engines if iid in self.records and iid in self.router.membership]
         for iid in engines:
             record = self.records[iid]
@@ -342,6 +362,7 @@ class LifecycleManager:
         self.router.scheduler.refresh_floor_state()
 
     def refresh(self) -> None:
+        """Mark each finished or overdue drain, and report a wave that is ready to stop."""
         now = time.time()
         for iid, record in self.records.items():
             if record.state not in {"draining", "deadline_exceeded"}:
@@ -372,9 +393,11 @@ class LifecycleManager:
                 )
 
     def document(self, *, error: str = "") -> dict[str, Any]:
+        """Versioned lifecycle document served by the lifecycle route."""
         return versioned(LIFECYCLE, {**self.view(), "error": error})
 
     def view(self) -> dict[str, Any]:
+        """Lifecycle state of the router, the wave and every engine."""
         from ..standby import controls_fleet, ready
 
         self.refresh()
@@ -435,6 +458,7 @@ class LifecycleManager:
         }
 
     def handoff(self) -> dict[str, Any]:
+        """Lifecycle state carried in the handoff document."""
         self.refresh()
         return {
             "wave_id": self.wave_id,
@@ -448,6 +472,7 @@ class LifecycleManager:
         }
 
     def restore(self, payload: Any) -> None:
+        """Replace the lifecycle state with the validated state of a handoff."""
         if not isinstance(payload, dict):
             raise LifecycleError("handoff lifecycle state must be an object")
         policy = payload.get("engine_restart_policy")

@@ -1,3 +1,5 @@
+"""Tests for the host checks of ports, addresses, clocks and Docker."""
+
 from __future__ import annotations
 
 import json
@@ -33,11 +35,13 @@ CONTAINER = "f" * 64
 
 
 def node(env, name):
+    """Host of the fleet with the given ID."""
     return next(host for host in derive_hosts(env) if host.id == name)
 
 
 @pytest.fixture
 def check(env, tmp_path, answer, round_trip):
+    """Function that inspects a host from the files returned by its check script."""
 
     def inspect(files=None, *, host="node-1", fleet=None, own=None, asks=None):
         fleet = fleet or env

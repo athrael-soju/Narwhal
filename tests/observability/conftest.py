@@ -1,3 +1,5 @@
+"""Fixtures for the observability tests: router state, fake stack, fake HTTP GET and fake clock."""
+
 from __future__ import annotations
 
 import json
@@ -21,6 +23,7 @@ ROUTER = "http://10.0.0.1:8000"
 
 @pytest.fixture
 def router_state() -> dict[str, Any]:
+    """Smallest router state that the metrics renderer accepts."""
     admission = ("inflight", "limit", "loop_lag_s", "sizing_delay_s", "saturation_threshold_s")
     return {
         "outcome_reasons": {"expired": {}, "refused": {}, "rejected": {}, "failed": {}},
@@ -30,6 +33,7 @@ def router_state() -> dict[str, Any]:
 
 @pytest.fixture
 def make_container() -> Callable[..., Container]:
+    """Builder for running Prometheus containers."""
 
     def build(**changes: Any) -> Container:
         fields = {
@@ -46,34 +50,44 @@ def make_container() -> Callable[..., Container]:
 
 @dataclass
 class FakeStack:
+    """Fake stack that records its calls and replays scripted container readings."""
+
     containers: dict[str, list[Container | None]] = field(default_factory=dict)
     protected: int = 0
     calls: list[str] = field(default_factory=list)
 
     def retire_others(self) -> None:
+        """Record the call."""
         self.calls.append("retire_others")
 
     def up(self) -> None:
+        """Record the call."""
         self.calls.append("up")
 
     def container(self, service: str) -> Container | None:
+        """Next scripted reading of a service container, with the last reading repeated."""
         readings = self.containers.get(service, [None])
         return readings.pop(0) if len(readings) > 1 else readings[0]
 
     def protect_grafana(self) -> None:
+        """Count the call."""
         self.protected += 1
 
     def grafana_headers(self) -> dict[str, str]:
+        """Fixed authorization header."""
         return {"Authorization": "Basic test"}
 
 
 @pytest.fixture
 def stack(make_container) -> FakeStack:
+    """Fake stack with a running Prometheus container and a running Grafana container."""
     grafana = make_container(cid="b" * 64, image=GRAFANA_IMAGE, listener="127.0.0.1:3000")
     return FakeStack({"prometheus": [make_container()], "grafana": [grafana]})
 
 
 class FakeGet:
+    """Fake HTTP GET that answers a URL from the longest route prefix that matches it."""
+
     def __init__(self, routes: dict[str, Any]) -> None:
         self.routes = routes
         self.urls: list[str] = []
@@ -94,6 +108,7 @@ class FakeGet:
 
 @pytest.fixture
 def dashboard_document() -> Callable[..., dict[str, Any]]:
+    """Builder for dashboard documents that pass the dashboard contract by default."""
 
     def build(router: dict[str, Any] | None = None, expr: str = 'up{instance=~"$router"}'):
         variable = {"name": "router", "includeAll": True, "allValue": ".*"}
@@ -111,6 +126,7 @@ def dashboard_document() -> Callable[..., dict[str, Any]]:
 
 @pytest.fixture
 def healthy_services(dashboard_document) -> dict[str, Any]:
+    """Routes of a healthy Prometheus, Grafana and image renderer."""
     return {
         f"{PROMETHEUS}/-/ready": (200, "Prometheus Server is Ready."),
         f"{PROMETHEUS}/api/v1/status/buildinfo": (200, {"data": {"version": "3.16.0"}}),
@@ -126,6 +142,7 @@ def healthy_services(dashboard_document) -> dict[str, Any]:
 
 @pytest.fixture
 def collection() -> dict[str, Any]:
+    """Routes of a Prometheus that scrapes one ready router and one engine."""
     router = {"scrapePool": "narwhal-router", "scrapeUrl": f"{ROUTER}/metrics", "health": "up"}
     engine = {"scrapePool": "engines", "scrapeUrl": "http://10.0.1.1:8000/metrics"}
     engine |= {"health": "up", "labels": {"iid": "e0"}}
@@ -142,15 +159,19 @@ def collection() -> dict[str, Any]:
 
 @pytest.fixture
 def fake_get() -> type[FakeGet]:
+    """Class of the fake HTTP GET."""
     return FakeGet
 
 
 @pytest.fixture
 def single_router() -> TargetContract:
+    """Target contract of a single router."""
     return load_contract([ROUTER])
 
 
 class Clock:
+    """Fake monotonic clock, advanced by its sleep."""
+
     def __init__(self) -> None:
         self.now = 0.0
 
@@ -158,9 +179,11 @@ class Clock:
         return self.now
 
     def sleep(self, seconds: float) -> None:
+        """Move the clock forward."""
         self.now += seconds
 
 
 @pytest.fixture
 def clock() -> Clock:
+    """Fake clock at t=0 s."""
     return Clock()

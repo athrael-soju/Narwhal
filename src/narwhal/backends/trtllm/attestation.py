@@ -1,3 +1,5 @@
+"""Attestation captures and contract evidence of a TensorRT-LLM engine."""
+
 from __future__ import annotations
 
 import json
@@ -18,6 +20,7 @@ LAUNCH_VARYING_FLAGS = frozenset(("--host", "--port", "--served_model_name", "--
 
 
 def server_fields(client: httpx.Client, base: str, checked: dict) -> dict[str, Any]:
+    """Version and cache settings reported by the live engine."""
     version = client.get(f"{base}{VERSION_PATH}")
     version.raise_for_status()
     info = client.get(f"{base}{SERVER_INFO_PATH}")
@@ -32,15 +35,18 @@ def server_fields(client: httpx.Client, base: str, checked: dict) -> dict[str, A
 
 
 def capture_server(run: Path, out: Path) -> Path:
+    """Record the version and cache settings of the live engine."""
     return evidence.capture_server(run, out, server_fields)
 
 
 def attestation_captures(context: CaptureContext) -> list[Capture]:
+    """Captures that an attestation of a TensorRT-LLM engine needs."""
     run, attempt = context.run, context.attempt
     return [Capture("server-info", "server-info.json", lambda: capture_server(run, attempt))]
 
 
 def attestation_evidence(context: AttestationContext) -> AttestationEvidence:
+    """Contract fields of a TensorRT-LLM engine with the capture that backs each."""
     run, plan = context.run, context.plan
     server_path, server = evidence.recorded_server(context)
     config = json.loads(plan["config_files"][CONFIG_FILE])

@@ -1,3 +1,5 @@
+"""Tests for the engine, import and standalone module boundaries of the narwhal package."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -9,6 +11,7 @@ from tools.maintenance.check_boundary import STANDALONE, main, violations
 
 @pytest.fixture
 def package(tmp_path):
+    """Function that writes a narwhal package with the standalone modules and the given modules."""
 
     def write(modules: dict[str, str]) -> Path:
         source = tmp_path / "narwhal"

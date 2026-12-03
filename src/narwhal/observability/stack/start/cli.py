@@ -1,3 +1,5 @@
+"""Command that starts the monitoring stack and waits for it to collect."""
+
 from __future__ import annotations
 
 import argparse
@@ -38,6 +40,7 @@ def start(
     timeout_s: float = DEFAULT_READY_TIMEOUT_S,
     target_writer: Callable[[TargetContract, str | None], None] = stage_artifacts,
 ) -> dict[str, Container]:
+    """Start the stack, wait for its services and its target collection, and report each service."""
     services = configured_services(env)
     tools = tool_target(env)
     stack.retire_others()
@@ -58,6 +61,7 @@ def start(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run the command that starts the monitoring stack."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "--ready-timeout",

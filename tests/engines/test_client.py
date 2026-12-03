@@ -1,3 +1,5 @@
+"""Tests for the prefill, decode, tokenize, health and probe requests of the engine client."""
+
 from __future__ import annotations
 
 import json
@@ -36,14 +38,17 @@ PARAMS = {"remote_engine_id": "p0", "remote_block_ids": [1, 2]}
 
 
 def handoff(producer: str = "http://p0:8000") -> PrefillResult:
+    """Prefill result of a NIXL handoff from a producer."""
     return PrefillResult("nixl", producer, "/v1/completions", None, json.dumps(PARAMS))
 
 
 async def events(stream) -> list[Any]:
+    """Data or line of every event in a decode stream."""
     return [event.data or event.line async for batch in stream for event in batch]
 
 
 def is_stream(sent) -> bool:
+    """Whether a request sent to the fake engine asks for a stream."""
     return sent.body.get("stream") is True
 
 
@@ -300,6 +305,7 @@ async def test_a_concurrent_prefill_failure_fails_the_decode_with_its_error(make
 
 
 def completions(prefill: httpx.Response, decode: bytes) -> httpx.MockTransport:
+    """Mock transport that answers the prefill and the decode leg of a probe."""
 
     def answer(request: httpx.Request) -> httpx.Response:
         if json.loads(request.content)["stream"]:
@@ -401,16 +407,20 @@ async def test_an_untrusted_engine_receives_no_key(make_client, engine):
 
 
 class SlotConnector(NixlConnector):
+    """Staged connector that claims a slot from the engine and records each release."""
+
     staged: ClassVar[bool] = True
 
     def __init__(self) -> None:
         self.released: list[tuple[str, Any]] = []
 
     async def claim(self, calls, url, phase):
+        """Claim the slot named by the engine."""
         reply = await calls.post(url, "/slots", {"phase": phase}, timeout_s=1.0)
         return {"slot": reply["slot"]}
 
     def release(self, url, phase, seat):
+        """Record the released slot."""
         self.released.append((phase, seat["slot"]))
 
 

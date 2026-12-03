@@ -1,3 +1,5 @@
+"""Tests for stage graph validation, rerun rules and the deploy graph."""
+
 from __future__ import annotations
 
 from dataclasses import replace
@@ -24,10 +26,12 @@ GROUP = Relation("group", "H", "G", "the host's group")
 
 
 def stage(name: str, scope: str, after: tuple[str, ...] = (), **fields: object) -> Stage:
+    """Stage with a title and page derived from its name."""
     return Stage(name, scope, name.title(), f"page.md#{name}", after, **fields)
 
 
 def fact(name: str, kind: str, scope: str, *reruns: Rerun, **fields: object) -> Fact:
+    """Fact with a change and digest text derived from its name."""
     return Fact(name, kind, scope, f"{name} change", f"{name} digest", reruns, **fields)
 
 
@@ -50,14 +54,17 @@ def graph(
     relations: tuple[Relation, ...] = (GROUP,),
     scopes: tuple[Scope, ...] = (W, H, G),
 ) -> StageGraph:
+    """Stage graph of the base stages and facts, or of the replacements given."""
     return StageGraph(scopes, relations, stages, facts)
 
 
 def with_stage(index: int, **fields: object) -> tuple[Stage, ...]:
+    """Base stages with the fields of one stage replaced."""
     return tuple(replace(s, **fields) if i == index else s for i, s in enumerate(BASE_STAGES))
 
 
 def with_fact(index: int, **fields: object) -> tuple[Fact, ...]:
+    """Base facts with the fields of one fact replaced."""
     return tuple(replace(f, **fields) if i == index else f for i, f in enumerate(BASE_FACTS))
 
 
@@ -211,6 +218,7 @@ def test_document_lists_every_part_of_the_graph():
 
 
 def rerun_cells(table: str) -> dict[str, str]:
+    """Last cell of each Markdown table row, by the first cell."""
     rows = [line.split(" | ") for line in table.splitlines() if line.endswith(" |")]
     return {row[0].removeprefix("| "): row[-1].removesuffix(" |") for row in rows}
 

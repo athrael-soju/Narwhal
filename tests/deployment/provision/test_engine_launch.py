@@ -1,3 +1,5 @@
+"""Tests for the validation and adjustment of engine launch records."""
+
 from __future__ import annotations
 
 import json
@@ -123,6 +125,7 @@ def test_load_launches_refuses_a_missing_launch_file(tmp_path):
 
 
 def selected(**entries):
+    """Validated launch records of the given entries."""
     document = launch_document(**entries)
     return {role: selected_launch(document, role, {}) for role in entries}
 
@@ -143,6 +146,7 @@ def test_expose_colocated_gpus_lists_each_peers_gpus_after_the_engines_own():
 
 
 def nvlinked(peers):
+    """Launch records of two CUDA engines with the given NVLink peers."""
     runtime = {"backend": "sglang", "environment": {}}
     return {
         role: {

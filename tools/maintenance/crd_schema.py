@@ -1,3 +1,5 @@
+"""Generator of the NarwhalFleet CRD, the Helm templates and the dashboard in the narwhal chart."""
+
 from __future__ import annotations
 
 import argparse
@@ -35,12 +37,14 @@ _RESERVED = {"y", "n", "yes", "no", "on", "off", "true", "false", "null"}
 
 
 def _key(key: str) -> str:
+    """YAML form of a mapping key, quoted when YAML would read it as another type."""
     if _PLAIN_KEY.fullmatch(key) and key.lower() not in _RESERVED:
         return key
     return json.dumps(key)
 
 
 def _scalar(value: Any) -> str:
+    """YAML form of a scalar or an empty collection."""
     if value is True:
         return "true"
     if value is False:
@@ -57,6 +61,7 @@ def _scalar(value: Any) -> str:
 
 
 def yaml_lines(value: Any, indent: int = 0) -> list[str]:
+    """Block-style YAML lines of a value."""
     pad = " " * indent
     lines: list[str] = []
     if isinstance(value, dict) and value:
@@ -80,10 +85,12 @@ def yaml_lines(value: Any, indent: int = 0) -> list[str]:
 
 
 def crd_template() -> str:
+    """NarwhalFleet CRD file of the chart."""
     return "\n".join([CRD_HEADER, *yaml_lines(fleet_resource_crd.crd())]) + "\n"
 
 
 def group_template() -> str:
+    """Helm template that defines the API group of the NarwhalFleet resource."""
     return (
         f"{HEADER}\n"
         "{{/* The API group of the NarwhalFleet resource, and of every label and annotation "
@@ -93,10 +100,12 @@ def group_template() -> str:
 
 
 def _define(name: str, value: str) -> str:
+    """Helm named template that holds one value."""
     return f'{{{{- define "{name}" -}}}}{value}{{{{- end -}}}}'
 
 
 def fleet_template() -> str:
+    """Helm template that defines the fleet resource names and the admission rule values."""
     patterns = {
         "narwhal.fleet.hostPathRefused": fleet_resource_patterns.HOST_PATH_REFUSED,
         "narwhal.fleet.normalisedPath": fleet_resource_patterns.NORMALISED,
@@ -142,12 +151,14 @@ FILES: dict[Path, Callable[[], str]] = {
 
 
 def stale() -> list[Path]:
+    """Generated chart files that differ from their source."""
     return [
         path for path, render in FILES.items() if not path.is_file() or path.read_text() != render()
     ]
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Write the stale chart files, or report them with --check."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "--check", action="store_true", help="exit 1 when a file differs, and change nothing"

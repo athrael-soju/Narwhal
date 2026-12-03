@@ -1,3 +1,5 @@
+"""Serving exceptions, outcome reasons and error responses."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -11,18 +13,26 @@ from .admission import PlacementRefused, QueueExpired
 
 
 class RequestExpired(Exception):
+    """Expiry of the original request deadline."""
+
     pass
 
 
 class NoEngine(Exception):
+    """Lack of a schedulable engine for a request."""
+
     pass
 
 
 class RouterHeld(Exception):
+    """Hold on placement while the router is not ready."""
+
     pass
 
 
 class ResponseLimitExceeded(ValueError):
+    """Response larger than the configured limit."""
+
     pass
 
 
@@ -78,6 +88,7 @@ def error_response(
     headers: dict[str, str] | None = None,
     **fields: Any,
 ) -> JSONResponse:
+    """JSON error response for a registered status and error type."""
     if (status, error_type) not in ERROR_RESPONSES:
         raise ValueError(f"unregistered error response: HTTP {status} {error_type}")
     return JSONResponse(
@@ -88,6 +99,7 @@ def error_response(
 
 
 def failure_reason(exc: BaseException, *, deadline_passed: bool) -> str:
+    """Outcome reason of the exception that ended a request or an attempt."""
     if isinstance(exc, RequestExpired):
         return "deadline"
     if isinstance(exc, QueueExpired):

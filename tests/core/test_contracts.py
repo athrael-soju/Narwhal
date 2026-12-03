@@ -1,3 +1,5 @@
+"""Tests for the contract manifest, versioned documents and document validation."""
+
 from __future__ import annotations
 
 import json
@@ -43,6 +45,7 @@ DOCUMENTED = [
 
 @pytest.fixture
 def migrating(monkeypatch: pytest.MonkeyPatch) -> str:
+    """Contract at version 3 that also reads versions 1 and 2."""
     monkeypatch.setitem(CONTRACTS, "migrating", Contract("narwhal.migrating", 3, older=(1, 2)))
     return "migrating"
 

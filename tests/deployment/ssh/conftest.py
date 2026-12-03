@@ -1,3 +1,5 @@
+"""Fixtures for the SSH deployment tests: fleet environments, run records and fake SSH answers."""
+
 from __future__ import annotations
 
 import base64
@@ -24,6 +26,7 @@ IMAGE = "ghcr.io/example/engine@sha256:" + "3" * 64
 
 @pytest.fixture(scope="session", autouse=True)
 def warm_caches() -> None:
+    """Deploy command, engine backends and source digest loaded once for the session."""
     importlib.import_module("narwhal.deployment.cli")
     for name in backends.names():
         backends.load(name)
@@ -32,16 +35,19 @@ def warm_caches() -> None:
 
 @pytest.fixture(autouse=True)
 def no_disk_sync(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Disk syncs turned off for the test."""
     monkeypatch.setattr(os, "fsync", lambda descriptor: None)
 
 
 @pytest.fixture
 def run_id() -> str:
+    """ID of the test run."""
     return RUN_ID
 
 
 @pytest.fixture
 def trial_file(tmp_path: Path) -> Callable[..., Any]:
+    """Function that writes a valid trial file with the given fields changed."""
 
     def write(**fields: Any) -> Any:
         document = {
@@ -66,6 +72,7 @@ def trial_file(tmp_path: Path) -> Callable[..., Any]:
 
 @pytest.fixture
 def known_hosts(tmp_path: Path) -> Path:
+    """Known-hosts file with the key of host-a."""
     path = tmp_path / "ssh.known_hosts"
     path.write_text("host-a ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA\n")
     return path
@@ -73,6 +80,7 @@ def known_hosts(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def env(known_hosts: Path) -> dict[str, str]:
+    """Fleet environment of two engine hosts with one router."""
     return {
         "NARWHAL_FLEET_NAME": "first-fleet",
         "NARWHAL_SSH_KNOWN_HOSTS": str(known_hosts),
@@ -116,6 +124,7 @@ def env(known_hosts: Path) -> dict[str, str]:
 
 @pytest.fixture
 def paired_env(env: dict[str, str]) -> dict[str, str]:
+    """Fleet environment with a standby router, a load balancer and a witness."""
     return {
         **env,
         "NARWHAL_STANDBY_ROUTER_SSH": "deploy@host-c",
@@ -128,6 +137,7 @@ def paired_env(env: dict[str, str]) -> dict[str, str]:
 
 @pytest.fixture
 def listing() -> Callable[[Mapping[str, str]], str]:
+    """Function that encodes files as the host check script prints them."""
 
     def encode(files: Mapping[str, str]) -> str:
         return "".join(
@@ -138,6 +148,7 @@ def listing() -> Callable[[Mapping[str, str]], str]:
     return encode
 
 
+# Files printed by the host check script on a host with Docker, no listeners and one address.
 HEALTHY = {
     "info.status": "0\n",
     "info": '["name=seccomp,profile=builtin"]\n',
@@ -152,6 +163,7 @@ HEALTHY = {
 
 @pytest.fixture
 def round_trip(listing: Callable[[Mapping[str, str]], str]) -> Callable[..., str]:
+    """Function that encodes the files of a healthy host with the given files changed."""
 
     def encode(files: Mapping[str, str | None] | None = None) -> str:
         given = {**HEALTHY, **(files or {})}
@@ -162,6 +174,7 @@ def round_trip(listing: Callable[[Mapping[str, str]], str]) -> Callable[..., str
 
 @pytest.fixture
 def answer(fp: Any) -> Callable[..., None]:
+    """Function that registers the output of the next matching ssh command."""
 
     def register(
         stdout: str = "",
@@ -225,11 +238,13 @@ def _entry(
 
 @pytest.fixture
 def entry() -> Callable[..., dict[str, Any]]:
+    """Function that builds the run record entry of a stage."""
     return _entry
 
 
 @pytest.fixture
 def write_record(tmp_path: Path) -> Callable[..., Path]:
+    """Function that writes a run record with the given stage entries."""
 
     def write(
         *entries: dict[str, Any],
@@ -301,6 +316,7 @@ spec:
 
 
 def pinned(reference: str, fill: str) -> release_manifest.Image:
+    """Release image pinned to a digest of one repeated hex digit."""
     repository = reference.split("@")[0]
     digest = "sha256:" + fill * 64
     platform = release_manifest.Platform("sha256:" + "e" * 64, digest)
@@ -309,6 +325,7 @@ def pinned(reference: str, fill: str) -> release_manifest.Image:
 
 @pytest.fixture
 def manifest() -> release_manifest.Manifest:
+    """Release manifest 1.0.0 with the built, upstream and vLLM engine images."""
     images = {
         name: pinned(f"ghcr.io/example/{name}", str(index))
         for index, name in enumerate(release_manifest.BUILT, start=4)
@@ -336,6 +353,7 @@ def fleet_file(
     manifest: release_manifest.Manifest,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Path:
+    """Fleet file of the two-host fleet with its secrets and release manifest."""
     monkeypatch.chdir(tmp_path)
     data = manifest.encode()
     (tmp_path / "manifest.json").write_bytes(data)
@@ -350,6 +368,7 @@ def fleet_file(
 
 @pytest.fixture
 def deploy(capsys: pytest.CaptureFixture[str]) -> Callable[..., tuple[int, dict[str, Any]]]:
+    """Function that runs narwhal deploy in JSON mode and returns its status and result."""
 
     def run(*argv: str) -> tuple[int, dict[str, Any]]:
         status = command.main(["deploy", *argv, "--format", "json"])

@@ -1,3 +1,5 @@
+"""Router drain check for the engines used by a sweep."""
+
 from __future__ import annotations
 
 import asyncio
@@ -12,6 +14,7 @@ from ...contracts import LIFECYCLE, MEMBERSHIP, validate_document
 
 
 async def _endpoints(url: str, timeout_s: float) -> set[tuple[str, int]]:
+    """Host and resolved addresses of a URL, each with its port."""
     parsed = httpx.URL(url)
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     named = {(parsed.host, port)}
@@ -52,6 +55,7 @@ def _refusal(response: httpx.Response) -> str:
 
 
 def _held(record: Mapping[str, Any]) -> bool:
+    """Whether a lifecycle record shows an engine drained, or blocked and idle."""
     resident = record.get("resident")
     idle = isinstance(resident, Mapping) and not any(resident.values())
     if record.get("state") == "drained":
@@ -73,6 +77,7 @@ async def refuse_undrained(
     colocated: bool = False,
     action: str = "switch",
 ) -> None:
+    """Raise RuntimeError when the router still serves an engine used by the sweep."""
     base = router_url.rstrip("/")
     async with httpx.AsyncClient(timeout=timeout_s) as client:
         membership = await _document(client, f"{base}/narwhal/engines", MEMBERSHIP)

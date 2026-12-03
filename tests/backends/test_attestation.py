@@ -1,3 +1,5 @@
+"""Tests for the attestation captures and contract evidence of each backend."""
+
 from __future__ import annotations
 
 import json
@@ -31,10 +33,12 @@ VLLM_FILES = {
 
 
 def launcher(name):
+    """Launcher of a backend."""
     return load(name).engine_launcher()
 
 
 def layout_rank(rank, kind="FullAttentionSpec"):
+    """Cache layout of one rank with a single layer kind."""
     return {"rank": rank, "kv_cache_layout": "LBHNC", "layers": [{"kind": kind}]}
 
 
@@ -43,6 +47,7 @@ PULL = "v.NixlPullConnector"
 
 
 def vllm_records():
+    """Capture records of a vLLM engine bound to the test plan."""
     bound = {"plan_sha256": PLAN_HASH, "image": "engine:1"}
     process = {"plan_sha256": PLAN_HASH, "process": PROCESS}
     return {
@@ -58,6 +63,7 @@ def vllm_records():
 
 @pytest.fixture
 def vllm_attempt(tmp_path):
+    """Function that writes the vLLM captures and returns their attestation context."""
 
     def write(changes=None, args=()):
         records = vllm_records()
@@ -167,6 +173,7 @@ def test_vllm_evidence_requires_a_resolved_attention_backend(vllm_attempt):
 
 
 def captures(name, tmp_path, backend):
+    """Attestation captures of a backend by name."""
     context = CaptureContext(tmp_path / "run", tmp_path / "attempt", {"backend": backend})
     return {capture.name: capture for capture in launcher(name).attestation_captures(context)}
 
@@ -235,6 +242,7 @@ def test_pod_check_connectors_reads_the_pods_successful_checks_of_the_plan(tmp_p
 
 
 def engine_http(routes):
+    """HTTP client that answers engine paths from a table."""
     return httpx.Client(
         transport=httpx.MockTransport(lambda r: httpx.Response(200, json=routes[r.url.path]))
     )
@@ -254,6 +262,7 @@ SGLANG_INFO = {
 
 
 def server_fields(name, routes, version):
+    """Server fields that a backend reads from a live engine."""
     with engine_http(routes) as client:
         return launcher(name).attestation.server_fields(
             client, "http://e0", {"engine_version": version}
@@ -298,6 +307,7 @@ def test_launcher_backends_capture_one_server_record(tmp_path, name):
 
 
 def container_context(tmp_path, server, plan):
+    """Attestation context of a container engine with its server record."""
     run, attempt = tmp_path / "run", tmp_path / "attempt"
     for directory in (run, attempt):
         directory.mkdir(exist_ok=True)
@@ -309,6 +319,7 @@ def container_context(tmp_path, server, plan):
 
 @pytest.fixture
 def sglang_context(tmp_path):
+    """Function that writes the SGLang captures and returns their attestation context."""
 
     def write(server=SGLANG_INFO, log="max_running_requests=8\n"):
         transfer = {
@@ -369,6 +380,7 @@ TRTLLM_SERVER = {"version": "1.4.0", "tokens_per_block": 32, "max_batch_size": 6
 
 
 def trtllm_context(tmp_path, server=TRTLLM_SERVER, config=TRTLLM_CONFIG, batch="64"):
+    """Attestation context of a TensorRT-LLM engine with its configuration file."""
     plan = {
         "config_files": {"engine.json": json.dumps(config)},
         "args": ["--max_batch_size", batch, "--kv_cache_dtype", "auto"],

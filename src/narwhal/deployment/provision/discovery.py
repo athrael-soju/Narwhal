@@ -1,3 +1,5 @@
+"""Discovery of the engine hosts over SSH and the deployment files derived from it."""
+
 from __future__ import annotations
 
 import inspect
@@ -92,10 +94,12 @@ print(
 
 
 def value(env: Mapping[str, str], node: int, field: str, default: str = "") -> str:
+    """Setting of an engine node, from its own variable or from the fleet-wide one."""
     return env.get(f"NARWHAL_NODE_{node}_{field}", env.get(f"NARWHAL_{field}", default))
 
 
 def rdma_ports(env: Mapping[str, str], node: int) -> list[str]:
+    """HCA ports of an engine that transfers KV over RDMA."""
     if value(env, node, "TRANSFER_TRANSPORT", "ucx_tcp") != "ucx_rdma":
         return []
     net = value(env, node, "TRANSFER_NET_DEVICES", value(env, node, "FABRIC_INTERFACE"))
@@ -105,6 +109,7 @@ def rdma_ports(env: Mapping[str, str], node: int) -> list[str]:
 def check_hca_counters(
     hosts: Sequence[Host], env: Mapping[str, str], observations: dict
 ) -> list[str]:
+    """Check the HCA counters of RDMA engines that share a host and return the skipped checks."""
     skipped = []
     for host in hosts:
         roles = [r for r in host.roles if r.startswith("engine-")]
@@ -134,6 +139,7 @@ def check_hca_counters(
 
 
 def fabric_address(env: Mapping[str, str], node: int, interfaces: list[dict]) -> str:
+    """Fabric IP address of an engine, chosen from the addresses of its fabric interface."""
     name = f"NARWHAL_NODE_{node}_IP"
     candidates = set()
     for interface in interfaces:
@@ -162,6 +168,7 @@ def fabric_address(env: Mapping[str, str], node: int, interfaces: list[dict]) ->
 
 
 def service_url(env: Mapping[str, str], node: int, field: str) -> str:
+    """Engine or attestation URL of a node, as supplied or built from its IP address and port."""
     name = f"NARWHAL_NODE_{node}_{field}"
     supplied = env.get(name, "")
     suffix = "/v1/attestation" if field == "ATTESTATION_URL" else ""
@@ -201,6 +208,7 @@ def service_url(env: Mapping[str, str], node: int, field: str) -> str:
 
 
 def model_file(env: Mapping[str, str], node: int, model_dir: str) -> str | None:
+    """Model file of an engine relative to its model directory, when one is set."""
     path = value(env, node, "MODEL_PATH")
     if not path:
         return None
@@ -213,6 +221,7 @@ def model_file(env: Mapping[str, str], node: int, model_dir: str) -> str | None:
 
 
 def derive_hosts(env: Mapping[str, str]) -> list[Host]:
+    """Hosts of the fleet with their roles, grouped by SSH destination."""
     nodes = sorted(
         int(match[1])
         for name in env
@@ -262,6 +271,7 @@ SPREAD_ROLES = ("prefill", "decode")
 
 
 def start_roles(placement: Sequence[Sequence[str]]) -> dict[str, str]:
+    """Starting role of each engine, with prefill engines on two hosts in a large enough fleet."""
     nodes = [list(engines) for engines in placement if engines]
     ordered = [engine for engines in nodes for engine in engines]
     roles = dict.fromkeys(ordered, "decode")
@@ -276,6 +286,7 @@ def start_roles(placement: Sequence[Sequence[str]]) -> dict[str, str]:
 
 
 def nvlink_peers(gpus: list[dict], selected: list[dict]) -> dict[str, list[str]]:
+    """Launch entry that names the GPUs reached over NVLink by every selected GPU."""
     if any("nvlink" not in gpu for gpu in selected):
         return {}
     reached = set.intersection(*(set(gpu["nvlink"]) for gpu in selected))
@@ -293,6 +304,7 @@ def nvlink_peers(gpus: list[dict], selected: list[dict]) -> dict[str, list[str]]
 def build_records(
     hosts: list[Host], env: Mapping[str, str], observations: dict, out: Path
 ) -> tuple[dict, dict, dict, dict[str, str]]:
+    """Fleet file, launch config, sources and derived environment built from the observations."""
     launches: dict[str, dict] = {}
     engines: list[dict] = []
     sources: dict[str, dict] = {}
@@ -458,6 +470,7 @@ def build_records(
 
 
 def expected_tree(env: Mapping[str, str], node: int) -> str:
+    """Pinned checkpoint tree digest of an engine."""
     expected = value(env, node, "MODEL_TREE_SHA256")
     if not re.fullmatch(r"[0-9a-f]{64}", expected):
         raise ValueError(
@@ -468,6 +481,7 @@ def expected_tree(env: Mapping[str, str], node: int) -> str:
 
 
 def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: Shell) -> topology.Derived:
+    """Topology derived from a probe of every engine host."""
     engine_hosts = [host for host in hosts if any(r.startswith("engine-") for r in host.roles)]
     script = "python3 -c " + shlex.quote(TOPOLOGY_PROBE) + " " + shlex.quote('{"model_dir": ""}')
 
@@ -498,6 +512,7 @@ def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: Shell) -
 
 
 def _one_product(found: topology.Derived, observed: Mapping[str, Mapping[str, Any]]) -> None:
+    """Check that the GPUs of every engine, and of the whole fleet, are of one product."""
     products: dict[str, tuple[str, str]] = {}
     for engine in found.engines:
         role, host = engine["role"], engine["machine"]
@@ -531,6 +546,7 @@ def _one_product(found: topology.Derived, observed: Mapping[str, Mapping[str, An
 
 
 def discover(env: Mapping[str, str], out: Path, shell: Callable[[SSH], Any] | None = None) -> Path:
+    """Inspect every host and write the hosts, fleet, launch and environment files of the fleet."""
     hosts = derive_hosts(env)
     engine = engine_backend(env.get("NARWHAL_ENGINE_BACKEND")).engine_launcher()
     paths = {

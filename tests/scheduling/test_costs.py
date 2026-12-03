@@ -1,3 +1,5 @@
+"""Tests for prefill time predictions, placement costs and phase loads."""
+
 from __future__ import annotations
 
 import pytest
@@ -127,6 +129,7 @@ def test_decode_share_is_infinite_without_headroom(build, request_for):
 
 @pytest.fixture
 def decoding(build, clock, request_for):
+    """Stream one decode request on d1 with the given token gaps."""
     scheduler = build("PD")
     monitor = scheduler.monitor
 

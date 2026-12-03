@@ -1,3 +1,5 @@
+"""Tests for the fleet and secrets files written by narwhal deploy init for SSH hosts."""
+
 from __future__ import annotations
 
 import json
@@ -18,12 +20,14 @@ TREE = "a" * 64
 
 @pytest.fixture(scope="module", autouse=True)
 def backends():
+    """Every engine backend, loaded before the tests run."""
     for name in names():
         load(name)
 
 
 @pytest.fixture
 def host(fp, release):
+    """Function that registers the ssh answers of one inspected host."""
 
     def answer(destination, found, *, home="/home/deploy", tree=TREE, image=None):
         prefix = ["ssh", fp.any(), destination]
@@ -45,6 +49,7 @@ def host(fp, release):
 
 @pytest.fixture
 def init(tmp_path, monkeypatch, known_hosts, manifest_file):
+    """Function that runs the SSH init into the test directory."""
     monkeypatch.chdir(tmp_path)
 
     def run(hosts, model="/models/test-model", **options):
@@ -57,6 +62,7 @@ def init(tmp_path, monkeypatch, known_hosts, manifest_file):
 
 @pytest.fixture
 def two_hosts(host, observation):
+    """Two inspected GPU hosts, as a --hosts argument."""
     host("deploy@a", observation("10.0.0.1", model=CONFIG))
     host("deploy@b", observation("10.0.0.2", model=CONFIG))
     return ["deploy@a,deploy@b"]
@@ -260,6 +266,7 @@ def test_ssh_init_refuses_a_manifest_of_another_release(init, tmp_path, release_
 
 
 def gpu_host(address, **options):
+    """Observation options of a GPU host that holds the model."""
     return {"address": address, "model": CONFIG, **options}
 
 

@@ -1,3 +1,5 @@
+"""Tests for the target contract and the discovery target files."""
+
 from __future__ import annotations
 
 import json
@@ -98,6 +100,7 @@ def test_alertmanager_origin_rejects_an_unusable_url(url):
 
 
 def read(path):
+    """JSON content of a file."""
     return json.loads(path.read_text())
 
 

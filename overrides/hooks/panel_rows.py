@@ -1,3 +1,5 @@
+"""MkDocs hook that sizes the images of each panel row by their pixel widths."""
+
 import posixpath
 import re
 import struct
@@ -12,12 +14,15 @@ _ITEM = re.compile(r'<p>(?=(?:(?!</p>).)*?<img[^>]*\bsrc="([^"#]+\.png)(?:#[^"]*
 
 
 def _png_width(path: Path) -> int:
+    """Pixel width of a PNG, read from its header."""
     with path.open("rb") as image:
         header = image.read(24)
+    # The IHDR chunk of a PNG stores the width in bytes 16 to 19.
     return int(struct.unpack(">I", header[16:20])[0])
 
 
 def on_page_content(html: str, page: Page, config: MkDocsConfig, files: Files) -> str:
+    """Size the images of each panel row in proportion to their pixel widths."""
     base = page.url
 
     def width(source: str) -> int:

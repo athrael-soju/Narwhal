@@ -1,3 +1,5 @@
+"""KV handoff time bounds of each engine."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
@@ -7,11 +9,13 @@ if TYPE_CHECKING:
 
 
 def handoff_bound(router: NarwhalRouter, iid: str) -> float | None:
+    """Seconds within which decode must take the KV of an engine after prefill, or None."""
     lease = router.kv_leases.get(iid)
     return None if lease is None else router.engines.kv.handoff_bound(lease)
 
 
 def snapshot(router: NarwhalRouter) -> dict[str, Any]:
+    """KV lease, renewal margin and handoff bound of each engine."""
     rows: dict[str, Any] = {}
     for iid in sorted(router.monitor.instances):
         lease = router.kv_leases.get(iid)

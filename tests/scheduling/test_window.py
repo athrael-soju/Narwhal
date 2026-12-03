@@ -1,3 +1,5 @@
+"""Tests for the bounded demand window and weighted median."""
+
 from __future__ import annotations
 
 import math
@@ -9,6 +11,7 @@ from narwhal.scheduling.window import DemandWindow, weighted_median
 
 @pytest.fixture
 def window(clock):
+    """Demand window that retains 10 s in 1 s buckets, with 2 values in each bucket."""
     return DemandWindow(clock, retained_s=10.0, bucket_s=1.0, merge=max, max_shapes=2)
 
 

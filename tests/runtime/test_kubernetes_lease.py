@@ -1,3 +1,5 @@
+"""Tests for the router lease held on a Kubernetes Lease object."""
+
 from __future__ import annotations
 
 import copy
@@ -20,6 +22,8 @@ MARGIN = 1.0
 
 
 class Leases:
+    """Fake API server that stores Lease objects with optimistic concurrency."""
+
     def __init__(self) -> None:
         self.objects: dict[str, dict] = {}
         self.errors: list[Exception] = []
@@ -40,6 +44,7 @@ class Leases:
             raise self.errors.pop(0)
 
     def get(self, kind, name, *, namespace=None):
+        """Stored Lease, or None while it is scripted as unseen."""
         self._check()
         if self.unseen:
             self.unseen -= 1
@@ -47,6 +52,7 @@ class Leases:
         return copy.deepcopy(self.objects.get(name))
 
     def create(self, kind, obj):
+        """Store a new Lease, or raise Conflict when it exists."""
         self._check()
         if obj["metadata"]["name"] in self.objects:
             raise k.Conflict(409, "AlreadyExists", "exists")
@@ -56,6 +62,7 @@ class Leases:
         return written
 
     def replace(self, kind, obj):
+        """Store a Lease at its resource version, or raise Conflict when it is stale."""
         self._check()
         current = self.objects.get(obj["metadata"]["name"])
         if current is None:
@@ -68,17 +75,20 @@ class Leases:
         return written
 
     def touch(self, **spec) -> None:
+        """Change spec fields of the Lease as another writer."""
         lease = self.objects[NAME]
         self._store({**lease, "spec": {**lease["spec"], **spec}})
 
 
 @pytest.fixture
 def leases() -> Leases:
+    """Empty fake API server."""
     return Leases()
 
 
 @pytest.fixture
 def make_kubernetes_lease(leases, clock, wall):
+    """Make a Kubernetes lease on the fake API server and the fake clocks."""
 
     def make(holder="router-a:1", ttl=TTL) -> KubernetesLease:
         return KubernetesLease(
@@ -111,6 +121,7 @@ def test_check_settings_refuses_what_a_lease_cannot_hold(name, ttl, margin, matc
 
 
 def lease_object(holder="router-a:1", epoch=3, annotations=None) -> dict:
+    """Lease object held by router-a at epoch 3."""
     return {
         "metadata": {"name": NAME, "annotations": annotations or {}},
         "spec": {"holderIdentity": holder, "leaseTransitions": epoch},

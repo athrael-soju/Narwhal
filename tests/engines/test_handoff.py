@@ -1,3 +1,5 @@
+"""Tests for handoff descriptors and the sequential and concurrent handoff legs."""
+
 from __future__ import annotations
 
 import asyncio
@@ -15,14 +17,18 @@ PARAMS = {"remote_engine_id": "p0", "remote_block_ids": [1]}
 
 
 def result(descriptor: object = PARAMS, connector: str = "nixl") -> PrefillResult:
+    """Prefill result with a descriptor."""
     return PrefillResult(connector, "http://p0", "/v1/completions", "r1", json.dumps(descriptor))
 
 
 class Discarding(NixlConnector):
+    """NIXL connector that records each discarded result."""
+
     def __init__(self) -> None:
         self.discarded: list[PrefillResult] = []
 
     def discard(self, result: PrefillResult) -> None:
+        """Record the discarded result."""
         self.discarded.append(result)
 
 

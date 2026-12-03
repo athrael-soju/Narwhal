@@ -1,3 +1,5 @@
+"""Streaming response that relays decode output within the request deadline."""
+
 from __future__ import annotations
 
 import asyncio
@@ -16,11 +18,15 @@ from .outcomes import DEADLINE_MESSAGE
 
 @dataclass
 class RelayBatch:
+    """SSE text for the client and the events it was built from."""
+
     text: str
     events: list[SseEvent] = field(default_factory=list)
 
 
 class RequestStreamResponse(StreamingResponse):
+    """Streaming response that ends the decode stream and the request with it."""
+
     def __init__(
         self,
         stream: AsyncGenerator[RelayBatch, None],
@@ -55,6 +61,7 @@ class RequestStreamResponse(StreamingResponse):
             self.lifecycle.finish("cancelled")
 
     async def aclose(self) -> None:
+        """Close the decode stream and finish the request."""
         try:
             await self.iterator.aclose()
         finally:

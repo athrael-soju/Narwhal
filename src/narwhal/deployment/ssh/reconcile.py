@@ -1,3 +1,5 @@
+"""Reconciliation of the client rows of a trial with the router journal and counters."""
+
 from __future__ import annotations
 
 from collections import Counter, defaultdict
@@ -8,6 +10,7 @@ from narwhal.observability.metrics import exposition
 
 
 def metric_values(content: str) -> dict[str, float]:
+    """Totals of the router request counters in one metrics scrape."""
     names = {
         "narwhal_offered_total",
         "narwhal_served_total",
@@ -29,6 +32,7 @@ def metric_values(content: str) -> dict[str, float]:
 
 
 def counter_deltas(samples: list[dict]) -> tuple[dict, list[dict]]:
+    """Counter increases of each journal run, and the counters that reset or went missing."""
     by_run = defaultdict(list)
     for sample in samples:
         run = sample.get("state", {}).get("journal_run")
@@ -62,6 +66,7 @@ def reconcile(
     samples: list[dict],
     sample_interval: float,
 ) -> dict[str, Any]:
+    """Report of one trial point with each disagreement between client, journal and counters."""
     diagnostics: list[dict[str, Any]] = []
     ended = [row for row in journal_rows if "terminal" in row]
     terminal = [row for row in ended if not row.get("standby_refusal")]

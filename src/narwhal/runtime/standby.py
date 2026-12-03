@@ -1,3 +1,5 @@
+"""Router lease roles, lease renewal and standby takeover."""
+
 from __future__ import annotations
 
 import asyncio
@@ -29,15 +31,18 @@ STORE_RETRY_MAX_S = 5.0
 
 
 def controls_fleet(router: NarwhalRouter) -> bool:
+    """Whether the router is the primary with a valid lease."""
     lease: RouterLease | None = router.lease
     return not router.standby and (lease is None or lease.valid())
 
 
 def control_ready(router: NarwhalRouter) -> bool:
+    """Whether the router controls the fleet and its monitoring loop is healthy."""
     return controls_fleet(router) and not router.monitoring_degraded
 
 
 def lease_role(router: NarwhalRouter) -> str:
+    """Lease role of the router: active, standby or fenced."""
     lease: RouterLease | None = router.lease
     lapsed = not router.standby and lease is not None and not lease.valid()
     if router.failover_blocked or lapsed:
@@ -46,10 +51,12 @@ def lease_role(router: NarwhalRouter) -> str:
 
 
 def refusals_retried(router: NarwhalRouter) -> bool:
+    """Whether the router is a standby with a live primary that takes the requests it refuses."""
     return router.standby and router.primary_seen
 
 
 def ready(router: NarwhalRouter) -> bool:
+    """Whether the router controls the fleet and has a verified engine to serve with."""
     return (
         control_ready(router)
         and router.lifecycle.identities_ready
@@ -64,6 +71,7 @@ async def lease_renew_loop(
     *,
     on_lost: Callable[[], None] | None = None,
 ) -> None:
+    """Renew the lease until it is lost, then fence the router and set its exit status."""
     lease = router.lease
     if lease is None:
         raise ValueError("lease renewal requires a configured lease")
@@ -89,6 +97,7 @@ async def lease_renew_loop(
 
 
 async def _renew_until_lost(router: NarwhalRouter, lease: RouterLease, interval_s: float) -> None:
+    """Renew the lease every interval, and return once another router holds it."""
     while True:
         await asyncio.sleep(interval_s)
         if not lease.owned:
@@ -129,6 +138,7 @@ async def _renew_until_lost(router: NarwhalRouter, lease: RouterLease, interval_
 
 
 async def _kept(lease: RouterLease, epoch: int, record: LeaseRecord | None) -> bool | None:
+    """Whether the fenced router took its lease back, or None when the lease store failed again."""
     if record is None or record.holder != lease.holder or record.epoch != epoch:
         return False
     try:
@@ -144,6 +154,7 @@ async def _kept(lease: RouterLease, epoch: int, record: LeaseRecord | None) -> b
 
 
 async def _lease_store_answers(lease: RouterLease, interval_s: float) -> LeaseRecord | None:
+    """Lease record read once the lease store answers again."""
     delay = interval_s
     waiting = False
     steady_until = time.monotonic() + float(getattr(lease, "ttl_s", 0.0))
@@ -170,6 +181,7 @@ def _fresh(doc: dict[str, Any] | None, max_age_s: float) -> bool:
 
 
 def _cold(lease: RouterLease, max_age_s: float) -> bool:
+    """Whether the lease store allows a cold start and holds no recent lease."""
     if not getattr(lease, "cold_start", False):
         return False
     record = lease.read()
@@ -177,6 +189,7 @@ def _cold(lease: RouterLease, max_age_s: float) -> bool:
 
 
 async def _takeover_problem(router: NarwhalRouter, report: handoff_state.HandoffReport) -> str:
+    """Reason the standby cannot serve the engine set it takes over, or an empty string."""
     served = tuple(router.membership.ids)
     if served == router.checked_engines and router.checked_exact:
         return ""
@@ -216,6 +229,7 @@ async def standby_loop(
     transport: httpx.AsyncBaseTransport | None = None,
     token: str,
 ) -> None:
+    """Shadow the primary and take control of the fleet when it stops answering."""
     try:
         await _shadow(
             router,
@@ -340,6 +354,7 @@ async def _shadow(
 
 
 def _current(doc: dict[str, Any], accepted_at: float, max_age_s: float) -> dict[str, Any]:
+    """Handoff document, refused when it predates the accepted one or exceeds the maximum age."""
     at = doc.get("at")
     if not isinstance(at, (int, float)) or isinstance(at, bool):
         raise handoff_state.HandoffRefused("handoff has no time")
@@ -362,6 +377,7 @@ async def _take_control(
     misses: int,
     last_good: float,
 ) -> None:
+    """Apply the handoff, check the engine identities and start serving as the primary."""
     try:
         report = handoff_state.HandoffReport(applied=False, why="cold start")
         if doc is None and not getattr(lease, "cold_start", False):

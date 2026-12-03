@@ -1,3 +1,5 @@
+"""Tests for prefill and decode demand estimates and learned output lengths."""
+
 from __future__ import annotations
 
 import math
@@ -9,6 +11,7 @@ from narwhal.scheduling.demand import Arrival, DemandModel, rounded
 
 @pytest.fixture
 def model(build, clock):
+    """Demand model over two prefill engines and one decode engine, 10 s after start."""
     scheduler = build("PPD")
     model = DemandModel(scheduler.monitor, scheduler, clock, window_s=60.0, bucket_s=1.0)
     clock.advance(10.0)
@@ -16,6 +19,7 @@ def model(build, clock):
 
 
 def price(model, clock, **kwargs):
+    """Prefill and decode demand over the 60 s window."""
     return model.estimate(clock(), window_s=60.0, step_s=1.0, **kwargs)
 
 

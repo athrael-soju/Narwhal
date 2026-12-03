@@ -1,3 +1,5 @@
+"""Tests for the GPU inventory, HCA counters and driver identity of an engine host."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -18,6 +20,7 @@ pytestmark = pytest.mark.skipif(
 
 
 def commands(outputs):
+    """Fake command runner that answers by the first two words of a command."""
     return lambda argv: outputs[" ".join(argv[:2])]
 
 
@@ -41,6 +44,7 @@ def test_gpu_inventory_refuses_gpus_it_cannot_map_to_device_nodes(rows, cause):
 
 @pytest.fixture
 def infiniband(tmp_path):
+    """Sysfs tree of one HCA whose port 1 has a transmit counter and whose port 2 has none."""
     root = tmp_path / "infiniband"
     counters = root / "mlx5_0/ports/1/counters"
     counters.mkdir(parents=True)

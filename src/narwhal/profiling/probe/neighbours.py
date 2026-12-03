@@ -1,3 +1,5 @@
+"""Background load on the engines that share a device with the profiled engine."""
+
 from __future__ import annotations
 
 import asyncio
@@ -16,6 +18,8 @@ from .engine import completion_body, engine_context_limit, make_prompt
 
 @dataclass(frozen=True)
 class ColocatedWorkload:
+    """Request rates and token lengths of the load placed on each neighbour."""
+
     prefill_rps: float
     decode_rps: float
     prefill_tokens: int
@@ -24,6 +28,8 @@ class ColocatedWorkload:
 
 
 class NeighbourLoad:
+    """Steady request load on the neighbours of a profiled engine and the traffic they served."""
+
     def __init__(
         self,
         client: httpx.AsyncClient,
@@ -99,6 +105,7 @@ class NeighbourLoad:
         self._prompts[iid, role] = (prompt, output)
 
     async def start(self) -> None:
+        """Start the load and wait one request period for it to warm up."""
         for iid, url, role in self.peers:
             await self._prepare(iid, url, role)
         self.started = time.monotonic()
@@ -154,6 +161,7 @@ class NeighbourLoad:
             next_at = max(next_at + 1.0 / self._rate(role), time.monotonic())
 
     async def pause(self) -> None:
+        """Stop new requests and wait until those in flight end."""
         async with self._state:
             self._open = False
             self._paused_at = time.monotonic()
@@ -168,6 +176,7 @@ class NeighbourLoad:
                 ) from None
 
     async def resume(self, roles: Mapping[str, Role] | None = None) -> None:
+        """Resume the load, with new roles for the given neighbours."""
         roles = {**self.roles, **(roles or {})}
         for iid, url, _ in self.peers:
             await self._prepare(iid, url, roles[iid])
@@ -196,6 +205,7 @@ class NeighbourLoad:
         return max(now - self.started - paused, 1e-9)
 
     def evidence(self) -> dict[str, Any]:
+        """Request counts and rates served by each neighbour during measurement."""
         elapsed = self.elapsed or self._measured_s()
         counts = {role: sum(served[role] for served in self.role_counts.values()) for role in Role}
         peers: dict[str, dict[str, Any]] = {}
@@ -228,6 +238,7 @@ class NeighbourLoad:
         return evidence
 
     async def stop(self, *, drain: bool = False) -> dict[str, Any]:
+        """Stop the load and return its evidence, or raise RuntimeError when a neighbour failed."""
         if drain:
             await self.pause()
         self.elapsed = self._measured_s()

@@ -1,3 +1,5 @@
+"""Generator of the reference fleet files in deploy/layouts."""
+
 from __future__ import annotations
 
 import argparse
@@ -41,6 +43,8 @@ MODEL = "/srv/models/served-model"
 
 @dataclass(frozen=True)
 class Example:
+    """Example value of one fleet field, with the text of its Set: comment."""
+
     path: tuple[Any, ...]
     value: Any
     what: str
@@ -48,6 +52,8 @@ class Example:
 
 @dataclass(frozen=True)
 class Layout:
+    """Reference fleet layout with the machines that it is written for."""
+
     name: str
     page: str
     target: str
@@ -60,10 +66,12 @@ class Layout:
 
     @property
     def kubernetes(self) -> bool:
+        """Whether the layout targets a Kubernetes cluster."""
         return self.target == "kubernetes"
 
     @property
     def url(self) -> str:
+        """URL of the deploy page of the layout."""
         return f"{PAGES}{self.page}/"
 
 
@@ -72,6 +80,7 @@ RDMA_RESOURCE = "rdma/hca"
 
 
 def _node(name: str, gpus: int, rdma: int = 0) -> dict[str, Any]:
+    """Ready Kubernetes node with GPUs and, on request, RDMA devices."""
     allocatable = {"cpu": "64", GPU_RESOURCE: str(gpus)}
     if rdma:
         allocatable[RDMA_RESOURCE] = str(rdma)
@@ -82,6 +91,7 @@ def _node(name: str, gpus: int, rdma: int = 0) -> dict[str, Any]:
 
 
 def _config() -> dict[str, Any]:
+    """Model configuration reported by a synthetic host."""
     return {
         "hidden_size": 2048,
         "num_hidden_layers": 24,
@@ -93,6 +103,7 @@ def _config() -> dict[str, Any]:
 
 
 def _host(public: str, fabric: str) -> dict[str, Any]:
+    """Discovery result of a synthetic SSH host with two GPUs and one active HCA port."""
     return {
         "hostname": "synthetic",
         "runtime": None,
@@ -156,6 +167,7 @@ KUBERNETES = tuple(layout for layout in LAYOUTS if layout.kubernetes)
 
 
 def release() -> deploy_init.Release:
+    """Synthetic release with one tested image for both engine backends."""
     document = fake_release.document(VERSION)
     tested = fake_release.entry(ENGINE)
     document["engines"] = {"vllm": tested, "sglang": tested}
@@ -165,6 +177,7 @@ def release() -> deploy_init.Release:
 
 
 def initialize(layout: Layout) -> str:
+    """Fleet file written by narwhal deploy init for the synthetic hosts of an SSH layout."""
     if layout.kubernetes:
         raise ValueError(f"{layout.name} is a Kubernetes layout, which init does not write")
 
@@ -199,6 +212,7 @@ def initialize(layout: Layout) -> str:
 
 
 def engine_machines(layout: Layout) -> tuple[int, ...]:
+    """Machine index of each engine placed by discovery on the machines of a layout."""
     if layout.kubernetes:
         machines, _ = topology.node_machines(layout.nodes, ())
     else:
@@ -215,6 +229,7 @@ def _wrap(text: str) -> list[str]:
 
 
 def header(layout: Layout) -> list[str]:
+    """Comment lines at the top of the fleet file of a layout."""
     if layout.kubernetes:
         paragraphs = [
             f"The reference layout for {layout.title}, which {layout.url} deploys.",
@@ -240,6 +255,7 @@ def header(layout: Layout) -> list[str]:
 
 
 def kubernetes_text(layout: Layout) -> str:
+    """Fleet file of a Kubernetes layout, with each example value under a Set: comment."""
     tree = deploy_init._Tree(("spec",))
     namespace = ""
     for example in layout.examples:
@@ -252,6 +268,7 @@ def kubernetes_text(layout: Layout) -> str:
 
 
 def fleet_text(layout: Layout) -> str:
+    """Fleet file of a layout under its header."""
     if layout.kubernetes:
         return kubernetes_text(layout)
     machines = engine_machines(layout)
@@ -263,15 +280,18 @@ def fleet_text(layout: Layout) -> str:
 
 
 def texts(layout: Layout) -> dict[str, str]:
+    """Content of each file of a layout, by file name."""
     return {FLEET: fleet_text(layout)}
 
 
 def document(layout: Layout, name: str = FLEET) -> dict[str, Any]:
+    """Parsed file of a layout as committed in deploy/layouts."""
     loaded: dict[str, Any] = yaml.safe_load((DIRECTORY / layout.name / name).read_text())
     return loaded
 
 
 def replace(item: dict[str, Any], settings: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy of a document with the values at the given dotted paths replaced."""
     found = json.loads(json.dumps(item))
     for dotted, value in settings.items():
         parts: list[Any] = []
@@ -288,6 +308,7 @@ def replace(item: dict[str, Any], settings: Mapping[str, Any]) -> dict[str, Any]
 
 
 def synthetic(layout: Layout) -> dict[str, Any]:
+    """Fake cluster values for the fields that a Kubernetes layout leaves to the operator."""
     values = {
         "metadata.namespace": fake_cluster.NAMESPACE,
         "spec.engines.image": fake_cluster.IMAGE,
@@ -299,6 +320,7 @@ def synthetic(layout: Layout) -> dict[str, Any]:
 
 
 def write(directory: Path = DIRECTORY) -> None:
+    """Write the files of every layout."""
     for layout in LAYOUTS:
         (directory / layout.name).mkdir(parents=True, exist_ok=True)
         for name, text in texts(layout).items():
@@ -306,6 +328,7 @@ def write(directory: Path = DIRECTORY) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run the layout generator."""
     argparse.ArgumentParser(description=DESCRIPTION).parse_args(argv)
     write()
     return 0

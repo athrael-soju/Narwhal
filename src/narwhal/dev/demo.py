@@ -1,3 +1,5 @@
+"""The `narwhal dev demo` command, which loads a local fleet until its engines change roles."""
+
 from __future__ import annotations
 
 import asyncio
@@ -31,6 +33,8 @@ LONG_PROMPT = "Summarise these notes in one word. " + " ".join(
 
 @dataclass
 class Phase:
+    """Load phase of the demo with its request counts."""
+
     name: str
     max_tokens: int
     prompt: str | None
@@ -40,6 +44,8 @@ class Phase:
 
 
 class Load:
+    """Demo load that sends long replies and then long prompts at a fixed concurrency."""
+
     def __init__(
         self,
         url: str,
@@ -65,6 +71,7 @@ class Load:
         self._running: tuple[asyncio.AbstractEventLoop, asyncio.Task[Any]] | None = None
 
     def note(self) -> str | None:
+        """Progress line of the current phase for the live view."""
         phase = self.current
         if phase is None or phase.started is None:
             return "load finished" if self.done.is_set() else None
@@ -76,6 +83,7 @@ class Load:
         )
 
     def cancel(self) -> None:
+        """Stop the load before its phases end."""
         self.cancelled.set()
         if (running := self._running) is not None:
             loop, task = running
@@ -83,9 +91,11 @@ class Load:
                 loop.call_soon_threadsafe(task.cancel)
 
     def settled(self) -> bool:
+        """Whether the settle time has passed since the load ended."""
         return self.ended is not None and self.clock() - self.ended >= SETTLE_S
 
     async def _phase(self, phase: Phase) -> None:
+        """Send the requests of one phase until its time is up."""
         if (task := asyncio.current_task()) is not None:
             self._running = (asyncio.get_running_loop(), task)
         phase.started = self.clock()
@@ -113,6 +123,7 @@ class Load:
             await asyncio.gather(*(worker(slot) for slot in range(self.concurrency)))
 
     def run(self) -> None:
+        """Run every phase in turn and record when the load ends."""
         try:
             for phase in self.phases:
                 if self.cancelled.is_set():
@@ -140,6 +151,7 @@ def run(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
+    """Load the fleet under the live view and report the requests, role switches and final split."""
     if not seconds > 0 or concurrency < 1:
         raise ValueError("--phase-seconds and --concurrency must be positive")
     config = lifecycle.instance(root)

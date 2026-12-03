@@ -1,3 +1,5 @@
+"""Serve and check commands that run inside the TensorRT-LLM engine image."""
+
 from __future__ import annotations
 
 import argparse
@@ -20,6 +22,7 @@ WEIGHT_PATTERNS = ("model*.safetensors", "*.safetensors", "pytorch_model*.bin")
 
 
 def server_command(args: list[str]) -> list[str]:
+    """Command line of the TensorRT-LLM server found on the path."""
     server = shutil.which(SERVER)
     if server is None:
         raise ValueError(f"{SERVER} is not on the engine's PATH")
@@ -27,6 +30,7 @@ def server_command(args: list[str]) -> list[str]:
 
 
 def weight_bytes(model: str) -> int:
+    """Size of the weight files of a model."""
     path = Path(model)
     if path.is_file():
         return path.stat().st_size
@@ -43,12 +47,14 @@ def weight_bytes(model: str) -> int:
 
 
 def gpu_total_bytes() -> int:
+    """Total memory of the first GPU."""
     import torch  # type: ignore[import-not-found]
 
     return int(torch.cuda.get_device_properties(0).total_memory)
 
 
 def shared_gpu_args(args: list[str], total: int | None = None) -> list[str]:
+    """Serving arguments with the KV cache pool sized for a shared GPU."""
     if SHARED_GPU_FLAG not in args:
         return args
     reserve = option(args, SHARED_GPU_FLAG)
@@ -69,11 +75,13 @@ def shared_gpu_args(args: list[str], total: int | None = None) -> list[str]:
 
 
 def serve(args: list[str]) -> None:
+    """Replace this process with the TensorRT-LLM server."""
     command = server_command(shared_gpu_args(args))
     os.execv(command[0], command)
 
 
 def option(args: list[str], name: str) -> str | None:
+    """Value of an argument that appears once."""
     positions = [i for i, arg in enumerate(args) if arg == name]
     if len(positions) != 1 or positions[0] + 1 >= len(args):
         return None
@@ -81,6 +89,7 @@ def option(args: list[str], name: str) -> str | None:
 
 
 def settings(expected: dict[str, str], args: list[str]) -> dict:
+    """Version and block reuse setting of the image, after checking its packages."""
     import importlib.metadata as metadata
 
     observed = {name: metadata.version(name) for name in expected}
@@ -103,6 +112,7 @@ def settings(expected: dict[str, str], args: list[str]) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the serve or the check command."""
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["serve"]:
         serve(argv[1:])

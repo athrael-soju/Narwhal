@@ -1,3 +1,5 @@
+"""Entry point of the controller that runs the stage graph for a NarwhalFleet."""
+
 from __future__ import annotations
 
 import argparse
@@ -36,6 +38,7 @@ def _exit_now(signum: int, _frame: object) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run the stage graph for the NarwhalFleet of the namespace under the controller lease."""
     parser = argparse.ArgumentParser(
         prog="python -m narwhal.deployment.kubernetes_controller",
         description="Run the stage graph for the namespace's NarwhalFleet.",

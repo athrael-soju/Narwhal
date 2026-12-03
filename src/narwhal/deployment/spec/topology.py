@@ -1,3 +1,5 @@
+"""Engine layout, transport and fabric settings derived from the machines of a fleet."""
+
 from __future__ import annotations
 
 import inspect
@@ -110,6 +112,7 @@ NODE_PROBE_DONE = "narwhal-topology-done"
 
 
 def node_observation(output: str) -> dict[str, Any]:
+    """Interfaces, routes and HCA ports parsed from the output of the node probe."""
     lines = output.splitlines()
     if NODE_PROBE_DONE not in lines:
         raise ValueError("the node probe ended before it listed the node's HCAs")
@@ -156,6 +159,8 @@ def node_observation(output: str) -> dict[str, Any]:
 
 @dataclass
 class Machine:
+    """Host or Kubernetes node with its GPUs, fabric interface and HCA."""
+
     name: str
     label: str
     gpus: list[str]
@@ -171,6 +176,7 @@ class Machine:
     observed: dict[str, Any] = field(default_factory=dict)
 
     def port(self, name: str) -> dict[str, Any] | None:
+        """Observed HCA port named as device:port, when the machine has it."""
         for port in self.observed.get("hcas") or []:
             if name == f"{port.get('device')}:{port.get('port')}":
                 return dict(port)
@@ -195,6 +201,7 @@ def _global_addresses(interfaces: Sequence[Mapping[str, Any]], name: str) -> lis
 
 
 def _family(route: Mapping[str, Any]) -> int:
+    """IP version of a route."""
     for key in ("prefsrc", "gateway"):
         try:
             return ipaddress.ip_address(route.get(key, "")).version
@@ -206,6 +213,7 @@ def _family(route: Mapping[str, Any]) -> int:
 def _one_address(
     interfaces: Sequence[Mapping[str, Any]], name: str, family: int, source: str = ""
 ) -> str:
+    """Single global address of an interface, preferring the route source, then the IP version."""
     addresses = _global_addresses(interfaces, name)
     if source in addresses:
         return source
@@ -216,15 +224,18 @@ def _one_address(
 
 
 def interface_address(observed: Mapping[str, Any], name: str) -> str:
+    """Single global address of an interface, or an empty string when it has none or several."""
     routes = _routes(observed)
     return _one_address(observed.get("interfaces") or [], name, _family(routes[0]) if routes else 4)
 
 
 def _active(port: Mapping[str, Any]) -> bool:
+    """Whether an HCA port is active and has a verbs device."""
     return str(port.get("state", "")).endswith("ACTIVE") and bool(port.get("verbs"))
 
 
 def choose_hca(observed: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    """First active HCA port with a verbs device, an addressed one when possible, and the reason."""
     ports = [port for port in observed.get("hcas", []) if _active(port)]
     if not ports:
         return None, "no ACTIVE HCA port with a verbs device"
@@ -241,6 +252,7 @@ def choose_hca(observed: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str]
 
 
 def interface_port(observed: Mapping[str, Any], interface: str) -> dict[str, Any] | None:
+    """Active HCA port behind a network interface, when it has one."""
     for port in observed.get("hcas") or []:
         if _active(port) and interface in port.get("netdevs", []):
             return dict(port)
@@ -248,6 +260,7 @@ def interface_port(observed: Mapping[str, Any], interface: str) -> dict[str, Any
 
 
 def roce(port: Mapping[str, Any], interface: str) -> tuple[str, int] | None:
+    """RDMA mode and GID index of an HCA port for an interface, when the port offers one."""
     if port.get("link_layer") == "InfiniBand":
         return "infiniband", 0
     for gid in port.get("gids", []):
@@ -263,6 +276,7 @@ def _routes(observed: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 def fabric_interface(
     observed: Mapping[str, Any], label: str, hca: Mapping[str, Any] | None, why: str
 ) -> tuple[str, str, str]:
+    """Fabric interface, address and source of a machine: the HCA's or the default route's."""
     interfaces = observed.get("interfaces") or []
     routes = _routes(observed)
     family = _family(routes[0]) if routes else 4
@@ -281,6 +295,7 @@ def fabric_interface(
 
 
 def network(machine: Machine, observed: Mapping[str, Any], rdma: bool) -> Machine:
+    """Set the HCA, fabric interface and route address of a machine from its observation."""
     machine.observed = dict(observed)
     machine.hca, machine.hca_source = choose_hca(observed)
     machine.interface, machine.address, machine.interface_source = fabric_interface(
@@ -298,10 +313,12 @@ def network(machine: Machine, observed: Mapping[str, Any], rdma: bool) -> Machin
 
 
 def without_gpus(observed: Mapping[str, Any]) -> bool:
+    """Whether the observation shows a host with no GPU device node and no GPU."""
     return observed.get("gpu_devices") is False and not observed.get("gpus")
 
 
 def host_machine(name: str, observed: Mapping[str, Any], rdma: bool) -> Machine:
+    """Machine of an SSH host built from its observation."""
     if not observed.get("gpus"):
         cause = observed.get("gpu_error") or "no GPU"
         if observed.get("gpu_devices") is False:
@@ -318,6 +335,7 @@ GONE = "is gone from the cluster"
 
 
 def node_not_ready(node: Mapping[str, Any] | None) -> str:
+    """Reason a Kubernetes node is not ready, or an empty string for a ready node."""
     if node is None:
         return GONE
     for condition in (node.get("status") or {}).get("conditions") or []:
@@ -330,6 +348,7 @@ def node_not_ready(node: Mapping[str, Any] | None) -> str:
 
 
 def _resource(allocatable: Mapping[str, Any], match: Callable[[str], bool]) -> dict[str, int]:
+    """Positive allocatable resources of a node whose names match."""
     found = {}
     for name, amount in allocatable.items():
         try:
@@ -354,6 +373,7 @@ CONDITION_TAINTS = "node.kubernetes.io/"
 
 
 def tolerates(toleration: Mapping[str, Any], taint: Mapping[str, Any]) -> bool:
+    """Whether a toleration matches a taint."""
     effect, key = toleration.get("effect") or "", toleration.get("key") or ""
     if (effect and effect != taint.get("effect")) or (key and key != taint.get("key")):
         return False
@@ -367,6 +387,7 @@ def untolerated(
     resources: Sequence[str] = (),
     tolerations: Sequence[Mapping[str, Any]] = (),
 ) -> list[str]:
+    """Taints of a node that keep engine pods off it."""
     found = []
     for taint in (node.get("spec") or {}).get("taints") or []:
         key, effect = str(taint.get("key") or ""), str(taint.get("effect") or "")
@@ -379,6 +400,7 @@ def untolerated(
 
 
 def tainted(taints: Sequence[str]) -> str:
+    """Phrase that names the taints not tolerated by the engine pods."""
     one = len(taints) == 1
     return (
         f"carries the {'taint' if one else 'taints'} {', '.join(taints)}, which the engine "
@@ -392,6 +414,7 @@ def node_machines(
     gpu_resource: str = "",
     tolerations: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[list[Machine], list[str]]:
+    """Machines of the usable Kubernetes nodes and the reasons for the skipped ones."""
     machines, skipped = [], []
     by_name = {str(node["metadata"]["name"]): node for node in nodes}
     missing = [name for name in chosen if name not in by_name]
@@ -431,6 +454,8 @@ def node_machines(
 
 @dataclass(frozen=True)
 class Engine:
+    """Placement of one engine: its number, machine, slot and GPUs."""
+
     n: int
     machine: int
     slot: int
@@ -438,6 +463,7 @@ class Engine:
 
 
 def per_machine(count: int, *, node_loss: bool, gpus: int | None = None) -> int:
+    """Engines on each machine that give the fleet enough serving engines."""
     fewest = math.ceil(SERVING_ENGINES / count)
     if node_loss:
         for per in range(fewest, max(fewest, gpus or 0) + 1):
@@ -447,11 +473,13 @@ def per_machine(count: int, *, node_loss: bool, gpus: int | None = None) -> int:
 
 
 def placement(count: int, *, node_loss: bool = False) -> list[int]:
+    """Machine index of each engine, in engine order."""
     per = per_machine(count, node_loss=node_loss) if count else 0
     return [index for _ in range(per) for index in range(count)]
 
 
 def survives(engines: Sequence[Engine]) -> bool:
+    """Whether the fleet keeps enough serving engines through the loss of any one machine."""
     machines = {engine.machine for engine in engines}
     return all(
         sum(engine.machine != lost for engine in engines) >= SERVING_ENGINES for lost in machines
@@ -461,6 +489,7 @@ def survives(engines: Sequence[Engine]) -> bool:
 def assign(
     machines: Sequence[Machine], places: Sequence[int], per_engine: int | None = None
 ) -> list[Engine]:
+    """Engines for the given places, each with an equal share of the GPUs of its machine."""
     held = [places.count(index) for index in range(len(machines))]
     if per_engine is not None:
         short = [
@@ -494,6 +523,7 @@ def assign(
 
 
 def layout(machines: Sequence[Machine], *, node_loss: bool) -> tuple[list[Engine], str]:
+    """Engines spread evenly over the machines and the sentence that explains the layout."""
     count = len(machines)
     per = per_machine(count, node_loss=node_loss, gpus=min(len(m.gpus) for m in machines))
     engines = assign(machines, [index for _ in range(per) for index in range(count)])
@@ -510,6 +540,7 @@ def layout(machines: Sequence[Machine], *, node_loss: bool) -> tuple[list[Engine
 
 
 def layout_by_gpus(machines: Sequence[Machine], per_engine: int) -> tuple[list[Engine], str]:
+    """Engines that each take a fixed number of GPUs and the sentence that explains the layout."""
     if per_engine < 1:
         raise ValueError("an engine takes one GPU at least")
     uneven = [
@@ -544,6 +575,7 @@ def layout_by_gpus(machines: Sequence[Machine], per_engine: int) -> tuple[list[E
 
 
 def gpus_per_engine(env: Mapping[str, str]) -> int | None:
+    """GPUs for each engine set by the fleet, when it sets them."""
     value = env.get(GPUS_PER_ENGINE)
     if value is None:
         return None
@@ -553,6 +585,7 @@ def gpus_per_engine(env: Mapping[str, str]) -> int | None:
 
 
 def default_ports(n: int) -> dict[str, str]:
+    """Default ports of an engine, keyed by variable name."""
     low = UCX_BASE + UCX_SPAN * (n - 1)
     return {
         **{name: str(base + n) for name, base in PORT_BASES.items()},
@@ -561,10 +594,12 @@ def default_ports(n: int) -> dict[str, str]:
 
 
 def given(env: Mapping[str, str], n: int, name: str) -> bool:
+    """Whether the fleet sets a variable for an engine or for all engines."""
     return f"NARWHAL_NODE_{n}_{name}" in env or f"NARWHAL_{name}" in env
 
 
 def no_hca(machine: Machine) -> str:
+    """Reason a machine has no usable HCA, or an empty string when it has one."""
     return "" if machine.hca is not None else machine.hca_source or "no HCA port was inspected"
 
 
@@ -575,6 +610,7 @@ def transport(
     *,
     lacking: Callable[[Machine], str] = no_hca,
 ) -> tuple[str, str]:
+    """KV transport of the engines and the reason for it."""
     if "NARWHAL_TRANSFER_TRANSPORT" in env:
         return env["NARWHAL_TRANSFER_TRANSPORT"], "the fleet"
     used = [machines[index] for index in sorted({engine.machine for engine in engines})]
@@ -591,6 +627,7 @@ _MEASURED = re.compile(rf"NARWHAL_NODE_([1-9][0-9]*)_({'|'.join(MEASURED)})")
 
 
 def overlay(env: Mapping[str, str], derived: Mapping[str, str]) -> dict[str, str]:
+    """Environment with the derived values added, where the RDMA settings of the fleet win."""
     found = {**env, **derived}
     for name in derived:
         match = _MEASURED.fullmatch(name)
@@ -603,17 +640,21 @@ def overlay(env: Mapping[str, str], derived: Mapping[str, str]) -> dict[str, str
 
 
 def product(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Topology record without its sources."""
     return {key: value for key, value in record.items() if key != "sources"}
 
 
 @dataclass
 class Derived:
+    """Values derived by discovery for each engine, with their sources."""
+
     values: dict[str, str] = field(default_factory=dict)
     sources: dict[str, str] = field(default_factory=dict)
     engines: list[dict[str, Any]] = field(default_factory=list)
     fallback: dict[str, str] = field(default_factory=dict)
 
     def put(self, env: Mapping[str, str], n: int, name: str, value: str, source: str) -> None:
+        """Record a derived value for an engine unless the fleet sets it."""
         variable = f"NARWHAL_NODE_{n}_{name}"
         if not given(env, n, name):
             self.values[variable] = value
@@ -622,9 +663,11 @@ class Derived:
             self.fallback[variable] = value
 
     def written(self) -> dict[str, str]:
+        """Derived values to write, with fallbacks for the RDMA settings set by the fleet."""
         return {**self.fallback, **self.values}
 
     def record(self) -> dict[str, Any]:
+        """Topology record of the engines, derived values and sources."""
         return {
             "engines": self.engines,
             "derived": dict(sorted(self.values.items())),
@@ -632,6 +675,7 @@ class Derived:
         }
 
     def product(self) -> dict[str, Any]:
+        """Topology record without its sources."""
         return product(self.record())
 
 
@@ -642,6 +686,7 @@ def derive(
     *,
     node_variable: str | None = None,
 ) -> Derived:
+    """Derived GPU, port, fabric and RDMA settings of every engine."""
     found = Derived()
     kind, why = transport(env, machines, engines)
     if not any(re.fullmatch(r"NARWHAL_(NODE_[0-9]+_)?TRANSFER_TRANSPORT", name) for name in env):

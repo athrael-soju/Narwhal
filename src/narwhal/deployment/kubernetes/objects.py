@@ -1,3 +1,5 @@
+"""Kubernetes objects of a fleet: engines, routers, HAProxy and gate Jobs."""
+
 from __future__ import annotations
 
 import base64
@@ -145,6 +147,8 @@ def _digest(value: object, what: str) -> str:
 
 @dataclass(frozen=True)
 class Owner:
+    """NarwhalFleet that owns the objects of a fleet."""
+
     name: str
     uid: str
     namespace: str
@@ -157,12 +161,14 @@ class Owner:
 
     @classmethod
     def of(cls, fleet: Mapping[str, Any]) -> Owner:
+        """Owner read from a stored NarwhalFleet."""
         if fleet.get("apiVersion") != API_VERSION or fleet.get("kind") != KIND:
             raise ValueError(f"expected a {API_VERSION} {KIND}")
         metadata = fleet.get("metadata") or {}
         return cls(metadata.get("name", ""), metadata.get("uid", ""), metadata.get("namespace", ""))
 
     def reference(self) -> dict[str, Any]:
+        """Controller owner reference to the fleet."""
         return {
             "apiVersion": API_VERSION,
             "kind": KIND,
@@ -173,12 +179,14 @@ class Owner:
 
 
 def labels(component: str, **extra: str) -> dict[str, str]:
+    """Labels of a fleet component."""
     found = {NAME_LABEL: "narwhal", COMPONENT_LABEL: component}
     found.update({f"{ALLOWED_PREFIX}{key}": value for key, value in extra.items()})
     return found
 
 
 def _version() -> str:
+    """Narwhal version in the form of a label value."""
     value = re.sub(r"[^A-Za-z0-9_.-]", "_", __version__)[:63]
     return value.strip("_.-") or "unknown"
 
@@ -191,6 +199,7 @@ def metadata(
     extra: Mapping[str, str] | None = None,
     annotations: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
+    """Metadata of an object owned by the fleet."""
     found = labels(component, **dict(extra or {}))
     found[MANAGED_BY_LABEL] = MANAGER
     found[VERSION_LABEL] = _version()
@@ -207,6 +216,7 @@ def metadata(
 
 
 def denied(key: str, value: object) -> bool:
+    """Whether a label or annotation belongs to Helm, Argo CD or Flux."""
     for entry in NEVER_COPIED:
         if isinstance(entry, tuple):
             if (key, value) == entry:
@@ -246,12 +256,14 @@ def _metadata_blocks(document: Any, path: str = "") -> Iterator[tuple[str, Mappi
 
 
 def check_metadata(document: Mapping[str, Any]) -> None:
+    """Reject a document with labels or annotations outside the allowed ones."""
     name = f"{document.get('kind')} {(document.get('metadata') or {}).get('name')}"
     for path, block in _metadata_blocks(document):
         _check_keys(block, f"{name} {path}")
 
 
 def controlled(owner: Owner, document: Mapping[str, Any]) -> bool:
+    """Whether the fleet is the controller owner of an object."""
     references = (document.get("metadata") or {}).get("ownerReferences") or []
     return any(
         reference.get("uid") == owner.uid
@@ -263,6 +275,7 @@ def controlled(owner: Owner, document: Mapping[str, Any]) -> bool:
 
 
 def _finished(document: dict[str, Any]) -> dict[str, Any]:
+    """Document with its metadata checked."""
     check_metadata(document)
     return document
 
@@ -271,6 +284,7 @@ CREDENTIAL = "credential"
 
 
 def generated_secret(owner: Owner, name: str, key: str, value: str) -> dict[str, Any]:
+    """Immutable Secret that holds one generated credential."""
     _name(name, "the Secret's name")
     if not re.fullmatch(r"[-._A-Za-z0-9]+", key):
         raise ValueError(f"{key!r} is not a Secret key")
@@ -288,6 +302,8 @@ def generated_secret(owner: Owner, name: str, key: str, value: str) -> dict[str,
 
 @dataclass(frozen=True)
 class ApiKey:
+    """Credential read from a Secret key into an environment variable."""
+
     env: str
     secret: str
     key: str
@@ -300,14 +316,18 @@ class ApiKey:
             raise ValueError(f"the {self.env} Secret key {self.key!r} is not a key name")
 
     def reference(self) -> dict[str, str]:
+        """Name and key of the Secret."""
         return {"name": self.secret, "key": self.key}
 
     def variable(self) -> dict[str, Any]:
+        """Container environment variable that reads the Secret key."""
         return {"name": self.env, "valueFrom": {"secretKeyRef": self.reference()}}
 
 
 @dataclass(frozen=True)
 class Fleet:
+    """Images, Secrets, volumes and identity shared by the objects of one fleet."""
+
     owner: Owner
     narwhal_image: str
     state_claim: str
@@ -352,6 +372,7 @@ class Fleet:
 
 
 def _volume_source(source: Mapping[str, Any], what: str) -> None:
+    """Reject a volume source outside the supported model volume sources."""
     if (
         not isinstance(source, Mapping)
         or len(source) != 1
@@ -362,6 +383,7 @@ def _volume_source(source: Mapping[str, Any], what: str) -> None:
 
 
 def engine_pod(values: Mapping[str, Any]) -> dict[str, Any]:
+    """Engine pod specification with the image, resource limits and model volume filled in."""
     spec = copy.deepcopy(dict(values["podTemplate"]))
     limits = {values["gpuResource"]: str(values["gpus"])}
     if values["rdmaResource"] is not None:
@@ -380,6 +402,7 @@ def engine_pod(values: Mapping[str, Any]) -> dict[str, Any]:
 def engines(
     fleet: Fleet, values: Mapping[str, Any], placement: Mapping[str, str] | None = None
 ) -> list[dict[str, Any]]:
+    """ConfigMaps, headless Service and StatefulSet of the engines."""
     owner = fleet.owner
     engine_set.check(
         values,
@@ -472,6 +495,7 @@ def engines(
 
 
 def job_name(kind: str, uid: str, stage: str, instance: str, attempt: int, index: int) -> str:
+    """Name of a gate Job, unique to its fleet, stage, instance, attempt and index."""
     if kind not in GATE_KINDS:
         raise ValueError(f"{kind!r} is no gate kind")
     seed = json.dumps([uid, stage, instance, attempt, index], separators=(",", ":"))
@@ -480,6 +504,8 @@ def job_name(kind: str, uid: str, stage: str, instance: str, attempt: int, index
 
 @dataclass(frozen=True)
 class GateJob:
+    """Validated settings of one gate Job."""
+
     name: str
     kind: str
     command: Sequence[str]
@@ -574,6 +600,7 @@ def _gate_labels(gate: GateJob) -> dict[str, str]:
 
 
 def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
+    """Job that runs a gate."""
     fabric = gate.kind.startswith("fabric-")
     probe = gate.kind == "fabric-probe"
     rdma = fabric and not gate.tcp and (not probe or fleet.rdma_resource is not None)
@@ -688,6 +715,7 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
 
 
 def inputs(fleet: Fleet, gate: GateJob, files: Mapping[str, bytes]) -> dict[str, Any]:
+    """ConfigMap with the input files of a gate."""
     if gate.inputs is None:
         raise ValueError(f"gate {gate.name} names no inputs ConfigMap")
     for name in files:
@@ -707,6 +735,7 @@ def inputs(fleet: Fleet, gate: GateJob, files: Mapping[str, bytes]) -> dict[str,
 
 
 def deployment_status(fleet: Fleet, document: Mapping[str, Any]) -> dict[str, Any]:
+    """ConfigMap with the deployment status read by the routers."""
     data = json.dumps(document, indent=2, sort_keys=True) + "\n"
     if len(DEPLOYMENT_STATUS_KEY) + len(data.encode()) > INPUTS_BYTES:
         raise ValueError("the deployment status exceeds a ConfigMap's 1 MiB")
@@ -721,6 +750,7 @@ def deployment_status(fleet: Fleet, document: Mapping[str, Any]) -> dict[str, An
 
 
 def sidecar_targets(fleet: Fleet, addresses: Sequence[str]) -> dict[str, Any]:
+    """ConfigMap with the Prometheus targets of the attestation sidecars."""
     targets = [{"targets": list(addresses)}] if addresses else []
     return _finished(
         {
@@ -733,6 +763,7 @@ def sidecar_targets(fleet: Fleet, addresses: Sequence[str]) -> dict[str, Any]:
 
 
 def haproxy_config(namespace: str, cluster_domain: str) -> str:
+    """HAProxy configuration that reaches the router pair by DNS name."""
     config = resources.files("narwhal.deployment").joinpath("haproxy.cfg").read_text()
     bind = f"    bind :{HAPROXY_PORT}\n"
     if config.count(bind) != 1:
@@ -753,6 +784,7 @@ NODE_LOST_TAINTS = ("node.kubernetes.io/unreachable", "node.kubernetes.io/not-re
 
 
 def spread(selector: Mapping[str, str]) -> list[dict[str, Any]]:
+    """Topology spread constraint that keeps the selected pods on separate nodes."""
     return [
         {
             "maxSkew": 1,
@@ -765,10 +797,12 @@ def spread(selector: Mapping[str, str]) -> list[dict[str, Any]]:
 
 
 def haproxy_replicas(nodes: Iterable[str]) -> int:
+    """HAProxy replica count for the nodes of a fleet."""
     return max(1, min(HAPROXY_REPLICAS, len(set(nodes))))
 
 
 def haproxy(fleet: Fleet) -> list[dict[str, Any]]:
+    """ConfigMap, Deployment and Service of HAProxy."""
     if fleet.haproxy_image is None:
         raise ValueError("HAProxy needs its image")
     owner = fleet.owner
@@ -969,6 +1003,7 @@ os.execv(sys.executable, argv)  # noqa: S606 - the router replaces this process
 
 
 def _option_problem(argument: str) -> str:
+    """Reason the router pair refuses an option, or an empty string."""
     if not argument.startswith("-") or NEGATIVE_NUMBER.fullmatch(argument):
         return ""
     option = argument.split("=", 1)[0]
@@ -982,6 +1017,8 @@ def _option_problem(argument: str) -> str:
 
 @dataclass(frozen=True)
 class Routers:
+    """Settings of the router pair: the fleet file, its companion files, storage and options."""
+
     fleet_file: str
     files: Mapping[str, bytes]
     storage_class: str = ""
@@ -1019,6 +1056,7 @@ class Routers:
 
     @classmethod
     def of(cls, spec: Mapping[str, Any], fleet_file: str, files: Mapping[str, bytes]) -> Routers:
+        """Router settings from the routers block of the fleet."""
         return cls(
             fleet_file,
             dict(files),
@@ -1028,6 +1066,7 @@ class Routers:
         )
 
     def fleet_map(self) -> str:
+        """Base name of the ConfigMaps that hold the router files, derived from their content."""
         digest = hashlib.sha256()
         for name in sorted(self.files):
             digest.update(hashlib.sha256(name.encode()).digest())
@@ -1035,15 +1074,18 @@ class Routers:
         return f"{ROUTER_FLEET_MAP}-{digest.hexdigest()[:12]}"
 
     def stop_timeout(self) -> int:
+        """Termination grace period of a router pod in seconds."""
         document = json.loads(self.files[self.fleet_file.rpartition("/")[2]])
         if not isinstance(document, dict):
             raise ValueError(f"the routers' fleet file {self.fleet_file} is not a JSON object")
         return supervision.stop_timeout(router_settings.drain_seconds(document, self.args))
 
     def pins(self) -> dict[str, str]:
+        """SHA-256 of each router file."""
         return {name: hashlib.sha256(self.files[name]).hexdigest() for name in sorted(self.files)}
 
     def packed(self) -> list[dict[str, bytes]]:
+        """Compressed router files, split into parts and grouped by ConfigMap."""
         maps: list[dict[str, bytes]] = [{}]
         used = 0
         for name in sorted(self.files):
@@ -1065,15 +1107,18 @@ class Routers:
         return maps
 
     def unpacked_limit(self) -> str:
+        """Size limit of the volume that holds the unpacked router files."""
         total = sum(len(content) for content in self.files.values())
         return f"{-(-total // (1024 * 1024)) + 1}Mi"
 
     def volume(self) -> dict[str, Any] | None:
+        """Volume of type emptyDir for the router state, or None with a storage class."""
         if self.storage_class:
             return None
         return {"name": ROUTER_VOLUME, "emptyDir": {"sizeLimit": self.size or ROUTER_VOLUME_LIMIT}}
 
     def claims(self) -> list[dict[str, Any]]:
+        """Volume claim templates for the router state with a storage class."""
         if not self.storage_class:
             return []
         return [
@@ -1089,6 +1134,7 @@ class Routers:
 
 
 def router_fleet(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
+    """Immutable ConfigMaps with the packed router files."""
     base = settings.fleet_map()
     return [
         _finished(
@@ -1107,6 +1153,7 @@ def router_fleet(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
 
 
 def router_unpack(fleet: Fleet, settings: Routers) -> dict[str, Any]:
+    """Init container that unpacks the router files and checks their digests."""
     return {
         "name": ROUTER_UNPACK,
         "image": fleet.narwhal_image,
@@ -1132,6 +1179,7 @@ def router_unpack(fleet: Fleet, settings: Routers) -> dict[str, Any]:
 
 
 def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
+    """ConfigMaps, headless Service and StatefulSet of the router pair."""
     owner = fleet.owner
     domain = f"{ROUTER_SERVICE}.{owner.namespace}.svc.{fleet.cluster_domain}"
     folder = settings.fleet_file.rpartition("/")[0]
@@ -1296,12 +1344,15 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
 
 @dataclass(frozen=True)
 class Deletion:
+    """Object to delete, identified by kind, name and UID."""
+
     kind: str
     name: str
     namespace: str
     uid: str | None
 
     def options(self) -> dict[str, Any]:
+        """Delete options that apply only to the object with the recorded UID."""
         if not self.uid:
             raise ValueError(
                 f"{self.kind} {self.name}: no uid to delete it by; read the object first"
@@ -1315,6 +1366,7 @@ class Deletion:
 
 
 def mounted_maps(pods: Iterable[Mapping[str, Any]]) -> set[str]:
+    """Names of the ConfigMaps mounted by the pods."""
     names = set()
     for pod in pods:
         for volume in (pod.get("spec") or {}).get("volumes") or []:
@@ -1332,6 +1384,7 @@ def prune(
     live: Iterable[Mapping[str, Any]],
     pods: Iterable[Mapping[str, Any]] = (),
 ) -> list[Deletion]:
+    """Objects owned by the fleet that are no longer desired."""
     wanted = set()
     for document in desired:
         if not controlled(owner, document):

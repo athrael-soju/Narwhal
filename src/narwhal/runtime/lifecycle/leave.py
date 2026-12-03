@@ -1,3 +1,5 @@
+"""Removal of an engine from the membership after it drains."""
+
 from __future__ import annotations
 
 import time
@@ -17,6 +19,7 @@ TAKEN_OVER = frozenset({"drained", "deadline_exceeded", "blocked"})
 
 
 def _held_alone(router: NarwhalRouter, iid: str) -> bool:
+    """Whether the engine is the only one held out and its drain belongs to no wave."""
     records = router.lifecycle.records
     record = records.get(iid)
     others = [i for i, rec in records.items() if i != iid and rec.state != "active"]
@@ -24,6 +27,7 @@ def _held_alone(router: NarwhalRouter, iid: str) -> bool:
 
 
 def leave_refusal(router: NarwhalRouter, iid: str) -> str:
+    """Reason an engine cannot leave the membership, or an empty string."""
     cfg = router.cfg
     membership = router.membership
     if cfg.engine_restart_policy == "whole_wave":
@@ -55,6 +59,7 @@ async def begin_leave(
     deadline_s: float,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> DrainRecord:
+    """Start the drain of an engine that leaves the membership and return its drain record."""
     manager = router.lifecycle
     retry = (record := manager.records.get(iid)) is not None and record.leaving
     try:
@@ -89,6 +94,7 @@ async def begin_leave(
 
 
 def complete_leaves(router: NarwhalRouter) -> list[str]:
+    """Remove the drained and idle leaving engines from the membership and return them."""
     manager = router.lifecycle
     manager.refresh()
     monitor = router.monitor

@@ -1,3 +1,5 @@
+"""Startup hook that records the KV cache layout of a serving TensorRT-LLM engine."""
+
 import hashlib
 import importlib.util
 import json
@@ -12,14 +14,18 @@ SIZING = "runtime_padded_page_upper_bound"
 
 
 class Unsupported(Exception):
+    """Cache configuration that the capture cannot size."""
+
     pass
 
 
 def digest(path: Path) -> str:
+    """SHA-256 digest of a file."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def state_bytes(manager: Any) -> int:
+    """Size of the recurrent state held by a cache manager."""
     try:
         from tensorrt_llm._torch.pyexecutor.resource_manager import (  # type: ignore[import-not-found]
             LinearCacheType,
@@ -41,6 +47,7 @@ def state_bytes(manager: Any) -> int:
 
 
 def rank_layout(creator: Any, manager: Any) -> dict:
+    """Cache layers of one rank with the page size of each."""
     tokens = int(manager.tokens_per_block)
     layers = [
         {
@@ -63,6 +70,7 @@ def rank_layout(creator: Any, manager: Any) -> dict:
 
 
 def record(creator: Any, resources: dict) -> None:
+    """Write the cache layout of this rank, bound to the checked serving plan."""
     from tensorrt_llm._torch.pyexecutor.resource_manager import ResourceManagerType
 
     plan_path = Path(os.environ["NARWHAL_CACHE_PLAN"])
@@ -115,6 +123,7 @@ def record(creator: Any, resources: dict) -> None:
 
 
 def patch(module: Any) -> None:
+    """Wrap the cache creator of the engine so that it records its layout."""
     original = module.KvCacheCreator.build_managers
 
     def build_managers(self: Any, resources: dict, estimating_kv_cache: bool = False) -> Any:
@@ -127,10 +136,13 @@ def patch(module: Any) -> None:
 
 
 class CreatorFinder(MetaPathFinder):
+    """Import finder that patches the cache creator module when the engine loads it."""
+
     def __init__(self) -> None:
         self.searching = False
 
     def find_spec(self, name: str, path: Any, target: Any = None) -> Any:
+        """Spec of the cache creator module with a loader that patches it."""
         if name != CREATOR_MODULE or self.searching:
             return None
         self.searching = True

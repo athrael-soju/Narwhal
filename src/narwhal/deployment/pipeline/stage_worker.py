@@ -1,3 +1,5 @@
+"""Supervisor process that runs one stage command and stops its descendants."""
+
 from __future__ import annotations
 
 import contextlib
@@ -12,6 +14,7 @@ from pathlib import Path
 
 
 def _descendants() -> dict[int, int]:
+    """Live descendants of this process, each with its start time."""
     rows = {}
     for path in Path("/proc").iterdir():
         if path.name.isdecimal():
@@ -19,6 +22,8 @@ def _descendants() -> dict[int, int]:
                 fields = (path / "stat").read_text().rsplit(")", 1)[1].split()
             except OSError:
                 continue
+            # After the command name, /proc/<pid>/stat holds the state, the parent PID and,
+            # at index 19, the start time in clock ticks.
             rows[int(path.name)] = (fields[0], int(fields[1]), int(fields[19]))
     found: dict[int, int] = {}
     parents = [os.getpid()]
@@ -66,6 +71,7 @@ def _stop(grace: float, kill: float) -> None:
 
 
 def main() -> None:
+    """Run the stage command, report its return code and hold its descendants until released."""
     result = Path(sys.argv[1])
     release = Path(sys.argv[2])
     start = Path(sys.argv[3])
@@ -78,6 +84,7 @@ def main() -> None:
             sys.exit(1)
         time.sleep(0.005)
     libc = ctypes.CDLL(None, use_errno=True)
+    # prctl option 36 is PR_SET_CHILD_SUBREAPER.
     if libc.prctl(36, 1, 0, 0, 0):
         raise OSError(ctypes.get_errno(), "could not enable isolated helper reaping")
     terminated: list[int] = []

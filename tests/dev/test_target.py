@@ -1,3 +1,5 @@
+"""Tests for the local target: fleet file checks, init, fetch, prepare, plan and down."""
+
 from __future__ import annotations
 
 import copy

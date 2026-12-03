@@ -1,3 +1,5 @@
+"""Tests for the installation of the pinned chart tools."""
+
 from __future__ import annotations
 
 import hashlib
@@ -14,6 +16,7 @@ URL = "https://example.com/{version}/{arch}"
 
 
 def archive(member: str, content: bytes, kind: bytes = tarfile.REGTYPE) -> bytes:
+    """Gzipped tar archive with one member."""
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w:gz") as stream:
         info = tarfile.TarInfo(member)
@@ -24,6 +27,7 @@ def archive(member: str, content: bytes, kind: bytes = tarfile.REGTYPE) -> bytes
 
 
 def pins(name: str, data: bytes, member: str | None = None) -> dict[str, dict]:
+    """Pin table of one tool, with an archive digest when the download is an archive."""
     tool = {
         "version": "v1",
         "url": URL + f"/{name}",
@@ -37,6 +41,7 @@ def pins(name: str, data: bytes, member: str | None = None) -> dict[str, dict]:
 
 @pytest.fixture
 def pinned(monkeypatch, web):
+    """Fake web that serves the pinned helm, kind and cosign downloads to an amd64 machine."""
     monkeypatch.setattr(chart_tools.platform, "machine", lambda: "x86_64")
     packed = archive("linux-amd64/helm", BINARY)
     monkeypatch.setattr(chart_tools, "TOOLS", pins("helm", packed, "linux-{arch}/helm"))

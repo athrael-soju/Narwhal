@@ -1,3 +1,5 @@
+"""Container restart counts read from Docker and the kubelet."""
+
 from __future__ import annotations
 
 import os
@@ -10,6 +12,7 @@ CACHE_S = 15.0
 
 
 def docker_restarts(container: str) -> int | None:
+    """Restart count of a Docker container, or None when Docker reports none."""
     try:
         output = subprocess.run(  # noqa: S603
             ["docker", "inspect", "--format", "{{.RestartCount}}", container],  # noqa: S607
@@ -24,6 +27,7 @@ def docker_restarts(container: str) -> int | None:
 
 
 def pod_restarts(pod: dict) -> dict[str, int]:
+    """Restart count of each container in a pod status."""
     return {
         str(status["name"]): int(status.get("restartCount", 0))
         for status in pod.get("status", {}).get("containerStatuses") or []
@@ -32,6 +36,8 @@ def pod_restarts(pod: dict) -> dict[str, int]:
 
 
 class Cached:
+    """Reader of restart counts that keeps each reading for the cache period."""
+
     def __init__(
         self,
         read: Callable[[], dict[str, int]],
@@ -54,6 +60,7 @@ class Cached:
 
 
 def supervisor(process: str) -> Cached | None:
+    """Cached restart count of the container that runs this process, or None when none is named."""
     container = os.environ.get(CONTAINER_ENV)
     if not container:
         return None
@@ -66,6 +73,7 @@ def supervisor(process: str) -> Cached | None:
 
 
 def render_restarts(supervised: dict[str, int], kubelet: dict[str, int] | None = None) -> list[str]:
+    """Metric lines for the restart counts of the supervisor and the kubelet."""
     from .metrics.exposition import metric_lines
 
     out = metric_lines(

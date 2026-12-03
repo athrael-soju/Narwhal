@@ -1,3 +1,5 @@
+"""Inspection of an engine host before launch preparation."""
+
 from __future__ import annotations
 
 import errno
@@ -47,6 +49,8 @@ UCX_YES = {"y", "yes", "on", "1"}
 
 
 class Inputs(NamedTuple):
+    """Launch record, plan and environment of one host inspection."""
+
     source: Path
     record: dict
     plan: dict
@@ -56,10 +60,12 @@ class Inputs(NamedTuple):
 
     @property
     def node(self) -> str:
+        """Node number of the engine role."""
         return str(self.record["role"]).removeprefix("engine-")
 
 
 def load_inputs(env: Mapping[str, str], backend: str, out: Path) -> Inputs:
+    """Inspection inputs read from the launch record and the environment."""
     source = Path(env["NARWHAL_ENGINE_LAUNCH_CONFIG"])
     record = json.loads(source.read_text())
     if not isinstance(record, dict):
@@ -75,6 +81,7 @@ def load_inputs(env: Mapping[str, str], backend: str, out: Path) -> Inputs:
 
 
 def attestation_address(env: Mapping[str, str], node: str) -> tuple[str, int]:
+    """Host and port of the attestation URL of a node."""
     name = f"NARWHAL_NODE_{node}_ATTESTATION_URL"
     url = env.get(name)
     if not url:
@@ -87,6 +94,7 @@ def attestation_address(env: Mapping[str, str], node: str) -> tuple[str, int]:
 
 
 def can_read_write(info: os.stat_result, uid: int, gid: int, groups: list[int]) -> bool:
+    """Whether the mode bits of a file let a user read and write it."""
     if uid == 0:
         return True
     mode = info.st_mode
@@ -98,6 +106,7 @@ def can_read_write(info: os.stat_result, uid: int, gid: int, groups: list[int]) 
 
 
 def has_acl(path: str) -> bool:
+    """Whether a path carries a POSIX access control list."""
     try:
         os.getxattr(path, ACL)
     except OSError as error:
@@ -112,6 +121,7 @@ def _mapping(text: str) -> list[list[str]]:
 
 
 def same_ids(credentials: Mapping[str, object]) -> list[str]:
+    """Problems of an engine user whose ID maps differ from those of this process."""
     problems = []
     for name in ("uid_map", "gid_map"):
         mapping = credentials.get(name)
@@ -128,10 +138,13 @@ def same_ids(credentials: Mapping[str, object]) -> list[str]:
 
 
 def inspect(out: Path, inputs: Inputs) -> dict:
+    """Inspect the host, write host-inspection.json and return the report."""
     return _Inspection(out, inputs).run()
 
 
 class _Inspection:
+    """One host inspection with its report and failures."""
+
     def __init__(self, out: Path, inputs: Inputs) -> None:
         self.out = out
         self.inputs = inputs
@@ -143,6 +156,7 @@ class _Inspection:
         self.gpu_devices: list[str] = []
 
     def run(self) -> dict:
+        """Run every check, write the report and raise when a check failed."""
         container = self.inputs.backend == "container"
         checks: list[tuple[str, Callable[[dict], None]]] = [("accelerators", self.accelerators)]
         if container:
@@ -176,6 +190,7 @@ class _Inspection:
         return document
 
     def check(self, name: str, function: Callable[[dict], None]) -> None:
+        """Run one check and record its observations and its failure."""
         observed: dict = {}
         self.report[name] = observed
         try:
@@ -187,6 +202,7 @@ class _Inspection:
             self.failures.append(f"{name}: {detail}")
 
     def command(self, args: list[str]) -> str:
+        """Output of a command recorded in the inspection log."""
         log = self.out / LOG
         result = stages.run(args, stage="engine-inspect", log=log)
         if result.returncode:
@@ -194,6 +210,7 @@ class _Inspection:
         return result.stdout
 
     def accelerators(self, observed: dict) -> None:
+        """Check the GPUs of the host against the GPUs selected by the launch record."""
         runtime, gpus, common = gpu_inventory(self.command)
         observed.update(runtime=runtime, gpus=gpus, common_devices=common)
         visibility = self.record["gpu_visibility_env"]
@@ -229,6 +246,7 @@ class _Inspection:
             raise CheckFailed("; ".join(problems))
 
     def image(self, observed: dict) -> None:
+        """Check that the local engine image is the configured one."""
         image = self.inputs.env["NARWHAL_ENGINE_IMAGE"]
         inspection = json.loads(docker(["image", "inspect", image], self.out, LOG))[0]
         digests = inspection.get("RepoDigests") or []
@@ -246,6 +264,7 @@ class _Inspection:
         self.image_id = inspection["Id"]
 
     def engine_user(self, observed: dict) -> None:
+        """Record the user that the engine runs as and check its user namespace."""
         if self.inputs.backend == "container":
             if self.image_id is None:
                 raise CheckFailed("the image check failed, so the image's user is unknown")
@@ -289,6 +308,7 @@ class _Inspection:
         self.user = user
 
     def model(self, observed: dict) -> None:
+        """Check the model files against their pinned digests."""
         config = Path(self.inputs.env["NARWHAL_MODEL_DIR"]) / "config.json"
         observed["config_sha256"] = digest(config)
         files = verify_model(self.inputs.plan, self.inputs.env, self.inputs.backend)
@@ -297,12 +317,14 @@ class _Inspection:
             observed.update(path=self.inputs.plan["model_path"], sha256=files.model_file)
 
     def run_directory(self, observed: dict) -> None:
+        """Check that the run directory exists."""
         path = Path(self.inputs.env["NARWHAL_RUN_DIR"])
         observed["path"] = str(path)
         if not path.is_dir():
             raise CheckFailed(f"NARWHAL_RUN_DIR {path} is not a directory")
 
     def fabric_interface(self, observed: dict) -> None:
+        """Check that the fabric interface is up and holds the address of the node."""
         name = self.inputs.env["NARWHAL_FABRIC_INTERFACE"]
         address = ipaddress.ip_address(self.inputs.env[f"NARWHAL_NODE_{self.inputs.node}_IP"])
         every = json.loads(self.command(["ip", "-json", "address", "show"]))
@@ -331,6 +353,7 @@ class _Inspection:
             raise CheckFailed("; ".join(problems))
 
     def ucx_tcp_devices(self, observed: dict, interfaces: list[dict]) -> list[str]:
+        """Problems of bridge devices named for UCX TCP transfer."""
         values = self.inputs.values
         if values.get("UCX_TCP_BRIDGE_ENABLE", "n").lower() in UCX_YES:
             return []
@@ -352,6 +375,7 @@ class _Inspection:
         ]
 
     def ports(self, observed: dict) -> None:
+        """Check that the engine, side channel and attestation ports are free."""
         plan, node = self.inputs.plan, self.inputs.node
         fabric = engine_backend(plan.get("engine")).fabric
         endpoint = urlsplit(plan["endpoint"])
@@ -397,6 +421,7 @@ class _Inspection:
             raise CheckFailed("; ".join(problems))
 
     def ucx_ports(self, observed: dict) -> list[str]:
+        """Problems of the UCX TCP port range, such as too few free ports."""
         value = self.inputs.values["UCX_TCP_PORT_RANGE"]
         source = self.inputs.env[f"NARWHAL_NODE_{self.inputs.node}_IP"]
         bounds = re.fullmatch(r"([0-9]{1,5})-([0-9]{1,5})", value)
@@ -428,6 +453,7 @@ class _Inspection:
         return []
 
     def devices(self, observed: dict) -> None:
+        """Check that the engine user can read and write each planned device."""
         planned = [*self.record["accelerator_devices"], *self.record["transfer"]["devices"]]
         paths = list(dict.fromkeys([*planned, *self.gpu_devices]))
         problems = []

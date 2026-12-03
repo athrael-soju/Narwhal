@@ -1,3 +1,5 @@
+"""Tests for the plan of a run, which decides the stages and writes nothing."""
+
 from __future__ import annotations
 
 import pytest
@@ -14,6 +16,7 @@ ALL = ("fetch", "start[h1]", "start[h2]", "check[h1]", "check[h2]", "report")
 
 
 def ran(result):
+    """Reasons of each decision to run, by stage key."""
     return {decision.key: decision.reasons for decision in result.decisions if decision.ran}
 
 

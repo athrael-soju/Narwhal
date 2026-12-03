@@ -1,3 +1,5 @@
+"""Validation checks that an engine passes before it returns to service."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
@@ -26,6 +28,7 @@ if TYPE_CHECKING:
 
 
 def role_bound_pairs(target: str, role: Role, live: list[Instance]) -> list[tuple[str, str]]:
+    """Producer and consumer pair that tests an engine against a live peer in the opposite role."""
     peer = next((inst.iid for inst in live if inst.role is not role and inst.iid != target), None)
     if peer is None:
         return []
@@ -40,6 +43,8 @@ def _single_pairs(target: EngineSpec, peers: list[EngineSpec]) -> list[tuple[str
 
 
 class _Changed(ValueError):
+    """Process or attestation change seen during validation."""
+
     pass
 
 
@@ -52,11 +57,14 @@ async def validate_readmission(
     candidate: EngineSpec | None = None,
     profiles: ProfileStore | None = None,
 ) -> ValidationOutcome:
+    """Run the readmission checks on engines and return what each passed and failed."""
     gates = _Readmission(router, engines, wave, transport, candidate, profiles)
     return await gates.run()
 
 
 class _Readmission:
+    """One readmission validation, from attestation to the fabric handoff."""
+
     def __init__(
         self,
         router: NarwhalRouter,

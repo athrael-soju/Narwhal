@@ -1,7 +1,10 @@
+"""Conversion of AIPerf records to the client rows read by reconciliation."""
+
 from __future__ import annotations
 
 
 def client_row(row: dict) -> dict:
+    """Client row of an AIPerf record, or the row itself when it is already a client row."""
     metadata = row.get("metadata")
     if not isinstance(metadata, dict) or "metrics" not in row:
         return row

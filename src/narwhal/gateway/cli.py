@@ -1,3 +1,5 @@
+"""Command line of the endpoint picker for the Gateway API Inference Extension."""
+
 from __future__ import annotations
 
 import argparse
@@ -36,6 +38,7 @@ def _port(text: str) -> int:
 
 
 def parser() -> argparse.ArgumentParser:
+    """Argument parser of the endpoint picker."""
     found = argparse.ArgumentParser(
         description="Pick the router that holds the router Lease for a Gateway API "
         "Inference Extension pool"
@@ -74,6 +77,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 async def serve(picker: Picker, args: argparse.Namespace) -> None:
+    """Serve ext_proc, health and metrics until SIGTERM or SIGINT."""
     health = ext_proc.Health()
     await health.start()
     grpc_server, _ = ext_proc.server(picker, health, f"[::]:{args.grpc_port}", args.hold_seconds)
@@ -99,6 +103,7 @@ async def serve(picker: Picker, args: argparse.Namespace) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run the endpoint picker."""
     args = parser().parse_args(argv)
     logging.basicConfig(
         level=args.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s %(message)s"

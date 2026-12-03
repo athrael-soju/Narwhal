@@ -1,3 +1,5 @@
+"""Environment variables of each role and the helper scripts of an engine."""
+
 from __future__ import annotations
 
 import re
@@ -39,6 +41,8 @@ HELPER_DIRECTORY = "runs/deployment-tools"
 
 @dataclass(frozen=True)
 class Helper:
+    """Helper script copied to an engine host, with its path and digest variables."""
+
     name: str
     source: Path
     path_env: str
@@ -46,6 +50,7 @@ class Helper:
 
 
 def helpers(engine: EngineLauncher) -> list[Helper]:
+    """Helper scripts needed by the engine backend on its host."""
     selected: list[Helper] = []
     if (capture := cache_capture(engine)) is not None:
         selected.append(
@@ -71,6 +76,7 @@ def helpers(engine: EngineLauncher) -> list[Helper]:
 def select_values(
     role: str, node: int | None, fleet: dict, env: Mapping[str, str], *, by_reference: bool = False
 ) -> dict[str, str]:
+    """Environment variables of a router or engine role, taken from the deployment environment."""
     values: dict[str, str] = {}
 
     def include(name: str, source: str | None = None, *, required: bool = True) -> None:
@@ -139,6 +145,7 @@ def select_values(
 
 
 def read_environment(path: Path) -> dict[str, str]:
+    """Variables read from a file of export lines."""
     values = {}
     for number, line in enumerate(path.read_text().splitlines(), start=1):
         words = shlex.split(line)
@@ -150,6 +157,7 @@ def read_environment(path: Path) -> dict[str, str]:
 
 
 def write_environment(path: Path, values: Mapping[str, str]) -> None:
+    """Write variables to a private file of export lines."""
     content = "".join(
         f"export {name}={shlex.quote(value)}\n" for name, value in sorted(values.items())
     )

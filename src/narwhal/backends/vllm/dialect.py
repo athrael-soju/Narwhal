@@ -1,3 +1,5 @@
+"""HTTP dialect of the vLLM server."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -6,6 +8,8 @@ from ...engines.dialect import EngineDialect
 
 
 class VllmDialect(EngineDialect):
+    """Paths, request fields and response formats of the vLLM server."""
+
     name = "vllm"
     cache_reset_path = "/reset_prefix_cache"
     reserved_fields = (
@@ -24,7 +28,9 @@ class VllmDialect(EngineDialect):
     kv_reserved_blocks = 1
 
     def request_id(self, rid: str) -> tuple[dict[str, str], dict[str, Any]]:
+        """Headers and body fields that carry a request ID to the engine."""
         return {"x-request-id": rid}, {}
 
     def token_id_fields(self) -> dict[str, Any]:
+        """Body fields that make the engine return token IDs with each token."""
         return {"return_token_ids": True, "stream_interval": 1}

@@ -1,3 +1,5 @@
+"""Metrics of the TensorRT-LLM server."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -12,6 +14,8 @@ _CACHED_TOKENS = Series("trtllm_prompt_cached_tokens_total")
 
 
 class TrtllmMetrics(EngineMetrics):
+    """Metric names and dashboard queries of the TensorRT-LLM server."""
+
     path = METRICS_PATH
     kv_capacity_series = _MAX_BLOCKS
     block_tokens_series = Series("trtllm_kv_cache_tokens_per_block")
@@ -39,6 +43,7 @@ class TrtllmMetrics(EngineMetrics):
     }
 
     def kv_capacity(self, metrics: str) -> int | None:
+        """KV cache capacity in tokens, from the block count and the tokens in a block."""
         tokens = self.cache_block_tokens(metrics)
         blocks = [int(value) for value in _MAX_BLOCKS.values(parse(metrics))]
         if tokens is None or not blocks or min(blocks) <= 0:

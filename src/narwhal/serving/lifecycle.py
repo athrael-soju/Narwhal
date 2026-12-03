@@ -1,3 +1,5 @@
+"""Lifecycle of one client request, from arrival to its journal row."""
+
 from __future__ import annotations
 
 import asyncio
@@ -20,6 +22,8 @@ QUEUE_STAGES = ("admission", "prefill", "decode")
 
 
 class RequestLifecycle:
+    """State of one client request: deadline, attempts, timings and outcome."""
+
     def __init__(
         self,
         router: NarwhalRouter,
@@ -69,6 +73,7 @@ class RequestLifecycle:
     def offered(
         cls, router: NarwhalRouter, headers: dict[str, str], *, arrived: float | None = None
     ) -> RequestLifecycle:
+        """Lifecycle of a request that just arrived, counted as offered demand."""
         seen = router._clock() if arrived is None else arrived
         request = Request(str(uuid.uuid4()), input_len=0, arrived_at=seen)
         state = cls(
@@ -85,11 +90,13 @@ class RequestLifecycle:
         return state
 
     def resolve_demand(self, *, retain_unsized: bool = False) -> None:
+        """Settle the unsized demand counted for the request at arrival."""
         if self.demand_pending:
             self.demand_pending = False
             self.router.controller.demand.resolve_unsized(at=self.arrived, retain=retain_unsized)
 
     async def wait(self, operation: Callable[[], Awaitable[T]]) -> T:
+        """Await an operation within the request deadline."""
         remaining = self.deadline - self.router._clock()
         if remaining <= 0:
             raise RequestExpired(DEADLINE_MESSAGE)
@@ -103,32 +110,39 @@ class RequestLifecycle:
             raise
 
     def admit(self) -> None:
+        """Take an admission seat for the request."""
         self.admitted = True
         self.router.inflight += 1
         self.router._seat_since[self.rid] = self.router._clock()
 
     def reserve(self, instance: Instance) -> None:
+        """Record the request as dispatched to an engine."""
         self.router.monitor.dispatched(instance.iid, self.request)
         self.owned.add(instance.iid)
 
     def release(self) -> None:
+        """Release the request from every engine that holds it."""
         while self.owned:
             self.router.monitor.finished(self.owned.pop(), self.rid)
         self.router.monitor.waiting.pop(self.rid, None)
 
     @property
     def queue_wait_s(self) -> float:
+        """Seconds the request waited across every queue."""
         return sum(self.queue_waits.values())
 
     @property
     def queue_budget_s(self) -> float:
+        """Seconds of queue timeout left for admission and prefill."""
         spent = self.queue_waits.get("admission", 0.0) + self.queue_waits.get("prefill", 0.0)
         return self.router.cfg.serving.queue_timeout_s - spent
 
     def waited(self, stage: str, seconds: float) -> None:
+        """Add queue wait time to a stage."""
         self.queue_waits[stage] = self.queue_waits.get(stage, 0.0) + seconds
 
     def begin_attempt(self) -> None:
+        """Start a dispatch attempt and clear the timings of the previous one."""
         self.attempts += 1
         self.dispatched = True
         if self.retry_reserved:
@@ -144,14 +158,17 @@ class RequestLifecycle:
         self.request.output_len = 0
 
     def leg_id(self, phase: str) -> str:
+        """Request id sent to an engine for one leg of the current attempt."""
         return f"{self.rid}-a{self.attempts}-{phase}"
 
     def record_upstream_time(self, phase: str, began: float) -> None:
+        """Add the time spent in an engine call to the totals of its phase."""
         elapsed = max(0.0, self.router._clock() - began)
         self.upstream_seconds[phase] += elapsed
         self.router.upstream_seconds[phase] += elapsed
 
     async def retry(self, exc: BaseException) -> bool:
+        """Record a failed attempt, then back off and return True when a retry is allowed."""
         router = self.router
         policy = router.cfg.serving.retry_policy()
         retryable = transient(exc)
@@ -206,6 +223,7 @@ class RequestLifecycle:
         return True
 
     def release_retry_credit(self) -> None:
+        """Return a reserved retry credit to the shared budget."""
         if self.retry_reserved:
             self.retry_reserved = False
             self.router.retry_budget.release()
@@ -221,6 +239,7 @@ class RequestLifecycle:
         error_code: str | None = None,
         extra: dict[str, Any] | None = None,
     ) -> None:
+        """Close the request once: count its outcome and write its journal row."""
         if self.terminal is not None:
             return
         if terminal == "cancelled" and self.router._clock() >= self.deadline:

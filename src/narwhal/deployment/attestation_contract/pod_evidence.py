@@ -1,3 +1,5 @@
+"""Evidence files of an engine pod: the document served by its sidecar and the fetch of it."""
+
 from __future__ import annotations
 
 import base64
@@ -33,6 +35,7 @@ def _regular(path: Path) -> bool:
 
 
 def collect(pod_evidence: Path) -> dict[str, bytes]:
+    """Pod records and published attestation files of a pod, keyed by relative path."""
     found: dict[str, bytes] = {}
     for name in RECORDS:
         if _regular(pod_evidence / name):
@@ -57,6 +60,7 @@ def collect(pod_evidence: Path) -> dict[str, bytes]:
 
 
 def document(pod_evidence: Path) -> dict[str, Any]:
+    """Pod evidence document served by the sidecar."""
     return {
         "schema": SCHEMA,
         "schema_version": SCHEMA_VERSION,
@@ -67,6 +71,7 @@ def document(pod_evidence: Path) -> dict[str, Any]:
 
 
 def authorized(expected: Mapping[str, str] | None, sent: str | None) -> bool:
+    """Whether a request carries the API key of the engine, when the engine has one."""
     key = next((v for k, v in (expected or {}).items() if k.lower() == "authorization"), "")
     if not key:
         return True
@@ -74,6 +79,7 @@ def authorized(expected: Mapping[str, str] | None, sent: str | None) -> bool:
 
 
 def files(answer: Any) -> dict[str, bytes]:
+    """Evidence files decoded from the answer of a sidecar."""
     if (
         not isinstance(answer, dict)
         or answer.get("schema") != SCHEMA
@@ -98,11 +104,13 @@ def files(answer: Any) -> dict[str, bytes]:
 
 
 def evidence_url(attestation_url: str) -> str:
+    """Evidence URL of the sidecar behind an attestation URL."""
     url = urlsplit(attestation_url)
     return urlunsplit((url.scheme, url.netloc, EVIDENCE_PATH, "", ""))
 
 
 def _replace(directory: Path, found: Mapping[str, bytes]) -> None:
+    """Replace a directory with the fetched evidence files."""
     staged = Path(tempfile.mkdtemp(prefix=".evidence-", dir=directory.parent))
     for name, data in found.items():
         target = staged.joinpath(*PurePosixPath(name).parts)
@@ -115,10 +123,12 @@ def _replace(directory: Path, found: Mapping[str, bytes]) -> None:
 
 
 def records_ready(directory: Path) -> str | None:
+    """Empty string once the directory holds the checkpoint and runtime-check records of the pod."""
     return "" if all(_regular(directory / name) for name in RECORDS) else None
 
 
 def published_ready(container_id: str) -> Callable[[Path], str | None]:
+    """Readiness check for the published attestation of one engine container."""
 
     def ready(directory: Path) -> str | None:
         home = directory / CONTAINERS / container_id
@@ -142,6 +152,7 @@ def fetch(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
+    """Copy the evidence of a pod from its sidecar into a directory once the evidence is ready."""
     deadline = clock() + seconds
     into.parent.mkdir(parents=True, exist_ok=True)
     last = "no answer yet"

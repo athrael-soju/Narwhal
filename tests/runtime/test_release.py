@@ -1,3 +1,5 @@
+"""Tests for the schedule of peer release rounds."""
+
 from __future__ import annotations
 
 import pytest
@@ -7,12 +9,15 @@ from narwhal.runtime.release import PeerRelease, released_engines
 
 
 class Fabric(FabricLifecycle):
+    """Fabric with release rounds at 0 s and 10 s and a 5 s retry."""
+
     release_after_s = (0.0, 10.0)
     release_retry_s = 5.0
 
 
 @pytest.fixture
 def release(clock) -> PeerRelease:
+    """Peer release schedule on the fake clock."""
     return PeerRelease(clock, Fabric())
 
 

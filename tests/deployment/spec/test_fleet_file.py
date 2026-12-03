@@ -1,3 +1,5 @@
+"""Tests for reading and checking a fleet file and its secrets file."""
+
 from __future__ import annotations
 
 import pytest

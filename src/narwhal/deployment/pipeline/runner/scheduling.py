@@ -1,3 +1,5 @@
+"""Decisions on stage instances and concurrent execution of a stage."""
+
 from __future__ import annotations
 
 from collections import deque
@@ -61,10 +63,13 @@ class _Task:
 
 
 class Scheduler:
+    """Scheduler of the instances of each stage of a run."""
+
     def __init__(self, run: Run) -> None:
         self.run = run
 
     def decide(self, spec: Stage, instance: str, first: bool) -> _Planned | None:
+        """Decide whether a stage instance runs, and return the attempt planned for it."""
         name = key(spec.name, instance)
         previous = self.run.record["stages"].get(name)
         reasons = self.run.freshness.reasons(spec, instance, previous)
@@ -99,6 +104,7 @@ class Scheduler:
         return _Planned(instance, previous, reasons, resume, decision)
 
     def together(self, spec: Stage, instances: Sequence[str], *, first: bool) -> None:
+        """Run the due instances of a stage concurrently."""
         self.run.boundary()
         self.run.prefetch(spec, instances)
         try:

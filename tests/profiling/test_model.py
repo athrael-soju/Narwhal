@@ -1,3 +1,5 @@
+"""Tests for profile validation, latency predictions and decode evidence checks."""
+
 from __future__ import annotations
 
 import math
@@ -100,6 +102,7 @@ def test_validation_names_an_unnamed_profile():
 
 @pytest.fixture
 def profile() -> Profile:
+    """Measured profile with a prefill domain and a warm fit."""
     return Profile(**measured(prefill_min_tokens=100, prefill_max_tokens=4000, **CACHED))
 
 

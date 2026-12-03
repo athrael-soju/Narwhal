@@ -1,3 +1,5 @@
+"""Teardown of an SSH deployment and the search for containers that it never recorded."""
+
 from __future__ import annotations
 
 import shlex
@@ -46,10 +48,13 @@ def _at_once(
 
 
 class Teardown:
+    """Stop and removal of everything that a run started on its hosts."""
+
     def __init__(self, deployment: Deployment) -> None:
         self.deployment = deployment
 
     def down(self) -> list[dict[str, Any]]:
+        """Stop every process of the run and report what stopped on each host."""
         from ...pipeline import run_record
 
         check_directory(self.deployment.directory)
@@ -199,6 +204,7 @@ class Teardown:
     def unrecorded(
         self, ssh: SSH, host: Host, run_id: str, *, stack: bool
     ) -> list[tuple[str, str, bool, str]]:
+        """Containers on a host with the label of the run or its monitoring state directory."""
         from ....observability.stack.artifacts import STATE
         from ....observability.stack.start.stack import WORKING_DIR_LABEL
 
@@ -324,6 +330,7 @@ class Teardown:
         return list(dict.fromkeys(found))
 
     def strays(self) -> list[dict[str, Any]]:
+        """Containers of the run on the hosts that the run record does not name."""
         from ...pipeline import run_record
 
         record = run_record.read(self.deployment.directory)

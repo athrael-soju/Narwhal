@@ -1,3 +1,5 @@
+"""Tests for the control token, the router lease setup and the start as primary or standby."""
+
 from __future__ import annotations
 
 import asyncio
@@ -69,6 +71,7 @@ def test_standby_claiming_first_needs_a_peer():
 
 @pytest.fixture
 def file_lease(tmp_path, clock):
+    """File lease of router-a with a 5 s TTL."""
     return FileLease(tmp_path / "router.lease", "router-a:1", 5.0, monotonic_clock=clock)
 
 
@@ -108,6 +111,7 @@ def test_router_lease_builds_the_lease_the_options_name_for_this_router(tmp_path
 
 
 async def stop(tasks: list[asyncio.Task]) -> None:
+    """Cancel the control tasks and wait for them."""
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)

@@ -1,3 +1,5 @@
+"""Benchmark of the router's per-request bookkeeping against synthetic router state."""
+
 from __future__ import annotations
 
 import argparse
@@ -35,6 +37,7 @@ SHAPE = Shape(
 
 
 def router(out: Path, engines: int, prefill_engines: int) -> NarwhalRouter:
+    """Build a router over a synthetic fleet of the given size."""
     out.mkdir(parents=True)
     lines = [
         {
@@ -52,6 +55,7 @@ def router(out: Path, engines: int, prefill_engines: int) -> NarwhalRouter:
 
 
 def resident(narwhal: NarwhalRouter, count: int, *, tag: str) -> list[tuple[str, str]]:
+    """Place decode requests on the decode engines and return the engine and request ID of each."""
     decode = [i for i in narwhal.monitor.instances.values() if i.role.value == "decode"]
     placed = []
     for index in range(count):
@@ -65,11 +69,13 @@ def resident(narwhal: NarwhalRouter, count: int, *, tag: str) -> list[tuple[str,
 
 
 def waiting(narwhal: NarwhalRouter, count: int) -> None:
+    """Add requests to the router's waiting queue."""
     for index in range(count):
         narwhal.monitor.waiting[f"w{index}"] = Request(f"w{index}", 512, arrived_at=0.0)
 
 
 def per_call_us(call: Callable[[], object], *, calls: int, rounds: int) -> float:
+    """Median time of one call in microseconds over several rounds."""
     samples = []
     for _ in range(rounds):
         started = time.perf_counter()
@@ -80,6 +86,7 @@ def per_call_us(call: Callable[[], object], *, calls: int, rounds: int) -> float
 
 
 def measure(out: Path, calls: int, rounds: int) -> list[dict]:
+    """Time token accounting, decode admission, prefill projection and prefill scheduling."""
     rows = []
 
     def row(item: str, size: str, value: float) -> None:
@@ -130,6 +137,7 @@ def measure(out: Path, calls: int, rounds: int) -> list[dict]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the bookkeeping benchmark and print one JSON row for each measurement."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("--calls", type=int, default=20000, help="output_token calls per round")
     parser.add_argument("--rounds", type=int, default=7)

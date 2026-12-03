@@ -1,3 +1,5 @@
+"""Tests for the profile, profile generation and SLO gates."""
+
 from __future__ import annotations
 
 import json

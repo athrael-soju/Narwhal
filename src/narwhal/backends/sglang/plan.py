@@ -1,3 +1,5 @@
+"""Launch settings, runtime validation and serving arguments of SGLang."""
+
 from __future__ import annotations
 
 import math
@@ -81,10 +83,12 @@ SETTINGS = LaunchSettings(
 
 
 def connector(runtime: dict) -> str:
+    """Connector named in the runtime settings."""
     return runtime.get("connector", CONNECTORS[0])
 
 
 def validate_runtime(runtime: dict) -> None:
+    """Validate the runtime settings of an SGLang launch."""
     name = connector(runtime)
     if name not in CONNECTORS:
         raise ValueError(f"runtime.connector must be one of {', '.join(CONNECTORS)}")
@@ -120,6 +124,7 @@ def validate_runtime(runtime: dict) -> None:
 
 
 def transfer_package(connector_name: str, packages: dict) -> str | None:
+    """Name of the pinned transfer engine package of a connector."""
     base = TRANSFER_PACKAGES[connector_name]
     pinned = [
         name
@@ -138,6 +143,7 @@ def serve_args(
     port: int,
     kv_events: dict | None,
 ) -> tuple[list[str], dict]:
+    """Serving arguments and transfer settings of an engine."""
     runtime = record["runtime"]
     name = connector(runtime)
     role = "prefill"
@@ -185,4 +191,5 @@ def serve_args(
 
 
 def memory_fraction(args: list[str]) -> str | None:
+    """GPU memory fraction in the serving arguments."""
     return option(args, "--mem-fraction-static")

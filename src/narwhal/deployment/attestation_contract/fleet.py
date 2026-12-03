@@ -1,3 +1,5 @@
+"""Router engine contract derived from the attestation sidecars of a fleet."""
+
 from __future__ import annotations
 
 import asyncio
@@ -21,6 +23,7 @@ from .evidence import read_json, write_private_json
 
 
 def finalize_fleet(path: Path) -> EngineContract:
+    """Verify the sidecar attestation of every engine and write the contract to the fleet file."""
     if path.is_symlink():
         raise ValueError("Fleet configuration must be a regular private file")
     fleet = FleetConfig.load(path)

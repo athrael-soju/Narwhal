@@ -1,3 +1,5 @@
+"""HTTP checks made on a host by `narwhal deploy run`, from the host image."""
+
 from __future__ import annotations
 
 import argparse
@@ -80,6 +82,7 @@ def _request(
 
 
 def wait(url: str, seconds: float) -> int:
+    """Wait for a route to answer HTTP 200."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         try:
@@ -92,6 +95,7 @@ def wait(url: str, seconds: float) -> int:
 
 
 def status(url: str) -> int:
+    """Print the HTTP status of a route."""
     print(_answer(url))
     return 0
 
@@ -100,6 +104,7 @@ CONTROLLED = "/narwhal/targets"
 
 
 def witness(base: str) -> int:
+    """Print the lease held by narwhal-witness."""
     token = read_token()
     sent = signed_headers(token, "GET", "/lease", b"")
     request = urllib.request.Request(base + "/lease", headers=sent)
@@ -141,6 +146,7 @@ def _answer(url: str) -> int:
 
 
 def control(seconds: float, bases: list[str]) -> int:
+    """Wait until exactly one router controls the fleet, and print its base URL."""
     deadline = time.monotonic() + seconds
     while True:
         answers = {base: _answer(base + CONTROLLED) for base in bases}
@@ -175,6 +181,7 @@ def _metrics(base: str) -> list[exposition.Sample]:
 def overhead_terms(
     before: list[exposition.Sample], after: list[exposition.Sample]
 ) -> dict[str, float]:
+    """Router overhead per first token between two metric scrapes, with its counter deltas."""
 
     def delta(name: str, **labels: str) -> float:
         return sum(exposition.values(after, name, labels)) - sum(
@@ -202,6 +209,8 @@ def overhead_terms(
 
 
 class CounterReset(ValueError):
+    """Error for router counters that went back during a measurement window."""
+
     pass
 
 
@@ -218,6 +227,7 @@ def overhead(
     rounds: int,
     warmup: int,
 ) -> int:
+    """Measure the time added by the router before the first token and emit overhead.json."""
     body = completion.encode()
 
     def send(_: int) -> int:
@@ -298,6 +308,7 @@ def overhead(
 
 
 def responses(base: str, completion: str | None, *, serving: bool = False) -> int:
+    """Emit the health, readiness, state, metrics and lifecycle answers of a router."""
     routes: list[tuple[str, str, bytes | None]] = [
         (n, p, None) for n, p in ROUTES if not serving or p in SERVING
     ]
@@ -313,6 +324,7 @@ def responses(base: str, completion: str | None, *, serving: bool = False) -> in
 
 
 def readmit(base: str, engines: list[str], seconds: float) -> int:
+    """Wait until the router serves the new process of each restarted engine."""
     from narwhal.fleet import actions
     from narwhal.fleet.routers import RouterClient
 
@@ -405,6 +417,7 @@ def readmit(base: str, engines: list[str], seconds: float) -> int:
 
 
 def fleet(request: dict[str, Any], bases: list[str]) -> int:
+    """Run one `narwhal fleet` request at the routers and emit its result."""
     from narwhal.fleet import actions
     from narwhal.fleet.routers import RouterClient
 
@@ -433,6 +446,7 @@ def fleet(request: dict[str, Any], bases: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the host HTTP check named on the command line."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     commands = parser.add_subparsers(dest="command", required=True)
     waiting = commands.add_parser("wait")

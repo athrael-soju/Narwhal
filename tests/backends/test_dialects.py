@@ -1,3 +1,5 @@
+"""Tests for the HTTP dialect of each backend."""
+
 from __future__ import annotations
 
 import pytest
@@ -6,6 +8,7 @@ from narwhal.backends import load
 
 
 def dialect(name):
+    """Dialect of a backend."""
     return load(name).dialect
 
 
@@ -51,6 +54,7 @@ def test_sglang_streams_token_ids_on_completions_and_refuses_them_on_chat(
 
 
 def server_info(model="m", context=4096, inputs=4090):
+    """SGLang server information of a model."""
     return {"served_model_name": model, "context_length": context, "max_req_input_len": inputs}
 
 

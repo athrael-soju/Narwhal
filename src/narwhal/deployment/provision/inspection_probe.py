@@ -1,3 +1,5 @@
+"""Shared source of the inspection probes run on engine hosts."""
+
 from __future__ import annotations
 
 import inspect

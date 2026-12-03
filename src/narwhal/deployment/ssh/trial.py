@@ -1,3 +1,5 @@
+"""Capacity trial definition and the checks of its routers and Prometheus series."""
+
 from __future__ import annotations
 
 import hashlib
@@ -37,6 +39,8 @@ _REQUIRED = (
 
 @dataclass(frozen=True)
 class Definition:
+    """Workload, request rates and latency targets of a capacity trial."""
+
     input_tokens: int
     output_tokens: int
     seed: int
@@ -64,6 +68,7 @@ def _positive(value: Any) -> bool:
 
 
 def problems(document: Any) -> list[str]:
+    """Problems of a trial document."""
     try:
         validate_document(document, TRIAL)
     except ContractVersionError as error:
@@ -101,15 +106,19 @@ def problems(document: Any) -> list[str]:
 
 @dataclass(frozen=True)
 class Snapshot:
+    """Bytes of a trial file, read once."""
+
     path: Path
     data: bytes
 
     @property
     def digest(self) -> str:
+        """SHA-256 of the trial file."""
         return hashlib.sha256(self.data).hexdigest()
 
 
 def snapshot(path: Path) -> Snapshot:
+    """Snapshot of a trial file."""
     try:
         regular_file_digest(path)
         return Snapshot(path, path.read_bytes())
@@ -118,6 +127,7 @@ def snapshot(path: Path) -> Snapshot:
 
 
 def load(path: Path | Snapshot) -> Definition:
+    """Trial definition read from a file or its snapshot."""
     taken = path if isinstance(path, Snapshot) else snapshot(path)
     try:
         document = json.loads(taken.data)
@@ -131,10 +141,12 @@ def load(path: Path | Snapshot) -> Definition:
 
 
 def rate_name(rate: float) -> str:
+    """Directory name of the results of one request rate."""
     return f"rate-{rate:g}"
 
 
 def caching_problems(checked: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """Problems of engines whose runtime check shows prefix caching on."""
     found = []
     for role, record in sorted(checked.items()):
         value = record.get("prefix_caching")
@@ -148,6 +160,7 @@ def caching_problems(checked: Mapping[str, Mapping[str, Any]]) -> list[str]:
 
 
 def domain_problems(definition: Definition, rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Problems of trial token counts outside the profiled range of an engine."""
     if not rows:
         return ["the profile store holds no profiles"]
     found = []
@@ -178,12 +191,14 @@ LOCAL_ORIGIN = "http://localhost"
 
 
 def unix_client(socket: Path, timeout: float) -> httpx.Client:
+    """HTTP client that connects through a Unix socket."""
     return httpx.Client(
         transport=httpx.HTTPTransport(uds=str(socket)), timeout=timeout, trust_env=False
     )
 
 
 def router_sample(client: httpx.Client, origin: str) -> dict[str, Any]:
+    """State, metrics and lease of a router read at one moment."""
     item: dict[str, Any] = {
         "at": datetime.now(UTC).isoformat(),
         "monotonic": time.monotonic(),
@@ -211,11 +226,13 @@ def router_sample(client: httpx.Client, origin: str) -> dict[str, Any]:
 
 
 def sample_router(socket: Path, router: str) -> dict[str, Any]:
+    """Sample of a router read through a forwarded socket."""
     with unix_client(socket, 10) as client:
         return {**router_sample(client, LOCAL_ORIGIN), "router": router}
 
 
 def control(samples: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any] | None, str]:
+    """The one router that controls the fleet in a round of samples, or the reason for none."""
     held = []
     for sample in samples:
         name = str(sample.get("router"))
@@ -239,6 +256,7 @@ def control(samples: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any] | None
 
 
 def control_problem(before: Mapping[str, Any], after: Mapping[str, Any]) -> str:
+    """Description of a change of control between two rounds, empty when control held."""
     if before["router"] != after["router"]:
         return (
             f"control moved from {before['router']} at epoch {before['epoch']} to "
@@ -256,6 +274,7 @@ Query = Callable[[str], list[dict[str, Any]]]
 
 
 def prometheus(origin: str, client: httpx.Client) -> Query:
+    """Function that runs an instant query against Prometheus."""
 
     def query(expression: str) -> list[dict[str, Any]]:
         response = client.get(origin + "/api/v1/query", params={"query": expression})
@@ -270,11 +289,13 @@ def prometheus(origin: str, client: httpx.Client) -> Query:
 
 @contextmanager
 def prometheus_at(socket: Path) -> Iterator[Query]:
+    """Prometheus query function over a forwarded socket."""
     with unix_client(socket, 30) as client:
         yield prometheus(LOCAL_ORIGIN, client)
 
 
 def prometheus_started(socket: Path) -> float:
+    """Start time of Prometheus in seconds since the epoch."""
     with unix_client(socket, 30) as client:
         response = client.get(LOCAL_ORIGIN + "/api/v1/status/runtimeinfo")
         response.raise_for_status()
@@ -287,6 +308,8 @@ def prometheus_started(socket: Path) -> float:
 
 @dataclass(frozen=True)
 class Series:
+    """Prometheus series that a trial must show, with its query template."""
+
     name: str
     meaning: str
     expression: str
@@ -361,10 +384,12 @@ def _engine_series(name: str, selector: str, window: str, routers: str) -> str:
 
 
 def scrapes(window_s: int, scrape_s: int = SCRAPE_INTERVAL_S) -> int:
+    """Number of scrapes that a series must show in a window."""
     return max(1, window_s // scrape_s - 1)
 
 
 def expression(series: Series, fleet: str, window_s: int, scrape_s: int = SCRAPE_INTERVAL_S) -> str:
+    """PromQL query of a series for a fleet and a window."""
     scope = f'fleet="{fleet}"'
     window = f"{window_s}s"
     text = series.expression.replace("@controlling", _CONTROLLING)
@@ -387,6 +412,7 @@ def check_series(
     iids: Sequence[str],
     scrape_s: int = SCRAPE_INTERVAL_S,
 ) -> tuple[list[dict[str, Any]], list[str]]:
+    """Evidence row of each trial series and the problems of the series not shown."""
     rows = []
     found = []
     for series in SERIES:

@@ -1,3 +1,5 @@
+"""Checkpoint fetch from the Hugging Face Hub, an S3-compatible bucket or a local path."""
+
 from __future__ import annotations
 
 import argparse
@@ -68,11 +70,15 @@ _EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 
 
 class FetchError(ValueError):
+    """Failure to fetch or verify a checkpoint."""
+
     pass
 
 
 @dataclass(frozen=True)
 class Source:
+    """Checkpoint source named by the deployment environment."""
+
     kind: str
     location: str
     revision: str | None = None
@@ -81,9 +87,11 @@ class Source:
     token_env: str | None = None
 
     def key(self) -> str:
+        """Cache key of the source."""
         return canonical_digest([self.kind, self.location, self.revision, self.endpoint])[7:39]
 
     def describe(self) -> str:
+        """Source as the URL or path that names it."""
         if self.kind == HUB:
             return f"hf://{self.location} at {self.revision}"
         if self.kind == OBJECT:
@@ -94,6 +102,7 @@ class Source:
 
 
 def enabled(env: Mapping[str, str]) -> bool:
+    """Whether the environment names a checkpoint source."""
     return bool(env.get(SOURCE_ENV))
 
 
@@ -116,6 +125,7 @@ def _loopback(host: str) -> bool:
 
 
 def source(env: Mapping[str, str]) -> Source | None:
+    """Checkpoint source read from the environment, or None when it names none."""
     value = env.get(SOURCE_ENV, "")
     if not value:
         stray = [name for name in (*INPUTS[1:], TOKEN_ENV) if env.get(name)]
@@ -193,6 +203,7 @@ def source(env: Mapping[str, str]) -> Source | None:
 
 
 def redact(text: str, token: str | None) -> str:
+    """Text with the token and each of its parts redacted."""
     return redact_secrets(text, [token, *token.split(":")] if token else [])
 
 
@@ -201,6 +212,8 @@ Signer = Callable[[str, str, Mapping[str, str]], Mapping[str, str]]
 
 @dataclass(frozen=True)
 class _Remote:
+    """File listed by a source, with the digests that vouch for its bytes."""
+
     path: str
     size: int
     url: str
@@ -221,6 +234,8 @@ class _Remote:
 
 
 class _Records:
+    """Download record of each fetched file, kept beside the tree."""
+
     def __init__(self, directory: Path) -> None:
         self.directory = directory
 
@@ -423,6 +438,7 @@ def _holds(
 
 
 def hub_head(location: str, token: str | None, endpoint: str | None = None) -> str:
+    """Commit hash of the main branch of a Hub repository."""
     client = _Client(_hub_signer(token) if token else None, threading.Event())
     repo = quote(location, safe="/")
     try:
@@ -498,6 +514,7 @@ def sigv4(
     session_token: str | None = None,
     signed: Sequence[str] = (),
 ) -> dict[str, str]:
+    """AWS Signature Version 4 headers of a GET request to S3."""
     stamp = now.strftime("%Y%m%dT%H%M%SZ")
     day = stamp[:8]
     added = {"x-amz-content-sha256": _EMPTY_SHA256, "x-amz-date": stamp}
@@ -621,6 +638,7 @@ def _fetched(directory: Path, expected: str | None) -> dict[str, Any] | None:
 
 
 def cached(found: Source, cache: Path, expected: str | None) -> Path | None:
+    """Path of the tree of a source when it is local or already in the cache."""
     if found.kind == PATH:
         return Path(found.location)
     directory = cache / found.key()
@@ -663,6 +681,7 @@ def fetch(
     announce: Callable[[str], None] = lambda line: None,
     stop: threading.Event | None = None,
 ) -> tuple[Path, dict[str, Any]]:
+    """Fetch the checkpoint tree of a source into the cache and verify its digest."""
     stop = stop or threading.Event()
     try:
         if source.kind == PATH:
@@ -760,6 +779,7 @@ def _download_all(
 
 
 def send_tree(root: Path, manifest: Mapping[str, Any], output: IO[bytes]) -> None:
+    """Write the files of a checkpoint tree to a stream as a tar archive."""
     with tarfile.open(fileobj=output, mode="w|", format=tarfile.PAX_FORMAT) as tar:
         for row in manifest["files"]:
             info = tarfile.TarInfo(row["path"])
@@ -770,6 +790,7 @@ def send_tree(root: Path, manifest: Mapping[str, Any], output: IO[bytes]) -> Non
 
 
 def request(action: str, model_dir: str, tree: str, **extra: str) -> bytes:
+    """Request line sent to the host script before a model action."""
     document = {
         "action": action,
         "model_dir": model_dir,
@@ -784,6 +805,7 @@ HOST_SCRIPT = Path(model_host.__file__).read_text()
 
 
 def volume(spec: Mapping[str, Any], root: Path, token: str | None) -> dict[str, Any]:
+    """Stage the checkpoint in the model volume, fetching it when the volume lacks it."""
     expected = str(spec["tree_sha256"])
     fields = dict(spec["source"])
     source = Source(**fields)
@@ -798,10 +820,12 @@ def volume(spec: Mapping[str, Any], root: Path, token: str | None) -> dict[str, 
 
 
 def source_fields(found: Source) -> dict[str, Any]:
+    """Source as a dictionary for a stage request."""
     return asdict(found)
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Stage the checkpoint in the model volume from the command line."""
     parser = argparse.ArgumentParser(prog="python -m narwhal.deployment.model_fetch")
     actions = parser.add_subparsers(dest="action", required=True)
     action = actions.add_parser("volume", help="stage the checkpoint in the model volume")

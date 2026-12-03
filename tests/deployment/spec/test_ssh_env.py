@@ -1,3 +1,5 @@
+"""Tests for the stage environment that a fleet file gives on SSH hosts."""
+
 from __future__ import annotations
 
 import importlib
@@ -17,11 +19,13 @@ PAIR = {
 
 @pytest.fixture(scope="module", autouse=True)
 def kubernetes_target():
+    """Kubernetes target, imported before the tests run."""
     importlib.import_module("narwhal.deployment.kubernetes.cli")
 
 
 @pytest.fixture
 def ssh_load(ssh_fleet, edit, write_yaml):
+    """Function that loads the SSH fleet with edits and returns its environment."""
 
     def load(settings=(), **options):
         path = write_yaml(edit(ssh_fleet, dict(settings)))
@@ -32,6 +36,7 @@ def ssh_load(ssh_fleet, edit, write_yaml):
 
 @pytest.fixture
 def refused(ssh_load):
+    """Function that returns the problems of a refused fleet."""
 
     def problems(settings):
         with pytest.raises(InputError) as raised:

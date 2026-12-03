@@ -1,3 +1,5 @@
+"""Reuse of stage evidence from an earlier run."""
+
 from __future__ import annotations
 
 import json
@@ -38,12 +40,15 @@ def _fields(ours: Any, theirs: Any) -> str:
 
 
 class Reuse:
+    """Reuse of the evidence of the source run by the stages of a run."""
+
     def __init__(self, run: Run) -> None:
         self.run = run
 
     def reuse_check(
         self, spec: Stage, instance: str
     ) -> tuple[ReuseCheck | None, tuple[Mapping[str, Any], tuple[reuse.Evidence, ...]] | None]:
+        """Reuse check of a stage instance against the source run, with the reusable evidence."""
         source = self.run.source
         if source is None or not spec.reusable:
             return None, None
@@ -170,6 +175,7 @@ class Reuse:
         check: ReuseCheck,
         evidence: tuple[Mapping[str, Any], tuple[reuse.Evidence, ...]],
     ) -> None:
+        """Copy the evidence of the source run into a new attempt and record it as passed."""
         name = key(spec.name, instance)
         source, files = evidence
         entry = self.run.records.entry(spec, instance, previous, reasons)

@@ -1,3 +1,5 @@
+"""Version, commit and source digest that stamp the files written by Narwhal."""
+
 from __future__ import annotations
 
 import functools
@@ -14,10 +16,12 @@ DISTRIBUTION = "narwhal-inference"
 
 
 def installed_version() -> str:
+    """Version of the installed Narwhal distribution."""
     return metadata.version(DISTRIBUTION)
 
 
 def install_commit() -> str:
+    """Short commit of an installation from version control, in parentheses, or an empty string."""
     try:
         recorded = metadata.distribution(DISTRIBUTION).read_text("direct_url.json")
         commit = json.loads(recorded or "{}").get("vcs_info", {}).get("commit_id")
@@ -27,6 +31,7 @@ def install_commit() -> str:
 
 
 def stamp(extra: dict[str, Any] | None = None, *, contract: str | None = None) -> dict[str, Any]:
+    """Metadata header with the package version, git description and source digest of this build."""
     meta = {
         "package": DISTRIBUTION,
         "version": version(),
@@ -45,6 +50,7 @@ def stamp(extra: dict[str, Any] | None = None, *, contract: str | None = None) -
 
 @functools.cache
 def source_digest() -> str:
+    """SHA-256 digest of the Python source of the package."""
     root = Path(__file__).resolve().parent
     read = hashlib.sha256()
     for path in sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts):
@@ -56,11 +62,13 @@ def source_digest() -> str:
 
 
 def stamp_line(extra: dict[str, Any] | None = None, *, contract: str | None = None) -> str:
+    """Metadata header as one JSONL line."""
     return json.dumps(stamp(extra, contract=contract)) + "\n"
 
 
 @functools.cache
 def version() -> str:
+    """Installed version, or `unknown` without distribution metadata."""
     try:
         return installed_version()
     except metadata.PackageNotFoundError:
@@ -69,6 +77,7 @@ def version() -> str:
 
 @functools.cache
 def _describe() -> str | None:
+    """Output of `git describe` when the package runs from a Narwhal checkout."""
     here = Path(__file__).resolve().parent
     try:
         top = subprocess.run(  # noqa: S603

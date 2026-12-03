@@ -1,3 +1,5 @@
+"""Demand evidence required before a decode engine moves to prefill."""
+
 from __future__ import annotations
 
 import math
@@ -11,6 +13,7 @@ if TYPE_CHECKING:
 
 
 def empty_demand_evidence() -> dict[str, object]:
+    """Demand evidence snapshot with no observations."""
     return {
         "span_s": 0.0,
         "arrivals": 0,
@@ -31,6 +34,8 @@ def empty_demand_evidence() -> dict[str, object]:
 
 @dataclass(frozen=True)
 class ConsolidationEvidence:
+    """Demand evidence of one evaluation and the gate that blocks consolidation."""
+
     span_s: float
     arrivals: int
     required_span_s: float
@@ -46,13 +51,16 @@ class ConsolidationEvidence:
 
     @property
     def envelope_decode_engines(self) -> float:
+        """Larger of the short and long estimates of decode demand in engines."""
         return max(self.short_decode_engines, self.long_decode_engines)
 
     @property
     def allowed(self) -> bool:
+        """Whether the evidence permits consolidation."""
         return self.blocked_gate == "none"
 
     def snapshot(self) -> dict[str, object]:
+        """Evidence fields rounded for the live state."""
         return {
             "span_s": rounded(self.span_s),
             "arrivals": self.arrivals,
@@ -74,6 +82,7 @@ class ConsolidationEvidence:
         }
 
     def details(self) -> dict[str, object]:
+        """Evidence fields for a controller decision record."""
         return {
             key if key in ("risk_kind", "risk_age_s") else f"evidence_{key}": value
             for key, value in self.snapshot().items()
@@ -81,6 +90,8 @@ class ConsolidationEvidence:
 
 
 class ConsolidationSafety:
+    """Gate that holds consolidation while demand evidence is incomplete or decode demand rises."""
+
     def __init__(
         self,
         controller: ReactiveController,
@@ -103,6 +114,7 @@ class ConsolidationSafety:
         self._snapshot: tuple[tuple[int, float | None], dict[str, object]] | None = None
 
     def note_risk_event(self, kind: str, at: float | None = None) -> None:
+        """Record an event that restarts the collection of demand evidence."""
         seen = self._clock() if at is None else at
         if self._risk_since is None or seen > self._risk_since:
             self._risk_since = seen
@@ -116,6 +128,7 @@ class ConsolidationSafety:
         estimates: OutputEstimates | None = None,
         correction: float | None = None,
     ) -> ConsolidationEvidence:
+        """Demand evidence at a time, with the gate that blocks consolidation."""
         cutoff = now - self.evidence_max_span_s
         if self._risk_since is not None:
             cutoff = max(cutoff, self._risk_since)
@@ -169,6 +182,7 @@ class ConsolidationSafety:
         )
 
     def consolidation_evidence_snapshot(self) -> dict[str, object]:
+        """Demand evidence and risk event counts for the live state."""
         now = self._clock()
         key = (math.floor(now / self.demand.arrivals.bucket_s), self._risk_since)
         if self._snapshot is None or self._snapshot[0] != key:
@@ -181,6 +195,7 @@ class ConsolidationSafety:
         return out
 
     def risk_handoff(self) -> dict[str, object] | None:
+        """Latest risk event and event counts for the router handoff."""
         if self._risk_since is None:
             return None
         return {
@@ -190,6 +205,7 @@ class ConsolidationSafety:
         }
 
     def restore_risk(self, *, kind: str | None, age_s: float, events: dict[str, int]) -> bool:
+        """Restore the latest risk event and event counts from a router handoff."""
         if kind is None:
             self._risk_since = None
             self._risk_kind = None

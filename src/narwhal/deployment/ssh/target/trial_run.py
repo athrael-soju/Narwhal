@@ -1,3 +1,5 @@
+"""Capacity trial stage of an SSH deployment."""
+
 from __future__ import annotations
 
 import contextlib
@@ -51,10 +53,13 @@ def _reachable(address: str | None) -> str:
 
 
 class TrialRun:
+    """Capacity trial offered from the workstation through SSH forwards."""
+
     def __init__(self, deployment: ssh_target.Deployment) -> None:
         self.deployment = deployment
 
     def trial(self, context: StageContext) -> None:
+        """Run the capacity trial and write trial-result.json."""
         if self.deployment.trial_snapshot is None:
             raise ValueError("the trial stage runs only with --trial")
         definition = capacity.load(self.deployment.trial_snapshot)

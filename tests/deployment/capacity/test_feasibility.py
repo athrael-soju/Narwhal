@@ -1,3 +1,5 @@
+"""Tests for the first-token budget estimate and the derived SLO targets."""
+
 from __future__ import annotations
 
 from dataclasses import replace
@@ -148,6 +150,7 @@ CALIBRATION = {"input_tokens": [100, 400]}
 
 @pytest.fixture
 def profiles(tmp_path):
+    """Path of a profile store with two engines of different prefill and token interval times."""
     store = ProfileStore(tmp_path / "profiles.json")
     for iid, prefill, interval in (("n1", 0.001, 0.05), ("n2", 0.002, 0.02)):
         store.put(

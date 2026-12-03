@@ -1,3 +1,5 @@
+"""Tests for the listeners, pinned images and services of the monitoring stack."""
+
 from __future__ import annotations
 
 import re

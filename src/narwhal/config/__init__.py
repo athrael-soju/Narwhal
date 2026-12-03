@@ -1,3 +1,5 @@
+"""Fleet configuration: model, loading, validation and serialization."""
+
 from ..scheduling.control import SLO, Thresholds
 from .model import (
     EngineContract,

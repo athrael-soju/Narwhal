@@ -1,3 +1,5 @@
+"""The SGLang engine backend."""
+
 from __future__ import annotations
 
 from importlib import resources
@@ -17,6 +19,8 @@ if TYPE_CHECKING:
 
 
 class SglangFabric(FabricLifecycle):
+    """Fabric of SGLang engines, which needs no peer release."""
+
     release_after_s = ()
     release_retry_s = 0.0
 
@@ -28,6 +32,7 @@ def _launcher() -> EngineLauncher:
 
 
 def backend() -> EngineBackend:
+    """Build the SGLang backend."""
     return EngineBackend(
         name="sglang",
         label="SGLang",

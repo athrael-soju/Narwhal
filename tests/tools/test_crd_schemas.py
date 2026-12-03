@@ -1,3 +1,5 @@
+"""Tests for the JSON schemas of the pinned Prometheus Operator and Gateway CRD bundles."""
+
 from __future__ import annotations
 
 import hashlib
@@ -37,6 +39,7 @@ SCHEMA = "monitoring.example.com/servicemonitor_v1.json"
 
 @pytest.fixture
 def operator(monkeypatch, web):
+    """Fake web that serves the pinned Prometheus Operator CRD bundle."""
     monkeypatch.setattr(operator_schemas, "URL", "https://example.com/crds.yaml")
     monkeypatch.setattr(operator_schemas, "SHA256", hashlib.sha256(BUNDLE).hexdigest())
     web.serve("https://example.com/crds.yaml", BUNDLE)
@@ -132,6 +135,7 @@ def test_operator_main_reports_the_schema_count(operator, argv, tmp_path, capsys
 
 @pytest.fixture
 def gateway(monkeypatch, web):
+    """Fake web that serves two pinned Gateway CRD bundles."""
     second = BUNDLE.replace(b"ServiceMonitor", b"InferencePool")
     bundles = {}
     for name, data in (("a.yaml", BUNDLE), ("b.yaml", second)):

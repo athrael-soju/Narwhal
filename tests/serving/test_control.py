@@ -1,3 +1,5 @@
+"""Tests for control route authentication, startup, shutdown, membership and lifecycle routes."""
+
 from __future__ import annotations
 
 import dataclasses

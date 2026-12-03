@@ -1,3 +1,5 @@
+"""The TensorRT-LLM engine backend."""
+
 from __future__ import annotations
 
 from importlib import resources
@@ -23,6 +25,7 @@ def _launcher() -> EngineLauncher:
 
 
 def backend() -> EngineBackend:
+    """Build the TensorRT-LLM backend."""
     return EngineBackend(
         name="trtllm",
         label="TensorRT-LLM",

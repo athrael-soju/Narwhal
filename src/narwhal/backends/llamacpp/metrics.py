@@ -1,3 +1,5 @@
+"""Metrics of the llama.cpp server."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -9,6 +11,8 @@ _CACHED_TOKENS = Series("llamacpp:prompt_tokens_cached_total")
 
 
 class LlamacppMetrics(EngineMetrics):
+    """Metric names and dashboard queries of the llama.cpp server."""
+
     kv_capacity_series = None
     block_tokens_series = None
     prefix_hits_series = _CACHED_TOKENS

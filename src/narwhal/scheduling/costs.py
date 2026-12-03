@@ -1,3 +1,5 @@
+"""Placement costs, decode prices and phase loads."""
+
 from __future__ import annotations
 
 import math
@@ -30,6 +32,7 @@ def cost(
     warm: bool = True,
     probation: Collection[str] | None = None,
 ) -> Cost:
+    """Placement cost of a request on an engine for its phase."""
     profile = _profile(profiles, inst.iid)
     penalty = _penalty(inst.iid, health, probation)
 
@@ -71,6 +74,7 @@ def decode_price(
     health: DriftTracker | None,
     probation: Collection[str] | None = None,
 ) -> float:
+    """Decode placement price of a request on an engine that holds a given decode load."""
     return _decode_price(
         _profile(profiles, iid),
         request,
@@ -119,6 +123,7 @@ def decode_share(
     health: DriftTracker | None,
     probation: Collection[str] | None = None,
 ) -> float:
+    """Fraction of an engine's TPOT headroom held once it takes a decode request."""
     profile = _profile(profiles, inst.iid)
     headroom = profile.max_tokens(
         slo.tpot_s / monitor.decode_correction(inst.iid), len(inst.decode) + 1
@@ -140,6 +145,7 @@ def decode_engine_prefill(
     slo: SLO,
     expected_output: Callable[[Request], int],
 ) -> bool:
+    """Whether a decode engine can prefill a request and keep its streams within the TPOT target."""
     profile = profiles.get(inst.iid)
     if (
         profile is None
@@ -175,6 +181,7 @@ def decode_engine_prefill(
 
 
 def meets_slo(request: Request, cost: Cost, *, slo: SLO, ttft_margin: float = 0.0) -> bool:
+    """Whether the placement price fits the budget of its phase."""
     if request.phase is Phase.PREFILL:
         return cost[1] <= slo.ttft_s * (1.0 + ttft_margin)
     return cost[1] <= 0.0
@@ -183,6 +190,7 @@ def meets_slo(request: Request, cost: Cost, *, slo: SLO, ttft_margin: float = 0.
 def prefill_load(
     inst: Instance, *, monitor: InstanceMonitor, profiles: ProfileStore, slo: SLO
 ) -> float:
+    """Prefill load of an engine as a fraction of the TTFT target."""
     profile = profiles.get(inst.iid)
     if profile is None:
         return 0.0
@@ -193,6 +201,7 @@ def prefill_load(
 def decode_load(
     inst: Instance, *, monitor: InstanceMonitor, profiles: ProfileStore, slo: SLO
 ) -> float:
+    """Decode load of an engine as a fraction of the TPOT target."""
     if not inst.decode:
         return 0.0
     observed = monitor.mean_token_interval(inst.iid)

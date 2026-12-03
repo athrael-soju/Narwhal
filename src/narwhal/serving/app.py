@@ -1,3 +1,5 @@
+"""FastAPI application of the router: lifespan, inspection routes and completion routes."""
+
 from __future__ import annotations
 
 import asyncio
@@ -66,6 +68,8 @@ UNAUTHENTICATED: dict[int | str, dict[str, Any]] = {
 
 
 class Unauthenticated(Exception):
+    """Control request without the router control token."""
+
     pass
 
 
@@ -98,6 +102,7 @@ def create_app(
     claim_first: bool = False,
     control_token: str | None = None,
 ) -> FastAPI:
+    """Router application for a fleet, with its lease and standby settings."""
     if control_token is None:
         control_token = read_token()
     elif problem := token_problem(control_token, "control_token"):
@@ -376,6 +381,7 @@ def create_app(
 async def _completion_body(
     router: NarwhalRouter, request: HTTPRequest
 ) -> dict[str, Any] | JSONResponse:
+    """Parsed completion body, or the error response for an oversized or invalid body."""
     state: RequestLifecycle | None = request.scope.get(LIFECYCLE)
     try:
         raw = json.loads(await bounded_body(request, router.cfg.serving.max_request_bytes))

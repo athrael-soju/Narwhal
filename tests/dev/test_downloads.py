@@ -1,3 +1,5 @@
+"""Tests for the downloads of pinned engine builds and model files."""
+
 from __future__ import annotations
 
 import http.client

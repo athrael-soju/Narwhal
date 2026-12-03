@@ -1,3 +1,5 @@
+"""Command line of narwhal-attest: capture, serve, verify, fetch and finalize-fleet."""
+
 from __future__ import annotations
 
 import argparse
@@ -15,6 +17,7 @@ from .sidecar import serve, verify
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the attestation command line and return its exit status."""
     parser = argparse.ArgumentParser(
         description="Capture engine attestation evidence, serve and verify the attestation, and "
         "derive the router contract."

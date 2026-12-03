@@ -1,3 +1,5 @@
+"""Schema of spec.engines in a NarwhalFleet."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -172,6 +174,7 @@ PORTS_IN_RANGE = (
 
 
 def default_ports(engine: int) -> dict[str, Any]:
+    """Default ports of an engine, keyed by schema field."""
     found = topology.default_ports(engine)
     return {
         key: found[name] if key == "ucxTcpPortRange" else int(found[name])

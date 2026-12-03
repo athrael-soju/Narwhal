@@ -1,3 +1,5 @@
+"""Prometheus metrics of the endpoint picker."""
+
 from __future__ import annotations
 
 import asyncio
@@ -16,6 +18,7 @@ REQUEST_LIMIT = 8192
 
 
 def render(picker: Picker) -> str:
+    """Picker metrics in Prometheus exposition format."""
     picks, refusals, changes, held = picker.counts()
     lines = [
         *metric_lines(
@@ -55,6 +58,7 @@ def render(picker: Picker) -> str:
 def handler(
     body: Callable[[], str],
 ) -> Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]:
+    """Connection handler that serves a body at GET /metrics."""
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -80,6 +84,7 @@ def handler(
 
 
 async def serve(picker: Picker, port: int, host: str | None = None) -> asyncio.Server:
+    """Start the metrics server of the picker."""
     return await asyncio.start_server(
         handler(lambda: render(picker)), host, port, limit=REQUEST_LIMIT
     )

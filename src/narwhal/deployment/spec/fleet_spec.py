@@ -1,3 +1,5 @@
+"""Reading of a fleet file and its secrets, and the stage environment of a fleet on SSH hosts."""
+
 from __future__ import annotations
 
 import json
@@ -71,6 +73,7 @@ GENERATED = ("NARWHAL_HOSTS", "NARWHAL_FLEET", "NARWHAL_LAUNCH_CONFIG")
 
 
 def _node(name: str) -> str:
+    """Pattern of the variable of one engine node."""
     return rf"NARWHAL_NODE_(?P<n>[1-9][0-9]*)_{name}"
 
 
@@ -184,6 +187,7 @@ FIELDS: tuple[tuple[str, str], ...] = (
 
 
 def field_of(name: str) -> str | None:
+    """Fleet field that sets an environment variable, when one does."""
     for pattern, text in FIELDS:
         match = re.fullmatch(pattern, name)
         if match is None:
@@ -198,6 +202,7 @@ def field_of(name: str) -> str | None:
 
 
 def terms(message: str) -> str:
+    """Message with each environment variable replaced by the fleet field that sets it."""
 
     def one(match: re.Match[str]) -> str:
         found = field_of(match[0])
@@ -207,6 +212,7 @@ def terms(message: str) -> str:
 
 
 def read_document(path: Path) -> dict[str, Any]:
+    """NarwhalFleet document read from a YAML file."""
     try:
         text = path.read_text()
     except UnicodeDecodeError:
@@ -231,6 +237,7 @@ def read_document(path: Path) -> dict[str, Any]:
 
 
 def check_document(document: Mapping[str, Any], *, target: str) -> list[str]:
+    """Problems of a fleet document for a target."""
     problems = []
     if document.get("apiVersion") != API_VERSION:
         problems.append(f"set apiVersion to {API_VERSION}")
@@ -282,6 +289,7 @@ def check_document(document: Mapping[str, Any], *, target: str) -> list[str]:
 
 
 def read_secrets(path: Path) -> dict[str, Any]:
+    """Secrets read from a private secrets file."""
     try:
         found = os.lstat(path)
     except FileNotFoundError:
@@ -353,11 +361,14 @@ def _block(document: Mapping[str, Any], key: str) -> Mapping[str, Any]:
 
 @dataclass
 class Hosts:
+    """SSH destinations of the named hosts and the roles assigned to them."""
+
     destinations: dict[str, str] = field(default_factory=dict)
     variables: dict[str, str] = field(default_factory=dict)
     unknown: dict[str, list[int | str]] = field(default_factory=dict)
 
     def role(self, env: dict[str, str], name: str, host: str, where: int | str) -> None:
+        """Assign a role variable to a named host, or note the host as unknown."""
         if host not in self.destinations:
             self.unknown.setdefault(host, []).append(where)
             return
@@ -365,6 +376,7 @@ class Hosts:
         self.variables.setdefault(host, name)
 
     def problems(self) -> list[str]:
+        """Problems for the fields that name an unknown host."""
         held = ", ".join(self.destinations)
         holds = f"which holds {held}" if held else "which holds no host"
         return [
@@ -374,6 +386,7 @@ class Hosts:
 
 
 def _naming(fields: Sequence[int | str]) -> str:
+    """Names of the fields that name a host, with node indices joined into ranges."""
     indices = sorted(where for where in fields if isinstance(where, int))
     runs: list[list[int]] = []
     for index in indices:
@@ -396,6 +409,7 @@ WITNESS_PORT = 8470
 def witness_address(
     ssh: Mapping[str, Any], nodes: Sequence[Mapping[str, Any]], destinations: Mapping[str, str]
 ) -> str:
+    """Address of the lease witness, from a URL on its host or from its SSH destination."""
     router = str(_block(ssh, "router").get("host") or (nodes[0].get("node") if nodes else ""))
     balancer = str(_block(ssh, "loadBalancer").get("host") or router)
     host = str(_block(ssh, "lease").get("witnessHost") or balancer)
@@ -423,6 +437,7 @@ def witness_address(
 
 
 def _launch_owner(name: str, env: Mapping[str, str]) -> str | None:
+    """Field that already sets the variable of a launch entry, when one does."""
     field = field_of(name)
     if re.fullmatch(LAUNCH_REFUSED, name):
         return f"{field or 'another field'}, or names a credential"
@@ -439,6 +454,7 @@ def ssh_env(
     secrets: Mapping[str, Any],
     release: release_manifest.Manifest | None = None,
 ) -> dict[str, str]:
+    """Stage environment variables of a fleet on SSH hosts."""
     problems: list[str] = []
     raw_spec = _block(fleet, "spec")
     spec = _block(with_defaults(dict(fleet)), "spec")
@@ -662,6 +678,8 @@ def ssh_env(
 
 @dataclass(frozen=True)
 class Loaded:
+    """Fleet file with its document, environment and release manifest."""
+
     path: Path
     document: dict[str, Any]
     env: dict[str, str]
@@ -679,6 +697,7 @@ def load(
     fetcher: Callable[[str], bytes] = release_manifest.fetch,
     signed: bool = False,
 ) -> Loaded:
+    """Read and check a fleet file and build its environment for a target."""
     document = read_document(path)
     problems = check_document(document, target=target)
     if problems:
@@ -704,6 +723,7 @@ def load(
 
 
 def workstation(environ: Mapping[str, str]) -> dict[str, str]:
+    """Workstation environment without the NARWHAL variables set by a fleet file."""
     return {
         name: value
         for name, value in environ.items()
@@ -712,6 +732,7 @@ def workstation(environ: Mapping[str, str]) -> dict[str, str]:
 
 
 def generated(config: Path) -> dict[str, str]:
+    """Paths of the files written by discovery, keyed by environment variable."""
     return {
         "NARWHAL_HOSTS": str(config / "hosts.local.json"),
         "NARWHAL_FLEET": str(config / "fleet.json"),

@@ -1,3 +1,5 @@
+"""Decode drift windows and health verdicts for each engine."""
+
 from __future__ import annotations
 
 import logging
@@ -29,6 +31,8 @@ _BASELINE_ALPHA = 0.25
 
 
 class DriftTracker:
+    """Decode drift tracker with a health verdict for each engine."""
+
     def __init__(
         self,
         *,
@@ -54,6 +58,7 @@ class DriftTracker:
         self._engines: dict[str, _EngineDrift] = {}
 
     def note(self, iid: str, residual: float) -> None:
+        """Record one decode residual for an engine."""
         engine = self._engines.get(iid)
         if engine is None:
             engine = _EngineDrift(window_since=self._clock())
@@ -64,6 +69,7 @@ class DriftTracker:
         engine.residuals.append(residual)
 
     def pause_for_prefill(self, iid: str) -> None:
+        """Start a new drift window for an engine that takes prefill work."""
         engine = self._engines.setdefault(iid, _EngineDrift(window_since=self._clock()))
         if not engine.prefill_paused:
             engine.prefill_pauses += 1
@@ -73,16 +79,20 @@ class DriftTracker:
         engine.over = engine.under = 0
 
     def probation_set(self) -> set[str]:
+        """Engines on probation."""
         return {iid for iid, e in self._engines.items() if e.on_probation}
 
     def evicted(self, iid: str) -> None:
+        """Forget the drift history of an evicted engine."""
         self._engines.pop(iid, None)
 
     def score(self, iid: str) -> float | None:
+        """Latest mean residual of an engine."""
         engine = self._engines.get(iid)
         return engine.score if engine else None
 
     def window_stats(self) -> dict[str, dict[str, float | int | None]]:
+        """Drift window counts and pause state of each engine."""
         now = self._clock()
         return {
             iid: {
@@ -98,6 +108,7 @@ class DriftTracker:
         }
 
     def tick(self) -> list[tuple[str, str]]:
+        """Close the drift windows that are due and return their verdicts."""
         now = self._clock()
         scored: dict[str, float] = {}
         for iid, e in self._engines.items():

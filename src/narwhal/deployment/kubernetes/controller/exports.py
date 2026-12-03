@@ -1,3 +1,5 @@
+"""Controller side of evidence exports: the requests, their Jobs and their answers."""
+
 from __future__ import annotations
 
 import contextlib
@@ -35,6 +37,8 @@ if TYPE_CHECKING:
 
 
 class Exports:
+    """Export requests of the fleets and the Jobs that serve them."""
+
     def __init__(self, controller: Controller) -> None:
         self.controller = controller
         self._export_pending: dict[str, dict[str, Any]] = {}
@@ -43,9 +47,11 @@ class Exports:
         self._export_last: dict[str, float] = {}
 
     def forget(self, uid: str) -> None:
+        """Drop the time of the last export of a fleet."""
         self._export_last.pop(uid, None)
 
     def take_export(self, object_key: str, fleet: Mapping[str, Any], *, deleted: bool) -> None:
+        """Queue the export request of a fleet event when its annotation is new."""
         with self.controller.lock:
             if deleted:
                 self._export_pending.pop(object_key, None)
@@ -60,6 +66,7 @@ class Exports:
         self._export_wake.set()
 
     def export_once(self) -> int:
+        """Serve the pending requests, follow the running Jobs and return the number of requests."""
         if not self.controller.lease.valid():
             return 0
         with self.controller.lock:
@@ -97,6 +104,7 @@ class Exports:
                 self.controller.answer(fleet, {**answer, **ended})
 
     def _export_ended(self, name: str, uid: str) -> dict[str, Any] | None:
+        """Answer fields of an export Job that ended, or None while it runs."""
         pods = [
             pod
             for pod in self.controller.client.list(
@@ -140,6 +148,7 @@ class Exports:
         return None
 
     def _export(self, fleet: Mapping[str, Any]) -> bool:
+        """Start or refuse the export Job of a request and return whether it wrote an answer."""
         uid = fleets.uid(fleet)
         value = ((fleet.get("metadata") or {}).get("annotations") or {}).get(EXPORT_REQUEST)
         try:
@@ -220,6 +229,7 @@ class Exports:
     def _export_running(
         self, fleet: Mapping[str, Any], answers: Sequence[Mapping[str, Any]]
     ) -> bool:
+        """Whether an export Job of the fleet still runs, once the unanswered Jobs are deleted."""
         uid = fleets.uid(fleet)
         by_uid = {str(entry["uid"]): entry for entry in answers if entry.get("uid")}
         running = False
@@ -245,6 +255,7 @@ class Exports:
         return running
 
     def delete_export_job(self, metadata: Mapping[str, Any]) -> None:
+        """Delete an export Job by name and UID."""
         name, uid = str(metadata.get("name") or ""), str(metadata.get("uid") or "")
         if not name or not uid:
             return
@@ -260,6 +271,7 @@ class Exports:
         log.log.info("deleted export Job %s", name)
 
     def export_work(self, stop: threading.Event) -> None:
+        """Serve export requests until stopped."""
         while not stop.is_set():
             self._export_wake.wait(controller_module.WORK_WAIT_SECONDS)
             try:

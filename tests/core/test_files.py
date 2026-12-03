@@ -1,3 +1,5 @@
+"""Tests for private file writes and file digests."""
+
 from __future__ import annotations
 
 import hashlib
@@ -10,6 +12,7 @@ from narwhal.files import digest, regular_file_digest, replace_private, write_on
 
 
 def mode(path):
+    """Permission bits of a file."""
     return stat.S_IMODE(path.stat().st_mode)
 
 

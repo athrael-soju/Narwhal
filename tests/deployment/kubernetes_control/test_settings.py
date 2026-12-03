@@ -1,3 +1,5 @@
+"""Tests for the validation and loading of the controller settings."""
+
 from __future__ import annotations
 
 import json

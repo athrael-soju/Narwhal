@@ -1,3 +1,5 @@
+"""Supervised local stage commands with time budgets, cancellation and process cleanup."""
+
 from __future__ import annotations
 
 import contextlib
@@ -20,10 +22,13 @@ from narwhal.files import replace_private
 
 
 def write_evidence(path: Path, record: dict) -> None:
+    """Write an evidence record as a private JSON file."""
     replace_private(path, json.dumps(record, indent=2) + "\n")
 
 
 class StageTimeout(ValueError):
+    """Stage command that exhausted its time budget."""
+
     def __init__(self, stage: str, context: dict):
         self.stage = stage
         self.context = context
@@ -32,6 +37,8 @@ class StageTimeout(ValueError):
 
 
 class StageCancelled(KeyboardInterrupt):
+    """Stage command cancelled by an interrupt."""
+
     def __init__(self, stage: str, context: dict):
         self.stage = stage
         self.context = context
@@ -39,6 +46,7 @@ class StageCancelled(KeyboardInterrupt):
 
 
 def seconds(name: str, default: float) -> float:
+    """Positive duration in seconds from an environment variable, or the default."""
     value = float(os.environ.get(name, default))
     if not math.isfinite(value) or value <= 0:
         raise ValueError(f"{name} must be finite and positive")
@@ -47,6 +55,7 @@ def seconds(name: str, default: float) -> float:
 
 @contextlib.contextmanager
 def cancellation() -> Iterator[None]:
+    """Turn SIGTERM into KeyboardInterrupt on the main thread."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
@@ -64,8 +73,10 @@ def cancellation() -> Iterator[None]:
 
 @contextlib.contextmanager
 def _reaper() -> Iterator[None]:
+    """Make this process the reaper of its orphaned descendants."""
     libc = ctypes.CDLL(None, use_errno=True)
     previous = ctypes.c_int()
+    # prctl option 36 is PR_SET_CHILD_SUBREAPER and option 37 is PR_GET_CHILD_SUBREAPER.
     if libc.prctl(37, ctypes.byref(previous), 0, 0, 0) or libc.prctl(36, 1, 0, 0, 0):
         raise OSError(ctypes.get_errno(), "could not enable helper child reaping")
     try:
@@ -75,6 +86,7 @@ def _reaper() -> Iterator[None]:
 
 
 def _discover(owned: dict[int, int], leader: int) -> dict[int, processes.Stat]:
+    """Add the children and group members of the owned processes and return those that exist."""
     running = processes.table()
     leader_matches = leader not in owned or (
         leader in running and running[leader].start_ticks == owned[leader]
@@ -127,6 +139,7 @@ def _cleanup(
     leader: int | None = None,
     hold_leader: bool = False,
 ) -> dict:
+    """Stop the processes of a stage with SIGTERM, then SIGKILL, and report the survivors."""
     leader = child.pid if child is not None else leader
     assert leader is not None
     started = time.monotonic()
@@ -181,6 +194,7 @@ def _cleanup(
 
 
 def active(record: dict) -> dict[int, int]:
+    """Recorded processes of a stage that still run in the current boot."""
     if record.get("boot_id") != processes.boot_id():
         return {}
     running = processes.table()
@@ -194,6 +208,7 @@ def active(record: dict) -> dict[int, int]:
 
 
 def recover(path: Path) -> dict:
+    """Stop the processes left by an interrupted stage command and record the cleanup."""
     record = json.loads(path.read_text())
     owned = {int(pid): ticks for pid, ticks in record.get("processes", {}).items()}
     owned.setdefault(record["pid"], -1)
@@ -219,6 +234,7 @@ def recover(path: Path) -> dict:
 
 
 def cancel(child: subprocess.Popen, *, stage: str, evidence: Path) -> dict:
+    """Stop a child and its descendants and record the cancellation."""
     owned: dict[int, int] = {}
     with _reaper():
         cleanup = _cleanup(
@@ -252,6 +268,7 @@ def run(
     default_timeout: float = 300,
     retain_descendants: bool = False,
 ) -> subprocess.CompletedProcess[str]:
+    """Run a stage command under a supervisor with a time budget and return its result."""
     default = seconds("NARWHAL_STAGE_TIMEOUT_SECONDS", default_timeout)
     override = "NARWHAL_STAGE_" + re.sub(r"[^A-Z0-9]", "_", stage.upper()) + "_TIMEOUT_SECONDS"
     budget = timeout if timeout is not None else seconds(override, default)

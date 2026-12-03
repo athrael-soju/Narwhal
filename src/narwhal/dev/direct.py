@@ -1,3 +1,5 @@
+"""Instance files of a workstation fleet whose engines start directly from a binary."""
+
 from __future__ import annotations
 
 import copy
@@ -26,6 +28,7 @@ def _direct_start(spec: dict) -> DirectStart:
 
 
 def _ports(spec: dict, count: int) -> tuple[dict[str, int], set[int]]:
+    """Router and engine ports of the template, checked for range and collisions."""
     if not 2 <= count <= 8:
         raise ValueError("a development fleet requires 2 to 8 engines")
     ports = {name: spec["ports"][name] for name in ("router", "engine_first")}
@@ -41,6 +44,7 @@ def _ports(spec: dict, count: int) -> tuple[dict[str, int], set[int]]:
 
 
 def _runtime(spec: dict) -> dict:
+    """Runtime section of the template, with its fields checked."""
     runtime = spec["runtime"]
     for name in ("build", "context_tokens", "slots", "memory_mib"):
         if type(runtime.get(name)) is not int or runtime[name] < 1:
@@ -52,6 +56,7 @@ def _runtime(spec: dict) -> dict:
 
 
 def _cgroup_quota(cgroups: Path, membership: Path) -> float | None:
+    """CPU limit of the cgroup of this process in CPUs, or None without a limit."""
     try:
         lines = membership.read_text().splitlines()
     except OSError:
@@ -87,17 +92,20 @@ def _cgroup_quota(cgroups: Path, membership: Path) -> float | None:
 def usable_cpus(
     cgroups: Path = Path("/sys/fs/cgroup"), membership: Path = Path("/proc/self/cgroup")
 ) -> int:
+    """CPUs available to this process under its affinity and its cgroup quota."""
     cpus = len(os.sched_getaffinity(0))
     quota = _cgroup_quota(cgroups, membership)
     return cpus if quota is None else max(1, min(cpus, math.ceil(quota)))
 
 
 def _threads(count: int, cpus: int | None = None) -> int:
+    """Thread count of each engine when the engines share the usable CPUs."""
     usable = (usable_cpus() if cpus is None else cpus) - 1
     return max(1, min(MAX_THREADS, usable // count))
 
 
 def _available_mib() -> int:
+    """Available memory of the host in MiB."""
     for line in Path("/proc/meminfo").read_text().splitlines():
         if line.startswith("MemAvailable:"):
             return int(line.split()[1]) // 1024
@@ -105,6 +113,7 @@ def _available_mib() -> int:
 
 
 def _model(spec: dict, model_path: Path) -> Path:
+    """Model file path, checked against the pinned digest."""
     model = spec["model"]
     path = model_path.expanduser().absolute()
     if not path.is_file():
@@ -115,6 +124,7 @@ def _model(spec: dict, model_path: Path) -> Path:
 
 
 def _binary(path: Path) -> Path:
+    """Engine binary path, checked as an executable file."""
     binary = path.expanduser().absolute()
     if not binary.is_file() or not os.access(binary, os.X_OK):
         raise ValueError(f"engine binary must name an executable file: {binary}")
@@ -132,6 +142,7 @@ def materialize(
     accelerated: bool | None,
     recorded: dict | None = None,
 ) -> Path:
+    """Check the host and write the instance files of engines that start directly."""
     spec = copy.deepcopy(spec)
     if engine_count is not None:
         spec["allocation"]["engine_count"] = engine_count

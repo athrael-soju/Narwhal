@@ -1,3 +1,5 @@
+"""Live checks of the narwhal chart's RBAC and admission policy against an API server."""
+
 from __future__ import annotations
 
 import argparse
@@ -51,6 +53,7 @@ CONTROLLER_RULES: frozenset[tuple[str, str, str, str]] = frozenset(
 
 
 def cluster_rules(namespace: str) -> frozenset[tuple[str, str, str, str]]:
+    """Cluster-wide rules granted to the controller of a namespace."""
     policy = f"{namespace}-narwhal"
     return frozenset(
         {
@@ -72,6 +75,7 @@ SECRET_RULES: frozenset[tuple[str, str, str, str]] = frozenset(
 
 
 def secret_policy_rules(namespace: str) -> frozenset[tuple[str, str, str, str]]:
+    """Cluster-wide rules that let the controller read its namespace's secrets admission policy."""
     policy = f"{namespace}-narwhal-secrets"
     return frozenset(
         ("admissionregistration.k8s.io", resource, "get", policy)
@@ -152,16 +156,20 @@ MAKERS = {
 
 @dataclass(frozen=True)
 class Case:
+    """Object sent to the API server, the user who sends it and the words expected in a refusal."""
+
     document: dict
     words: str = ""
     user: str | None = None
 
 
 def controller(namespace: str, release: str) -> str:
+    """User name of the controller's ServiceAccount."""
     return f"system:serviceaccount:{namespace}:{release}-controller"
 
 
 def made_by(document: Mapping[str, Any], owner: str, name: str = "owner") -> Case:
+    """Case of an object owned by a workload and sent by the built-in controller of that kind."""
     made = copy.deepcopy(dict(document))
     api = {"Job": "batch/v1"}.get(owner, "apps/v1")
     made["metadata"]["ownerReferences"] = [
@@ -193,6 +201,7 @@ def _container(**fields: Any) -> dict:
 
 
 def _plain(**fields: Any) -> dict:
+    """Pod spec with one container that the admission policy admits, plus the given fields."""
     return {
         "restartPolicy": "Never",
         "securityContext": copy.deepcopy(RUNTIME_DEFAULT),
@@ -202,6 +211,7 @@ def _plain(**fields: Any) -> dict:
 
 
 def pod_of(document: Mapping[str, Any], name: str) -> dict:
+    """Pod made from the template of a workload, with a volume for each claim template."""
     template = document["spec"]["template"]
     spec = copy.deepcopy(template["spec"])
     for claim in document["spec"].get("volumeClaimTemplates") or []:
@@ -218,6 +228,7 @@ def pod_of(document: Mapping[str, Any], name: str) -> dict:
 
 
 def replica_set(deployment: Mapping[str, Any]) -> dict:
+    """ReplicaSet made by the Deployment controller for a Deployment."""
     spec = deployment["spec"]
     return {
         "apiVersion": "apps/v1",
@@ -238,6 +249,7 @@ def _in(namespace: str, document: Mapping[str, Any]) -> dict:
 
 
 def _gate(kind: str, **fields: Any) -> objects.GateJob:
+    """Gate Job settings of a kind, with the node, host network and model volume the kind needs."""
     settings: dict[str, Any] = {
         "name": f"{kind}-job",
         "kind": kind,
@@ -256,6 +268,7 @@ def _gate(kind: str, **fields: Any) -> objects.GateJob:
 
 
 def _without_key(values: dict) -> dict:
+    """Engine values with the API key environment removed from every container."""
     template = values["podTemplate"]
     for container in [*template["initContainers"], *template["containers"]]:
         container["env"] = [
@@ -267,6 +280,7 @@ def _without_key(values: dict) -> dict:
 
 
 def _engine_pod(release: str, change: Callable[[dict], object] = lambda spec: None) -> dict:
+    """Engine pod on the host network as the engines' ServiceAccount, changed by the callback."""
     pod = _pod("engine-x", objects.ENGINE, _plain(hostNetwork=True))
     del pod["spec"]["securityContext"]
     pod["spec"]["serviceAccountName"] = f"{release}-engine"
@@ -293,6 +307,7 @@ def admitted(
     engines: Mapping[str, Any] | None = None,
     state_claim: str = "narwhal-state",
 ) -> dict[str, Case]:
+    """Cases that the admission policy admits: the controller's workloads and their pods."""
     account = f"{release}-engine"
     fleet = _fleet(state_claim, account)
     workloads = [
@@ -399,6 +414,7 @@ ROCM_GPU = {"amd.com/gpu": "1"}
 
 
 def _unconfined(limits: Mapping[str, str]) -> Callable[[dict], object]:
+    """Change that makes an engine pod seccomp-unconfined with a root container holding IPC_LOCK."""
     container = _container(
         securityContext={**ROOT, "capabilities": {"add": ["IPC_LOCK"]}},
         resources={"limits": dict(limits)},
@@ -409,6 +425,7 @@ def _unconfined(limits: Mapping[str, str]) -> Callable[[dict], object]:
 
 
 def hardened(pod: Mapping[str, Any], sidecar_user: int = 10002, group: int = 10001) -> dict:
+    """Engine pod with the security context that the admission policy requires of each container."""
     found = copy.deepcopy(dict(pod))
     spec = found["spec"]
     for container in [*spec["initContainers"], *spec["containers"]]:
@@ -439,10 +456,12 @@ def hardened(pod: Mapping[str, Any], sidecar_user: int = 10002, group: int = 100
 
 
 def _set_container(**fields: Any) -> Callable[[dict], object]:
+    """Change that sets fields on the first container of a pod spec."""
     return lambda spec: spec["containers"][0].update(fields)
 
 
 def _model(source: Mapping[str, Any], read_only: bool = True) -> dict:
+    """Pod spec that mounts a model volume from the given source."""
     spec = _plain(volumes=[{"name": objects.MODEL_VOLUME, **copy.deepcopy(dict(source))}])
     spec["containers"][0]["volumeMounts"] = [
         {"name": objects.MODEL_VOLUME, "mountPath": "/model", "readOnly": read_only}
@@ -451,6 +470,7 @@ def _model(source: Mapping[str, Any], read_only: bool = True) -> dict:
 
 
 def _workload(kind: str, name: str, labels: Mapping[str, str], spec: Mapping[str, Any]) -> dict:
+    """Job, StatefulSet or Deployment with the given labels and pod spec."""
     api = "batch/v1" if kind == "Job" else "apps/v1"
     template_spec = copy.deepcopy(dict(spec))
     if kind != "Job":
@@ -480,6 +500,7 @@ WORK = {WORK_DIR: True, LIMITS: False}
 
 
 def _state_mount(path: str | None, *, read_only: bool = False) -> dict:
+    """Mount of the state volume at a sub-path, or at its root when the path is None."""
     mount: dict[str, Any] = {"name": "state", "mountPath": f"/narwhal-state/{path or ''}"}
     if path is not None:
         mount["subPath"] = path
@@ -493,6 +514,7 @@ def _export(
     change: Callable[[list[dict]], object] = lambda mounts: None,
     claim: str = "narwhal-state",
 ) -> dict:
+    """Export Job of the controller, with its volume mounts changed by the callback."""
     request = kubernetes_export.Request("0" * 32, {}, "")
     export = kubernetes_export.job(
         OWNER,
@@ -509,6 +531,7 @@ def _export(
 
 
 def refused(release: str, namespace: str = "example") -> dict[str, Case]:
+    """Cases that the admission policy refuses, each with the words of its refusal."""
     gate = objects.labels(objects.GATE, gate="preflight")
     fabric = objects.labels(objects.GATE, gate="fabric-server")
 
@@ -750,6 +773,7 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
 
 
 def forged(release: str) -> dict[str, Case]:
+    """Controller-like objects sent by a namespace editor, which the admission policy refuses."""
     fabric = objects.labels(objects.GATE, gate="fabric-server")
     engine = objects.labels(objects.ENGINE)
     reserved = "only the fleet controller's workloads carry"
@@ -851,6 +875,7 @@ STATE = "mount the state claim"
 
 
 def workstation_refused(release: str, state_claim: str = "narwhal-state") -> dict[str, Case]:
+    """Refused uses of the controller's or routers' ServiceAccount or the state claim by others."""
     account = _plain(serviceAccountName=f"{release}-controller")
     state: dict[str, Any] = {"name": "state", "persistentVolumeClaim": {"claimName": state_claim}}
     mounted = _plain(
@@ -962,6 +987,7 @@ POLICIES: tuple[dict[str, list[str]], ...] = (
 
 
 def allows(policy: Mapping[str, Sequence[str]], source: Mapping[str, Any]) -> bool:
+    """Whether the model volume policy of the chart values allows a volume source."""
     fleet = {"spec": {"engines": {"modelVolume": source}}}
     try:
         fleet_env.check_model_volume(fleet, fleet_env.VolumePolicy.from_values(policy))
@@ -971,6 +997,7 @@ def allows(policy: Mapping[str, Sequence[str]], source: Mapping[str, Any]) -> bo
 
 
 def volume_cases(policy: Mapping[str, Sequence[str]]) -> dict[str, tuple[dict, bool]]:
+    """Discovery gate pod for each model volume source, with whether the policy allows it."""
     labels = objects.labels(objects.GATE, gate="discovery")
     return {
         json.dumps(source, sort_keys=True): (
@@ -985,6 +1012,8 @@ Run = Callable[[Sequence[str], str | None], subprocess.CompletedProcess[str]]
 
 
 def _runner(kubectl: Sequence[str]) -> Run:
+    """Function that runs kubectl with the given leading arguments."""
+
     def run(args: Sequence[str], data: str | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [*kubectl, *args], input=data, capture_output=True, text=True, check=False
@@ -994,6 +1023,7 @@ def _runner(kubectl: Sequence[str]) -> Run:
 
 
 def _create(run: Run, namespace: str, case: Case, dry_run: bool = True) -> tuple[bool, str]:
+    """Create the object of a case as its user, and return whether it was admitted and the error."""
     user = ["--as", case.user] if case.user else []
     result = run(
         ["create", *(["--dry-run=server"] if dry_run else []), "-o", "name", *user, "-f", "-"],
@@ -1003,6 +1033,7 @@ def _create(run: Run, namespace: str, case: Case, dry_run: bool = True) -> tuple
 
 
 def _can(run: Run, account: str, rule: tuple[str, str, str, str], namespace: str | None) -> bool:
+    """Whether the API server lets an account use a rule in a namespace, or in the cluster."""
     group, resource, verb, name = rule
     resource, _, subresource = resource.partition("/")
     target = f"{resource}.{group}" if group else resource
@@ -1018,6 +1049,7 @@ def _can(run: Run, account: str, rule: tuple[str, str, str, str], namespace: str
 
 
 def check_rbac(run: Run, namespace: str, release: str) -> list[str]:
+    """Problems with the access of the controller and the routers: missing or excess grants."""
     account = f"system:serviceaccount:{namespace}:{release}-controller"
     grants: list[tuple[tuple[str, str, str, str], str | None]] = [
         (rule, namespace) for rule in sorted(CONTROLLER_RULES | SECRET_RULES)
@@ -1057,6 +1089,7 @@ def check_rbac(run: Run, namespace: str, release: str) -> list[str]:
 def check_admission(
     run: Run, namespace: str, release: str, engines: Mapping[str, Any] | None = None
 ) -> list[str]:
+    """Problems with the admission policy: a case wrongly admitted or refused."""
     found = []
     for name, case in admitted(namespace, release, engines).items():
         ok, error = _create(run, namespace, case)
@@ -1077,6 +1110,7 @@ def check_admission(
 
 
 def check_relabel(run: Run, namespace: str) -> list[str]:
+    """Problems with relabelling: a namespace editor who gives a plain pod the reserved labels."""
     case = Case(_pod("chart-live-relabel", None, _plain()), user=FORGER)
     ok, error = _create(run, namespace, case, dry_run=False)
     if not ok:
@@ -1110,6 +1144,7 @@ def check_relabel(run: Run, namespace: str) -> list[str]:
 
 
 def _add_ephemeral(run: Run, namespace: str, pod: str) -> tuple[bool, str]:
+    """Try to add an ephemeral container to a pod, and return whether it was admitted."""
     patch = {"spec": {"ephemeralContainers": [_container(name="debug")]}}
     result = run(
         [
@@ -1130,6 +1165,7 @@ def _add_ephemeral(run: Run, namespace: str, pod: str) -> tuple[bool, str]:
 
 
 def _swap_image(run: Run, namespace: str, pod: str, user: str | None) -> tuple[bool, str]:
+    """Try to change the image of a pod as a user, and return whether it was admitted."""
     patch = [{"op": "replace", "path": "/spec/containers/0/image", "value": SWAPPED}]
     result = run(
         [
@@ -1150,6 +1186,7 @@ def _swap_image(run: Run, namespace: str, pod: str, user: str | None) -> tuple[b
 
 
 def _first_pod(run: Run, namespace: str, selector: str, timeout_s: float = 60) -> str:
+    """Name of the first pod that matches a selector, or an empty string after the timeout."""
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         result = run(["get", "pods", "-n", namespace, "-l", selector, "-o", "name"], None)
@@ -1161,6 +1198,7 @@ def _first_pod(run: Run, namespace: str, selector: str, timeout_s: float = 60) -
 
 
 def _unlabel(run: Run, namespace: str, pod: str) -> tuple[bool, str]:
+    """Try to take the component label off a pod, and return whether it was admitted."""
     result = run(
         [
             "label",
@@ -1177,6 +1215,7 @@ def _unlabel(run: Run, namespace: str, pod: str) -> tuple[bool, str]:
 
 
 def check_ephemeral(run: Run, namespace: str, release: str) -> list[str]:
+    """Problems with changes to live pods: ephemeral containers, image swaps and relabels."""
     found = []
 
     def swap_refused(pod: str, what: str) -> None:
@@ -1262,6 +1301,7 @@ def check_ephemeral(run: Run, namespace: str, release: str) -> list[str]:
 
 
 def check_volumes(run: Run, namespace: str, policy: Mapping[str, Sequence[str]]) -> list[str]:
+    """Problems with the model volume policy: a source admitted or refused against the policy."""
     found = []
     for name, (document, expected) in volume_cases(policy).items():
         ok, error = _create(run, namespace, made_by(document, "Job"))
@@ -1273,6 +1313,7 @@ def check_volumes(run: Run, namespace: str, policy: Mapping[str, Sequence[str]])
 
 
 def _binding(name: str, namespace: str, kind: str, role: str, user: str) -> dict:
+    """RoleBinding of a user to a Role or ClusterRole."""
     return {
         "apiVersion": "rbac.authorization.k8s.io/v1",
         "kind": "RoleBinding",
@@ -1284,6 +1325,7 @@ def _binding(name: str, namespace: str, kind: str, role: str, user: str) -> dict
 
 @contextmanager
 def _fixtures(run: Run, namespace: str, release: str) -> Iterator[None]:
+    """Create the forger, the workstation and the unlisted RuntimeClass, and remove them after."""
     binding = _binding(FORGER, namespace, "ClusterRole", "edit", FORGER)
     workstation_role = {
         "apiVersion": "rbac.authorization.k8s.io/v1",
@@ -1327,6 +1369,7 @@ def check(
     policy: Mapping[str, Sequence[str]] = POLICIES[0],
     engines: Mapping[str, Any] | None = None,
 ) -> list[str]:
+    """Problems found by every RBAC and admission check against an installed release."""
     run = _runner(kubectl)
     with _fixtures(run, namespace, release):
         return [
@@ -1339,6 +1382,7 @@ def check(
 
 
 def _workloads_created(run: Run, namespace: str, release: str) -> str:
+    """Description of the release's workloads that lack their pods, or an empty string."""
     selector = f"app.kubernetes.io/instance={release}"
     result = run(
         ["get", "deployments,statefulsets", "-n", namespace, "-l", selector, "-o", "json"], None
@@ -1378,6 +1422,7 @@ def check_lifecycle(
     upgrade: Sequence[str],
     wait: float = 90.0,
 ) -> list[str]:
+    """Problems with helm uninstall, install and upgrade under the standing admission policy."""
     policy = f"{namespace}-narwhal"
     steps = (
         ("uninstall", ["uninstall", release, "-n", namespace]),
@@ -1409,6 +1454,7 @@ def check_lifecycle(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run the checks from the command line, print each problem and return the exit status."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("--kubectl", default="kubectl")
     parser.add_argument("--kubeconfig", required=True)

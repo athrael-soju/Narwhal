@@ -1,3 +1,5 @@
+"""KV handoff between TensorRT-LLM engines through the cache transceiver."""
+
 from __future__ import annotations
 
 import secrets
@@ -15,6 +17,8 @@ def _ints(values: object) -> bool:
 
 
 class TransceiverConnector(KvConnector):
+    """Handoff in which a context-only request exports the KV cache to a generation-only request."""
+
     param_key = PARAMS
     diagnostics_fields: ClassVar[tuple[str, ...]] = ("ctx_request_id",)
     min_output_tokens: ClassVar[int] = 2
@@ -25,9 +29,11 @@ class TransceiverConnector(KvConnector):
         self.contract_name = contract_name
 
     def handoff_bound(self, lease_s: int) -> float:
+        """Seconds that a handoff stays usable before the transfer timeout nears."""
         return float(lease_s - lease_s // self.renewal_divisor)
 
     def prefill_params(self) -> dict[str, Any]:
+        """Body fields that make the engine run a context-only request."""
         return {
             PARAMS: {
                 "request_type": "context_only",
@@ -36,6 +42,7 @@ class TransceiverConnector(KvConnector):
         }
 
     def extract(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Validated transfer parameters in a prefill response, or a recompute marker."""
         if not isinstance(payload, dict):
             raise ValueError("prefill response must be an object")
         choices = payload.get("choices")
@@ -72,6 +79,7 @@ class TransceiverConnector(KvConnector):
             raise ValueError("encoded_opaque_state must be a string")
 
     def attach(self, body: dict[str, Any], params: dict[str, Any]) -> None:
+        """Add the transfer parameters and the prompt token IDs to a decode request."""
         if params == {RECOMPUTE: True}:
             return
         self._validate(params)
@@ -91,6 +99,7 @@ class TransceiverConnector(KvConnector):
         url: str,
         endpoint: str,
     ) -> dict[str, Any]:
+        """Request body of the decode leg, with the parameters of a handoff from another engine."""
         leg = {**body, "stream": True}
         leg.pop(PARAMS, None)
         leg.pop(PROMPT_IDS, None)

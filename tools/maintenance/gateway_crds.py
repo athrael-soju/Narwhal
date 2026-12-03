@@ -1,3 +1,5 @@
+"""Pinned Gateway API and Inference Extension CRD bundles and their kubeconform schemas."""
+
 from __future__ import annotations
 
 import argparse
@@ -53,6 +55,7 @@ BUNDLES = {
 
 
 def bundle(directory: Path, name: str) -> bytes:
+    """Bytes of a pinned CRD bundle, downloaded unless the directory holds a verified copy."""
     url, pinned = BUNDLES[name]
     path = directory / name
     if path.is_file() and not path.is_symlink():
@@ -69,6 +72,7 @@ def bundle(directory: Path, name: str) -> bytes:
 
 
 def install(directory: Path) -> list[Path]:
+    """Write the CRD bundles and the schema of each served CRD version, and return bundle paths."""
     paths = []
     for name in BUNDLES:
         documents = yaml.load_all(bundle(directory, name), Loader=operator_schemas.Loader)
@@ -82,6 +86,7 @@ def install(directory: Path) -> list[Path]:
 
 
 def main() -> None:
+    """Fetch the bundles and write their schemas in the directory given on the command line."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("directory", type=Path, help="directory for the bundles and schemas")
     args = parser.parse_args()

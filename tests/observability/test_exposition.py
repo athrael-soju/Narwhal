@@ -1,3 +1,5 @@
+"""Tests for writing and parsing the Prometheus text exposition."""
+
 from __future__ import annotations
 
 import pytest

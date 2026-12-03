@@ -1,3 +1,5 @@
+"""Profile stores built from saved measurements: refit, merge and copy."""
+
 from __future__ import annotations
 
 import json
@@ -45,6 +47,7 @@ def _valid_cached_samples(samples: Any) -> bool:
 
 
 def refit_saved_prefill(samples_path: Path, output_path: Path, engine_ids: set[str]) -> int:
+    """Refit the prefill curves from saved samples and write a new store and sidecar."""
     sidecar_path = output_path.with_suffix(".samples.json")
     for path in (output_path, sidecar_path):
         if path.exists() or path.is_symlink():
@@ -126,6 +129,7 @@ def refit_saved_prefill(samples_path: Path, output_path: Path, engine_ids: set[s
 
 
 def merge_profiles(sources: list[Path], output_path: Path, engine_ids: set[str]) -> int:
+    """Merge measured profile stores into a new store that covers the fleet."""
     sidecar_path = output_path.with_suffix(".samples.json")
     for path in (output_path, sidecar_path):
         if path.exists() or path.is_symlink():
@@ -203,6 +207,7 @@ async def copy_profile(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> int:
+    """Copy a measured profile to an engine that attests the same launch and KV capacity."""
     sidecar_path = _fresh_outputs(output_path)
     specs = {spec.iid: spec for spec in cfg.engines}
     if target not in specs:
@@ -297,6 +302,7 @@ async def copy_profile(
 
 
 def shared_generation(payload: dict[str, Any]) -> str | None:
+    """Launch digest without the per-engine launch hash, or None for unverified evidence."""
     contract, launch = payload.get("contract"), payload.get("launch")
     if not isinstance(contract, dict) or not isinstance(launch, dict):
         return None

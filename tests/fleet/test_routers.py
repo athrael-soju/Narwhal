@@ -1,3 +1,5 @@
+"""Tests for the router client that follows the lease holder of a pair."""
+
 from __future__ import annotations
 
 import time

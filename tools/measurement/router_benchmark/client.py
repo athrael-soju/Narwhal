@@ -1,3 +1,5 @@
+"""Load client process of the router benchmark."""
+
 from __future__ import annotations
 
 import argparse
@@ -17,12 +19,14 @@ from .fleet import MODEL
 
 
 def text_prompt(ids: list[int]) -> str:
+    """Prompt text with one letter for each token ID."""
     return "".join(chr(ord("a") + i) for i in ids)
 
 
 def client_bodies(
     input_tokens: int, output_tokens: int, requests: int, clients: int, index: int
 ) -> list[tuple[int, dict]]:
+    """Sequence number and request body of each request sent by one client."""
     workload = {
         "schema": 1,
         "kind": "synthetic-token-length",
@@ -41,10 +45,12 @@ def client_bodies(
 
 
 async def sleep_until(moment: float) -> None:
+    """Sleep until a monotonic time."""
     await asyncio.sleep(max(0.0, moment - time.monotonic()))
 
 
 async def offer_requests(args: argparse.Namespace, bodies: list[tuple[int, dict]]) -> int:
+    """Announce readiness, wait for the start time and send each request at its scheduled time."""
     async with httpx.AsyncClient(
         trust_env=False, timeout=args.timeout, limits=httpx.Limits(max_connections=None)
     ) as client:
@@ -72,6 +78,7 @@ async def offer_requests(args: argparse.Namespace, bodies: list[tuple[int, dict]
 
 
 def run_client(args: argparse.Namespace) -> int:
+    """Run one load client and return its exit code."""
     bodies = client_bodies(
         args.input_tokens, args.output_tokens, args.requests, args.clients, args.index
     )
@@ -81,6 +88,7 @@ def run_client(args: argparse.Namespace) -> int:
 def client_argv(
     args: argparse.Namespace, base: str, rate: float, requests: int, index: int, directory: Path
 ) -> list[str]:
+    """Command line that starts one load client."""
     return [
         args.python,
         "-m",

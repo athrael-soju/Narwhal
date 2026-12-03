@@ -1,3 +1,5 @@
+"""Rate sweep of one router source against simulated engines."""
+
 from __future__ import annotations
 
 import argparse
@@ -41,6 +43,7 @@ SIMULATED_ENGINE = ROOT / "tools" / "measurement" / "simulated_engine.py"
 
 
 def package_digest(directory: Path) -> str:
+    """Digest over the Python files of a directory."""
     listing = "".join(
         f"{file_digest(path)}  {path.name}\n" for path in sorted(directory.glob("*.py"))
     )
@@ -48,6 +51,7 @@ def package_digest(directory: Path) -> str:
 
 
 def shape_of(args: argparse.Namespace) -> Shape:
+    """Fleet shape from the command-line options."""
     return Shape(
         engines=args.engines,
         prefill_engines=args.prefill_engines,
@@ -62,6 +66,7 @@ def shape_of(args: argparse.Namespace) -> Shape:
 
 
 def settings_of(args: argparse.Namespace) -> dict:
+    """Run settings recorded in the manifest and the report."""
     return {
         **asdict(shape_of(args)),
         "rates": args.rates,
@@ -76,6 +81,8 @@ def settings_of(args: argparse.Namespace) -> dict:
 
 
 class Run:
+    """One sweep of a router source with its engines, router, load clients and report."""
+
     def __init__(
         self,
         args: argparse.Namespace,
@@ -94,6 +101,7 @@ class Run:
         self.ramp_s = args.output_tokens * args.token_interval
 
     async def execute(self) -> int:
+        """Run the sweep, write the report and return the exit code."""
         args, out = self.args, self.out
         out.mkdir(mode=0o700, parents=True)
         probe = subprocess.run(
@@ -197,6 +205,7 @@ class Run:
         return 1 if stopped_by == "client_failed" else 0
 
     async def start_engines(self) -> None:
+        """Start the simulated engines and read their ready lines."""
         args = self.args
         for index, cpu in enumerate(self.allocation.engines):
             iid = f"e{index}"
@@ -238,6 +247,7 @@ class Run:
         }
 
     async def start_router(self, http: httpx.AsyncClient) -> str:
+        """Start the router, wait for readiness and return the source recorded in its journal."""
         port = free_port()
         self.base = f"http://127.0.0.1:{port}"
         argv = router_argv(
@@ -280,6 +290,7 @@ class Run:
         *,
         sampled: bool,
     ) -> dict:
+        """Offer one rate through the load clients and return the samples of the rate."""
         args = self.args
         directory.mkdir(mode=0o700, parents=True)
         requests = round(rate * duration)
@@ -320,6 +331,7 @@ class Run:
         return result
 
     async def wait_clients(self, deadline: float) -> dict[str, int]:
+        """Wait for the clients until a deadline, stop the rest and return the exit codes."""
         clients = self.children.clients
         exited = 0
         while exited < len(clients) and time.monotonic() < deadline:

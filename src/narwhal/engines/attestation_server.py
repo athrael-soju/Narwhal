@@ -1,3 +1,5 @@
+"""Attestation sidecar of an engine, with its process, residency, metrics and HCA routes."""
+
 from __future__ import annotations
 
 import argparse
@@ -58,18 +60,22 @@ REPLAY_SOCKET = "replay.sock"
 
 @dataclass(frozen=True)
 class HcaPort:
+    """HCA port that an engine sends KV through."""
+
     device: str
     port: int
     host: str | None = None
 
     @classmethod
     def parse(cls, value: str) -> HcaPort:
+        """HCA port parsed from DEVICE:PORT."""
         match = re.fullmatch(r"([A-Za-z0-9_.-]+):([1-9][0-9]{0,2})", value)
         if match is None:
             raise ValueError(f"an HCA port is DEVICE:PORT, such as mlx5_0:1, not {value!r}")
         return cls(match[1], int(match[2]))
 
     def counters(self) -> dict[str, Any]:
+        """Transmit counter reading of the port, with the error when the counter is unreadable."""
         boot_id = processes.boot_id(BOOT_ID)
         if not boot_id:
             raise ValueError(f"{BOOT_ID} is empty")
@@ -118,6 +124,7 @@ def build_app(
     evidence: Callable[[], dict[str, Any]] | None = None,
     metrics_path: str | None = None,
 ) -> FastAPI:
+    """Build the sidecar app bound to one engine process."""
     app = FastAPI(title="narwhal-engine-attestation")
     epoch = uuid4().hex
     identity_reader = reader or load_backend(DEFAULT_BACKEND).identity
@@ -280,6 +287,7 @@ POD_WATCH_S = 1.0
 
 
 def watch_process(process: Callable[[], float]) -> None:
+    """Stop the sidecar when the engine process ends."""
 
     def watch() -> None:
         while True:
@@ -300,6 +308,7 @@ def main(
     engine_headers: Mapping[str, str] | None = None,
     evidence: Callable[[], dict[str, Any]] | None = None,
 ) -> int:
+    """Run the attestation sidecar of one engine."""
     parser = argparse.ArgumentParser()
     add_version_argument(parser)
     parser.add_argument("--document", required=True, help="attestation document JSON")

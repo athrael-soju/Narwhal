@@ -1,3 +1,5 @@
+"""Tests for the rendered HAProxy configuration."""
+
 from __future__ import annotations
 
 import pytest

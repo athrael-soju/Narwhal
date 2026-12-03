@@ -1,3 +1,5 @@
+"""Prometheus scrape targets for the engines of a fleet."""
+
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -12,6 +14,7 @@ if TYPE_CHECKING:
 
 
 def scrape_targets(cfg: FleetConfig, engines: Iterable[EngineSpec]) -> list[dict[str, Any]]:
+    """Prometheus target group of each engine, through its sidecar when its metrics need the key."""
     backend = load_backend(cfg.backend)
     through_sidecar = bool(cfg.engine_api_key_env) and backend.identity.identity_needs_key
     groups = []

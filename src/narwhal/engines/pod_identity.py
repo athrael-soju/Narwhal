@@ -1,3 +1,5 @@
+"""Identity of an engine process in a Kubernetes pod."""
+
 from __future__ import annotations
 
 import json
@@ -27,15 +29,21 @@ CGROUP_CONTAINER = re.compile(r"(?:^|[/-])([0-9a-f]{64})(?:\.scope)?(?:/containe
 
 
 class PodIdentityError(ValueError):
+    """Pod or engine process that failed an identity check."""
+
     pass
 
 
 class EngineNotRunning(PodIdentityError):
+    """Engine container with no running first process."""
+
     pass
 
 
 @dataclass(frozen=True)
 class PodIdentity:
+    """Pod, container, image and process of an engine."""
+
     namespace: str
     pod: str
     pod_uid: str
@@ -53,10 +61,12 @@ class PodIdentity:
     process_start_time_seconds: float
 
     def record(self) -> dict:
+        """Identity as a mapping for a record."""
         return asdict(self)
 
 
 def service_account_namespace() -> str:
+    """Namespace of the mounted service account."""
     path = SERVICE_ACCOUNT / "namespace"
     try:
         return path.read_text().strip()
@@ -68,6 +78,7 @@ def service_account_namespace() -> str:
 
 
 def read_pod(namespace: str, name: str) -> dict:
+    """Pod object read from the Kubernetes API."""
     try:
         token = (SERVICE_ACCOUNT / "token").read_text().strip()
         context = ssl.create_default_context(cafile=str(SERVICE_ACCOUNT / "ca.crt"))
@@ -104,6 +115,7 @@ def read_pod(namespace: str, name: str) -> dict:
 
 
 def container_status(pod: dict, container: str) -> dict:
+    """Runtime, container ID, image and start of a running container in a pod."""
     name = pod.get("metadata", {}).get("name")
     statuses = [
         status
@@ -139,6 +151,7 @@ def container_status(pod: dict, container: str) -> dict:
 
 
 def cgroup_container(pid: int) -> str | None:
+    """Container ID in the cgroup of a process."""
     found = set()
     for line in (PROC / str(pid) / "cgroup").read_text().splitlines():
         match = CGROUP_CONTAINER.search(line.split(":", 2)[-1])
@@ -148,6 +161,7 @@ def cgroup_container(pid: int) -> str | None:
 
 
 def container_process(container_id: str) -> tuple[int, int]:
+    """PID and start ticks of the first process of a container."""
     first = []
     seen = False
     for entry in PROC.iterdir():
@@ -178,6 +192,7 @@ def container_process(container_id: str) -> tuple[int, int]:
 
 
 def process_start(ticks: int) -> float:
+    """Epoch seconds of a process start given in clock ticks since boot."""
     return boot_time() + ticks / os.sysconf("SC_CLK_TCK")
 
 
@@ -188,6 +203,7 @@ def read_identity(
     image: str,
     container: str = ENGINE_CONTAINER,
 ) -> PodIdentity:
+    """Identity of the engine process of a pod, checked against the pod UID and image."""
     pod = read_pod(namespace, pod_name)
     metadata, spec = pod.get("metadata", {}), pod.get("spec", {})
     if metadata.get("uid") != pod_uid:
@@ -241,6 +257,7 @@ def read_identity(
 
 
 def live_process(container_id: str, pid: int, ticks: int) -> float:
+    """Start time of the engine process while it runs in its container."""
     try:
         found = processes.stat(pid, PROC)
         bound = cgroup_container(pid) == container_id
@@ -252,5 +269,6 @@ def live_process(container_id: str, pid: int, ticks: int) -> float:
 
 
 def pod_clock(container_id: str) -> Callable[[], float]:
+    """Reader of the start time of the first process of a container."""
     pid, ticks = container_process(container_id)
     return lambda: live_process(container_id, pid, ticks)

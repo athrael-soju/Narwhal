@@ -1,3 +1,5 @@
+"""Fixtures for the dev tests: templates, downloads, run directories and a fake router."""
+
 from __future__ import annotations
 
 import copy
@@ -28,10 +30,12 @@ DEAD = {"pid": 1, "boot_id": "an-earlier-boot", "start_ticks": 0}
 
 
 def sha256(data: bytes) -> str:
+    """SHA-256 hex digest of bytes."""
     return hashlib.sha256(data).hexdigest()
 
 
 def write_json(path: Path, document: object) -> Path:
+    """Write a JSON document and create its directory."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document))
     return path
@@ -39,6 +43,7 @@ def write_json(path: Path, document: object) -> Path:
 
 @pytest.fixture(scope="session", autouse=True)
 def preloaded() -> None:
+    """Imports and first calls made once, ahead of the timed tests."""
     for name in ("config.cli", "deployment.cli", "diagnostics.bundle", "fleet.cli"):
         importlib.import_module(f"narwhal.{name}")
     provenance.source_digest()
@@ -50,6 +55,7 @@ def preloaded() -> None:
 
 @pytest.fixture(autouse=True)
 def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Empty home directory and an environment without the engine key and router token."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     for name in ("NARWHAL_ENGINE_API_KEY", "NARWHAL_ROUTER_TOKEN"):
         monkeypatch.delenv(name, raising=False)
@@ -57,6 +63,7 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def port_base() -> int:
+    """First port of a free range of nine loopback ports."""
     for _ in range(50):
         base = random.randrange(20000, 60000)
         try:
@@ -70,6 +77,7 @@ def port_base() -> int:
 
 
 def engine_archive(files: dict[str, bytes]) -> bytes:
+    """Gzipped tar archive of executable files."""
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as bundle:
         for name, data in files.items():
@@ -81,16 +89,19 @@ def engine_archive(files: dict[str, bytes]) -> bytes:
 
 @pytest.fixture
 def archive() -> bytes:
+    """Engine archive with a server binary and a library."""
     return engine_archive({"build/bin/llama-server": b"#!/bin/sh\n", "build/lib/libggml.so": b""})
 
 
 @pytest.fixture
 def model_bytes() -> bytes:
+    """Content of the test model file."""
     return b"GGUF test model"
 
 
 @pytest.fixture
 def direct_template(archive: bytes, model_bytes: bytes, port_base: int) -> Document:
+    """Direct-start template that pins the test archive and model on free ports."""
     document = copy.deepcopy(target.installed()["direct-qwen35-08b-v1.json"])
     pinned = [{"name": "engine.tar.gz", "sha256": sha256(archive)}]
     document["model"].update(
@@ -110,6 +121,7 @@ def direct_template(archive: bytes, model_bytes: bytes, port_base: int) -> Docum
 
 @pytest.fixture
 def get(archive: bytes, model_bytes: bytes) -> Callable[[str, Path], None]:
+    """Fake download that writes the test archive or model and records each URL."""
     urls: list[str] = []
 
     def get(url: str, path: Path) -> None:
@@ -122,6 +134,7 @@ def get(archive: bytes, model_bytes: bytes) -> Callable[[str, Path], None]:
 
 @pytest.fixture
 def engine_binary(tmp_path: Path, fp: Any) -> Path:
+    """Executable engine binary whose `--version` output is registered."""
     binary = tmp_path / "bin" / "llama-server"
     binary.parent.mkdir()
     binary.write_text("#!/bin/sh\n")
@@ -132,6 +145,7 @@ def engine_binary(tmp_path: Path, fp: Any) -> Path:
 
 @pytest.fixture
 def fleet_file(tmp_path: Path, direct_template: Document) -> Callable[..., Path]:
+    """Write a local fleet file that names a template file."""
 
     def write(
         root: Path, template: Document | None = None, spec: Document | None = None, **local: Any
@@ -153,6 +167,7 @@ def fleet_file(tmp_path: Path, direct_template: Document) -> Callable[..., Path]
 
 @pytest.fixture
 def prepared(tmp_path, fleet_file, engine_binary, model_bytes, get):
+    """Load a fleet file and prepare its instance in the test run directory."""
     model = tmp_path / "m.gguf"
     model.write_bytes(model_bytes)
 
@@ -167,6 +182,7 @@ def prepared(tmp_path, fleet_file, engine_binary, model_bytes, get):
 
 @pytest.fixture
 def launched(tmp_path: Path, direct_template: Document) -> Callable[..., Path]:
+    """Write the run directory of a fleet in a lifecycle phase."""
 
     def write(
         phase: str | None = "ready",
@@ -201,16 +217,19 @@ def launched(tmp_path: Path, direct_template: Document) -> Callable[..., Path]:
 
 
 def stream(*chunks: Document) -> bytes:
+    """Server-sent event stream of the chunks, ended with `[DONE]`."""
     lines = [f"data: {json.dumps(chunk)}\n\n" for chunk in chunks]
     return ("".join(lines) + "data: [DONE]\n\n").encode()
 
 
 def token(text: str) -> Document:
+    """Stream chunk that carries reply text."""
     return {"choices": [{"delta": {"content": text}}]}
 
 
 @pytest.fixture
 def router() -> Callable[..., httpx.MockTransport]:
+    """Build a mock router transport that records each request body."""
 
     def build(reply: Callable[[Document], httpx.Response]) -> httpx.MockTransport:
         bodies: list[Document] = []
@@ -228,16 +247,19 @@ def router() -> Callable[..., httpx.MockTransport]:
 
 
 def clock(step: float = 10.0) -> Callable[[], float]:
+    """Fake clock that advances by a fixed step on each reading."""
     return itertools.count(step, step).__next__
 
 
 def histogram(name: str, counts: dict[str, float]) -> str:
+    """Bucket lines of a histogram in exposition format."""
     return "".join(f'{name}_bucket{{le="{le}"}} {count}\n' for le, count in counts.items())
 
 
 def metrics(
     served: float = 0, tokens: float = 0, ttft: dict[str, float] | None = None, **counters: float
 ) -> str:
+    """Router metrics text with counters and a time to first token histogram."""
     text = f"narwhal_served_total {served}\nnarwhal_output_tokens_total {tokens}\n"
     text += "".join(f"narwhal_{name}_total {value}\n" for name, value in counters.items())
     return text + histogram("narwhal_ttft_seconds", ttft or {"0.1": 0, "+Inf": 0})
@@ -245,6 +267,7 @@ def metrics(
 
 @pytest.fixture
 def state() -> Document:
+    """Router state with one prefill engine, two decode engines and one role switch."""
     return {
         "pools": {"prefill": ["n1"], "decode": ["n2", "n3"]},
         "resident": {"n1": {"a": 1}, "n2": {"b": 2, "c": 1}},
@@ -254,5 +277,8 @@ def state() -> Document:
 
 
 class Terminal(io.StringIO):
+    """Text buffer that reports itself as a terminal."""
+
     def isatty(self) -> bool:
+        """Whether the stream is a terminal, which it always is."""
         return True

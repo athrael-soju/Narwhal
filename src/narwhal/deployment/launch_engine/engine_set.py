@@ -1,3 +1,5 @@
+"""StatefulSet values rendered from the Kubernetes launch plans of the engines."""
+
 from __future__ import annotations
 
 import copy
@@ -48,10 +50,12 @@ LAUNCHER = (
 
 
 def escape(value: str) -> str:
+    """Value with its dollar signs escaped against Kubernetes variable expansion."""
     return value.replace("$", "$$")
 
 
 def role_env() -> dict:
+    """Environment entry that gives a container its pod name as the engine role."""
     return {"name": ROLE_ENV, "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}}
 
 
@@ -157,6 +161,7 @@ def _projected(sources: list[tuple[str, str, list[str]]]) -> dict:
 
 
 def spec_map(role: str, data: dict[str, str]) -> str:
+    """Name of the ConfigMap that holds the container specs of one engine."""
     return f"narwhal-spec-{role}-{json_digest(data)[:12]}"
 
 
@@ -167,6 +172,7 @@ def check(
     narwhal_image: str,
     api_key_secret: Mapping[str, str] | None,
 ) -> None:
+    """Reject StatefulSet values for another namespace, Narwhal image or API key Secret."""
     if values["namespace"] != namespace:
         raise ValueError(
             f"the engine URLs name namespace {values['namespace']}; run the fleet there, "
@@ -195,6 +201,7 @@ def check(
 
 
 def statefulset_values(runs: Sequence[Path]) -> dict:
+    """Values of the one StatefulSet that runs the engines of the given launch directories."""
     loaded = sorted((_load(run) for run in runs), key=lambda item: int(item[0].split("-")[1]))
     roles = [role for role, _, _ in loaded]
     if roles != [f"engine-{n}" for n in range(1, len(roles) + 1)]:

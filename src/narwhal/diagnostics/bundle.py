@@ -1,3 +1,5 @@
+"""Collection of router snapshots and run artifacts into a redacted diagnostic bundle."""
+
 from __future__ import annotations
 
 import argparse
@@ -56,6 +58,8 @@ def _now() -> str:
 
 
 class Redactor(redaction.Redactor):
+    """Redactor for bundle sources that also hides request content unless the bundle includes it."""
+
     every_env_reference = True
     every_field_type = True
 
@@ -64,6 +68,7 @@ class Redactor(redaction.Redactor):
         self.include_request_content = include_request_content
 
     def text(self, value: str, extra: Iterable[str] = ()) -> str:
+        """Text with its credentials and request content redacted."""
         if match := _SENSITIVE_TEXT.search(value):
             value = value[: match.start()] + redaction.REDACTED
         if not self.include_request_content and (match := _REQUEST_TEXT.search(value)):
@@ -71,6 +76,7 @@ class Redactor(redaction.Redactor):
         return _BASIC.sub(r"\1" + redaction.REDACTED, super().text(value, extra))
 
     def value(self, value: Any, keep: Callable[[str, str], bool] | None = None) -> Any:
+        """JSON value with its credentials and request fields redacted."""
         if isinstance(value, dict) and not self.include_request_content:
             value = {
                 key: redaction.REDACTED
@@ -81,6 +87,7 @@ class Redactor(redaction.Redactor):
         return super().value(value, keep)
 
     def body(self, data: bytes) -> bytes:
+        """Redacted bytes of a source that holds JSON, JSON lines or plain text."""
         text = data.decode("utf-8", errors="replace")
         try:
             value = json.loads(text)
@@ -122,6 +129,7 @@ class _Read:
 
 
 def _read(path: Path, maximum: int, deadline: float) -> _Read:
+    """Read a regular file up to a byte limit, following no symbolic link in its path."""
     with contextlib.ExitStack() as stack:
         parent = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
         stack.callback(os.close, parent)
@@ -150,6 +158,7 @@ def _read(path: Path, maximum: int, deadline: float) -> _Read:
 
 
 def _selected(run: Path, include_request_content: bool) -> list[Path]:
+    """Files of a run directory that belong in the bundle."""
     names = ["fleet.json", "profiles.json", "teardown.json", "router-state.json"]
     files = [run / name for name in names if (run / name).exists()]
     for pattern in (
@@ -192,6 +201,7 @@ async def collect(
     include_request_content: bool = False,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
+    """Collect router snapshots and artifacts into a new private bundle and return its manifest."""
     parsed = urlsplit(router)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         raise ValueError("--router requires an absolute HTTP or HTTPS URL")
@@ -373,6 +383,7 @@ async def collect(
 
 
 def add_commands(commands: Any) -> None:
+    """Add the `diagnostics collect` command to the command parser."""
     diagnostic = commands.add_parser(
         "diagnostics",
         help="Collect private router and run diagnostics",
@@ -428,6 +439,7 @@ def add_commands(commands: Any) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
+    """Run `diagnostics collect` and return its exit status."""
     from .. import command_results
 
     command_results.set_operation("diagnostics collect")

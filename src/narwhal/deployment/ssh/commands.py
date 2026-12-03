@@ -1,3 +1,5 @@
+"""The narwhal deploy commands for a fleet on SSH hosts."""
+
 from __future__ import annotations
 
 import argparse
@@ -77,6 +79,7 @@ FIRST_RUN = (
 
 
 def init_command(args: argparse.Namespace, env: dict[str, str]) -> int:
+    """Write the fleet file of an SSH fleet and print the next steps."""
     local = [
         option
         for option in ("run", "template", "engine_count", "port_base", "accelerator")
@@ -157,6 +160,7 @@ def _write_fleet(
 
 
 def first_run(args: argparse.Namespace) -> int | None:
+    """Write the fleet file for a run that names the options of a first deployment."""
     given = [option for option in FIRST_RUN if getattr(args, option, None)]
     if not given:
         return None
@@ -186,6 +190,7 @@ def first_run(args: argparse.Namespace) -> int | None:
 
 
 def fleet_hosts(args: argparse.Namespace, env: dict[str, str]) -> list[Host]:
+    """Hosts of the fleet inventory."""
     return load_hosts(args.hosts or Path(env["NARWHAL_HOSTS"]), env)
 
 
@@ -203,6 +208,7 @@ def _ssh(env: dict[str, str], logs: Path) -> SSH:
 
 
 def discover_command(args: argparse.Namespace, env: dict[str, str]) -> int:
+    """Discover the engine hosts and write the private fleet configuration."""
     fleet = Path(env["NARWHAL_FLEET"])
     results.add_artifact("deployment_env", fleet.with_name("deployment.env"))
     derived = discovery.discover(env, args.out)
@@ -215,6 +221,7 @@ def discover_command(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 
 def cache_groups_command(args: argparse.Namespace, env: dict[str, str]) -> int:
+    """Group the engines by cache layout and transfer record and print each group."""
     launch_config = Path(env["NARWHAL_LAUNCH_CONFIG"])
     evidence: dict[str, dict[str, Path]] = {}
     for option, pairs in (
@@ -245,6 +252,7 @@ def cache_groups_command(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 
 def access_command(hosts: list[Host], env: dict[str, str]) -> int:
+    """Log in to every host and report its roles."""
     logs = access_logs()
     ssh = _ssh(env, logs)
     for host in hosts:
@@ -257,6 +265,7 @@ def access_command(hosts: list[Host], env: dict[str, str]) -> int:
 
 
 def recorded(args: argparse.Namespace, env: dict[str, str]) -> tuple[Any, list[Host]]:
+    """Deployment of a run directory and the hosts recorded by its discovery."""
     deployment = stage_run.Deployment(args.run.resolve(), env)
     stage_env, _, _ = deployment.recorded_package()
     return deployment, load_hosts(Path(stage_env["NARWHAL_HOSTS"]), stage_env)
@@ -265,6 +274,7 @@ def recorded(args: argparse.Namespace, env: dict[str, str]) -> tuple[Any, list[H
 def transfer_measure_command(
     args: argparse.Namespace, hosts: list[Host], env: dict[str, str]
 ) -> int:
+    """Measure the KV handoffs between the engines of a recorded run."""
     deployment, hosts = recorded(args, env)
     stage_env, remote_dir, roles = deployment.recorded_package()
     location = {"remote_dir": remote_dir}
@@ -279,6 +289,7 @@ def transfer_measure_command(
 
 
 def fabric_command(args: argparse.Namespace, hosts: list[Host], env: dict[str, str]) -> int:
+    """Qualify the fabric between the engine hosts of a recorded run."""
     deployment, hosts = recorded(args, env)
     stage_env, remote_dir, roles = deployment.recorded_package()
     if args.retained is not None and not (args.retained / "fabric.json").is_file():
@@ -305,6 +316,7 @@ def fabric_command(args: argparse.Namespace, hosts: list[Host], env: dict[str, s
 
 
 def shell_command(args: argparse.Namespace, hosts: list[Host], env: dict[str, str]) -> int:
+    """Open a shell on the host of a role, inside the host image when a run is given."""
     if args.run:
         deployment, hosts = recorded(args, env)
         host = _role_host(hosts, args.role)
@@ -317,6 +329,7 @@ def shell_command(args: argparse.Namespace, hosts: list[Host], env: dict[str, st
 
 
 def tunnel_command(args: argparse.Namespace, hosts: list[Host], env: dict[str, str]) -> int:
+    """Forward local ports to an address on the host of a role until interrupted."""
     host = _role_host(hosts, args.role)
     if len({local for local, _ in args.forward}) != len(args.forward):
         raise ValueError("Select a distinct local port for each forward")
@@ -338,6 +351,7 @@ def tunnel_command(args: argparse.Namespace, hosts: list[Host], env: dict[str, s
 
 
 def check_trial(args: argparse.Namespace) -> None:
+    """Reject trial and concurrency options that the target does not support."""
     if args.trial is not None and args.target != "ssh":
         raise ValueError("--trial runs the capacity trial on SSH hosts only")
     if args.until == TRIAL_STAGE and args.trial is None:
@@ -356,6 +370,7 @@ _NEEDS_FILE = (
 
 
 def check_signature(args: argparse.Namespace) -> None:
+    """Reject --skip-signature-check without a local release manifest on SSH hosts."""
     if not args.skip_signature_check:
         return
     if args.target != "ssh":
@@ -465,6 +480,8 @@ def _dtype_refusal(env: Mapping[str, str], config: Mapping[str, Any] | None) -> 
 
 @dataclasses.dataclass
 class _Inspected:
+    """Topology derived from the engine hosts, or the reasons that plan could not derive it."""
+
     derived: topology.Derived | None = None
     unchecked: str = ""
     hosts: dict[str, str] = dataclasses.field(default_factory=dict)
@@ -472,6 +489,7 @@ class _Inspected:
 
     @property
     def why(self) -> str:
+        """Reason that the topology was not derived."""
         return self.unchecked or self.fleet or "; ".join(self.hosts.values())
 
 
@@ -502,6 +520,7 @@ def _inspect(args: argparse.Namespace, env: Mapping[str, str], ssh: SSH) -> _Ins
 def _derived_env(
     env: Mapping[str, str], inspected: _Inspected | None
 ) -> tuple[dict[str, str], str]:
+    """Environment that prices the estimate and the basis of that choice."""
     if inspected is None or inspected.derived is None:
         why = inspected.why if inspected else "an engine host's Docker daemon gave no answer"
         return dict(env), (
@@ -527,6 +546,8 @@ def _tcp_engines(env: Mapping[str, str], hosts: Sequence[Host]) -> list[str]:
 
 @dataclasses.dataclass
 class _Checked:
+    """Host problems, budget estimate and refusals found before a plan or a run."""
+
     problems: dict[str, list[str]]
     estimated: Estimated
     refused: list[str] = dataclasses.field(default_factory=list)
@@ -536,6 +557,7 @@ class _Checked:
 def _host_checks(
     args: argparse.Namespace, env: dict[str, str], model: str | None, action: str
 ) -> _Checked:
+    """Check the Docker daemon, ports and clock of each host and estimate the first-token budget."""
     missing = "no first-token budget estimate: give --model with the model's config.json"
     estimated: Estimated | None = None
     derives = args.target == "ssh" and not feasibility.named(env)
@@ -675,6 +697,7 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 
 def unsigned_note(args: argparse.Namespace) -> str:
+    """Note that the release manifest deploys without a check of its signature."""
     return (
         f"--skip-signature-check: the release manifest {args.release_manifest} deploys without "
         "a check of its signature, as a manifest built locally"
@@ -693,6 +716,7 @@ def _topology_notes(args: argparse.Namespace, env: dict[str, str]) -> list[str]:
 
 
 def _exposure(env: Mapping[str, str]) -> list[str]:
+    """Note for a router URL on a public address."""
     try:
         address = ipaddress.ip_address(urlsplit(env.get("NARWHAL_ROUTER_URL", "")).hostname or "")
     except ValueError:
@@ -747,6 +771,7 @@ _RESUMED = (
 
 
 def _invocation(action: str, args: argparse.Namespace) -> str:
+    """Command line that repeats this command."""
     if getattr(args, "fleet_written", None):
         kept = [
             f" --{name.replace('_', '-')}"
@@ -1059,6 +1084,7 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 
 def _strays(deployment: Any) -> tuple[list[dict[str, Any]] | None, list[str]]:
+    """Containers that the run never recorded and a line for each."""
     try:
         found = deployment.teardown.strays()
     except (RemoteError, RemoteTimeout, supervision.SupervisionError, OSError) as error:

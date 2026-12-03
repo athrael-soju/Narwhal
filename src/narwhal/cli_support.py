@@ -1,3 +1,5 @@
+"""Arguments and failure reporting shared by the Narwhal commands."""
+
 from __future__ import annotations
 
 import argparse
@@ -14,6 +16,7 @@ from .observability.tools import METRICS_URL_ENV, listen_address
 
 
 def add_version_argument(parser: argparse.ArgumentParser) -> None:
+    """Add the `--version` option that prints the installed distribution version."""
     try:
         version = provenance.installed_version() + provenance.install_commit()
     except metadata.PackageNotFoundError:
@@ -27,6 +30,7 @@ def add_version_argument(parser: argparse.ArgumentParser) -> None:
 
 
 def positive_seconds(value: str) -> float:
+    """Positive number of seconds parsed from a command-line value."""
     try:
         seconds = float(value)
     except ValueError:
@@ -37,6 +41,7 @@ def positive_seconds(value: str) -> float:
 
 
 def add_tool_metrics_argument(parser: argparse.ArgumentParser) -> None:
+    """Add the `--metrics-url` option of a tool that serves its progress as metrics."""
     parser.add_argument(
         "--metrics-url",
         help="serve the operation, its engines and its progress at URL/metrics, where URL is "
@@ -46,6 +51,7 @@ def add_tool_metrics_argument(parser: argparse.ArgumentParser) -> None:
 
 
 def tool_metrics_url(parser: argparse.ArgumentParser, url: str | None) -> str | None:
+    """Metrics URL of a tool, from the option or the environment, checked as a listen address."""
     source = "--metrics-url"
     if url is None:
         url, source = os.environ.get(METRICS_URL_ENV) or None, METRICS_URL_ENV
@@ -58,6 +64,7 @@ def tool_metrics_url(parser: argparse.ArgumentParser, url: str | None) -> str | 
 
 
 def failure(command: str, operation: str, error: Exception, status: int) -> int:
+    """Print the failure of a command to stderr and return the exit status."""
     detail = str(error) or type(error).__name__
     if isinstance(error, httpx.HTTPError):
         try:

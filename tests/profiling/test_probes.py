@@ -1,3 +1,5 @@
+"""Tests for the engine queries, the prefill, decode and warm probes, and the paired transport."""
+
 from __future__ import annotations
 
 import json
@@ -38,11 +40,13 @@ URL = "http://e0:8000"
 
 @pytest.fixture
 async def client(engines):
+    """HTTP client served by the fake engines."""
     async with httpx.AsyncClient(transport=engines.transport) as opened:
         yield opened
 
 
 def answer(status: int = 200, **body):
+    """HTTP client that answers every request with one response."""
     response = (
         httpx.Response(status, content=body["raw"])
         if "raw" in body
@@ -234,11 +238,13 @@ async def test_decode_probe_rejects_a_kv_cache_with_room_for_one_length(client):
 
 
 def sse(*events) -> bytes:
+    """SSE body of the events."""
     lines = [f"data: {e if isinstance(e, str) else json.dumps(e)}\n\n" for e in events]
     return "".join(lines).encode()
 
 
 def token(index, finish=None, **extra):
+    """Stream event that carries one output token."""
     return {"choices": [{"text": "x", "token_ids": [index], "finish_reason": finish, **extra}]}
 
 

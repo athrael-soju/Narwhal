@@ -1,3 +1,5 @@
+"""Tests for the workload, requests and summary of the load trial."""
+
 from __future__ import annotations
 
 import argparse
@@ -37,6 +39,7 @@ BUSY = {**IDLE, "serving": {"http_retained": 1}}
 
 
 def sse(*events: dict | str) -> bytes:
+    """Server-sent event stream of the given events."""
     return b"".join(
         f"data: {event if isinstance(event, str) else json.dumps(event)}\n\n".encode()
         for event in events
@@ -44,20 +47,24 @@ def sse(*events: dict | str) -> bytes:
 
 
 def token(ids: list[int], finish: str | None = None) -> dict:
+    """Stream event that carries output token IDs."""
     return {"choices": [{"index": 0, "text": "t", "token_ids": ids, "finish_reason": finish}]}
 
 
 def usage(prompt: int, completion: int) -> dict:
+    """Stream event that carries the token usage."""
     return {"choices": [], "usage": {"prompt_tokens": prompt, "completion_tokens": completion}}
 
 
 def complete(body: dict) -> bytes:
+    """Complete stream for a request body."""
     count = body["max_tokens"]
     tokens = [token([7]) for _ in range(count - 1)]
     return sse(*tokens, token([7], "length"), usage(len(body["prompt"]), count), "[DONE]")
 
 
 def router(state: dict = IDLE, failing: frozenset[str] = frozenset()) -> httpx.MockTransport:
+    """Fake router transport that serves state, models and completions."""
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/narwhal/state":
@@ -73,10 +80,12 @@ def router(state: dict = IDLE, failing: frozenset[str] = frozenset()) -> httpx.M
 
 
 def ticking():
+    """Clock that advances 0.1 s on each reading."""
     return itertools.count(0.0, 0.1).__next__
 
 
 async def offer(handler, body: dict | None = None, timeout: float = 5) -> dict:
+    """Send one request to a handler and return its row."""
     body = body or load_trial.body_for(WORKLOAD, 0)
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         return await load_trial.request_one(client, BASE, body, "r-0", 0.0, timeout, ticking())
@@ -239,6 +248,7 @@ async def test_drain_returns_the_idle_state():
 
 
 def settings(tmp_path, **changes) -> argparse.Namespace:
+    """Trial settings with a workload file and an output directory in the test directory."""
     (tmp_path / "out").mkdir(exist_ok=True)
     workload = tmp_path / "workload.json"
     if not workload.exists():
@@ -267,6 +277,7 @@ def settings(tmp_path, **changes) -> argparse.Namespace:
 
 
 def row(outcome="completed", ttft=0.5, tpot=0.5, lag=0.0, tokens=2) -> dict:
+    """Request row of a trial."""
     return {
         "sent": True,
         "schedule_lag_s": lag,
@@ -373,6 +384,7 @@ async def test_run_trial_stops_after_a_failed_warmup(tmp_path):
 
 
 def seeding(choice: dict, models: int = 1) -> httpx.MockTransport:
+    """Fake router transport that answers the seed completion with one choice."""
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/v1/models":

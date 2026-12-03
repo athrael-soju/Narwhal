@@ -1,3 +1,5 @@
+"""Tests for node loss risks, engine node conditions and node probes."""
+
 from __future__ import annotations
 
 import json
@@ -13,6 +15,7 @@ THREE = {"engine-1": "a", "engine-2": "b", "engine-3": "b"}
 
 
 def ready_node(status: str = "True") -> dict:
+    """Node with a Ready condition of the given status."""
     return {"status": {"conditions": [{"type": "Ready", "status": status}]}}
 
 

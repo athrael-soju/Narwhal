@@ -1,3 +1,5 @@
+"""Verified reuse of the stage outputs of an earlier run."""
+
 from __future__ import annotations
 
 import hashlib
@@ -16,6 +18,7 @@ Fingerprint = Callable[[Read], Mapping[str, Any]]
 
 
 def host_fingerprint(observed: Mapping[str, Any]) -> dict[str, Any]:
+    """Hardware, driver and interface facts of a host that outputs must share to be reused."""
     drivers = observed.get("drivers") or {}
     return {
         "hostname": observed.get("hostname"),
@@ -42,15 +45,21 @@ def host_fingerprint(observed: Mapping[str, Any]) -> dict[str, Any]:
 
 
 class Unverified(ValueError):
+    """Recorded output that fails verification against its run record."""
+
     pass
 
 
 class Undecided(LookupError):
+    """Reuse decision that waits for a stage of the current run."""
+
     pass
 
 
 @dataclass(frozen=True)
 class Evidence:
+    """One verified output file with its path, content and mode."""
+
     path: str
     data: bytes
     mode: int
@@ -58,6 +67,8 @@ class Evidence:
 
 @dataclass(frozen=True)
 class Check:
+    """Result of comparing a stage with its record in an earlier run."""
+
     run_id: str
     run: str
     mismatches: tuple[str, ...] = ()
@@ -66,10 +77,12 @@ class Check:
 
     @property
     def reusable(self) -> bool:
+        """Whether the earlier outputs match with nothing pending."""
         return not self.mismatches and not self.pending
 
 
 def verified(directory: Path, salt: bytes, output: Mapping[str, Any]) -> Evidence:
+    """Recorded output read from a run directory after its size, mode and keyed digest match."""
     relative = PurePosixPath(output["path"])
     path = directory / relative
     root = directory.resolve()
@@ -94,6 +107,7 @@ def verified(directory: Path, salt: bytes, output: Mapping[str, Any]) -> Evidenc
 
 
 def write(directory: Path, files: Sequence[Evidence]) -> None:
+    """Write evidence files into a new attempt directory."""
     for item in files:
         relative = PurePosixPath(item.path)
         if relative.is_absolute() or ".." in relative.parts:
@@ -110,6 +124,7 @@ def write(directory: Path, files: Sequence[Evidence]) -> None:
 
 
 def read_output(directory: Path, salt: bytes, entry: Mapping[str, Any], path: str) -> bytes:
+    """Verified content of one recorded output of a stage."""
     wanted = str(PurePosixPath(entry["directory"], path))
     output = next((output for output in entry["outputs"] if output["path"] == wanted), None)
     if output is None:
@@ -118,6 +133,8 @@ def read_output(directory: Path, salt: bytes, entry: Mapping[str, Any], path: st
 
 
 class Source:
+    """Earlier run of the same target whose stage outputs can be reused."""
+
     def __init__(self, directory: Path, target: str) -> None:
         self.directory = directory.resolve()
         if not (self.directory / run_record.RECORD).is_file():
@@ -133,16 +150,19 @@ class Source:
         self.run_id: str = self.record["run_id"]
 
     def entry(self, name: str) -> Mapping[str, Any] | None:
+        """Record of a stage in the earlier run."""
         found: Mapping[str, Any] | None = self.record["stages"].get(name)
         return found
 
     def read(self, name: str, path: str) -> bytes:
+        """Verified content of an output of a passed stage."""
         entry = self.entry(name)
         if entry is None or entry["status"] != PASSED:
             raise Unverified(f"{name} has not passed in run {self.run_id}")
         return read_output(self.directory, self.salt, entry, path)
 
     def evidence(self, entry: Mapping[str, Any]) -> tuple[Evidence, ...]:
+        """Verified output files of a stage, with paths relative to its attempt directory."""
         attempt = PurePosixPath(entry["directory"])
         files = []
         for output in entry["outputs"]:

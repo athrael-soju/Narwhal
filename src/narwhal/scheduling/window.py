@@ -1,3 +1,5 @@
+"""Bounded demand history and weighted median."""
+
 from __future__ import annotations
 
 import math
@@ -10,6 +12,8 @@ T = TypeVar("T", bound=Hashable)
 
 @dataclass
 class Cohort(Generic[T]):
+    """Group of identical observations in one time bucket."""
+
     value: T
     first: float
     last: float
@@ -19,6 +23,8 @@ class Cohort(Generic[T]):
 
 
 class DemandWindow(Generic[T]):
+    """Bucketed history of observations with a bounded number of distinct values in each bucket."""
+
     def __init__(
         self,
         clock: Callable[[], float],
@@ -44,6 +50,7 @@ class DemandWindow(Generic[T]):
         self._head = math.floor(clock() / bucket_s)
 
     def prune(self, now: float | None = None) -> None:
+        """Remove the buckets older than the retention period."""
         index = math.floor((self._clock() if now is None else now) / self.bucket_s)
         if index <= self._head:
             return
@@ -54,6 +61,7 @@ class DemandWindow(Generic[T]):
             self._overflow.pop(old, None)
 
     def add(self, value: T, *, at: float | None = None) -> Cohort[T] | None:
+        """Record one observation and return its cohort."""
         now = self._clock()
         seen = now if at is None else at
         self.prune(max(now, seen))
@@ -79,6 +87,7 @@ class DemandWindow(Generic[T]):
         return row
 
     def replace(self, row: Cohort[T] | None, value: T, *, at: float) -> Cohort[T] | None:
+        """Move one observation from its cohort to the cohort of a new value."""
         self.prune()
         index = math.floor(at / self.bucket_s)
         bucket = self._buckets.get(index)
@@ -100,6 +109,7 @@ class DemandWindow(Generic[T]):
         return self.add(value, at=at)
 
     def rows(self, since: float | None = None) -> Iterator[Cohort[T]]:
+        """Cohorts last seen since a time."""
         self.prune()
         cutoff = self._clock() - self.retained_s if since is None else since
         for index, bucket in self._buckets.items():
@@ -111,9 +121,11 @@ class DemandWindow(Generic[T]):
                 yield overflow
 
     def count(self, since: float | None = None) -> int:
+        """Number of observations since a time."""
         return sum(row.count for row in self.rows(since))
 
     def evidence(self, since: float) -> tuple[int, float | None]:
+        """Number and earliest time of the observations certain to fall at or after a time."""
         count = 0
         oldest: float | None = None
         for row in self.rows(since):
@@ -126,10 +138,12 @@ class DemandWindow(Generic[T]):
         return count, oldest
 
     def clear(self) -> None:
+        """Remove every observation."""
         self._buckets.clear()
         self._overflow.clear()
 
     def summary(self) -> dict[str, int | float]:
+        """Size and bounds of the retained history."""
         rows = list(self.rows())
         return {
             "bucket_s": self.bucket_s,
@@ -142,6 +156,7 @@ class DemandWindow(Generic[T]):
 
 
 def weighted_median(values: list[tuple[float, int]]) -> float:
+    """Median of values weighted by their counts."""
     count = sum(weight for _, weight in values)
     if not count:
         raise ValueError("median requires observations")

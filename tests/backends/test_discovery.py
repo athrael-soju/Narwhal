@@ -1,3 +1,5 @@
+"""Tests for the runtime settings that each launcher derives from a discovered image."""
+
 from __future__ import annotations
 
 import pytest
@@ -16,6 +18,7 @@ POLICY = {"DECODE_CUDA_GRAPH_MEMORY_GB": "2"}
 
 
 def discover(name, setting, values=POLICY, **observed):
+    """Runtime settings that a launcher derives from observed facts."""
     facts = {"packages": PACKAGES[name], "image_environment": {}, "max_model_len": 32768}
     facts.update(observed)
     return load(name).engine_launcher().discovered_runtime(facts, setting(values), CONNECTORS[name])

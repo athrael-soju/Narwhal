@@ -1,3 +1,5 @@
+"""Profiling sweep of one engine."""
+
 from __future__ import annotations
 
 import math
@@ -31,6 +33,7 @@ from .warm import apply_cached_fit, probe_cached_prefill
 def prefill_fields(
     coefficients: tuple[float, float, float, float | None], block_tokens: int | None
 ) -> dict[str, Any]:
+    """Profile fields of a cold prefill fit."""
     a, b, c, split = coefficients
     return {
         "ttft_a": a,
@@ -50,6 +53,7 @@ async def _require_cold(
     timeout_s: float | None,
     evidence: dict[str, object] | None,
 ) -> None:
+    """Raise RuntimeError when the engine served prefix-cache hits during cold profiling."""
     after = await prefix_cache_hits(client, url, metrics, timeout_s or 30.0)
     hit_tokens = None if before is None or after is None or after < before else after - before
     if evidence is not None:
@@ -62,6 +66,7 @@ async def _require_cold(
 
 
 def covered_decode_requests(decode: list[tuple[float, float, float]]) -> float:
+    """Request count of the decode sample with the most KV tokens."""
     return max(decode, key=lambda row: (row[1], row[0]))[0]
 
 
@@ -81,6 +86,8 @@ async def profile_instance(
     roles: Callable[[Role], Awaitable[None]] | None = None,
     prefill_on_decode: bool = False,
 ) -> Profile:
+    """Profile measured on one engine by its prefill, decode and warm prefill sweeps."""
+
     async def serve_as(role: Role) -> None:
         if roles is not None:
             await roles(role)

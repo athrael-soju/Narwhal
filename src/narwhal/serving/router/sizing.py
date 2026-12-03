@@ -1,3 +1,5 @@
+"""Prompt sizing and prefix cache evidence of a request."""
+
 from __future__ import annotations
 
 import asyncio
@@ -33,6 +35,8 @@ def _hash_prompt(
 
 
 class RequestSizer:
+    """Sizer that counts prompt tokens and matches the prompt against the engine caches."""
+
     def __init__(self, router: NarwhalRouter) -> None:
         self.router = router
         self._turn = 0
@@ -43,6 +47,7 @@ class RequestSizer:
     async def size(
         self, body: dict[str, Any]
     ) -> tuple[int, dict[str, int], dict[str, int], dict[int, list[bytes]]]:
+        """Prompt token count of a body and its prefix cache evidence on each engine."""
         prompt = body.get("prompt")
         if (
             "messages" not in body
@@ -103,6 +108,7 @@ class RequestSizer:
     def prefix_cache_evidence(
         self, body: dict[str, Any], token_ids: Sequence[int]
     ) -> tuple[dict[str, int], dict[str, int], dict[int, list[bytes]]]:
+        """Cached tokens, view sequences and matched identities of a tokenized prompt."""
         return self.router.residency.match(_hash_prompt(*self._evidence_inputs(body, token_ids)))
 
     async def _cache_evidence(
@@ -140,6 +146,7 @@ class RequestSizer:
         return namespace, token_ids, sizes
 
     def recheck_cache_evidence(self, request: Request, fresh_s: float = 0.0) -> None:
+        """Match a request against the cache views again unless its last check is fresh."""
         now = self.router._clock()
         checked = request.cache_checked_at
         if (
@@ -168,6 +175,7 @@ class RequestSizer:
             self.router.controller.demand.reprice_arrival(request)
 
     def estimate_length(self, body: dict[str, Any]) -> int:
+        """Prompt token count estimated from the character count."""
         raw = body.get("prompt")
         if raw is None:
             raw = "".join(str(m.get("content", "")) for m in body.get("messages", []) or [])

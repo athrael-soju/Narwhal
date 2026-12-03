@@ -1,3 +1,5 @@
+"""Kubernetes API client with retries, an informer and a rate-limited work queue."""
+
 from __future__ import annotations
 
 import copy
@@ -59,6 +61,8 @@ _SELECTOR_VALUE = re.compile(r"[A-Za-z0-9_./-]{0,253}")
 
 
 class KubernetesError(RuntimeError):
+    """Error answered by the Kubernetes API, with its status code and reason."""
+
     def __init__(self, code: int, reason: str, message: str) -> None:
         self.code = code
         self.reason = reason
@@ -67,30 +71,44 @@ class KubernetesError(RuntimeError):
 
 
 class NotFound(KubernetesError):
+    """Error for an object that does not exist."""
+
     pass
 
 
 class Conflict(KubernetesError):
+    """Error for a write that lost to a concurrent change or to an existing object."""
+
     pass
 
 
 class Gone(KubernetesError):
+    """Error for a resource version or a continue token that expired."""
+
     pass
 
 
 class Unavailable(KubernetesError):
+    """Error for an API server that cannot be reached or answers a retryable status."""
+
     pass
 
 
 class OutcomeUnknown(Unavailable):
+    """Error for a write that may have taken effect."""
+
     pass
 
 
 class LogTooLarge(KubernetesError):
+    """Error for a pod log over the byte limit."""
+
     pass
 
 
 class InClusterConfigError(ValueError):
+    """Error for a pod without usable access to the API server."""
+
     pass
 
 
@@ -129,6 +147,7 @@ def _status_error(status: Mapping[str, Any], fallback: int = 0) -> KubernetesErr
 
 @contextmanager
 def _translate() -> Iterator[None]:
+    """Context that maps lightkube and HTTP failures to KubernetesError."""
     try:
         yield
     except LightkubeApiError as exc:
@@ -147,6 +166,8 @@ def _translate() -> Iterator[None]:
 
 
 class ServiceAccountToken:
+    """ServiceAccount token read from its file, and read again as it ages."""
+
     def __init__(
         self,
         path: Path,
@@ -164,12 +185,14 @@ class ServiceAccountToken:
         self._read_at = -math.inf
 
     def value(self) -> str:
+        """Current token, read again from the file once it is older than the maximum age."""
         with self._lock:
             if self._value is None or self._clock() - self._read_at >= self.max_age_s:
                 return self._load()
             return self._value
 
     def refresh(self) -> bool:
+        """Read the token again and return whether it changed."""
         with self._lock:
             before = self._value
             return self._load() != before
@@ -194,6 +217,7 @@ class ServiceAccountToken:
 
 
 def cluster_ssl_context(ca: Path) -> ssl.SSLContext:
+    """TLS context that trusts the cluster CA."""
     try:
         context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=str(ca))
     except (OSError, ssl.SSLError) as exc:
@@ -206,6 +230,8 @@ def cluster_ssl_context(ca: Path) -> ssl.SSLContext:
 
 @dataclass(frozen=True)
 class Connection:
+    """API server address, namespace and credentials."""
+
     server: str
     namespace: str
     ssl_context: ssl.SSLContext | None = None
@@ -215,6 +241,7 @@ class Connection:
 def in_cluster(
     account: Path = SERVICE_ACCOUNT, environ: Mapping[str, str] = os.environ
 ) -> Connection:
+    """Connection built from the service account files and the environment of a pod."""
     host = environ.get("KUBERNETES_SERVICE_HOST", "")
     port = environ.get("KUBERNETES_SERVICE_PORT", "")
     if not host or not port.isdigit():
@@ -239,6 +266,8 @@ def in_cluster(
 
 @dataclass(frozen=True)
 class Backoff:
+    """Exponential backoff with a cap, an attempt limit and jitter."""
+
     base_s: float = 0.5
     cap_s: float = 30.0
     attempts: int = 5
@@ -260,6 +289,7 @@ class Backoff:
         retry_after: float | None = None,
         rng: Callable[[], float] = random.random,
     ) -> float:
+        """Seconds to wait after a number of failures, or the Retry-After value within the cap."""
         if retry_after is not None:
             return min(max(retry_after, 0.0), self.cap_s)
         delay = min(self.cap_s, self.base_s * 2.0 ** min(failures, 62))
@@ -306,6 +336,8 @@ def _origin(url: httpx2.URL) -> tuple[str, str, int | None]:
 
 
 class _Transport(httpx2.BaseTransport):
+    """HTTP transport that sends the ServiceAccount token and retries what is safe to repeat."""
+
     def __init__(
         self,
         inner: httpx2.BaseTransport,
@@ -379,6 +411,8 @@ class _Transport(httpx2.BaseTransport):
 
 @dataclass(frozen=True)
 class Kind:
+    """Kubernetes resource kind and its API path."""
+
     group: str
     version: str
     kind: str
@@ -387,9 +421,11 @@ class Kind:
 
     @property
     def api_version(self) -> str:
+        """Value of apiVersion for the kind."""
         return f"{self.group}/{self.version}" if self.group else self.version
 
     def path(self, namespace: str | None) -> str:
+        """Collection path of the kind in a namespace."""
         root = f"/apis/{self.group}/{self.version}" if self.group else f"/api/{self.version}"
         if self.namespaced:
             if not namespace:
@@ -413,6 +449,7 @@ CUSTOM_RESOURCE_DEFINITION = Kind(
 
 @cache
 def _resources(kind: Kind) -> tuple[type[Any], type[Any]]:
+    """Resource classes of a kind and of its status subresource, for lightkube."""
     info = create_api_info(kind.group, kind.version, kind.kind, kind.plural)
     status_info = ApiInfo(
         resource=info.resource,
@@ -436,6 +473,7 @@ def _is_job(kind: Kind) -> bool:
 
 
 def key(obj: Mapping[str, Any]) -> str:
+    """Store key of an object: namespace/name, or the name alone for a cluster-scoped object."""
     metadata = obj.get("metadata") or {}
     name = metadata.get("name") or ""
     namespace = metadata.get("namespace") or ""
@@ -457,20 +495,28 @@ def _selector(pairs: Mapping[str, str] | None) -> str | None:
 
 @dataclass(frozen=True)
 class Listing:
+    """Objects of one list call and the resource version they were read at."""
+
     items: list[dict[str, Any]]
     resource_version: str
 
 
 @dataclass(frozen=True)
 class WatchEvent:
+    """One watch event: its type and the object."""
+
     type: str
     object: dict[str, Any]
 
 
 class Source(Protocol):
+    """List and watch operations that feed an informer."""
+
     def list(
         self, kind: Kind, *, namespace: str | None = None, labels: Mapping[str, str] | None = None
-    ) -> Listing: ...
+    ) -> Listing:
+        """Objects of a kind that match the labels."""
+        ...
 
     def watch(
         self,
@@ -480,10 +526,14 @@ class Source(Protocol):
         namespace: str | None = None,
         labels: Mapping[str, str] | None = None,
         timeout_s: float = WATCH_TIMEOUT_S,
-    ) -> Iterator[WatchEvent]: ...
+    ) -> Iterator[WatchEvent]:
+        """Watch events of a kind since a resource version."""
+        ...
 
 
 class ApiClient:
+    """Kubernetes API client that validates names and raises KubernetesError for failures."""
+
     def __init__(
         self,
         connection: Connection,
@@ -528,6 +578,7 @@ class ApiClient:
         )
 
     def close(self) -> None:
+        """Close the HTTP connections to the API server."""
         self._http.close()
         self._kube.close()
 
@@ -559,6 +610,7 @@ class ApiClient:
         return body, _object_name(metadata["name"]), namespace
 
     def get(self, kind: Kind, name: str, *, namespace: str | None = None) -> dict[str, Any] | None:
+        """Object by name, or None when it does not exist."""
         resource, _ = _resources(kind)
         _object_name(name)
         try:
@@ -577,6 +629,7 @@ class ApiClient:
         labels: Mapping[str, str] | None = None,
         fields: Mapping[str, str] | None = None,
     ) -> Listing:
+        """Every object of a kind that matches the selectors."""
         resource, _ = _resources(kind)
         _selector(labels)
         _selector(fields)
@@ -614,6 +667,7 @@ class ApiClient:
         timeout_s: float = WATCH_TIMEOUT_S,
         read_timeout_s: float | None = None,
     ) -> Iterator[WatchEvent]:
+        """Watch events of a kind from a resource version until the server ends the watch."""
         if not resource_version:
             raise ValueError("a watch starts from the resourceVersion of a list")
         params = {
@@ -640,12 +694,14 @@ class ApiClient:
                     yield _watch_event(line)
 
     def create(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        """Create an object and return it as stored."""
         resource, _ = _resources(kind)
         body, _, namespace = self._body(kind, obj)
         with _translate():
             return dict(self._kube.create(resource(body), namespace=namespace))
 
     def replace(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        """Replace an object at the resource version it was read at."""
         resource, _ = _resources(kind)
         body, _, namespace = self._body(kind, obj)
         if not body["metadata"].get("resourceVersion"):
@@ -662,6 +718,7 @@ class ApiClient:
         status: bool = False,
         dry_run: bool = False,
     ) -> dict[str, Any]:
+        """Apply an object or its status with server-side apply."""
         main, status_resource = _resources(kind)
         body, name, namespace = self._body(kind, obj)
         with _translate():
@@ -686,6 +743,7 @@ class ApiClient:
         status: bool = False,
         namespace: str | None = None,
     ) -> dict[str, Any]:
+        """Apply a JSON patch or a merge patch to an object or its status."""
         _object_name(name)
         if patch_type == "json":
             if isinstance(body, Mapping):
@@ -716,6 +774,7 @@ class ApiClient:
         propagation: str = "Background",
         uid: str | None = None,
     ) -> bool:
+        """Delete an object and return whether it existed."""
         if propagation not in PROPAGATION:
             raise ValueError(f"propagation must be one of {', '.join(PROPAGATION)}")
         if _is_job(kind) and propagation != "Background":
@@ -757,6 +816,7 @@ class ApiClient:
         namespace: str | None = None,
         limit_bytes: int = LOG_MAX_BYTES,
     ) -> bytes:
+        """Log of a pod container, up to a byte limit."""
         if limit_bytes < 1:
             raise ValueError("a log bound must be positive")
         path = f"{POD.path(self._namespace(POD, namespace))}/{_object_name(pod)}/log"
@@ -804,6 +864,8 @@ def _watch_event(line: str) -> WatchEvent:
 
 
 class Informer:
+    """Local cache of one kind, kept current by list and watch, with change events for a handler."""
+
     def __init__(
         self,
         source: Source,
@@ -838,22 +900,27 @@ class Informer:
 
     @property
     def synced(self) -> bool:
+        """Whether the first list has filled the cache."""
         return self._synced
 
     @property
     def resource_version(self) -> str | None:
+        """Resource version reached by the cache."""
         return self._version
 
     def get(self, object_key: str) -> dict[str, Any] | None:
+        """Copy of a cached object by key."""
         with self._lock:
             obj = self._store.get(object_key)
             return copy.deepcopy(obj) if obj is not None else None
 
     def items(self) -> list[dict[str, Any]]:
+        """Copies of every cached object, sorted by key."""
         with self._lock:
             return [copy.deepcopy(self._store[k]) for k in sorted(self._store)]
 
     def pump(self) -> None:
+        """List when needed, then follow one watch until it ends."""
         for _ in range(2):
             version = self._version or self._relist()
             try:
@@ -866,6 +933,7 @@ class Informer:
             return
 
     def run(self, stop: threading.Event) -> None:
+        """Keep the cache current until the stop event is set."""
         timer = None
         if self._resync_s is not None:
             timer = threading.Thread(
@@ -917,6 +985,7 @@ class Informer:
                 failures = 0
 
     def resync(self) -> bool:
+        """Send a SYNC event for every cached object once the resync interval has passed."""
         if self._resync_s is None:
             return False
         with self._lock:
@@ -979,6 +1048,8 @@ class Informer:
 
 
 class WorkQueue:
+    """Queue of keys that holds each key once and supports delayed and rate-limited adds."""
+
     def __init__(
         self,
         *,
@@ -1002,6 +1073,7 @@ class WorkQueue:
             return len(self._queue)
 
     def add(self, key: str) -> None:
+        """Queue a key unless it is already waiting."""
         with self._cond:
             self._add(key)
 
@@ -1017,6 +1089,7 @@ class WorkQueue:
             self._cond.notify()
 
     def add_after(self, key: str, delay_s: float) -> None:
+        """Queue a key after a delay."""
         if delay_s <= 0:
             self.add(key)
             return
@@ -1033,20 +1106,24 @@ class WorkQueue:
             self._cond.notify()
 
     def add_rate_limited(self, key: str) -> None:
+        """Queue a key after a backoff that grows with its failures."""
         with self._cond:
             failures = self._failures.get(key, 0)
             self._failures[key] = failures + 1
         self.add_after(key, self._backoff.delay(failures))
 
     def forget(self, key: str) -> None:
+        """Clear the failure count of a key."""
         with self._cond:
             self._failures.pop(key, None)
 
     def failures(self, key: str) -> int:
+        """Failure count of a key."""
         with self._cond:
             return self._failures.get(key, 0)
 
     def get(self, timeout_s: float | None = None) -> str | None:
+        """Next key to process, or None on timeout or shutdown."""
         with self._cond:
             deadline = None if timeout_s is None else self._clock() + timeout_s
             while True:
@@ -1067,6 +1144,7 @@ class WorkQueue:
                 self._cond.wait(max(0.0, min(waits)) if waits else None)
 
     def done(self, key: str) -> None:
+        """Mark a key as processed, and queue it again when it was added meanwhile."""
         with self._cond:
             self._processing.discard(key)
             if key in self._dirty and not self._shut:
@@ -1074,6 +1152,7 @@ class WorkQueue:
                 self._cond.notify()
 
     def shutdown(self) -> None:
+        """Stop the queue and wake every waiting worker."""
         with self._cond:
             self._shut = True
             self._cond.notify_all()

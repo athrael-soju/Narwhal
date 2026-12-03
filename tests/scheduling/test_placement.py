@@ -1,3 +1,5 @@
+"""Tests for prefill and decode placement, prefill lending and drift ejection."""
+
 from __future__ import annotations
 
 import pytest
@@ -117,6 +119,7 @@ def test_a_cached_prefix_places_warm_and_records_the_cold_choice(
 
 @pytest.fixture
 def lending(build):
+    """Scheduler over one prefill and two decode engines that can lend prefill."""
     return build("PDD", prefill_on_decode=True, profile_fields=LENDER)
 
 
@@ -223,6 +226,7 @@ def test_settle_on_own_keeps_prefill_engines_that_meet_ttft_warm_and_cold(lendin
 
 @pytest.fixture
 def drifting(build, clock, request_for):
+    """Builder for schedulers whose d1 decodes at its profile, then four times slower."""
 
     def make(roles: str, **kwargs):
         scheduler = build(

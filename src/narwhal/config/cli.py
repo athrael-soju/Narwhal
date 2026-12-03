@@ -1,3 +1,5 @@
+"""The `narwhal config` command, which validates and inspects fleet files offline."""
+
 from __future__ import annotations
 
 import argparse
@@ -10,6 +12,7 @@ from .model import FleetConfig
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run `narwhal config` and return its exit status."""
     return invoke("narwhal", argv, _main, operation="config", capture_child_stdout=False)
 
 
@@ -20,6 +23,7 @@ def _main(argv: list[str] | None = None) -> int:
 
 
 def configure_parser(parser: argparse.ArgumentParser) -> None:
+    """Add the `validate` and `inspect` actions to the `narwhal config` parser."""
     parser.description = (
         "Validate fleet files and inspect defaults with filesystem and environment reads."
     )
@@ -39,6 +43,7 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
+    """Load the fleet file and print the validation result or the effective configuration."""
     set_operation(f"config {args.action}")
     try:
         config = FleetConfig.load(args.fleet)

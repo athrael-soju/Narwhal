@@ -1,3 +1,5 @@
+"""Tests for the engine ConfigMaps, Service and StatefulSet."""
+
 from __future__ import annotations
 
 import dataclasses
@@ -10,10 +12,12 @@ from .conftest import ENGINE_IMAGE, MODEL_VOLUME
 
 
 def by_kind(documents: list[dict]) -> dict[str, dict]:
+    """Documents by kind."""
     return {document["kind"]: document for document in documents}
 
 
 def pod_spec(documents: list[dict]) -> dict:
+    """Pod specification of the StatefulSet."""
     return by_kind(documents)["StatefulSet"]["spec"]["template"]["spec"]
 
 
@@ -96,6 +100,7 @@ def test_placement_must_name_a_node_for_every_engine(fleet, engine_values, place
 
 
 def mount_claim(values: dict) -> None:
+    """Add a volume with a claim to the engine pod template."""
     values["podTemplate"]["volumes"].append(
         {"name": "scratch", "persistentVolumeClaim": {"claimName": "scratch"}}
     )

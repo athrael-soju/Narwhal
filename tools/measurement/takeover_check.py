@@ -1,3 +1,5 @@
+"""Check of client errors through the shipped HAProxy configuration across router takeovers."""
+
 from __future__ import annotations
 
 import argparse
@@ -75,6 +77,7 @@ POLL_S = 0.02
 
 
 def haproxy_config(text: str, port: int, routers: dict[str, int]) -> str:
+    """Shipped HAProxy configuration rendered for the local routers, with request logging."""
     addresses = (f"127.0.0.1:{routers['router-a']}", f"127.0.0.1:{routers['router-b']}")
     rendered = balancer.render(text, f"127.0.0.1:{port}", addresses)
     logging = "defaults\n    log global\n    option httplog"
@@ -85,6 +88,8 @@ def haproxy_config(text: str, port: int, routers: dict[str, int]) -> str:
 
 
 class Routers:
+    """Router pair on one lease, run as local processes."""
+
     def __init__(
         self, out: Path, ports: dict[str, int], lease_ttl: float, takeover_after: int
     ) -> None:
@@ -96,9 +101,11 @@ class Routers:
         self.starts: Counter[str] = Counter()
 
     def url(self, name: str) -> str:
+        """Local URL of a router."""
         return f"http://127.0.0.1:{self.ports[name]}"
 
     def start(self, name: str, standby_of: str | None) -> subprocess.Popen:
+        """Start a router process as the holder or as a standby of the other router."""
         self.starts[name] += 1
         tag = f"{name}-{self.starts[name]}"
         argv = [
@@ -140,12 +147,15 @@ class Routers:
 
 
 class Timeline:
+    """Readiness history of both routers, polled during the check."""
+
     def __init__(self, routers: Routers) -> None:
         self.routers = routers
         self.events: list[tuple[float, str, str]] = []
         self.state: dict[str, str] = {}
 
     async def poll(self, http: httpx.AsyncClient, stop: asyncio.Event) -> None:
+        """Record each change in a router's /ready answer until stopped."""
         while not stop.is_set():
             for name in self.routers.ports:
                 try:
@@ -162,6 +172,7 @@ class Timeline:
             await asyncio.sleep(POLL_S)
 
     def both_ready(self) -> list[float]:
+        """Times at which both routers reported ready at once."""
         state: dict[str, str] = {}
         moments = []
         for moment, name, value in self.events:
@@ -173,6 +184,7 @@ class Timeline:
         return moments
 
     def first(self, name: str, after: float, predicate: Callable[[str], bool]) -> float | None:
+        """Time of a router's first state after a moment that satisfies the predicate."""
         for moment, router, state in self.events:
             if router == name and moment >= after and predicate(state):
                 return moment
@@ -180,6 +192,7 @@ class Timeline:
 
 
 async def wait_ready(http: httpx.AsyncClient, url: str, timeout: float) -> None:
+    """Wait until a URL answers /ready with HTTP 200."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -192,6 +205,7 @@ async def wait_ready(http: httpx.AsyncClient, url: str, timeout: float) -> None:
 
 
 async def wait_standby(http: httpx.AsyncClient, url: str, timeout: float) -> None:
+    """Wait until a router reports that it shadows the holder."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -205,6 +219,7 @@ async def wait_standby(http: httpx.AsyncClient, url: str, timeout: float) -> Non
 
 
 async def wait_exit(process: subprocess.Popen, timeout: float) -> None:
+    """Wait until a router process exits."""
     deadline = time.monotonic() + timeout
     while process.poll() is None:
         if time.monotonic() > deadline:
@@ -215,6 +230,7 @@ async def wait_exit(process: subprocess.Popen, timeout: float) -> None:
 async def offer(
     http: httpx.AsyncClient, base: str, rate: float, duration: float, seed: int
 ) -> list[dict]:
+    """Send open-loop Poisson load and return one row for each request."""
     requests = max(1, round(rate * duration))
     bodies = client_bodies(SHAPE.input_tokens, SHAPE.output_tokens, requests, 1, 0)
     arrivals = random.Random(seed)
@@ -237,11 +253,13 @@ async def offer(
 
 
 def haproxy_lines(name: str) -> list[str]:
+    """Request log lines of the HAProxy container."""
     logs = subprocess.run(["docker", "logs", name], capture_output=True, text=True, check=False)
     return [line for line in (logs.stdout + logs.stderr).splitlines() if " narwhal" in line]
 
 
 async def wait_holder(http: httpx.AsyncClient, routers: Routers, names: list[str]) -> str:
+    """Wait for one of the named routers to become ready and return its name."""
     deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
         for name in names:
@@ -255,6 +273,7 @@ async def wait_holder(http: httpx.AsyncClient, routers: Routers, names: list[str
 
 
 async def current_holder(http: httpx.AsyncClient, routers: Routers) -> str:
+    """Wait for the lease holder and return its name, failing when both routers answer ready."""
     deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
         ready = []
@@ -278,6 +297,7 @@ async def takeovers(
     routers: Routers,
     timeline: Timeline,
 ) -> list[dict]:
+    """Stop the active router the requested number of times and return a record of each takeover."""
     records = []
     await asyncio.sleep(args.warmup)
     for _ in range(args.takeovers):
@@ -339,6 +359,7 @@ async def takeovers(
 
 
 def window_of(row: dict, records: list[dict], span: float) -> int | None:
+    """Index of the takeover whose window holds the start of a request."""
     for index, record in enumerate(records):
         if record["signalled_at"] - 1.0 <= row["started_at"] <= record["signalled_at"] + span:
             return index
@@ -346,6 +367,7 @@ def window_of(row: dict, records: list[dict], span: float) -> int | None:
 
 
 async def run(args: argparse.Namespace) -> int:
+    """Run the check, write the report and return 1 for a client error or two ready routers."""
     out = args.out.resolve()
     out.mkdir(mode=0o700, parents=True)
     engine_processes: list[subprocess.Popen] = []
@@ -487,6 +509,7 @@ async def run(args: argparse.Namespace) -> int:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parsed options of the takeover check."""
     options = argparse.ArgumentParser(description=DESCRIPTION)
     options.add_argument("--config", type=Path, default=SHIPPED_CONFIG)
     options.add_argument("--image", default=DEFAULT_IMAGE)
@@ -524,6 +547,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the takeover check from the command line."""
     return asyncio.run(run(parse_args(argv)))
 
 

@@ -1,3 +1,5 @@
+"""Tests for the option checks of `narwhal deploy` and the controller entry point."""
+
 from __future__ import annotations
 
 import json
@@ -10,6 +12,7 @@ from narwhal.deployment import kubernetes_controller
 
 @pytest.fixture(autouse=True)
 def empty_directory(tmp_path, monkeypatch):
+    """Empty working directory."""
     monkeypatch.chdir(tmp_path)
 
 

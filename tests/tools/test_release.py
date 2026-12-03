@@ -1,3 +1,5 @@
+"""Tests for release validation, candidate detection, PyPI status and publication."""
+
 from __future__ import annotations
 
 import hashlib
@@ -22,6 +24,7 @@ PYPI = "https://pypi.org/pypi/narwhal-inference/1.2.3/json"
 
 
 def metadata(version: str = "1.2.3", changelog: str = CHANGELOG) -> dict[str, str]:
+    """Release metadata files that agree on one version."""
     return {
         "pyproject.toml": f'[project]\nname = "narwhal-inference"\nversion = "{version}"\n',
         "CITATION.cff": f"cff-version: 1.2.0\ntitle: Narwhal\nversion: '{version}'\n",
@@ -32,15 +35,18 @@ def metadata(version: str = "1.2.3", changelog: str = CHANGELOG) -> dict[str, st
 
 @pytest.fixture
 def root(tree):
+    """Repository root with release metadata at 1.2.3."""
     return tree(metadata())
 
 
 @pytest.fixture
 def dist(tree):
+    """Distribution directory with the wheel and the sdist of 1.2.3."""
     return tree({f"dist/{WHEEL}": b"wheel", f"dist/{SDIST}": b"sdist"}) / "dist"
 
 
 def merged_pr(**changes: object) -> dict:
+    """Merged release-please pull request, with the given fields changed."""
     pr = {
         "number": 42,
         "merged_at": "2026-11-30T00:00:00Z",
@@ -54,6 +60,7 @@ def merged_pr(**changes: object) -> dict:
 
 @pytest.fixture
 def git(fp):
+    """Function that fakes the git and GitHub answers about the HEAD commit."""
 
     def answer(prs: list[dict]) -> None:
         fp.register(["git", "rev-parse", "HEAD"], stdout=SHA, occurrences=2)
@@ -241,6 +248,7 @@ def test_candidate_ref_rejects_a_value_that_names_no_commit(fp, sha, kind, match
 
 
 def uploaded(name: str, content: bytes) -> dict:
+    """PyPI entry of an uploaded file."""
     return {"filename": name, "digests": {"sha256": hashlib.sha256(content).hexdigest()}}
 
 
@@ -289,11 +297,13 @@ def test_pypi_status_rejects_a_dist_directory_with_other_files(root, dist, web):
 
 
 def asset(name: str, content: bytes, number: int) -> dict:
+    """GitHub release asset with its digest."""
     return {"id": number, "name": name, "digest": f"sha256:{hashlib.sha256(content).hexdigest()}"}
 
 
 @pytest.fixture
 def publishing(monkeypatch, git, fp):
+    """Function that fakes a public repository with a remote tag and existing releases."""
     monkeypatch.setenv("NARWHAL_RELEASES_ENABLED", "true")
 
     def answer(tag: str = "", releases: list[dict] | None = None) -> None:

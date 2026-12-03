@@ -1,16 +1,21 @@
+"""Text reports of router benchmark runs and comparisons."""
+
 from __future__ import annotations
 
 
 def number(value: float | None, digits: int) -> str:
+    """A value with fixed decimals, or a dash for None."""
     return "-" if value is None else f"{value:.{digits}f}"
 
 
 def mark_text(marks: list[str], full_cpu: list[str]) -> str:
+    """Marks of a rate joined for the report, with the processes that filled a CPU."""
     named = [f"full_cpu({','.join(full_cpu)})" if mark == "full_cpu" else mark for mark in marks]
     return ",".join(named) or "-"
 
 
 def report_text(doc: dict) -> str:
+    """Text table of a run with one line for each rate, the selected point and the stop reason."""
     lines = [
         f"{doc['label']} router_source {doc['router_source']}",
         "rate_rps frames_per_s requests_per_s router_cpu_s frames_per_router_cpu_s "
@@ -52,6 +57,7 @@ def report_text(doc: dict) -> str:
 
 
 def comparison_text(doc: dict) -> str:
+    """Text table of a comparison with each run, the medians of each version and the ratio."""
     lines = ["run label point_rps frames_per_router_cpu_s router_source"]
     for index, run in enumerate(doc["runs"], 1):
         point = run["point"] or {}

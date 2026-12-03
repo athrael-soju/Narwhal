@@ -1,3 +1,5 @@
+"""Tests for the router view of the prefix cache blocks on each engine."""
+
 from __future__ import annotations
 
 from dataclasses import replace
@@ -13,6 +15,7 @@ SIDECAR = "http://e0:8010"
 
 
 def snapshot(sequence=5, epoch="ep-1", blocks=(A, B)) -> dict:
+    """Residency snapshot of a sidecar with one group of blocks."""
     return {
         "epoch": epoch,
         "process_start_time_seconds": 1500.0,
@@ -27,15 +30,19 @@ def snapshot(sequence=5, epoch="ep-1", blocks=(A, B)) -> dict:
 
 
 def events(changes, epoch="ep-1") -> dict:
+    """Residency events answer of a sidecar."""
     return {"epoch": epoch, "block_size": 16, "changes": changes}
 
 
 def change(sequence, stored=(), removed=(), cleared=False) -> dict:
+    """One cache change of group 0."""
     delta = {"stored": [b.hex() for b in stored], "removed": [b.hex() for b in removed]}
     return {"sequence": sequence, "cleared": cleared, "groups": {"0": delta}}
 
 
 class Sidecar:
+    """Fake attestation sidecar that serves scripted answers and records the paths."""
+
     def __init__(self) -> None:
         self.answers: list[httpx.Response | Exception] = []
         self.paths: list[str] = []
@@ -50,21 +57,25 @@ class Sidecar:
 
 @pytest.fixture
 def sidecar() -> Sidecar:
+    """Fake sidecar with no answers scripted."""
     return Sidecar()
 
 
 @pytest.fixture
 def sidecar_client(sidecar):
+    """HTTP client whose requests reach the fake sidecar."""
     return httpx.AsyncClient(transport=httpx.MockTransport(sidecar))
 
 
 @pytest.fixture
 def spec() -> EngineSpec:
+    """Engine e0 with an attestation sidecar."""
     return EngineSpec("e0", "http://e0:8000", attestation_url=f"{SIDECAR}/v1/attestation")
 
 
 @pytest.fixture
 def views(spec) -> ResidencySubscriptions:
+    """Residency views of engine e0."""
     return ResidencySubscriptions([spec])
 
 

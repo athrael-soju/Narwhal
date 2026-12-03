@@ -1,3 +1,5 @@
+"""Plan, run, status and down commands of narwhal deploy for the Kubernetes target."""
+
 from __future__ import annotations
 
 import argparse
@@ -35,10 +37,12 @@ from .target import deployment as kubernetes_target
 
 
 def _own(managers: list[str]) -> str:
+    """Sentence start that names the field managers of the fleet spec."""
     return f"{', '.join(managers)} {'owns' if len(managers) == 1 else 'own'}"
 
 
 def _cluster_fleet(args: argparse.Namespace, env: dict[str, str]) -> Any:
+    """Fleet built from the fleet file, or None after reporting its input problems."""
     try:
         built = kubernetes_cli.prepare(
             args.fleet_document,
@@ -55,6 +59,7 @@ def _cluster_fleet(args: argparse.Namespace, env: dict[str, str]) -> Any:
 
 
 def _refused(action: str, error: kubernetes_target.ClusterError) -> int | None:
+    """Report a fleet refused by the API server and return 2, or None for another error."""
     if error.code != 422:
         return None
     results.record_error("invalid_input", error.message, stage="apply")
@@ -67,6 +72,7 @@ def _refused(action: str, error: kubernetes_target.ClusterError) -> int | None:
 
 
 def _conflict(action: str, error: kubernetes_cli.FleetConflict, status: str, code: str) -> None:
+    """Record and print a conflict with other field managers."""
     fields = [{"manager": manager, "field": path} for manager, path in error.fields]
     results.record_error(code, str(error), stage="apply", context={"fields": fields})
     results.set_status(status)
@@ -74,6 +80,7 @@ def _conflict(action: str, error: kubernetes_cli.FleetConflict, status: str, cod
 
 
 def _fleet_line(fleet: Mapping[str, Any]) -> None:
+    """Print a one-line summary of the fleet and its stall."""
     found = kubernetes_cli.summary(fleet)
     states = ", ".join(f"{c['type']} {c['status']}" for c in found["conditions"])
     print(
@@ -87,6 +94,7 @@ def _fleet_line(fleet: Mapping[str, Any]) -> None:
 
 
 def _evidence(session: kubernetes_cli.Session, action: str) -> dict[str, Any]:
+    """Copy the evidence of the run and return the export totals, or the error."""
     try:
         return session.export().data()
     except (kubernetes_cli.ExportError, kubernetes_target.ClusterError, OSError) as error:
@@ -95,6 +103,7 @@ def _evidence(session: kubernetes_cli.Session, action: str) -> dict[str, Any]:
 
 
 def _recorded_env(directory: Path, env: Mapping[str, str]) -> tuple[dict[str, str], str]:
+    """Environment that the estimate prices, and a note on its basis."""
     if feasibility.named(env):
         return dict(env), ""
     recorded = placement.recorded_topology(directory) if directory.is_dir() else {}
@@ -109,6 +118,7 @@ def _recorded_env(directory: Path, env: Mapping[str, str]) -> tuple[dict[str, st
 
 
 def _cluster_plan(args: argparse.Namespace, env: dict[str, str]) -> int:
+    """Report the stages that a run would execute against the live fleet."""
     built = _cluster_fleet(args, env)
     if built is None:
         return 2
@@ -172,6 +182,7 @@ def _cluster_plan(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 
 def _cluster_run(args: argparse.Namespace, env: dict[str, str]) -> int:
+    """Apply the fleet and follow the controller until the fleet is ready or stalled."""
     built = _cluster_fleet(args, env)
     if built is None:
         return 2
@@ -234,6 +245,7 @@ def _cluster_run(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 
 def _reused(directory: Path) -> dict[str, str]:
+    """Run ID whose evidence each stage reused."""
     if not (directory / run_record.RECORD).is_file():
         return {}
     stages = run_record.read(directory)["stages"]
@@ -243,6 +255,7 @@ def _reused(directory: Path) -> dict[str, str]:
 def _followed(
     followed: kubernetes_cli.Followed, data: dict[str, Any], directory: Path, timeout: float
 ) -> int:
+    """Report the outcome of following a fleet and return the exit code."""
     fleet = data["fleet"]
     if followed.outcome == "ready":
         reused = _reused(directory)
@@ -301,6 +314,7 @@ def _followed(
 
 
 def _bound_session(args: argparse.Namespace, env: dict[str, str]) -> kubernetes_cli.Session:
+    """Session on a run directory that follows a fleet."""
     directory = args.run.resolve()
     if not directory.exists():
         raise ValueError(
@@ -320,6 +334,7 @@ def _bound_session(args: argparse.Namespace, env: dict[str, str]) -> kubernetes_
 def _condition_rows(
     fleet: Mapping[str, Any],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Print one line per stage condition of the fleet and return all rows and the stopped ones."""
     found = kubernetes_cli.conditions(fleet)
     counts = (fleet.get("status") or {}).get("stages") or {}
     rows = []
@@ -351,6 +366,7 @@ def _condition_rows(
 
 
 def _fleet_status(directory: Path, env: dict[str, str]) -> int:
+    """Report the status of the live fleet when the run directory does not exist."""
     namespace = env.get(cluster_client.NAMESPACE)
     logs = access_logs() / kubernetes_cli.KUBECTL_LOGS
     live = kubernetes_cli.Session(directory, env, logs=logs).live()
@@ -396,6 +412,7 @@ def _fleet_status(directory: Path, env: dict[str, str]) -> int:
 
 
 def _cluster_status(args: argparse.Namespace, env: dict[str, str]) -> int:
+    """Report the stages, live checks and stall of the fleet that a run directory follows."""
     if not args.run.resolve().exists():
         return _fleet_status(args.run.resolve(), env)
     session = _bound_session(args, env)
@@ -458,6 +475,7 @@ def _cluster_status(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 
 def _recorded_processes(session: kubernetes_cli.Session) -> list[dict[str, Any]]:
+    """Router, sidecar and engine pods recorded by the run, with whether each still runs."""
     directory = session.directory
     if not (directory / run_record.RECORD).is_file():
         return []
@@ -483,6 +501,7 @@ def _recorded_processes(session: kubernetes_cli.Session) -> list[dict[str, Any]]
 
 
 def _cluster_down(args: argparse.Namespace, env: dict[str, str]) -> int:
+    """Stop the fleet through the controller, and delete it when asked."""
     session = _bound_session(args, env)
     directory = session.directory
     timeout = args.timeout or kubernetes_cli.STOP_SECONDS

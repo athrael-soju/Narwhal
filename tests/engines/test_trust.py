@@ -1,3 +1,5 @@
+"""Tests for the process checks that guard the engine key."""
+
 from __future__ import annotations
 
 import httpx
@@ -19,13 +21,17 @@ URL = "http://e0:8000"
 
 
 class Connection:
+    """Fake connection that records its close."""
+
     closed = False
 
     async def aclose(self) -> None:
+        """Record the close."""
         self.closed = True
 
 
 def reader(*starts: float):
+    """Process start reader that returns each start in turn."""
     pending = list(starts)
 
     async def read(url: str) -> float:

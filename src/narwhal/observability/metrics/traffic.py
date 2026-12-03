@@ -1,3 +1,5 @@
+"""Metric lines for request counts, admission, refusals, outcomes and SLO budgets."""
+
 from __future__ import annotations
 
 from collections import Counter, defaultdict
@@ -23,6 +25,8 @@ _ADMISSION = ("rejected", "refused")
 
 @dataclass
 class AdoptedCounts:
+    """Counts adopted from a router handoff and excluded from the counters of this process."""
+
     exported: Mapping[str, Collection[str]] = field(default_factory=dict)
     totals: Counter[str] = field(default_factory=Counter)
     reasons: defaultdict[str, Counter[str]] = field(default_factory=lambda: defaultdict(Counter))
@@ -35,6 +39,7 @@ class AdoptedCounts:
         reasons_before: dict[str, Counter[str]],
         reasons_after: dict[str, Counter[str]],
     ) -> None:
+        """Record the counts gained by restoring a handoff."""
         for name, value in after.items():
             self.totals[name] += value - before.get(name, 0)
         for terminal, counts in reasons_after.items():
@@ -43,6 +48,7 @@ class AdoptedCounts:
                 self.reasons[terminal][reason] += counts[reason] - previous[reason]
 
     def local(self, state: dict) -> dict:
+        """Router state with the adopted counts subtracted from its counters."""
         out = dict(state)
         for name in _TOP_LEVEL:
             if name in out:
@@ -82,6 +88,7 @@ def _by_reason(state: dict, terminal: str, label: str) -> list:
 
 
 def render_admission(state: dict) -> list[str]:
+    """Metric lines for request counts, attempts, admission, queues, engine seats and KV handoff."""
     out: list[str] = []
     out += metric_lines(
         "narwhal_contract_info",
@@ -235,6 +242,7 @@ def render_admission(state: dict) -> list[str]:
 
 
 def render_refusals(state: dict) -> list[str]:
+    """Metric lines for refused, rejected and invalid requests."""
     out: list[str] = []
     out += metric_lines(
         "narwhal_refused_total",
@@ -267,6 +275,7 @@ def render_refusals(state: dict) -> list[str]:
 
 
 def render_outcomes(state: dict) -> list[str]:
+    """Metric lines for failed, cancelled and unserved requests and the attainment evidence."""
     out: list[str] = []
     out += metric_lines(
         "narwhal_failed_total",
@@ -319,6 +328,7 @@ def render_outcomes(state: dict) -> list[str]:
 
 
 def render_slo(state: dict) -> list[str]:
+    """Metric lines for the TTFT and TPOT budgets."""
     slo = state.get("slo") or {}
     origin = str(slo.get("origin") or "configured")
     return metric_lines(

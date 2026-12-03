@@ -1,3 +1,5 @@
+"""Tests for calibration evidence problems, calibration checks and the candidate deadline."""
+
 from __future__ import annotations
 
 import json
@@ -18,6 +20,7 @@ DELETE = object()
 
 
 def edit(document: dict[str, Any], path: tuple[Any, ...], value: Any) -> None:
+    """Set, transform or delete the value at a path in a document."""
     *parents, last = path
     node = document
     for part in parents:
@@ -30,11 +33,13 @@ def edit(document: dict[str, Any], path: tuple[Any, ...], value: Any) -> None:
 
 @pytest.fixture
 def cfg(tmp_path):
+    """Fleet config with a calibration path."""
     return fleet_config(tmp_path, first_token_calibration_path=tmp_path / "calibration.json")
 
 
 @pytest.fixture
 def document(cfg, engines):
+    """Complete calibration document of the fleet."""
     return calibration_document(cfg, engines)
 
 
@@ -98,6 +103,7 @@ def test_evidence_problems_reject_a_group_for_an_engine_outside_the_set(cfg, doc
 
 
 def write(cfg, document) -> None:
+    """Write the calibration file of the fleet."""
     cfg.first_token_calibration_path.write_text(json.dumps(document))
 
 

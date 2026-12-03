@@ -1,3 +1,5 @@
+"""Metric lines for the router lease, monitoring failures, engine lifecycle and membership."""
+
 from __future__ import annotations
 
 from .exposition import metric_lines
@@ -6,6 +8,7 @@ ROUTER_ROLES = ("active", "standby", "fenced")
 
 
 def render_runtime(state: dict) -> list[str]:
+    """Metric lines for router readiness, the lease, monitoring failures and engine lifecycle."""
     out: list[str] = []
     ha = state.get("ha") or {}
     out += metric_lines(
@@ -126,6 +129,7 @@ def render_runtime(state: dict) -> list[str]:
 
 
 def render_membership(state: dict) -> list[str]:
+    """Metric lines for the membership generation and the engine joins and removals."""
     membership = state.get("membership") or {}
     out: list[str] = []
     out += metric_lines(

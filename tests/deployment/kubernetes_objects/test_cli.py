@@ -1,3 +1,5 @@
+"""Tests for the workstation session: prepare, follow, apply, export and fleet requests."""
+
 from __future__ import annotations
 
 import copy
@@ -69,6 +71,7 @@ def test_prepare_admits_the_fleets_own_model_volume_source(fleet_document, volum
 
 
 def managed(manager: str, operation: str, fields: dict, **extra) -> dict:
+    """Managed fields entry of a field manager."""
     return {"manager": manager, "operation": operation, "fieldsV1": fields, **extra}
 
 
@@ -145,6 +148,7 @@ def test_failure_of_finds_nothing_without_a_run_record(run_dir):
 
 
 def follow_fleet(fleet_document: dict, *conditions: dict, **status) -> dict:
+    """Stored fleet with the conditions and status fields."""
     return stored(fleet_document, conditions=list(conditions), **status)
 
 
@@ -245,6 +249,7 @@ def test_check_target_refuses_a_run_directory_of_another_target(session, run_dir
 
 @pytest.fixture
 def controller_run(tmp_path):
+    """Controller run directory with a run record and one attempt that holds a report."""
     root = tmp_path / "controller"
     (root / ATTEMPT).mkdir(parents=True)
     write_record(root)
@@ -253,6 +258,7 @@ def controller_run(tmp_path):
 
 
 def serve_export(kubectl, fleet_document: dict, log: str, **answer) -> None:
+    """Make the fake kubectl answer an export request with a pod log."""
     data = log.encode()
     kubectl.fleet = follow_fleet(fleet_document, stages={"discover": {"passed": 1}})
     owner = {"kind": "Job", "uid": "job-uid", "controller": True}
@@ -343,6 +349,7 @@ def test_export_of_a_fleet_with_no_stage_copies_nothing(session, kubectl, fleet_
 
 
 def serve_fleet_request(kubectl, fleet_document: dict, **answer) -> None:
+    """Make the fake kubectl answer a fleet request."""
     kubectl.fleet = follow_fleet(fleet_document)
 
     def reply(annotations: dict) -> None:

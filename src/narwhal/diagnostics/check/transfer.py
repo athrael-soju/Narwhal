@@ -1,3 +1,5 @@
+"""Preflight gates for KV transfer: HCA counters, handoff production and handoff consumption."""
+
 from __future__ import annotations
 
 import asyncio
@@ -20,6 +22,7 @@ from .engines import PROBE_PROMPT
 from .evidence import pair_snapshot, same_generation
 from .report import Report
 
+# The InfiniBand port_xmit_data counter counts data octets divided by 4.
 HCA_WORD_BYTES = 4
 
 
@@ -29,6 +32,7 @@ async def gate_hca(
     rep: Report,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Mapping[str, Any]]:
+    """Check the HCA counters of engines with a same-host KV peer and return the usable readings."""
     readings: dict[str, Mapping[str, Any]] = {}
     lines: list[tuple[bool | None, str]] = []
     unchecked: list[str] = []
@@ -98,6 +102,7 @@ async def gate_hca(
 
 
 def _one_host(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    """Whether two HCA readings come from one host."""
     if a.get("host") and b.get("host"):
         return bool(a["host"] == b["host"])
     return bool(a["boot_id"] == b["boot_id"])
@@ -112,12 +117,14 @@ def _port(reading: Mapping[str, Any]) -> str:
 
 
 def _same_host(hca: Mapping[str, Mapping[str, Any]], src: str, dst: str) -> bool:
+    """Whether two engines hold HCA transmit counters on one host."""
     return src in hca and dst in hca and _one_host(hca[src], hca[dst])
 
 
 async def gate_produce(
     cfg: FleetConfig, live: set[str], client: EngineClient, rep: Report
 ) -> dict[str, PrefillResult | None]:
+    """Run a prefill probe on each live engine and return the handoffs produced."""
     print("produce")
     handoffs: dict[str, PrefillResult | None] = {}
     if client.kv.concurrent:
@@ -162,6 +169,7 @@ async def gate_consume(
     *,
     key: EngineKey | None = None,
 ) -> None:
+    """Probe a KV handoff across each engine pair and check that the consumer decodes tokens."""
     hca = hca or {}
     key = key or EngineKey(cfg)
     print(f"consume ({'mesh' if mesh else 'ring'}, {repeats}x)")
@@ -362,6 +370,7 @@ async def gate_consume(
 async def _hca_reading(
     cfg: FleetConfig, attestation_url: str, expected: Mapping[str, Any]
 ) -> Mapping[str, Any]:
+    """Current HCA counters of an engine, read from the port of an earlier reading."""
     reading = await read_hca_counters(attestation_url, timeout_s=cfg.health_timeout_s)
     if reading is None or any(
         reading.get(name) != expected.get(name) for name in ("device", "port", "boot_id", "host")
@@ -377,6 +386,7 @@ def _skip_unprobed_hca(
     checked: set[tuple[str, str]],
     rep: Report,
 ) -> None:
+    """Skip the HCA path of each producer with a same-host peer that no probe covered."""
     by_id = {spec.iid: spec for spec in cfg.engines}
     eligible = validation_pairs([by_id[iid] for iid in ids], mesh=True)
     for src in sorted({src for src, dst in eligible if _same_host(hca, src, dst)}):

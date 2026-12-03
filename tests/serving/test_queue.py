@@ -1,3 +1,5 @@
+"""Tests for the admission queue, the sliding windows and membership changes."""
+
 from __future__ import annotations
 
 import asyncio
@@ -14,11 +16,14 @@ from narwhal.serving.seats import InputLengths
 
 
 class Seats:
+    """Fake pool of free seats."""
+
     def __init__(self, free: int) -> None:
         self.free = free
         self.handed = 0
 
     def take(self) -> int | None:
+        """Number of the seat taken, or None when none is free."""
         if not self.free:
             return None
         self.free -= 1
@@ -27,6 +32,8 @@ class Seats:
 
 
 class Clock:
+    """Fake monotonic clock at t=100 s, advanced by hand."""
+
     def __init__(self) -> None:
         self.now = 100.0
 
@@ -35,6 +42,7 @@ class Clock:
 
 
 async def waiting(queue: AdmissionQueue, count: int) -> None:
+    """Wait until a number of requests are queued."""
     await anyio.wait_all_tasks_blocked()
     assert len(queue) == count
 
@@ -172,6 +180,7 @@ def test_input_lengths_average_the_window_and_forget_old_requests():
 
 
 def spec(iid: str) -> EngineSpec:
+    """Engine entry for an id."""
     return EngineSpec(iid, f"http://{iid}:8000")
 
 

@@ -1,3 +1,5 @@
+"""Tests for the cluster access through kubectl and the API client."""
+
 from __future__ import annotations
 
 import json
@@ -22,6 +24,7 @@ ENV = {"NARWHAL_KUBERNETES_NAMESPACE": "narwhal"}
 
 @pytest.fixture
 def client(tmp_path) -> cluster.KubectlCluster:
+    """Cluster reached through kubectl, with its logs in the test directory."""
     return cluster.KubectlCluster(ENV, tmp_path / "logs")
 
 
@@ -169,6 +172,8 @@ def test_kubectl_error_maps_the_reason_kubectl_prints(tmp_path, status, cause, w
 
 
 class Recorder:
+    """Fake cluster whose methods return their own name or raise the error."""
+
     namespace = "narwhal"
 
     def __init__(self, error: Exception | None = None) -> None:

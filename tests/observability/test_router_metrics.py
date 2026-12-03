@@ -1,3 +1,5 @@
+"""Tests for the router metrics rendered from a state snapshot."""
+
 from __future__ import annotations
 
 from collections import Counter
@@ -13,6 +15,7 @@ from narwhal.scheduling.availability import EJECTION_CAUSES, READMISSION_EVIDENC
 
 @pytest.fixture
 def scrape(router_state):
+    """Runner that renders a router state and parses the samples."""
 
     def run(state=None, **options):
         text = render(state or router_state, slo_histogram(2.0), slo_histogram(0.1), **options)
@@ -215,6 +218,7 @@ def test_optional_histograms_and_engine_requests_render_only_when_given(scrape):
 
 
 def adopted_counts() -> AdoptedCounts:
+    """Adopted counts of four offered requests, one rejection and two engine errors."""
     adopted = AdoptedCounts(exported={"failed": ("engine_error",)})
     adopted.add(
         {"offered": 1, "rejected": 0},

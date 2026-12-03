@@ -1,3 +1,5 @@
+"""Runner of a stage graph over a run directory."""
+
 from __future__ import annotations
 
 import contextlib
@@ -37,6 +39,8 @@ Place = Callable[[StageContext, Sequence[reuse.Evidence]], None]
 
 
 class Runner:
+    """Stage graph bound to a run directory, with its actions, topology and probes."""
+
     def __init__(
         self,
         graph: StageGraph,
@@ -90,6 +94,7 @@ class Runner:
         stop: Stop | None = None,
         reuse_from: Path | None = None,
     ) -> RunResult:
+        """Run the stages under the lock of the run directory."""
         order = self._order(until)
         self._check_inputs(inputs)
         source = self._source(reuse_from)
@@ -106,6 +111,7 @@ class Runner:
         until: str | None = None,
         reuse_from: Path | None = None,
     ) -> RunResult:
+        """Decide which stages a run would execute, without running them."""
         order = self._order(until)
         self._check_inputs(inputs)
         source = self._source(reuse_from)
@@ -120,6 +126,7 @@ class Runner:
     def inspect(
         self, *, refresh: bool, watcher: Any = None
     ) -> tuple[dict[str, Any], tuple[LiveCheck, ...]]:
+        """Run record and the current state of each live fact of the passed stages."""
         if not (self.directory / run_record.RECORD).exists():
             raise ValueError(f"{self.directory} holds no run record; run narwhal deploy run")
         check_directory(self.directory)

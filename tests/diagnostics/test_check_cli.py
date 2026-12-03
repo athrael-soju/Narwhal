@@ -1,3 +1,5 @@
+"""Tests for the narwhal-check options, print modes and exit statuses."""
+
 from __future__ import annotations
 
 import json

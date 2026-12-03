@@ -1,3 +1,5 @@
+"""Checks that a router passes before it serves."""
+
 from __future__ import annotations
 
 import logging
@@ -14,6 +16,7 @@ log = logging.getLogger("narwhal.app")
 
 
 async def check_startup(router: NarwhalRouter, *, standby: bool) -> None:
+    """Apply a saved handoff, then verify the calibration, the profiles and their generations."""
     cfg = router.cfg
     transport = router.lifecycle_transport
     adopted = False

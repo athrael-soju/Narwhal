@@ -1,3 +1,5 @@
+"""Router lease setup and the start of a router as primary or standby."""
+
 from __future__ import annotations
 
 import asyncio
@@ -26,6 +28,8 @@ log = logging.getLogger("narwhal.app")
 
 @dataclass(frozen=True)
 class Standby:
+    """Standby settings of a router: the peer to shadow and the takeover thresholds."""
+
     peer: str | None = None
     probe_interval_s: float | None = None
     takeover_after: int | None = None
@@ -45,6 +49,7 @@ def router_lease(
     router_id: str,
     token: str,
 ) -> RouterLease | None:
+    """Lease of a router, built from the lease options once the settings pass validation."""
     if lease is not None and options.shared:
         raise ValueError("give one of lease, lease_path, kubernetes_lease and lease_url")
     if lease is not None and options.witness is not None:
@@ -82,6 +87,7 @@ async def take_control(
     token: str,
     on_lost: Callable[[], None],
 ) -> list[asyncio.Task[None]]:
+    """Claim the lease or start shadowing the peer, and return the renewal and standby tasks."""
     lease: RouterLease | None = router.lease
     tasks: list[asyncio.Task[None]] = []
     claimed = False
@@ -122,6 +128,7 @@ async def take_control(
 
 
 def _claim(router: NarwhalRouter, lease: RouterLease, peer: str | None) -> bool:
+    """Claim the lease at start, and make the router a standby when another router holds it."""
     try:
         claimed = lease.claim()
     except LeaseError as exc:

@@ -1,3 +1,5 @@
+"""Least-squares fits of prefill and decode latency samples."""
+
 from __future__ import annotations
 
 import math
@@ -13,6 +15,7 @@ SPLIT_ERROR_RATIO = 0.5
 
 
 def _solve(a: list[list[float]], b: list[float]) -> list[float]:
+    """Solution of a linear system by Gauss-Jordan elimination."""
     n = len(b)
     m = [[*row, rhs] for row, rhs in zip(a, b, strict=True)]
     for col in range(n):
@@ -30,6 +33,7 @@ def _solve(a: list[list[float]], b: list[float]) -> list[float]:
 
 
 def fit_quadratic(samples: list[tuple[float, float]]) -> tuple[float, float, float]:
+    """Nonnegative quadratic coefficients fitted to prefill time by input length."""
     if len(samples) < 3:
         raise ValueError("a quadratic needs at least three samples")
     if any(not math.isfinite(v) or v < 0 for sample in samples for v in sample):
@@ -69,14 +73,17 @@ def fit_quadratic(samples: list[tuple[float, float]]) -> tuple[float, float, flo
 
 
 def splits_prefill(length: float, block_tokens: int | None) -> bool:
+    """Whether a prompt longer than one block ends inside a block."""
     return block_tokens is not None and length > block_tokens and length % block_tokens != 0
 
 
 def split_step(tokens: float, split: float | None, block_tokens: int | None) -> float:
+    """Extra prefill time of a prompt that ends inside a block, or zero."""
     return split if split is not None and splits_prefill(tokens, block_tokens) else 0.0
 
 
 def relative_error(predicted: float, observed: float) -> float:
+    """Absolute error of a prediction as a fraction of the observed value."""
     return abs(predicted - observed) / max(observed, 1e-9)
 
 
@@ -84,6 +91,7 @@ def fit_prefill_samples(
     samples: list[tuple[float, float]],
     block_tokens: int | None = None,
 ) -> tuple[tuple[float, float, float, float | None], list[tuple[float, float]], float]:
+    """Cold prefill fit of the median time at each length, with its points and mean error."""
     if any(not math.isfinite(value) or value < 0 for sample in samples for value in sample):
         raise ValueError("prefill samples must be finite and nonnegative")
     groups: dict[float, list[float]] = {}
@@ -126,6 +134,7 @@ def fit_prefill_samples(
 
 
 def fit_decode_plane(samples: list[tuple[float, float, float]]) -> tuple[float, float, float]:
+    """KV slope, request slope and intercept fitted to token intervals by decode batch."""
     if len(samples) < 3:
         raise ValueError("a decode plane needs at least three samples")
     if any(not math.isfinite(v) or v <= 0 for row in samples for v in row):
@@ -145,6 +154,7 @@ def decode_mape(
     samples: list[tuple[float, float, float]],
     coefficients: tuple[float, float, float],
 ) -> float:
+    """Mean relative error of a decode fit over the samples."""
     kv_slope, request_slope, intercept = coefficients
     errors = []
     for requests, kv_tokens, observed in samples:
@@ -154,6 +164,7 @@ def decode_mape(
 
 
 def decode_cross_validation_mape(samples: list[tuple[float, float, float]]) -> float | None:
+    """Mean leave-one-out error of the decode fit, or None with too few samples."""
     if len(samples) < 4:
         return None
     errors = []
@@ -168,10 +179,12 @@ def decode_cross_validation_mape(samples: list[tuple[float, float, float]]) -> f
 
 
 def prefill_share(stall_s: float, decode_s: float) -> float:
+    """Fraction of an engine's time spent in prefill stalls."""
     return stall_s / (stall_s + decode_s) if stall_s > 0 else 0.0
 
 
 def fit_prefill_slowdown(runs: Sequence[tuple[float, float, float]]) -> tuple[float, float]:
+    """Slope of the decode slowdown against prefill share, with the largest share measured."""
     if any(not math.isfinite(v) for run in runs for v in run):
         raise ValueError("prefill share runs must be finite")
     if any(stall < 0 or window <= 0 or interval <= 0 for stall, window, interval in runs):
@@ -191,6 +204,7 @@ def fit_prefill_slowdown(runs: Sequence[tuple[float, float, float]]) -> tuple[fl
 
 
 def _nonnegative_fit(rows: Sequence[Sequence[float]], ys: Sequence[float]) -> list[float]:
+    """Least-squares weights constrained to be nonnegative."""
     n = len(rows[0])
     scales = [max(abs(row[i]) for row in rows) or 1.0 for i in range(n)]
     scaled = [[row[i] / scales[i] for i in range(n)] for row in rows]
@@ -220,6 +234,7 @@ def _nonnegative_fit(rows: Sequence[Sequence[float]], ys: Sequence[float]) -> li
 
 
 def cached_features(prefix: float, suffix: float) -> tuple[float, float, float, float]:
+    """Regression features of a warm prefill with a cached prefix and an uncached suffix."""
     return (2 * prefix * suffix + suffix * suffix, suffix, 1.0, prefix)
 
 
@@ -227,6 +242,7 @@ CACHED_FIT_MIN_CASES = len(cached_features(1.0, 1.0)) + 1
 
 
 def cached_fit_possible(cases: Sequence[tuple[float, float]]) -> bool:
+    """Whether the prefix and suffix cases are enough for a warm prefill fit."""
     distinct = set(cases)
     return (
         len({p for p, _ in distinct}) >= 2
@@ -249,6 +265,7 @@ def fit_cached_prefill(
     split: float | None = None,
     block_tokens: int | None = None,
 ) -> tuple[tuple[float, float, float, float], list[tuple[float, float, float]], float]:
+    """Warm prefill fit of the median time of each case, with its cases and held-out error."""
     if any(not math.isfinite(v) or v < 0 for sample in samples for v in sample):
         raise ValueError("cached prefill samples must be finite and nonnegative")
     grouped: dict[tuple[float, float], list[float]] = {}

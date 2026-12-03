@@ -1,3 +1,5 @@
+"""Fixtures for the pipeline tests: a four-stage graph, a fake fleet and runners."""
+
 from __future__ import annotations
 
 import io
@@ -66,6 +68,8 @@ GRAPH = StageGraph(SCOPES, (), STAGES, FACTS)
 
 
 class Fleet:
+    """Fake fleet whose stage actions record their calls and write one file each."""
+
     def __init__(self) -> None:
         self.calls: list[str] = []
         self.plan = "v1"
@@ -76,9 +80,11 @@ class Fleet:
         self.hooks: dict[str, Callable[[StageContext], None]] = {}
 
     def actions(self) -> dict[str, Callable[[StageContext], Outcome]]:
+        """The same recording action for every stage of the graph."""
         return dict.fromkeys(GRAPH.stages, self.act)
 
     def act(self, context: StageContext) -> Outcome:
+        """Record the call, then fail or return the products of the stage."""
         name = key(context.stage, context.instance)
         self.calls.append(name)
         if hook := self.hooks.get(name):
@@ -97,6 +103,7 @@ class Fleet:
         return Outcome()
 
     def probe(self, instance: str, recorded: Any) -> Any:
+        """Process identity that the fleet now holds for a host."""
         found = self.processes.get(instance)
         if isinstance(found, BaseException):
             raise found
@@ -108,6 +115,7 @@ MEMORY = Path("/dev/shm")
 
 @pytest.fixture
 def tmp_path(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    """Temporary directory, in shared memory when the host has it."""
     if not MEMORY.is_dir():
         yield tmp_path_factory.mktemp("run")
         return
@@ -117,21 +125,25 @@ def tmp_path(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
 
 @pytest.fixture
 def fleet() -> Fleet:
+    """Fake fleet with no calls yet."""
     return Fleet()
 
 
 @pytest.fixture
 def run_dir(tmp_path: Path) -> Path:
+    """Path of a run directory that does not exist yet."""
     return tmp_path / "run"
 
 
 @pytest.fixture
 def inputs() -> dict[str, Input]:
+    """Inputs for the two input facts of the graph."""
     return {"config": Input.value({"model": "m"}, "fleet.yaml"), "tuning": Input.value(1, "flag")}
 
 
 @pytest.fixture
 def make_runner(fleet: Fleet, run_dir: Path) -> Callable[..., Runner]:
+    """Factory of runners over the test graph and the fake fleet."""
 
     def make(**options: Any) -> Runner:
         settings: dict[str, Any] = {
@@ -150,6 +162,7 @@ def make_runner(fleet: Fleet, run_dir: Path) -> Callable[..., Runner]:
 
 @pytest.fixture
 def edit_record(run_dir: Path) -> Callable[[Callable[[dict[str, Any]], None]], None]:
+    """Function that applies a change to the run record on disk."""
 
     def edit(change: Callable[[dict[str, Any]], None]) -> None:
         record = run_record.read(run_dir)
@@ -161,6 +174,7 @@ def edit_record(run_dir: Path) -> Callable[[Callable[[dict[str, Any]], None]], N
 
 @pytest.fixture(scope="session")
 def rich_loaded() -> None:
+    """Rich rendering code loaded once for the session."""
     console = Console(file=io.StringIO(), width=120, color_system=None)
     view = progress.View(console, refresh_per_second=0, heading=progress.Heading(), animated=True)
     view.begin(list(GRAPH.stages.values()), {"stages": {}}, {})

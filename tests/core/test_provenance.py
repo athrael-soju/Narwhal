@@ -1,3 +1,5 @@
+"""Tests for the installed commit and the provenance stamp."""
+
 from __future__ import annotations
 
 import re
@@ -9,10 +11,13 @@ from narwhal import contracts, provenance
 
 
 class Distribution:
+    """Fake distribution with a recorded `direct_url.json`."""
+
     def __init__(self, recorded: str | None) -> None:
         self.recorded = recorded
 
     def read_text(self, name: str) -> str | None:
+        """Recorded text of `direct_url.json`, or None for another file."""
         return self.recorded if name == "direct_url.json" else None
 
 

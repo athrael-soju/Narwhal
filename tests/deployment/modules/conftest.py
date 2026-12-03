@@ -1,3 +1,5 @@
+"""Fixtures for the deployment module tests: checkpoint trees, a local host and a fake web."""
+
 from __future__ import annotations
 
 import email.message
@@ -23,11 +25,13 @@ FILES = {"config.json": b'{"architectures": ["TestForCausalLM"]}', "weights/mode
 
 @pytest.fixture(autouse=True)
 def instant_sync(monkeypatch: pytest.MonkeyPatch) -> None:
+    """os.sync replaced by a no-op."""
     monkeypatch.setattr(os, "sync", lambda: None)
 
 
 @pytest.fixture(autouse=True)
 def one_trusted_certificate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CA bundle of one certificate, named by SSL_CERT_FILE."""
     bundle = Path(certifi.where()).read_text()
     end = "-----END CERTIFICATE-----\n"
     (tmp_path / "ca.pem").write_text(bundle[: bundle.index(end) + len(end)])
@@ -36,6 +40,7 @@ def one_trusted_certificate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
 
 @pytest.fixture
 def make_tree(tmp_path: Path) -> Callable[..., Path]:
+    """Builder of a checkpoint tree in the test directory."""
 
     def make(name: str = "tree", files: dict[str, bytes] | None = None) -> Path:
         root = tmp_path / name
@@ -49,6 +54,7 @@ def make_tree(tmp_path: Path) -> Callable[..., Path]:
 
 @pytest.fixture
 def tree_digest(make_tree: Callable[..., Path]) -> Callable[[dict[str, bytes]], str]:
+    """Function that computes the tree digest of a set of files."""
     names = iter(range(1000))
 
     def compute(files: dict[str, bytes] = FILES) -> str:
@@ -60,14 +66,18 @@ def tree_digest(make_tree: Callable[..., Path]) -> Callable[[dict[str, bytes]], 
 
 
 class LocalHost:
+    """Fake SSH that runs each script in a local shell."""
+
     def __init__(self, logs: Path) -> None:
         self.logs = logs
         self.scripts: list[str] = []
 
     def log(self, host: Any) -> Path:
+        """Path of the log of a host."""
         return self.logs / f"{host.id}.log"
 
     def run(self, host, stage, operation, script, *, payload=None, reason=None, feed=None) -> str:
+        """Run a script locally and return its output."""
         self.scripts.append(script)
         stdin = payload.read_bytes() if payload is not None else b""
         done = subprocess.run(["sh", "-c", script], input=stdin, capture_output=True, check=False)
@@ -81,11 +91,14 @@ class LocalHost:
 
 @pytest.fixture
 def local_host(tmp_path: Path) -> LocalHost:
+    """Local host with its logs in the test directory."""
     return LocalHost(tmp_path / "logs")
 
 
 @dataclass
 class Answer:
+    """HTTP answer of a fake route."""
+
     status: int = 200
     body: bytes = b""
     headers: dict[str, str] = field(default_factory=dict)
@@ -95,11 +108,14 @@ Route = Answer | Callable[[str, dict[str, str]], Answer]
 
 
 class Web:
+    """Fake web that answers each URL from its routes and records the requests."""
+
     def __init__(self) -> None:
         self.routes: dict[str, Route] = {}
         self.requests: list[tuple[str, dict[str, str]]] = []
 
     def add(self, url: str, answer: Route | bytes | dict | list) -> None:
+        """Set the answer of a URL."""
         if isinstance(answer, bytes):
             answer = Answer(body=answer)
         elif isinstance(answer, dict | list):
@@ -107,6 +123,7 @@ class Web:
         self.routes[url] = answer
 
     def answer(self, url: str, headers: dict[str, str]) -> Answer:
+        """Record a request and return the answer of its route."""
         self.requests.append((url, headers))
         route = self.routes.get(url) or self.routes.get(url.partition("?")[0])
         if route is None:
@@ -162,6 +179,7 @@ class _Handler(urllib.request.HTTPHandler):
 
 @pytest.fixture
 def web(monkeypatch: pytest.MonkeyPatch) -> Web:
+    """Fake web behind urllib and http.client."""
     found = Web()
     monkeypatch.setattr(urllib.request, "_opener", urllib.request.build_opener(_Handler(found)))
     for scheme, name in (("https", "HTTPSConnection"), ("http", "HTTPConnection")):

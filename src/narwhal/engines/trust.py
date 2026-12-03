@@ -1,3 +1,5 @@
+"""Checks that an engine process is the trusted one before a connection carries the engine key."""
+
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable
@@ -13,6 +15,7 @@ DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
 def on_connect(check: Callable[[], Awaitable[None]]) -> Trace:
+    """Trace callback that runs a check on each new TCP connection and closes it on failure."""
 
     async def trace(event: str, info: dict[str, Any]) -> None:
         if event != CONNECTED:
@@ -29,6 +32,7 @@ def on_connect(check: Callable[[], Awaitable[None]]) -> Trace:
 def connection_hooks(
     check: Callable[[], Awaitable[None]],
 ) -> dict[str, list[Callable[[httpx.Request], Awaitable[None]]]]:
+    """Event hooks that run a check on each new connection."""
     trace = on_connect(check)
 
     async def hook(request: httpx.Request) -> None:
@@ -38,6 +42,7 @@ def connection_hooks(
 
 
 async def check_process(url: str, trust: EngineTrust, process_start: ProcessRead) -> None:
+    """Refuse a connection unless the engine process is the one trusted for its URL."""
     try:
         live = await process_start(url)
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
@@ -54,10 +59,13 @@ async def check_process(url: str, trust: EngineTrust, process_start: ProcessRead
 
 
 def endpoint(url: str) -> str:
+    """Engine URL without a trailing slash."""
     return url.rstrip("/")
 
 
 class EngineTrust:
+    """Process start times of the engines trusted with the engine key."""
+
     held = "attested"
 
     def __init__(self, *, attested: bool, configured: Iterable[str] = ()) -> None:
@@ -67,29 +75,36 @@ class EngineTrust:
             self.configure(url)
 
     def configure(self, url: str) -> None:
+        """Trust a configured engine when the fleet runs without attestation."""
         if not self.attested:
             self._starts[endpoint(url)] = None
 
     def allows(self, url: str) -> bool:
+        """Whether an engine may receive the engine key."""
         return endpoint(url) in self._starts
 
     def start(self, url: str) -> float | None:
+        """Process start time trusted for an engine."""
         return self._starts.get(endpoint(url))
 
     def grant(self, url: str, process_start: float) -> None:
+        """Trust the process of an engine that started at a time."""
         self._starts[endpoint(url)] = process_start
 
     def revoke(self, url: str) -> None:
+        """Withdraw the trust of an attested engine."""
         if self.attested:
             self._starts.pop(endpoint(url), None)
 
     def observe(self, url: str, process_start: float) -> bool:
+        """Withdraw trust when an attested engine restarted, and return whether it stays trusted."""
         key = endpoint(url)
         if self.attested and key in self._starts and self._starts[key] != process_start:
             del self._starts[key]
         return key in self._starts
 
     def forget(self, url: str) -> None:
+        """Remove an engine from the trust records."""
         self._starts.pop(endpoint(url), None)
 
 
@@ -99,6 +114,8 @@ def _place(url: httpx.URL) -> tuple[str, str, int | None, str]:
 
 
 class FirstStartTrust(EngineTrust):
+    """Trust in the first process start read from each configured engine."""
+
     held = "first checked"
 
     def __init__(self, urls: Iterable[str], process_start: ProcessRead) -> None:
@@ -107,17 +124,21 @@ class FirstStartTrust(EngineTrust):
         self._read = process_start
 
     def allows(self, url: str) -> bool:
+        """Whether a URL is a configured engine."""
         return endpoint(url) in self._engines
 
     def revoke(self, url: str) -> None:
+        """Keep the first process start of an engine."""
         pass
 
     async def process_start(self, url: str) -> float:
+        """Read the process start of an engine and trust the first value read."""
         live = await self._read(url)
         self._starts.setdefault(endpoint(url), live)
         return live
 
     def engine(self, url: httpx.URL) -> str | None:
+        """Configured engine that a request URL belongs to."""
         scheme, host, port, path = _place(url)
         for base, (b_scheme, b_host, b_port, b_path) in self._engines.items():
             if (scheme, host, port) == (b_scheme, b_host, b_port) and (
@@ -127,6 +148,7 @@ class FirstStartTrust(EngineTrust):
         return None
 
     def check(self, request: httpx.Request) -> None:
+        """Attach the process check to a request for a configured engine."""
         base = self.engine(request.url)
         if base is None:
             return
@@ -141,6 +163,7 @@ class FirstStartTrust(EngineTrust):
         request.extensions = {**request.extensions, "trace": trace}
 
     def hooks(self) -> dict[str, list[Callable[[httpx.Request], Awaitable[None]]]]:
+        """Event hooks that attach the process check to each request."""
 
         async def hook(request: httpx.Request) -> None:
             self.check(request)
@@ -148,6 +171,7 @@ class FirstStartTrust(EngineTrust):
         return {"request": [hook]}
 
     def transport(self, inner: httpx.AsyncBaseTransport) -> httpx.AsyncBaseTransport:
+        """Transport that attaches the process check to each request."""
         return _CheckedTransport(inner, self)
 
 

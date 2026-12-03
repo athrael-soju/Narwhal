@@ -1,3 +1,5 @@
+"""Tests for the router settings of a fleet spec and their checks."""
+
 from __future__ import annotations
 
 import json

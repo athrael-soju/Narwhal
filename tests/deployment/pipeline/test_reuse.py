@@ -1,3 +1,5 @@
+"""Tests for the reuse of stage evidence from an earlier run."""
+
 from __future__ import annotations
 
 import pytest
@@ -8,6 +10,7 @@ from narwhal.deployment.pipeline.runner.contract import Input, StageFailed
 
 @pytest.fixture
 def earlier(make_runner, fleet, inputs, tmp_path):
+    """Directory of an earlier run that passed every stage."""
     directory = tmp_path / "earlier"
     make_runner(directory=directory).run(inputs)
     fleet.calls.clear()
@@ -15,6 +18,7 @@ def earlier(make_runner, fleet, inputs, tmp_path):
 
 
 def report_decision(result):
+    """Decision on the report stage."""
     return next(decision for decision in result.decisions if decision.key == "report")
 
 

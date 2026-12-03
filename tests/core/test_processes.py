@@ -1,3 +1,5 @@
+"""Tests for the process state read from /proc."""
+
 from __future__ import annotations
 
 import pytest
@@ -6,12 +8,14 @@ from narwhal.processes import Stat, stat, table
 
 
 def stat_line(pid: int, name: str, state: str = "S", start: int = 4242) -> str:
+    """Line of a /proc stat file."""
     rest = ["0"] * 15
     return f"{pid} ({name}) {state} 1 7 9 {' '.join(rest)} {start} 0 0\n"
 
 
 @pytest.fixture
 def proc(tmp_path):
+    """Fake /proc with a running process, a zombie and a truncated stat file."""
     entries = {
         "10": stat_line(10, "python3"),
         "11": stat_line(11, "a (weird) name", state="Z", start=99),

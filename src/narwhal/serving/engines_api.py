@@ -1,3 +1,5 @@
+"""HTTP routes that list, add and remove the engines of the fleet."""
+
 from __future__ import annotations
 
 import json
@@ -37,6 +39,7 @@ ENGINE_SPEC_SCHEMA = {
 def membership_document(
     router: NarwhalRouter, *, error: str = "", join: JoinOutcome | None = None
 ) -> dict[str, Any]:
+    """Versioned membership document, with an error and a join result when given."""
     membership = router.membership
     return versioned(
         MEMBERSHIP,
@@ -92,6 +95,7 @@ def add_engine_routes(
     controlled: dict[str, Any],
     authenticated: dict[str, Any],
 ) -> None:
+    """Add the /narwhal/engines routes to the application."""
 
     @app.get(
         "/narwhal/engines",

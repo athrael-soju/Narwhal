@@ -1,3 +1,5 @@
+"""End-to-end test of the narwhal chart and the fleet controller on a local kind cluster."""
+
 from __future__ import annotations
 
 import argparse
@@ -185,10 +187,13 @@ print(json.dumps({"done": True}), flush=True)
 
 
 class Failure(RuntimeError):
+    """Check of the end-to-end test that does not hold."""
+
     pass
 
 
 def run(argv: Sequence[str], *, capture: bool = False, check: bool = True, **kwargs: Any) -> str:
+    """Run a command and return its captured output, raising Failure when it exits non-zero."""
     result = subprocess.run(list(argv), check=False, text=True, capture_output=capture, **kwargs)
     if check and result.returncode:
         detail = (result.stderr or result.stdout or "").strip() if capture else ""
@@ -197,6 +202,7 @@ def run(argv: Sequence[str], *, capture: bool = False, check: bool = True, **kwa
 
 
 def sha256(path: Path) -> str:
+    """SHA-256 of a file as hex."""
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for block in iter(lambda: stream.read(1 << 20), b""):
@@ -205,6 +211,7 @@ def sha256(path: Path) -> str:
 
 
 def fetch_model(model: dict) -> Path:
+    """Path of the template's model file in the cache, downloaded from Hugging Face when missing."""
     MODEL_CACHE.mkdir(parents=True, exist_ok=True)
     path = MODEL_CACHE / model["filename"]
     if path.is_file() and sha256(path) == model["sha256"]:
@@ -228,6 +235,7 @@ def fetch_model(model: dict) -> Path:
 def wait_for(
     what: str, condition: Callable[[], Any], timeout_s: float, interval_s: float = 1.0
 ) -> Any:
+    """Poll a condition until it returns a true value, raising Failure after the timeout."""
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         value = condition()
@@ -238,29 +246,37 @@ def wait_for(
 
 
 class Summary:
+    """Record of the checks, printed as one JSON line each."""
+
     def __init__(self) -> None:
         self.started = time.monotonic()
         self.checks: list[dict[str, Any]] = []
 
     def passed(self, name: str, **details: Any) -> dict[str, Any]:
+        """Record and print a check that passed, with its details."""
         line = {"check": name, "passed": True, "at_s": self.elapsed(), **details}
         self.checks.append(line)
         print(json.dumps(line), flush=True)
         return line
 
     def skipped(self, name: str, reason: str) -> None:
+        """Record and print a check that did not run, with the reason."""
         line = {"check": name, "skipped": True, "at_s": self.elapsed(), "reason": reason}
         self.checks.append(line)
         print(json.dumps(line), flush=True)
 
     def failed(self, error: str) -> None:
+        """Print the error that ended the test."""
         print(json.dumps({"passed": False, "at_s": self.elapsed(), "error": error}), flush=True)
 
     def elapsed(self) -> float:
+        """Seconds since the test started."""
         return round(time.monotonic() - self.started, 1)
 
 
 class Cluster:
+    """Kind cluster of the test, with its kubeconfig, worker nodes and host volumes."""
+
     def __init__(self, tools: Path, work: Path) -> None:
         self.tools = tools
         self.name = f"narwhal-e2e-{uuid.uuid4().hex[:8]}"
@@ -271,15 +287,19 @@ class Cluster:
         self.created = False
 
     def kubectl_argv(self) -> list[str]:
+        """Kubectl command line for the cluster and the test namespace."""
         return [str(self.tools / "kubectl"), "--kubeconfig", str(self.kubeconfig), "-n", NAMESPACE]
 
     def kubectl(self, *args: str, capture: bool = True, check: bool = True, **kw: Any) -> str:
+        """Run kubectl in the test namespace and return its output."""
         return run([*self.kubectl_argv(), *args], capture=capture, check=check, **kw)
 
     def get(self, *args: str) -> Any:
+        """Object or list read from the cluster as JSON."""
         return json.loads(self.kubectl("get", *args, "-o", "json"))
 
     def apply(self, document: dict, *, as_controller: bool = False) -> None:
+        """Apply an object, as the controller's ServiceAccount and field manager on request."""
         if as_controller:
             self.kubectl(
                 "apply",
@@ -296,14 +316,17 @@ class Cluster:
             self.kubectl("apply", "-f", "-", input=json.dumps(document))
 
     def helm(self, *args: str) -> str:
+        """Run helm against the cluster and return its output."""
         return run(
             [str(self.tools / "helm"), "--kubeconfig", str(self.kubeconfig), *args], capture=True
         )
 
     def node_exec(self, node: str, *args: str, check: bool = True) -> str:
+        """Run a command in the container of a node and return its output."""
         return run(["docker", "exec", node, *args], capture=True, check=check)
 
     def create(self, models: Path) -> None:
+        """Create the kind cluster with the model directory and host volumes on each worker."""
         self.volumes.mkdir(mode=0o755)
         for name in SHARED_VOLUMES:
             (self.volumes / name).mkdir()
@@ -343,6 +366,7 @@ class Cluster:
         )
 
     def delete(self) -> None:
+        """Remove the shared volumes from the host and delete the cluster."""
         if not self.created:
             return
         for name in [*SHARED_VOLUMES, Path(FLEET_MODEL_DIR).name]:
@@ -350,6 +374,7 @@ class Cluster:
         run([str(self.tools / "kind"), "delete", "cluster", "--name", self.name], check=False)
 
     def load_image(self, tag: str) -> str:
+        """Load a local image into every node and return its reference by digest."""
         run(
             [str(self.tools / "kind"), "load", "docker-image", tag, "--name", self.name],
             capture=True,
@@ -370,12 +395,14 @@ class Cluster:
         return reference
 
     def read_state(self, relative: str) -> str:
+        """Text of a file on the state volume, or an empty string when it is missing."""
         return self.node_exec(
             self.workers[0], "cat", f"{NODE_VOLUMES}/narwhal-state/{relative}", check=False
         )
 
 
 def persistent_volume(name: str, size: str, path: str, *, read_only: bool = False) -> dict:
+    """PersistentVolume on a node directory, reserved for a claim of the test namespace."""
     return {
         "apiVersion": "v1",
         "kind": "PersistentVolume",
@@ -392,6 +419,7 @@ def persistent_volume(name: str, size: str, path: str, *, read_only: bool = Fals
 
 
 def claim(name: str, size: str) -> dict:
+    """Read-only PersistentVolumeClaim of the test's storage class."""
     return {
         "apiVersion": "v1",
         "kind": "PersistentVolumeClaim",
@@ -405,6 +433,7 @@ def claim(name: str, size: str) -> dict:
 
 
 def prepare(cluster: Cluster) -> None:
+    """Create the namespace, the volumes, the control token Secret and the fake devices."""
     admin = cluster.kubectl_argv()[:3]
     run([*admin, "wait", "--for=condition=Ready", "node", "--all", "--timeout=180s"], capture=True)
     for daemon in ("kindnet", "kube-proxy"):
@@ -439,6 +468,7 @@ def prepare(cluster: Cluster) -> None:
 
 
 def offer(cluster: Cluster, engine_nodes: Sequence[str]) -> None:
+    """Advertise one fake GPU and one fake RDMA device on each worker for each engine there."""
     devices = {node: str(list(engine_nodes).count(node)) for node in cluster.workers}
     for node in cluster.workers:
         patch = [
@@ -468,6 +498,7 @@ def offer(cluster: Cluster, engine_nodes: Sequence[str]) -> None:
 
 
 def values(narwhal_image: str, model: dict, runtime: dict) -> dict:
+    """Chart values with two direct CPU engines, the state volume and monitoring."""
     engines = direct_values(
         backend=runtime["backend"],
         runtime=runtime,
@@ -500,6 +531,7 @@ def values(narwhal_image: str, model: dict, runtime: dict) -> dict:
 
 
 def install(cluster: Cluster, document: dict, summary: Summary) -> None:
+    """Install the Prometheus Operator CRDs and the chart, and check the controller and monitors."""
     bundle = cluster.work / operator_schemas.BUNDLE
     bundle.write_bytes(operator_schemas.bundle(SCHEMAS))
     run(
@@ -560,6 +592,7 @@ def install(cluster: Cluster, document: dict, summary: Summary) -> None:
 
 
 def manifests(cluster: Cluster) -> list[dict]:
+    """Objects of the installed release as rendered by helm."""
     import yaml
 
     text = cluster.helm("get", "manifest", RELEASE, "--namespace", NAMESPACE)
@@ -567,6 +600,7 @@ def manifests(cluster: Cluster) -> list[dict]:
 
 
 def controller_pod(cluster: Cluster) -> str:
+    """Name of the one running controller pod, or an empty string."""
     pods = cluster.get("pods", "-l", f"{objects.COMPONENT_LABEL}=controller")["items"]
     running = [
         pod["metadata"]["name"]
@@ -577,6 +611,7 @@ def controller_pod(cluster: Cluster) -> str:
 
 
 def lease_holder(cluster: Cluster) -> str:
+    """Holder identity of the controller Lease."""
     return cluster.kubectl(
         "get",
         "lease",
@@ -588,6 +623,7 @@ def lease_holder(cluster: Cluster) -> str:
 
 
 def fleet_document(narwhal_image: str, cluster: Cluster, **changes: Any) -> dict:
+    """NarwhalFleet of the test, with the given changes applied at their dotted spec paths."""
     document = fleet_fixtures.fleet()
     document["metadata"] = {"name": fleet_resource.NAME, "namespace": NAMESPACE}
     spec = document["spec"]
@@ -621,6 +657,8 @@ def fleet_document(narwhal_image: str, cluster: Cluster, **changes: Any) -> dict
 
 
 class Fleet:
+    """NarwhalFleet of the test as applied by a GitOps field manager, with its run record."""
+
     def __init__(self, cluster: Cluster, image: str) -> None:
         self.cluster = cluster
         self.image = image
@@ -630,6 +668,7 @@ class Fleet:
         self.router_files: dict[str, bytes] = {}
 
     def apply(self, **changes: Any) -> int:
+        """Apply the fleet with the accumulated changes and return its generation."""
         self.changes.update(changes)
         self.path.write_text(json.dumps(fleet_document(self.image, self.cluster, **self.changes)))
         self.cluster.kubectl(
@@ -640,29 +679,36 @@ class Fleet:
         return int(live["metadata"]["generation"])
 
     def get(self) -> dict:
+        """Live NarwhalFleet object."""
         return self.cluster.get("narwhalfleet", fleet_resource.NAME)
 
     def conditions(self) -> dict[str, dict]:
+        """Status conditions of the fleet by type."""
         status = self.get().get("status") or {}
         return {c["type"]: c for c in status.get("conditions") or []}
 
     def condition(self, kind: str) -> str:
+        """Status of one condition, or an empty string when it is absent."""
         return self.conditions().get(kind, {}).get("status", "")
 
     def ready(self, generation: int) -> bool:
+        """Whether the controller reports the fleet Ready at a generation."""
         live = self.get()
         status = live.get("status") or {}
         found = {c["type"]: c["status"] for c in status.get("conditions") or []}
         return status.get("observedGeneration") == generation and found.get("Ready") == "True"
 
     def record(self) -> dict:
+        """Run record of the fleet on the state volume, or an empty dict."""
         text = self.cluster.read_state(f"runs/{NAMESPACE}/{self.uid}/run.json")
         return json.loads(text) if text.strip() else {}
 
     def stage(self, name: str) -> dict:
+        """Entry of a stage in the run record."""
         return self.record().get("stages", {}).get(name) or {}
 
     def engine_nodes(self) -> dict[str, str]:
+        """Node of each engine, from the topology written by the discover stage."""
         entry = self.stage("discover")
         if entry.get("status") != "passed":
             raise Failure(f"discover has not passed: {entry}")
@@ -674,16 +720,19 @@ class Fleet:
             return kubernetes_target.engine_nodes(read_environment(env))
 
     def access_mark(self) -> tuple[Any, Any]:
+        """Attempt and last passed time of the access stage, which change when access runs again."""
         passed = ((self.get().get("status") or {}).get("stages") or {}).get("access") or {}
         return self.stage("access").get("attempt"), passed.get("lastPassedTime")
 
     def not_stalled(self) -> None:
+        """Raise Failure when the fleet reports Stalled."""
         conditions = self.conditions()
         if conditions.get("Stalled", {}).get("status") == "True":
             raise Failure(f"the fleet stalled: {conditions['Stalled'].get('message')}")
 
 
 def gate_jobs(cluster: Cluster) -> dict[str, dict]:
+    """Live gate Jobs by name, each with its UID, gate kind and node."""
     found = {}
     for job in cluster.get("jobs", "-l", GATE_SELECTOR)["items"]:
         if job["metadata"].get("deletionTimestamp"):
@@ -698,12 +747,14 @@ def gate_jobs(cluster: Cluster) -> dict[str, dict]:
 
 
 def fleet_nodes(cluster: Cluster) -> list[str]:
+    """Worker node of each engine of the test fleet."""
     return [cluster.workers[worker] for worker in FLEET_ENGINES]
 
 
 def no_duplicates(
     cluster: Cluster, jobs: dict[str, dict], engine_nodes: Sequence[str] | None = None
 ) -> None:
+    """Raise Failure when a gate kind has more Jobs on a node than the engines there need."""
     counted: dict[tuple[str, str], list[str]] = {}
     for name, job in jobs.items():
         counted.setdefault((job["gate"], job["node"]), []).append(name)
@@ -721,6 +772,7 @@ def no_duplicates(
 def discovery_held(
     cluster: Cluster, engine_nodes: Sequence[str] | None = None
 ) -> dict[str, dict] | None:
+    """Gate Jobs once every discovery Job and fabric probe exists with pending pods, or None."""
     engine_nodes = list(engine_nodes or fleet_nodes(cluster))
     jobs = gate_jobs(cluster)
     discovery = [name for name, job in jobs.items() if job["gate"] == "discovery"]
@@ -737,6 +789,7 @@ def discovery_held(
 
 
 def gitops(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
+    """Check that an applied fleet becomes Ready with no drift and refuses a shared token Secret."""
     generation = fleet.apply()
     cluster.kubectl(
         "wait",
@@ -805,6 +858,7 @@ def gitops(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
 
 
 def edits(cluster: Cluster, fleet: Fleet, summary: Summary) -> dict[str, dict]:
+    """Check which spec edits rerun a stage while discover runs, and return the live gate Jobs."""
     access = fleet.access_mark()
     slo = dict(fleet_fixtures.fleet()["spec"]["slo"], ttftS="5")
     generation = fleet.apply(slo=slo)
@@ -867,6 +921,7 @@ def edits(cluster: Cluster, fleet: Fleet, summary: Summary) -> dict[str, dict]:
 
 
 def restart(cluster: Cluster, fleet: Fleet, jobs: dict[str, dict], summary: Summary) -> None:
+    """Check that a new controller pod takes the Lease and resumes discover with the same Jobs."""
     old = controller_pod(cluster)
     attempt = fleet.stage("discover").get("attempt")
     started = time.monotonic()
@@ -912,6 +967,7 @@ def restart(cluster: Cluster, fleet: Fleet, jobs: dict[str, dict], summary: Summ
 
 
 def stop(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
+    """Check that spec.stopped deletes the fleet's objects and that clearing it resumes discover."""
     access = fleet.access_mark()
     attempt = fleet.stage("discover").get("attempt")
     if not isinstance(attempt, int):
@@ -955,6 +1011,7 @@ def stop(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
 
 
 def generated_secrets(cluster: Cluster, uid: str, *, required: bool = True) -> list[str]:
+    """Names of the generated Secrets that the fleet controls, each Opaque and immutable."""
     found = []
     for secret in fleet_resource.GENERATED_SECRETS:
         result = cluster.kubectl("get", "secret", secret["name"], "-o", "json", check=False)
@@ -981,6 +1038,7 @@ def generated_secrets(cluster: Cluster, uid: str, *, required: bool = True) -> l
 
 
 def owned(cluster: Cluster, uid: str) -> dict[str, str]:
+    """Objects owned by the fleet, directly or through another owned object, by UID."""
     items = cluster.get(",".join(FLEET_KINDS))["items"]
     owners = {uid}
     for item in cluster.get("replicasets")["items"] + items:
@@ -994,11 +1052,13 @@ def owned(cluster: Cluster, uid: str) -> dict[str, str]:
 
 
 def remaining(cluster: Cluster, recorded: dict[str, str]) -> list[str]:
+    """Recorded objects that still exist."""
     items = cluster.get(",".join(FLEET_KINDS))["items"]
     return sorted(recorded[i["metadata"]["uid"]] for i in items if i["metadata"]["uid"] in recorded)
 
 
 def forged(cluster: Cluster, summary: Summary) -> None:
+    """Check that the admission policy refuses forged engine pods from a namespace editor."""
     binding = {
         "apiVersion": "rbac.authorization.k8s.io/v1",
         "kind": "RoleBinding",
@@ -1035,6 +1095,7 @@ def forged(cluster: Cluster, summary: Summary) -> None:
 
 
 def chart_drift(cluster: Cluster, summary: Summary) -> None:
+    """Check that the live objects of the chart equal the rendered ones."""
     import yaml
 
     text = yaml.safe_dump_all(manifests(cluster))
@@ -1051,6 +1112,7 @@ def chart_drift(cluster: Cluster, summary: Summary) -> None:
 
 
 def workstation(cluster: Cluster) -> Path:
+    """Kubeconfig of a ServiceAccount with the workstation role and the fleet editor role."""
     account = {
         "apiVersion": "v1",
         "kind": "ServiceAccount",
@@ -1100,6 +1162,7 @@ def workstation(cluster: Cluster) -> Path:
 
 
 def workstation_cli(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
+    """Check narwhal deploy against Kubernetes from a workstation that cannot create Jobs."""
     fleet.apply(stopped=True)
     wait_for("the fleet to report Stopped", lambda: fleet.condition("Stopped") == "True", 120)
     generation = fleet.apply(stopped=False, until="access")
@@ -1230,6 +1293,7 @@ def workstation_cli(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
 
 
 def delete(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
+    """Check that deleting the fleet garbage-collects its objects and keeps the state claim."""
     before = owned(cluster, fleet.uid)
     started = time.monotonic()
     cluster.kubectl("delete", "narwhalfleet", fleet_resource.NAME, "--wait=true", "--timeout=60s")
@@ -1250,6 +1314,7 @@ def delete(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
 
 
 def redeploy_reusing(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
+    """Check that a new fleet with spec.reuseFrom becomes Ready and keeps the reused run."""
     source = fleet.uid
     generation = fleet.apply(reuseFrom=source)
     if fleet.uid == source:
@@ -1280,6 +1345,7 @@ def redeploy_reusing(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
 
 
 def layout_document(layout: reference_layouts.Layout, image: str, cluster: Cluster) -> dict:
+    """NarwhalFleet of a reference layout with the images, model and devices of the test cluster."""
     template = json.loads(TEMPLATE.read_text())
     settings = {
         "metadata.namespace": NAMESPACE,
@@ -1303,6 +1369,7 @@ def layout_document(layout: reference_layouts.Layout, image: str, cluster: Clust
 
 
 def layouts(cluster: Cluster, image: str, summary: Summary) -> None:
+    """Check that each Kubernetes reference layout passes access and starts discover."""
     for layout in reference_layouts.KUBERNETES:
         document = layout_document(layout, image, cluster)
         if "nodes" in document["spec"]["engines"]:
@@ -1357,6 +1424,7 @@ def layouts(cluster: Cluster, image: str, summary: Summary) -> None:
 
 
 def fleet_file(spec: dict, engines: dict) -> dict:
+    """Router fleet file for the direct engines, validated by the fleet loader."""
     document = {
         "schema": "narwhal.fleet",
         "schema_version": 2,
@@ -1378,6 +1446,7 @@ def fleet_file(spec: dict, engines: dict) -> dict:
 
 
 def gate_job(name: str, *arguments: Any) -> dict:
+    """Job with the labels of a state gate, as the admission policy admits from the controller."""
     job = pod_job(name, *arguments)
     labels = objects.labels(objects.GATE, gate="state")
     job["metadata"]["labels"] = labels
@@ -1392,6 +1461,7 @@ def pod_job(
     mounts: dict[str, str],
     sub_paths: dict[str, str] | None = None,
 ) -> dict:
+    """Job of one hardened container that mounts the given claims."""
     paths = sub_paths or {}
     return {
         "apiVersion": "batch/v1",
@@ -1435,6 +1505,7 @@ def pod_job(
 
 
 def wait_job(cluster: Cluster, name: str, timeout_s: float) -> str:
+    """Logs of a Job once it succeeds, raising Failure when it fails or runs past the timeout."""
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         status = cluster.get("job", name)["status"]
@@ -1449,6 +1520,7 @@ def wait_job(cluster: Cluster, name: str, timeout_s: float) -> str:
 
 
 def router_ready(cluster: Cluster, pod: str) -> int:
+    """HTTP status of a router's /ready route, or 0 when it does not answer."""
     script = (
         "import os, urllib.error, urllib.request\n"
         "url = f\"http://{os.environ['NARWHAL_POD_IP']}:8000/ready\"\n"
@@ -1481,6 +1553,7 @@ print(json.dumps({"own": post(own, {}), "own_wrong_token": post(own, wrong),
 
 
 def control_routes(cluster: Cluster, summary: Summary) -> None:
+    """Check that the routers refuse a control request with no token and HAProxy hides the route."""
     domain = f"{objects.ROUTER_SERVICE}.{NAMESPACE}.svc.cluster.local"
     balancer = (
         f"http://{objects.HAPROXY}.{NAMESPACE}.svc.cluster.local:{objects.HAPROXY_PORT}"
@@ -1510,6 +1583,7 @@ def control_routes(cluster: Cluster, summary: Summary) -> None:
 
 
 def router_ephemeral(cluster: Cluster, summary: Summary) -> None:
+    """Check that a router pod admits neither an ephemeral container nor a relabel."""
     pod = objects.ROUTER_PODS[0]
     debug = {"name": "debug", "image": chart_live.NARWHAL, "command": ["true"]}
     patch = {"spec": {"ephemeralContainers": [debug]}}
@@ -1553,6 +1627,7 @@ def router_ephemeral(cluster: Cluster, summary: Summary) -> None:
 
 
 def router_access(cluster: Cluster, summary: Summary) -> None:
+    """Check that the routers' ServiceAccount can read and update the router Lease only."""
     account = f"system:serviceaccount:{NAMESPACE}:{objects.ROUTER_ACCOUNT}"
     found = {}
     for verb, target in (
@@ -1574,11 +1649,13 @@ def router_access(cluster: Cluster, summary: Summary) -> None:
 
 
 def active_router(cluster: Cluster) -> str | None:
+    """Router pod that answers /ready with 200, or None unless exactly one does."""
     ready = [pod for pod in objects.ROUTER_PODS if router_ready(cluster, pod) == 200]
     return ready[0] if len(ready) == 1 else None
 
 
 def serving_objects(cluster: Cluster, fleet: Fleet) -> list[dict]:
+    """Router and HAProxy objects built by the controller's builders for the live fleet."""
     spec = fleet.get()["spec"]
     built = objects.Fleet(
         objects.Owner(fleet_resource.NAME, fleet.uid, NAMESPACE),
@@ -1613,6 +1690,7 @@ def _pod_spec(document: dict) -> dict:
 
 
 def shared_claims(documents: list[dict], access: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Claims mounted by each long-running workload, with shared claims only in their owners."""
     found: dict[str, list[str]] = {}
     for document in documents:
         kind = document["kind"]
@@ -1642,6 +1720,7 @@ def shared_claims(documents: list[dict], access: dict[str, list[str]]) -> dict[s
 
 
 def claim_access(cluster: Cluster) -> dict[str, list[str]]:
+    """Access modes of each claim in the test namespace."""
     return {
         item["metadata"]["name"]: item["spec"].get("accessModes") or []
         for item in cluster.get("persistentvolumeclaims")["items"]
@@ -1649,6 +1728,7 @@ def claim_access(cluster: Cluster) -> dict[str, list[str]]:
 
 
 def no_shared_claims(cluster: Cluster, rendered: list[dict]) -> dict[str, dict[str, list[str]]]:
+    """Claims mounted by the rendered and the live workloads, checked against shared mounts."""
     access = claim_access(cluster)
     live = [
         item
@@ -1659,6 +1739,7 @@ def no_shared_claims(cluster: Cluster, rendered: list[dict]) -> dict[str, dict[s
 
 
 def apply_serving(cluster: Cluster, fleet: Fleet) -> None:
+    """Apply the router and HAProxy objects as the controller."""
     for item in serving_objects(cluster, fleet):
         cluster.apply(item, as_controller=True)
 
@@ -1666,6 +1747,7 @@ def apply_serving(cluster: Cluster, fleet: Fleet) -> None:
 def serve(
     cluster: Cluster, fleet: Fleet, template: dict, document: dict, reference: str, summary: Summary
 ) -> None:
+    """Profile the direct engines, start the routers and HAProxy, and check their owner."""
     selector = f"{objects.COMPONENT_LABEL}=direct-engine"
     wait_for(
         "the engine pods",
@@ -1740,6 +1822,7 @@ def serve(
 
 
 def client_status(cluster: Cluster) -> str | None:
+    """Outcome of the client Job, or None while it runs."""
     status = cluster.get("job", "client")["status"]
     if status.get("succeeded"):
         return "succeeded"
@@ -1749,6 +1832,7 @@ def client_status(cluster: Cluster) -> str | None:
 
 
 def failover(cluster: Cluster, model: dict, summary: Summary) -> dict:
+    """Check that completions through HAProxy continue when the active router's pod is deleted."""
     url = f"http://{objects.HAPROXY}.{NAMESPACE}.svc.cluster.local:{objects.HAPROXY_PORT}/v1/completions"
     duration = STREAM_BEFORE_S + STREAM_AFTER_S
     image = cluster.get("pod", objects.ROUTER_PODS[0])["spec"]["containers"][0]["image"]
@@ -1979,10 +2063,12 @@ PICKER_METRICS = (
 
 
 def admin(cluster: Cluster, *args: str, **kw: Any) -> str:
+    """Run kubectl as the cluster admin with no namespace and return its output."""
     return run([*cluster.kubectl_argv()[:3], *args], capture=True, **kw)
 
 
 def conditions(item: dict) -> list[dict[str, dict]]:
+    """Conditions by type that each parent Gateway reports on a route or pool."""
     return [
         {c["type"]: c for c in parent.get("conditions") or []}
         for parent in (item.get("status") or {}).get("parents") or []
@@ -1990,6 +2076,7 @@ def conditions(item: dict) -> list[dict[str, dict]]:
 
 
 def accepted(item: dict) -> bool:
+    """Whether every parent Gateway accepted the route or pool and resolved its references."""
     found = conditions(item)
     return bool(found) and all(
         parent.get(kind, {}).get("status") == "True"
@@ -1999,6 +2086,7 @@ def accepted(item: dict) -> bool:
 
 
 def install_gateway(cluster: Cluster, summary: Summary) -> None:
+    """Install the Gateway API CRDs, Istio and a Gateway, and wait for the Gateway."""
     bundles = gateway_crds.install(SCHEMAS)
     for bundle in bundles:
         admin(cluster, "apply", "--server-side", "-f", str(bundle))
@@ -2072,6 +2160,7 @@ def install_gateway(cluster: Cluster, summary: Summary) -> None:
 
 
 def upgrade(cluster: Cluster, document: dict) -> None:
+    """Apply the chart's CRDs and upgrade the release with new values."""
     run(
         [
             *cluster.kubectl_argv()[:3],
@@ -2089,6 +2178,7 @@ def upgrade(cluster: Cluster, document: dict) -> None:
 
 
 def gateway_values(document: dict, mode: str) -> dict:
+    """Chart values with the gateway mode set and the test Gateway as parent."""
     values = copy.deepcopy(document)
     values["gateway"] = {
         "mode": mode,
@@ -2099,6 +2189,7 @@ def gateway_values(document: dict, mode: str) -> dict:
 
 
 def probe_gateway(cluster: Cluster, image: str, model: dict, name: str, picker: str) -> dict:
+    """HTTP status of each router route through the Gateway, probed from the fleet's namespace."""
     job = pod_job(
         name,
         image,
@@ -2112,6 +2203,7 @@ def probe_gateway(cluster: Cluster, image: str, model: dict, name: str, picker: 
 
 
 def picker_counts(cluster: Cluster) -> dict[str, float]:
+    """Endpoint picker metrics summed over its pods."""
     total: dict[str, float] = {}
     pods = cluster.get("pods", "-l", PICKER_SELECTOR)["items"]
     for pod in pods:
@@ -2127,10 +2219,12 @@ def picker_counts(cluster: Cluster) -> dict[str, float]:
 
 
 def picks(counts: dict[str, float], router: str) -> float:
+    """Number of times the endpoint picker picked a router."""
     return counts.get(f'narwhal_endpoint_picker_picks_total{{router="{router}"}}', 0.0)
 
 
 def gateway_routes(cluster: Cluster, document: dict, model: dict, summary: Summary) -> None:
+    """Check the routes exposed through an HTTPRoute to HAProxy."""
     image = cluster.get("pod", objects.ROUTER_PODS[0])["spec"]["containers"][0]["image"]
     upgrade(cluster, gateway_values(document, "httpRoute"))
     wait_for(
@@ -2146,6 +2240,7 @@ def gateway_routes(cluster: Cluster, document: dict, model: dict, summary: Summa
 
 
 def gateway_pool(cluster: Cluster, document: dict, model: dict, summary: Summary) -> None:
+    """Check the routes through an InferencePool and that the picker picks the active router."""
     image = cluster.get("pod", objects.ROUTER_PODS[0])["spec"]["containers"][0]["image"]
     upgrade(cluster, gateway_values(document, "inferencePool"))
     cluster.kubectl("rollout", "status", f"deployment/{PICKER}", "--timeout=180s")
@@ -2188,6 +2283,7 @@ def gateway_pool(cluster: Cluster, document: dict, model: dict, summary: Summary
 
 
 def gateway_failover(cluster: Cluster, model: dict, summary: Summary) -> None:
+    """Check that completions through the InferencePool continue when the active router is lost."""
     holder = active_router(cluster)
     if holder is None:
         raise Failure("no single router answers /ready with 200 before the gateway failover")
@@ -2306,6 +2402,7 @@ def gateway_failover(cluster: Cluster, model: dict, summary: Summary) -> None:
 
 
 def job_status(cluster: Cluster, name: str) -> str | None:
+    """Outcome of a Job, or None while it runs."""
     status = cluster.get("job", name)["status"]
     if status.get("succeeded"):
         return "succeeded"
@@ -2315,6 +2412,7 @@ def job_status(cluster: Cluster, name: str) -> str | None:
 
 
 def gateways(cluster: Cluster, document: dict, model: dict, summary: Summary) -> None:
+    """Run the gateway checks, then restore the release without a gateway."""
     install_gateway(cluster, summary)
     gateway_routes(cluster, document, model, summary)
     gateway_pool(cluster, document, model, summary)
@@ -2345,6 +2443,7 @@ print(json.dumps(answers))
 
 
 def haproxy_pods(cluster: Cluster) -> dict[str, str]:
+    """Node of each live HAProxy pod."""
     pods = cluster.get("pods", "-l", f"{objects.COMPONENT_LABEL}={objects.HAPROXY}")["items"]
     return {
         pod["metadata"]["name"]: pod["spec"].get("nodeName", "")
@@ -2354,6 +2453,7 @@ def haproxy_pods(cluster: Cluster) -> dict[str, str]:
 
 
 def ready_endpoints(cluster: Cluster) -> set[str]:
+    """HAProxy pods that the Service lists as ready endpoints."""
     slices = cluster.get("endpointslices", "-l", f"kubernetes.io/service-name={objects.HAPROXY}")
     return {
         endpoint["targetRef"]["name"]
@@ -2364,11 +2464,13 @@ def ready_endpoints(cluster: Cluster) -> set[str]:
 
 
 def node_ready(cluster: Cluster, node: str) -> bool:
+    """Whether a node reports Ready."""
     conditions = (cluster.get("node", node).get("status") or {}).get("conditions") or []
     return any(c["type"] == "Ready" and c["status"] == "True" for c in conditions)
 
 
 def router_holder(cluster: Cluster) -> str:
+    """Router that holds the router Lease."""
     holder = cluster.kubectl(
         "get",
         "lease",
@@ -2381,11 +2483,13 @@ def router_holder(cluster: Cluster) -> str:
 
 
 def router_container(cluster: Cluster, pod: str) -> dict:
+    """Status of the router container in a pod."""
     statuses = cluster.get("pod", pod).get("status", {}).get("containerStatuses") or []
     return next((status for status in statuses if status["name"] == "router"), {})
 
 
 def router_reason(cluster: Cluster, pod: str) -> str:
+    """Reason reported by a router's /ready route, or an empty string."""
     script = (
         "import json, os, urllib.error, urllib.request\n"
         "url = f\"http://{os.environ['NARWHAL_POD_IP']}:8000/ready\"\n"
@@ -2401,6 +2505,7 @@ def router_reason(cluster: Cluster, pod: str) -> str:
 
 
 def fleet_status(cluster: Cluster, fleet: Fleet, inside: str) -> dict:
+    """Result of the fleet status request, sent to both routers from inside a router pod."""
     domain = f"{objects.ROUTER_SERVICE}.{NAMESPACE}.svc.cluster.local"
     urls = [f"http://{pod}.{domain}:{objects.ROUTER_PORT}" for pod in objects.ROUTER_PODS]
     engines = json.loads(fleet.router_files[FLEET_FILE.rpartition("/")[2]])["engines"]
@@ -2428,6 +2533,7 @@ def fleet_status(cluster: Cluster, fleet: Fleet, inside: str) -> dict:
 
 
 def recovered(found: dict) -> str:
+    """Description of what fleet status still reports wrong after a node loss, or an empty one."""
     if found.get("outcome") != "ok":
         return f"outcome {found.get('outcome')}: {found.get('error')}; {found.get('differences')}"
     routers = {row["url"]: row for row in found.get("routers") or []}
@@ -2440,6 +2546,7 @@ def recovered(found: dict) -> str:
 
 
 def node_loss(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
+    """Check that serving survives the loss of a worker node and recovers when the node returns."""
     held = cluster.get("pod", controller_pod(cluster))["spec"]["nodeName"]
     [lost] = [worker for worker in cluster.workers if worker != held]
     routers = {
@@ -2572,6 +2679,7 @@ def node_loss(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
 
 @contextlib.contextmanager
 def narwhal_image() -> Iterator[str]:
+    """Build the Narwhal image under a unique tag and remove it on exit."""
     tag = f"narwhal-e2e:{uuid.uuid4().hex[:12]}"
     run(["docker", "build", "-q", "-t", tag, str(ROOT)], capture=True)
     try:
@@ -2584,6 +2692,7 @@ ROUTER_LOG_LINES = 150
 
 
 def routine(line: str) -> bool:
+    """Whether a log line is routine request or monitoring output."""
     return (
         " httpx " in line
         or (line.startswith("INFO:") and " HTTP/1." in line)
@@ -2592,6 +2701,7 @@ def routine(line: str) -> bool:
 
 
 def router_logs(cluster: Cluster) -> str:
+    """Restart counts and the last log lines of each router container."""
     parts = []
     for pod in objects.ROUTER_PODS:
         try:
@@ -2611,6 +2721,7 @@ def router_logs(cluster: Cluster) -> str:
 
 
 def diagnose(cluster: Cluster) -> None:
+    """Print the fleet's objects, the controller and router logs and the events after a failure."""
     with contextlib.suppress(Failure):
         print(cluster.kubectl("get", "narwhalfleet,pods,jobs", "-o", "wide"), file=sys.stderr)
     with contextlib.suppress(Failure):
@@ -2627,6 +2738,7 @@ def diagnose(cluster: Cluster) -> None:
 
 
 def main() -> int:
+    """Run every check on a new kind cluster and return the exit status."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "--tools", type=Path, required=True, help="directory with kind, kubectl and helm"

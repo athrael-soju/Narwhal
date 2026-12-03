@@ -1,3 +1,5 @@
+"""Stage graph of the Kubernetes deployment target."""
+
 from __future__ import annotations
 
 from dataclasses import replace
@@ -33,6 +35,7 @@ _DEPLOY_FACTS = {fact.name: fact for fact in deploy_graph.FACTS}
 
 
 def _section(title: str) -> tuple[str, str]:
+    """Section title and its link on the Kubernetes deployment page."""
     anchor = "".join(c for c in title.lower() if c.isalnum() or c in " -").replace(" ", "-")
     return title, f"{PAGE}#{anchor}"
 
@@ -40,6 +43,7 @@ def _section(title: str) -> tuple[str, str]:
 def _own(
     name: str, scope: str, title: str, after: tuple[str, ...] = (), produces: tuple[str, ...] = ()
 ) -> Stage:
+    """Stage that only the Kubernetes target runs."""
     section, page = _section(title)
     return Stage(name, scope, section, page, after, produces)
 
@@ -47,6 +51,7 @@ def _own(
 def _shared(
     name: str, scope: str, after: tuple[str, ...] = (), produces: tuple[str, ...] = ()
 ) -> Stage:
+    """Stage of the deploy graph with the scope and order of the Kubernetes target."""
     return replace(
         _DEPLOY_STAGES[name], scope=scope, after=after, produces=produces, concurrent=False
     )
@@ -118,6 +123,7 @@ def _reruns(*names: str) -> tuple[Rerun, ...]:
 
 
 def _shared_fact(name: str, scope: str | None = None) -> Fact:
+    """Fact of the deploy graph, limited to the stages of the Kubernetes graph."""
     fact = _DEPLOY_FACTS[name]
     return replace(
         fact,

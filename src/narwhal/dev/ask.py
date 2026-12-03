@@ -1,3 +1,5 @@
+"""The `narwhal dev ask` command, which sends prompts through the router of a workstation fleet."""
+
 from __future__ import annotations
 
 import asyncio
@@ -34,6 +36,8 @@ PROMPTS = (
 
 @dataclass(frozen=True)
 class Answer:
+    """Outcome of one streamed request: the reply, its timings and its token count."""
+
     ok: bool
     text: str = ""
     error: str = ""
@@ -45,6 +49,7 @@ class Answer:
 
 
 def _body(model: str, prompt: str, max_tokens: int, extra: dict[str, Any]) -> dict[str, Any]:
+    """Streaming chat completion request for one prompt."""
     return {
         **extra,
         "model": model,
@@ -56,6 +61,7 @@ def _body(model: str, prompt: str, max_tokens: int, extra: dict[str, Any]) -> di
 
 
 def _piece(chunk: dict[str, Any]) -> tuple[str, bool]:
+    """Reply text of a stream chunk, and whether the chunk carries output."""
     text, output = "", False
     choices = chunk.get("choices")
     for choice in choices if isinstance(choices, list) else []:
@@ -72,6 +78,7 @@ def _piece(chunk: dict[str, Any]) -> tuple[str, bool]:
 async def ask(
     client: httpx.AsyncClient, url: str, body: dict[str, Any], clock: Any = time.monotonic
 ) -> Answer:
+    """Send one streamed chat completion and time its first token and its token interval."""
     started = clock()
     first = last = None
     text, tokens, request_id = "", None, None
@@ -116,6 +123,7 @@ async def ask(
 
 
 def percentile(values: list[float], fraction: float) -> float | None:
+    """Nearest-rank percentile of the values, or None without values."""
     if not values:
         return None
     ordered = sorted(values)
@@ -127,10 +135,12 @@ def _round(value: float | None, digits: int) -> float | None:
 
 
 def _spread(values: list[float]) -> dict[str, float | None]:
+    """Median and 95th percentile of the values."""
     return {"p50": _round(percentile(values, 0.5), 4), "p95": _round(percentile(values, 0.95), 4)}
 
 
 def _rows(journal: Path) -> list[dict]:
+    """Rows at the tail of the journal, newest first."""
     try:
         with journal.open("rb") as stream:
             stream.seek(0, 2)
@@ -150,6 +160,7 @@ def _rows(journal: Path) -> list[dict]:
 
 
 def _legs(journal: Path, request_id: str | None) -> dict[str, Any]:
+    """Engines that served the prefill and the decode of a request, read from the journal."""
     deadline = time.monotonic() + JOURNAL_WAIT_S
     while request_id is not None:
         for row in _rows(journal):
@@ -164,6 +175,7 @@ def _legs(journal: Path, request_id: str | None) -> dict[str, Any]:
 async def _many(
     url: str, bodies: list[dict[str, Any]], concurrency: int, transport: Any
 ) -> tuple[list[Answer], float]:
+    """Send the requests at the given concurrency and return the answers and the elapsed seconds."""
     gate = asyncio.Semaphore(concurrency)
     async with httpx.AsyncClient(
         timeout=REQUEST_TIMEOUT_S,
@@ -190,6 +202,7 @@ def run(
     max_tokens: int = 128,
     transport: Any = None,
 ) -> dict:
+    """Send one prompt and report its reply, or send repeated requests and report their spread."""
     if prompt is None and repeat is None:
         raise ValueError("give a prompt, --repeat for the built-in prompts, or both")
     if (repeat is not None and repeat < 1) or concurrency < 1 or max_tokens < 1:

@@ -1,3 +1,5 @@
+"""The narwhal-engine command."""
+
 from __future__ import annotations
 
 import argparse
@@ -25,6 +27,7 @@ from .start import FAILURE_LOG_LINES, READY_SECONDS, print_output, start, start_
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run narwhal-engine and return its exit code."""
     return results.invoke("narwhal-engine", argv, _main, operation="engine")
 
 
@@ -60,6 +63,7 @@ ACTIONS = (
 
 
 def capture_backends(capability: type) -> list[str]:
+    """Labels of the engine backends that support a capture action."""
     backends = [load_backend(name) for name in names()]
     return [
         backend.label

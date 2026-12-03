@@ -1,3 +1,5 @@
+"""OpenAPI schema and printer columns of the NarwhalFleet."""
+
 from __future__ import annotations
 
 from .. import router_settings
