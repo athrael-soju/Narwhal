@@ -171,7 +171,7 @@ Tested with Istio 1.32.0 on the Gateway API v1.7.0 standard-channel CRDs and the
 
 ## Monitoring
 
-By default, the chart runs Prometheus and Grafana from the files `make observe` stages: [`prometheus.yml`](../../../src/narwhal/observability/stack/prometheus.yml), [`prometheus-alerts.yml`](../../../src/narwhal/observability/stack/prometheus-alerts.yml) and the Grafana provisioning under [`src/narwhal/observability/stack/grafana`](../../../src/narwhal/observability/stack/grafana). The chart links them from `files/observability/`. A chart test fails when the mounted files differ from what `make observe` stages for the same routers.
+By default, the chart runs Prometheus and Grafana from the files `make observe` stages: [`prometheus.yml`](../../../src/narwhal/observability/stack/prometheus.yml), [`prometheus-alerts.yml`](../../../src/narwhal/observability/stack/prometheus-alerts.yml) and the Grafana provisioning under [`src/narwhal/observability/stack/grafana`](../../../src/narwhal/observability/stack/grafana). The chart links them from `files/observability/`.
 
 Prometheus scrapes `router-0` and `router-1` by their pod DNS names. It reads the engine targets from `/narwhal/targets` through the Service `haproxy`, which reaches the active router, and scrapes each engine once. It also scrapes each engine pod's attestation sidecar at `engine-<n>.engines.<namespace>.svc:<attestation port>`, which gives the kubelet restart counts of the pod's containers and the `NarwhalHostDown` alert. The controller lists the sidecars in the ConfigMap `sidecar-targets`, which Prometheus mounts as its `sidecars.json`. Until `discover` passes, the ConfigMap does not exist and Prometheus scrapes no sidecar. Every series gets the `fleet` label. The Services `prometheus` (port 9090) and `grafana` (port 3000) serve them in the namespace. Grafana asks everyone to sign in unless you set `monitoring.grafana.anonymous`. It runs without the image renderer.
 
@@ -197,7 +197,7 @@ Prometheus keeps 30 days of samples. A changed configuration or dashboard restar
 
 ### The cluster's Prometheus and Grafana
 
-On a cluster that already runs the Prometheus Operator and Grafana, such as kube-prometheus-stack, the chart can leave both to them. The chart's tests use kube-prometheus-stack 94.2.2, installed as the release `kps` as [Use the cluster's Prometheus and Grafana](https://athrael-soju.github.io/Narwhal/observe/monitoring/#use-the-clusters-prometheus-and-grafana) shows. Install the narwhal chart with labels that match its release, and admit the `monitoring` namespace to the routers in `networkPolicy.monitoring`:
+On a cluster that already runs the Prometheus Operator and Grafana, such as kube-prometheus-stack, the chart can leave both to them. The tested setup is kube-prometheus-stack 94.2.2, installed as the release `kps` as [Use the cluster's Prometheus and Grafana](https://athrael-soju.github.io/Narwhal/observe/monitoring/#use-the-clusters-prometheus-and-grafana) shows. Install the narwhal chart with labels that match its release, and admit the `monitoring` namespace to the routers in `networkPolicy.monitoring`:
 
 ```bash
 helm upgrade --install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
