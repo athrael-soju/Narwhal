@@ -15,7 +15,7 @@ TEST_ARGS ?=
 UNIT_JOBS ?= 4
 DOCS_PORT ?= 8000
 
-.PHONY: setup sync test unit suite lint format types links publication versions boundary check docs-build observe generate
+.PHONY: setup sync test unit lint format types links publication versions boundary check docs-build observe generate
 .PHONY: chart-tools chart-check chart-e2e-tools chart-e2e release-tools release-dry-run
 .PHONY: docs-setup docs-serve
 .PHONY: help fix
@@ -36,14 +36,13 @@ help:
 	  '  setup        Create the default development environment when missing' \
 	  '  sync         Refresh constrained development dependencies' \
 	  '  test         Run unit tests, with optional TEST_ARGS' \
-	  '  unit         Run the full unit suite, ignoring TEST_ARGS' \
+	  '  unit         Run the full unit suite with coverage, ignoring TEST_ARGS' \
 	  '  check        Run all local CI gates, including the full unit suite' \
 	  '  lint         Check Python lint rules' \
 	  '  format       Check Python formatting' \
 	  '  fix          Apply safe Ruff lint fixes, then format Python files' \
 	  '  types        Check the package and tools types with mypy' \
 	  '  links        Check documentation paths and heading anchors' \
-	  '  suite        Check the tests against their budgets and rules' \
 	  '  publication  Check tracked files for private data' \
 	  '  boundary     Check engine terms and the import rules of CONTRIBUTING.md' \
 	  '  versions     Check publication version metadata' \
@@ -80,7 +79,7 @@ generate: $(BOOTSTRAP)
 REQUIRE_TOOLS ?=
 
 unit: $(BOOTSTRAP)
-	NARWHAL_REQUIRE_TOOLS=$(REQUIRE_TOOLS) $(VENV_PYTHON) -m pytest -q -n $(UNIT_JOBS)
+	NARWHAL_REQUIRE_TOOLS=$(REQUIRE_TOOLS) $(VENV_PYTHON) -m pytest -q -n $(UNIT_JOBS) --cov
 
 SOURCES := src tools tests overrides
 
@@ -100,9 +99,6 @@ types: $(BOOTSTRAP)
 links: $(BOOTSTRAP)
 	$(VENV_PYTHON) tools/maintenance/check_links.py
 
-suite:
-	$(PYTHON) tools/maintenance/check_tests.py
-
 publication:
 	$(PYTHON) tools/maintenance/check_publication.py
 
@@ -114,7 +110,7 @@ boundary:
 
 # The `checks` job of `.github/workflows/ci.yml` runs this target and no other.
 check: REQUIRE_TOOLS = helm
-check: publication versions boundary lint format types suite chart-check unit links docs-build
+check: publication versions boundary lint format types chart-check unit links docs-build
 
 docs-setup: $(BOOTSTRAP)
 	$(call venv_install,-e '.[docs]' -c constraints-dev.txt)

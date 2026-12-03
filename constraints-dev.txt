@@ -64,6 +64,7 @@ pydantic-core==2.50.5
 pygments==2.21.0
 pyproject-hooks==1.2.0
 pytest==9.2.0
+pytest-cov==7.1.0
 pytest-subprocess==1.6.0
 pytest-timeout==2.4.0
 pytest-xdist==3.8.0

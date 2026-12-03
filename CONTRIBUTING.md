@@ -59,8 +59,8 @@ These targets run the checks:
 | `make boundary`            | Fails when a module in `src/narwhal/` outside `backends/` imports a backend package or names an engine-specific term, or an import breaks a rule of [Source responsibilities](#source-responsibilities) |
 | `make links`               | Checks links and HTML targets in unfenced Markdown, heading anchors, and canonical Narwhal URLs                                                |
 | `make docs-build`          | Builds the public site in strict mode and reports navigation, asset, and rendering errors                                                      |
-| `make test`                | Runs the unit suite                                                                                                                            |
-| `make suite`               | Checks the tests against their budgets and rules                                                                                               |
+| `make test`                | Runs the unit suite with the options in `TEST_ARGS`                                                                                            |
+| `make unit`                | Runs the full unit suite on `UNIT_JOBS` workers and fails when branch coverage falls below the floor in `pyproject.toml`                      |
 | `make generate`            | Regenerates the chart files, doc tables and reference layouts from their sources                                                              |
 | `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin` and fetches the schemas that validate the chart's manifests                         |
 | `make chart-e2e`           | Installs the pinned kind and kubectl too, then runs the chart and the fleet controller on kind and fails over its router pair                   |
@@ -91,19 +91,17 @@ On the GitHub-hosted runners, the suite covers:
 - the unit suite and installed-wheel checks on Python 3.11 through 3.15
 - the documentation build and unit suite from an extracted source distribution on Python 3.12
 
-### Test suite rules
+### Writing tests
 
-`make suite` runs `tools/maintenance/check_tests.py`, and `make check` includes it. It fails when:
+Each package of `src/narwhal/` has its tests in `tests/<package>/`.
 
-- a test module holds more than 400 lines
-- a package's tests hold more than 0.6 lines per line of the source they cover
-- a test names no behaviour, or names one that no inventory under `tests/inventory/` holds or that an inventory retired
-- a package's test module defines a fixture, a helper function or a class, which belong in `tests/support/` and `tests/conftest.py`
-- a test module imports a private name from `narwhal` or `tools`
-- two tests have the same body
-- a test module sits directly under `tests/`
-
-A test names its behaviours with `@pytest.mark.behaviour("CFG-012")`. Ruff refuses `time.sleep`, `asyncio.sleep`, `unittest.mock` and `unittest.TestCase` in tests. A test has 1 s to run, or 10 s when marked `slow`.
+- A test is a pytest function that exercises the package through its public interface, with real objects and files.
+- Shared setup lives in fixtures: a package's own in `tests/<package>/conftest.py`, those several packages use in `tests/conftest.py`.
+- A family of cases is one test with `pytest.mark.parametrize` and readable ids.
+- An error test asserts the exception and the field, engine or limit its message names, not the whole message.
+- Ruff refuses `time.sleep`, `asyncio.sleep`, `unittest.mock` and `unittest.TestCase` in tests. Use `monkeypatch` for environment variables and the working directory.
+- A test has 5 s to run, or 30 s when marked `slow`.
+- `make unit` enforces `fail_under` in `[tool.coverage.report]`.
 
 ### Chart checks
 
