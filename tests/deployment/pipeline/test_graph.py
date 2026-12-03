@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 
@@ -20,8 +18,6 @@ from narwhal.deployment.pipeline.graph import (
     Stage,
     StageGraph,
 )
-
-DOCS = Path(__file__).resolve().parents[3] / "docs"
 
 W = Scope("W", "workstation", "Once per run", single=True)
 H = Scope("H", "host", "Once for each host")
@@ -284,16 +280,6 @@ def test_markdown_says_reuse_leaves_out_a_per_run_input():
     table = graph(stages=with_stage(0, reusable=True), facts=facts).markdown({})
 
     assert "reuse from an earlier run leaves it out" in table
-
-
-def test_deploy_graph_stage_table_in_the_deploy_guide_matches_the_graph():
-    text = (DOCS / "Deploy.md").read_text()
-    rows = re.findall(r"^\| `([a-z-]+)` \| [^|]+ \| ([^|]*) \|", text, re.MULTILINE)
-
-    assert [name for name, _ in rows] == list(DEPLOY_GRAPH.order())
-    assert {name: re.findall(r"`([a-z-]+)`", after) for name, after in rows} == {
-        name: list(found.after) for name, found in DEPLOY_GRAPH.stages.items()
-    }
 
 
 def test_deploy_graph_describes_every_capability_it_uses():

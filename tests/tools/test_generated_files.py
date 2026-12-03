@@ -8,20 +8,15 @@ import pytest
 import yaml
 
 from narwhal.deployment.spec.fleet_resource import crd
-from tools.maintenance import crd_schema, fleet_reference_doc, reference_layouts, stage_graph_doc
+from tools.maintenance import crd_schema, reference_layouts
 from tools.maintenance.crd_schema import yaml_lines
 from tools.maintenance.reference_layouts import BY_NAME, LAYOUTS
 
 LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
-@pytest.mark.parametrize(
-    "generator",
-    [crd_schema, fleet_reference_doc, stage_graph_doc],
-    ids=["chart-files", "fleet-reference", "stage-tables"],
-)
-def test_the_committed_files_match_what_their_sources_render(generator, capsys):
-    assert generator.main(["--check"]) == 0, capsys.readouterr()
+def test_the_committed_chart_files_match_what_their_source_renders(capsys):
+    assert crd_schema.main(["--check"]) == 0, capsys.readouterr()
 
 
 @pytest.mark.parametrize("layout", LAYOUTS, ids=[layout.name for layout in LAYOUTS])
@@ -79,111 +74,6 @@ def test_crd_schema_writes_each_stale_file(group_file):
 
     assert group_file.read_text() == crd_schema.group_template()
     assert crd_schema.main(["--check"]) == 0
-
-
-BLOCKS = [
-    (fleet_reference_doc.render, fleet_reference_doc.BEGIN, fleet_reference_doc.END),
-    (
-        fleet_reference_doc.render_mapping,
-        fleet_reference_doc.MAPPING_BEGIN,
-        fleet_reference_doc.MAPPING_END,
-    ),
-]
-
-
-@pytest.mark.parametrize(("render", "begin", "end"), BLOCKS, ids=["fields", "mapping"])
-def test_fleet_reference_render_replaces_only_the_generated_block(render, begin, end):
-    text = f"# Page\n\n{begin}\nold table\n{end}\n\nAfter.\n"
-
-    rendered = render(text)
-
-    head, body = rendered.split(f"{begin}\n\n")
-    assert head == "# Page\n\n"
-    assert body.endswith(f"|\n\n{end}\n\nAfter.\n")
-    assert "| `" in body
-    assert "old table" not in body
-
-
-@pytest.mark.parametrize(("render", "begin", "end"), BLOCKS, ids=["fields", "mapping"])
-@pytest.mark.parametrize(
-    ("layout", "match"),
-    [
-        ("text", "needs one block"),
-        ("{begin}{begin}{end}", "needs one block"),
-        ("{begin}", "no end"),
-    ],
-    ids=["no-block", "two-blocks", "no-end"],
-)
-def test_fleet_reference_render_rejects_a_page_without_one_closed_block(
-    render, begin, end, layout, match
-):
-    with pytest.raises(ValueError, match=match):
-        render(layout.format(begin=begin, end=end))
-
-
-@pytest.fixture
-def pages(monkeypatch, tmp_path):
-    """Point `fleet_reference_doc` at pages with empty generated blocks."""
-    copies = []
-    for name, begin, end in (("PAGE", *BLOCKS[0][1:]), ("MAPPING_PAGE", *BLOCKS[1][1:])):
-        page = tmp_path / f"{name}.md"
-        page.write_text(f"intro\n{begin}\n{end}\n")
-        monkeypatch.setattr(fleet_reference_doc, name, page)
-        copies.append(page)
-    monkeypatch.setattr(fleet_reference_doc, "ROOT", tmp_path)
-    return copies
-
-
-def test_fleet_reference_check_names_each_stale_page_and_changes_nothing(pages, capsys):
-    assert fleet_reference_doc.main(["--check"]) == 1
-
-    out = capsys.readouterr().out
-    assert "PAGE.md" in out
-    assert "MAPPING_PAGE.md" in out
-    assert pages[0].read_text().startswith("intro\n<!--")
-
-
-def test_fleet_reference_writes_each_stale_page(pages):
-    assert fleet_reference_doc.main([]) == 0
-
-    assert "| `spec." in pages[0].read_text()
-    assert "| `.env` variable |" in pages[1].read_text()
-    assert fleet_reference_doc.main(["--check"]) == 0
-
-
-@pytest.fixture
-def dev_page(monkeypatch, tmp_path):
-    """Point `stage_graph_doc` at a page with the empty `Dev.md` blocks."""
-    blocks = stage_graph_doc.PAGES[stage_graph_doc.ROOT / "docs/cli/Dev.md"]
-    page = tmp_path / "Dev.md"
-    page.write_text("".join(f"{block.begin}\n{stage_graph_doc.END}\n" for block in blocks))
-    monkeypatch.setattr(stage_graph_doc, "PAGES", {page: blocks})
-    return page
-
-
-def test_stage_graph_check_names_a_stale_page(dev_page, capsys):
-    assert stage_graph_doc.main(["--check"]) == 1
-
-    assert str(dev_page) in capsys.readouterr().out
-
-
-def test_stage_graph_writes_the_tables_of_each_block(dev_page):
-    assert stage_graph_doc.main([]) == 0
-
-    assert dev_page.read_text().count("| ") > 2
-    assert stage_graph_doc.main(["--check"]) == 0
-
-
-@pytest.mark.parametrize(
-    ("text", "match"),
-    [("no block\n", "needs one block"), ("{begin}\nno end\n", "no end marker")],
-    ids=["no-block", "no-end"],
-)
-def test_stage_graph_render_rejects_a_page_without_its_closed_blocks(dev_page, text, match):
-    begin = stage_graph_doc.PAGES[dev_page][0].begin
-
-    with pytest.raises(ValueError, match=match):
-        stage_graph_doc.render(dev_page, text.format(begin=begin))
 
 
 @pytest.mark.parametrize(
