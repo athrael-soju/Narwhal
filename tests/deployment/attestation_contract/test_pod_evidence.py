@@ -1,4 +1,4 @@
-"""Test the pod evidence a sidecar serves and a gate fetches."""
+"""Test pod evidence served by a sidecar and fetched by a gate."""
 
 from __future__ import annotations
 
