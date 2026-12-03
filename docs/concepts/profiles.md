@@ -1,1 +1,122 @@
+---
+description: Fitted prefill and decode curves of an engine, their validation, first-token calibration, the budget estimate and derived SLO targets.
+---
+
 # Profiles and cost models
+
+This page explains the latency model that Narwhal fits to each engine, how the router checks that a model still describes the running engine, and how the first-token deadline and the SLO targets follow from the measurements. For the steps, see [Profiling engines](../measure/profiling.md) and [Running preflight and calibration](../measure/preflight.md). For the file fields, see [Profile and calibration files](../reference/files/profiles.md).
+
+A profile is the fitted latency model of one engine. Placement, admission and role control price every request with it, so the router predicts a request's time to first token (TTFT) and time per output token (TPOT) before it places the request. See [Placement](placement.md) and [Role control](role-control.md).
+
+## Prefill curve
+
+`narwhal-profile` measures cold prefill time at several prompt lengths and fits a quadratic to the median time at each length. Every coefficient is zero or greater:
+
+```text
+prefill_time = ttft_a * tokens^2 + ttft_b * tokens + ttft_c
+```
+
+Some engines take a fixed extra time for a prompt that is longer than one block and ends inside a block. The fit adds this step as `ttft_split`, with the block size in `ttft_block_tokens`, when the sweep holds at least six lengths, at least two of them on each side of the condition, and the step halves the mean error of the fit.
+
+The fit fails when its mean relative error is above 20% or the error at any one length is above 50%.
+
+A warm prefill reuses a cached prefix and computes only the suffix. When the sweep covers enough prefix and suffix cases, the profile carries a second fit for it:
+
+```text
+cached_prefill_time = cached_ttft_a * (2 * prefix * suffix + suffix^2)
+                    + cached_ttft_b * suffix
+                    + cached_ttft_d * prefix
+                    + cached_ttft_c
+```
+
+The warm fit applies only inside the prefix and suffix lengths that the sweep measured. See [Prefix residency](prefix-residency.md).
+
+## Decode plane
+
+The time between output tokens grows with the work in the decode batch. `narwhal-profile` measures the token interval at several batches and fits a plane over two axes, the KV tokens in the batch and the requests in the batch:
+
+```text
+token_interval = tpot_slope * kv_tokens + tpot_request_slope * requests + tpot_intercept
+```
+
+From the plane and `slo.tpot_s`, the scheduler computes the largest batch that an engine decodes within the TPOT target, and from that the request rate that the engine sustains.
+
+When the sweep also measures decode under concurrent prefill, the profile carries `decode_prefill_slowdown`, the slope of the decode slowdown against the share of time that the engine spends in prefill. `decode_prefill_max_share` is the largest share that the sweep measured.
+
+## Measured domain
+
+A fit holds only where it was measured, so the profile records the bounds of each sweep: `prefill_min_tokens` and `prefill_max_tokens`, `decode_min_requests` and `decode_max_requests`, `decode_min_kv_tokens` and `decode_max_kv_tokens`, and `decode_min_output_tokens` and `decode_max_output_tokens`. The profile caps a decode batch at the smaller of `kv_capacity_tokens` and `decode_max_kv_tokens`, and at `decode_max_requests`.
+
+An engine that shares a GPU with other engines has one profile for each role mix of the group and each role of the engine. The store selects the profile by the live split of the group.
+
+## Validation
+
+The profile carries two errors of the decode fit: `decode_fit_mape`, the mean relative error over the samples, and `decode_cv_mape`, the mean error when each sample is predicted from a fit of the others. `narwhal-profile` and `narwhal-check` reject a profile when any of these is true:
+
+- `decode_fit_mape` is above `profiles.max_decode_fit_mape`.
+- `decode_cv_mape` is above `profiles.max_decode_cv_mape`.
+- The decode sweep covers a single request count or a single KV token count.
+
+For the two limits, see [Router fleet file](../reference/configuration/router-fleet-file.md).
+
+## Generation
+
+A profile describes one launch of an engine. Each measured profile carries a `generation_digest` that binds it to that launch:
+
+- **With `engine_contract`**: The digest is the launch digest of the engine's attestation. See [Engine attestation](attestation.md).
+- **Without `engine_contract`**: The digest covers the engine's version and its process start time.
+
+The router compares the digest of every profile with the running engine when it starts and before it readmits an engine. It refuses to start, or refuses the readmission, when an engine has no profile or its profile carries another generation. Profile the engine again in that case.
+
+A nominal profile is built from a few short requests and has no sweep and no generation. A local fleet whose engines start directly uses nominal profiles. A fleet with `engine_contract` rejects them.
+
+## First-token calibration
+
+After a KV handoff, the router waits `engine.first_token_timeout_s` for the first token from the decode engine. `narwhal-check --calibrate-first-token` measures that time on the running fleet: it sends completions over every directed pair of a producer and a consumer engine, at each calibration input length, at least 100 times each. Each group of one pair and one length gives a candidate deadline:
+
+```text
+candidate_deadline_s = max(maximum, 1.2 * p99) + 0.5
+```
+
+The candidate of the fleet is the largest candidate of any group. The `fleet-limits` stage sets `engine.first_token_timeout_s` to that candidate plus `spec.firstTokenMarginS`.
+
+When the router starts with `engine.first_token_calibration_path` set, it checks the calibration file against the fleet. It refuses to start when the file does not cover every directed pair and input length, when the model, the engine contract or an engine address differs from the fleet, when an engine runs another generation than the one calibrated, or when `engine.first_token_timeout_s` is not above the candidate. Without a calibration path, the router starts and logs a warning that the deadline is uncalibrated.
+
+The router labels each engine `measured` when its process is the one that was calibrated, and `reused` when the engine restarted since then with the same launch.
+
+## First-token budget estimate
+
+`narwhal deploy plan` and `narwhal deploy run` estimate the first-token budget from the model's `config.json` before any stage runs. The estimate is for the longest length in `spec.calibration.inputTokens`:
+
+```text
+first_token = fixed_delay + tokens * kv_bytes_per_token / byte_rate
+deadline    = 1.2 * first_token + 0.5 + spec.firstTokenMarginS
+budget      = deadline + prefill + router overhead
+```
+
+The estimate prices the prefill at 100 TFLOPS for each GPU of an engine, and the KV transfer by transport:
+
+| Transfer path | Fixed delay | Rate |
+| --- | --- | --- |
+| `ucx_rdma` | 0.05 s | 10 GB/s |
+| `ucx_tcp` | 0.3 s | 1.6 GB/s |
+| `ucx_tcp`, every engine on one SSH host | 0.05 s | 3 GB/s |
+
+The command compares the budget with `spec.slo.ttftS`:
+
+- **`fits`**: The budget is at or below the target.
+- **`close`**: The budget is above the target by 25% or less. The command prints a warning and continues.
+- **`exceeds`**: The budget is above the target by more than 25%. The command fails and names the longest calibration length that fits.
+
+Measured budgets fell between the estimate divided by 1.25 and the estimate. For a large model whose prefill dominates the budget, the estimate was more than 25% above the measured budget.
+
+## Derived SLO targets
+
+Set both `spec.slo.ttftS` and `spec.slo.tpotS`, or neither. With neither, the `fleet-limits` stage derives the targets from the measurements of the slowest engines:
+
+```text
+slo.ttft_s = 1.25 * (engine.first_token_timeout_s + prefill_time(longest calibration length) + slo.router_overhead_s)
+slo.tpot_s = 1.25 * token_interval
+```
+
+`prefill_time` is the largest value that any engine's profile predicts. `token_interval` is the largest interval that any engine's profile predicts at the smallest or the largest decode batch that its sweep measured. The factor 1.25 leaves room for the 20% error that a prefill fit may carry. The stage records the targets with their basis in `slo-targets.json`. For the SLO fields, see [SLO and role control](../reference/configuration/role-control.md).
