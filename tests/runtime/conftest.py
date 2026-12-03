@@ -1,4 +1,4 @@
-"""Share clocks, routers and witnesses across the runtime tests."""
+"""Fixtures for the runtime tests."""
 
 from __future__ import annotations
 
