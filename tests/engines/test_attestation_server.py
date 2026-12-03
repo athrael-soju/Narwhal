@@ -95,6 +95,15 @@ async def test_metrics_export_the_sidecar_and_kubelet_restart_counts(sidecar):
     assert 'narwhal_kubelet_restarts{container="engine"} 3' in text
 
 
+async def test_metrics_export_the_families_of_the_sidecar(sidecar, metric_series):
+    client = sidecar(supervised=lambda: {"sidecar": 2}, kubelet=lambda: {"engine": 3})
+
+    found, expected = metric_series("sidecar", (await client.get("/metrics")).text)
+
+    assert found == expected
+    assert all(family["series"] for family in found.values())
+
+
 async def test_the_engine_metrics_route_relays_the_engine_metrics(sidecar):
     engine = vllm_routes() | {"/stats": "engine_metric 1\n"}
 

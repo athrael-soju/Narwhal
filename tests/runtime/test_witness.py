@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import socket
+import threading
 
 import pytest
 
@@ -17,6 +19,7 @@ from narwhal.runtime.witness import (
     StateError,
     StateFile,
     Witness,
+    WitnessServer,
     answer_signature,
     main,
     respond,
@@ -323,6 +326,27 @@ def test_metrics_report_no_holder_once_the_lease_expired(witness, clock):
     assert samples["narwhal_witness_lease_held"] == "0"
     assert samples["narwhal_witness_lease_remaining_seconds"] == "0.000"
     assert not any(name.startswith("narwhal_witness_lease_holder") for name in samples)
+
+
+def test_the_server_exports_the_families_of_the_witness(witness, token, metric_series):
+    acquire(witness, holder="router-a:1")
+    server = WitnessServer(("127.0.0.1", 0), witness, token)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+        connection.request("GET", "/metrics")
+        text = connection.getresponse().read().decode()
+        connection.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+    found, expected = metric_series("witness", text)
+
+    assert found == expected
+    assert all(family["series"] for family in found.values())
 
 
 def test_respond_signs_the_answer_to_the_request_nonce(witness, token, wall):

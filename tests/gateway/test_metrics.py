@@ -69,3 +69,20 @@ async def test_the_listener_answers_get_metrics_and_closes_every_connection(
 
     head, _, content = writer.data.partition(b"\r\n\r\n")
     assert (head.split(b"\r\n")[0], content, writer.closed) == (status_line, body, True)
+
+
+@pytest.mark.anyio
+async def test_the_listener_exports_the_families_of_the_picker(picker, metric_series):
+    picker.pick()
+    server = await metrics.serve(picker, 0, "127.0.0.1")
+    async with server:
+        port = server.sockets[0].getsockname()[1]
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"GET /metrics HTTP/1.1\r\nhost: p\r\n\r\n")
+        body = (await reader.read()).partition(b"\r\n\r\n")[2]
+        writer.close()
+
+    found, expected = metric_series("gateway", body.decode())
+
+    assert found == expected
+    assert all(family["series"] for family in found.values())
