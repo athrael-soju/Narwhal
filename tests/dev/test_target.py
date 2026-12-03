@@ -1,4 +1,4 @@
-"""Test the local fleet file, instance and downloads of `--target local`."""
+"""Test the fleet file, instance and downloads for `--target local`."""
 
 from __future__ import annotations
 

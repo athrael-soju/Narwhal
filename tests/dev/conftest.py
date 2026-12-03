@@ -1,4 +1,4 @@
-"""Build templates, run directories and a fake router for the dev tests."""
+"""Fixtures for the dev tests."""
 
 from __future__ import annotations
 
@@ -282,5 +282,5 @@ class Terminal(io.StringIO):
     """Collect the live view as a terminal does."""
 
     def isatty(self) -> bool:
-        """Report a terminal."""
+        """Report that the stream is a terminal."""
         return True
