@@ -1,4 +1,4 @@
-"""Test the router, HAProxy and status objects and pruning."""
+"""Test the router, HAProxy and status objects, and the pruning of old objects."""
 
 from __future__ import annotations
 

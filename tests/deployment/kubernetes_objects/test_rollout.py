@@ -1,4 +1,4 @@
-"""Test release images, chart settings and workload rollout states."""
+"""Test the release images, chart settings and rollout states of workloads."""
 
 from __future__ import annotations
 

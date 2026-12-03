@@ -1,4 +1,4 @@
-"""Test the kubectl and API cluster clients and error mapping."""
+"""Test the kubectl and API cluster clients and their error mapping."""
 
 from __future__ import annotations
 
