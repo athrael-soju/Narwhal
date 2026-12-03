@@ -12,6 +12,8 @@ import httpx
 from ...config import EngineSpec
 from ...contracts import LIFECYCLE, MEMBERSHIP, validate_document
 
+DRAIN_PAGE = "https://athrael-soju.github.io/Narwhal/concepts/engine-lifecycle/#drain"
+
 
 async def _endpoints(url: str, timeout_s: float) -> set[tuple[str, int]]:
     """Host and resolved addresses of a URL, each with its port."""
@@ -133,8 +135,7 @@ async def refuse_undrained(
             f"refusing to {action} engines that the router at {base} has not drained: "
             + ", ".join(serving)
             + ". Drain each one with POST /narwhal/lifecycle/drain and wait until "
-            "GET /narwhal/lifecycle reports it ready_to_stop, as in Joining and removing engines."
-            + hint
+            f"GET /narwhal/lifecycle reports it ready_to_stop, as {DRAIN_PAGE} describes." + hint
         )
     if outside:
         print(f"  router {base} has no member with the ID or URL of: {', '.join(outside)}")

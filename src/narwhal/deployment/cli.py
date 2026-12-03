@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import command_results as results
-from ..cli_support import failure, positive_seconds
+from ..cli_support import documentation, failure, positive_seconds
 from ..dev import target as local_target
 from ..dev.deploy_commands import local_command
 from . import remote
@@ -152,6 +152,7 @@ def add_commands(commands: Any) -> None:
         "cache-groups groups the engines that share a fabric budget. fabric qualifies every "
         "directed edge between engine hosts. shell opens a shell on the host of a role. tunnel "
         "forwards workstation ports to the host of a role.",
+        epilog=documentation("reference/cli/deploy.md"),
     )
     actions = deploy.add_subparsers(dest="action", required=True)
     for name, description in DESCRIPTIONS.items():

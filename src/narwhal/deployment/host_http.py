@@ -55,6 +55,7 @@ ROUTES = (
     ("lifecycle.json", "/narwhal/lifecycle"),
 )
 SERVING = ("/health", "/ready")
+RESTART_WAVE = "https://athrael-soju.github.io/Narwhal/operate/restart-engines/#restart-every-engine-as-one-wave"
 
 READMIT_SECONDS = 30.0
 
@@ -362,7 +363,7 @@ def readmit(base: str, engines: list[str], seconds: float) -> int:
                     if wave_sent or not members:
                         return failed(
                             "the router holds a whole-wave restart; restart the engine wave as "
-                            "docs/operate/03-Restart-Engines.md describes"
+                            f"{RESTART_WAVE} describes"
                         )
                     held = [iid for iid in baseline if iid in members]
                 else:

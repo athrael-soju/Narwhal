@@ -16,7 +16,8 @@ from ..pipeline.deploy_graph import (
 )
 from ..pipeline.graph import INPUT, LIVE, PRODUCT, Fact, Relation, Rerun, Scope, Stage, StageGraph
 
-PAGE = "deploy/Kubernetes.md"
+STAGE_FAILED = "troubleshooting/kubernetes.md#stalled-is-true-with-stagefailed"
+ENGINE_POD = "troubleshooting/kubernetes.md#an-engine-pod-does-not-start"
 
 SCOPES = (
     Scope(WORKSTATION, "run", "Once per run, for the whole fleet", single=True),
@@ -34,17 +35,15 @@ _DEPLOY_STAGES = {stage.name: stage for stage in deploy_graph.STAGES}
 _DEPLOY_FACTS = {fact.name: fact for fact in deploy_graph.FACTS}
 
 
-def _section(title: str) -> tuple[str, str]:
-    """Section title and its link on the Kubernetes deployment page."""
-    anchor = "".join(c for c in title.lower() if c.isalnum() or c in " -").replace(" ", "-")
-    return title, f"{PAGE}#{anchor}"
-
-
 def _own(
-    name: str, scope: str, title: str, after: tuple[str, ...] = (), produces: tuple[str, ...] = ()
+    name: str,
+    scope: str,
+    section: str,
+    after: tuple[str, ...] = (),
+    produces: tuple[str, ...] = (),
+    page: str = STAGE_FAILED,
 ) -> Stage:
     """Stage that only the Kubernetes target runs."""
-    section, page = _section(title)
     return Stage(name, scope, section, page, after, produces)
 
 
@@ -53,7 +52,12 @@ def _shared(
 ) -> Stage:
     """Stage of the deploy graph with the scope and order of the Kubernetes target."""
     return replace(
-        _DEPLOY_STAGES[name], scope=scope, after=after, produces=produces, concurrent=False
+        _DEPLOY_STAGES[name],
+        scope=scope,
+        page=STAGE_FAILED,
+        after=after,
+        produces=produces,
+        concurrent=False,
     )
 
 
@@ -72,7 +76,14 @@ STAGES = (
     ),
     _own("engine-prepare", ENGINE, "Preparing the engine pods", ("discover",), ("launch",)),
     _own("install", WORKSTATION, "Applying the engines", ("engine-prepare",)),
-    _own("engine-start", ENGINE, "Starting the engine pods", ("install",), ("engine_identity",)),
+    _own(
+        "engine-start",
+        ENGINE,
+        "Starting the engine pods",
+        ("install",),
+        ("engine_identity",),
+        ENGINE_POD,
+    ),
     _own("engine-check", ENGINE, "Checking the engine pods", ("engine-start",)),
     replace(
         _shared("cache-capture", ENGINE, ("engine-check",), ("cache_geometry",)),

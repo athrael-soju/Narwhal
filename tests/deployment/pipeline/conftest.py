@@ -17,6 +17,7 @@ from narwhal.deployment.pipeline.graph import (
     LIVE,
     PRODUCT,
     Fact,
+    Gate,
     Rerun,
     Scope,
     Stage,
@@ -34,19 +35,32 @@ SCOPES = (
     Scope("H", "host", "Once for each host"),
 )
 
+FETCH_PLAN = Gate(1, "Fetch plan")
+SERVE = Gate(2, "Serve")
+REPORT = Gate(3, "Report")
+
 STAGES = (
-    Stage("fetch", "W", "Fetching", "gates/01-Fetch-plan.md#fetching", produces=("plan",)),
+    Stage("fetch", "W", "Fetching", "fetch.md#fetching", produces=("plan",), gate=FETCH_PLAN),
     Stage(
         "start",
         "H",
         "Starting",
-        "gates/02-Serve.md#starting",
+        "serve.md#starting",
         ("fetch",),
         ("process", "layout"),
         concurrent=True,
+        gate=SERVE,
     ),
-    Stage("check", "H", "Checking", "gates/02-Serve.md#checking", ("start",)),
-    Stage("report", "W", "Reporting", "gates/03-Report.md#reporting", ("check",), reusable=True),
+    Stage("check", "H", "Checking", "serve.md#checking", ("start",), gate=SERVE),
+    Stage(
+        "report",
+        "W",
+        "Reporting",
+        "report.md#reporting",
+        ("check",),
+        reusable=True,
+        gate=REPORT,
+    ),
 )
 
 FACTS = (

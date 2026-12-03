@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 
 from .. import command_results as results
-from ..cli_support import failure
+from ..cli_support import documentation, failure
 from ..deployment.spec.inputs import InputError
 from . import ask, demo, lifecycle, watch
 from . import target as local_target
@@ -29,6 +29,7 @@ def add_commands(commands: Any) -> None:
         "workstation. ask sends prompts through the router of the fleet. watch shows the role and "
         "load of each engine. demo writes the fleet file, starts the fleet if it is not up and "
         "shows roles change under load.",
+        epilog=documentation("reference/cli/dev.md"),
     )
     actions = dev.add_subparsers(dest="action", required=True)
     descriptions = {

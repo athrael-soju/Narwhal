@@ -33,7 +33,9 @@ DEFAULT_RUN = Path("runs/dev")
 FLEET_FILE = "fleet.yaml"
 INSTANCE_FILES = ("instance.json", "template.json", "fleet.json", "engine-launch.json")
 SETTINGS = "fleet_settings"
-DOCS = "https://athrael-soju.github.io/Narwhal/cli/Dev/"
+FLEET_PAGE = (
+    "https://athrael-soju.github.io/Narwhal/reference/configuration/narwhalfleet/#spec-sections"
+)
 
 REFUSED = {
     "ssh": "spec.local",
@@ -309,7 +311,7 @@ def fleet_text(local: dict[str, Any]) -> str:
         "accelerator or engineBinary for engines that start directly; gpus, interface, memory and",
         "tokenizerDir for engines the template launches; and spec.slo, spec.controller,",
         "spec.serving, spec.recovery and spec.profiling. Every field:",
-        DOCS + "#the-fleet-file",
+        FLEET_PAGE,
     ]
     return "".join(f"# {line}\n" for line in header) + yaml.safe_dump(document, sort_keys=False)
 

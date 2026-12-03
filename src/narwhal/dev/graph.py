@@ -8,9 +8,14 @@ from ..deployment.pipeline import deploy_graph
 from ..deployment.pipeline.graph import INPUT, LIVE, Fact, Rerun, Scope, Stage, StageGraph
 
 PACKAGE_SECTION = "Writing the run's files"
-PACKAGE_PAGE = "cli/Dev.md#writing-the-runs-files"
 VERIFY_SECTION = "Verifying the fleet"
-VERIFY_PAGE = "cli/Dev.md#verifying-the-fleet"
+LAUNCHED_PAGE = "reference/stages.md#engines-that-the-launcher-starts"
+DIRECT_PAGE = "reference/stages.md#engines-that-start-directly"
+TROUBLESHOOTING = {
+    "engine-start": "troubleshooting/local.md#engine-start-fails",
+    "router-start": "troubleshooting/local.md#router-start-fails",
+    "verify": "troubleshooting/local.md#verify-fails",
+}
 
 RUN = deploy_graph.WORKSTATION
 ENGINE = deploy_graph.ENGINE
@@ -25,12 +30,17 @@ _DEPLOY_FACTS = {fact.name: fact for fact in deploy_graph.FACTS}
 
 
 def _stage(
-    name: str, scope: str, after: tuple[str, ...] = (), produces: tuple[str, ...] = ()
+    name: str,
+    scope: str,
+    page: str,
+    after: tuple[str, ...] = (),
+    produces: tuple[str, ...] = (),
 ) -> Stage:
-    """Deploy stage of that name, with the scope and order of the local target."""
+    """Deploy stage of that name, with the scope, order and recovery page of the local target."""
     return replace(
         _DEPLOY_STAGES[name],
         scope=scope,
+        page=TROUBLESHOOTING.get(name, page),
         after=after,
         produces=produces,
         reusable=False,
@@ -49,12 +59,19 @@ def _shared(name: str, stages: tuple[Stage, ...], scope: str | None = None) -> F
     )
 
 
-def _package() -> Stage:
-    return Stage("package", RUN, PACKAGE_SECTION, PACKAGE_PAGE)
+def _package(page: str) -> Stage:
+    return Stage("package", RUN, PACKAGE_SECTION, page)
 
 
 def _verify() -> Stage:
-    return Stage("verify", RUN, VERIFY_SECTION, VERIFY_PAGE, ("router-start",), ("verification",))
+    return Stage(
+        "verify",
+        RUN,
+        VERIFY_SECTION,
+        TROUBLESHOOTING["verify"],
+        ("router-start",),
+        ("verification",),
+    )
 
 
 def _verified(what: str) -> Fact:
@@ -118,15 +135,17 @@ def _engines_restarted(reruns: tuple[Rerun, ...]) -> Fact:
 
 
 LAUNCHED_STAGES = (
-    _package(),
-    _stage("engine-prepare", ENGINE, ("package",), ("launch",)),
-    _stage("engine-check", ENGINE, ("engine-prepare",)),
-    _stage("engine-start", RUN, ("engine-check",), ("engine_identity",)),
-    _stage("attest-capture", ENGINE, ("engine-start",), ("binding", "engine_contract")),
-    _stage("sidecar-start", ENGINE, ("attest-capture",), ("sidecar_identity",)),
-    _stage("finalize-fleet", RUN, ("sidecar-start",)),
-    _stage("profile", RUN, ("finalize-fleet",)),
-    _stage("router-start", RUN, ("profile",), ("router_identity",)),
+    _package(LAUNCHED_PAGE),
+    _stage("engine-prepare", ENGINE, LAUNCHED_PAGE, ("package",), ("launch",)),
+    _stage("engine-check", ENGINE, LAUNCHED_PAGE, ("engine-prepare",)),
+    _stage("engine-start", RUN, LAUNCHED_PAGE, ("engine-check",), ("engine_identity",)),
+    _stage(
+        "attest-capture", ENGINE, LAUNCHED_PAGE, ("engine-start",), ("binding", "engine_contract")
+    ),
+    _stage("sidecar-start", ENGINE, LAUNCHED_PAGE, ("attest-capture",), ("sidecar_identity",)),
+    _stage("finalize-fleet", RUN, LAUNCHED_PAGE, ("sidecar-start",)),
+    _stage("profile", RUN, LAUNCHED_PAGE, ("finalize-fleet",)),
+    _stage("router-start", RUN, LAUNCHED_PAGE, ("profile",), ("router_identity",)),
     _verify(),
 )
 
@@ -158,10 +177,10 @@ LAUNCHED_FACTS = (
 )
 
 DIRECT_STAGES = (
-    _package(),
-    _stage("engine-start", RUN, ("package",), ("engine_identity",)),
-    _stage("profile", RUN, ("engine-start",)),
-    _stage("router-start", RUN, ("profile",), ("router_identity",)),
+    _package(DIRECT_PAGE),
+    _stage("engine-start", RUN, DIRECT_PAGE, ("package",), ("engine_identity",)),
+    _stage("profile", RUN, DIRECT_PAGE, ("engine-start",)),
+    _stage("router-start", RUN, DIRECT_PAGE, ("profile",), ("router_identity",)),
     _verify(),
 )
 

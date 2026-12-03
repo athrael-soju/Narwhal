@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .. import command_results as results
-from ..cli_support import failure, positive_seconds
+from ..cli_support import documentation, failure, positive_seconds
 from ..deployment.kubernetes.fleet import MAX_DEADLINE_SECONDS
 from ..runtime.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
 from . import actions, record
@@ -78,6 +78,7 @@ def add_commands(commands: Any) -> None:
         "redraws the live view of a fleet on SSH hosts. On SSH hosts, the command reaches each "
         "router that the fleet file names through an SSH forward to its host, and calls a "
         "router from --router directly. On Kubernetes, the fleet controller runs each request.",
+        epilog=documentation("reference/cli/fleet.md"),
     )
     verbs = fleet.add_subparsers(dest="action", required=True)
     for name, description in DESCRIPTIONS.items():

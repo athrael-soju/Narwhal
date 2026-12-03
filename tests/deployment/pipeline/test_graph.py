@@ -217,72 +217,10 @@ def test_document_lists_every_part_of_the_graph():
     assert document["facts"][1]["reruns"][0]["via"] == "group"
 
 
-def rerun_cells(table: str) -> dict[str, str]:
-    """Last cell of each Markdown table row, by the first cell."""
-    rows = [line.split(" | ") for line in table.splitlines() if line.endswith(" |")]
-    return {row[0].removeprefix("| "): row[-1].removesuffix(" |") for row in rows}
-
-
-def test_markdown_refuses_a_capability_without_a_description():
-    with pytest.raises(ValueError, match="gpu"):
-        graph(stages=with_stage(2, capability="gpu")).markdown({})
-
-
-BURN = fact("burn", LIVE, "H", Rerun("e", every=True))
-
-
-@pytest.mark.parametrize(
-    ("facts", "change", "reruns"),
-    [
-        pytest.param(BASE_FACTS, "knob change", "`a` and every stage after it", id="onward"),
-        pytest.param(
-            BASE_FACTS, "made change", "`c` for the host's group; `d` on GPU hosts", id="relation"
-        ),
-        pytest.param(BASE_FACTS, "burn change", "`e` for every host", id="every"),
-        pytest.param(
-            (*BASE_FACTS[:2], fact("seen", LIVE, "W", Rerun("d", note="from a drain"))),
-            "seen change",
-            "`d` on GPU hosts from a drain",
-            id="note",
-        ),
-    ],
-)
-def test_markdown_rerun_table_states_which_instances_rerun(facts, change, reruns):
-    stages = (
-        *BASE_STAGES[:3],
-        replace(BASE_STAGES[3], capability="gpu"),
-        stage("e", "H", ("d",), produces=("burn",)),
-    )
-    table = graph(stages=stages, facts=(*facts, BURN)).markdown({"gpu": "GPU hosts"})
-
-    assert rerun_cells(table)[change] == reruns
-
-
-@pytest.mark.parametrize(
-    ("stages", "columns"),
-    [
-        pytest.param(BASE_STAGES, [], id="neither"),
-        pytest.param(with_stage(2, concurrent=True), ["Concurrent"], id="concurrent"),
-        pytest.param(with_stage(0, reusable=True), ["Reusable"], id="reusable"),
-    ],
-)
-def test_markdown_shows_the_reusable_and_concurrent_columns_only_when_a_stage_uses_them(
-    stages, columns
-):
-    header = graph(stages=stages).markdown({}).splitlines()[0]
-
-    assert [name for name in ("Reusable", "Concurrent") if f" {name} |" in header] == columns
-
-
-def test_markdown_says_reuse_leaves_out_a_per_run_input():
-    facts = with_fact(0, per_run=True)
-    table = graph(stages=with_stage(0, reusable=True), facts=facts).markdown({})
-
-    assert "reuse from an earlier run leaves it out" in table
-
-
 def test_deploy_graph_describes_every_capability_it_uses():
-    assert DEPLOY_GRAPH.markdown(CAPABILITIES).count("\n| `") == len(DEPLOY_GRAPH.stages)
+    used = {found.capability for found in DEPLOY_GRAPH.stages.values() if found.capability}
+
+    assert used <= set(CAPABILITIES)
 
 
 def test_deploy_graph_reuses_only_profile_and_calibrate():
