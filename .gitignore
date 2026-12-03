@@ -50,3 +50,6 @@ narwhal-fleet.yaml
 narwhal-fleet-secrets.yaml
 ssh.known_hosts
 local/
+
+# Written by tools/maintenance/cli_reference.py before each site build.
+docs/reference/cli/*.md

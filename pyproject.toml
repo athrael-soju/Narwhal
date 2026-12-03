@@ -136,7 +136,7 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PERF", "RUF", "S", "D", "PT", "TID251"]
-ignore = ["D1"]
+ignore = ["D1", "D401"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "pep257"
