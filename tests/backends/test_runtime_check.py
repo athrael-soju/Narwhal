@@ -1,4 +1,4 @@
-"""Test the in-image runtime probes and how each launcher reads them."""
+"""Test the in-image runtime probes and launcher checks."""
 
 from __future__ import annotations
 

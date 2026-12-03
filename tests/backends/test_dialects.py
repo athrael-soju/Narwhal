@@ -1,4 +1,4 @@
-"""Test how each backend dialect shapes engine requests and reads engine replies."""
+"""Test backend dialect requests and reply parsing."""
 
 from __future__ import annotations
 

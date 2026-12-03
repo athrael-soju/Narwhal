@@ -1,4 +1,4 @@
-"""Test how each backend reads an engine's identity, sequence limit and KV lease."""
+"""Test engine identity, sequence limit and KV lease reads for each backend."""
 
 from __future__ import annotations
 

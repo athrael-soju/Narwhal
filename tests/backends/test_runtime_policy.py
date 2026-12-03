@@ -1,4 +1,4 @@
-"""Test the runtime record rules of each launched backend."""
+"""Test runtime record rules for each launched backend."""
 
 from __future__ import annotations
 

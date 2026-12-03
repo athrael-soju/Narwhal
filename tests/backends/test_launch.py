@@ -1,4 +1,4 @@
-"""Test the serve arguments, engine environment and configuration files of each launcher."""
+"""Test launcher serve arguments, environment and configuration files."""
 
 from __future__ import annotations
 

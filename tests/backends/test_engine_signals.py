@@ -1,4 +1,4 @@
-"""Test how each backend decodes cache events and reads engine metrics."""
+"""Test cache event decoding and engine metrics for each backend."""
 
 from __future__ import annotations
 

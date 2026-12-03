@@ -1,4 +1,4 @@
-"""Test the launch wrappers that run inside each engine's environment."""
+"""Test the engine launch wrappers."""
 
 from __future__ import annotations
 
