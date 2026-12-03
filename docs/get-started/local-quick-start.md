@@ -19,7 +19,7 @@ This page starts four llama.cpp engines and a router on one Linux or WSL2 machin
 narwhal dev demo
 ```
 
-The load has two phases of 30 s each with 8 requests in flight. The first phase asks for long replies, and the second sends long prompts. In a terminal, `demo` shows the live view while the load runs, and the view shows the engines change roles. See [Reading the live view](../observe/live-view.md).
+The load has two phases of 30 s each with 8 requests in flight. The first phase asks for long replies, and the second sends long prompts. In a terminal, `demo` shows the live view while the load runs, and the view shows the engines change roles. For each part of the view, see [Reading the live view](../observe/live-view.md).
 
 `demo` then prints a JSON object with the requests that each phase sent and failed, the role switches and the final split of prefill and decode engines. It exits with status 1 when a request fails.
 
