@@ -22,7 +22,10 @@ import narwhal
 from narwhal.config import SLO, EngineSpec, FleetConfig
 from narwhal.serving.app import create_app
 
-DESCRIPTION = "Check installed entry points, package data and HTTP contracts outside the checkout."
+DESCRIPTION = (
+    "Check the entry points, package data, commands and HTTP contracts of the narwhal-inference "
+    "package installed outside the checkout."
+)
 
 
 async def check_http() -> None:
@@ -338,8 +341,18 @@ def check_cli_failures() -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run every check against the installed package."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
-    parser.add_argument("--expected-version", required=True)
-    parser.add_argument("--source-root", type=Path, required=True)
+    parser.add_argument(
+        "--expected-version",
+        required=True,
+        help="version that the installed distribution must have",
+    )
+    parser.add_argument(
+        "--source-root",
+        type=Path,
+        required=True,
+        help="root of the checkout. The installed package must be outside its src "
+        "directory and hold the same packaged data files",
+    )
     args = parser.parse_args(argv)
     installed = Path(narwhal.__file__).resolve()
     assert not installed.is_relative_to((args.source_root / "src").resolve()), installed

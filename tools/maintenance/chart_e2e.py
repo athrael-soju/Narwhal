@@ -23,23 +23,13 @@ from pathlib import Path
 from typing import Any
 
 DESCRIPTION = (
-    "Run the narwhal chart and the fleet controller on a local kind cluster with no "
-    "GPUs.\n"
-    "\n"
-    "`make chart-e2e` runs this. `--tools` names the directory that `make "
-    "chart-e2e-tools` fills\n"
-    "with kind, kubectl, helm and istioctl. Docker builds the Narwhal image and runs the "
-    "cluster,\n"
-    "which has a control plane and two workers. Each worker advertises a fake GPU and a "
-    "fake RDMA\n"
-    "resource, so the test checks the controller on the stages kind can reach: `access` "
-    "and the\n"
-    "start of `discover`. The serving path runs on two llama.cpp engines on CPUs.\n"
-    "\n"
-    "The test prints one JSON line per check and fails on the first check that does not "
-    "hold. It\n"
-    "removes the cluster, its volumes and the image it built at the end, unless `--keep` "
-    "is given.\n"
+    "Run the narwhal chart and the fleet controller on a local kind cluster with no GPUs. make "
+    "chart-e2e runs this command. Docker builds the Narwhal image and runs the cluster, which has "
+    "a control plane and two workers. Each worker advertises a fake GPU and a fake RDMA resource, "
+    "so the controller runs the stages that kind can reach: access and the start of discover. The "
+    "serving path runs on two llama.cpp engines on CPUs. Print one JSON line for each check and "
+    "stop at the first check that fails. Remove the built image at the end, and the cluster and "
+    "its work directory unless --keep is given."
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -2741,9 +2731,14 @@ def main() -> int:
     """Run every check on a new kind cluster and return the exit status."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
-        "--tools", type=Path, required=True, help="directory with kind, kubectl and helm"
+        "--tools",
+        type=Path,
+        required=True,
+        help="directory that holds kind, kubectl, helm and istioctl",
     )
-    parser.add_argument("--keep", action="store_true", help="keep the cluster for inspection")
+    parser.add_argument(
+        "--keep", action="store_true", help="keep the cluster and its work directory"
+    )
     args = parser.parse_args()
     for name in ("kind", "kubectl", "helm", "istioctl"):
         if not (args.tools / name).is_file():

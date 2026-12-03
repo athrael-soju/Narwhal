@@ -18,7 +18,8 @@ from narwhal.deployment.spec.fleet_resource import patterns as fleet_resource_pa
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 
 DESCRIPTION = (
-    "Write the narwhal chart's generated files: the NarwhalFleet CRD, templates and dashboard."
+    "Write the generated files of the narwhal chart: the NarwhalFleet CRD, two Helm templates and "
+    "the Grafana dashboard."
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -161,7 +162,10 @@ def main(argv: list[str] | None = None) -> int:
     """Write the stale chart files, or report them with --check."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
-        "--check", action="store_true", help="exit 1 when a file differs, and change nothing"
+        "--check",
+        action="store_true",
+        help="print each file that differs from its source and exit 1 when there is one. Writes "
+        "no file",
     )
     args = parser.parse_args(argv)
     paths = stale()

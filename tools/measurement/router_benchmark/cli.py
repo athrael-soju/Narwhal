@@ -41,51 +41,233 @@ def rate_list(text: str) -> list[float]:
 def parser_for() -> argparse.ArgumentParser:
     """Argument parser of the router benchmark."""
     shared = argparse.ArgumentParser(add_help=False)
-    shared.add_argument("--out", required=True, type=Path, help="fresh private output directory")
-    shared.add_argument("--python", default=sys.executable, help="interpreter for every child")
-    shared.add_argument("--cpus", required=True, type=parse_cpu_list, help="CPU list, router first")
-    shared.add_argument("--engines", type=int, default=8)
-    shared.add_argument("--prefill-engines", type=int, default=2)
-    shared.add_argument("--input-tokens", type=int, default=512)
-    shared.add_argument("--output-tokens", type=int, default=256)
-    shared.add_argument("--frames-per-write", type=int, default=1)
-    shared.add_argument("--token-interval", type=float, default=0.02)
-    shared.add_argument("--prefill-seconds", type=float, default=0.005)
-    shared.add_argument("--rates", required=True, type=rate_list, help="ascending offered rps")
-    shared.add_argument("--duration", type=float, default=60.0)
-    shared.add_argument("--warmup", type=float, default=10.0)
-    shared.add_argument("--clients", type=int, default=8)
-    shared.add_argument("--ttft-slo", type=float, default=2.0)
-    shared.add_argument("--tpot-slo", type=float, default=0.1)
-    shared.add_argument("--timeout", type=float, default=120.0)
-    shared.add_argument("--drain-timeout", type=float, default=300.0)
+    shared.add_argument("--out", required=True, type=Path, help="output directory. Must not exist")
+    shared.add_argument(
+        "--python",
+        default=sys.executable,
+        help="Python interpreter of every child process (default: the interpreter of this command)",
+    )
+    shared.add_argument(
+        "--cpus",
+        required=True,
+        type=parse_cpu_list,
+        help="CPU list such as 0-3,8. The first CPU runs the router",
+    )
+    shared.add_argument(
+        "--engines",
+        type=int,
+        default=8,
+        help="number of simulated engines (default: %(default)s)",
+    )
+    shared.add_argument(
+        "--prefill-engines",
+        type=int,
+        default=2,
+        help="number of engines that start in the prefill role (default: %(default)s)",
+    )
+    shared.add_argument(
+        "--input-tokens",
+        type=int,
+        default=512,
+        help="input tokens of each request (default: %(default)s)",
+    )
+    shared.add_argument(
+        "--output-tokens",
+        type=int,
+        default=256,
+        help="output tokens of each request (default: %(default)s)",
+    )
+    shared.add_argument(
+        "--frames-per-write",
+        type=int,
+        default=1,
+        help="number of token frames in each write of an engine to a stream (default: %(default)s)",
+    )
+    shared.add_argument(
+        "--token-interval",
+        type=float,
+        default=0.02,
+        help="seconds between the output tokens of a stream (default: %(default)s)",
+    )
+    shared.add_argument(
+        "--prefill-seconds",
+        type=float,
+        default=0.005,
+        help="seconds that each prefill takes on an engine (default: %(default)s)",
+    )
+    shared.add_argument(
+        "--rates",
+        required=True,
+        type=rate_list,
+        help="comma-separated offered rates in requests per second, in ascending order",
+    )
+    shared.add_argument(
+        "--duration",
+        type=float,
+        default=60.0,
+        help="seconds of load at each rate (default: %(default)s)",
+    )
+    shared.add_argument(
+        "--warmup",
+        type=float,
+        default=10.0,
+        help="seconds of load at the first rate before the sweep. Applies to run and"
+        " compare (default: %(default)s)",
+    )
+    shared.add_argument(
+        "--clients",
+        type=int,
+        default=8,
+        help="number of load client processes (default: %(default)s)",
+    )
+    shared.add_argument(
+        "--ttft-slo",
+        type=float,
+        default=2.0,
+        help="TTFT target of the fleet in seconds (default: %(default)s)",
+    )
+    shared.add_argument(
+        "--tpot-slo",
+        type=float,
+        default=0.1,
+        help="TPOT target of the fleet in seconds (default: %(default)s)",
+    )
+    shared.add_argument(
+        "--timeout",
+        type=float,
+        default=120.0,
+        help="request timeout of the clients in seconds (default: %(default)s)",
+    )
+    shared.add_argument(
+        "--drain-timeout",
+        type=float,
+        default=300.0,
+        help="seconds to wait for the router to drain after each rate (default: %(default)s)",
+    )
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     commands = parser.add_subparsers(dest="command", required=True)
-    run = commands.add_parser("run", parents=[shared], help="sweep one router source")
-    run.add_argument("--router-src", required=True, type=Path)
-    run.add_argument("--label", default="router")
-    compare = commands.add_parser("compare", parents=[shared], help="alternate two sources")
-    compare.add_argument("--base-src", required=True, type=Path)
-    compare.add_argument("--branch-src", required=True, type=Path)
-    compare.add_argument("--base-label", default="base")
-    compare.add_argument("--branch-label", default="branch")
-    compare.add_argument("--runs", type=int, default=3)
-    scale = commands.add_parser(
-        "scale", parents=[shared], help="several routers without a lease on shared engines"
+    described = "Sweep the offered rates against one router source and write the report."
+    run = commands.add_parser("run", parents=[shared], help=described, description=described)
+    run.add_argument(
+        "--router-src",
+        required=True,
+        type=Path,
+        help="source directory that the router imports narwhal from",
     )
-    scale.add_argument("--router-src", required=True, type=Path)
-    scale.add_argument("--routers", type=int, required=True)
-    scale.add_argument("--label", default="scale")
-    offer = commands.add_parser("client", help="one load client process")
-    offer.add_argument("--base", required=True)
-    offer.add_argument("--input-tokens", type=int, required=True)
-    offer.add_argument("--output-tokens", type=int, required=True)
-    offer.add_argument("--rate", type=float, required=True)
-    offer.add_argument("--requests", type=int, required=True)
-    offer.add_argument("--clients", type=int, required=True)
-    offer.add_argument("--index", type=int, required=True)
-    offer.add_argument("--timeout", type=float, required=True)
-    offer.add_argument("--out", type=Path, required=True)
+    run.add_argument(
+        "--label",
+        default="router",
+        help="label of the run in the manifest and the report (default: %(default)s)",
+    )
+    described = "Run the base and branch router sources alternately and write the comparison."
+    compare = commands.add_parser(
+        "compare", parents=[shared], help=described, description=described
+    )
+    compare.add_argument(
+        "--base-src",
+        required=True,
+        type=Path,
+        help="source directory of the base router",
+    )
+    compare.add_argument(
+        "--branch-src",
+        required=True,
+        type=Path,
+        help="source directory of the branch router",
+    )
+    compare.add_argument(
+        "--base-label",
+        default="base",
+        help="label of the base runs (default: %(default)s)",
+    )
+    compare.add_argument(
+        "--branch-label",
+        default="branch",
+        help="label of the branch runs (default: %(default)s)",
+    )
+    compare.add_argument(
+        "--runs",
+        type=int,
+        default=3,
+        help="number of rounds. Each round runs both sources (default: %(default)s)",
+    )
+    described = (
+        "Sweep the offered rates against several routers without a lease that share the same "
+        "engines, and write the report."
+    )
+    scale = commands.add_parser("scale", parents=[shared], help=described, description=described)
+    scale.add_argument(
+        "--router-src",
+        required=True,
+        type=Path,
+        help="source directory that the routers import narwhal from",
+    )
+    scale.add_argument(
+        "--routers",
+        type=int,
+        required=True,
+        help="number of routers",
+    )
+    scale.add_argument(
+        "--label",
+        default="scale",
+        help="label of the run in the manifest and the report (default: %(default)s)",
+    )
+    described = "Run one load client process."
+    offer = commands.add_parser("client", help=described, description=described)
+    offer.add_argument(
+        "--base",
+        required=True,
+        help="URL of the router",
+    )
+    offer.add_argument(
+        "--input-tokens",
+        type=int,
+        required=True,
+        help="input tokens of each request",
+    )
+    offer.add_argument(
+        "--output-tokens",
+        type=int,
+        required=True,
+        help="output tokens of each request",
+    )
+    offer.add_argument(
+        "--rate",
+        type=float,
+        required=True,
+        help="offered rate of all clients together, in requests per second",
+    )
+    offer.add_argument(
+        "--requests",
+        type=int,
+        required=True,
+        help="number of requests of all clients together",
+    )
+    offer.add_argument(
+        "--clients",
+        type=int,
+        required=True,
+        help="number of client processes",
+    )
+    offer.add_argument(
+        "--index",
+        type=int,
+        required=True,
+        help="index of this client among the clients, from 0",
+    )
+    offer.add_argument(
+        "--timeout",
+        type=float,
+        required=True,
+        help="request timeout in seconds",
+    )
+    offer.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="JSONL file that receives one row for each request",
+    )
     return parser
 
 

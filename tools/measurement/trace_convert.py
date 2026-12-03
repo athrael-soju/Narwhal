@@ -14,7 +14,8 @@ from datetime import datetime
 from pathlib import Path
 
 DESCRIPTION = (
-    "Convert public LLM inference traces to `mooncake_trace` files for timestamped replay."
+    "Convert a public LLM inference trace to a mooncake_trace file for timestamped replay and "
+    "print the conversion summary as JSON."
 )
 
 FORMATS = ("azure", "burstgpt", "mooncake")
@@ -197,24 +198,31 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("--format", required=True, choices=FORMATS, help="source trace format")
     parser.add_argument("--input", required=True, type=Path, help="source trace file")
-    parser.add_argument("--out", required=True, type=Path, help="new mooncake_trace JSONL file")
+    parser.add_argument(
+        "--out", required=True, type=Path, help="mooncake_trace JSONL file to write. Must not exist"
+    )
     parser.add_argument(
         "--time-scale",
         type=float,
         default=1.0,
-        help="factor that divides every arrival gap and multiplies the offered rate",
+        help="factor that divides every arrival gap and multiplies the offered rate "
+        "(default: %(default)s)",
     )
     parser.add_argument(
         "--start-s",
         type=float,
         default=0.0,
-        help="clip start, in source seconds after the earliest request",
+        help="clip start in source seconds after the earliest request (default: %(default)s)",
     )
-    parser.add_argument("--duration-s", type=float, help="clip length, in source seconds")
+    parser.add_argument(
+        "--duration-s",
+        type=float,
+        help="clip length in source seconds (default: to the end of the trace)",
+    )
     parser.add_argument(
         "--max-total-tokens",
         type=int,
-        help="skip requests whose input and output tokens together exceed this count",
+        help="highest sum of input and output tokens of a request. Requests above it are skipped",
     )
     args = parser.parse_args(argv)
     try:

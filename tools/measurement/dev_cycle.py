@@ -22,7 +22,10 @@ from narwhal.dev import lifecycle
 from narwhal.files import digest as file_digest
 from narwhal.provenance import stamp
 
-DESCRIPTION = "Replay the template's workloads through a verified four-engine development fleet."
+DESCRIPTION = (
+    "Replay the role cycle of the fleet template through a four-engine development fleet and "
+    "print a verdict on the role changes."
+)
 
 
 def plan(root: Path) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -176,10 +179,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Check the fleet against the replay template, run the role cycle and print the result."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
-        "--run", type=Path, default=Path("runs/dev"), help="the fleet's run directory"
+        "--run",
+        type=Path,
+        default=Path("runs/dev"),
+        help="run directory of the fleet (default: %(default)s)",
     )
-    parser.add_argument("--out", type=Path, help="Fresh directory for the replay records")
-    parser.add_argument("--dry-run", action="store_true", help="Check and print the saved recipe")
+    parser.add_argument(
+        "--out",
+        type=Path,
+        help="new directory for the replay records (default: cycle-<id> in the run directory)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="check the fleet against the template, print the saved recipe and exit",
+    )
     args = parser.parse_args(argv)
     root = args.run.expanduser().resolve()
     out = (args.out or root / f"cycle-{uuid.uuid4().hex[:12]}").resolve()

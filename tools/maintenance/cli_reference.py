@@ -4,17 +4,29 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import ipaddress
+import json
 import os
 import re
+import sys
+import tomllib
 import typing
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
+for entry in (ROOT, ROOT / "src"):
+    if str(entry) not in sys.path:
+        sys.path.insert(0, str(entry))
+
+from tools.maintenance.cli_reference_pages import PAGES, Command, Page
+
+__all__ = ["PAGES", "Command", "Page", "Row", "Section", "load", "main", "render", "sections"]
+
 DESCRIPTION = "Write the CLI reference pages under docs/ from the argparse parsers."
 
-ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 SCRIPT = "tools/maintenance/cli_reference.py"
 USAGE_COLUMNS = 100
@@ -25,34 +37,30 @@ TYPE_NAMES: dict[object, str] = {
     float: "float",
     bool: "boolean",
     Path: "path",
+    ipaddress.ip_address: "IP address",
 }
+# A longer list of choices goes below the table.
+INLINE_CHOICES = 4
+# Parsers read their defaults from these variables when they are built.
+ENVIRONMENT_PREFIX = "NARWHAL_"
+BACKENDS_GROUP = "narwhal.backends"
 STATED_DEFAULT = re.compile(r"\s*\(default: ([^()]*)\)\s*$")
-OPTION_NAME = re.compile(r"(?<![\w`-])--[a-z][\w-]*")
+OPTION_NAME = re.compile(r"(?<![\w`-])(--[a-z][\w-]*)(?: (\w[\w-]*))?")
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+IDENTIFIER = re.compile(r"[_.\d:/]")
 
-
-@dataclass(frozen=True)
-class Page:
-    """Hand-written parts of one reference page and the parser that fills it."""
-
-    path: str
-    command: str
-    parser: str
-    description: str
-    intro: str
-    subcommand: tuple[str, ...] = ()
-    only: tuple[str, ...] = ()
-    rules: tuple[tuple[str, str], ...] = ()
+Choices = Mapping[str, frozenset[str]]
 
 
 @dataclass(frozen=True)
 class Row:
-    """Table row of one argument."""
+    """Table row of one argument, with the note that follows its table."""
 
     option: str
     type: str
     default: str
     description: str
+    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -63,120 +71,144 @@ class Section:
     sentence: str
     usage: str
     rows: tuple[Row, ...]
+    leaf: bool = True
 
 
-# `parser` names a function that returns the parser, as module:function. `subcommand` is the path
-# from that parser to the command of the page. `only` limits the page to those subcommands.
-# `rules` pairs a subcommand with the rules that its parser cannot show, one sentence each.
-PAGES: tuple[Page, ...] = (
-    Page(
-        path="reference/cli/dev.md",
-        command="narwhal dev",
-        parser="narwhal.command:build_parser",
-        subcommand=("dev",),
-        description="Every command and option of narwhal dev, with types and defaults.",
-        intro=(
-            "`narwhal dev` exercises a fleet that `narwhal deploy run --target local` runs on "
-            "this workstation, with three commands: `ask`, `watch` and `demo`. This page is the "
-            "option reference. For a first run, see "
-            "[Local quick start](../../get-started/local-quick-start.md)."
-        ),
-        rules=(
-            (
-                "ask",
-                "`ask` needs a prompt or `--repeat`. `--repeat`, `--concurrency` and "
-                "`--max-tokens` are positive.",
-            ),
-            ("watch", "`--interval` is positive."),
-            (
-                "demo",
-                "`--concurrency`, `--phase-seconds` and `--interval` are positive. `demo` rejects "
-                "`--model-name`, `--accelerator`, `--engine-count` and `--port-base` when the run "
-                "directory already holds a fleet file.",
-            ),
-        ),
-    ),
-)
+def load(page: Page) -> list[argparse.ArgumentParser]:
+    """Parsers of the commands that a page documents, built without NARWHAL_ variables."""
+    found = []
+    with _environment({}, lambda name: name.startswith(ENVIRONMENT_PREFIX)):
+        for command in page.commands:
+            module, _, function = command.parser.partition(":")
+            parser: argparse.ArgumentParser = getattr(importlib.import_module(module), function)()
+            for name in command.subcommand:
+                parser = _subparsers(parser)[name]
+            found.append(parser)
+    return found
 
 
-def load(page: Page) -> argparse.ArgumentParser:
-    """Parser of the command that a page documents."""
-    module, _, function = page.parser.partition(":")
-    parser: argparse.ArgumentParser = getattr(importlib.import_module(module), function)()
-    for name in page.subcommand:
-        parser = _subparsers(parser)[name]
-    return parser
-
-
-def rows(parser: argparse.ArgumentParser) -> tuple[Row, ...]:
-    """Table rows of a parser's own arguments, in the order the parser declares them."""
-    return tuple(
-        Row(_option(action), _type(action), *_default_and_description(action, parser.prog))
+def sections(
+    parser: argparse.ArgumentParser, only: Sequence[str] = (), choices: Choices | None = None
+) -> list[Section]:
+    """Sections of a parser and of every subcommand below it, in declaration order."""
+    choices = _choices(parser) if choices is None else choices
+    children = _subparsers(parser)
+    own = tuple(
+        _row(action, parser.prog, choices)
         for action in parser._actions
         if not isinstance(action, argparse._HelpAction | argparse._SubParsersAction)
         and action.help is not argparse.SUPPRESS
     )
-
-
-def sections(parser: argparse.ArgumentParser, only: Sequence[str] = ()) -> list[Section]:
-    """Sections of a parser and of every subcommand below it, in declaration order."""
-    children = _subparsers(parser)
-    own = rows(parser)
     found = []
     if own or not children:
-        found.append(Section(parser.prog, _sentence(parser.description), _usage(parser), own))
+        sentence = _sentence(parser.description, choices)
+        found.append(Section(parser.prog, sentence, _usage(parser), own, not children))
     for name, child in children.items():
         if not only or name in only:
-            found.extend(sections(child))
+            found.extend(sections(child, (), choices))
     return found
 
 
-def render(page: Page, parser: argparse.ArgumentParser) -> str:
+def render(page: Page, parsers: Sequence[argparse.ArgumentParser]) -> str:
     """Markdown text of a page."""
-    _rename(parser, page.command)
-    found = sections(parser, page.only)
-    leaves = [section for section in found if section.command != page.command]
-    shared = tuple(
-        row
-        for row in (leaves[0].rows if len(leaves) > 1 else ())
-        if all(row in section.rows for section in leaves)
-    )
-    rules = dict(page.rules)
     parts = [
-        f"---\n# Generated by {SCRIPT}. Do not edit.\ndescription: {page.description}\n---",
-        f"# `{page.command}`",
+        f"---\n# Generated by {SCRIPT}. Do not edit.\n"
+        f"description: {json.dumps(page.description)}\n---",
+        f"# {page.title}",
         page.intro,
     ]
-    if shared:
-        parts += [
-            "## Shared options",
-            f"Every `{page.command}` subcommand takes these options:",
-            _table(shared),
-        ]
-    for section in found:
-        top = section.command == page.command
-        parts.append("## Options" if top else f"## `{section.command}`")
-        if section.sentence and not top:
-            parts.append(section.sentence)
-        parts.append(f"```text\n{section.usage}\n```")
-        remaining = tuple(row for row in section.rows if row not in shared)
-        if remaining:
-            parts.append(_table(remaining))
-        rule = rules.get(section.command.removeprefix(page.command).strip())
-        if rule:
-            parts.append(rule)
+    alone = len(page.commands) == 1
+    for command, parser in zip(page.commands, parsers, strict=True):
+        parts += _command(command, parser, alone)
+    for heading, text in page.sections:
+        parts += [f"## {heading}", text]
     return "\n\n".join(parts) + "\n"
 
 
 def main() -> int:
     """Write every page under docs/."""
     argparse.ArgumentParser(description=DESCRIPTION).parse_args()
+    _check_backends()
     for page in PAGES:
         target = DOCS / page.path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(render(page, load(page)), encoding="utf-8")
         print(f"docs/{page.path}")
     return 0
+
+
+def _check_backends() -> None:
+    # narwhal-engine builds two subcommands from the installed backends, so the page is the same
+    # on every machine only when exactly the shipped backends are installed.
+    from narwhal import backends
+
+    with (ROOT / "pyproject.toml").open("rb") as file:
+        shipped = sorted(tomllib.load(file)["project"]["entry-points"][BACKENDS_GROUP])
+    if backends.names() != shipped:
+        raise SystemExit(
+            f"installed engine backends are {', '.join(backends.names()) or 'none'}, and "
+            f"pyproject.toml ships {', '.join(shipped)}; reinstall the package"
+        )
+
+
+def _command(command: Command, parser: argparse.ArgumentParser, alone: bool) -> list[str]:
+    _rename(parser, command.name)
+    found = sections(parser, command.only)
+    rules = dict(command.rules)
+    top = next((section for section in found if section.command == command.name), None)
+    below = [section for section in found if section is not top]
+    leaves = [section for section in below if section.leaf]
+    shared = tuple(
+        row
+        for row in (leaves[0].rows if len(leaves) > 1 else ())
+        if all(row in section.rows for section in leaves)
+    )
+    level = "##" if alone else "###"
+    parts = []
+    if not alone:
+        parts.append(f"## `{command.name}`")
+        parts += [text for text in (_sentence(parser.description, _choices(parser)),) if text]
+        parts += [command.intro] if command.intro else []
+    if top:
+        parts += ["## Options"] if alone else []
+        parts += _body(top, top.rows, rules.get(""))
+    elif rules.get(""):
+        parts.append(rules[""])
+    if shared:
+        names = [section.command.removeprefix(command.name).strip() for section in leaves]
+        every = not command.only and len(leaves) == len(below) and not any(map(_nested, names))
+        subject = f"Every `{command.name}` subcommand takes" if every else f"{_and(names)} take"
+        parts += ["## Shared options"] if alone else []
+        parts += [f"{subject} these options:", *_tables(shared)]
+    for section in below:
+        name = section.command.removeprefix(command.name).strip()
+        own = tuple(row for row in section.rows if not (section.leaf and row in shared))
+        parts += [f"{level} `{section.command}`", *filter(None, [section.sentence])]
+        parts += _body(section, own, rules.get(name))
+    return parts
+
+
+def _body(section: Section, found: Sequence[Row], rule: str | None) -> list[str]:
+    return [f"```text\n{section.usage}\n```", *_tables(found), *filter(None, [rule])]
+
+
+def _tables(found: Sequence[Row]) -> list[str]:
+    if not found:
+        return []
+    lines = [
+        "|" + "".join(f" {cell} |" if cell else " |" for cell in cells)
+        for cells in ((row.option, row.type, row.default, row.description) for row in found)
+    ]
+    return ["\n".join([HEADER, *lines]), *(row.note for row in found if row.note)]
+
+
+def _nested(name: str) -> bool:
+    return " " in name
+
+
+def _and(names: Sequence[str]) -> str:
+    quoted = [_code(name) for name in names]
+    return " and ".join(filter(None, [", ".join(quoted[:-1]), quoted[-1]]))
 
 
 def _subparsers(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
@@ -189,6 +221,19 @@ def _subparsers(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentP
     return found
 
 
+def _choices(parser: argparse.ArgumentParser) -> Choices:
+    found: dict[str, set[str]] = {}
+    pending = [parser]
+    while pending:
+        current = pending.pop()
+        pending += _subparsers(current).values()
+        for action in current._actions:
+            if action.choices is not None and not isinstance(action, argparse._SubParsersAction):
+                for name in action.option_strings:
+                    found.setdefault(name, set()).update(map(str, action.choices))
+    return {name: frozenset(values) for name, values in found.items()}
+
+
 def _rename(parser: argparse.ArgumentParser, command: str) -> None:
     # A parser built without prog= takes the name of the running script.
     old = parser.prog
@@ -198,47 +243,95 @@ def _rename(parser: argparse.ArgumentParser, command: str) -> None:
 
 
 @contextmanager
-def _fixed_terminal() -> Iterator[None]:
-    # argparse wraps usage at COLUMNS and, from Python 3.14, colours it unless NO_COLOR is set.
-    fixed = {"COLUMNS": str(USAGE_COLUMNS), "NO_COLOR": "1"}
-    cleared = ("FORCE_COLOR", "PYTHON_COLORS")
-    saved = {name: os.environ.get(name) for name in (*fixed, *cleared)}
+def _environment(fixed: Mapping[str, str], cleared: typing.Callable[[str], bool]) -> Iterator[None]:
+    saved = dict(os.environ)
+    for name in [name for name in os.environ if cleared(name)]:
+        del os.environ[name]
     os.environ.update(fixed)
-    for name in cleared:
-        os.environ.pop(name, None)
     try:
         yield
     finally:
-        for name, value in saved.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
+        os.environ.clear()
+        os.environ.update(saved)
 
 
 def _usage(parser: argparse.ArgumentParser) -> str:
-    with _fixed_terminal():
+    # argparse wraps usage at COLUMNS and, from Python 3.14, colours it unless NO_COLOR is set.
+    fixed = {"COLUMNS": str(USAGE_COLUMNS), "NO_COLOR": "1"}
+    with _environment(fixed, lambda name: name in ("FORCE_COLOR", "PYTHON_COLORS")):
         usage = parser.format_usage()
     prefix = "usage: "
     lines = usage.removeprefix(prefix).rstrip().splitlines()
     return "\n".join(line.removeprefix(" " * len(prefix)).rstrip() for line in lines)
 
 
-def _sentence(description: str | None) -> str:
+def _sentence(description: str | None, choices: Choices) -> str:
     text = " ".join((description or "").split())
     if not text:
         return ""
     first = SENTENCE_END.split(text)[0]
-    return _prose(first if first[-1] in ".!?" else first + ".")
+    return _prose(first if first[-1] in ".!?" else first + ".", choices)
 
 
-def _prose(text: str) -> str:
-    text = OPTION_NAME.sub(lambda match: f"`{match[0]}`", " ".join(text.split()))
-    return text.replace("|", "\\|")
+def _prose(text: str, choices: Choices) -> str:
+    def mark(match: re.Match[str]) -> str:
+        option, value = match[1], match[2]
+        if value is None:
+            return _code(option)
+        if value in choices.get(option, ()):
+            return _code(f"{option} {value}")
+        return f"{_code(option)} {value}"
+
+    return OPTION_NAME.sub(mark, " ".join(text.split())).replace("|", "\\|")
 
 
 def _code(text: str) -> str:
     return "`" + text.replace("|", "\\|") + "`"
+
+
+def _capitalised(text: str, literals: Sequence[str]) -> str:
+    first = text.split(" ", 1)[0].rstrip(",.:;")
+    commands = {command.name for page in PAGES for command in page.commands}
+    if first.startswith("-") or IDENTIFIER.search(first) or first in {*literals, *commands}:
+        return text
+    return text[0].upper() + text[1:]
+
+
+def _row(action: argparse.Action, prog: str, choices: Choices) -> Row:
+    listed = [str(choice) for choice in action.choices or ()]
+    value = action.default
+    unset = (
+        value is None
+        or value is argparse.SUPPRESS
+        or (action.nargs == 0 and value is False)
+        or (isinstance(value, str | list | tuple) and not value)
+    )
+    default = "" if unset else _code(_literal(value))
+    values = {
+        name: getattr(item, "__name__", item)
+        for name, item in vars(action).items()
+        if item is not argparse.SUPPRESS
+    }
+    values["prog"] = prog
+    if listed:
+        values["choices"] = ", ".join(listed)
+    if not unset:
+        values["default"] = _literal(value)
+    text = " ".join(((action.help or "") % values).split())
+    stated = STATED_DEFAULT.search(text)
+    if stated:
+        text = text[: stated.start()]
+        default = default or _prose(stated[1], choices)
+    if text:
+        text = _capitalised(text, listed)
+        text += "" if text[-1] in ".!?" else "."
+    if action.required and action.option_strings:
+        text = f"{text} Required.".strip()
+    name = _option(action)
+    note = ""
+    if len(listed) > INLINE_CHOICES:
+        note = f"{name.split(', ')[-1]} is one of {_and(listed)}."
+    return Row(name, _type(action, listed), default, _prose(text, choices), note)
 
 
 def _option(action: argparse.Action) -> str:
@@ -248,22 +341,30 @@ def _option(action: argparse.Action) -> str:
     return _code(metavar or action.dest)
 
 
-def _type(action: argparse.Action) -> str:
-    if action.choices is not None:
-        values = [_code(str(choice)) for choice in action.choices]
-        return " or ".join(filter(None, [", ".join(values[:-1]), values[-1]]))
+def _type(action: argparse.Action, listed: Sequence[str]) -> str:
     if action.nargs == 0:
         return "flag"
-    kind: object = action.type or str
-    if not isinstance(kind, type) and callable(kind):
-        with suppress(NameError, TypeError):
-            kind = typing.get_type_hints(kind).get("return", kind)
-    name = TYPE_NAMES.get(kind) or str(getattr(kind, "__name__", "string"))
+    if listed and len(listed) <= INLINE_CHOICES:
+        name, word = " or ".join(_and(listed).rsplit(" and ", 1)), False
+    else:
+        name, word = _type_word(action)
     if action.nargs in ("*", "+", argparse.REMAINDER) or isinstance(action.nargs, int):
-        return f"list of {name}s"
+        return f"list of {name}s" if word else f"list of {name}"
     if isinstance(action, argparse._AppendAction):
         return f"{name}, repeatable"
     return name
+
+
+def _type_word(action: argparse.Action) -> tuple[str, bool]:
+    kind: object = action.type or str
+    if kind not in TYPE_NAMES and not isinstance(kind, type) and callable(kind):
+        with suppress(NameError, TypeError):
+            kind = typing.get_type_hints(kind).get("return", kind)
+    if kind in TYPE_NAMES:
+        return TYPE_NAMES[kind], True
+    if isinstance(action.metavar, str):
+        return _code(action.metavar), False
+    return str(getattr(kind, "__name__", "string")).strip("_").replace("_", " "), True
 
 
 def _literal(value: object) -> str:
@@ -276,41 +377,6 @@ def _literal(value: object) -> str:
         if text.startswith(base):
             return name + text[len(base) :]
     return text
-
-
-def _default_and_description(action: argparse.Action, prog: str) -> tuple[str, str]:
-    value = action.default
-    unset = value is None or value is argparse.SUPPRESS or (action.nargs == 0 and value is False)
-    default = "" if unset else _code(_literal(value))
-    values = {
-        name: getattr(item, "__name__", item)
-        for name, item in vars(action).items()
-        if item is not argparse.SUPPRESS
-    }
-    values["prog"] = prog
-    if action.choices is not None:
-        values["choices"] = ", ".join(map(str, action.choices))
-    if not unset:
-        values["default"] = _literal(value)
-    text = " ".join(((action.help or "") % values).split())
-    stated = STATED_DEFAULT.search(text)
-    if stated:
-        text = text[: stated.start()]
-        default = default or _prose(stated[1])
-    if text:
-        text = text[0].upper() + text[1:]
-        text += "" if text[-1] in ".!?" else "."
-    if action.required and action.option_strings:
-        text = f"{text} Required.".strip()
-    return default, _prose(text)
-
-
-def _table(found: Sequence[Row]) -> str:
-    lines = [
-        "|" + "".join(f" {cell} |" if cell else " |" for cell in cells)
-        for cells in ((row.option, row.type, row.default, row.description) for row in found)
-    ]
-    return "\n".join([HEADER, *lines])
 
 
 if __name__ == "__main__":

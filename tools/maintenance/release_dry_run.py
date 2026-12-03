@@ -19,7 +19,8 @@ from collections.abc import Sequence
 from pathlib import Path
 
 DESCRIPTION = (
-    "Rehearse the release's image, chart and manifest publishing against a loopback registry."
+    "Rehearse the image, chart and manifest publishing of a release against a loopback registry "
+    "with no network access. Print one JSON line for each check."
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -327,14 +328,31 @@ def dry_run(
 def main() -> None:
     """Run the release rehearsal."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
-    parser.add_argument("--tools", type=Path, required=True, help="directory of cosign, syft, helm")
-    parser.add_argument("--version", default=None, help="chart version (pyproject.toml's)")
-    parser.add_argument("--docker", default="docker")
     parser.add_argument(
-        "--registry", metavar="ADDRESS", help="push to this loopback registry, localhost:<port>"
+        "--tools", type=Path, required=True, help="directory that holds cosign, syft and helm"
     )
     parser.add_argument(
-        "--keep", type=Path, metavar="DIR", help="copy the manifest, its bundle and key here"
+        "--version",
+        default=None,
+        help="version of the images and charts (default: the version in pyproject.toml)",
+    )
+    parser.add_argument(
+        "--docker",
+        default="docker",
+        help="Docker command (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--registry",
+        metavar="ADDRESS",
+        help="loopback registry address, as localhost:<port> or 127.0.0.1:<port> (default: a "
+        "registry container that the rehearsal starts)",
+    )
+    parser.add_argument(
+        "--keep",
+        type=Path,
+        metavar="DIR",
+        help="directory that receives a copy of the manifest, its signature bundle and the public "
+        "key",
     )
     args = parser.parse_args()
     version = release_artifacts.checked_version(args.version or project_version())

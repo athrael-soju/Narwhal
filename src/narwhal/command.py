@@ -32,14 +32,18 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Installed commands:\n"
-            "  narwhal          Deploy and act on a fleet, exercise a workstation's fleet, "
-            "validate router fleet files and collect diagnostics\n"
-            "  narwhal-engine   Prepare and launch checked engine processes\n"
-            "  narwhal-check    Run deployment preflight gates\n"
-            "  narwhal-attest   Serve engine identity and attestation for one engine\n"
-            "  narwhal-serve    Run a Narwhal router\n"
-            "  narwhal-profile  Measure engine service curves and write router profiles\n"
-            "  narwhal-witness  Hold the lease a router pair on SSH hosts elects through"
+            "  narwhal          Deploy a fleet to SSH hosts, a Kubernetes cluster or this "
+            "workstation\n"
+            "  narwhal-engine   Inspect an engine host, write and check the launch directory of "
+            "an engine, and start, probe and stop engines\n"
+            "  narwhal-check    Run the preflight gates on the running engines of a fleet and on "
+            "their measured profiles\n"
+            "  narwhal-attest   Serve the attestation of one engine process, with its process "
+            "start, cache residency, HCA counter and metrics routes\n"
+            "  narwhal-serve    Run a router over the engines of a router fleet file\n"
+            "  narwhal-profile  Measure the prefill and decode curves of running engines and "
+            "write a profile for each to the profiles.path of the fleet config\n"
+            "  narwhal-witness  Serve the lease through which a pair of routers elects its primary"
         ),
     )
     add_version_argument(parser)
