@@ -1,4 +1,4 @@
-"""Test reconciling client rows, router journal and router counters."""
+"""Test the reconciliation of client rows, router journal and router counters."""
 
 from __future__ import annotations
 
