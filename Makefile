@@ -51,7 +51,7 @@ help:
 	  '  docs-serve   Preview docs at http://127.0.0.1:8000/Narwhal/' \
 	  '  docs-build   Build documentation in strict mode' \
 	  '  chart-tools  Install the pinned helm and kubeconform into local/bin' \
-	  '  chart-check  Fetch the schemas that validate the Helm chart' \
+	  '  chart-check  Lint, render and validate the Helm chart' \
 	  '  chart-e2e    Run the chart and the fleet controller on kind, and fail over its routers' \
 	  '  release-tools    Install the pinned helm, cosign and syft into local/bin' \
 	  '  release-dry-run  Publish both images, the chart and the manifest to a throwaway local registry and verify them' \
@@ -64,6 +64,8 @@ help:
 	  '  TEST_ARGS      pytest options for test only (empty)' \
 	  '  UNIT_JOBS      Worker processes for unit (4)' \
 	  '  DOCS_PORT      Loopback preview port for docs-serve (8000)' \
+	  '  HELM           helm for chart-check (local/bin/helm)' \
+	  '  KUBECONFORM    kubeconform for chart-check (local/bin/kubeconform)' \
 	  '  RELEASE_TOOLS  Directory of helm, cosign and syft for release-dry-run (local/bin)'
 
 test: $(BOOTSTRAP)
@@ -138,6 +140,9 @@ chart-tools:
 chart-check: $(BOOTSTRAP) chart-tools
 	$(VENV_PYTHON) tools/maintenance/operator_schemas.py $(CHART_SCHEMAS)
 	$(VENV_PYTHON) tools/maintenance/gateway_crds.py $(CHART_SCHEMAS)
+	$(VENV_PYTHON) tools/maintenance/chart_check.py --chart $(CHART) --schemas $(CHART_SCHEMAS) \
+	  --out $(CHART_OUT) --helm $(HELM) --kubeconform $(KUBECONFORM) \
+	  --kube-version $(CHART_KUBE_VERSION)
 
 chart-e2e-tools:
 	$(PYTHON) tools/maintenance/chart_tools.py --e2e $(CHART_TOOLS)
