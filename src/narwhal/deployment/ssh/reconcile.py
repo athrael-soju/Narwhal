@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from itertools import pairwise
 from typing import Any
 
-from narwhal.observability.metrics import exposition
+from narwhal.observability.metrics import families
 
 
 def metric_values(content: str) -> dict[str, float]:
@@ -24,7 +24,7 @@ def metric_values(content: str) -> dict[str, float]:
         "narwhal_event_loop_busy_seconds_total",
     }
     values: defaultdict[str, float] = defaultdict(float)
-    for sample in exposition.parse(content):
+    for sample in families.samples(content):
         if sample.name in names:
             values[sample.name] += sample.value
     return dict(values)

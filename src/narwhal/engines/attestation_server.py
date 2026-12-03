@@ -13,7 +13,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,6 +23,7 @@ import httpx
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
+from prometheus_client.core import Metric
 
 from narwhal import processes
 
@@ -31,7 +32,7 @@ from ..backends import load as load_backend
 from ..backends import names as backend_names
 from ..cli_support import add_version_argument
 from ..observability import restarts
-from ..observability.metrics.exposition import CONTENT_TYPE
+from ..observability.metrics.families import CONTENT_TYPE, add_metrics_route
 from ..observability.restarts import render_restarts
 from .attestation import (
     ATTESTATION_PATH,
@@ -186,12 +187,12 @@ def build_app(
                     status_code=503, detail=f"engine process unreadable: {exc}"
                 ) from exc
 
-    @app.get("/metrics", summary="The restart counts of this sidecar and its engine pod")
-    async def metrics() -> Response:
+    async def metrics() -> Iterator[Metric]:
         counts = await asyncio.to_thread(supervised) if supervised is not None else {}
         pod = await asyncio.to_thread(kubelet) if kubelet is not None else None
-        text = "".join(line + "\n" for line in render_restarts(counts, pod))
-        return Response(content=text, media_type=CONTENT_TYPE)
+        return render_restarts(counts, pod)
+
+    add_metrics_route(app, metrics)
 
     if metrics_path is not None:
 

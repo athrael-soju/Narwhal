@@ -5,7 +5,11 @@ from __future__ import annotations
 import os
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+
+from prometheus_client.core import Metric
+
+from .metrics.families import gauge
 
 CONTAINER_ENV = "NARWHAL_SUPERVISOR_CONTAINER"
 CACHE_S = 15.0
@@ -72,21 +76,18 @@ def supervisor(process: str) -> Cached | None:
     return Cached(read)
 
 
-def render_restarts(supervised: dict[str, int], kubelet: dict[str, int] | None = None) -> list[str]:
+def render_restarts(
+    supervised: dict[str, int], kubelet: dict[str, int] | None = None
+) -> Iterator[Metric]:
     """`narwhal_supervisor_restarts` by process and `narwhal_kubelet_restarts` by container."""
-    from .metrics.exposition import metric_lines
-
-    out = metric_lines(
+    yield gauge(
         "narwhal_supervisor_restarts",
         "Times Docker's restart policy restarted this process's container since it was created",
-        "gauge",
         [({"process": name}, count) for name, count in sorted(supervised.items())],
     )
     if kubelet is not None:
-        out += metric_lines(
+        yield gauge(
             "narwhal_kubelet_restarts",
             "The kubelet's restart count of each container of this engine pod",
-            "gauge",
             [({"container": name}, count) for name, count in sorted(kubelet.items())],
         )
-    return out

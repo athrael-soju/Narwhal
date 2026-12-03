@@ -14,13 +14,14 @@ import httpx
 from fastapi import Depends, FastAPI
 from fastapi import Request as HTTPRequest
 from fastapi.responses import JSONResponse, Response
+from prometheus_client.core import Metric
 
 from .. import __version__
 from ..config import FleetConfig
 from ..observability import restarts
 from ..observability.journal import RunJournal
 from ..observability.metrics.deployment import read_status, render_deployment
-from ..observability.metrics.exposition import CONTENT_TYPE
+from ..observability.metrics.families import add_metrics_route
 from ..observability.metrics.render import render
 from ..observability.targets import scrape_targets
 from ..runtime import state as handoff_state
@@ -325,24 +326,22 @@ def create_app(
     status_path = Path(deployment_status) if deployment_status is not None else None
     restart_count = restarts.supervisor("router")
 
-    @app.get("/metrics", summary="Prometheus counters and latency histograms")
-    async def metrics() -> Response:
-        extra = render_deployment(read_status(status_path)) if status_path is not None else []
-        if restart_count is not None:
-            extra += restarts.render_restarts(await asyncio.to_thread(restart_count))
-        return Response(
-            content=render(
+    async def metrics() -> list[Metric]:
+        found = list(
+            render(
                 router.state(),
-                router.ttft,
-                router.tpot,
-                router.seat,
-                router.queue_wait,
+                router.histograms,
                 router.monitor.requests_sent,
                 adopted=router.adopted,
             )
-            + "".join(line + "\n" for line in extra),
-            media_type=CONTENT_TYPE,
         )
+        if status_path is not None:
+            found += render_deployment(read_status(status_path))
+        if restart_count is not None:
+            found += restarts.render_restarts(await asyncio.to_thread(restart_count))
+        return found
+
+    add_metrics_route(app, metrics)
 
     @app.get(
         "/narwhal/targets",

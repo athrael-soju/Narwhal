@@ -7,9 +7,10 @@ import threading
 import time
 
 import pytest
+from prometheus_client.samples import Sample
 
 from narwhal.deployment import host_http, remote
-from narwhal.observability.metrics import exposition
+from narwhal.observability.metrics import families
 from narwhal.runtime import witness
 
 from .conftest import Answer
@@ -103,9 +104,9 @@ def test_responses_of_a_load_balancer_keep_the_serving_routes(web, capsys):
     assert set(remote.files(capsys.readouterr().out)) == {"health.json", "ready.json"}
 
 
-def scrape(count: float, ttft: float, upstream: float, waits: float) -> list[exposition.Sample]:
+def scrape(count: float, ttft: float, upstream: float, waits: float) -> list[Sample]:
     """Parse router samples for `overhead_terms`."""
-    return exposition.parse(
+    return families.samples(
         f"narwhal_ttft_seconds_count {count}\n"
         f"narwhal_ttft_seconds_sum {ttft}\n"
         f'narwhal_upstream_seconds_total{{phase="prefill"}} {upstream}\n'

@@ -21,7 +21,7 @@ description: Reference for the OpenAI-compatible completion routes and the healt
 
 [Admission and responses](http-api/02-Admission-and-Responses.md) lists a completion's refusals and status codes, and [Backend execution and failures](http-api/03-Backend-and-Failures.md) its engine legs, timeouts and retries.
 
-The `/metrics` response includes `narwhal_contract_info{contract="metrics",version="4"} 1`.
+The `/metrics` response includes `narwhal_contract_info{contract="metrics",version="4"} 1.0`.
 
 !!! warning
     Keep `/narwhal/state`, `/narwhal/targets`, `/narwhal/handoff`, `/narwhal/lifecycle`, `/narwhal/engines`, and the lifecycle action routes on your trusted control network.

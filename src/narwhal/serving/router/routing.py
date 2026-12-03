@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 from fastapi.responses import JSONResponse, StreamingResponse
+from prometheus_client import Histogram
 
 from ...backends import load as load_backend
 from ...config import EngineSpec, FleetConfig
@@ -20,7 +21,7 @@ from ...engines.role_switch import ROLE_SWITCH_TIMEOUT_S
 from ...engines.trust import EngineTrust
 from ...engines.wire import Dial, dial_tcp
 from ...observability.journal import RunJournal
-from ...observability.metrics.exposition import Histogram, buckets_for, slo_histogram, slo_label
+from ...observability.metrics.families import slo_histogram, slo_label
 from ...observability.metrics.traffic import AdoptedCounts
 from ...profiling.calibration import CalibrationCheck
 from ...profiling.store import ProfileStore
@@ -248,8 +249,15 @@ class NarwhalRouter:
         self.decode_tokens_observed = 0
         self.output_tokens = 0
         self.upstream_seconds = {"prefill": 0.0, "decode": 0.0}
-        self.ttft = slo_histogram(cfg.slo.ttft_s)
-        self.tpot = slo_histogram(cfg.slo.tpot_s)
+        self.histograms: list[Histogram] = []
+        self.ttft = self._histogram(
+            "narwhal_ttft_seconds", "Router arrival to prefill completion", cfg.slo.ttft_s
+        )
+        self.tpot = self._histogram(
+            "narwhal_tpot_seconds",
+            "Mean seconds per output token after prefill completion",
+            cfg.slo.tpot_s,
+        )
         self.controller = ReactiveController(
             self.monitor,
             self.scheduler,
@@ -279,17 +287,28 @@ class NarwhalRouter:
         self.monitor.on_capacity_change = self.dispatcher.notify
         self.retry_budget = RetryBudget(cfg.serving.retry_budget, cfg.serving.retry_replenish)
         wait_scale = cfg.serving.queue_timeout_s or cfg.slo.ttft_s
+        waits = slo_histogram(
+            "narwhal_queue_wait_seconds",
+            "Wait per original request at each stage it reached: admission, prefill or decode seat",
+            wait_scale,
+            ("stage",),
+        )
+        self.histograms.append(waits)
         self.queue_wait = {
-            stage: Histogram(
-                buckets_for(wait_scale), labels={"stage": stage, "slo": slo_label(wait_scale)}
-            )
-            for stage in QUEUE_STAGES
+            stage: waits.labels(stage, slo_label(wait_scale)) for stage in QUEUE_STAGES
         }
         self._seat_since: dict[str, float] = {}
-        self.seat = slo_histogram(cfg.slo.ttft_s)
+        self.seat = self._histogram(
+            "narwhal_seat_seconds", "How long an admission seat was held", cfg.slo.ttft_s
+        )
         self.monitoring = MonitoringLedger(
             clock, on_event=self.journal.write, on_degraded=self.wake_waiters
         )
+
+    def _histogram(self, name: str, help_text: str, slo_s: float) -> Histogram:
+        family = slo_histogram(name, help_text, slo_s)
+        self.histograms.append(family)
+        return family.labels(slo_label(slo_s))
 
     def _shared_members(self) -> dict[str, list[str]]:
         members: dict[str, list[str]] = {}

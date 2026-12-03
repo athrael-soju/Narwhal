@@ -11,7 +11,7 @@ import pytest
 from prometheus_client.parser import text_string_to_metric_families
 
 SLOW_TIMEOUT_S = 30
-# The families each process exported before `prometheus-client` wrote them.
+# The type, help text and label names of the families each process exports.
 SERIES = Path(__file__).parent / "data" / "metric_series.json"
 
 

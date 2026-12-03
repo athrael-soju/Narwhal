@@ -7,10 +7,13 @@ import socket
 import sys
 import threading
 from collections.abc import Callable, Iterable, Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from .metrics.exposition import CONTENT_TYPE, metric_lines
+from prometheus_client import MetricsHandler
+from prometheus_client.core import Metric
+
+from .metrics.families import gauge, registry
 
 METRICS_URL_ENV = "NARWHAL_TOOL_METRICS_URL"
 
@@ -59,38 +62,26 @@ class ToolActivity:
                 completed = count()
         return completed, total
 
-    def render(self) -> str:
+    def render(self) -> Iterator[Metric]:
+        """Yield the operation's metric families."""
         with self._lock:
             engines = sorted(self._engines)
         completed, total = self._progress()
         operation = {"operation": self.operation}
-        lines = [
-            *metric_lines(
-                "narwhal_tool_operation",
-                "Operation this Narwhal tool is running",
-                "gauge",
-                [(operation, 1)],
-            ),
-            *metric_lines(
-                "narwhal_tool_engine_in_use",
-                "Engine the operation sends requests to",
-                "gauge",
-                [({**operation, "iid": iid}, 1) for iid in engines],
-            ),
-            *metric_lines(
-                "narwhal_tool_steps_completed",
-                "Steps of the operation completed",
-                "gauge",
-                [(operation, min(completed, total))],
-            ),
-            *metric_lines(
-                "narwhal_tool_steps_total",
-                "Steps the operation plans",
-                "gauge",
-                [(operation, total)],
-            ),
-        ]
-        return "\n".join(lines) + "\n"
+        yield gauge(
+            "narwhal_tool_operation", "Operation this Narwhal tool is running", [(operation, 1)]
+        )
+        yield gauge(
+            "narwhal_tool_engine_in_use",
+            "Engine the operation sends requests to",
+            [({**operation, "iid": iid}, 1) for iid in engines],
+        )
+        yield gauge(
+            "narwhal_tool_steps_completed",
+            "Steps of the operation completed",
+            [(operation, min(completed, total))],
+        )
+        yield gauge("narwhal_tool_steps_total", "Steps the operation plans", [(operation, total)])
 
 
 def listen_address(url: str, source: str = METRICS_URL_ENV) -> tuple[str, int]:
@@ -130,20 +121,16 @@ def serve_tool_metrics(activity: ToolActivity, url: str | None) -> Iterator[None
         return
     host, port = listen_address(url)
 
-    class Handler(BaseHTTPRequestHandler):
+    found = registry(activity.render)
+
+    class Handler(MetricsHandler):
+        registry = found
+
         def do_GET(self) -> None:
-            if self.path != "/metrics":
+            if urlsplit(self.path).path != "/metrics":
                 self.send_error(404)
                 return
-            body = activity.render().encode()
-            self.send_response(200)
-            self.send_header("Content-Type", CONTENT_TYPE)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, format: str, *args: object) -> None:
-            return
+            super().do_GET()
 
     try:
         server = (_Server6 if ":" in host else _Server)((host, port), Handler)

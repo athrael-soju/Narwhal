@@ -8,6 +8,9 @@ import pytest
 
 from narwhal.gateway import metrics
 from narwhal.gateway import picker as p
+from narwhal.observability.metrics.families import gauge, registry
+
+BODY = b"# HELP up Up\n# TYPE up gauge\nup 1.0\n"
 
 
 class Writer:
@@ -26,9 +29,10 @@ class Writer:
         self.closed = True
 
 
-def samples(text: str) -> dict[str, str]:
-    """Map each sample line of `text` from series to value."""
-    return dict(line.rsplit(" ", 1) for line in text.splitlines() if not line.startswith("#"))
+def counts(picker: p.Picker, name: str, label: str | None = None) -> dict[str | None, float]:
+    """Map the label value of each of `name`'s series to its value."""
+    found = [sample for family in metrics.render(picker) for sample in family.samples]
+    return {s.labels.get(label): s.value for s in found if s.name == name}
 
 
 def test_render_writes_each_count_with_every_router_and_reason_from_zero(picker, lease):
@@ -37,19 +41,17 @@ def test_render_writes_each_count_with_every_router_and_reason_from_zero(picker,
     picker.record(picker.pick(count=False), held=True)
     picker.observe_lease(lease("router-1:boot-1", version="2"), written=True)
 
-    found = samples(metrics.render(picker))
-
-    picks = [found[f'{metrics.PICKS}{{router="{pod}"}}'] for pod in ("router-0", "router-1")]
-    refusals = {r: found[f'{metrics.NO_ROUTER}{{reason="{r}"}}'] for r in p.REASONS}
-    assert picks == ["2", "0"]
-    assert refusals == {r: "1" if r == p.OUTSIDE_SUBSET else "0" for r in p.REASONS}
-    assert [found[metrics.LEASE_CHANGES], found[metrics.HELD], found[metrics.SYNCED]] == ["1"] * 3
+    assert counts(picker, metrics.PICKS, "router") == {"router-0": 2, "router-1": 0}
+    refusals = counts(picker, metrics.NO_ROUTER, "reason")
+    assert refusals == {r: int(r == p.OUTSIDE_SUBSET) for r in p.REASONS}
+    for name in (metrics.LEASE_CHANGES, metrics.HELD, metrics.SYNCED):
+        assert counts(picker, name) == {None: 1}
 
 
 @pytest.mark.parametrize(
     ("request_bytes", "status_line", "body"),
     [
-        (b"GET /metrics HTTP/1.1\r\nhost: p\r\n\r\n", b"HTTP/1.1 200 OK", b"body\n"),
+        (b"GET /metrics HTTP/1.1\r\nhost: p\r\n\r\n", b"HTTP/1.1 200 OK", BODY),
         (b"GET /other HTTP/1.1\r\nhost: p\r\n\r\n", b"HTTP/1.1 404 Not Found", b"not found\n"),
         (b"GET /metrics HTTP/1.1\r\n", b"", b""),
         (b"GET /" + b"a" * metrics.REQUEST_LIMIT, b"", b""),
@@ -65,7 +67,7 @@ async def test_the_listener_answers_get_metrics_and_closes_every_connection(
     reader.feed_eof()
     writer = Writer()
 
-    await metrics.handler(lambda: "body\n")(reader, writer)
+    await metrics.handler(registry(lambda: [gauge("up", "Up", [({}, 1)])]))(reader, writer)
 
     head, _, content = writer.data.partition(b"\r\n\r\n")
     assert (head.split(b"\r\n")[0], content, writer.closed) == (status_line, body, True)

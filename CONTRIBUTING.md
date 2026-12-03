@@ -226,7 +226,7 @@ Paths are relative to `src/narwhal/`. Put each change in the package that implem
 - A standalone module runs where Narwhal is not installed, so it imports only the standard library, also inside its functions. `STANDALONE` in the tool lists them.
 - A name imported from a subpackage module, such as `profiling/probe/engine.py`, comes from the module that defines it.
 
-`observability/metrics/render.py` renders the metric sections in a fixed order. Metric names, labels, histogram buckets, and conditional emission are part of the metrics contract.
+`observability/metrics/render.py` yields the metric families in a fixed order. `prometheus-client` writes and parses the exposition formats: no module writes or parses metrics text itself. Metric names, types, labels, help texts, histogram buckets, and conditional emission are part of the metrics contract, and `tests/data/metric_series.json` lists the families each process exports.
 
 Type injected HTTP transports as `httpx.AsyncBaseTransport`. Each wire contract carries a document schema identifier, such as `narwhal.state`.
 
@@ -364,10 +364,10 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `observability/restarts.py` | Restart counts of supervised processes and pod containers |
 | `observability/targets.py` | Prometheus HTTP discovery groups of the engines |
 | `observability/tools.py` | Metrics a tool serves while it sends requests to engines |
-| `observability/metrics/exposition.py` | Prometheus text: the lines Narwhal writes, the samples it reads, and SLO-scaled histograms |
-| `observability/metrics/traffic.py`, `runtime.py`, `engines.py`, `control.py` | Metric section renderers |
-| `observability/metrics/deployment.py` | The deployment status and restart sections |
-| `observability/metrics/render.py` | Section order of the metrics document |
+| `observability/metrics/families.py` | `prometheus-client` families: the gauges, counters and SLO-scaled histograms Narwhal builds, the `/metrics` route and registry that serve them, and the samples it reads |
+| `observability/metrics/traffic.py`, `runtime.py`, `engines.py`, `control.py` | The router's metric families, by section |
+| `observability/metrics/deployment.py` | The deployment status families |
+| `observability/metrics/render.py` | Order of the router's metric families |
 | `observability/stack/artifacts.py` | Monitoring mounts staged in a private deployment directory |
 | `observability/stack/chart_dashboard.py` | The Helm chart's Grafana dashboard |
 | `deployment/remote.py` | Host steps that run in the release's `narwhal-host` image |

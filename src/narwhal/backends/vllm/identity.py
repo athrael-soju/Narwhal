@@ -13,11 +13,11 @@ from ...engines.attestation import (
     attested_option,
     read_string,
 )
-from ...observability.metrics.exposition import parse, values
+from ...observability.metrics.families import samples, values
 
 
 def parse_process_start(metrics: str) -> float:
-    found = values(parse(metrics), "process_start_time_seconds")
+    found = values(samples(metrics), "process_start_time_seconds")
     if not found:
         raise ValueError("/metrics has no process_start_time_seconds")
     value = found[0]

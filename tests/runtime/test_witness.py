@@ -296,10 +296,10 @@ def test_witness_refuses_a_max_ttl_that_is_not_positive(witness_state):
         Witness(witness_state, max_ttl_s=0.0)
 
 
-def metric_samples(text: str) -> dict[str, str]:
-    return dict(
-        line.rsplit(" ", 1) for line in text.splitlines() if line and not line.startswith("#")
-    )
+def metric_samples(witness) -> dict[str, float]:
+    """Map each series of the witness, named with its label values, to its value."""
+    found = [sample for family in witness.metrics() for sample in family.samples]
+    return {"/".join([s.name, *s.labels.values()]): s.value for s in found}
 
 
 def test_metrics_report_the_lease_holder_and_request_outcomes(witness, clock):
@@ -307,24 +307,24 @@ def test_metrics_report_the_lease_holder_and_request_outcomes(witness, clock):
     acquire(witness, holder="router-b:1")
     clock.advance(2.0)
 
-    samples = metric_samples(witness.metrics())
+    samples = metric_samples(witness)
 
-    assert samples["narwhal_witness_lease_epoch"] == "5"
-    assert samples["narwhal_witness_lease_held"] == "1"
-    assert samples["narwhal_witness_lease_remaining_seconds"] == "3.000"
-    assert samples['narwhal_witness_lease_holder{router="router-a"}'] == "1"
-    key = 'narwhal_witness_requests_total{operation="acquire",outcome="%s"}'
-    assert (samples[key % "granted"], samples[key % "refused"]) == ("1", "1")
+    assert samples["narwhal_witness_lease_epoch"] == 5
+    assert samples["narwhal_witness_lease_held"] == 1
+    assert samples["narwhal_witness_lease_remaining_seconds"] == 3.0
+    assert samples["narwhal_witness_lease_holder/router-a"] == 1
+    key = "narwhal_witness_requests_total/acquire/%s"
+    assert (samples[key % "granted"], samples[key % "refused"]) == (1, 1)
 
 
 def test_metrics_report_no_holder_once_the_lease_expired(witness, clock):
     acquire(witness)
     clock.advance(6.0)
 
-    samples = metric_samples(witness.metrics())
+    samples = metric_samples(witness)
 
-    assert samples["narwhal_witness_lease_held"] == "0"
-    assert samples["narwhal_witness_lease_remaining_seconds"] == "0.000"
+    assert samples["narwhal_witness_lease_held"] == 0
+    assert samples["narwhal_witness_lease_remaining_seconds"] == 0
     assert not any(name.startswith("narwhal_witness_lease_holder") for name in samples)
 
 

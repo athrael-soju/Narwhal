@@ -27,7 +27,9 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from narwhal.observability.metrics import exposition
+from prometheus_client.samples import Sample
+
+from narwhal.observability.metrics import families
 from narwhal.runtime.control_token import (
     ROUTER_TOKEN_ENV,
     headers,
@@ -170,22 +172,20 @@ def control(seconds: float, bases: list[str]) -> int:
         time.sleep(1)
 
 
-def _metrics(base: str) -> list[exposition.Sample]:
+def _metrics(base: str) -> list[Sample]:
     """Return the router's samples."""
     code, content = _request(base + "/metrics")
     if code != 200:
         raise OSError(f"GET /metrics answered HTTP {code}")
-    return exposition.parse(content.decode())
+    return families.samples(content.decode())
 
 
-def overhead_terms(
-    before: list[exposition.Sample], after: list[exposition.Sample]
-) -> dict[str, float]:
+def overhead_terms(before: list[Sample], after: list[Sample]) -> dict[str, float]:
     """Return the router's own first-token time over a window, from two `/metrics` scrapes."""
 
     def delta(name: str, **labels: str) -> float:
-        return sum(exposition.values(after, name, labels)) - sum(
-            exposition.values(before, name, labels)
+        return sum(families.values(after, name, labels)) - sum(
+            families.values(before, name, labels)
         )
 
     terms = {

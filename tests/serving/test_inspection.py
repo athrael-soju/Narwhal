@@ -87,8 +87,8 @@ async def test_metrics_carry_the_contract_and_the_served_count(client):
     response = await client.get("/metrics")
 
     assert response.headers["content-type"].startswith("text/plain; version=0.0.4")
-    assert 'narwhal_contract_info{contract="metrics",version="4"} 1' in response.text
-    assert "narwhal_served_total 1" in response.text
+    assert 'narwhal_contract_info{contract="metrics",version="4"} 1.0' in response.text
+    assert "narwhal_served_total 1.0" in response.text
 
 
 async def test_metrics_include_the_deployment_status_file(build, connect, tmp_path):

@@ -19,16 +19,18 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from prometheus_client.core import Metric
+
 from ..cli_support import add_version_argument
 from ..contracts import WITNESS, ContractVersionError, validate_document, versioned
-from ..observability.metrics.exposition import metric_lines
+from ..observability.metrics.families import CONTENT_TYPE, counter, gauge, registry, text
 from .control_token import read_token, signature_matches
 from .lease import FENCE_CLOCK, holder_router
 
@@ -41,7 +43,6 @@ HOLDER_LIMIT = 256
 IDLE_TIMEOUT_S = 5.0
 OPERATIONS = ("acquire", "renew", "release", "read")
 OUTCOMES = ("granted", "refused", "invalid", "unauthenticated", "error")
-METRICS_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 TIME_HEADER = "X-Narwhal-Witness-Time"
 NONCE_HEADER = "X-Narwhal-Witness-Nonce"
 SIGNATURE_HEADER = "X-Narwhal-Witness-Signature"
@@ -339,57 +340,50 @@ class Witness:
         answer: Answer = getattr(self, operation)(fields)
         return answer
 
-    def metrics(self) -> str:
+    def metrics(self) -> Iterator[Metric]:
+        """Yield the lease's metric families and the request counts."""
         with self._lock:
             now = self._clock()
             view = self._view(now)
             live = self._live(now)
         with self._counts:
             requests = dict(self.requests)
-        holder = [({"router": view["router"]}, 1)] if live else []
-        families: list[tuple[str, str, str, Sequence[tuple[Mapping[str, str], Any]]]] = [
-            ("lease_epoch", "The lease's epoch, its fencing token", "gauge", [({}, view["epoch"])]),
-            (
-                "lease_held",
-                "1 while a router's lease is unexpired",
-                "gauge",
-                [({}, int(live))],
-            ),
-            (
-                "lease_remaining_seconds",
-                "Seconds until the lease expires",
-                "gauge",
-                [({}, f"{max(0.0, view['remaining_s']):.3f}")],
-            ),
-            ("lease_holder", "1 for the router whose lease is unexpired", "gauge", holder),
-            (
-                "hold_seconds",
-                "Seconds the witness still grants no lease after starting without its state",
-                "gauge",
-                [({}, f"{view['hold_s']:.3f}")],
-            ),
-            (
-                "requests_total",
-                "Lease requests by operation and outcome",
-                "counter",
-                [
-                    ({"operation": op, "outcome": outcome}, count)
-                    for (op, outcome), count in requests.items()
-                ],
-            ),
-            (
-                "start_time_seconds",
-                "When the witness started, as Unix time",
-                "gauge",
-                [({}, f"{self.started_at:.3f}")],
-            ),
-        ]
-        lines = [
-            line
-            for name, help_text, kind, samples in families
-            for line in metric_lines(f"narwhal_witness_{name}", help_text, kind, samples)
-        ]
-        return "\n".join(lines) + "\n"
+        yield gauge(
+            "narwhal_witness_lease_epoch",
+            "The lease's epoch, its fencing token",
+            [({}, view["epoch"])],
+        )
+        yield gauge(
+            "narwhal_witness_lease_held", "1 while a router's lease is unexpired", [({}, int(live))]
+        )
+        yield gauge(
+            "narwhal_witness_lease_remaining_seconds",
+            "Seconds until the lease expires",
+            [({}, round(max(0.0, view["remaining_s"]), 3))],
+        )
+        yield gauge(
+            "narwhal_witness_lease_holder",
+            "1 for the router whose lease is unexpired",
+            [({"router": view["router"]}, 1)] if live else [],
+        )
+        yield gauge(
+            "narwhal_witness_hold_seconds",
+            "Seconds the witness still grants no lease after starting without its state",
+            [({}, round(view["hold_s"], 3))],
+        )
+        yield counter(
+            "narwhal_witness_requests_total",
+            "Lease requests by operation and outcome",
+            [
+                ({"operation": op, "outcome": outcome}, count)
+                for (op, outcome), count in requests.items()
+            ],
+        )
+        yield gauge(
+            "narwhal_witness_start_time_seconds",
+            "When the witness started, as Unix time",
+            [({}, round(self.started_at, 3))],
+        )
 
     # Helpers, called with the lock held.
 
@@ -471,7 +465,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, b'{"status": "ok"}\n')
             return
         if method == "GET" and path == "/metrics":
-            self._send(HTTPStatus.OK, witness.metrics().encode(), METRICS_TYPE)
+            self._send(HTTPStatus.OK, text(self.server.metrics), CONTENT_TYPE)
             return
         if (method, path) not in ROUTES:
             self._send(HTTPStatus.NOT_FOUND, b'{"error": "no such route"}\n')
@@ -525,6 +519,7 @@ class WitnessServer(ThreadingHTTPServer):
         super().__init__(address, Handler)
         self.witness = witness
         self.gate = Gate(token)
+        self.metrics = registry(witness.metrics)
 
 
 def main(argv: list[str] | None = None) -> int:

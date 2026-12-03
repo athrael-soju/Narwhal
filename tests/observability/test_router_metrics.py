@@ -1,4 +1,4 @@
-"""Test the router `/metrics` text."""
+"""Test the router's metric families."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from collections import Counter
 import pytest
 
 from narwhal.contracts import METRICS, current
-from narwhal.observability.metrics.exposition import Histogram, parse, slo_histogram, values
+from narwhal.observability.metrics.families import slo_histogram, slo_label, values
 from narwhal.observability.metrics.render import render
 from narwhal.observability.metrics.traffic import AdoptedCounts
 from narwhal.scheduling.availability import EJECTION_CAUSES, READMISSION_EVIDENCE
@@ -15,24 +15,21 @@ from narwhal.scheduling.availability import EJECTION_CAUSES, READMISSION_EVIDENC
 
 @pytest.fixture
 def scrape(router_state):
-    """Render router state and parse the samples."""
+    """Render router state and return the samples."""
 
     def run(state=None, **options):
-        text = render(state or router_state, slo_histogram(2.0), slo_histogram(0.1), **options)
-        return parse(text)
+        families = render(state or router_state, **options)
+        return [sample for family in families for sample in family.samples]
 
     return run
 
 
-def test_render_writes_parseable_families_under_the_metrics_contract(router_state):
-    text = render(router_state, slo_histogram(2.0), slo_histogram(0.1))
+def test_render_yields_each_family_once_under_the_metrics_contract(router_state, scrape):
+    names = [family.name for family in render(router_state)]
 
-    headers = [line.split()[2] for line in text.splitlines() if line.startswith("# TYPE")]
-    samples = [line for line in text.splitlines() if line and not line.startswith("#")]
-    assert len(headers) == len(set(headers))
-    assert len(parse(text)) == len(samples)
+    assert len(names) == len(set(names))
     labels = {"contract": "metrics", "version": str(current(METRICS))}
-    assert values(parse(text), "narwhal_contract_info", labels) == [1]
+    assert values(scrape(), "narwhal_contract_info", labels) == [1]
 
 
 @pytest.mark.parametrize(
@@ -202,19 +199,35 @@ def test_engine_rows_render_by_engine_and_phase(router_state, scrape):
     assert values(samples, "narwhal_engine_joins_total", {"outcome": "admitted"}) == [2]
 
 
-def test_optional_histograms_and_engine_requests_render_only_when_given(scrape):
-    queue = Histogram((1.0,), labels={"stage": "decode"})
-    queue.observe(0.2)
+def test_histograms_and_engine_requests_render_only_when_given(scrape):
+    seat = slo_histogram("narwhal_seat_seconds", "Seat", 2.0)
+    seat.labels(slo_label(2.0))
+    queue = slo_histogram("narwhal_queue_wait_seconds", "Wait", 2.0, ("stage",))
+    queue.labels("decode", slo_label(2.0)).observe(0.2)
 
     without = scrape()
-    given = scrape(seat=Histogram((1.0,)), queue_wait={"decode": queue}, requests={"e0": 9})
+    given = scrape(histograms=[seat, queue], requests={"e0": 9})
 
     for name in ("narwhal_seat_seconds_count", "narwhal_engine_requests_total"):
         assert values(without, name) == []
-    assert values(given, "narwhal_seat_seconds_count") == [0]
+    assert values(given, "narwhal_seat_seconds_count", {"slo": "2"}) == [0]
     assert values(given, "narwhal_queue_wait_seconds_count", {"stage": "decode"}) == [1]
     assert values(given, "narwhal_engine_requests_total", {"iid": "e0"}) == [9]
-    assert values(given, "narwhal_ttft_seconds_count", {"slo": "2"}) == [0]
+
+
+def test_an_slo_histogram_scales_its_edges_and_exports_no_created_series():
+    histogram = slo_histogram("narwhal_ttft_seconds", "First token", 2.0)
+    histogram.labels(slo_label(2.0)).observe(0.3)
+
+    samples = histogram.collect()[0].samples
+
+    edges = [s.labels["le"] for s in samples if s.name == "narwhal_ttft_seconds_bucket"]
+    assert edges[:4] == ["0.05", "0.1", "0.2", "0.4"]
+    assert edges[4:] == ["0.7", "1.0", "1.4", "2.0", "3.0", "6.0", "20.0", "+Inf"]
+    assert values(samples, "narwhal_ttft_seconds_bucket", {"le": "0.2"}) == [0]
+    assert values(samples, "narwhal_ttft_seconds_bucket", {"le": "0.4"}) == [1]
+    assert values(samples, "narwhal_ttft_seconds_sum") == [0.3]
+    assert not [s.name for s in samples if s.name.endswith("_created")]
 
 
 def adopted_counts() -> AdoptedCounts:

@@ -3,8 +3,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import ClassVar
 
+from prometheus_client.samples import Sample
+
 from ...engines.metrics import EngineMetrics, Series
-from ...observability.metrics.exposition import Sample, parse
+from ...observability.metrics.families import samples
 
 TRANSFER_SERIES = "sglang:per_stage_req_latency_seconds"
 # The consumer records a completed KV receive under this stage.
@@ -48,7 +50,7 @@ class SglangMetrics(EngineMetrics):
         if hits is not None:
             return hits
         # SGLang creates the hit series at the engine's first cache hit.
-        return 0 if _RUNNING.values(parse(metrics)) else None
+        return 0 if _RUNNING.values(samples(metrics)) else None
 
-    def transfer_samples(self, samples: list[Sample]) -> list[Sample]:
-        return [s for s in samples if s.labels.get("stage") == TRANSFER_STAGE]
+    def transfer_samples(self, found: list[Sample]) -> list[Sample]:
+        return [s for s in found if s.labels.get("stage") == TRANSFER_STAGE]

@@ -7,7 +7,7 @@ import socket
 
 import pytest
 
-from narwhal.observability.metrics.exposition import parse, values
+from narwhal.observability.metrics.families import values
 from narwhal.observability.tools import (
     METRICS_URL_ENV,
     ToolActivity,
@@ -17,8 +17,8 @@ from narwhal.observability.tools import (
 
 
 def series(activity: ToolActivity) -> list:
-    """Render an activity and parse the samples."""
-    return parse(activity.render())
+    """Render an activity and return the samples."""
+    return [sample for family in activity.render() for sample in family.samples]
 
 
 def test_an_activity_reports_its_operation_engines_and_progress():
@@ -131,9 +131,13 @@ def test_the_endpoint_exports_the_families_of_the_tool(metric_series):
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
         connection.request("GET", "/metrics")
         text = connection.getresponse().read().decode()
+        connection.request("GET", "/other")
+        other = connection.getresponse()
+        other.read()
         connection.close()
 
     found, expected = metric_series("tool", text)
 
     assert found == expected
+    assert other.status == 404
     assert all(family["series"] for family in found.values())

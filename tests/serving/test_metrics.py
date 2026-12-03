@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import shutil
+import subprocess
 from typing import Any
 
 import pytest
 
 from narwhal.observability import restarts
+from narwhal.observability.stack.start.services import PROMETHEUS_IMAGE
 
 pytestmark = pytest.mark.anyio
+
+OPENMETRICS = "application/openmetrics-text;version=1.0.0"
 
 # State the test fleet does not reach, so that each family exports a series.
 DECISION = {
@@ -101,3 +108,47 @@ async def test_metrics_export_the_families_of_the_metrics_contract(scrape, metri
 
     assert found == expected
     assert all(family["series"] for family in found.values())
+
+
+@pytest.mark.parametrize("accept", ["text/plain", OPENMETRICS], ids=["text", "openmetrics"])
+async def test_metrics_export_no_created_series(scrape, accept):
+    response = await scrape(accept=accept)
+
+    assert response.headers["content-type"].startswith(accept.partition(";")[0])
+    assert "narwhal_ttft_seconds_count" in response.text
+    assert "_created" not in response.text
+
+
+def promtool() -> list[str] | None:
+    """Return the promtool command: the pinned image where Docker holds it, else one on `PATH`."""
+    docker = shutil.which("docker")
+    if docker is not None:
+        held = subprocess.run(
+            [docker, "image", "inspect", PROMETHEUS_IMAGE], capture_output=True, check=False
+        )
+        if held.returncode == 0:
+            run = [docker, "run", "--rm", "--interactive", "--network", "none"]
+            return [*run, "--entrypoint", "promtool", PROMETHEUS_IMAGE]
+    local = shutil.which("promtool")
+    return [local] if local is not None else None
+
+
+@pytest.mark.slow
+async def test_promtool_passes_the_metrics_text(scrape):
+    command = promtool()
+    if command is None:
+        missing = f"neither the {PROMETHEUS_IMAGE} image nor a promtool is present"
+        if "promtool" in os.environ.get("NARWHAL_REQUIRE_TOOLS", "").split(","):
+            pytest.fail(missing)
+        pytest.skip(missing)
+    text = (await scrape()).content
+
+    checked = await asyncio.to_thread(
+        subprocess.run,
+        [*command, "check", "metrics"],
+        input=text,
+        capture_output=True,
+        check=False,
+    )
+
+    assert checked.returncode == 0, checked.stderr.decode()

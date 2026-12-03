@@ -91,8 +91,8 @@ async def test_metrics_export_the_sidecar_and_kubelet_restart_counts(sidecar):
 
     text = (await client.get("/metrics")).text
 
-    assert 'narwhal_supervisor_restarts{process="sidecar"} 2' in text
-    assert 'narwhal_kubelet_restarts{container="engine"} 3' in text
+    assert 'narwhal_supervisor_restarts{process="sidecar"} 2.0' in text
+    assert 'narwhal_kubelet_restarts{container="engine"} 3.0' in text
 
 
 async def test_metrics_export_the_families_of_the_sidecar(sidecar, metric_series):

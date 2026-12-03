@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 
 from narwhal.deployment.ssh.reconcile import metric_values
-from narwhal.observability.metrics import exposition
+from narwhal.observability.metrics import families
 from tools.measurement.simulated_engine import LATE_TICKS_METRIC
 
 from .cpus import Allocation, cpu_times, proc_seconds
@@ -18,7 +18,7 @@ from .processes import Children
 
 def late_ticks(text: str) -> int:
     """Return the late-tick counter from simulated-engine /metrics text."""
-    found = exposition.values(exposition.parse(text), LATE_TICKS_METRIC)
+    found = families.values(families.samples(text), LATE_TICKS_METRIC)
     if not found:
         raise ValueError(f"simulated engine /metrics lacks {LATE_TICKS_METRIC}")
     return int(found[0])

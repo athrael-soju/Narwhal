@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from typing import ClassVar
 
 from ...engines.metrics import EngineMetrics, Series
-from ...observability.metrics.exposition import parse
+from ...observability.metrics.families import samples
 
 # The server's Prometheus route, served while the launch's configuration sets
 # return_perf_metrics. Reads leave its values in place, unlike the JSON /metrics route.
@@ -44,7 +44,7 @@ class TrtllmMetrics(EngineMetrics):
 
     def kv_capacity(self, metrics: str) -> int | None:
         tokens = self.cache_block_tokens(metrics)
-        blocks = [int(value) for value in _MAX_BLOCKS.values(parse(metrics))]
+        blocks = [int(value) for value in _MAX_BLOCKS.values(samples(metrics))]
         if tokens is None or not blocks or min(blocks) <= 0:
             return None
         return min(blocks) * tokens
