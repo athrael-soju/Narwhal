@@ -174,7 +174,7 @@ class FakeApi:
 
 
 class FakeLease:
-    """Answer the controller's Lease calls with the outcomes set by the test."""
+    """Answer the controller's Lease calls as the test sets them."""
 
     def __init__(self, owned: bool = True, is_valid: bool = True) -> None:
         self.owned = owned
@@ -200,7 +200,7 @@ class FakeLease:
 
 
 class Clock:
-    """Fake clock, moved forward by a test or by `sleep`."""
+    """Fake clock that a test or `sleep` moves forward."""
 
     def __init__(self) -> None:
         self.now = 1_700_000_000.0
