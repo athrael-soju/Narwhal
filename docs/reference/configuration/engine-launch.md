@@ -234,4 +234,4 @@ A TensorRT-LLM engine takes a model directory. A model file is refused.
 
 On SSH hosts, CUDA engines of one host whose `gpu_tls` is `cuda` each see the GPUs of the others in `CUDA_VISIBLE_DEVICES`, after their own. An engine with `shared_device` is the exception.
 
-For the other variables that `narwhal-engine` reads, see [Environment variables](environment.md).
+For the other variables that `narwhal-engine` reads, see [Environment variables](environment.md#engine-role-environment).

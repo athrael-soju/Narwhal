@@ -66,7 +66,7 @@ The command sets `NARWHAL_PROMETHEUS_URL`, `NARWHAL_GRAFANA_URL`, `NARWHAL_GRAFA
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
-| `NARWHAL_ENGINE_LAUNCH_CONFIG` | Yes | Path of the [launch record](engine-launch.md) of the engine. |
+| `NARWHAL_ENGINE_LAUNCH_CONFIG` | Yes | Path of the [launch record](engine-launch.md#launch-record-of-one-engine) of the engine. |
 | `NARWHAL_ENGINE_IMAGE` | Container and Kubernetes plans | Engine image. A container plan takes an image ID or a registry digest. A Kubernetes plan takes a registry digest. |
 | `NARWHAL_ENGINE_MODEL_NAME` | Yes | Served model name. |
 | `NARWHAL_ENGINE_PORT` | Yes | TCP port of the engine. |
