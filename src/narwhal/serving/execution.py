@@ -611,6 +611,7 @@ async def _decode_attempt(
         first_token_timeout_s=handoff.first_token_bound(router.cfg.first_token_timeout_s),
         request_id=state.leg_id("decode"),
         rendezvous=handoff.rendezvous,
+        prefill=handoff.task,
     )
     metadata: list[str] = []
     held: list[SseEvent] = []

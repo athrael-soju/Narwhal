@@ -22,6 +22,8 @@ class HandoffLegs:
         self.rendezvous = kv.rendezvous(producer or {})
         self.result: PrefillResult | None = None
         self.prefill_seconds: float | None = None
+        # The `time.monotonic()` at which the prefill leg returned.
+        self.prefilled_at: float | None = None
         # A concurrent prefill leg runs while the decode leg streams.
         self.task: asyncio.Task[PrefillResult | None] | None = None
         self._closed = False
@@ -32,7 +34,8 @@ class HandoffLegs:
         async def run() -> PrefillResult | None:
             result = await leg(self.rendezvous)
             self.result = result
-            self.prefill_seconds = time.monotonic() - started
+            self.prefilled_at = time.monotonic()
+            self.prefill_seconds = self.prefilled_at - started
             return result
 
         if self.kv.concurrent:

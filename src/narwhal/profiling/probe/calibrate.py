@@ -268,7 +268,9 @@ class _Lockstep:
                     if first is None and any(
                         sse_token_bearing(event, self.dialect) for event in batch
                     ):
-                        first = time.monotonic() - began
+                        # A concurrent prefill leg ends after the decode leg starts; the
+                        # router's deadline runs from whichever came later.
+                        first = time.monotonic() - max(began, handoff.prefilled_at or began)
                         attempt.row["first_token_seconds"] = first
                 if first is None:
                     raise ValueError("decode completed without a generated token")

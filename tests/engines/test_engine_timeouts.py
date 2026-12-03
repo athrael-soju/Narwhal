@@ -6,8 +6,10 @@ from unittest.mock import patch
 
 import httpx
 
+from narwhal.backends import load
 from narwhal.engines.client import (
     FIRST_OUTPUT_DETAIL,
+    PREFILL_FAILED_DETAIL,
     STREAM_SILENCE_DETAIL,
     EngineClient,
     EngineError,
@@ -21,14 +23,18 @@ TOKEN = b'data: {"choices":[{"text":"x","token_ids":[1]}]}\n\n'
 DONE = b"data: [DONE]\n\n"
 
 
-class EngineTimeoutTests(unittest.IsolatedAsyncioTestCase):
+class StreamServerCase(unittest.IsolatedAsyncioTestCase):
+    def engine(self) -> dict:
+        return vllm_engine()
+
     async def asyncSetUp(self):
         self.header_delay = 0
+        # Each step waits its delay in seconds, or for its event, then writes its payload.
         self.timeline = []
         # A chunked reply ends with its terminating chunk, as an engine server sends it.
         self.chunked = False
         self.handlers = set()
-        self.client = EngineClient(**vllm_engine(), read_timeout_s=0.04)
+        self.client = EngineClient(**self.engine(), read_timeout_s=0.04)
 
         async def serve(reader, writer):
             task = asyncio.current_task()
@@ -50,7 +56,10 @@ class EngineTimeoutTests(unittest.IsolatedAsyncioTestCase):
                 )
                 await writer.drain()
                 for delay, payload in self.timeline:
-                    await asyncio.sleep(delay)
+                    if isinstance(delay, asyncio.Event):
+                        await delay.wait()
+                    else:
+                        await asyncio.sleep(delay)
                     if self.chunked:
                         payload = b"%x\r\n%s\r\n" % (len(payload), payload)
                     writer.write(payload)
@@ -72,12 +81,15 @@ class EngineTimeoutTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.client.aclose()
         self.server.close()
-        await self.server.wait_closed()
+        # A handler that waits on an event no test set holds its connection, and so wait_closed.
         pending = list(self.handlers)
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
+        await self.server.wait_closed()
 
+
+class EngineTimeoutTests(StreamServerCase):
     async def consume(self, budget=5.0):
         # The default budget is far above every delay a test sets; a deadline test passes its own.
         return [
@@ -168,6 +180,67 @@ class EngineTimeoutTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.client, "_probe_prefill", return_value=ProbeLeg()):
             result = await self.client.probe_inference(self.url, deadline_s=0.4)
         self.assertIsNone(result.decode.failed)
+
+
+class ConcurrentPrefillDeadlineTests(StreamServerCase):
+    """On a concurrent connector, the first-token deadline runs from the end of the prefill leg."""
+
+    def engine(self) -> dict:
+        backend = load("sglang")
+        return {"kv": backend.connector("mooncake"), "dialect": backend.dialect}
+
+    async def consume(self, prefill, budget):
+        return [
+            event.line
+            async for batch in self.client.decode(
+                self.url,
+                "/v1/completions",
+                {"model": "stub", "prompt": "x"},
+                {},
+                None,
+                first_token_timeout_s=budget,
+                rendezvous={"bootstrap_room": 1},
+                prefill=prefill,
+            )
+            for event in batch
+        ]
+
+    async def test_a_prefill_longer_than_the_deadline_leaves_the_decode_leg_running(self):
+        prefill = asyncio.get_running_loop().create_future()
+        token = asyncio.Event()
+        self.timeline = [(token, TOKEN + DONE)]
+        decode = asyncio.create_task(self.consume(prefill, budget=0.5))
+        # Twice the deadline passes while the prefill leg still runs.
+        await asyncio.sleep(1.0)
+        self.assertFalse(decode.done())
+        prefill.set_result(None)
+        token.set()
+        self.assertEqual((await decode)[-1], "data: [DONE]")
+
+    async def test_the_deadline_runs_once_the_prefill_leg_returns(self):
+        prefill = asyncio.get_running_loop().create_future()
+        prefill.set_result(None)
+        self.timeline = [(asyncio.Event(), TOKEN + DONE)]
+        with self.assertRaisesRegex(EngineError, FIRST_OUTPUT_DETAIL):
+            await self.consume(prefill, budget=0.2)
+
+    async def test_a_failed_prefill_leg_ends_the_decode_leg(self):
+        prefill = asyncio.get_running_loop().create_future()
+        self.timeline = [(asyncio.Event(), TOKEN + DONE)]
+        decode = asyncio.create_task(self.consume(prefill, budget=5.0))
+        await asyncio.sleep(0.05)
+        prefill.set_exception(EngineError("prefill", self.url, 500, "boom"))
+        with self.assertRaisesRegex(EngineError, PREFILL_FAILED_DETAIL):
+            await asyncio.wait_for(decode, 2.0)
+
+    async def test_a_lost_prefill_leg_times_out_at_the_engine_wait_bound(self):
+        prefill = asyncio.get_running_loop().create_future()
+        self.timeline = [(asyncio.Event(), TOKEN + DONE)]
+        with (
+            patch.object(type(self.client.kv), "decode_wait_s", 0.3),
+            self.assertRaisesRegex(EngineError, f"{FIRST_OUTPUT_DETAIL} 0.3s"),
+        ):
+            await asyncio.wait_for(self.consume(prefill, budget=5.0), 3.0)
 
 
 class PrefillPoolDeadlineTests(unittest.IsolatedAsyncioTestCase):
