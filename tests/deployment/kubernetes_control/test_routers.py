@@ -1,4 +1,4 @@
-"""Test the router and engine probes and the status read by the routers."""
+"""Test the router, engine probes and the status read by the routers."""
 
 from __future__ import annotations
 
