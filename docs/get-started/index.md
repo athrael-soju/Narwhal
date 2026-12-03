@@ -1,24 +1,43 @@
 ---
-description: Installation and the three quick starts, for one workstation, SSH hosts and Kubernetes.
-hide:
-  - toc
+description: Install the narwhal-inference wheel from PyPI, check its commands and choose the quick start of a target.
 ---
 
 # Get started
 
-!!! note
+This page installs the `narwhal-inference` wheel from PyPI in a virtual environment and checks the commands that it installs. A quick start for each target then starts a first fleet.
 
-    This section installs Narwhal and starts a first fleet on one of three targets. For the full guide to each target, see [Deploy](../deploy/index.md).
+## Requirements
 
-Complete [Installation](installation.md) first, then follow the quick start of your target:
+| Requirement | Supported |
+| --- | --- |
+| OS | Linux, or Windows with WSL2 |
+| Python | 3.11 or newer |
+
+## Install the package
+
+Create a virtual environment and install `narwhal-inference` in it:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install narwhal-inference
+```
+
+Activate the environment in every shell that runs a Narwhal command.
+
+## Verify the installation
+
+The wheel installs seven commands. Print the help of the `narwhal` command, which names each one in its last section:
+
+```bash
+narwhal --help
+```
+
+## Start a first fleet
+
+Each quick start takes one target from the installed package to a serving fleet:
 
 <div class="grid cards" markdown>
-
--   [Installation](installation.md)
-
-    ---
-
-    Install the `narwhal-inference` wheel from PyPI and check its commands.
 
 -   [Local quick start](local-quick-start.md)
 

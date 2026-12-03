@@ -10,7 +10,7 @@ For the shortest path to a serving fleet, see [SSH quick start](../get-started/s
 
 ## Prerequisites
 
-- Complete [Installation](../get-started/installation.md) on the workstation, with OpenSSH 8.5 or later.
+- Complete [Get started](../get-started/index.md) on the workstation, with OpenSSH 8.5 or later.
 - Complete [SSH host preparation](ssh-hosts.md) on every host.
 - Run every command on this page from one directory. The fleet file, the secrets file and the run directory are relative to it.
 

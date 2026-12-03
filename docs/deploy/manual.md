@@ -10,7 +10,7 @@ Start a router with `narwhal-serve` over engines that your own automation runs, 
 
 ## Prerequisites
 
-- Complete [Installation](../get-started/installation.md) on the router host and on each engine host.
+- Complete [Get started](../get-started/index.md) on the router host and on each engine host.
 - Run every engine with the same model and the same engine build, so that every sidecar reports the same engine contract. For what each backend supports, see [Engine backends](../reference/backends.md).
 - Make the HTTP port of every engine, and the port of its attestation sidecar, reachable from the router host.
 - Keep client traffic away from the engines until the router serves. Profiling and preflight need idle engines.

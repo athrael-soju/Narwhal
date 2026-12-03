@@ -16,8 +16,6 @@ A fleet is a router, or a router pair, in front of a set of engines. Prefill eng
 
 ![One engine changing role while its weights stay resident.](assets/architectures/hotswap.svg)
 
-To install Narwhal and start a first fleet, see [Get started](get-started/index.md). For the processes of a fleet and the path of one request, see [Architecture](concepts/architecture.md).
-
 <div class="grid cards" markdown>
 
 -   [Get started](get-started/index.md)

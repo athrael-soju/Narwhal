@@ -6,7 +6,7 @@ description: The installed commands, the configuration files and every reference
 
 !!! note
 
-    This section holds lookup material: every command option, configuration field, HTTP route, metric and written file. For tasks, see [Deploy](../deploy/index.md) and [Operate](../operate/index.md). For how Narwhal works, see [Concepts](../concepts/index.md).
+    This section holds lookup material: every command option, configuration field, HTTP route, metric and written file. For tasks, see [Deploy](../deploy/index.md) and [Operate](../operate/index.md).
 
 ## Installed commands
 

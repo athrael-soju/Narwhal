@@ -8,7 +8,7 @@ This page starts four llama.cpp engines and a router on one Linux or WSL2 machin
 
 ## Prerequisites
 
-- Complete [Installation](installation.md) on the machine, and run every command on this page from that Python environment.
+- Complete [Get started](index.md) on the machine, and run every command on this page from that Python environment.
 - Check the machine against the requirements in [Running a local fleet](../deploy/local.md).
 
 ## Start the fleet under load

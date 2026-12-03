@@ -11,7 +11,7 @@ For the shortest path to a first fleet, see [Kubernetes quick start](../get-star
 ## Prerequisites
 
 - Complete [Helm chart installation](helm-chart.md) in the namespace of the fleet.
-- Complete [Installation](../get-started/installation.md) on the workstation.
+- Complete [Get started](../get-started/index.md) on the workstation.
 - Install `kubectl` on the workstation. `narwhal deploy` runs `kubectl` in the current context of the kubeconfig, or in the context that `NARWHAL_KUBERNETES_CONTEXT` names.
 - Bind the Role `<release>-fleet-editor` to the workstation's identity, as in [Grant write access to the fleet](helm-chart.md#grant-write-access-to-the-fleet). The identity also needs `get` on `pods` and `pods/log` in the namespace, because `narwhal deploy` reads the evidence of a run from the log of an export Job's pod.
 - Create a volume that every engine node can mount for the checkpoint, such as a PersistentVolumeClaim in the namespace.

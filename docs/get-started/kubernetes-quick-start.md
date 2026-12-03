@@ -8,7 +8,7 @@ This page installs the `narwhal` chart in a namespace, deploys a first fleet fro
 
 ## Prerequisites
 
-- Complete [Installation](installation.md) on the workstation.
+- Complete [Get started](index.md) on the workstation.
 - Install `kubectl` and `helm` on the workstation, and select the context of the cluster. The `narwhal deploy` commands call `kubectl`.
 - Check the cluster against the requirements in [Helm chart installation](../deploy/helm-chart.md).
 

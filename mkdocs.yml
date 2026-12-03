@@ -86,7 +86,6 @@ nav:
   - Narwhal: index.md
   - Get started:
     - get-started/index.md
-    - Installation: get-started/installation.md
     - Local quick start: get-started/local-quick-start.md
     - SSH quick start: get-started/ssh-quick-start.md
     - Kubernetes quick start: get-started/kubernetes-quick-start.md

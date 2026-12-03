@@ -10,7 +10,7 @@ For the shortest path to a first reply, see [Local quick start](../get-started/l
 
 ## Prerequisites
 
-- Complete [Installation](../get-started/installation.md) on the machine, and run every command on this page from that Python environment.
+- Complete [Get started](../get-started/index.md) on the machine, and run every command on this page from that Python environment.
 - Check the machine against this table. The values are for the default template with four engines.
 
 | Requirement | Value |

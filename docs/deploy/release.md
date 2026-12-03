@@ -10,7 +10,7 @@ For the fields of the manifest, see [Release manifest](../reference/files/releas
 
 ## Prerequisites
 
-- Complete [Installation](../get-started/installation.md) on the workstation, with the Narwhal version of the release that you deploy.
+- Complete [Get started](../get-started/index.md) on the workstation, with the Narwhal version of the release that you deploy.
 - Install `cosign` on the workstation. On SSH hosts, `narwhal deploy` calls `cosign verify-blob` and stops when `cosign` is not on `PATH`.
 - Install the GitHub CLI `gh` to download the release files and to check build provenance.
 

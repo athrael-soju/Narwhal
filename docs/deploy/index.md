@@ -4,7 +4,7 @@ description: The three deployment targets of narwhal deploy and the guide for ea
 
 # Deploy
 
-This section covers deploying a fleet with `narwhal deploy` and running a router without it. For a first fleet in the fewest steps, see [Get started](../get-started/index.md). For every option, see [`narwhal deploy`](../reference/cli/deploy.md).
+This section covers deploying a fleet with `narwhal deploy` and running a router without it. For every option, see [`narwhal deploy`](../reference/cli/deploy.md).
 
 ## Targets
 

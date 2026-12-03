@@ -8,7 +8,7 @@ This page deploys a first fleet to SSH hosts with one `narwhal deploy run` comma
 
 ## Prerequisites
 
-- Complete [Installation](installation.md) on the workstation. The workstation needs OpenSSH 8.5 or later.
+- Complete [Get started](index.md) on the workstation. The workstation needs OpenSSH 8.5 or later.
 - Prepare every host as [SSH host preparation](../deploy/ssh-hosts.md) describes. Every engine host needs a GPU, and all engine hosts need the same GPU product.
 - Write the host key of every host to a known-hosts file, as [SSH host preparation](../deploy/ssh-hosts.md) describes. `run` logs in only to a host whose key the file holds.
 - Install cosign v3 on the workstation. `run` checks the signature of the release manifest with it. See [Verifying a release](../deploy/release.md).
