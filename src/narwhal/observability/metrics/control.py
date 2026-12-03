@@ -1,5 +1,3 @@
-"""Role change, controller decision, demand evidence and decode floor metrics."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -8,7 +6,6 @@ from .exposition import metric_lines
 
 
 def render_demand(state: dict) -> list[str]:
-    """Render demand history and consolidation evidence."""
     out: list[str] = []
     for history_field, help_text in (
         ("cells", "Retained demand history cohorts"),
@@ -88,12 +85,10 @@ def render_demand(state: dict) -> list[str]:
     return out
 
 
-# Each caller and target pair renders at 0 from startup; increase() skips a series' first sample.
 FLIP_KEYS = ("decode_floor:decode", "floor_recovery:prefill", "reactive:decode", "reactive:prefill")
 
 
 def render_controller(state: dict) -> list[str]:
-    """Render role changes and controller diagnostics."""
     control = state.get("control") or {}
     flips = dict.fromkeys(FLIP_KEYS, 0) | (control.get("flips") or {})
     flip_samples: list[tuple[Mapping[str, str], float | int]] = []
@@ -260,7 +255,6 @@ def render_controller(state: dict) -> list[str]:
 
 
 def render_decode_floor(state: dict) -> list[str]:
-    """Render decode floor and recovery counters."""
     out: list[str] = []
     floor = state.get("decode_floor") or {}
     out += metric_lines(

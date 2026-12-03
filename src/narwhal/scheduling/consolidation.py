@@ -169,7 +169,6 @@ class ConsolidationSafety:
         )
 
     def consolidation_evidence_snapshot(self) -> dict[str, object]:
-        """Return the evidence, reusing the first capture within one demand bucket and risk."""
         now = self._clock()
         key = (math.floor(now / self.demand.arrivals.bucket_s), self._risk_since)
         if self._snapshot is None or self._snapshot[0] != key:
@@ -182,7 +181,6 @@ class ConsolidationSafety:
         return out
 
     def risk_handoff(self) -> dict[str, object] | None:
-        """Return the risk kind, age and event counts, or None without a risk."""
         if self._risk_since is None:
             return None
         return {

@@ -1,5 +1,3 @@
-"""Estimate before any GPU work whether preflight's first-token budget can fit `slo.ttft_s`."""
-
 from __future__ import annotations
 
 import math
@@ -14,21 +12,14 @@ from ...profiling.fitting import MAX_PREFILL_FIT_MAPE
 from ...profiling.store import ProfileStore
 from ..launch_engine.plan import MAX_DISCOVERED_CONTEXT, model_context_length
 
-# Seconds before the first KV byte arrives, and bytes per second after, for each transport.
 TRANSFER: dict[str, tuple[float, float]] = {
     "ucx_tcp": (0.3, 1.6e9),
     "ucx_rdma": (0.05, 10e9),
 }
-# Engines on several SSH hosts cross a link this has not measured, so they keep TRANSFER.
 ONE_HOST_TCP = (0.05, 3e9)
 ONE_HOST, NETWORK = "one host", "network"
 PREFILL_FLOPS_PER_GPU = 100e12
-# The measured budget is expected between estimate / (1 + MARGIN) and the estimate.
 MARGIN = 0.25
-# A derived SLO target is its measured figure times this headroom. Profiling accepts a prefill
-# fit whose mean error reaches MAX_PREFILL_FIT_MAPE, so a prefill can take up to
-# 1 / (1 - MAX_PREFILL_FIT_MAPE) = 1.25 times its fitted time. The decode fit's limits are
-# tighter, so the same headroom covers it.
 HEADROOM = round(1 / (1 - MAX_PREFILL_FIT_MAPE), 6)
 CONFIGURED, DERIVED = "configured", "derived"
 SLO_EVIDENCE = "slo-targets.json"
@@ -36,8 +27,6 @@ _DTYPE_BYTES = {"float32": 4, "float": 4, "bfloat16": 2, "float16": 2, "half": 2
 
 
 class MissingField(ValueError):
-    """The model's configuration holds no field the estimate prices, which `field` names."""
-
     def __init__(self, field: str) -> None:
         super().__init__(f"the model's config.json has no {field}")
         self.field = field
@@ -45,8 +34,6 @@ class MissingField(ValueError):
 
 @dataclass(frozen=True)
 class ModelShape:
-    """The parts of a model's configuration the estimate prices."""
-
     layers: int
     heads: int
     head_dim: int
@@ -56,7 +43,6 @@ class ModelShape:
 
     @classmethod
     def of(cls, config: Mapping[str, Any]) -> ModelShape:
-        """Read a Hugging Face `config.json`, raising `MissingField` for a field it lacks."""
         text = config.get("text_config", config)
 
         def number(*names: str, default: int | None = None) -> int:
@@ -105,8 +91,6 @@ class ModelShape:
 
 @dataclass(frozen=True)
 class Terms:
-    """The three terms of the first-token budget at one input length."""
-
     tokens: int
     deadline_s: float
     prefill_s: float
@@ -126,8 +110,6 @@ class Terms:
 
 @dataclass(frozen=True)
 class Settings:
-    """The estimate's inputs from the deployment's variables and topology."""
-
     ttft_s: float | None
     overhead_s: float
     margin_s: float
@@ -138,7 +120,6 @@ class Settings:
     path: str = NETWORK
 
     def transfer(self) -> tuple[float, float]:
-        """Return the transport's fixed latency and rate over this network path."""
         if self.transport == "ucx_tcp" and self.path == ONE_HOST:
             return ONE_HOST_TCP
         return TRANSFER[self.transport]
@@ -146,8 +127,6 @@ class Settings:
 
 @dataclass(frozen=True)
 class Estimate:
-    """The estimate at the longest calibration length, and its verdict."""
-
     terms: Terms
     settings: Settings
     verdict: str
@@ -179,10 +158,6 @@ def terms(shape: ModelShape, settings: Settings, tokens: int) -> Terms:
 
 
 def longest_fit(shape: ModelShape, settings: Settings) -> int | None:
-    """Return the longest calibration input whose estimate fits `ttft_s` within the live context.
-
-    Return None when no input does.
-    """
     target = settings.ttft_s
     if target is None:
         return None
@@ -207,7 +182,6 @@ def longest_fit(shape: ModelShape, settings: Settings) -> int | None:
 def estimate(
     shape: ModelShape, settings: Settings, name: Callable[[str], str] = lambda n: n
 ) -> Estimate:
-    """Return the estimate at the longest calibration length."""
     found = terms(shape, settings, max(settings.lengths))
     ttft, lengths = name("NARWHAL_TTFT_S"), name("NARWHAL_CALIBRATION_INPUT_TOKENS")
     target = settings.ttft_s
@@ -250,7 +224,6 @@ def estimate(
 
 
 def engines(env: Mapping[str, str]) -> list[int]:
-    """Return the number of each engine the deployment variables name."""
     engine = re.compile(r"NARWHAL_NODE_([1-9][0-9]*)_(SSH|KUBERNETES_NODE)")
     return sorted({int(match[1]) for name in env if (match := engine.fullmatch(name))})
 
@@ -260,7 +233,6 @@ def _value(env: Mapping[str, str], node: int, field: str) -> str:
 
 
 def named(env: Mapping[str, str]) -> bool:
-    """Return whether the deployment variables name every engine, its GPUs and its transport."""
     numbers = engines(env)
     return bool(numbers) and all(
         (_value(env, n, "GPU_IDS") or _value(env, n, "TENSOR_PARALLEL_SIZE"))
@@ -270,7 +242,6 @@ def named(env: Mapping[str, str]) -> bool:
 
 
 def settings(env: Mapping[str, str]) -> Settings:
-    """Return the estimate's inputs from deployment variables that `plan` has already checked."""
     numbers = engines(env)
     hosts = {_value(env, n, "SSH") or _value(env, n, "KUBERNETES_NODE") for n in numbers}
     ssh = bool(numbers) and all(_value(env, n, "SSH") for n in numbers)
@@ -300,8 +271,6 @@ def settings(env: Mapping[str, str]) -> Settings:
 
 @dataclass(frozen=True)
 class Targets:
-    """The fleet's SLO targets and their origin, `configured` or `derived`."""
-
     ttft_s: float
     tpot_s: float
     router_overhead_s: float
@@ -309,7 +278,6 @@ class Targets:
     basis: Mapping[str, Any] = field(default_factory=dict)
 
     def fleet(self) -> dict[str, Any]:
-        """Return the routers' fleet file `slo` section."""
         return {
             "ttft_s": self.ttft_s,
             "tpot_s": self.tpot_s,
@@ -318,7 +286,6 @@ class Targets:
         }
 
     def evidence(self) -> dict[str, Any]:
-        """Return what `fleet-limits` keeps as `SLO_EVIDENCE`."""
         return {**self.fleet(), **({"basis": dict(self.basis)} if self.basis else {})}
 
     def text(self) -> str:
@@ -353,10 +320,6 @@ def slo_targets(
     calibration: Mapping[str, Any],
     profiles: Path,
 ) -> Targets:
-    """Return the SLO targets `fleet-limits` writes into the routers' `fleet`.
-
-    Raise ValueError naming what is missing.
-    """
     if (ttft_s is None) != (tpot_s is None):
         raise ValueError("set both spec.slo.ttftS and spec.slo.tpotS, or neither")
     if ttft_s is not None and tpot_s is not None:

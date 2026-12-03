@@ -1,5 +1,3 @@
-"""Text renderings of report and comparison documents."""
-
 from __future__ import annotations
 
 
@@ -13,7 +11,6 @@ def mark_text(marks: list[str], full_cpu: list[str]) -> str:
 
 
 def report_text(doc: dict) -> str:
-    """Render a report document as text lines."""
     lines = [
         f"{doc['label']} router_source {doc['router_source']}",
         "rate_rps frames_per_s requests_per_s router_cpu_s frames_per_router_cpu_s "
@@ -55,7 +52,6 @@ def report_text(doc: dict) -> str:
 
 
 def comparison_text(doc: dict) -> str:
-    """Render a comparison document as text lines."""
     lines = ["run label point_rps frames_per_router_cpu_s router_source"]
     for index, run in enumerate(doc["runs"], 1):
         point = run["point"] or {}

@@ -1,5 +1,3 @@
-"""Test the `make observe` start command."""
-
 from __future__ import annotations
 
 import subprocess
@@ -47,7 +45,6 @@ def test_start_stages_the_targets_launches_the_stack_and_reports_each_service(
 
 @pytest.fixture
 def environment(monkeypatch, tmp_path):
-    """Clear the start command variables and change to a new directory."""
     for name in VARIABLES:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(tmp_path)
@@ -98,7 +95,6 @@ def test_a_host_without_docker_compose_fails_with_status_1(environment, fp, caps
 
 
 def timeout(process) -> None:
-    """Time out the faked command."""
     raise subprocess.TimeoutExpired(process.args, 10)
 
 

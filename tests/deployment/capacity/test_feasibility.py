@@ -1,5 +1,3 @@
-"""Tests for the first-token estimate and derived SLO targets."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -27,7 +25,6 @@ CONFIG = {
     "max_position_embeddings": 8192,
     "torch_dtype": "bfloat16",
 }
-# Two engines on two SSH hosts price KV over ucx_rdma. The estimate at 2048 tokens is 0.889 s.
 ENV = {
     "NARWHAL_NODE_1_SSH": "a",
     "NARWHAL_NODE_2_SSH": "b",
@@ -151,7 +148,6 @@ CALIBRATION = {"input_tokens": [100, 400]}
 
 @pytest.fixture
 def profiles(tmp_path):
-    """Profile store for engines n1 and n2."""
     store = ProfileStore(tmp_path / "profiles.json")
     for iid, prefill, interval in (("n1", 0.001, 0.05), ("n2", 0.002, 0.02)):
         store.put(

@@ -1,5 +1,3 @@
-"""Test the admission queue, delay windows and membership snapshots."""
-
 from __future__ import annotations
 
 import asyncio
@@ -16,8 +14,6 @@ from narwhal.serving.seats import InputLengths
 
 
 class Seats:
-    """Hand out numbered seats while some are free."""
-
     def __init__(self, free: int) -> None:
         self.free = free
         self.handed = 0
@@ -31,8 +27,6 @@ class Seats:
 
 
 class Clock:
-    """Fake clock in seconds."""
-
     def __init__(self) -> None:
         self.now = 100.0
 

@@ -1,5 +1,3 @@
-"""The installed distribution's version, and the build metadata in journal and benchmark files."""
-
 from __future__ import annotations
 
 import functools
@@ -16,12 +14,10 @@ DISTRIBUTION = "narwhal-inference"
 
 
 def installed_version() -> str:
-    """Return the installed distribution's version. Raise PackageNotFoundError without one."""
     return metadata.version(DISTRIBUTION)
 
 
 def install_commit() -> str:
-    """Return the Git commit pip recorded for a repository install, as ` (abc12345)`."""
     try:
         recorded = metadata.distribution(DISTRIBUTION).read_text("direct_url.json")
         commit = json.loads(recorded or "{}").get("vcs_info", {}).get("commit_id")
@@ -31,7 +27,6 @@ def install_commit() -> str:
 
 
 def stamp(extra: dict[str, Any] | None = None, *, contract: str | None = None) -> dict[str, Any]:
-    """Return package and source version metadata with optional run fields."""
     meta = {
         "package": DISTRIBUTION,
         "version": version(),
@@ -50,10 +45,6 @@ def stamp(extra: dict[str, Any] | None = None, *, contract: str | None = None) -
 
 @functools.cache
 def source_digest() -> str:
-    """SHA-256 of package Python files ordered by relative path.
-
-    Identical source has the same digest in a checkout, deployment or wheel.
-    """
     root = Path(__file__).resolve().parent
     read = hashlib.sha256()
     for path in sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts):
@@ -65,13 +56,11 @@ def source_digest() -> str:
 
 
 def stamp_line(extra: dict[str, Any] | None = None, *, contract: str | None = None) -> str:
-    """Serialize the build stamp and optional run fields as one JSONL row."""
     return json.dumps(stamp(extra, contract=contract)) + "\n"
 
 
 @functools.cache
 def version() -> str:
-    """Return the installed distribution's version, or `unknown` without one."""
     try:
         return installed_version()
     except metadata.PackageNotFoundError:
@@ -80,19 +69,18 @@ def version() -> str:
 
 @functools.cache
 def _describe() -> str | None:
-    """Return the package source's Git description when it runs from a checkout."""
     here = Path(__file__).resolve().parent
     try:
-        top = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            ["git", "-C", str(here), "rev-parse", "--show-toplevel"],  # noqa: S607 - PATH lookup deliberate; absent git returns None
+        top = subprocess.run(  # noqa: S603
+            ["git", "-C", str(here), "rev-parse", "--show-toplevel"],  # noqa: S607
             capture_output=True,
             text=True,
             timeout=2.0,
         ).stdout.strip()
         if not top or not (Path(top) / "src" / "narwhal").is_dir():
             return None
-        out = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            ["git", "-C", str(here), "describe", "--always", "--dirty"],  # noqa: S607 - PATH lookup deliberate; absent git returns None
+        out = subprocess.run(  # noqa: S603
+            ["git", "-C", str(here), "describe", "--always", "--dirty"],  # noqa: S607
             capture_output=True,
             text=True,
             timeout=2.0,

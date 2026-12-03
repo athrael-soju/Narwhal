@@ -1,5 +1,3 @@
-"""Test the router origin checks and Prometheus discovery files."""
-
 from __future__ import annotations
 
 import json
@@ -100,7 +98,6 @@ def test_alertmanager_origin_rejects_an_unusable_url(url):
 
 
 def read(path):
-    """Read a discovery file."""
     return json.loads(path.read_text())
 
 

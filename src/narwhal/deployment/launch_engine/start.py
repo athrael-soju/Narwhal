@@ -40,7 +40,6 @@ CONTAINER_CAPTURE_ENV = (
     "--env",
     "NARWHAL_CACHE_OUTPUT=/tmp/narwhal-cache-layout.json",
 )
-# Once one of these exists, the directory's engine has given evidence and its start stays.
 USED_RECORDS = (
     "cache-layout.json",
     "cache-layout.pending.json",
@@ -88,21 +87,15 @@ def _create_container(run: Path, plan: dict) -> str:
 
 
 def record_container_start(run: Path, cid: str, started_at: str) -> None:
-    """Record the container's State.StartedAt. Attestation refuses a container started again."""
     record = {"container_id": cid, "started_at": started_at}
     write_private(run / "container-start.json", json.dumps(record, indent=2) + "\n")
 
 
 def used_records(run: Path) -> list[str]:
-    """Return the records in `run` that a later stage wrote from its started engine."""
     return [name for name in USED_RECORDS if (run / name).exists()]
 
 
 def release_unrecorded(run: Path, plan: dict) -> None:
-    """Take back a start of `run` that no deployment run recorded, so the plan starts again.
-
-    The caller vouches that it recorded no engine from this directory.
-    """
     if used := used_records(run):
         raise ValueError(
             f"{used[0]} holds evidence of this launch directory's engine; prepare a fresh "
@@ -148,7 +141,6 @@ def release_unrecorded(run: Path, plan: dict) -> None:
 def start(
     run: Path, plan: dict, ready_seconds: int | None = None, *, replace_unrecorded: bool = False
 ) -> None:
-    """Start the plan's container. With `ready_seconds`, wait that long for its `/health`."""
     if replace_unrecorded:
         require_checked(run, plan)
         release_unrecorded(run, plan)
@@ -165,10 +157,6 @@ def start(
 
 
 def print_output(run: Path, plan: dict) -> None:
-    """Print the last FAILURE_LOG_LINES lines of the output of the container `start` recorded.
-
-    The launch's credentials are redacted.
-    """
     cid = (run / "container.id").read_text().strip()
     if not re.fullmatch(r"[0-9a-f]{64}", cid):
         raise ValueError("container.id does not hold a container ID")
@@ -212,7 +200,6 @@ def validate_shared_gpu(run: Path, plan: dict) -> None:
         raise ValueError(
             f"{plan['role']}: CUDA_VISIBLE_DEVICES={selected!r} differs from shared GPU {expected}"
         )
-    # CUDA ordinals resolve in the serving runtime. NVML indices can use another order.
     script = """import torch
 from uuid import UUID
 if torch.cuda.device_count() != 1:
@@ -281,7 +268,6 @@ def validate_shared_runs(
 
 
 def distinct_roles_and_ports(selected: list[tuple[Path, dict]]) -> None:
-    """Refuse plans that repeat an engine role or a port."""
     ports: dict[int, str] = {}
     roles: set[str] = set()
     for _, plan in selected:
@@ -300,8 +286,6 @@ def distinct_roles_and_ports(selected: list[tuple[Path, dict]]) -> None:
 
 
 def _answering_process(run: Path, plan: dict, state: dict) -> str:
-    """Return why the process that answered the engine's endpoint is not the container's, or ""."""
-    # The evidence module imports the native engine start, which imports this module.
     from ..attestation_contract.evidence import CONTAINER_START_TOLERANCE_S
 
     process_start = plan_launcher(plan).live_probe.process_start
@@ -328,10 +312,6 @@ _EXCEPTION = re.compile(r"\b[A-Z]\w*(?:Error|Exception): .+")
 
 
 def exit_cause(logs: str) -> str:
-    """Return the engine's last exception line, as the cause a stage reports for a failure.
-
-    A shutdown warning or a wrapper like "See root cause above" can follow it; neither is the cause.
-    """
     for line in reversed(logs.splitlines()):
         found = _EXCEPTION.search(line)
         if found and "root cause above" not in found.group():
@@ -340,11 +320,6 @@ def exit_cause(logs: str) -> str:
 
 
 def wait_ready(run: Path, plan: dict, cid: str, seconds: int) -> None:
-    """Wait for the container's own engine to answer `/health`.
-
-    The container must still run after the answer, and the answering process must be the
-    container's.
-    """
     deadline = time.monotonic() + seconds
     url = plan["endpoint"].rstrip("/") + "/health"
     other = ""
@@ -433,7 +408,6 @@ def start_shared(runs: list[Path], ready_seconds: int) -> None:
                         f"{role}: free GPU memory is below its {budget_mib} MiB allocation"
                     )
                 cid = _create_container(run, plan)
-                # Ownership is recorded before any filesystem or Docker start failure.
                 started.append((run, cid, record))
                 record["container_id"] = cid
                 write_private(run / "container.id", cid + "\n")

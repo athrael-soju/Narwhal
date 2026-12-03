@@ -1,8 +1,3 @@
-"""Read the TensorRT-LLM runtime probe's output.
-
-The engine image's Python runs this module, so it imports only the standard library.
-"""
-
 from __future__ import annotations
 
 import json
@@ -12,7 +7,6 @@ SETTINGS_TAG = "NARWHAL_IMAGE_RUNTIME="
 
 
 def probe_result(plan: dict, environment: dict[str, str], output: str) -> dict:
-    """Return the probe's version and cache settings. Raise an error for a failed probe."""
     records = [
         json.loads(line.removeprefix(SETTINGS_TAG))
         for line in output.splitlines()

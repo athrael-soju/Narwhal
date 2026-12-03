@@ -1,5 +1,3 @@
-"""Test the config dataclasses and endpoint references."""
-
 from __future__ import annotations
 
 import re
@@ -126,7 +124,6 @@ def test_contract_fingerprint_changes_with_every_field():
     base = EngineContract()
 
     def changed(value: object) -> object:
-        """Change `value` to another value of the same kind."""
         if isinstance(value, bool) or value is None:
             return not value
         return value + 1 if isinstance(value, int) else f"{value}x"

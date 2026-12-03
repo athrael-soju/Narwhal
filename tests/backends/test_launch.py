@@ -1,5 +1,3 @@
-"""Test the serve arguments, engine environment and configuration files of each launcher."""
-
 from __future__ import annotations
 
 import json

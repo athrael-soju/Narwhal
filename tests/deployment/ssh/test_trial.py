@@ -1,5 +1,3 @@
-"""Test the capacity trial definition, router samples and series checks."""
-
 from __future__ import annotations
 
 import re
@@ -166,7 +164,6 @@ def test_domain_problems_refuse_an_empty_profile_store():
 
 
 def router(state, metrics="narwhal_served_total 1\n", after=None):
-    """Fake router client that serves `state`, `metrics` and then `after`."""
     reads = iter([state, after if after is not None else state])
 
     def handle(request):
@@ -293,7 +290,6 @@ def test_each_series_expression_is_scoped_to_the_fleet_and_window(series):
 
 
 def answers(iids, missing=()):
-    """Fake Prometheus query that shows every series except for `missing` engines."""
 
     def query(text):
         if "by (iid)" in text:

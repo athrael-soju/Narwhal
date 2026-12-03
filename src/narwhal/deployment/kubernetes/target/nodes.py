@@ -1,5 +1,3 @@
-"""The discover stage: engine nodes, their inventory, pinned trees, free ports and host records."""
-
 from __future__ import annotations
 
 import copy
@@ -83,13 +81,10 @@ DISCOVERY_TRIES = 3
 
 
 class Nodes:
-    """The discover stage: engine nodes, inventory, pinned trees, free ports and host records."""
-
     def __init__(self, deployment: KubernetesDeployment) -> None:
         self.deployment = deployment
 
     def _discovery_gates(self, role: str) -> tuple[jobs.Gate, jobs.Gate, dict[str, Any]]:
-        """Return the inspection Job of `role`'s node, its interface probe Job and inputs."""
         env = self.deployment.topology_env()
         n = node_number(role)
         node = self.deployment.node(role)
@@ -106,7 +101,6 @@ class Nodes:
         selected = {
             "image": discovery.value(env, n, "ENGINE_IMAGE"),
             "model_dir": MODEL,
-            # The engine image mounts only the Job's keep directory of the state volume.
             "run_dir": kubernetes_objects.KEEP_MOUNT,
             "environment_prefixes": engine.environment_prefixes,
             "managed_environment": sorted(engine.managed_environment),
@@ -167,7 +161,6 @@ class Nodes:
         return inspect_gate, interfaces, selected
 
     def stop_engines(self, cluster: Cluster, stopped: Callable[[], None] | None = None) -> bool:
-        """Delete the engine StatefulSet, wait for its pods to go, and return whether any ran."""
         component = {kubernetes_objects.COMPONENT_LABEL: kubernetes_objects.ENGINE}
         pods = {
             pod["metadata"]["uid"]
@@ -195,7 +188,6 @@ class Nodes:
         return True
 
     def _engines_down(self, context: StageContext, cluster: Cluster) -> bool:
-        """Return whether an attempt of `discover` stopped the engines and none runs."""
         attempts = context.directory.parent.glob(f"attempt-*/{placement.ENGINES_STOPPED_FILE}")
         if not any(path.is_file() for path in attempts):
             return False
@@ -206,7 +198,6 @@ class Nodes:
         )
 
     def discover(self, context: StageContext) -> Outcome:
-        """Inspect the nodes and write the deployment package: the `discover` stage."""
         cluster = self.deployment.cluster(context)
         try:
             return self._discover(context, cluster)
@@ -222,7 +213,6 @@ class Nodes:
             raise placement.EnginesStopped(error) from error
 
     def _nodes_hold(self, cluster: Cluster, nodes: Sequence[str]) -> None:
-        """Raise `NodeLost` unless every node `discover` inspects is in the cluster and Ready."""
         found = {name: cluster.get(NODE, name) for name in nodes}
         gone = sorted(name for name, node in found.items() if node is None)
         named = bool(engine_nodes(self.deployment.env))
@@ -235,7 +225,6 @@ class Nodes:
                 + self.access_again()
             )
         lost = {name: why for name, node in found.items() if (why := node_not_ready(node))}
-        # A pod on a lost node stays Terminating, so that node holds discover.
         component = {kubernetes_objects.COMPONENT_LABEL: kubernetes_objects.ENGINE}
         for pod in cluster.list(POD, component):
             name = (pod.get("spec") or {}).get("nodeName")
@@ -263,7 +252,6 @@ class Nodes:
             )
 
     def inventory_stale(self, gone: Sequence[str]) -> None:
-        """Record that the nodes `gone` left the inventory `access` took, so it runs again."""
         access = (
             self.deployment.recorded("access").relative_to(self.deployment.directory).as_posix()
         )
@@ -275,7 +263,6 @@ class Nodes:
             write_json(self.deployment.directory / placement.STALE_INVENTORY_FILE, record)
 
     def access_again(self) -> str:
-        """Return what the pass after a node left the cluster does, as the end of a message."""
         return "the next pass runs access again, which " + (
             "fails until spec.engines.nodes names only nodes the cluster has"
             if engine_nodes(self.deployment.env)
@@ -283,7 +270,6 @@ class Nodes:
         )
 
     def node_gone(self, node: str) -> str:
-        """Record that `node` left the cluster, and return what the next pass does about it."""
         try:
             self.inventory_stale([node])
         except ValueError:
@@ -291,13 +277,11 @@ class Nodes:
         return self.access_again()
 
     def gpu_resource(self) -> str:
-        """Return the GPU resource name the fleet sets, or the one `access` found."""
         return self.deployment.env.get(GPU_RESOURCE) or str(
             placement.read_json(self.deployment.recorded("access") / "access.json")["gpu_resource"]
         )
 
     def inventory(self) -> dict[str, dict[str, Any]]:
-        """Each node of the inventory `access` recorded, with what it can allocate."""
         recorded = placement.read_json(self.deployment.recorded("access") / "access.json")
         found = {entry["node"]: entry["allocatable"] for entry in recorded.get("inventory", [])}
         for entry in recorded["nodes"].values():
@@ -305,7 +289,6 @@ class Nodes:
         return found
 
     def _layout(self) -> tuple[list[topology.Machine], list[topology.Engine], str]:
-        """Return the machines of the inventory `access` recorded and the engines on them."""
         env = self.deployment.env
         resource = self.gpu_resource()
         machines = [
@@ -338,7 +321,6 @@ class Nodes:
         engines: Sequence[topology.Engine],
         observed: Mapping[str, Mapping[str, Any]],
     ) -> tuple[topology.Derived, str]:
-        """Return each engine's node, GPU IDs, ports, URLs, interface, transport and RDMA port."""
         env = self.deployment.env
         for machine in machines:
             topology.network(machine, observed.get(machine.name, {}), True)
@@ -379,12 +361,10 @@ class Nodes:
         return derived, f"the engines send KV over {chosen}: {reason}"
 
     def _discover(self, context: StageContext, cluster: Cluster) -> Outcome:
-        """Derive the topology and inspect each engine's node."""
         machines, engines, why = self._layout()
         derived, _ = self._derive(machines, engines, {})
         self.deployment.derived_topology = derived.written()
         roles = self.deployment.engines()
-        # One inspection Job per node: two that each take every GPU could not both run.
         by_node: dict[str, list[str]] = {}
         for role in roles:
             by_node.setdefault(self.deployment.node(role), []).append(role)
@@ -395,7 +375,6 @@ class Nodes:
             gates.extend(pending[role][1] for role in node_roles)
 
         def stop() -> None:
-            # Only once every Job is built: a fleet whose Jobs cannot be built keeps serving.
             marker = context.directory / placement.ENGINES_STOPPED_FILE
 
             def stopped() -> None:
@@ -534,12 +513,10 @@ class Nodes:
             values[GPU_RESOURCE] = self.gpu_resource()
         write_environment(context.directory / "config" / placement.TOPOLOGY_ENV, values)
         if unpinned:
-            # Pinned last, once every check holds: a discover that fails leaves no pin.
             self.pin_tree(tree)
         return Outcome({"topology": derived.product()})
 
     def pinned_tree(self) -> str | None:
-        """Return the tree the first discover of this run directory pinned, or None before it."""
         try:
             found = placement.read_json(self.deployment.directory / TREE_PIN_FILE)
         except FileNotFoundError:
@@ -550,10 +527,6 @@ class Nodes:
         return tree
 
     def tree_to_pin(self, trees: Mapping[str, str]) -> str:
-        """Return the tree the engines of `trees` must hold.
-
-        Raises `ValueError` when the engines hold different trees.
-        """
         pinned = self.pinned_tree()
         if pinned is not None:
             return pinned
@@ -567,7 +540,6 @@ class Nodes:
         return found.pop()
 
     def pin_tree(self, tree: str) -> None:
-        """Pin `tree` in the run directory unless a tree is pinned already."""
         if self.pinned_tree() is not None:
             return
         write_json(
@@ -583,7 +555,6 @@ class Nodes:
         gates: Sequence[jobs.Gate],
         before: Callable[[], None],
     ) -> list[jobs.GateResult]:
-        """Run discovery's Jobs and return their results."""
         budget = jobs.stage_seconds(self.deployment.env, "discover")
         started = self.deployment.clock()
         for attempt in range(1, DISCOVERY_TRIES + 1):
@@ -630,7 +601,6 @@ class Nodes:
             ) from error
 
     def _ports_free(self, role: str, probe: jobs.GateResult) -> None:
-        """Fail when a port `role`'s engine binds is already in use on its node's host network."""
         lines = probe.output.splitlines()
         if placement.LISTENING_DONE not in lines:
             raise jobs.GateFailed(
@@ -671,14 +641,12 @@ class Nodes:
             )
 
     def hosts(self) -> list[Host]:
-        """One host for each engine node, holding its engine roles, as the fabric reads them."""
         grouped: dict[str, list[str]] = {}
         for role, node in engine_nodes(self.deployment.topology_env()).items():
             grouped.setdefault(node, []).append(role)
         return [Host(node, NAMESPACE, None, tuple(roles)) for node, roles in grouped.items()]
 
     def _write_records(self, context: StageContext, observations: dict[str, dict]) -> None:
-        """Write the fleet, launch records and role files discovery derives, as `package` does."""
         env = self.deployment.topology_env()
         hosts = self.hosts()
         out = context.directory / "inspection"
@@ -699,7 +667,6 @@ class Nodes:
             )
             selected[role]["NARWHAL_DEPLOYMENT_REVISION"] = revision
         for role, entry in launches["engines"].items():
-            # Engine pods share no IPC namespace: ucx_tcp KV takes the GPU copy transport.
             if entry["transfer"]["transport"] == "ucx_tcp":
                 entry["transfer"]["gpu_tls"] = gpu_transport(
                     role, entry["transfer"], entry["gpu_visibility_env"], pod=True

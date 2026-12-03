@@ -34,7 +34,6 @@ LAUNCH_VARYING_FLAGS = frozenset(
 
 
 def server_fields(client: httpx.Client, base: str, checked: dict) -> dict[str, Any]:
-    """Return the `/server_info` fields that the evidence records, refusing credentials."""
     info = client.get(f"{base}{SERVER_INFO_PATH}")
     info.raise_for_status()
     payload = info.json()
@@ -49,7 +48,6 @@ def server_fields(client: httpx.Client, base: str, checked: dict) -> dict[str, A
 
 
 def capture_server(run: Path, out: Path) -> Path:
-    """Capture the live engine's server evidence of the launch in `run` into `out`."""
     return evidence.capture_server(run, out, server_fields)
 
 
@@ -58,7 +56,6 @@ def attestation_captures(context: CaptureContext) -> list[Capture]:
     return [Capture("server-info", "server-info.json", lambda: capture_server(run, attempt))]
 
 
-# The scheduler logs the request cap it serves with, which can sit below the requested one.
 _STARTUP_CAP = re.compile(r"\bmax_running_requests=(\d+)")
 
 

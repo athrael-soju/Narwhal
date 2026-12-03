@@ -24,7 +24,6 @@ from .report import Report
 async def pair_snapshot(
     cfg: FleetConfig, iid: str, *, key: EngineKey | None = None
 ) -> dict[str, object]:
-    """Return the identity, attestation and KV transfer totals of engine `iid`."""
     if cfg.engine_contract is None:
         raise ValueError("directed KV evidence requires a declared engine contract")
     spec = next(spec for spec in cfg.engines if spec.iid == iid)

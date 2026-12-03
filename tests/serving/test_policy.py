@@ -1,5 +1,3 @@
-"""Test the serving settings, retry rules and failure reasons."""
-
 from __future__ import annotations
 
 import json

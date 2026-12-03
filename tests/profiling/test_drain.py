@@ -1,5 +1,3 @@
-"""Test the router drain check before a role-switching sweep."""
-
 from __future__ import annotations
 
 from typing import Any
@@ -24,7 +22,6 @@ def router(
     status: int = 200,
     body: Any = None,
 ) -> httpx.MockTransport:
-    """Build a router serving `members` and their lifecycle `records`."""
     membership = versioned(MEMBERSHIP, {"engines": [{"iid": i, "url": u} for i, u in members]})
     lifecycle = versioned(LIFECYCLE, {"router": {"controls_fleet": controls}, "engines": records})
 
@@ -101,7 +98,6 @@ async def test_a_colocated_failure_leaves_out_the_spare_engine_hint(routed):
 
 
 def unreachable(request: httpx.Request) -> httpx.Response:
-    """Fail every request with a connection error."""
     raise httpx.ConnectError("down", request=request)
 
 

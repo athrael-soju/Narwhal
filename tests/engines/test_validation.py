@@ -1,5 +1,3 @@
-"""Test the selection of KV transfer pairs under role pins."""
-
 from __future__ import annotations
 
 import pytest
@@ -10,7 +8,6 @@ from narwhal.types import Role
 
 
 def spec(iid: str, role: Role = Role.DECODE, pin: bool = False) -> EngineSpec:
-    """Build an engine spec named `iid`."""
     return EngineSpec(iid, f"http://{iid}:8000", role, pin)
 
 

@@ -1,5 +1,3 @@
-"""Start, check and stop the long-lived processes that a deployment leaves running."""
-
 from __future__ import annotations
 
 import math
@@ -21,10 +19,8 @@ from . import stages
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 RUN_ID = re.compile(r"[0-9a-f]{32}")
 ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-# Both targets send SIGKILL this long after SIGTERM; a longer drain adds `stop_timeout`.
 STOP_GRACE_SECONDS = 10
 COMMAND_TIMEOUT_SECONDS = 60.0
-# Writes stdin to a new private file at $1 and refuses any existing path, symlinks included.
 _CREATE_PRIVATE = (
     'draft=$(mktemp "$1.XXXXXXXX") || exit 1; '
     "trap 'rm -f \"$draft\"' EXIT; trap 'exit 1' HUP INT TERM; "
@@ -34,23 +30,20 @@ State = Literal["running", "restarted", "pending", "stopped", "mismatch"]
 
 
 def stop_timeout(drain_seconds: float) -> int:
-    """Return the whole seconds to allow a process that drains after SIGTERM."""
     if not (math.isfinite(drain_seconds) and drain_seconds >= 0):
         raise ValueError(f"a drain of {drain_seconds!r} seconds is not finite and nonnegative")
     return math.ceil(drain_seconds) + STOP_GRACE_SECONDS
 
 
 class SupervisionError(ValueError):
-    """A supervised process could not be started, read or stopped."""
+    pass
 
 
 class IdentityMismatch(SupervisionError):
-    """Something other than the recorded process holds its container or process group."""
+    pass
 
 
 class NotRestarted(SupervisionError):
-    """The recorded process neither runs nor restarted. `gone`: nothing is left of it."""
-
     def __init__(self, detail: str, gone: bool = False) -> None:
         super().__init__(detail)
         self.gone = gone
@@ -58,11 +51,6 @@ class NotRestarted(SupervisionError):
 
 @dataclass(frozen=True)
 class ProcessSpec:
-    """One long-lived process, run from `cwd` with its output in `log`.
-
-    `environment` adds to the target's base environment; containers get only these.
-    """
-
     name: str
     argv: tuple[str, ...]
     cwd: Path
@@ -88,8 +76,6 @@ class ProcessSpec:
 
 @dataclass(frozen=True)
 class ProcessGroup:
-    """The leader of a detached process group, as `native_engine.process_identity` reads it."""
-
     pid: int
     boot_id: str
     start_ticks: int
@@ -104,8 +90,6 @@ class ProcessGroup:
 
 @dataclass(frozen=True)
 class DockerContainer:
-    """One detached container that Docker's `on-failure` restart policy supervises."""
-
     container: str
     container_id: str
     image_id: str
@@ -128,7 +112,6 @@ Identity = TypeVar("Identity", ProcessGroup, DockerContainer)
 
 
 def identity_from_record(record: Mapping[str, object]) -> ProcessGroup | DockerContainer:
-    """Read an identity that `record()` wrote, refusing missing or mistyped fields."""
 
     def text(name: str) -> str:
         value = record.get(name)
@@ -158,8 +141,6 @@ def identity_from_record(record: Mapping[str, object]) -> ProcessGroup | DockerC
 
 @dataclass(frozen=True)
 class Observation(Generic[Identity]):
-    """What `check` found for a recorded identity."""
-
     state: State
     detail: str
     identity: Identity | None = None
@@ -167,28 +148,19 @@ class Observation(Generic[Identity]):
 
 
 class Supervisor(ABC, Generic[Identity]):
-    """Start, check and stop named processes for one deployment target."""
+    @abstractmethod
+    def start(self, spec: ProcessSpec) -> Identity: ...
 
     @abstractmethod
-    def start(self, spec: ProcessSpec) -> Identity:
-        """Start the process and return the identity to record."""
+    def check(self, recorded: Identity) -> Observation[Identity]: ...
 
     @abstractmethod
-    def check(self, recorded: Identity) -> Observation[Identity]:
-        """Compare a recorded identity with what runs now, without changing anything."""
-
-    @abstractmethod
-    def _terminate(self, recorded: Identity) -> None:
-        """Stop a process that `check` found running, restarted or pending."""
+    def _terminate(self, recorded: Identity) -> None: ...
 
     def _release(self, recorded: Identity) -> None:
-        """Remove what the start left beside the process, once nothing runs under it."""
+        pass
 
     def confirm(self, recorded: Identity, verify: Callable[[Identity], None]) -> Identity:
-        """Return the identity to record after `verify` passes for a restarted process.
-
-        A process that stops or changes again during `verify` raises `SupervisionError`.
-        """
         observation = self.check(recorded)
         if observation.state == "running":
             return recorded
@@ -201,10 +173,6 @@ class Supervisor(ABC, Generic[Identity]):
         return observation.identity
 
     def stop(self, recorded: Identity) -> bool:
-        """Stop the recorded process; return False when nothing ran under its identity.
-
-        Raises `IdentityMismatch`, signalling nothing, when something else holds it.
-        """
         observation = self.check(recorded)
         if observation.state == "mismatch":
             raise IdentityMismatch(observation.detail)
@@ -216,13 +184,10 @@ class Supervisor(ABC, Generic[Identity]):
 
 
 class ProcessGroups(Supervisor[ProcessGroup]):
-    """Detached process groups on this host, identified by the native engine tuple."""
-
     def __init__(self, grace_seconds: float = STOP_GRACE_SECONDS):
         self.grace_seconds = grace_seconds
 
     def start(self, spec: ProcessSpec) -> ProcessGroup:
-        """Start the group with a fresh log, as `narwhal dev` starts its processes."""
         flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
         with os.fdopen(os.open(spec.log, flags, 0o600), "w") as output:
             os.fchmod(output.fileno(), 0o600)
@@ -291,18 +256,12 @@ class ProcessGroups(Supervisor[ProcessGroup]):
 
 
 class Runner(Protocol):
-    """Run a command on one host and return its exit status and text output.
-
-    A missing executable exits 127, as it does under a shell.
-    """
-
     def __call__(
         self, argv: Sequence[str], *, input: str | None = None
     ) -> subprocess.CompletedProcess[str]: ...
 
 
 def run_local(argv: Sequence[str], *, input: str | None = None) -> subprocess.CompletedProcess[str]:
-    """`Runner` for this host."""
     try:
         return subprocess.run(
             list(argv),
@@ -341,8 +300,6 @@ class _ContainerState:
 
 
 class Containers(Supervisor[DockerContainer]):
-    """Detached containers on one host that Docker's `on-failure` restart policy restarts."""
-
     def __init__(self, run_id: str, runner: Runner = run_local):
         if not RUN_ID.fullmatch(run_id):
             raise ValueError("run ID must be 32 lowercase hexadecimal characters")
@@ -355,7 +312,6 @@ class Containers(Supervisor[DockerContainer]):
         return f"narwhal-{self.run_id}-{name}"
 
     def start(self, spec: ProcessSpec, *, environment_file: str = "") -> DockerContainer:
-        """Run `spec.argv` to replace this run's container of the name; return the new identity."""
         name = self.name(spec.name)
         if environment_file:
             self._run(
@@ -387,7 +343,6 @@ class Containers(Supervisor[DockerContainer]):
         )
 
     def discard(self, name: str) -> bool:
-        """Stop and remove this run's unrecorded container `name`; return whether one existed."""
         return self._discard(self.name(name))
 
     def _discard(self, name: str) -> bool:
@@ -411,7 +366,6 @@ class Containers(Supervisor[DockerContainer]):
                 f"{name} is container {state.container_id[:12]}, not the recorded "
                 f"{recorded.container_id[:12]}: it was started again after the record",
             )
-        # `docker restart` resets the count to 0 and moves the start time.
         if state.restarts < recorded.restarts and state.started_at == recorded.started_at:
             return Observation(
                 "mismatch",
@@ -439,7 +393,6 @@ class Containers(Supervisor[DockerContainer]):
         )
 
     def _terminate(self, recorded: DockerContainer) -> None:
-        # By container ID, so a container started again under the name is never stopped.
         self._stop(recorded.container_id, recorded.container)
 
     def _release(self, recorded: DockerContainer) -> None:
@@ -456,7 +409,6 @@ class Containers(Supervisor[DockerContainer]):
             raise SupervisionError(f"could not remove {name}: {_output(removed)}")
 
     def _inspect_id(self, container_id: str) -> bool | None:
-        """Whether the container runs, or None when it does not exist."""
         result = self.runner(["docker", "inspect", "--format", "{{.State.Running}}", container_id])
         if result.returncode:
             return None
@@ -474,7 +426,6 @@ class Containers(Supervisor[DockerContainer]):
         return result
 
     def _inspect(self, name: str) -> _ContainerState | None:
-        """Return the container of the name, or None when none exists."""
         result = self.runner(
             ["docker", "inspect", "--type", "container", "--format", _INSPECT, name]
         )
@@ -502,7 +453,6 @@ class Containers(Supervisor[DockerContainer]):
 
 
 def check_docker_host(runner: Runner = run_local) -> list[str]:
-    """Return what keeps a host from running supervised containers, read-only and without root."""
     info = runner(["docker", "info", "--format", "{{json .SecurityOptions}}"])
     if info.returncode == 127:
         return ["docker is not installed; install Docker Engine"]

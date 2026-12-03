@@ -1,5 +1,3 @@
-"""The cluster client of a Kubernetes deploy: the API client in a pod, kubectl on a workstation."""
-
 from __future__ import annotations
 
 import json
@@ -31,7 +29,6 @@ KUBECTL = "NARWHAL_KUBECTL"
 LOG_BYTES = kubernetes_api.LOG_MAX_BYTES
 _T = TypeVar("_T")
 
-# A server-side apply that makes an object needs `create` as well as `patch`.
 VERBS = {
     "get": ("get",),
     "list": ("list",),
@@ -44,12 +41,6 @@ VERBS = {
 
 
 class Cluster(Protocol):
-    """The API verbs the actions use, on plain dictionaries, in the fleet's namespace.
-
-    `get` returns None for an object that does not exist, and `delete` returns False.
-    A write raises `Conflict` for an existing name, `OutcomeUnknown` when it may have taken effect.
-    """
-
     namespace: str
 
     def get(self, kind: Kind, name: str) -> dict[str, Any] | None: ...
@@ -70,13 +61,10 @@ class Cluster(Protocol):
 
 
 def _typed(kind: Kind, items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """List items with their apiVersion and kind, which the API leaves off them."""
     return [{"apiVersion": kind.api_version, "kind": kind.kind, **dict(item)} for item in items]
 
 
 class ApiCluster:
-    """A `Cluster` over the API client, as the fleet controller reaches its own namespace."""
-
     def __init__(self, client: ApiClient) -> None:
         self.client = client
         self.namespace = client.namespace
@@ -106,8 +94,6 @@ class ApiCluster:
 
 
 class Answered:
-    """A `Cluster` that calls `answered()` after each request the API server answers."""
-
     def __init__(self, cluster: Cluster, answered: Callable[[], None]) -> None:
         self.cluster = cluster
         self.answered = answered
@@ -148,8 +134,6 @@ class Answered:
 
 
 class KubectlCluster:
-    """A `Cluster` through `kubectl` on a workstation, each call logged under `logs`."""
-
     def __init__(self, env: Mapping[str, str], logs: Path) -> None:
         self.namespace = env.get(NAMESPACE, "")
         self.context = env.get(CONTEXT, "")
@@ -160,7 +144,6 @@ class KubectlCluster:
     def _call(
         self, argv: list[str], data: bytes | None, timeout: float, *, write: bool
     ) -> tuple[subprocess.CompletedProcess[bytes], Path]:
-        """Run kubectl, keeping the command and its standard error in a log of its own."""
         self.log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._count += 1
         log = self.log_dir / f"{self._count:03d}-kubectl-{argv[1]}.log"
@@ -298,7 +281,6 @@ class KubectlCluster:
 def kubectl_error(
     argv: Sequence[str], status: int, cause: str, log: Path, *, write: bool
 ) -> KubernetesError:
-    """Return the API error a failed kubectl reports, by the reason it prints."""
     detail = cause.strip().splitlines()[-1] if cause.strip() else "no output"
     message = f"{shlex.join(argv[:3])} exited {status}: {detail}; inspect {log}"
     if "(AlreadyExists)" in cause or "(Conflict)" in cause:

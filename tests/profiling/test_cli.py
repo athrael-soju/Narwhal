@@ -1,5 +1,3 @@
-"""Test the arguments and offline modes of the `narwhal-profile` command."""
-
 from __future__ import annotations
 
 import json
@@ -14,7 +12,6 @@ from .conftest import measured, write_source
 
 @pytest.fixture(autouse=True)
 def no_tool_metrics(monkeypatch):
-    """Clear the tool metrics URL from the environment."""
     monkeypatch.delenv("NARWHAL_TOOL_METRICS_URL", raising=False)
 
 
@@ -88,7 +85,6 @@ def test_an_unreadable_fleet_exits_with_status_2(tmp_path, capsys, mode):
 
 @pytest.fixture
 def sources(tmp_path):
-    """Measured stores of e0 and e1, one each."""
     paths = []
     for iid in ("e0", "e1"):
         (tmp_path / iid).mkdir()

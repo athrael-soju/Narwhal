@@ -1,17 +1,3 @@
-"""Fetch the pinned Gateway API and Inference Extension CRDs, and write their schemas.
-
-`python tools/maintenance/gateway_crds.py <directory>` downloads each bundle below, checks it
-against the SHA-256 pinned here, and keeps it in the directory. It writes each served CRD
-version's schema as kubeconform reads it, to `<directory>/<group>/<kind>_<version>.json`, as
-`operator_schemas.py` does for the Prometheus Operator. `make chart-check` validates the
-chart's HTTPRoute and InferencePool against them, and `make chart-e2e` installs the bundles.
-
-- Gateway API v1.7.0, the standard channel:
-  https://github.com/kubernetes-sigs/gateway-api/releases/tag/v1.7.0
-- Gateway API Inference Extension v1.6.2, the `inference.networking.k8s.io/v1` InferencePool:
-  https://github.com/kubernetes-sigs/gateway-api-inference-extension/releases/tag/v1.6.2
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -22,6 +8,28 @@ import urllib.request
 from pathlib import Path
 
 import yaml
+
+DESCRIPTION = (
+    "Fetch the pinned Gateway API and Inference Extension CRDs, and write their schemas.\n"
+    "\n"
+    "`python tools/maintenance/gateway_crds.py <directory>` downloads each bundle below, "
+    "checks it\n"
+    "against the SHA-256 pinned here, and keeps it in the directory. It writes each "
+    "served CRD\n"
+    "version's schema as kubeconform reads it, to "
+    "`<directory>/<group>/<kind>_<version>.json`, as\n"
+    "`operator_schemas.py` does for the Prometheus Operator. `make chart-check` "
+    "validates the\n"
+    "chart's HTTPRoute and InferencePool against them, and `make chart-e2e` installs the "
+    "bundles.\n"
+    "\n"
+    "- Gateway API v1.7.0, the standard channel:\n"
+    "  https://github.com/kubernetes-sigs/gateway-api/releases/tag/v1.7.0\n"
+    "- Gateway API Inference Extension v1.6.2, the `inference.networking.k8s.io/v1` "
+    "InferencePool:\n"
+    "  "
+    "https://github.com/kubernetes-sigs/gateway-api-inference-extension/releases/tag/v1.6.2\n"
+)
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -45,7 +53,6 @@ BUNDLES = {
 
 
 def bundle(directory: Path, name: str) -> bytes:
-    """One pinned bundle, from the directory or downloaded."""
     url, pinned = BUNDLES[name]
     path = directory / name
     if path.is_file() and not path.is_symlink():
@@ -62,7 +69,6 @@ def bundle(directory: Path, name: str) -> bytes:
 
 
 def install(directory: Path) -> list[Path]:
-    """Keep every pinned bundle in `directory`, write their schemas, and return the bundles."""
     paths = []
     for name in BUNDLES:
         documents = yaml.load_all(bundle(directory, name), Loader=operator_schemas.Loader)
@@ -76,7 +82,7 @@ def install(directory: Path) -> list[Path]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("directory", type=Path, help="directory for the bundles and schemas")
     args = parser.parse_args()
     install(args.directory)

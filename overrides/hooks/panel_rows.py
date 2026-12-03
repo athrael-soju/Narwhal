@@ -1,5 +1,3 @@
-"""Size each image in a panel row by its pixel width."""
-
 import posixpath
 import re
 import struct
@@ -20,11 +18,6 @@ def _png_width(path: Path) -> int:
 
 
 def on_page_content(html: str, page: Page, config: MkDocsConfig, files: Files) -> str:
-    """Give each row image a flex share equal to its pixel width.
-
-    Stats rows on a page share one scale, set by the widest stats row. No image
-    grows past its pixel width.
-    """
     base = page.url
 
     def width(source: str) -> int:

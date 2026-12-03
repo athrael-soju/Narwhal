@@ -31,7 +31,6 @@ class TrtllmLauncher(EngineLauncher, CacheCapture):
     probe_reader: ClassVar[ModuleType] = probe_reader
     attestation: ClassVar[ModuleType] = attestation
     dev: ClassVar[ModuleType] = dev
-    # /metrics serves JSON iteration statistics, with no process start.
     live_probe = LiveProbe(None, completion=True)
 
     def validate_runtime(self, runtime: dict) -> None:
@@ -48,7 +47,6 @@ class TrtllmLauncher(EngineLauncher, CacheCapture):
     def engine_env(
         self, host: str, side_channel_port: int, api_key: str, bind_host: str | None = None
     ) -> dict[str, str]:
-        # trtllm-serve takes no API key and serves every caller, so keep its port on a private net.
         return {
             SIDE_CHANNEL_HOST_ENV: host,
             SIDE_CHANNEL_PORT_ENV: str(side_channel_port),

@@ -1,5 +1,3 @@
-"""Which stage instances run next, together or alone, and how their ends settle the run."""
-
 from __future__ import annotations
 
 from collections import deque
@@ -25,14 +23,11 @@ if TYPE_CHECKING:
     from .run import Run
 
 
-# Seconds the main thread waits on a concurrent stage's threads before it looks at its `Stop`.
 _POLL_SECONDS = 0.2
 
 
 @dataclass(frozen=True)
 class _Planned:
-    """A stage instance that needs an attempt, as `Run.decide` decided it."""
-
     instance: str
     previous: Mapping[str, Any] | None
     reasons: Sequence[str]
@@ -42,11 +37,6 @@ class _Planned:
 
 @dataclass(eq=False)
 class _Task:
-    """One attempt of a concurrent stage: what the main thread started and its thread handed back.
-
-    Only the main thread changes the record.
-    """
-
     spec: Stage
     instance: str
     previous: Mapping[str, Any] | None
@@ -71,13 +61,10 @@ class _Task:
 
 
 class Scheduler:
-    """Which stage instances run next, together or alone, and how their ends settle the run."""
-
     def __init__(self, run: Run) -> None:
         self.run = run
 
     def decide(self, spec: Stage, instance: str, first: bool) -> _Planned | None:
-        """Decide one stage instance and record the decision; return the attempt it needs."""
         name = key(spec.name, instance)
         previous = self.run.record["stages"].get(name)
         reasons = self.run.freshness.reasons(spec, instance, previous)
@@ -112,7 +99,6 @@ class Scheduler:
         return _Planned(instance, previous, reasons, resume, decision)
 
     def together(self, spec: Stage, instances: Sequence[str], *, first: bool) -> None:
-        """Run a concurrent stage's instances in up to `concurrency` threads."""
         self.run.boundary()
         self.run.prefetch(spec, instances)
         try:
@@ -150,7 +136,6 @@ class Scheduler:
         pool: ThreadPoolExecutor,
         output: run_module.Ordered,
     ) -> None:
-        """Start the planned attempts in turn, up to `limit` at once, and record each as it ends."""
         waiting = deque(planned)
         while True:
             if not any(t.error or t.raises for t in tasks) and not self._requested():
@@ -173,7 +158,6 @@ class Scheduler:
             self._settle_ended(running, output)
 
     def _interrupt(self, tasks: Sequence[_Task], output: run_module.Ordered) -> None:
-        """Interrupt every running attempt, as SIGINT interrupts the main thread's."""
         while True:
             running = [t for t in tasks if not t.settled]
             for task in running:
@@ -191,7 +175,6 @@ class Scheduler:
                 continue
 
     def _settle_ended(self, running: Sequence[_Task], output: run_module.Ordered) -> None:
-        """Record each attempt whose thread has ended, in instance order."""
         with self.run.writing():
             for task in running:
                 if task.future is None or task.future.done():
@@ -202,7 +185,6 @@ class Scheduler:
         return self.run.stop is not None and self.run.stop.requested
 
     def _begin(self, spec: Stage, batch: Sequence[_Planned], tasks: list[_Task]) -> list[_Task]:
-        """Add concurrent attempts to `tasks`, record them running and make their directories."""
         begun = []
         for planned in batch:
             entry = self.run.records.entry(
@@ -243,7 +225,6 @@ class Scheduler:
         return begun
 
     def _work(self, task: _Task, output: run_module.Ordered) -> None:
-        """Run one attempt's action in this thread and keep what it returned for the main thread."""
         assert task.context is not None
         with output.writer(task.slot), interruptible(task.interruption):
             try:
@@ -254,7 +235,6 @@ class Scheduler:
                 task.error = error
 
     def _settle(self, task: _Task) -> None:
-        """Record a concurrent attempt that ended, as `_attempt` records one."""
         task.settled = True
         if task.processes is not None:
             task.entry["processes"] = task.processes
@@ -274,7 +254,6 @@ class Scheduler:
         task.raises = self.run.records.ended(task.spec, task.entry, error, task.interrupted)
 
     def _conclude(self, planned: Sequence[_Planned], tasks: Sequence[_Task]) -> None:
-        """End a concurrent stage after its attempts."""
         started = len(tasks)
         if started < len(planned):
             unstarted = {id(found.decision) for found in planned[started:]}
@@ -300,10 +279,6 @@ class Scheduler:
         raise first.raises from first.error
 
     def _resumes(self, spec: Stage, instance: str, previous: Mapping[str, Any] | None) -> bool:
-        """Return whether an interrupted attempt resumes.
-
-        An attempt that recorded no Job never resumes.
-        """
         return (
             previous is not None
             and previous["status"] == INTERRUPTED

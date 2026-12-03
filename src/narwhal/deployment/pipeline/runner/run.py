@@ -1,5 +1,3 @@
-"""One execution of a stage graph: planning, dispatch, settling and the run record."""
-
 from __future__ import annotations
 
 import contextlib
@@ -68,11 +66,6 @@ STOP = "stop"
 
 
 class Ordered:
-    """Writes what concurrent calls print in the order of their slots.
-
-    A later slot's output waits until every slot before it has finished.
-    """
-
     def __init__(self, count: int) -> None:
         self._lock = threading.Lock()
         self._held: list[list[tuple[TextIO, str]]] = [[] for _ in range(count)]
@@ -100,7 +93,6 @@ class Ordered:
 
     @contextlib.contextmanager
     def writer(self, slot: int) -> Iterator[None]:
-        """Write this thread's output as `slot`'s until the block ends."""
         thread = threading.get_ident()
         with self._lock:
             self._writers[thread] = slot
@@ -111,13 +103,11 @@ class Ordered:
                 self._writers.pop(thread, None)
 
     def finished(self, slot: int) -> None:
-        """Mark `slot` finished and release the output held behind it."""
         with self._lock:
             self._finished[slot] = True
             self._advance()
 
     def write(self, stream: TextIO, text: str) -> None:
-        """Write `text` now for the head slot, or hold it until its slot is the head."""
         with self._lock:
             slot = self._writers.get(threading.get_ident())
             if slot is None or slot == self._head:
@@ -138,8 +128,6 @@ class Ordered:
 
 
 class _Stream:
-    """`sys.stdout` or `sys.stderr` while `Ordered` orders what threads write to it."""
-
     def __init__(self, ordered: Ordered, stream: TextIO) -> None:
         self._ordered = ordered
         self._stream = stream
@@ -156,12 +144,10 @@ class _Stream:
 
 
 def bound_probe(probe: Probe, instance: str, recorded: Any) -> Callable[[], Any]:
-    """Return a call of `probe` for one recorded fact instance."""
     return lambda: probe(instance, recorded)
 
 
 def at_once(calls: Sequence[Callable[[], Any]], limit: int) -> list[tuple[bool, Any]]:
-    """Make each call in up to `limit` threads, and return `(True, value)` or `(False, error)`."""
 
     def made(call: Callable[[], Any]) -> tuple[bool, Any]:
         try:
@@ -190,8 +176,6 @@ def at_once(calls: Sequence[Callable[[], Any]], limit: int) -> list[tuple[bool, 
 
 
 class Run:
-    """One pass over the graph, holding the run record and the current value of every fact."""
-
     def __init__(
         self,
         runner: Runner,
@@ -228,7 +212,6 @@ class Run:
         self.opened = False
         self.salt = b""
         self.keyed: dict[str, str] = {}
-        # Held while the record changes, so no thread meets a write half done.
         self.lock = threading.RLock()
         self.probed: dict[str, tuple[bool, Any]] = {}
         self.scheduler = scheduling.Scheduler(self)
@@ -237,7 +220,6 @@ class Run:
         self.reuser = reusing.Reuse(self)
 
     def execute(self) -> RunResult:
-        """Run or plan the stages and return the result."""
         if self.dry:
             return self._plan()
         stale = None
@@ -270,7 +252,6 @@ class Run:
                 with self.writing():
                     self.record.update(lock=None, updated_at=time.time())
                     run_record.write(self.directory, self.record)
-        # A restarted pass keeps the decision that ran a stage or copied evidence.
         decided: dict[str, Decision] = {}
         for decision in self.decisions:
             earlier = decided.get(decision.key)
@@ -281,7 +262,6 @@ class Run:
         )
 
     def _plan(self) -> RunResult:
-        # A plan writes nothing: a directory without a salt yet decides with a passing one.
         found = None
         if self.directory.is_dir():
             found = run_record.find_salt(self.directory)
@@ -361,12 +341,10 @@ class Run:
 
     @contextlib.contextmanager
     def writing(self) -> Iterator[None]:
-        """Hold SIGINT and SIGTERM, as `signals_held` does, and the record, while it changes."""
         with signals_held(), self.lock:
             yield
 
     def _key(self, record: dict[str, Any] | None, salt: bytes) -> None:
-        """Take the run's salt, and key any unkeyed digest an earlier runner left in `record`."""
         self.salt = salt
         self.keyed = {}
         if record is not None:
@@ -374,13 +352,11 @@ class Run:
             run_record.key_digests(record, salt, inputs)
 
     def keyed_digest(self, digest: str) -> str:
-        """Return `digest` keyed with the run's salt."""
         if digest not in self.keyed:
             self.keyed[digest] = run_record.keyed(self.salt, digest)
         return self.keyed[digest]
 
     def _after(self, fact_key: str) -> str:
-        """Why a stage runs after the stage that would produce `fact_key` again."""
         name, _, rest = fact_key.partition("[")
         producer = key(self.graph.producer(name), rest.removesuffix("]"))
         return f"runs after {producer} if {fact_key} changes"
@@ -434,7 +410,6 @@ class Run:
         return stale
 
     def _recover(self, stale: Mapping[str, Any] | None) -> None:
-        """Stop the helpers of a stage an earlier runner left running, and record it interrupted."""
         holder = run_record.describe(stale) if stale else "an earlier runner"
         for name, entry in self.record["stages"].items():
             if entry["status"] == INTERRUPTED:
@@ -471,21 +446,18 @@ class Run:
             run_record.write(self.directory, self.record)
 
     def _adopt(self, name: str, entry: Mapping[str, Any]) -> None:
-        """Note an interrupted attempt whose action finds the work it recorded still there."""
         adopt = getattr(self.runner.actions.get(entry["stage"]), "adopt", None)
         if adopt is None or entry["stage"] not in self.graph.stages:
             return
         try:
             adopted = adopt(json.loads(json.dumps(entry)))
         except Exception as error:
-            # Starting the work again could run it twice, so the pass stops here.
             error.add_note(f"adopting the interrupted attempt {entry['attempt']} of {name}")
             raise
         if adopted:
             self.adopted.add(name)
 
     def instances(self, scope: str) -> tuple[str, ...]:
-        """Return the checked instances of `scope`."""
         if self.graph.scopes[scope].single:
             return ("",)
         if scope not in self.scopes:
@@ -499,7 +471,6 @@ class Run:
         return self.scopes[scope]
 
     def instances_of(self, spec: Stage) -> tuple[str, ...]:
-        """Return the instances a stage runs for: its scope's that have its capability."""
         if spec.name not in self.stage_instances:
             instances = self.instances(spec.scope)
             capability = spec.capability
@@ -513,7 +484,6 @@ class Run:
         return self.stage_instances[spec.name]
 
     def _known(self) -> dict[str, tuple[str, ...]]:
-        """Return the instances of each stage the pass reaches whose scope the inputs decide."""
         known = getattr(self.runner.topology, "known", None)
         stages = [self.graph.stages[name] for name in self.order]
         if known is None:
@@ -521,7 +491,6 @@ class Run:
         return {spec.name: self.instances_of(spec) for spec in stages if known(spec.scope)}
 
     def fact_instances(self, fact: Fact) -> tuple[str, ...]:
-        """Return the instances of the stage that produces `fact`."""
         return self.instances_of(self.graph.stages[self.graph.producer(fact.name)])
 
     def _sweep(self, spec: Stage) -> None:
@@ -536,17 +505,14 @@ class Run:
             self.boundary()
             self._stage(spec, instance, first=True)
         if self._reruns_itself(spec):
-            # Every instance has then passed in this run, so no later change invalidates one.
             for instance in instances:
                 self.boundary()
                 self._stage(spec, instance)
 
     def _concurrent(self, spec: Stage, instances: Sequence[str]) -> bool:
-        """Whether the stage's instances run, and their live facts are checked, at once."""
         return spec.concurrent and self.runner.concurrency > 1 and len(instances) > 1
 
     def boundary(self) -> None:
-        """End the pass here, between two stage instances, when its `Stop` asks for it."""
         if self.stop is not None and self.stop.requested:
             raise contract.Stopped
 
@@ -566,7 +532,6 @@ class Run:
         return True
 
     def prefetch(self, spec: Stage, instances: Sequence[str]) -> None:
-        """Check at once the live facts `_reasons` would check one by one for these instances."""
         checks: list[tuple[str, Callable[[], Any]]] = []
         definition = self.graph.definition(spec.name)
         for instance in instances:
@@ -588,7 +553,6 @@ class Run:
         self.probed = {name: found for (name, _), found in zip(checks, results, strict=True)}
 
     def probe(self, fact: str, instance: str, recorded: Any) -> Any:
-        """Return a live fact's current value, from the checks `_prefetch` made or checked now."""
         found = self.probed.pop(key(fact, instance), None)
         if found is None:
             return self.runner.probes[fact](instance, recorded)
@@ -598,7 +562,6 @@ class Run:
         return value
 
     def execute_action(self, action: Action, context: StageContext, entry: dict) -> Outcome | None:
-        """Run `action` for `context`, recording a command's argv and exit code in `entry`."""
         if not isinstance(action, Command):
             return action(context)
         argv = [str(part) for part in action.argv(context)]
@@ -627,7 +590,6 @@ class Run:
 
     @staticmethod
     def live_paths(directory: Path, live: Sequence[Path]) -> set[Path]:
-        """Return the absolute paths of `live`, each inside the attempt directory."""
         attempt = Path(os.path.abspath(directory))
         paths = set()
         for path in live:
@@ -640,10 +602,8 @@ class Run:
     def outputs(
         self, directory: Path, live: AbstractSet[Path] = frozenset()
     ) -> list[dict[str, Any]]:
-        """Return the record of each regular file under `directory`, skipping `live` directories."""
         outputs = []
         for root, directories, files in os.walk(directory):
-            # A live directory's files belong to the processes that write them.
             here = Path(os.path.abspath(root))
             directories[:] = [name for name in directories if here / name not in live]
             for name in sorted(directories + files):
@@ -658,7 +618,6 @@ class Run:
                 outputs.append(
                     {
                         "path": str(path.relative_to(self.directory)),
-                        # Keyed, since a file such as a role environment holds credentials.
                         "hmac_sha256": self.keyed_digest("sha256:" + regular_file_digest(path)),
                         "size": info.st_size,
                         "mode": f"{stat.S_IMODE(info.st_mode):04o}",
@@ -667,7 +626,6 @@ class Run:
         return sorted(outputs, key=lambda output: output["path"])
 
     def spend(self, error: Spent) -> None:
-        """Invalidate the passed stage that produced a spent fact, so it runs again first."""
         producer = key(self.graph.producer(error.fact), error.instance)
         entry = self.record["stages"].get(producer)
         if entry is None or entry["status"] != PASSED:
@@ -677,7 +635,6 @@ class Run:
             run_record.write(self.directory, self.record)
 
     def finish(self, spec: Stage, entry: dict, status: str, error: BaseException) -> None:
-        """Record that `entry` ended with `status` because of `error`."""
         context = getattr(error, "context", {})
         with self.writing():
             entry.update(
@@ -694,7 +651,6 @@ class Run:
 
 
 def stale_notice(stale: Mapping[str, Any]) -> str:
-    """Return the line that tells the operator about a stale lock a run found."""
     return (
         f"this run found a stale lock of {run_record.describe(stale)}, which stopped without "
         "releasing the run; its owner is kept in the record's stale_locks"
@@ -705,7 +661,6 @@ HELD_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 
 
 def _install(handlers: Mapping[signal.Signals, Any]) -> BaseException | None:
-    """Install `handlers` completely, and return the first exception a pending signal raised."""
     error: BaseException | None = None
     while True:
         try:
@@ -718,10 +673,6 @@ def _install(handlers: Mapping[signal.Signals, Any]) -> BaseException | None:
 
 @contextlib.contextmanager
 def signals_held() -> Iterator[None]:
-    """Hold SIGINT and SIGTERM until the record write completes. They arrive right after it.
-
-    Blocking the signals would cover only the main thread, so it swaps in handlers that note them.
-    """
     if threading.current_thread() is not threading.main_thread():
         yield
         return

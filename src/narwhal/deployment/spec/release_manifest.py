@@ -1,5 +1,3 @@
-"""The release manifest: every image and chart one Narwhal release pins, by digest."""
-
 from __future__ import annotations
 
 import hashlib
@@ -53,16 +51,14 @@ CHARTS = ("narwhal",)
 VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
-# <repository>[:<tag>]@sha256:<hex>, with no whitespace or control character.
 REFERENCE = re.compile(r"[^\s@\x00-\x1f\x7f-\x9f]+@(sha256:[0-9a-f]{64})")
-# oci://<registry>/<path>/<chart>:<version>
 CHART_REFERENCE = re.compile(r"oci://[^\s@\x00-\x1f\x7f-\x9f]+/([a-z0-9-]+):([^\s@:/]+)")
 PLATFORM = re.compile(r"[a-z0-9]+/[a-z0-9_]+(?:/[a-z0-9]+)?")
 BACKEND = re.compile(r"[a-z][a-z0-9-]{0,62}")
 
 
 class ManifestError(ValueError):
-    """A release manifest that is malformed, or that differs from the fleet's pin."""
+    pass
 
 
 @dataclass(frozen=True)
@@ -78,11 +74,6 @@ class Image:
     platforms: Mapping[str, Platform]
 
     def matches(self, image_id: str, platform: str) -> bool:
-        """Return whether `image_id`, a pulled image's `.Id` on `platform`, is this image.
-
-        The  is the digest under the containerd image store and the platform's config digest
-        under the classic one.
-        """
         found = self.platforms.get(platform)
         return image_id == self.digest or (found is not None and image_id == found.image_id)
 
@@ -129,7 +120,6 @@ class Manifest:
         )
 
     def encode(self) -> bytes:
-        """Return the manifest's bytes as a release writes them: indented JSON and a newline."""
         return (json.dumps(self.document(), indent=2) + "\n").encode()
 
     def reference(self, name: str) -> str:
@@ -137,7 +127,6 @@ class Manifest:
 
 
 def tested_engines() -> dict[str, str]:
-    """Return the engine image each backend's release qualification ran, by backend name."""
     from ...backends import load, names
 
     found = {name: load(name).tested_image for name in names()}
@@ -145,7 +134,6 @@ def tested_engines() -> dict[str, str]:
 
 
 def sha256(data: bytes) -> str:
-    """Return the pin of a manifest's bytes, as `spec.release.manifestSha256` holds it."""
     return hashlib.sha256(data).hexdigest()
 
 
@@ -170,7 +158,6 @@ def _digest(value: Any, where: str) -> str:
 
 
 def image(value: Any, where: str) -> Image:
-    """One image entry: its pinned reference, its digest and each platform's digests."""
     entry = _fields(value, where, {"reference", "digest", "platforms"})
     reference = entry["reference"]
     pinned = REFERENCE.fullmatch(reference) if isinstance(reference, str) else None
@@ -195,10 +182,6 @@ def image(value: Any, where: str) -> Image:
 
 
 def parse(data: bytes, *, charts: bool = True) -> Manifest:
-    """Return the manifest `data` holds.
-
-    Raise `ManifestError` naming the first problem.
-    """
     if len(data) > MAX_BYTES:
         raise ManifestError(f"a release manifest is at most {MAX_BYTES} bytes")
     try:
@@ -248,8 +231,6 @@ def release_url(version: str, name: str = FILE_NAME) -> str:
 
 
 class _HttpsOnly(urllib.request.HTTPRedirectHandler):
-    """Follow a redirect only to another HTTPS URL, as GitHub sends release assets."""
-
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
         if not newurl.startswith("https://"):
             raise ManifestError(f"the release manifest redirected to {newurl}, which is not HTTPS")
@@ -257,7 +238,6 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
 
 
 def fetch(version: str, *, name: str = FILE_NAME, timeout: float = 30.0) -> bytes:
-    """Return the asset `name` of release `version`, the manifest by default, over HTTPS."""
     url = release_url(version, name)
     what = "the release manifest" if name == FILE_NAME else "the release manifest's bundle"
     opener = urllib.request.build_opener(_HttpsOnly())
@@ -270,7 +250,6 @@ def fetch(version: str, *, name: str = FILE_NAME, timeout: float = 30.0) -> byte
 
 
 def fetch_bundle(version: str) -> bytes:
-    """Return the cosign bundle of release `version`'s manifest, from its GitHub release."""
     return fetch(version, name=BUNDLE_NAME)
 
 
@@ -279,7 +258,6 @@ def _download(version: str) -> str:
 
 
 def verify(data: bytes, bundle: bytes, version: str) -> None:
-    """Check with `cosign verify-blob` that the release workflow signed the manifest `data`."""
     cosign = shutil.which("cosign")
     if cosign is None:
         raise ManifestError(
@@ -324,7 +302,6 @@ def verify(data: bytes, bundle: bytes, version: str) -> None:
 
 
 def read_bundle(path: Path | None, version: str, fetcher: Callable[[str], bytes]) -> bytes:
-    """Return the bundle beside the manifest file `path`, or release `version`'s."""
     if path is None:
         return fetcher(version)
     beside = path.with_name(path.name + ".sigstore.json")
@@ -338,7 +315,6 @@ def read_bundle(path: Path | None, version: str, fetcher: Callable[[str], bytes]
 
 
 def pin(fleet: Mapping[str, Any]) -> tuple[str, str] | None:
-    """Return the fleet's `spec.release` as (version, manifestSha256), or None when unset."""
     release = (fleet.get("spec") or {}).get("release")
     if not release:
         return None
@@ -354,7 +330,6 @@ def resolve(
     signed: bool = False,
     bundle_fetcher: Callable[[str], bytes] = fetch_bundle,
 ) -> Manifest | None:
-    """Return the release manifest a deploy of `fleet` uses, checked against `spec.release`."""
     pinned = pin(fleet)
     if pinned is None:
         if path is None and version is None:
@@ -386,7 +361,6 @@ def resolve(
 
 
 def image_defaults(manifest: Manifest | None) -> dict[str, str]:
-    """Return the default image of each `spec.images` field."""
     if manifest is None:
         return {"haproxy": HAPROXY_IMAGE}
     return {"haproxy": manifest.reference("haproxy"), "host": manifest.reference(HOST)}

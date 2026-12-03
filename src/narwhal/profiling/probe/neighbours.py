@@ -1,5 +1,3 @@
-"""Paced neighbour load on engines that share a GPU group."""
-
 from __future__ import annotations
 
 import asyncio
@@ -18,8 +16,6 @@ from .engine import completion_body, engine_context_limit, make_prompt
 
 @dataclass(frozen=True)
 class ColocatedWorkload:
-    """Explicit offered traffic for each neighbour of a profiled engine."""
-
     prefill_rps: float
     decode_rps: float
     prefill_tokens: int
@@ -28,8 +24,6 @@ class ColocatedWorkload:
 
 
 class NeighbourLoad:
-    """Pace direct completion requests on the other engines in one GPU group."""
-
     def __init__(
         self,
         client: httpx.AsyncClient,
@@ -50,7 +44,6 @@ class NeighbourLoad:
         self.chars_per_token = chars_per_token
         self.workload = workload
         self.observation_timeout_s = observation_timeout_s
-        # Requests carry fields that let each neighbour serve its role without a KV peer.
         self.peerless = peerless
         self.launches = launches or {}
         self.tasks: list[asyncio.Task[None]] = []
@@ -73,7 +66,6 @@ class NeighbourLoad:
         return self.workload.prefill_rps if role is Role.PREFILL else self.workload.decode_rps
 
     def _offset(self, iid: str) -> float:
-        # Each neighbour starts at its own point in one period, so they do not send together.
         return self._index[iid] / len(self.peers) / self._rate(self.roles[iid])
 
     async def _prepare(self, iid: str, url: str, role: Role) -> None:
@@ -107,13 +99,11 @@ class NeighbourLoad:
         self._prompts[iid, role] = (prompt, output)
 
     async def start(self) -> None:
-        """Start paced load on every peer and return after one warmup period."""
         for iid, url, role in self.peers:
             await self._prepare(iid, url, role)
         self.started = time.monotonic()
         self._open = True
         self.tasks = [asyncio.create_task(self._serve(iid, url)) for iid, url, _ in self.peers]
-        # Warmup lasts one full period; stored rates cover only the latency sweep.
         await asyncio.sleep(max(1.0 / self._rate(role) for _, _, role in self.peers))
         self._collect_task_errors()
         if self.errors:
@@ -130,7 +120,6 @@ class NeighbourLoad:
             async with self._state:
                 await self._state.wait_for(lambda: self._open)
                 if self._resumes != resumes:
-                    # After a pause each neighbour starts again from its own offset.
                     resumes = self._resumes
                     next_at = self._resumed_at + self._offset(iid)
                     if next_at > time.monotonic():
@@ -165,7 +154,6 @@ class NeighbourLoad:
             next_at = max(next_at + 1.0 / self._rate(role), time.monotonic())
 
     async def pause(self) -> None:
-        """Stop issuing requests and return once every request in flight has finished."""
         async with self._state:
             self._open = False
             self._paused_at = time.monotonic()
@@ -180,7 +168,6 @@ class NeighbourLoad:
                 ) from None
 
     async def resume(self, roles: Mapping[str, Role] | None = None) -> None:
-        """Issue requests again, with each neighbour in its role from `roles`."""
         roles = {**self.roles, **(roles or {})}
         for iid, url, _ in self.peers:
             await self._prepare(iid, url, roles[iid])
@@ -209,7 +196,6 @@ class NeighbourLoad:
         return max(now - self.started - paused, 1e-9)
 
     def evidence(self) -> dict[str, Any]:
-        """Return completed traffic, rates and errors for every configured neighbour."""
         elapsed = self.elapsed or self._measured_s()
         counts = {role: sum(served[role] for served in self.role_counts.values()) for role in Role}
         peers: dict[str, dict[str, Any]] = {}
@@ -242,10 +228,6 @@ class NeighbourLoad:
         return evidence
 
     async def stop(self, *, drain: bool = False) -> dict[str, Any]:
-        """Stop the load and return its evidence; raise when a peer failed or completed none.
-
-        With `drain`, requests in flight finish before the load stops.
-        """
         if drain:
             await self.pause()
         self.elapsed = self._measured_s()

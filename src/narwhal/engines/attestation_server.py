@@ -1,5 +1,3 @@
-"""`narwhal-attest`: the attestation sidecar that serves one engine's identity and evidence."""
-
 from __future__ import annotations
 
 import argparse
@@ -60,8 +58,6 @@ REPLAY_SOCKET = "replay.sock"
 
 @dataclass(frozen=True)
 class HcaPort:
-    """The RDMA device port that an engine sends its KV through, and the host it is on."""
-
     device: str
     port: int
     host: str | None = None
@@ -74,10 +70,6 @@ class HcaPort:
         return cls(match[1], int(match[2]))
 
     def counters(self) -> dict[str, Any]:
-        """Return the port's transmit counter, the host's boot ID and its name when it has one.
-
-        A port without the counter file sets `counter_missing`.
-        """
         boot_id = processes.boot_id(BOOT_ID)
         if not boot_id:
             raise ValueError(f"{BOOT_ID} is empty")
@@ -91,7 +83,6 @@ class HcaPort:
         except OSError as exc:
             error = f"{counter}: {exc}"
             if port.is_dir() and not (port / "counters").exists():
-                # No mount can show it: the sysfs of a host-network container is its node's.
                 error += (
                     f". The kernel shows port {self.port} of {self.device} here without its "
                     "counters, as it does to every network namespace but its initial one, such "
@@ -127,7 +118,6 @@ def build_app(
     evidence: Callable[[], dict[str, Any]] | None = None,
     metrics_path: str | None = None,
 ) -> FastAPI:
-    """Return the sidecar app."""
     app = FastAPI(title="narwhal-engine-attestation")
     epoch = uuid4().hex
     identity_reader = reader or load_backend(DEFAULT_BACKEND).identity
@@ -280,7 +270,6 @@ def build_app(
 
 
 def _kubelet(pod: str | None) -> Callable[[], dict[str, int]] | None:
-    """Return the kubelet restart count of each container of `pod`, read from the pod status."""
     if pod is None:
         return None
     namespace, name = pod.split("/")
@@ -291,7 +280,6 @@ POD_WATCH_S = 1.0
 
 
 def watch_process(process: Callable[[], float]) -> None:
-    """Stop this sidecar once the engine process that `process` clocks has ended."""
 
     def watch() -> None:
         while True:
@@ -312,7 +300,6 @@ def main(
     engine_headers: Mapping[str, str] | None = None,
     evidence: Callable[[], dict[str, Any]] | None = None,
 ) -> int:
-    """Run the sidecar."""
     parser = argparse.ArgumentParser()
     add_version_argument(parser)
     parser.add_argument("--document", required=True, help="attestation document JSON")

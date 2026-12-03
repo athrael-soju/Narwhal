@@ -14,7 +14,6 @@ import threading
 from pathlib import Path
 from typing import Any
 
-# Copied into each launch's hook as launch_engine.py and run inside the engine's environment.
 LAUNCHER = Path(__file__)
 BOOTSTRAP_PORT_ENV = "NARWHAL_SGLANG_BOOTSTRAP_PORT"
 API_KEY_ENV = "NARWHAL_SGLANG_API_KEY"
@@ -22,20 +21,14 @@ SETTINGS_TAG = "NARWHAL_IMAGE_RUNTIME="
 
 
 def server_args(args: list[str], environ: dict[str, str]) -> list[str]:
-    """SGLang's server arguments, without the engine key."""
     return [*args, "--disaggregation-bootstrap-port", environ[BOOTSTRAP_PORT_ENV]]
 
 
 def serve(args: list[str]) -> None:
-    """Run SGLang's server in this process.
-
-    The key enters `sys.argv` in memory only, since `--api-key` on a new process shows in `ps`.
-    """
     environ = dict(os.environ)
     key = environ.pop(API_KEY_ENV, "")
     arguments = server_args(args, environ)
     os.environ.clear()
-    # SGLang spawns its scheduler, which imports the site hook. This process installs the hook here.
     os.environ.update(registration_environment(environ))
     keep_mooncake_registrations()
     if key:
@@ -48,10 +41,6 @@ REDACTED = "[REDACTED]"
 
 
 def redact_output(key: str) -> None:
-    """Replace the engine key with `REDACTED` in everything this process logs or prints.
-
-    Each record is redacted as it is created; a root-logger filter would miss child loggers.
-    """
     secrets = sorted({key, repr(key)[1:-1], json.dumps(key)[1:-1]}, key=len, reverse=True)
     make_record = logging.getLogRecordFactory()
 
@@ -59,7 +48,7 @@ def redact_output(key: str) -> None:
         made = make_record(*args, **kwargs)
         try:
             message = made.getMessage()
-        except Exception:  # The handler reports a malformed record itself.
+        except Exception:
             return made
         if any(secret in message for secret in secrets):
             made.msg, made.args = redact(message, secrets), ()
@@ -79,11 +68,6 @@ def redact(text: str, secrets: list[str]) -> str:
 
 
 class RedactingStream:
-    """A text stream that replaces each secret before it writes to the stream it wraps.
-
-    A tail that could start a secret is held back until the next write.
-    """
-
     def __init__(self, stream: Any, secrets: list[str]) -> None:
         self._stream = stream
         self._secrets = secrets
@@ -116,7 +100,6 @@ class RedactingStream:
             self._stream.flush()
 
     def finish(self) -> None:
-        """Write the held tail at exit. It holds no whole secret."""
         with self._lock:
             if self._pending:
                 self._stream.write(self._pending)
@@ -127,7 +110,6 @@ class RedactingStream:
         return getattr(self._stream, name)
 
 
-# SGLang starts its scheduler in a spawned process; a sitecustomize module installs the fix there.
 SITE_HOOK = (
     "import launch_engine\n"
     "launch_engine.keep_mooncake_registrations()\n"
@@ -137,7 +119,6 @@ MOONCAKE_MODULE = "sglang.srt.disaggregation.mooncake.conn"
 METADATA_MODULE = "sglang.srt.disaggregation.utils"
 ROLE_SWITCH_MODULE = "sglang.srt.disaggregation.role_switch"
 DECODE_MODULE = "sglang.srt.disaggregation.decode"
-# The module, class (None for module functions) and functions that the fix replaces or calls.
 REGISTRATION_TARGETS = (
     (
         MOONCAKE_MODULE,
@@ -159,7 +140,6 @@ def registration_environment(environ: dict[str, str]) -> dict[str, str]:
 
 
 def run_next_sitecustomize(own: str) -> None:
-    """Run the sitecustomize module that the hook's own one shadows, if any."""
     own_directory = Path(own).resolve().parent
     for entry in sys.path:
         if not entry or Path(entry).resolve() == own_directory:
@@ -173,7 +153,6 @@ def run_next_sitecustomize(own: str) -> None:
 
 
 def missing_registration_targets(sglang_root: Path) -> list[str]:
-    """Name each part of SGLang's source that the registration fix needs and cannot find."""
     import ast
 
     missing = []
@@ -198,10 +177,6 @@ def missing_registration_targets(sglang_root: Path) -> list[str]:
 
 
 def keep_mooncake_registrations() -> None:
-    """Keep each Mooncake memory registration for the life of the engine process.
-
-    A role switch deregisters the pools and peers keep the old remote keys, so their writes fail.
-    """
     registered: set[tuple[int, int]] = set()
     buffers: dict[str, Any] = {}
     lock = threading.Lock()
@@ -279,8 +254,6 @@ def keep_mooncake_registrations() -> None:
 
 
 class PatchFinder(importlib.abc.MetaPathFinder):
-    """Run a patch on each named module right after it executes."""
-
     def __init__(self, patches: dict[str, Any]) -> None:
         self.patches = patches
         self.searching: set[str] = set()
@@ -310,7 +283,6 @@ class PatchFinder(importlib.abc.MetaPathFinder):
 
 
 def ships_code(directory: Path) -> bool:
-    # A checkpoint's auto_map names classes that it ships as code.
     def has_auto_map(value: object) -> bool:
         if isinstance(value, dict):
             return bool(value.get("auto_map")) or any(has_auto_map(item) for item in value.values())
@@ -337,7 +309,6 @@ def settings(expected: dict[str, str], args: list[str]) -> dict:
     parser = argparse.ArgumentParser()
     ServerArgs.add_cli_args(parser)
     parsed = parser.parse_args([*args, "--disaggregation-bootstrap-port", "1"])
-    # The launcher checks the model's metadata. A separate tokenizer resolves here.
     tokenizer = parsed.tokenizer_path
     if (
         tokenizer

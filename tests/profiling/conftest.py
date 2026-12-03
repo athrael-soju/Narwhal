@@ -1,5 +1,3 @@
-"""Fixtures for the profiling tests."""
-
 from __future__ import annotations
 
 import asyncio
@@ -30,7 +28,6 @@ Row = dict[str, Any]
 
 @pytest.fixture(autouse=True, scope="session")
 def loaded_modules() -> None:
-    """Load the backends, build stamp and HTTP transport once per worker."""
     for name in ("vllm", "sglang", "trtllm"):
         load_backend(name)
     stamp()
@@ -59,7 +56,6 @@ COMPLETE_CONTRACT = EngineContract(
 
 
 def measured(iid: str = "e0", **changes: Any) -> Row:
-    """Build a valid measured profile row for `iid`."""
     row: Row = {
         "iid": iid,
         "generation_digest": "sha256:" + "0" * 64,
@@ -82,7 +78,6 @@ def measured(iid: str = "e0", **changes: Any) -> Row:
 
 
 def colocated(iid: str, group: str, prefill: int, decode: int, role: str, **changes: Any) -> Row:
-    """Build a measured row for `iid` under one shared-device role mix."""
     return measured(
         iid,
         colocated_group=group,
@@ -96,11 +91,9 @@ def colocated(iid: str, group: str, prefill: int, decode: int, role: str, **chan
 
 
 def store_document(*rows: Row, **extra: Any) -> dict[str, Any]:
-    """Build a profile store document holding `rows`."""
     return versioned(PROFILES, {"meta": {}, "profiles": list(rows), **extra})
 
 
-# The four figures of a nominal profile.
 NOMINAL = {
     "prefill_token_s": 1e-4,
     "token_interval_s": 0.02,
@@ -110,7 +103,6 @@ NOMINAL = {
 
 
 def write_source(directory: Path, *rows: Row, evidence: bool = True) -> Path:
-    """Write a measured store of `rows` with its sample sidecar."""
     directory.mkdir(parents=True, exist_ok=True)
     store = ProfileStore(directory / "profiles.json", load=False)
     for row in rows:
@@ -122,7 +114,6 @@ def write_source(directory: Path, *rows: Row, evidence: bool = True) -> Path:
 
 @pytest.fixture
 def write_store(tmp_path: Path) -> Callable[..., Path]:
-    """Write profile stores to the test directory."""
 
     def write(*rows: Row, path: Path | None = None, **extra: Any) -> Path:
         target = path or tmp_path / "profiles.json"
@@ -134,7 +125,6 @@ def write_store(tmp_path: Path) -> Callable[..., Path]:
 
 
 def fleet_config(tmp_path: Path, *iids: str, **settings: Any) -> FleetConfig:
-    """Build a vLLM fleet of `iids`, each with an attestation sidecar."""
     engines = [
         EngineSpec(iid, f"http://{iid}:8000", attestation_url=f"http://{iid}:8000/v1/attestation")
         for iid in iids or ("e0", "e1")
@@ -149,7 +139,6 @@ def fleet_config(tmp_path: Path, *iids: str, **settings: Any) -> FleetConfig:
 
 
 def fleet_document(tmp_path: Path, *iids: str, **sections: Any) -> dict[str, Any]:
-    """Build a vLLM fleet document of `iids` with its store in `tmp_path`."""
     return {
         "schema": "narwhal.fleet",
         "schema_version": 2,
@@ -166,7 +155,6 @@ def fleet_document(tmp_path: Path, *iids: str, **sections: Any) -> dict[str, Any
 
 @pytest.fixture
 def fleet_file(tmp_path: Path) -> Callable[..., Path]:
-    """Write fleet documents to the test directory."""
 
     def write(*iids: str, **sections: Any) -> Path:
         path = tmp_path / "fleet.json"
@@ -177,8 +165,6 @@ def fleet_file(tmp_path: Path) -> Callable[..., Path]:
 
 
 class Clock:
-    """Fake monotonic clock, advanced by the work fake engines charge."""
-
     def __init__(self) -> None:
         self.now = 1000.0
 
@@ -191,14 +177,12 @@ class Clock:
 
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
-    """Fake clock behind `time.monotonic`."""
     fake = Clock()
     monkeypatch.setattr(time, "monotonic", fake)
     return fake
 
 
 async def pass_turn() -> None:
-    """Yield to the event loop once."""
     loop = asyncio.get_running_loop()
     turn = loop.create_future()
     loop.call_soon(turn.set_result, None)
@@ -206,14 +190,11 @@ async def pass_turn() -> None:
 
 
 def words(text: str) -> int:
-    """Count the tokens of `text`, one per word."""
     return len(text.split())
 
 
 @dataclass
 class FakeEngine:
-    """Serve a vLLM-like engine API with fixed prefill and decode time formulas."""
-
     iid: str
     clock: Clock | None = None
     max_model_len: int = 8192
@@ -224,7 +205,6 @@ class FakeEngine:
     prefix_cache: bool = False
     statuses: dict[str, int] = field(default_factory=dict)
     attestation: dict[str, Any] | None = None
-    # Raw SSE body that replaces every decode stream.
     stream_body: bytes | None = None
     interval: Callable[[int, int], float] = lambda streams, resident: (
         0.005 + 1e-3 * streams + 1e-6 * resident
@@ -304,8 +284,6 @@ class FakeEngine:
 
 
 class Engines(dict[str, FakeEngine]):
-    """Map each engine host to its fake engine, created on first use."""
-
     def __init__(self, clock: Clock | None) -> None:
         super().__init__()
         self.clock = clock
@@ -322,7 +300,6 @@ class Engines(dict[str, FakeEngine]):
         return httpx.MockTransport(self.handle)
 
     def attest(self, iid: str, launch: dict[str, Any] | None = None, **contract: Any) -> None:
-        """Make engine `iid` attest the complete contract with `contract` changes and `launch`."""
         engine = self[iid]
         terms = EngineContract(**{**COMPLETE_CONTRACT.fields(), **contract})
         sources = {
@@ -335,26 +312,22 @@ class Engines(dict[str, FakeEngine]):
         engine.attestation = make_attestation(document, identity)
 
     def digest(self, iid: str) -> str:
-        """Compute the generation digest of engine `iid` in a fleet without a contract."""
         engine = self[iid]
         return identity_generation(EngineIdentity(engine.version, engine.start)).digest
 
 
 @pytest.fixture
 def engines() -> Engines:
-    """Fake engines with no timing."""
     return Engines(None)
 
 
 @pytest.fixture
 def timed_engines(clock: Clock) -> Engines:
-    """Fake engines charging their prefill and decode time to `clock`."""
     return Engines(clock)
 
 
 @pytest.fixture
 def routed(monkeypatch: pytest.MonkeyPatch) -> Callable[[httpx.AsyncBaseTransport], None]:
-    """Give new `httpx.AsyncClient` instances a default transport."""
 
     def route(transport: httpx.AsyncBaseTransport) -> None:
         original = httpx.AsyncClient
@@ -372,7 +345,6 @@ def routed(monkeypatch: pytest.MonkeyPatch) -> Callable[[httpx.AsyncBaseTranspor
 def calibration_document(
     cfg: FleetConfig, engines: Engines, samples: int = 100, lengths: tuple[int, ...] = (100,)
 ) -> dict[str, Any]:
-    """Build a complete first-token calibration of every directed pair in `cfg`."""
     timings = [0.1 + index / 1000 for index in range(samples)]
     p99, maximum, candidate = candidate_deadline(timings)
     groups: list[dict[str, Any]] = []

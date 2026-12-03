@@ -1,5 +1,3 @@
-"""Test process generation evidence and the generation checks on profiles."""
-
 from __future__ import annotations
 
 import pytest
@@ -71,7 +69,6 @@ async def test_read_generation_needs_an_attestation_url_under_a_contract(tmp_pat
 
 @pytest.fixture
 def store(tmp_path) -> ProfileStore:
-    """Empty profile store in the test directory."""
     return ProfileStore(tmp_path / "profiles.json", load=False)
 
 

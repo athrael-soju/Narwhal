@@ -1,5 +1,3 @@
-"""`narwhal`: the root command, which hands each subcommand to the package that owns it."""
-
 from __future__ import annotations
 
 import argparse
@@ -10,7 +8,6 @@ from .cli_support import add_version_argument
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run `narwhal` and record its command result."""
     arguments = list(sys.argv[1:] if argv is None else argv)
     selected, _ = results.output_arguments(arguments)
     return results.invoke(

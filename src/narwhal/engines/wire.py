@@ -15,8 +15,6 @@ import httpx
 
 Dial = Callable[[str, int], Awaitable[socket.socket]]
 GapTimeout = Callable[[], float | None]
-# Checks the engine process behind a connection opened at the given loop time. It raises
-# `httpx.ConnectError` when the connection may not carry the request.
 Vouch = Callable[[float], Awaitable[None]]
 
 
@@ -169,7 +167,6 @@ class _Connection(asyncio.Protocol):
         sock = self.transport.get_extra_info("socket")
         if sock is None:
             return False
-        # poll() accepts descriptors above FD_SETSIZE.
         poller = select.poll()
         poller.register(sock, select.POLLIN)
         return not poller.poll(0)
@@ -222,7 +219,6 @@ class _Pool:
         on_slot: Callable[[], None] | None,
         vouch: Vouch | None = None,
     ) -> _Connection:
-        """Return a connection, which passed `vouch` once since it opened when `vouch` is given."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + pool_timeout_s
         while True:
@@ -358,7 +354,6 @@ class WireClient:
         on_connection: Callable[[], None] | None = None,
         vouch: Vouch | None = None,
     ) -> AsyncIterator[WireResponse]:
-        """Send one request and yield its response once its headers arrive."""
         parts = urlsplit(url)
         host = parts.hostname or ""
         port = parts.port or 80

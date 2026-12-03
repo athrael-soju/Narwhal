@@ -29,9 +29,7 @@ FLAG_OPTIONS = {
     "--no-disable-hybrid-kv-cache-manager",
     "--disable-hybrid-kv-cache-manager",
 }
-# NIXL engine_ttl for CUDA IPC peers with the UCX IPC cache off; the router's first release follows.
 ENGINE_TTL_S = 60
-# vLLM's default NIXL producer lease, set so the attested launch arguments record it.
 KV_LEASE_S = 30
 MIN_KV_LEASE_S = 6
 MANAGED_ENV = {

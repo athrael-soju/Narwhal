@@ -15,11 +15,8 @@ class Setting:
     flag: str | None = None
     on: tuple[str, ...] = ()
     off: tuple[str, ...] = ()
-    # Passed when the record sets none; None leaves the engine's default.
     default: int | bool | None = None
-    # The only value the backend accepts; the launcher always passes it.
     fixed: int | None = None
-    # Inclusive bounds of a count; None leaves that side open.
     minimum: int | None = 1
     maximum: int | None = None
     required: bool = False
@@ -32,7 +29,6 @@ class LaunchSettings:
     tensor_parallel_flag: str
     kv_events_flag: str
     remote_code_flag: str
-    # Fields an enabled cache-event configuration holds before its publisher and endpoints.
     kv_events_fields: Mapping[str, object]
     settings: Mapping[str, Setting] = field(default_factory=dict)
 
@@ -143,10 +139,6 @@ def serve_args(
     port: int,
     kv_events: dict | None,
 ) -> list[str]:
-    """Return the serve arguments `layout` lists.
-
-    A string item names a slot: common, kv_events, extra or a setting.
-    """
     runtime = record["runtime"]
     slots = {
         "common": [

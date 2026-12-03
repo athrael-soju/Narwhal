@@ -16,7 +16,6 @@ from .scheduler.occupancy import remaining_output
 if TYPE_CHECKING:
     from .control import SLO
 
-# Costs are ordered lexicographically.
 Cost = tuple[float, float]
 
 
@@ -31,10 +30,6 @@ def cost(
     warm: bool = True,
     probation: Collection[str] | None = None,
 ) -> Cost:
-    """Return the lexicographic placement cost from Arrow §5.3 (arxiv.org/abs/2505.11916).
-
-    `warm=False` prices prefill without cache evidence.
-    """
     profile = _profile(profiles, inst.iid)
     penalty = _penalty(inst.iid, health, probation)
 
@@ -76,7 +71,6 @@ def decode_price(
     health: DriftTracker | None,
     probation: Collection[str] | None = None,
 ) -> float:
-    """Return the decode placement price on `iid` beside `requests` residents of `tokens` tokens."""
     return _decode_price(
         _profile(profiles, iid),
         request,
@@ -96,7 +90,6 @@ def _profile(profiles: ProfileStore, iid: str) -> Profile:
 
 
 def _penalty(iid: str, health: DriftTracker | None, probation: Collection[str] | None) -> float:
-    """Return the probation penalty in seconds; the decode price converts it to tokens."""
     if health is not None and iid in (health.probation_set() if probation is None else probation):
         return health.penalty_s
     return 0.0
@@ -126,7 +119,6 @@ def decode_share(
     health: DriftTracker | None,
     probation: Collection[str] | None = None,
 ) -> float:
-    """Return the share of `inst`'s decode headroom that its residents and `request` would hold."""
     profile = _profile(profiles, inst.iid)
     headroom = profile.max_tokens(
         slo.tpot_s / monitor.decode_correction(inst.iid), len(inst.decode) + 1
@@ -148,10 +140,6 @@ def decode_engine_prefill(
     slo: SLO,
     expected_output: Callable[[Request], int],
 ) -> bool:
-    """Return whether decode-role `inst` takes `request`'s prefill leg inside its envelope.
-
-    An unknown remaining output or a prompt past the measured decode range keeps the engine out.
-    """
     profile = profiles.get(inst.iid)
     if (
         profile is None
@@ -179,7 +167,6 @@ def decode_engine_prefill(
             + left * interval
             + profile.decode_prefill_slowdown * stall
         )
-        # The journal's TPOT divides by the output tokens less the first.
         if decoding_s / max(1, resident.output_len + left - 1) > slo.tpot_s:
             return False
     return not spans or (
@@ -188,10 +175,6 @@ def decode_engine_prefill(
 
 
 def meets_slo(request: Request, cost: Cost, *, slo: SLO, ttft_margin: float = 0.0) -> bool:
-    """Return whether the placement price fits its phase budget.
-
-    The prefill TTFT budget widens by `ttft_margin`.
-    """
     if request.phase is Phase.PREFILL:
         return cost[1] <= slo.ttft_s * (1.0 + ttft_margin)
     return cost[1] <= 0.0
@@ -200,7 +183,6 @@ def meets_slo(request: Request, cost: Cost, *, slo: SLO, ttft_margin: float = 0.
 def prefill_load(
     inst: Instance, *, monitor: InstanceMonitor, profiles: ProfileStore, slo: SLO
 ) -> float:
-    """Return the larger of resident and last-interval prefill price, over the TTFT target."""
     profile = profiles.get(inst.iid)
     if profile is None:
         return 0.0
@@ -211,10 +193,6 @@ def prefill_load(
 def decode_load(
     inst: Instance, *, monitor: InstanceMonitor, profiles: ProfileStore, slo: SLO
 ) -> float:
-    """Return normalized decode latency above the profiled idle floor.
-
-    0 is the engine's idle cadence and 1.0 is the TPOT SLO.
-    """
     if not inst.decode:
         return 0.0
     observed = monitor.mean_token_interval(inst.iid)

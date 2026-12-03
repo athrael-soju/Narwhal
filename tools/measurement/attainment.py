@@ -1,5 +1,3 @@
-"""Score trace replays against TTFT and TPOT SLOs and find each trace's highest passing rate."""
-
 from __future__ import annotations
 
 import hashlib
@@ -14,12 +12,10 @@ from tools.measurement.trace_convert import mean_rate, read_arrivals
 
 DEFAULT_SHARE = 0.9
 DEFAULT_RECORDS = "{point_dir}/aiperf/profile_export.jsonl"
-# Seconds in one unit of an AIPerf record metric.
 UNITS = {"ns": 1e-9, "us": 1e-6, "ms": 1e-3, "s": 1.0}
 
 
 def trace_rate(path: Path) -> dict[str, Any]:
-    """Return the request count, replay span, mean offered rate and SHA-256 of a trace file."""
     stamps = [arrival.at_s for arrival in read_arrivals(path, "mooncake")]
     span = max(stamps) - min(stamps) if stamps else 0.0
     rate = mean_rate(len(stamps), span)
@@ -56,10 +52,6 @@ def _tokens(metrics: Mapping[str, Any]) -> float | None:
 
 
 def within_slo(row: Mapping[str, Any], ttft_s: float, tpot_s: float) -> bool:
-    """Return whether an AIPerf record completed within the TTFT and TPOT limits.
-
-    A request with one output token has no TPOT and passes on TTFT alone.
-    """
     if client_row(dict(row))["outcome"] != "completed":
         return False
     metrics = row.get("metrics") or {}
@@ -74,10 +66,6 @@ def within_slo(row: Mapping[str, Any], ttft_s: float, tpot_s: float) -> bool:
 
 
 def score(path: Path, offered: int, ttft_s: float, tpot_s: float, share: float) -> dict[str, Any]:
-    """Score the AIPerf records of one replay of a trace with `offered` requests.
-
-    A request without a record counts as a miss.
-    """
     recorded = passed = completed = timed = 0
     with path.open(encoding="utf-8") as stream:
         for line, text in enumerate(stream, 1):
@@ -118,7 +106,6 @@ def score(path: Path, offered: int, ttft_s: float, tpot_s: float, share: float) 
 
 
 def highest_rates(points: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Return, for each trace, the scored points by rate and the highest rate that met the share."""
     traces: dict[str, list[Mapping[str, Any]]] = {}
     for point in points:
         traces.setdefault(point["trace"], []).append(point)

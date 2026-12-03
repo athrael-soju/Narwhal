@@ -32,15 +32,12 @@ class EngineBackend:
     kv_events: KvEventDecoder
     metrics: EngineMetrics
     fabric: FabricLifecycle
-    # None for a backend whose engines the launch tools do not start.
     launcher: Callable[[], EngineLauncher] | None = field(repr=False)
     role_switch: RoleSwitcher = field(repr=False)
     icon: bytes = field(default=b"", repr=False)
     direct: Callable[[], DirectStart] | None = field(default=None, repr=False)
     context_shortfall: int = 0
-    # Tag and registry digest of the qualified engine image; "" when a release does not pin it.
     tested_image: str = ""
-    # (name, value) pairs that `narwhal deploy init` writes as documented starting values.
     launch_defaults: tuple[tuple[str, str], ...] = ()
 
     def role_switcher(self, connector: str) -> RoleSwitcher:

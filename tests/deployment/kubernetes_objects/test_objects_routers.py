@@ -1,5 +1,3 @@
-"""Test the router, HAProxy and status objects, and the removal of unwanted objects."""
-
 from __future__ import annotations
 
 import base64
@@ -18,17 +16,14 @@ FILES = {"fleet.json": b'{"serving": {"graceful_timeout_s": 30}}', "profiles.jso
 
 
 def settings(**change) -> objects.Routers:
-    """Build router settings with `change` applied."""
     return dataclasses.replace(objects.Routers(FLEET_FILE, dict(FILES)), **change)
 
 
 def statefulset(documents: list[dict]) -> dict:
-    """Find the StatefulSet in `documents`."""
     return next(document for document in documents if document["kind"] == "StatefulSet")
 
 
 def router(documents: list[dict]) -> dict:
-    """Find the router container of the router StatefulSet."""
     return statefulset(documents)["spec"]["template"]["spec"]["containers"][0]
 
 
@@ -262,7 +257,6 @@ def test_sidecar_targets_lists_the_sidecars_for_prometheus(fleet, addresses, tar
 
 
 def live(owner, kind: str, name: str, **metadata) -> dict:
-    """Build a live object controlled by the fleet."""
     found = {"name": name, "namespace": "narwhal", "uid": f"uid-{name}"}
     found["ownerReferences"] = [owner.reference()]
     return {"kind": kind, "metadata": {**found, **metadata}}

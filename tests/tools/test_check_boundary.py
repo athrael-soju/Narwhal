@@ -1,5 +1,3 @@
-"""Test the package boundary check behind `make boundary`."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -11,7 +9,6 @@ from tools.maintenance.check_boundary import STANDALONE, main, violations
 
 @pytest.fixture
 def package(tmp_path):
-    """Write modules and the standalone modules into a `narwhal` package."""
 
     def write(modules: dict[str, str]) -> Path:
         source = tmp_path / "narwhal"

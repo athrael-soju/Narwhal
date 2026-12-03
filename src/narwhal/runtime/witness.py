@@ -1,8 +1,3 @@
-"""`narwhal-witness`: the lease a router pair elects its primary through, from a third host.
-
-This module needs only the standard library.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -45,10 +40,8 @@ METRICS_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 TIME_HEADER = "X-Narwhal-Witness-Time"
 NONCE_HEADER = "X-Narwhal-Witness-Nonce"
 SIGNATURE_HEADER = "X-Narwhal-Witness-Signature"
-# A replay inside the window reuses a nonce, which the witness refuses.
 SIGNATURE_WINDOW_S = 30.0
 NONCE_LIMIT = 65536
-# `started_at` names the witness's start in Unix time.
 STARTED_REFUSAL = "the request was signed before the witness started: a possible replay"
 STARTED_FIELD = "started_at"
 _NONCE = re.compile(r"[0-9a-f]{32}")
@@ -61,13 +54,11 @@ def _mac(token: str, *parts: str) -> str:
 
 
 def request_signature(token: str, method: str, path: str, body: bytes, at: str, nonce: str) -> str:
-    """Return the signature of one lease request, as `SIGNATURE_HEADER` carries it."""
     digest = hashlib.sha256(body).hexdigest()
     return _mac(token, "narwhal.witness-request", method, path, digest, at, nonce)
 
 
 def answer_signature(token: str, status: int, body: bytes, nonce: str) -> str:
-    """Return the signature of the witness's answer to the request that carried `nonce`."""
     digest = hashlib.sha256(body).hexdigest()
     return _mac(token, "narwhal.witness-answer", str(status), digest, nonce)
 
@@ -75,7 +66,6 @@ def answer_signature(token: str, status: int, body: bytes, nonce: str) -> str:
 def signed_headers(
     token: str, method: str, path: str, body: bytes, *, at: float | None = None
 ) -> dict[str, str]:
-    """Return the headers that sign a request, with a fresh nonce."""
     stamp = f"{time.time() if at is None else at:.6f}"
     nonce = secrets.token_hex(16)
     return {
@@ -86,20 +76,16 @@ def signed_headers(
 
 
 class Gate:
-    """Checks each request's signature, time and nonce, and signs each answer."""
-
     def __init__(self, token: str, wall_clock: Callable[[], float] = time.time) -> None:
         self.token = token
         self._wall_clock = wall_clock
         self._lock = threading.Lock()
         self._nonces: dict[str, float] = {}
-        # Nonces heard before this start are lost; a lease change signed before it may be a replay.
         self.started_at = wall_clock()
 
     def problem(
         self, method: str, path: str, headers: Mapping[str, str], body: bytes
     ) -> str | None:
-        """Why the request is not one the control token signed just now, or None."""
         at, nonce = headers.get(TIME_HEADER, ""), headers.get(NONCE_HEADER, "")
         signature = headers.get(SIGNATURE_HEADER, "")
         if not (_TIME.fullmatch(at) and _NONCE.fullmatch(nonce) and signature):
@@ -114,7 +100,6 @@ class Gate:
                 f"{SIGNATURE_WINDOW_S:g}s; synchronise the hosts' clocks"
             )
         if method == "POST" and float(at) < self.started_at:
-            # A read changes nothing, so a replayed one does no harm.
             return STARTED_REFUSAL
         with self._lock:
             if nonce in self._nonces:
@@ -127,23 +112,19 @@ class Gate:
         return None
 
     def sign(self, status: int, body: bytes, headers: Mapping[str, str]) -> dict[str, str]:
-        """Return the header that signs an answer to the request with `headers`."""
         nonce = headers.get(NONCE_HEADER, "")
         return {SIGNATURE_HEADER: answer_signature(self.token, status, body, nonce)}
 
 
 class StateError(OSError):
-    """The state file could not be read or written."""
+    pass
 
 
 class StateFile:
-    """The witness's lease record on local disk, replaced atomically and synced."""
-
     def __init__(self, path: Path) -> None:
         self.path = path
 
     def load(self) -> dict[str, Any] | None:
-        """Return the stored record, or None when there is no state file."""
         try:
             raw = json.loads(self.path.read_text())
         except FileNotFoundError:
@@ -171,7 +152,6 @@ class StateFile:
         return {"epoch": epoch, "holder": holder, "ttl_s": float(ttl_s), "released": released}
 
     def save(self, record: Mapping[str, Any]) -> None:
-        """Replace the state file with `record` once it is on disk, then sync the directory."""
         document = versioned(WITNESS, dict(record))
         directory = self.path.parent
         temporary = directory / f".{self.path.name}.{os.getpid()}.tmp"
@@ -195,15 +175,11 @@ class StateFile:
 
 @dataclass(frozen=True)
 class Answer:
-    """An HTTP status and its JSON body."""
-
     status: int
     body: dict[str, Any]
 
 
 class Witness:
-    """The lease record and its decisions, apart from HTTP."""
-
     def __init__(
         self,
         state: StateFile,
@@ -225,7 +201,6 @@ class Witness:
         now = clock()
         self.hold_until = now
         if stored is None:
-            # A lost state file may hide a granted lease: grant nothing until it would have expired.
             self.epoch, self.holder, self.ttl_s, self.released = 0, "", 0.0, True
             self.hold_until = now + max_ttl_s
             self.expires = now
@@ -240,7 +215,6 @@ class Witness:
         self.holder = stored["holder"]
         self.ttl_s = stored["ttl_s"]
         self.released = stored["released"] or not self.holder
-        # The holder may have renewed just before the stop: its lease lasts one more TTL.
         self.expires = now if self.released else now + self.ttl_s
         log.info(
             "witness state at %s: epoch %d, %s",
@@ -275,7 +249,6 @@ class Witness:
             if not renewing:
                 log.info("granted epoch %d to %s", epoch, holder)
             self.epoch, self.holder, self.ttl_s, self.released = epoch, holder, ttl_s, False
-            # Counted from after the write, so the lease outlasts the holder's own deadline.
             self.expires = self._clock() + ttl_s
             return self._count("acquire", Answer(HTTPStatus.OK, self._view(now)), "granted")
 
@@ -325,7 +298,6 @@ class Witness:
         return self._count(operation, answer, "unauthenticated")
 
     def handle(self, operation: str, body: bytes) -> Answer:
-        """Answer an authenticated request for `operation` with the JSON `body`."""
         if operation == "read":
             return self.read()
         try:
@@ -391,8 +363,6 @@ class Witness:
         ]
         return "\n".join(lines) + "\n"
 
-    # Helpers, called with the lock held.
-
     def _live(self, now: float) -> bool:
         return not self.released and now < self.expires
 
@@ -403,7 +373,6 @@ class Witness:
             "holder": self.holder,
             "router": holder_router(self.holder),
             "ttl_s": self.ttl_s,
-            # Negative once expired, by how long; counted from this start after a restart.
             "remaining_s": round(self.expires - now, 6) if held else 0.0,
             "hold_s": round(max(0.0, self.hold_until - now), 6),
         }
@@ -439,7 +408,6 @@ ROUTES = {
 def respond(
     witness: Witness, gate: Gate, method: str, path: str, headers: Mapping[str, str], body: bytes
 ) -> tuple[int, bytes, dict[str, str]]:
-    """Return the status, JSON payload and signature header of a lease route's answer."""
     operation = ROUTES[(method, path)]
     if why := gate.problem(method, path, headers, body):
         answer = witness.unauthenticated(operation, why)
@@ -452,8 +420,6 @@ def respond(
 
 
 class Handler(BaseHTTPRequestHandler):
-    """The witness's HTTP routes."""
-
     protocol_version = "HTTP/1.1"
     timeout = IDLE_TIMEOUT_S
     server: WitnessServer
@@ -517,8 +483,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class WitnessServer(ThreadingHTTPServer):
-    """One thread per connection, each closed after `IDLE_TIMEOUT_S` of silence."""
-
     daemon_threads = True
 
     def __init__(self, address: tuple[str, int], witness: Witness, token: str) -> None:
@@ -528,7 +492,6 @@ class WitnessServer(ThreadingHTTPServer):
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the witness until SIGTERM or SIGINT."""
     parser = argparse.ArgumentParser(
         prog="narwhal-witness",
         description="Serve the lease a router pair elects its primary through.",

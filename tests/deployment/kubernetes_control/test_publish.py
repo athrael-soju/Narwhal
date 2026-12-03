@@ -1,5 +1,3 @@
-"""Test the stage conditions, counts and serving state of the fleet status."""
-
 from __future__ import annotations
 
 import pytest
@@ -11,7 +9,6 @@ ACCESS = "stage.narwhal-inference.com/access"
 
 
 def entry(stage, status="passed", instance="", started=10.0, **fields):
-    """Build a run record entry of `stage`."""
     return {
         "stage": stage,
         "instance": instance,
@@ -26,12 +23,10 @@ def entry(stage, status="passed", instance="", started=10.0, **fields):
 
 
 def record(*entries):
-    """Build a run record of `entries`."""
     return {"stages": {f"{e['stage']}[{e['instance']}]": e for e in entries}}
 
 
 def conditions(found):
-    """Index the conditions of `found` by type."""
     return {c["type"]: c for c in found.conditions}
 
 

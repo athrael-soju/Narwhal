@@ -1,5 +1,3 @@
-"""Tests for deriving cache-equivalence groups."""
-
 from __future__ import annotations
 
 import json
@@ -19,7 +17,6 @@ ROLES = ("engine-1", "engine-2", "engine-3")
 
 @pytest.fixture
 def discovery(tmp_path):
-    """Builder for discovery launch records, a package and geometry sources."""
 
     def write(backend="vllm", **changes):
         base, package = tmp_path / "discover", tmp_path / "package"
@@ -86,7 +83,6 @@ def test_derive_groups_sglang_engines_by_their_measured_handoffs(discovery, tmp_
 
 
 def edit(path, change):
-    """Edit a JSON file in place."""
     document = json.loads(path.read_text())
     change(document)
     path.write_text(json.dumps(document))

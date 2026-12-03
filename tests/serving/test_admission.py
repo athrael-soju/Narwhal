@@ -1,5 +1,3 @@
-"""Test the completion refusals before engine dispatch."""
-
 from __future__ import annotations
 
 import asyncio

@@ -1,5 +1,3 @@
-"""Test the service listeners and pinned images."""
-
 from __future__ import annotations
 
 import re

@@ -1,5 +1,3 @@
-"""Test the launch wrappers that run inside each engine's environment."""
-
 from __future__ import annotations
 
 import importlib
@@ -47,7 +45,6 @@ class MooncakeKVManager:
 
 @pytest.fixture
 def sglang_tree(tmp_path, monkeypatch):
-    """Write an importable SGLang source tree with the patched modules."""
     root = tmp_path / "site" / "sglang"
     for name, text in SGLANG_SOURCES.items():
         path = root / name
@@ -65,7 +62,6 @@ def sglang_tree(tmp_path, monkeypatch):
 
 @pytest.fixture
 def record_factory():
-    """Restore the log record factory after the test."""
     factory = logging.getLogRecordFactory()
     yield factory
     logging.setLogRecordFactory(factory)
@@ -302,7 +298,6 @@ def test_vllm_write_once_accepts_the_same_text_and_rejects_other_text(tmp_path):
 
 @pytest.fixture
 def kept_umask():
-    """Restore the process umask after the test."""
     mask = os.umask(0o077)
     os.umask(mask)
     yield mask

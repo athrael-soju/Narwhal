@@ -1,5 +1,3 @@
-"""Test how the sidecar reads its pod's engine container."""
-
 from __future__ import annotations
 
 import json
@@ -12,7 +10,6 @@ from narwhal.deployment.launch_engine import checkpoint
 
 @pytest.fixture
 def inspections(pod_root, engine):
-    """Write the engine's recorded inspections."""
 
     def write(records: dict) -> None:
         engine.directory.mkdir(parents=True, exist_ok=True)
@@ -73,7 +70,6 @@ def test_recorded_inspection_refuses_a_failed_or_other_inspection(
 
 @pytest.fixture
 def model(pod_root):
-    """Model tree in the pod and its status fingerprint."""
     root = pod_root / "model"
     root.mkdir()
     (root / "config.json").write_text("{}")

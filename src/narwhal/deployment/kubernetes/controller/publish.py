@@ -1,5 +1,3 @@
-"""The fleet status the controller publishes: conditions, stages, engines and routers."""
-
 from __future__ import annotations
 
 import math
@@ -82,7 +80,6 @@ def _condition(kind: str, status: bool | None, reason: str, message: str) -> dic
 
 
 def stage_order(until: str | None) -> tuple[str, ...]:
-    """Return the stages a pass up to `until` decides, in order."""
     if until is None:
         return STAGES
     return STAGES[: STAGES.index(until) + 1]
@@ -90,8 +87,6 @@ def stage_order(until: str | None) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class Progress:
-    """What the run record says about a fleet's stages, as its status reports them."""
-
     conditions: tuple[dict[str, Any], ...]
     stages: dict[str, dict[str, Any]]
     stage: str
@@ -110,11 +105,6 @@ def progress(
     was_serving: bool = False,
     engines_stopped_at: float | None = None,
 ) -> Progress:
-    """Return the status a run record gives: one condition and one count per stage it holds.
-
-    The record keeps earlier passes' entries as passed until those stages run again, so only an
-    entry that started since counts.
-    """
     entries = list((record or {}).get("stages", {}).values())
     order = stage_order(until)
     conditions = []
@@ -155,7 +145,6 @@ def progress(
         if worst == RUNNING or (not current and worst != PASSED and stage in order):
             current = stage
     if not current and counts:
-        # The last stage the pass decides, not one beyond `until` that an earlier pass left.
         held = [stage for stage in order if stage in counts] or [s for s in STAGES if s in counts]
         current = held[-1]
     settled = all(
@@ -169,7 +158,6 @@ def progress(
         and bool(router)
         and all(e["status"] in serves and _since(e, engines_stopped_at) for e in router)
     )
-    # Stopping starts no stage, so the stage started last is still the one the latest pass reached.
     reached = max(entries, key=lambda entry: entry["started_at"])["stage"] if entries else ""
     return Progress(
         tuple(conditions),
@@ -183,12 +171,10 @@ def progress(
 
 
 def _since(entry: Mapping[str, Any], stopped_at: float | None) -> bool:
-    """Return whether a stage's entry started since `discover` last stopped the engines."""
     return stopped_at is None or entry["started_at"] > stopped_at
 
 
 def _checked(record: Mapping[str, Any] | None, stopped_at: float | None) -> set[str]:
-    """Return the engine roles that passed `engine-check` since `discover` last stopped them."""
     return {
         entry["instance"]
         for entry in ((record or {}).get("stages") or {}).values()
@@ -204,7 +190,6 @@ def _on_ready_nodes(
     nodes: EngineNodes,
     stopped_at: float | None = None,
 ) -> str:
-    """Return `status.engines`, "<passed>/<total>", without engines on a node not Ready now."""
     return _without(
         engines,
         record,
@@ -219,7 +204,6 @@ def _without(
     roles: set[str],
     stopped_at: float | None = None,
 ) -> str:
-    """Return `status.engines`, "<passed>/<total>", less the engine `roles` given."""
     if not roles:
         return engines
     passed, _, total = engines.partition("/")
@@ -228,7 +212,6 @@ def _without(
 
 
 def _engine_count(record: Mapping[str, Any] | None, spec: Mapping[str, Any]) -> int:
-    """Return how many engines the fleet runs."""
     entry = ((record or {}).get("stages") or {}).get("discover") or {}
     derived = ((entry.get("products") or {}).get("topology") or {}).get("engines")
     if entry.get("status") == PASSED and isinstance(derived, list) and derived:
@@ -254,7 +237,6 @@ def _timed(
     generation: int,
     now: str,
 ) -> list[dict[str, Any]]:
-    """Return each condition with its observedGeneration."""
     before = {c.get("type"): c for c in live}
     found = []
     for condition in conditions:
@@ -267,16 +249,10 @@ def _timed(
 
 
 class Publisher:
-    """The fleet status the controller publishes: conditions, stages, engines and routers."""
-
     def __init__(self, controller: Controller) -> None:
         self.controller = controller
 
     def deployment_status(self, deployment: KubernetesDeployment) -> None:
-        """Give the routers the deployment status and the chart's Prometheus the sidecars.
-
-        A failed write keeps what was there, and the next pass writes it again.
-        """
         try:
             deployment.routers.publish_deployment_status(self.controller.settings.fleet)
         except (KubernetesError, OSError, ValueError, LookupError, TypeError) as exc:
@@ -294,8 +270,6 @@ class Publisher:
         directory: Path | None = None,
         started: int | None = None,
     ) -> None:
-        """Write the fleet's status if it changed."""
-        # Read the cached fleet before the status lock; the informer's handler takes them reversed.
         cached = self.controller.informer.get(kubernetes_api.key(fleet))
         with self.controller.status_lock:
             self._publish_now(fleet, cached, outcome, directory=directory, started=started)
@@ -428,7 +402,6 @@ class Publisher:
         desired: dict[str, Any] = {
             "observedGeneration": observed,
             "conditions": conditions,
-            # A discover that stopped the engines and failed leaves the routers' record passed.
             "serving": found.serving
             and not stopped
             and not outcome.stopped
@@ -450,7 +423,6 @@ class Publisher:
             desired["fleetRequests"] = list(self.controller.fleet_answers[uid])
         if _same_status(desired, live):
             return
-        # The uid test lands the patch only on this fleet; server-side apply has no such test.
         operations: list[dict[str, Any]] = [
             {"op": "test", "path": "/metadata/uid", "value": uid},
             {"op": "add", "path": "/status", "value": desired},
@@ -469,7 +441,6 @@ class Publisher:
         self.controller.written[uid] = dict(written.get("status") or desired)
 
     def _pinned_tree(self, directory: Path | None, spec: Mapping[str, Any]) -> str | None:
-        """Return the tree discover pinned for a fleet that sets none, or None."""
         if directory is None or (spec.get("engines") or {}).get("model", {}).get("treeSha256"):
             return None
         found = runs.read_private(directory / target_nodes.TREE_PIN_FILE)

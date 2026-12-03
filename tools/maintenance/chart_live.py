@@ -1,5 +1,3 @@
-"""The narwhal chart's RBAC and admission policy, as an API server applies them."""
-
 from __future__ import annotations
 
 import argparse
@@ -21,6 +19,8 @@ from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.spec import fleet_env
 from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
+
+DESCRIPTION = "The narwhal chart's RBAC and admission policy, as an API server applies them."
 
 FLEETS = (fleet_resource.GROUP, fleet_resource.PLURAL)
 CONTROLLER_RULES: frozenset[tuple[str, str, str, str]] = frozenset(
@@ -152,8 +152,6 @@ MAKERS = {
 
 @dataclass(frozen=True)
 class Case:
-    """An object, who sends it, and for a refusal the words the policy's message names."""
-
     document: dict
     words: str = ""
     user: str | None = None
@@ -164,7 +162,6 @@ def controller(namespace: str, release: str) -> str:
 
 
 def made_by(document: Mapping[str, Any], owner: str, name: str = "owner") -> Case:
-    """Return `document` with a controlling owner of kind `owner`, sent by its controller."""
     made = copy.deepcopy(dict(document))
     api = {"Job": "batch/v1"}.get(owner, "apps/v1")
     made["metadata"]["ownerReferences"] = [
@@ -205,7 +202,6 @@ def _plain(**fields: Any) -> dict:
 
 
 def pod_of(document: Mapping[str, Any], name: str) -> dict:
-    """Return the pod a Job, StatefulSet or ReplicaSet makes from its template."""
     template = document["spec"]["template"]
     spec = copy.deepcopy(template["spec"])
     for claim in document["spec"].get("volumeClaimTemplates") or []:
@@ -260,7 +256,6 @@ def _gate(kind: str, **fields: Any) -> objects.GateJob:
 
 
 def _without_key(values: dict) -> dict:
-    """Engine values whose pods read no API key, for a fleet without one."""
     template = values["podTemplate"]
     for container in [*template["initContainers"], *template["containers"]]:
         container["env"] = [
@@ -298,7 +293,6 @@ def admitted(
     engines: Mapping[str, Any] | None = None,
     state_claim: str = "narwhal-state",
 ) -> dict[str, Case]:
-    """Return the objects the controller's builders make for a fleet in `release`."""
     account = f"{release}-engine"
     fleet = _fleet(state_claim, account)
     workloads = [
@@ -405,7 +399,6 @@ ROCM_GPU = {"amd.com/gpu": "1"}
 
 
 def _unconfined(limits: Mapping[str, str]) -> Callable[[dict], object]:
-    """Return an engine pod change with no seccomp filter and an engine that requests `limits`."""
     container = _container(
         securityContext={**ROOT, "capabilities": {"add": ["IPC_LOCK"]}},
         resources={"limits": dict(limits)},
@@ -416,7 +409,6 @@ def _unconfined(limits: Mapping[str, str]) -> Callable[[dict], object]:
 
 
 def hardened(pod: Mapping[str, Any], sidecar_user: int = 10002, group: int = 10001) -> dict:
-    """Return an engine pod with its attestation sidecar running as `sidecar_user` in `group`."""
     found = copy.deepcopy(dict(pod))
     spec = found["spec"]
     for container in [*spec["initContainers"], *spec["containers"]]:
@@ -480,7 +472,6 @@ SUBPATH = "only the controller's own pods mount the state claim's root"
 JOB_POD = "only the Job controller makes a pod"
 EPHEMERAL = "no one adds an ephemeral container"
 IMAGE = "change an image of the controller's pod or of a pod the controller made"
-# The image a pod update swaps in, named by digest so that only the image rule refuses it.
 SWAPPED = "registry.example/narwhal@sha256:" + "b" * 64
 RELABEL = "no one removes or changes the app.kubernetes.io/component="
 WORK_DIR = "deploy/run/stages/preflight/attempt-1"
@@ -518,7 +509,6 @@ def _export(
 
 
 def refused(release: str, namespace: str = "example") -> dict[str, Case]:
-    """Return the objects the policy must refuse whoever sends them, and the Jobs it refuses too."""
     gate = objects.labels(objects.GATE, gate="preflight")
     fabric = objects.labels(objects.GATE, gate="fabric-server")
 
@@ -594,8 +584,6 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
         "CHOWN, an engine's serving container": engine(
             _set_container(securityContext={"capabilities": {"add": ["CHOWN"]}}), CAPABILITY
         ),
-        # An engine image's own USER, such as the sidecar's, would reach the sidecar's token
-        # and evidence through the shared process namespace.
         "an engine container as the sidecar's user": engine(
             _set_container(securityContext={"runAsUser": 10002, "runAsGroup": 10001}), IDENTITY
         ),
@@ -738,8 +726,6 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
         STATE,
         sender,
     )
-    # Only the controller gives an engine pod the check its sidecar waits for, and a pod made
-    # with one, even by the StatefulSet controller, is refused.
     checked = made_by(_pod("engine-c", objects.ENGINE, _plain()), "StatefulSet", "engine")
     checked.document["metadata"]["annotations"] = {CHECKED_ANNOTATION: "{}"}
     cases["an engine pod made with a checked launch"] = Case(
@@ -764,7 +750,6 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
 
 
 def forged(release: str) -> dict[str, Case]:
-    """Return what a user with the namespace's edit role sends with the controller's labels."""
     fabric = objects.labels(objects.GATE, gate="fabric-server")
     engine = objects.labels(objects.ENGINE)
     reserved = "only the fleet controller's workloads carry"
@@ -829,8 +814,6 @@ def forged(release: str) -> dict[str, Case]:
             ),
             JOB_POD,
         ),
-        # Only the installer may create the controller's Deployment. The forger cannot create one of
-        # its name, as after `helm uninstall`, and cannot change its template.
         "a Deployment of the controller's name as its ServiceAccount": Case(
             _workload(
                 "Deployment",
@@ -868,7 +851,6 @@ STATE = "mount the state claim"
 
 
 def workstation_refused(release: str, state_claim: str = "narwhal-state") -> dict[str, Case]:
-    """Return Jobs and pods that would hand their sender the controller's token or state secrets."""
     account = _plain(serviceAccountName=f"{release}-controller")
     state: dict[str, Any] = {"name": "state", "persistentVolumeClaim": {"claimName": state_claim}}
     mounted = _plain(
@@ -980,7 +962,6 @@ POLICIES: tuple[dict[str, list[str]], ...] = (
 
 
 def allows(policy: Mapping[str, Sequence[str]], source: Mapping[str, Any]) -> bool:
-    """Whether `check_model_volume` lets a fleet use `source` under the chart's `policy`."""
     fleet = {"spec": {"engines": {"modelVolume": source}}}
     try:
         fleet_env.check_model_volume(fleet, fleet_env.VolumePolicy.from_values(policy))
@@ -990,7 +971,6 @@ def allows(policy: Mapping[str, Sequence[str]], source: Mapping[str, Any]) -> bo
 
 
 def volume_cases(policy: Mapping[str, Sequence[str]]) -> dict[str, tuple[dict, bool]]:
-    """Return a gate pod for each model volume, read-only, and whether `policy` allows it."""
     labels = objects.labels(objects.GATE, gate="discovery")
     return {
         json.dumps(source, sort_keys=True): (
@@ -1150,7 +1130,6 @@ def _add_ephemeral(run: Run, namespace: str, pod: str) -> tuple[bool, str]:
 
 
 def _swap_image(run: Run, namespace: str, pod: str, user: str | None) -> tuple[bool, str]:
-    """Change the image of `pod`'s first container as `user`, or as the cluster admin."""
     patch = [{"op": "replace", "path": "/spec/containers/0/image", "value": SWAPPED}]
     result = run(
         [
@@ -1171,7 +1150,6 @@ def _swap_image(run: Run, namespace: str, pod: str, user: str | None) -> tuple[b
 
 
 def _first_pod(run: Run, namespace: str, selector: str, timeout_s: float = 60) -> str:
-    """Return the name of the first pod `selector` matches once one exists, else ''."""
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         result = run(["get", "pods", "-n", namespace, "-l", selector, "-o", "name"], None)
@@ -1199,7 +1177,6 @@ def _unlabel(run: Run, namespace: str, pod: str) -> tuple[bool, str]:
 
 
 def check_ephemeral(run: Run, namespace: str, release: str) -> list[str]:
-    """Check which pods accept an ephemeral container or a new image."""
     found = []
 
     def swap_refused(pod: str, what: str) -> None:
@@ -1225,12 +1202,9 @@ def check_ephemeral(run: Run, namespace: str, release: str) -> list[str]:
                 f"refused the controller's ephemeral container for another reason: {error}"
             )
         swap_refused(own, "the controller's pod")
-    # A gate Job the controller makes. It has no fleet as its owner, so the garbage collector leaves
-    # it. It targets a node no cluster has, so its pod never runs.
     job = objects.job(_fleet(), _gate("state", name="chart-live-ephemeral", node="chart-live-none"))
     del job["metadata"]["ownerReferences"]
     plain = Case(_pod("chart-live-ephemeral-plain", None, _plain()))
-    # No label, so only the ServiceAccount, which no update changes, marks it.
     engine = Case(
         _pod("chart-live-ephemeral-engine", None, _plain(serviceAccountName=f"{release}-engine"))
     )
@@ -1310,7 +1284,6 @@ def _binding(name: str, namespace: str, kind: str, role: str, user: str) -> dict
 
 @contextmanager
 def _fixtures(run: Run, namespace: str, release: str) -> Iterator[None]:
-    """Create the forger's edit role, the workstation's roles and the unlisted RuntimeClass."""
     binding = _binding(FORGER, namespace, "ClusterRole", "edit", FORGER)
     workstation_role = {
         "apiVersion": "rbac.authorization.k8s.io/v1",
@@ -1354,7 +1327,6 @@ def check(
     policy: Mapping[str, Sequence[str]] = POLICIES[0],
     engines: Mapping[str, Any] | None = None,
 ) -> list[str]:
-    """Every RBAC, admission and model volume case the API server decides otherwise."""
     run = _runner(kubectl)
     with _fixtures(run, namespace, release):
         return [
@@ -1367,7 +1339,6 @@ def check(
 
 
 def _workloads_created(run: Run, namespace: str, release: str) -> str:
-    """Return '' once every Deployment and StatefulSet of `release` has made all its pods."""
     selector = f"app.kubernetes.io/instance={release}"
     result = run(
         ["get", "deployments,statefulsets", "-n", namespace, "-l", selector, "-o", "json"], None
@@ -1407,7 +1378,6 @@ def check_lifecycle(
     upgrade: Sequence[str],
     wait: float = 90.0,
 ) -> list[str]:
-    """Uninstall the installed `release`, then install, upgrade, uninstall and install it again."""
     policy = f"{namespace}-narwhal"
     steps = (
         ("uninstall", ["uninstall", release, "-n", namespace]),
@@ -1439,7 +1409,7 @@ def check_lifecycle(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("--kubectl", default="kubectl")
     parser.add_argument("--kubeconfig", required=True)
     parser.add_argument("--namespace", required=True)

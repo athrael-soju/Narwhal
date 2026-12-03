@@ -7,22 +7,15 @@ import shutil
 import sys
 from pathlib import Path
 
-# Copied into each launch's hook as launch_engine.py and run inside the engine's environment.
 LAUNCHER = Path(__file__)
 API_KEY_ENV = "NARWHAL_TRTLLM_API_KEY"
 SETTINGS_TAG = "NARWHAL_IMAGE_RUNTIME="
 SERVER = "trtllm-serve"
-# The runtime script runs alone in the image, so it keeps its own copies of these names.
 BLOCK_REUSE = "kv_cache_config.enable_block_reuse"
 KV_POOL_BYTES = "kv_cache_config.max_gpu_total_bytes"
-# The launcher passes this flag, with the MiB to hold for activations and CUDA graphs, to an
-# engine that shares its GPU. The wrapper removes it before starting the server.
 SHARED_GPU_FLAG = "--narwhal_shared_gpu_reserve_mib"
 MIB = 1024**2
-# A sharded checkpoint names its shards in an index; the first index found wins.
 WEIGHT_INDEXES = ("model.safetensors.index.json", "pytorch_model.bin.index.json")
-# Without an index, the first pattern that matches names the shards. A checkpoint may also
-# ship its weights in a second form, such as consolidated.safetensors.
 WEIGHT_PATTERNS = ("model*.safetensors", "*.safetensors", "pytorch_model*.bin")
 
 
@@ -34,7 +27,6 @@ def server_command(args: list[str]) -> list[str]:
 
 
 def weight_bytes(model: str) -> int:
-    """Bytes of the checkpoint's weight shards on disk, each counted once."""
     path = Path(model)
     if path.is_file():
         return path.stat().st_size
@@ -51,17 +43,12 @@ def weight_bytes(model: str) -> int:
 
 
 def gpu_total_bytes() -> int:
-    import torch  # type: ignore[import-not-found]  # The engine image provides it.
+    import torch  # type: ignore[import-not-found]
 
     return int(torch.cuda.get_device_properties(0).total_memory)
 
 
 def shared_gpu_args(args: list[str], total: int | None = None) -> list[str]:
-    """Bound the KV cache of an engine that shares its GPU to its share of total memory.
-
-    The server sizes its KV cache from the memory free after the model loads. On a shared GPU
-    the share bounds the engine's weights, reserve and KV cache together.
-    """
     if SHARED_GPU_FLAG not in args:
         return args
     reserve = option(args, SHARED_GPU_FLAG)
@@ -105,7 +92,6 @@ def settings(expected: dict[str, str], args: list[str]) -> dict:
         raise ValueError("the launch passes no --config file")
     config = json.loads(Path(path).read_text())
     reuse = (config.get("kv_cache_config") or {}).get("enable_block_reuse", True)
-    # A --set override applies after the configuration file.
     for index, arg in enumerate(args[:-1]):
         if arg == "--set" and args[index + 1].startswith(BLOCK_REUSE + "="):
             reuse = args[index + 1].partition("=")[2] == "true"

@@ -1,5 +1,3 @@
-"""Test deploy command rows, lines and refusals."""
-
 from __future__ import annotations
 
 import argparse
@@ -20,7 +18,6 @@ RUN = "b" * 32
 
 
 def json_result(capsys, callback):
-    """Run `callback` inside a JSON `deploy` command and read the result."""
     command_results.invoke("deploy", ["--format", "json"], lambda argv: callback())
     return json.loads(capsys.readouterr().out)
 
@@ -86,7 +83,6 @@ def test_decision_rows_draw_the_plan_table_on_a_console():
 
 
 def stage_record():
-    """Record with a passed, a reused and a failed stage."""
     base = {"attempt": 1, "failure": None, "reused": None}
     return {
         "stages": {
@@ -204,7 +200,6 @@ spec:
 
 @pytest.fixture
 def fleet_file(tmp_path):
-    """Write a fleet file with a fleet name and namespace."""
 
     def write(name="second-fleet", namespace="team-a"):
         path = tmp_path / "narwhal-fleet.yaml"

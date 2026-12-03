@@ -1,8 +1,3 @@
-"""Read the engine container of a Kubernetes pod as the attestation sidecar in that pod sees it.
-
-Each engine container has its own attestation under `containers/<container ID>/` of the pod.
-"""
-
 from __future__ import annotations
 
 import json
@@ -17,7 +12,6 @@ from ..launch_engine import pod as pod_steps
 from ..launch_engine.checkpoint import checkpoint_status
 from ..launch_engine.plan import POD_ADDRESS
 
-# Paths below lie under POD_ROOT: / in the pod, a directory of its own when a test runs the sidecar.
 POD_ROOT = Path("/")
 POD_NAME_ENV = "NARWHAL_POD_NAME"
 IDENTITY_RECORD = "pod-identity.json"
@@ -33,28 +27,22 @@ BINDING_FIELDS = (
 
 
 def pod_path(path: Path) -> Path:
-    """Return where the sidecar reads the pod path `path`."""
     return POD_ROOT / path.relative_to("/")
 
 
 @dataclass(frozen=True)
 class PodEngine:
-    """The live engine container of the sidecar's pod."""
-
     identity: PodIdentity
-    # The HCA the RDMA device plugin allocated, as the pod's check recorded it.
     transfer_device: dict
 
     @property
     def directory(self) -> Path:
-        """The engine process's directory in the engine volume, which its serve step wrote."""
         return pod_path(pod_steps.ENGINE) / f"{self.identity.pid}-{self.identity.start_ticks}"
 
     def binding(self) -> dict:
         return {"image_id": self.identity.image_id, "container_id": self.identity.container_id}
 
     def environment(self, values: dict[str, str]) -> dict[str, str]:
-        """Return launch environment values as the engine received them."""
         return {
             **{
                 name: value.replace(POD_ADDRESS, self.identity.pod_ip)
@@ -65,7 +53,6 @@ class PodEngine:
 
 
 def live_pod(checked: dict) -> PodEngine:
-    """Return the engine container of this pod, which must be the pod `checked` names."""
     name = os.environ.get(POD_NAME_ENV, "")
     if not name:
         raise ValueError(
@@ -84,7 +71,6 @@ def live_pod(checked: dict) -> PodEngine:
 
 
 def engine_home(pod_evidence: Path, container_id: str) -> Path:
-    """Return the directory of one engine container's attestation in the pod's directory."""
     return pod_evidence / CONTAINERS / container_id
 
 
@@ -96,7 +82,6 @@ def write_identity(engine: PodEngine, attempt: Path) -> Path:
 
 
 def require_identity(engine: PodEngine, attempt: Path) -> Path:
-    """Require the attempt's identity record to name the live engine process."""
     path = attempt / IDENTITY_RECORD
     recorded = json.loads(path.read_text())
     live = engine.identity.record()
@@ -120,10 +105,6 @@ def engine_record(engine: PodEngine, name: str) -> Path:
 
 
 def recorded_inspection(engine: PodEngine, name: str, argv: list[str], log: Path) -> str:
-    """Return the output of an inspection the engine container ran before the engine started.
-
-    The output is kept in `log`. Raise when the inspection ran other arguments or failed.
-    """
     records = json.loads(engine_record(engine, pod_steps.INSPECTIONS_RECORD).read_text())
     record = records.get(name)
     if not isinstance(record, dict):
@@ -139,10 +120,6 @@ def recorded_inspection(engine: PodEngine, name: str, argv: list[str], log: Path
 
 
 def require_model_files(checked: dict) -> None:
-    """Refuse the pod's model files when they changed after the checkpoint step hashed them.
-
-    The kubelet restarts the engine container without its init containers, so each run recompares.
-    """
     recorded = checked.get("model_status_sha256")
     if not isinstance(recorded, str):
         raise ValueError(
@@ -161,5 +138,4 @@ def require_model_files(checked: dict) -> None:
 
 
 def model_config() -> Path:
-    """Return the model configuration the pod serves."""
     return pod_path(pod_steps.MODEL) / "config.json"

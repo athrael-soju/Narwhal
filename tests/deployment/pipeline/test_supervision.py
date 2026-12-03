@@ -1,5 +1,3 @@
-"""Test the supervised process specs, identities and supervisors."""
-
 from __future__ import annotations
 
 import math
@@ -31,13 +29,10 @@ NAME = f"narwhal-{RUN_ID}-router"
 
 
 def done(code=0, stdout="", stderr=""):
-    """Build a finished command result."""
     return subprocess.CompletedProcess([], code, stdout, stderr)
 
 
 class Docker:
-    """Answer `docker` commands from a table of containers."""
-
     def __init__(self):
         self.containers = {}
         self.calls = []
@@ -96,24 +91,20 @@ class Docker:
 
 @pytest.fixture
 def docker():
-    """Docker host with no containers."""
     return Docker()
 
 
 @pytest.fixture
 def containers(docker):
-    """Container supervisor of run `RUN_ID` on `docker`."""
     return Containers(RUN_ID, runner=docker)
 
 
 @pytest.fixture
 def recorded():
-    """Build the recorded identity of the router container."""
     return DockerContainer(NAME, "c" * 64, "sha256:image", "2026-01-01T00:00:00Z", 1)
 
 
 def spec(tmp_path, **fields):
-    """Build the process spec of the router container."""
     values = {
         "name": "router",
         "argv": ("docker", "run", "-d", "--name", NAME, "image"),

@@ -1,5 +1,3 @@
-"""Test the watches that keep the picker's Lease and router pods current."""
-
 from __future__ import annotations
 
 import itertools
@@ -13,8 +11,6 @@ from narwhal.runtime import kubernetes_api as k
 
 
 class ScriptedClient:
-    """Answer each get and watch from a script, raise scripted errors and set `stop` at its end."""
-
     def __init__(self, reads=(), streams=()) -> None:
         self.reads, self.streams = list(reads), list(streams)
         self.watched: list[dict] = []
@@ -39,12 +35,10 @@ class ScriptedClient:
 
 
 def obj(version: str) -> dict:
-    """Build an object at resource version `version`."""
     return {"metadata": {"name": "thing", "resourceVersion": version}}
 
 
 def run(client: ScriptedClient) -> list:
-    """Run a watch of `client` to the end of its script and return each delivery."""
     seen: list = []
     ticks = itertools.count(0.0, 10.0)
     backoff = k.Backoff(base_s=0.001, cap_s=0.001)

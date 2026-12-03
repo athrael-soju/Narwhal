@@ -1,5 +1,3 @@
-"""Offline validation and effective-configuration inspection commands."""
-
 from __future__ import annotations
 
 import argparse
@@ -12,7 +10,6 @@ from .model import FleetConfig
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the installed offline configuration workflow."""
     return invoke("narwhal", argv, _main, operation="config", capture_child_stdout=False)
 
 
@@ -23,7 +20,6 @@ def _main(argv: list[str] | None = None) -> int:
 
 
 def configure_parser(parser: argparse.ArgumentParser) -> None:
-    """Register offline actions for the installed root and configuration help."""
     parser.description = (
         "Validate fleet files and inspect defaults with filesystem and environment reads."
     )
@@ -43,7 +39,6 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    """Validate a parsed fleet-file action and publish its effective configuration."""
     set_operation(f"config {args.action}")
     try:
         config = FleetConfig.load(args.fleet)

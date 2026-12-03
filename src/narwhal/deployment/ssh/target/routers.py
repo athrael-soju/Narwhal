@@ -1,5 +1,3 @@
-"""Router and witness stages on SSH hosts: preflight, start, readmission and live checks."""
-
 from __future__ import annotations
 
 import contextlib
@@ -39,7 +37,6 @@ if TYPE_CHECKING:
     from .deployment import Deployment
 
 
-# Outside any run, so a restarted witness or a later run keeps the lease and its epoch.
 WITNESS_STATE = "witness/lease.json"
 
 
@@ -68,8 +65,6 @@ OVERHEAD_WARMUP = 16
 
 
 class Routers:
-    """Router and witness stages on SSH hosts: preflight, start, readmission and live checks."""
-
     def __init__(self, deployment: Deployment) -> None:
         self.deployment = deployment
         self._gone: set[str] = set()
@@ -83,7 +78,6 @@ class Routers:
         upload: Mapping[str, Path] | None = None,
         host_id: str | None = None,
     ) -> None:
-        """Run `command` on a router host in the attempt's directory, uploading `upload` first."""
         env, remote_dir, _ = self.deployment.package_of(context)
         host = self.deployment.host(host_id or context.instance)
         work = self.deployment.remote(context)
@@ -108,7 +102,6 @@ class Routers:
         )
 
     def preflight(self, context: StageContext) -> None:
-        """Run narwhal-check against the fleet limits: the `preflight` stage."""
         work = self.deployment.remote(context)
         self.router_step(
             context,
@@ -125,10 +118,6 @@ class Routers:
         )
 
     def witness_start(self, context: StageContext) -> Outcome:
-        """Start `narwhal-witness` on its host as a supervised container.
-
-        Then check that both router hosts read the lease through it with the control token.
-        """
         routers = pair(self.deployment.env)
         host = self.deployment.owner("witness")
         env, remote_dir, package = self.deployment.package_of(context)
@@ -182,7 +171,6 @@ class Routers:
         return Outcome({"witness_identity": identity}, ({"name": "witness", **identity},))
 
     def router_start(self, context: StageContext) -> Outcome:
-        """Start this host's router of the pair, the primary first, then its standby."""
         values = settings(self.deployment.env)
         host = self.deployment.host(context.instance)
         primary = self.deployment.router_role(host.id) == "router"
@@ -214,7 +202,6 @@ class Routers:
                 self._measure(context, host, env, remote_dir, (url, peer), values)
                 return kept
         lease = self._lease_state(context, ssh, host, remote_dir, routers)
-        # Stop the live holder first, or its replacement shadows it and no router holds the lease.
         stopped_own = False
         own = primary and lease["live"] and self.deployment.supervised.holds(lease, host)
         if own and self.deployment.supervised.stop_earlier(context, units, "router"):
@@ -225,7 +212,6 @@ class Routers:
             stopped_own = True
             lease = self._lease_state(context, ssh, host, remote_dir, routers)
         if primary and (hold := float(lease.get("hold_s") or 0)) > 0:
-            # A witness without its state grants no lease at first: the primary starts as standby.
             self.deployment.announce(
                 f"router-start: the witness, started without its state file, grants no lease "
                 f"for another {hold:.0f}s of its {DEFAULT_MAX_TTL_S:g}s hold; {host.id}'s router "
@@ -240,7 +226,6 @@ class Routers:
                 stopped_own and self.deployment.supervised.holds(lease, host)
             ):
                 break
-            # A standby may take over a lease that expired this recently: the primary starts as one.
             expired = lease["now"] - lease["expires_at"]
             wait = MAX_HANDOFF_AGE_S + DEFAULT_SAFETY_MARGIN_S - expired
             if wait <= 0:
@@ -293,7 +278,6 @@ class Routers:
     def _stop_other_lease_standby(
         self, context: StageContext, ssh: SSH, lease_options: Sequence[str]
     ) -> None:
-        """Stop the standby router when it runs with other lease options than `lease_options`."""
         standby = self.deployment.owner("standby-router")
         record = context.sibling(standby.id)
         if record is None or not record.get("directory"):
@@ -320,10 +304,6 @@ class Routers:
 
     @staticmethod
     def _router_stop_timeout(fleet: Path) -> int:
-        """Return the router container's stop timeout.
-
-        It is the drain its fleet file allows the requests in flight, plus the stop grace.
-        """
         return supervision.stop_timeout(router_settings.drain_seconds(ssh_target.read_json(fleet)))
 
     def _single_router(
@@ -334,7 +314,6 @@ class Routers:
         values: Settings,
         url: str,
     ) -> Outcome:
-        """Start a fleet's only router, with no lease and no standby, and measure it."""
         env, remote_dir, package = self.deployment.package_of(context)
         fleet = context.outputs("fleet-limits") / "fleet.json"
         engines = {
@@ -384,7 +363,6 @@ class Routers:
     def _lease_state(
         self, context: StageContext, ssh: SSH, host: Host, remote_dir: str, routers: Pair
     ) -> dict[str, Any]:
-        """Return the lease's holder and expiry as this host reads them, recorded before a start."""
         script = ssh_target.host_http(
             remote_dir, "witness", routers.witness_url, role=self.deployment.router_role(host.id)
         )
@@ -407,7 +385,6 @@ class Routers:
         urls: Sequence[str],
         values: Settings,
     ) -> None:
-        """Wait for a router of the pair to control the fleet, then check and measure it."""
         ssh = self.deployment.image_ssh(context, env)
         deadline = time.monotonic() + ssh_target.READY_SECONDS
         controlling = None
@@ -442,10 +419,6 @@ class Routers:
         url: str,
         values: Settings,
     ) -> None:
-        """Measure the router overhead under load and fail when its median round exceeds the limit.
-
-        The limit is NARWHAL_ROUTER_OVERHEAD_S.
-        """
         fleet = ssh_target.read_json(context.outputs("fleet-limits") / "fleet.json")
         body = json.dumps({"model": fleet["model"], "prompt": _COMPLETION_PROMPT, "max_tokens": 32})
         script = ssh_target.host_http(
@@ -488,10 +461,6 @@ class Routers:
         url: str,
         peer: str | None = None,
     ) -> Outcome | None:
-        """Readmit restarted engines to a router that runs on an unchanged fleet.
-
-        Return None when the router must start again.
-        """
         earlier = self.deployment.directory / previous["directory"] / "router.json"
         recorded = previous["products"].get("router_identity")
         if not earlier.is_file() or recorded is None:
@@ -565,10 +534,6 @@ class Routers:
         *,
         serving: bool = False,
     ) -> None:
-        """Retain the router's health, readiness, state and metrics, and one completion.
-
-        With `serving`, `url` is the load balancer, which forwards only the serving routes.
-        """
         fleet = ssh_target.read_json(context.outputs("fleet-limits") / "fleet.json")
         body = json.dumps({"model": fleet["model"], "prompt": _COMPLETION_PROMPT, "max_tokens": 32})
         args = ["responses", url] + (["--completion", body] if completion else [])
@@ -580,7 +545,6 @@ class Routers:
         remote.write(context.directory / "router", remote.files(output))
 
     def router_running(self, instance: str, recorded: Any) -> Any:
-        """Return the router's container, after `/health` answers again for one Docker restarted."""
         url = self.deployment.router_url(instance)
         _, remote_dir, _ = self.deployment.recorded_package()
         return self.confirmed(
@@ -597,7 +561,6 @@ class Routers:
         )
 
     def witness_running(self, instance: str, recorded: Any) -> Any:
-        """Return the witness's container once `/health` answers again after a Docker restart."""
         url = pair(self.deployment.env).witness_url
         _, remote_dir, _ = self.deployment.recorded_package()
         return self.confirmed(
@@ -614,7 +577,6 @@ class Routers:
         )
 
     def link_now(self, instance: str, recorded: Any) -> Any:
-        """Return the fabric edge's current sample fingerprints."""
         plan = self.deployment.recorded_fabric()
         edge = next(edge for edge in plan.edges() if edge.name == instance)
         return {
@@ -629,7 +591,6 @@ class Routers:
         verify: Callable[[SSH, Host], None],
         instance: str = "",
     ) -> Any:
-        """Return the recorded process while its container runs and `verify` passes, else None."""
         host = self.deployment.host(str(recorded["host"]))
         ssh = self.deployment.live_ssh(instance)
         units = self.deployment.supervised.supervisor(ssh, host, stage, self.deployment.run_id())

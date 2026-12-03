@@ -1,5 +1,3 @@
-"""Test the in-image runtime probes and the probe results read by each launcher."""
-
 from __future__ import annotations
 
 import json
@@ -137,7 +135,6 @@ def test_vllm_runtime_probe_rejects_an_ssm_model_without_the_ds_layout(tmp_path)
 
 @pytest.fixture
 def trtllm_image(tmp_path, monkeypatch, distribution):
-    """Put `trtllm-serve` and `tensorrt_llm` metadata on the search paths."""
     distribution("tensorrt_llm", "1.4.0")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()

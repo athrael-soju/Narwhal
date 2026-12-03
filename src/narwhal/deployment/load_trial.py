@@ -1,9 +1,3 @@
-"""Run a reproducible synthetic token-length workload through the deployment router.
-
-`narwhal deploy run --trial` runs it from the installed wheel for the capacity trial, and
-`python -m narwhal.deployment.load_trial` runs it alone.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -30,6 +24,14 @@ from narwhal import provenance as build
 from narwhal.engines.stream import event_choices, event_object, token_ids
 from narwhal.files import digest as file_digest
 
+DESCRIPTION = (
+    "Run a reproducible synthetic token-length workload through the deployment router.\n"
+    "\n"
+    "`narwhal deploy run --trial` runs it from the installed wheel for the capacity "
+    "trial, and\n"
+    "`python -m narwhal.deployment.load_trial` runs it alone.\n"
+)
+
 SEED_PROMPT = (
     "List varied ordinary words about geography, science, cooking, music, sports, "
     "transport, history, and nature. Separate the words with spaces."
@@ -43,7 +45,6 @@ def private_json(path: Path, value: object) -> None:
 
 
 def provenance() -> dict:
-    """Return where and from which build the client ran."""
     meta = build.stamp()["meta"]
     return {
         "host": platform.node(),
@@ -59,7 +60,6 @@ def provenance() -> dict:
 
 
 SHARED_PREFIX = "shared-prefix-token-ids"
-# Minimum distinct token IDs in a shared-prefix workload's pool.
 MIN_SHARED_POOL = 16
 
 
@@ -104,10 +104,6 @@ def _tokens(seed: int | str, pool: list[int], count: int) -> list[int]:
 
 
 def prompt_for(workload: dict, sequence: int, run_seed: int = 0) -> list[int]:
-    """Return one request's token IDs: a family prefix and a unique suffix.
-
-    Zero families give each request a unique prefix.
-    """
     pool, seed, length = workload["token_pool"], workload["seed"], workload["input_tokens"]
     if workload["kind"] != SHARED_PREFIX:
         return _tokens(seed + sequence, pool, length)
@@ -139,7 +135,6 @@ def body_for(workload: dict, sequence: int, run_seed: int = 0) -> dict:
 
 
 def warmup_body(workload: dict, sequence: int, run_seed: int = 0) -> dict:
-    """Return a warm-up request whose prefix belongs to no family."""
     if workload["kind"] == SHARED_PREFIX:
         workload = {**workload, "families": 0}
     return body_for(workload, sequence, run_seed)
@@ -420,10 +415,6 @@ async def run_trial(
     state: httpx.AsyncClient | None = None,
     state_base: str | None = None,
 ) -> int:
-    """Offer the workload through `client`.
-
-    The drain state comes through `state`, or through `client` when it reaches the router.
-    """
     state = state or client
     state_base = state_base or base
     run_id = getattr(args, "run_id", uuid.uuid4().hex)
@@ -514,7 +505,7 @@ async def run_trial(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("command", choices=("prepare", "run"))
     parser.add_argument("--base", required=True)
     parser.add_argument(

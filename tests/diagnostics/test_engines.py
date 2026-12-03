@@ -1,5 +1,3 @@
-"""Test the engine preflight gates from `reach` to `tokenize`."""
-
 from __future__ import annotations
 
 import httpx
@@ -22,7 +20,6 @@ IIDS = ("p0", "d0")
 
 
 def attestation(cfg, version="1.0.0", model="m-1") -> dict:
-    """Build the sidecar attestation of an engine process."""
     names = ("engine_version", "connector", "enforce_handshake_compat")
     document = AttestationDocument(
         cfg.engine_contract, dict.fromkeys(names, "launch"), {"model_sha256": model}
@@ -144,13 +141,11 @@ async def test_the_model_gate_requires_each_engine_to_serve_the_fleet_model(
 
 @pytest.fixture
 def three_engines(fleet, change):
-    """Add an unpinned third engine `e0` to the fleet document."""
     return change(fleet, {"engines.2": {"iid": "e0", "url": "http://e0:8000"}})
 
 
 @pytest.fixture
 def timed(transport, clock):
-    """Serve completions that take the given seconds on each host."""
 
     def build(seconds: dict[str, float], answer: object = None):
         def complete(request: httpx.Request) -> object:

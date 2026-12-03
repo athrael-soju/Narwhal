@@ -1,5 +1,3 @@
-"""Test the KV connectors and the legs of a handoff."""
-
 from __future__ import annotations
 
 import asyncio
@@ -17,13 +15,10 @@ PARAMS = {"remote_engine_id": "p0", "remote_block_ids": [1]}
 
 
 def result(descriptor: object = PARAMS, connector: str = "nixl") -> PrefillResult:
-    """Build a prefill result from engine `p0`."""
     return PrefillResult(connector, "http://p0", "/v1/completions", "r1", json.dumps(descriptor))
 
 
 class Discarding(NixlConnector):
-    """Record each prefill result discarded by the handoff."""
-
     def __init__(self) -> None:
         self.discarded: list[PrefillResult] = []
 

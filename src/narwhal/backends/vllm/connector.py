@@ -53,7 +53,6 @@ class NixlConnector(KvConnector):
                 for block in values
             )
 
-        # Hybrid models export separate block lists per KV cache group.
         if not block_list(blocks) and not (
             isinstance(blocks, list) and all(block_list(group) for group in blocks)
         ):

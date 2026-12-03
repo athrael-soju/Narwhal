@@ -1,5 +1,3 @@
-"""Test the fleet's listen ports and the host check of `plan`."""
-
 from __future__ import annotations
 
 import json
@@ -40,7 +38,6 @@ def node(env, name):
 
 @pytest.fixture
 def check(env, tmp_path, answer, round_trip):
-    """Answer one host round trip with `files` and check the host."""
 
     def inspect(files=None, *, host="node-1", fleet=None, own=None, asks=None):
         fleet = fleet or env

@@ -1,5 +1,3 @@
-"""A fake release manifest and cosign that the tests and the reference layout generator share."""
-
 import json
 import sys
 from pathlib import Path

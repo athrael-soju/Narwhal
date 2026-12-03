@@ -1,5 +1,3 @@
-"""The local target of `narwhal deploy`: a fleet on one workstation."""
-
 from __future__ import annotations
 
 import copy
@@ -55,7 +53,6 @@ DIRECT_ONLY = ("accelerator", "engineBinary")
 
 
 def installed() -> dict[str, dict[str, Any]]:
-    """Return the installed dev templates, by file name."""
     found = {}
     for entry in resources.files("narwhal.dev").iterdir():
         if entry.name.endswith(".json"):
@@ -66,12 +63,10 @@ def installed() -> dict[str, dict[str, Any]]:
 
 
 def default_template() -> str:
-    """Return the installed template that a fleet file runs when init names none."""
     return next(name for name, document in installed().items() if document.get("setup_default"))
 
 
 def template_for_model(served: str) -> str:
-    """Return the installed template whose engines start directly and serve the model `served`."""
     found = {
         document["model"]["served_name"].lower(): name
         for name, document in installed().items()
@@ -83,7 +78,6 @@ def template_for_model(served: str) -> str:
 
 
 def _read_template(value: str, base: Path) -> tuple[dict[str, Any], str]:
-    """Return the template `spec.local.template` names, and the SHA-256 of its file."""
     if "/" in value:
         path = Path(value).expanduser()
         data = (path if path.is_absolute() else base / path).read_bytes()
@@ -110,8 +104,6 @@ def _path(value: str, base: Path) -> Path:
 
 @dataclass(frozen=True)
 class Fleet:
-    """A checked local fleet file and the template it runs, with the file's overrides."""
-
     path: Path
     document: dict[str, Any]
     template: dict[str, Any]
@@ -130,7 +122,6 @@ class Fleet:
         return starts_directly(self.template)
 
     def settings(self) -> dict[str, Any]:
-        """Return everything that shapes the instance: the template's bytes and every field."""
         local = self.local
         local.pop("templateSha256", None)
         for name in ("engineBinary", "model", "tokenizerDir"):
@@ -155,7 +146,6 @@ class Fleet:
 
 
 def check(document: dict[str, Any]) -> list[str]:
-    """Return what is wrong with a local fleet document, field by field."""
     problems = []
     if document.get("apiVersion") != fleet_resource.API_VERSION:
         problems.append(f"set apiVersion to {fleet_resource.API_VERSION}")
@@ -194,10 +184,6 @@ def check(document: dict[str, Any]) -> list[str]:
 
 
 def load(path: Path) -> Fleet:
-    """Read and check the local fleet file at `path`.
-
-    Raises `InputError` naming every problem by field.
-    """
     if not path.is_file():
         raise InputError(
             [f"{path} does not exist; write it with narwhal deploy init --target local"]
@@ -206,7 +192,6 @@ def load(path: Path) -> Fleet:
 
 
 def _checked(path: Path, document: dict[str, Any]) -> Fleet:
-    """Return the local fleet `document` would be at `path`, or raise `InputError`."""
     problems = check(document)
     if problems:
         raise InputError(problems)
@@ -240,7 +225,6 @@ def _checked(path: Path, document: dict[str, Any]) -> Fleet:
 
 
 def _overridden(spec: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
-    """Return the template with the fleet file's profiling fields in place of its own."""
     spec = copy.deepcopy(spec)
     profiling = fields.get("profiling") or {}
     for field, key in (
@@ -255,7 +239,6 @@ def _overridden(spec: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
 
 
 def _router_fields(fleet: Fleet, document: dict[str, Any]) -> dict[str, Any]:
-    """Return the router fleet file with the fleet file's SLO and router settings applied."""
     document = copy.deepcopy(document)
     slo = fleet.spec.get("slo")
     if slo is not None:
@@ -295,7 +278,6 @@ def _document(local: dict[str, Any]) -> dict[str, Any]:
 
 
 def fleet_text(local: dict[str, Any]) -> str:
-    """Return a local fleet file with `local` as spec.local, commented with its settable fields."""
     document = _document(local)
     header = [
         "narwhal deploy init --target local wrote this NarwhalFleet. narwhal deploy plan",
@@ -317,7 +299,6 @@ def init(
     local: dict[str, Any] | None = None,
     get: downloads.Fetch = downloads.fetch,
 ) -> dict[str, Any]:
-    """Write `root/fleet.yaml` for `template_name` with the spec.local fields `local`."""
     name = template_name or default_template()
     _, sha256 = _read_template(name, root)
     wanted = {"template": name, "templateSha256": sha256, **(local or {})}
@@ -352,7 +333,6 @@ def init(
 
 
 def fetch(fleet: Fleet, root: Path, get: downloads.Fetch = downloads.fetch) -> dict[str, Any]:
-    """Download what the template pins and the fleet file does not give, into `root/assets`."""
     local = fleet.local
     base = fleet.path.parent
     assets = root / "assets"
@@ -427,7 +407,6 @@ def fetch(fleet: Fleet, root: Path, get: downloads.Fetch = downloads.fetch) -> d
 
 
 def prepared(fleet: Fleet, root: Path) -> bool:
-    """Whether the run directory's instance was written from this fleet file's settings."""
     path = root / "instance.json"
     if not path.is_file():
         return False
@@ -435,7 +414,6 @@ def prepared(fleet: Fleet, root: Path) -> bool:
 
 
 def _stopped(root: Path) -> None:
-    """Refuse to write the instance again while its fleet is up."""
     if not (root / "lifecycle.json").is_file() or not (root / "instance.json").is_file():
         return
     state = lifecycle.status(root)["status"]
@@ -447,7 +425,6 @@ def _stopped(root: Path) -> None:
 
 
 def prepare(fleet: Fleet, root: Path, get: downloads.Fetch = downloads.fetch) -> dict[str, Any]:
-    """Bring the instance in `root` to the fleet file's settings."""
     if prepared(fleet, root):
         return {"instance": "reused", "downloaded": []}
     _stopped(root)
@@ -479,7 +456,6 @@ def prepare(fleet: Fleet, root: Path, get: downloads.Fetch = downloads.fetch) ->
 
 
 def _state(root: Path) -> dict[str, Any] | None:
-    """Return the lifecycle record of a fleet that is not stopped, or None."""
     if not (root / "lifecycle.json").is_file():
         return None
     state = lifecycle._read_state(root)
@@ -490,8 +466,6 @@ def _state(root: Path) -> dict[str, Any] | None:
 
 @dataclass(frozen=True)
 class Planned:
-    """What `run` would do: the instance's fate, the stages, and anything that stops it."""
-
     instance: str
     result: RunResult | None
     stages: tuple[str, ...]
@@ -499,7 +473,6 @@ class Planned:
 
 
 def plan(fleet: Fleet, root: Path) -> Planned:
-    """Decide, read-only, what `run` would do with this fleet file in `root`."""
     if not prepared(fleet, root):
         problems: tuple[str, ...] = ()
         try:
@@ -520,7 +493,6 @@ def plan(fleet: Fleet, root: Path) -> Planned:
 def run(
     fleet: Fleet, root: Path, *, alongside: bool = False, get: downloads.Fetch = downloads.fetch
 ) -> dict[str, Any]:
-    """Prepare the instance, then run its stage graph to a verified fleet."""
     lifecycle.check_alone(root, alongside)
     found = prepare(fleet, root, get)
     result = lifecycle.up(root, alongside=alongside)
@@ -528,7 +500,6 @@ def run(
 
 
 def status(root: Path) -> dict[str, Any]:
-    """Return the fleet's state, the run record's stages and each live check of the current run."""
     if not (root / "instance.json").is_file():
         return {"status": "stopped", "record": None, "checks": ()}
     found = lifecycle.status(root)
@@ -548,7 +519,6 @@ INIT_PATHS = (FLEET_FILE, "assets", LOCK_FILE)
 
 
 def _not_local(path: Path, *, strict: bool) -> list[str]:
-    """Return why the fleet file at `path` is no local fleet."""
     try:
         document = read_document(path)
     except InputError as error:
@@ -567,11 +537,10 @@ def _not_local(path: Path, *, strict: bool) -> list[str]:
 
 
 class NotDeletable(ValueError):
-    """`down --delete` refuses a directory that is no local run directory."""
+    pass
 
 
 def _deletable(root: Path, prepared: bool) -> None:
-    """Refuse to delete a directory that is no local run directory, naming what it holds."""
     fleet = root / FLEET_FILE
     if fleet.is_symlink() or (fleet.exists() and not fleet.is_file()):
         raise NotDeletable(f"{fleet} is not a regular file; {root} was not deleted")
@@ -599,7 +568,6 @@ def _deletable(root: Path, prepared: bool) -> None:
 
 
 def down(root: Path, *, delete: bool = False) -> dict[str, Any]:
-    """Stop the fleet's processes, and with `delete` delete the run directory too."""
     if not (root / "instance.json").is_file():
         if delete and (root / FLEET_FILE).exists():
             _deletable(root, prepared=False)

@@ -1,5 +1,3 @@
-"""Test the llama.cpp direct start and the dev engine file checks."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -110,7 +108,6 @@ def test_llamacpp_figures_require_positive_timings(timings, name):
 
 @pytest.fixture
 def gguf_plugin(distribution):
-    """Install a GGUF plugin package with its sources and CUDA extension."""
     package = distribution("vllm-gguf-plugin", "1.0") / "vllm_gguf_plugin"
     (package / "ops").mkdir(parents=True)
     (package / "__init__.py").write_text("VERSION = 1\n")

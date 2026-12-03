@@ -1,5 +1,3 @@
-"""Qualify every directed edge between engine hosts against the budgets of its source roles."""
-
 from __future__ import annotations
 
 import base64
@@ -55,9 +53,7 @@ TCP_OMIT_S = 3
 TCP_DURATION_S = 10
 RDMA_DURATION_S = 10
 RDMA_MESSAGE_BYTES = 1048576
-# Seconds the test server waits for its client before it exits, beyond the test itself.
 SERVER_WINDOW_S = 60
-# Tenths of a second the server start waits for its listener, and the server stop for its exit.
 LISTEN_TENTHS = 100
 EXIT_TENTHS = 50
 ROCE_MODES = {
@@ -66,20 +62,15 @@ ROCE_MODES = {
     "infiniband": ("IB/RoCE v1", "InfiniBand"),
 }
 REPORT_LINK = {"Ethernet": "Ethernet", "InfiniBand": "IB"}
-# The route fields that identify a route. Cache fields such as `expires` change by themselves.
 ROUTE_FIELDS = ("dst", "from", "gateway", "via", "dev", "prefsrc", "table")
 PROMPT_TOKENS = WORKLOAD[0][1]
 TRANSFER_FILES = ("before.prom", "after.prom", "transfer.json")
-# The launch inputs that decide an engine's KV cache. A measured engine's decode peer has the
-# same values, so the peer accepts its handoffs and resizes for decode as it would.
 CACHE_INPUTS = ("accelerator", "tensor_parallel_size", "gpu_visibility_env", "runtime")
 _PAGE = "deploy/04-Qualify-Fabric.md"
 BELOW_BUDGET = _PAGE + "#troubleshooting-an-edge-below-its-budget"
 
 
 class FabricFailure(RuntimeError):
-    """A fabric stage stopped at a named edge, sample or role, with its cause."""
-
     def __init__(self, stage: str, where: str, cause: str, **context: Any) -> None:
         self.stage = stage
         self.context = {"instance": where, **context}
@@ -87,13 +78,11 @@ class FabricFailure(RuntimeError):
 
 
 class BelowBudget(FabricFailure):
-    """A directed sample measured less than a source role's budget."""
+    pass
 
 
 @dataclass(frozen=True)
 class Rdma:
-    """The HCA port and GID entry an engine sends KV through, and the expected RoCE mode."""
-
     device: str
     port: int
     gid_index: int
@@ -102,8 +91,6 @@ class Rdma:
 
 @dataclass(frozen=True)
 class Endpoint:
-    """Where KV leaves or enters a host for one or more engine roles."""
-
     host: Host
     address: str
     interface: str
@@ -127,8 +114,6 @@ class Engine:
 
 @dataclass(frozen=True)
 class Group:
-    """A cache-equivalence group. The first role is its representative and names the group."""
-
     roles: tuple[str, ...]
 
     @property
@@ -138,8 +123,6 @@ class Group:
 
 @dataclass(frozen=True)
 class Sample:
-    """One directed measurement between two endpoints of a host edge."""
-
     source: Endpoint
     destination: Endpoint
     source_roles: tuple[str, ...]
@@ -163,8 +146,6 @@ class Edge:
 
 @dataclass(frozen=True)
 class Fabric:
-    """Everything the fabric stages read: engines, cache groups, inputs and the package."""
-
     engines: Mapping[str, Engine]
     groups: tuple[Group, ...]
     workload: Workload
@@ -177,7 +158,6 @@ class Fabric:
         return next(group for group in self.groups if role in group.roles)
 
     def edges(self) -> tuple[Edge, ...]:
-        """Every directed edge between engine hosts, in inventory order."""
         by_host: dict[Host, list[Engine]] = {}
         for engine in self.engines.values():
             by_host.setdefault(engine.host, []).append(engine)
@@ -200,8 +180,6 @@ class Fabric:
                     )
                 sizes = {self.engines[role].tensor_parallel for role in sample.source_roles}
                 if sample.source.rdma is None and len(sizes) > 1:
-                    # One TCP sample runs one stream per TP rank, so it cannot stand for
-                    # source roles of different TP sizes that share the host's endpoint.
                     raise ValueError(
                         f"{name}: {', '.join(sample.source_roles)} share one TCP fabric "
                         f"endpoint on {source.id} but differ in tensor parallel size "
@@ -213,7 +191,6 @@ class Fabric:
         return tuple(edges)
 
     def digests(self) -> dict[str, str]:
-        """Return the digests of the `fabric_workload` and `fabric_test` stage graph inputs."""
         rdma = {
             role: vars(engine.endpoint.rdma)
             for role, engine in sorted(self.engines.items())
@@ -244,7 +221,6 @@ def _number(env: Mapping[str, str], name: str, kind: type) -> Any:
 
 
 def inputs(env: Mapping[str, str]) -> tuple[Workload, int]:
-    """Return the budget workload and the test port from the deployment inputs."""
     values = {field: _number(env, name, kind) for field, name, kind in WORKLOAD}
     try:
         workload = Workload(**values)
@@ -262,7 +238,6 @@ def _node_value(env: Mapping[str, str], node: int, field: str) -> str:
 
 
 def rdma_input(env: Mapping[str, str], role: str, net_devices: str) -> Rdma:
-    """Return the HCA port of a ucx_rdma launch with its GID index and RoCE mode inputs."""
     node = node_number(role)
     match = re.fullmatch(r"([A-Za-z0-9_.-]+):([1-9][0-9]*)", net_devices)
     if match is None:
@@ -286,7 +261,6 @@ def rdma_input(env: Mapping[str, str], role: str, net_devices: str) -> Rdma:
 
 
 def read_engines(hosts: Sequence[Host], run: Path) -> dict[str, Engine]:
-    """Read every engine role of an installed package from its role environment and launch."""
     engines: dict[str, Engine] = {}
     for host in hosts:
         for role in (role for role in host.roles if role.startswith("engine-")):
@@ -321,7 +295,6 @@ def read_engines(hosts: Sequence[Host], run: Path) -> dict[str, Engine]:
 
 
 def transfer_files(role: str, data: bytes, path: Path, prompt_tokens: int) -> dict[str, bytes]:
-    """Check a `transfer.json` and read the metric snapshots beside it at `path`."""
     try:
         files = {name: (path.parent / name).read_bytes() for name in TRANSFER_FILES[:2]}
     except OSError as error:
@@ -339,11 +312,6 @@ def transfer_files(role: str, data: bytes, path: Path, prompt_tokens: int) -> di
 
 
 def read_groups(path: Path, engines: Mapping[str, Engine]) -> tuple[tuple[Group, ...], dict]:
-    """Read the cache groups of `narwhal deploy cache-groups`, checked against the package.
-
-    Returns the groups, each led by its representative, and each representative's geometry
-    source.
-    """
     try:
         document = json.loads(path.read_text())
     except (OSError, ValueError) as error:
@@ -388,7 +356,6 @@ def load(
     env: Mapping[str, str],
     groups_path: Path,
 ) -> Fabric:
-    """Read the engines of an installed package, and the cache groups derived from it."""
     workload, port = inputs(env)
     engines = read_engines(hosts, run)
     for role, engine in engines.items():
@@ -427,7 +394,6 @@ def load(
 
 
 def decode_peers(engines: Mapping[str, Engine]) -> dict[str, str]:
-    """Choose the decode peer of each engine that measures its handoffs."""
     measuring = sorted(
         (engine for engine in engines.values() if engine.measures_transfer),
         key=lambda engine: node_number(engine.role),
@@ -481,10 +447,6 @@ def _fetch(
 def measure_transfer(
     engine: Engine, peer: Engine, ssh: Shell, remote_dir: str, prompt_tokens: int, directory: Path
 ) -> str:
-    """Run `transfer-measure` for one engine, with `peer` switched to decode.
-
-    Returns the SHA-256 of `transfer.json`, which is the stage's `handoff_geometry` product.
-    """
     role = engine.role
     prefill = engine.env.get(f"NARWHAL_NODE_{node_number(role)}_URL", "")
     decode = peer.env.get(f"NARWHAL_NODE_{node_number(peer.role)}_URL", "")
@@ -507,7 +469,6 @@ def measure_transfer(
             scratch,
         ]
     )
-    # The peer shares this engine's runtime, so this engine's launch record sizes its decode.
     script = (
         _prelude(remote_dir)
         + f""". ./runs/deployment/.env.{role}
@@ -545,7 +506,6 @@ def measure_handoffs(
     run: Path,
     env: Mapping[str, str],
 ) -> tuple[dict[str, Engine], dict[str, str], int]:
-    """Read the measuring engines of a package, their decode peers and the prompt length."""
     prompt_tokens = _number(env, PROMPT_TOKENS, int)
     if prompt_tokens < 1:
         raise ValueError(f"{PROMPT_TOKENS} must be a positive integer")
@@ -567,7 +527,6 @@ def measure(
     ssh: Shell,
     out: Path,
 ) -> dict[str, Any]:
-    """Run `transfer-measure` for every measuring engine, writing each to `<out>/<role>/`."""
     summary: dict[str, Any] = {
         "schema": "narwhal.transfer-measurements",
         "schema_version": 1,
@@ -597,7 +556,6 @@ def measure(
 
 
 def group_budget(fabric: Fabric, ssh: Shell, group: Group, directory: Path) -> dict:
-    """Run `fabric-budget` for one cache group and return its budget."""
     engine = fabric.engines[group.name]
     names = ["model-config.json", "engine-launch.json"]
     script = (
@@ -623,11 +581,6 @@ emit engine-launch.json "$NARWHAL_ENGINE_LAUNCH_CONFIG"
 def write_budget(
     fabric: Fabric, group: Group, model: bytes, launch: bytes, directory: Path
 ) -> dict:
-    """Size `group`'s source budget and write it to `directory` beside the inputs it read.
-
-    The inputs are the representative's model configuration and launch record, its cache layout
-    and its transfer record.
-    """
     transfer = fabric.transfers.get(group.name, {})
     layout = fabric.layouts.get(group.name)
     try:
@@ -710,7 +663,6 @@ def _same(first: str, second: str) -> bool:
 
 
 def _check_gid(rdma: Rdma, endpoint: Endpoint, values: Mapping[str, str]) -> str | None:
-    """Return why a host's GID table entry contradicts the RDMA inputs, or None."""
     name = f"{rdma.device}:{rdma.port}"
     gid_type, link_layer = ROCE_MODES[rdma.mode]
     if "ACTIVE" not in values.get("rdma-state", ""):
@@ -749,7 +701,6 @@ def _check_gid(rdma: Rdma, endpoint: Endpoint, values: Mapping[str, str]) -> str
 def _route(
     where: str, endpoint: Endpoint, peer: Endpoint, values: Mapping[str, str]
 ) -> dict[str, Any]:
-    """Check a host's route to its peer and return the fields that identify it."""
     host = endpoint.host.id
     try:
         routes = json.loads(values["route"])
@@ -817,8 +768,6 @@ def _test_parameters(fabric: Fabric, sample: Sample, gids: Sequence[str]) -> dic
 
 @dataclass(frozen=True)
 class Observation:
-    """The live state of one sample's link: its link record and each host's probe."""
-
     sample: Sample
     link: dict[str, Any]
     probes: tuple[dict[str, Any], dict[str, Any]]
@@ -829,10 +778,6 @@ class Observation:
 
 
 def observe(fabric: Fabric, ssh: Shell, edge: Edge) -> tuple[Observation, ...]:
-    """Check the tools, routes and GID tables behind each sample of `edge`, without sampling.
-
-    Returns each sample's current link record.
-    """
     observations = []
     for sample in edge.samples:
         where = f"{edge.name} {sample.name}"
@@ -894,7 +839,6 @@ def observe(fabric: Fabric, ssh: Shell, edge: Edge) -> tuple[Observation, ...]:
 
 
 def _client_argv(fabric: Fabric, sample: Sample) -> tuple[list[str], list[str]]:
-    """Return the server and client commands of one directed sample."""
     source, destination = sample.source, sample.destination
     port = str(fabric.test_port)
     if source.rdma is None or destination.rdma is None:
@@ -935,7 +879,6 @@ test -z "$busy" || fail "test port {port} is in use: $(printf '%s' "$busy" | hea
 
 
 def _sample(fabric: Fabric, ssh: Shell, where: str, sample: Sample) -> bytes:
-    """Run the server on the destination and the client on the source; return the report."""
     for host in (sample.source.host, sample.destination.host):
         _listeners(fabric, ssh, where, host)
     server, client = _client_argv(fabric, sample)
@@ -1010,7 +953,6 @@ def _report_fields(report: str) -> dict[str, str]:
 
 
 def _check_sample(fabric: Fabric, where: str, sample: Sample, data: bytes) -> None:
-    """Stop when a sample ran between other addresses, devices or another transport."""
     source, destination = sample.source, sample.destination
     if source.rdma is None or destination.rdma is None:
         try:
@@ -1063,7 +1005,6 @@ def _sample_name(sample: Sample) -> str:
 
 
 def _retained(folder: Path | None, name: str, fingerprint: str) -> tuple[Path, Path] | None:
-    """Return a retained sample and one of its evidence files that hold for `fingerprint`."""
     if folder is None:
         return None
     for root in (folder, folder / "retained"):
@@ -1102,10 +1043,6 @@ def qualify_edge(
     retained: Path | None = None,
     results: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Run `fabric-edge` for one directed host edge and return each sample's results.
-
-    It raises `BelowBudget` after it writes the evidence of a sample below a role's budget.
-    """
     directory.mkdir(mode=0o700, parents=True)
     results = [] if results is None else results
     for observation in observe(fabric, ssh, edge):
@@ -1187,7 +1124,6 @@ def qualify_edge(
 
 
 def qualify(fabric: Fabric, ssh: Shell, out: Path, retained: Path | None = None) -> dict[str, Any]:
-    """Run every fabric stage in order, writing each instance to `<out>/<stage>/<instance>/`."""
     summary: dict[str, Any] = {
         "schema": "narwhal.fabric-qualification",
         "schema_version": 1,
@@ -1242,10 +1178,6 @@ def qualify(fabric: Fabric, ssh: Shell, out: Path, retained: Path | None = None)
 def edge_stage(
     fabric: Fabric, shell: Shell, context: StageContext, run_directory: Path
 ) -> dict[str, Any]:
-    """Run `fabric-edge` for the edge `context` names, and return the stage's link digests.
-
-    A rerun reads the evidence the stage's previous attempt kept in `run_directory`.
-    """
     edge = next(edge for edge in fabric.edges() if edge.name == context.instance)
     budgets = {
         role: context.outputs("fabric-budget", fabric.group(role).name) / "budget" / "budget.json"

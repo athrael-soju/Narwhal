@@ -1,5 +1,3 @@
-"""Fixtures and fakes for the capacity tests."""
-
 from __future__ import annotations
 
 import base64
@@ -21,9 +19,7 @@ MODEL = b'{"model_type": "test"}\n'
 IMAGE = "sha256:" + "1" * 64
 INTERFACE = "eth1"
 ADDRESS = {"node-1": "10.0.0.1", "node-2": "10.0.0.2", "node-3": "10.0.0.3"}
-# RoCE v2 records an IPv4 fabric address as its IPv4-mapped IPv6 GID.
 GID = {host: f"::ffff:{address}" for host, address in ADDRESS.items()}
-# A rank keeps 16 tokens in a page of 1 MB, so 1024 prompt tokens fill 64 pages.
 PAGE_BYTES = 1_000_000
 REQUIRED_GBPS = 8 * 64 * PAGE_BYTES * 1.25 / 1e9
 WORKLOAD_ENV = {
@@ -37,12 +33,10 @@ WORKLOAD_ENV = {
 
 
 def sha(data: bytes) -> str:
-    """SHA-256 hex digest of `data`."""
     return hashlib.sha256(data).hexdigest()
 
 
 def layout(launch: bytes, tp: int = 1, **rank: Any) -> bytes:
-    """Cache layout capture for `MODEL` and `launch`."""
     layer = {"layer": 0, "page_bytes": PAGE_BYTES, "block_tokens": 16, "extra_blocks": 0}
     return json.dumps(
         {
@@ -58,7 +52,6 @@ def layout(launch: bytes, tp: int = 1, **rank: Any) -> bytes:
 
 
 def transfer(before: bytes = b"a 1\n", after: bytes = b"a 2\n", **fields: Any) -> bytes:
-    """SGLang handoff measurement record."""
     record = {
         "schema": "narwhal.kv-transfer-measurement",
         "schema_version": 1,
@@ -73,7 +66,6 @@ def transfer(before: bytes = b"a 1\n", after: bytes = b"a 2\n", **fields: Any) -
 
 
 def iperf(gbps: float, source: str, destination: str, streams: int = 1, port: int = 5201) -> str:
-    """iperf3 JSON report of a TCP sample at `gbps`."""
     connected = [{"local_host": source, "remote_host": destination, "remote_port": port}] * streams
     return json.dumps(
         {
@@ -89,7 +81,6 @@ def iperf(gbps: float, source: str, destination: str, streams: int = 1, port: in
 def perftest(
     gbps: float, device: str = "mlx5_0", link: str = "Ethernet", size: int = 1048576
 ) -> str:
-    """ib_write_bw report of an RDMA sample at `gbps`."""
     return (
         f" Dual-port       : OFF\t\tDevice         : {device}\n"
         " Connection type : RC\t\tUsing SRQ      : OFF\n"
@@ -100,7 +91,6 @@ def perftest(
 
 
 def files(named: dict[str, bytes]) -> str:
-    """Host output carrying `named` files."""
     return "".join(
         f"narwhal-file {name} {base64.b64encode(data).decode()}\n" for name, data in named.items()
     )
@@ -110,8 +100,6 @@ Reply = str | Callable[[Host], str]
 
 
 class FakeShell:
-    """Fake shell with canned replies for each host operation."""
-
     def __init__(self) -> None:
         self.answers: list[tuple[str, Reply]] = []
         self.operations: list[str] = []
@@ -129,8 +117,6 @@ class FakeShell:
 
 @dataclass
 class Package:
-    """Installed package for the fabric stages."""
-
     run: Path
     hosts: list[Host]
     env: dict[str, str]
@@ -143,13 +129,11 @@ class Package:
 
 @pytest.fixture
 def workload() -> Workload:
-    """Default fabric workload."""
     return Workload(1024, 1.0, 1, 1.0, 1.25)
 
 
 @pytest.fixture
 def make_package(tmp_path: Path) -> Callable[..., Package]:
-    """Builder for an installed package and its cache groups."""
 
     def build(
         placement: dict[str, list[str]],
@@ -222,7 +206,6 @@ def make_package(tmp_path: Path) -> Callable[..., Package]:
 
 
 def probe(host: Host, *, tool: str = "iperf3 3.16", rdma: dict[str, str] | None = None) -> str:
-    """Healthy host reply to the tool, route and GID probe."""
     address = ADDRESS[host.id]
     interfaces = [{"ifname": INTERFACE, "addr_info": [{"local": address, "prefixlen": 24}]}]
     route = [{"dst": "10.0.0.0", "dev": INTERFACE, "prefsrc": address, "expires": 300}]
@@ -244,13 +227,11 @@ def probe(host: Host, *, tool: str = "iperf3 3.16", rdma: dict[str, str] | None 
 
 
 def other(host: Host) -> str:
-    """Fabric address of the peer host."""
     return next(address for name, address in ADDRESS.items() if name not in (host.id, "node-3"))
 
 
 @pytest.fixture
 def shell() -> FakeShell:
-    """Fake shell for two healthy hosts at 25 Gbit/s."""
     fake = FakeShell()
     fake.answer(r"tools and route", probe)
     fake.answer(r"iperf3 client", lambda host: iperf(25.0, ADDRESS[host.id], other(host)))
@@ -258,7 +239,6 @@ def shell() -> FakeShell:
 
 
 def budget_inputs(package: Package) -> Callable[[Host], str]:
-    """Host reply with the budget inputs of its engine."""
 
     def reply(host: Host) -> str:
         role = next(role for role in host.roles if role.startswith("engine-"))

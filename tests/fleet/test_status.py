@@ -1,5 +1,3 @@
-"""Test that `status` compares the fleet with the fleet file and reads each router."""
-
 from __future__ import annotations
 
 import pytest

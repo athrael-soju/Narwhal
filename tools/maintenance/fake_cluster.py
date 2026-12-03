@@ -1,5 +1,3 @@
-"""The fake cluster names and images that the tests and the chart end-to-end run share."""
-
 NAMESPACE = "fleet"
 NODES = {"engine-1": "gpu-a", "engine-2": "gpu-b"}
 IMAGE = "registry.example/engine@sha256:" + "e" * 64

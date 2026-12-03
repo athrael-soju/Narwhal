@@ -1,5 +1,3 @@
-"""Release images, chart values and the rollout state of the fleet's workloads."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -34,7 +32,6 @@ STUCK = "ProgressDeadlineExceeded"
 
 
 def settings_env(fleet: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[str, str]:
-    """Return the variables `inputs()` reads, from a NarwhalFleet and the controller's settings."""
     policy = VolumePolicy.from_values(settings)
     picker = settings.get("pickerLeaseSafetyMargin")
     env = spec_env(
@@ -75,17 +72,12 @@ CHART_IMAGES = {
 
 
 def image_digest(reference: str) -> str:
-    """Return the sha256:<hex> digest a `<repository>@sha256:<hex>` reference pins."""
     return reference.rpartition("@")[2]
 
 
 def release_images(
     fleet: Mapping[str, Any], settings: Mapping[str, Any]
 ) -> tuple[str, str, dict[str, str]] | None:
-    """Return the HAProxy, narwhal-host and per-backend engine images of the pinned release.
-
-    The result is None for a fleet whose `spec.release` pins none.
-    """
     if release_manifest.pin(fleet) is None:
         return None
     data = settings.get("releaseManifest") or ""
@@ -115,7 +107,6 @@ def release_images(
 
 
 def secret_reference(secret: Mapping[str, str]) -> str:
-    """Return a Secret key as `name/key`."""
     return f"{secret['name']}/{secret['key']}"
 
 
@@ -126,7 +117,6 @@ GENERATED = {
 
 
 def controller_defaults(env: dict[str, str], engine_images: Mapping[str, Any]) -> None:
-    """Set what the controller gives a fleet that leaves it out."""
     for name, reference in GENERATED.items():
         env.setdefault(name, reference)
     image = engine_images.get(engine_backend_name(env))
@@ -135,7 +125,6 @@ def controller_defaults(env: dict[str, str], engine_images: Mapping[str, Any]) -
 
 
 def generated_secrets(env: Mapping[str, str]) -> list[dict[str, str]]:
-    """Return the Secrets the controller generates for this fleet: each one it names by default."""
     return [
         secret
         for name, secret in (
@@ -147,7 +136,6 @@ def generated_secrets(env: Mapping[str, str]) -> list[dict[str, str]]:
 
 
 def container(pod: Mapping[str, Any], name: str) -> dict | None:
-    """Return the status of the pod's container `name`, or None."""
     for status in pod.get("status", {}).get("containerStatuses", []) or []:
         if status.get("name") == name:
             return dict(status)
@@ -155,7 +143,6 @@ def container(pod: Mapping[str, Any], name: str) -> dict | None:
 
 
 def container_identity(pod: Mapping[str, Any], name: str) -> dict | None:
-    """Return the running container's ID, image ID and start, or None while it does not run."""
     status = container(pod, name)
     running = (status or {}).get("state", {}).get("running")
     if status is None or not running or not status.get("containerID"):
@@ -168,16 +155,11 @@ def container_identity(pod: Mapping[str, Any], name: str) -> dict | None:
 
 
 def pod_ready(pod: Mapping[str, Any]) -> bool:
-    """Return whether the pod's Ready condition is true."""
     conditions = pod.get("status", {}).get("conditions", []) or []
     return any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions)
 
 
 def observed(workload: Mapping[str, Any] | None) -> str:
-    """Return '' once the workload's controller has seen its current spec, else what it waits for.
-
-    Until then its status, including its update revision, describes the previous spec.
-    """
     if workload is None:
         return "it does not exist"
     generation = int(workload["metadata"].get("generation") or 0)
@@ -188,7 +170,6 @@ def observed(workload: Mapping[str, Any] | None) -> str:
 def statefulset_rolled(
     statefulset: Mapping[str, Any] | None, pods: Mapping[str, Mapping[str, Any] | None]
 ) -> str:
-    """Return '' once a RollingUpdate StatefulSet has rolled out its current spec."""
     if why := observed(statefulset):
         return why
     assert statefulset is not None
@@ -210,7 +191,6 @@ def statefulset_rolled(
 
 
 def deployment_rolled(deployment: Mapping[str, Any] | None) -> str:
-    """Return '' once a Deployment has rolled out its current spec."""
     if why := observed(deployment):
         return why
     assert deployment is not None
@@ -227,7 +207,6 @@ def deployment_rolled(deployment: Mapping[str, Any] | None) -> str:
 
 
 def deployment_stuck(deployment: Mapping[str, Any] | None) -> str:
-    """Return the message of a Deployment whose rollout passed its progress deadline, else ''."""
     for condition in (deployment or {}).get("status", {}).get("conditions", []) or []:
         if condition.get("type") == "Progressing" and condition.get("reason") == STUCK:
             return str(condition.get("message") or STUCK)
@@ -243,7 +222,6 @@ def _instant(stamp: str) -> datetime | None:
 
 
 def lease_holder(lease: Mapping[str, Any] | None, routers: Mapping[str, Mapping[str, Any]]) -> str:
-    """Return '' when the router Lease names a router process of `routers`, else why not."""
     if lease is None:
         return f"the Lease {kubernetes_objects.ROUTER_LEASE} does not exist"
     spec = lease.get("spec") or {}

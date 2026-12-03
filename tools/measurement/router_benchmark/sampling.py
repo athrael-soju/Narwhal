@@ -1,5 +1,3 @@
-"""Router, client, engine and core samples."""
-
 from __future__ import annotations
 
 import asyncio
@@ -17,7 +15,6 @@ from .processes import Children
 
 
 def late_ticks(text: str) -> int:
-    """Return the late-tick counter from simulated-engine /metrics text."""
     found = exposition.values(exposition.parse(text), LATE_TICKS_METRIC)
     if not found:
         raise ValueError(f"simulated engine /metrics lacks {LATE_TICKS_METRIC}")
@@ -25,7 +22,6 @@ def late_ticks(text: str) -> int:
 
 
 async def edge_sample(http: httpx.AsyncClient, base: str, children: Children) -> dict:
-    """Sample router CPU time and router state."""
     mono = time.monotonic()
     if children.router is None:
         raise RuntimeError("the router is not running")
@@ -42,7 +38,6 @@ async def steady_sample(
     allocation: Allocation,
     engines: list[dict],
 ) -> dict:
-    """Sample process CPU time, router core ticks, router metrics and engine late ticks."""
     mono = time.monotonic()
     if children.router is None:
         raise RuntimeError("the router is not running")

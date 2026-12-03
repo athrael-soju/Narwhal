@@ -15,15 +15,11 @@ from ...deployment.launch_engine.settings import serve_args as render
 CONNECTORS = ("mooncake",)
 ROLE_SWITCH_CONNECTORS = CONNECTORS
 TRANSFER_PACKAGES = {"mooncake": "mooncake-transfer-engine"}
-# Images install CUDA builds under suffixed names, such as mooncake-transfer-engine-cuda13.
 CUDA_BUILD_SUFFIX = r"-cu(?:da)?[0-9]+"
 _CUDA_BUILD = re.compile(CUDA_BUILD_SUFFIX)
-# Both roles must agree on page size, and some hybrid models force page 1 with Triton in prefill.
 PAGE_SIZE = 1
 ATTENTION_BACKEND = "triton"
-# An uncapped request pool sized from the whole GPU fails decode kernel warmup.
 MAX_RUNNING_REQUESTS = 256
-# Prefill gives up on an absent decode peer after this many seconds.
 BOOTSTRAP_TIMEOUT_S = 30
 VALUE_OPTIONS = {
     "--mem-fraction-static",
@@ -44,7 +40,6 @@ FLAG_OPTIONS = {
     "--enable-mixed-chunk",
     "--disable-overlap-schedule",
 }
-# Mooncake ignores UCX and defaults to RDMA through the host's NICs.
 INTRA_HOST_ENV = {
     "MOONCAKE_PROTOCOL": "nvlink_intra",
     "SGLANG_MOONCAKE_CUSTOM_MEM_POOL": "INTRA_NODE_NVLINK",
@@ -145,7 +140,6 @@ def serve_args(
 ) -> tuple[list[str], dict]:
     runtime = record["runtime"]
     name = connector(runtime)
-    # Every engine starts as prefill: a decode-launched one fails after decode-prefill-decode.
     role = "prefill"
     transfer = {
         "transfer_backend": name,
@@ -172,7 +166,6 @@ def serve_args(
                 name,
                 "--enable-pd-role-switch",
             ),
-            # Without it, switched decode admission never evicts finished requests and stalls.
             ("--disaggregation-decode-enable-radix-cache",)
             if switch(runtime, SETTINGS, "prefix_caching")
             else (),

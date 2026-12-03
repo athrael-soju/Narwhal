@@ -20,7 +20,6 @@ from .engines import PROBE_PROMPT
 from .evidence import pair_snapshot, same_generation
 from .report import Report
 
-# The kernel counts an HCA port's transmitted data in words of four octets.
 HCA_WORD_BYTES = 4
 
 
@@ -30,13 +29,7 @@ async def gate_hca(
     rep: Report,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Mapping[str, Any]]:
-    """Read the HCA port of each live engine that sends KV through it, even on its own host.
-
-    A port without the counter file skips the same-host check, and `rep` records the engine in
-    `hca_unchecked`.
-    """
     readings: dict[str, Mapping[str, Any]] = {}
-    # A line is passed, failed or None for a skipped check.
     lines: list[tuple[bool | None, str]] = []
     unchecked: list[str] = []
     for spec in cfg.engines:
@@ -105,7 +98,6 @@ async def gate_hca(
 
 
 def _one_host(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
-    """Return whether two HCA readings come from one host."""
     if a.get("host") and b.get("host"):
         return bool(a["host"] == b["host"])
     return bool(a["boot_id"] == b["boot_id"])
@@ -170,7 +162,6 @@ async def gate_consume(
     *,
     key: EngineKey | None = None,
 ) -> None:
-    """Probe each selected pair's KV handoff."""
     hca = hca or {}
     key = key or EngineKey(cfg)
     print(f"consume ({'mesh' if mesh else 'ring'}, {repeats}x)")
@@ -182,7 +173,6 @@ async def gate_consume(
     producers = [i for i in ids if can_produce(by_id[i])]
     consumers = [i for i in ids if can_consume(by_id[i])]
     if len(producers) < len(ids) or len(consumers) < len(ids):
-        # A stalled forbidden transfer can kill the healthy peer's engine core.
         excluded = sorted(set(ids) - set(consumers)) + sorted(set(ids) - set(producers))
         rep.ok(f"pairs excluded by role pins: {', '.join(excluded)} (never cross in production)")
     pairs = validation_pairs([by_id[i] for i in ids], mesh)
@@ -372,7 +362,6 @@ async def gate_consume(
 async def _hca_reading(
     cfg: FleetConfig, attestation_url: str, expected: Mapping[str, Any]
 ) -> Mapping[str, Any]:
-    """Read an engine's HCA counter again, requiring the port and host of its first reading."""
     reading = await read_hca_counters(attestation_url, timeout_s=cfg.health_timeout_s)
     if reading is None or any(
         reading.get(name) != expected.get(name) for name in ("device", "port", "boot_id", "host")
@@ -388,7 +377,6 @@ def _skip_unprobed_hca(
     checked: set[tuple[str, str]],
     rep: Report,
 ) -> None:
-    """Skip each engine whose same-host HCA path the selected pairs never carried KV over."""
     by_id = {spec.iid: spec for spec in cfg.engines}
     eligible = validation_pairs([by_id[iid] for iid in ids], mesh=True)
     for src in sorted({src for src, dst in eligible if _same_host(hca, src, dst)}):

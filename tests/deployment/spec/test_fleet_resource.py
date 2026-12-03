@@ -1,5 +1,3 @@
-"""Test the NarwhalFleet CRD, its digest, defaults and names."""
-
 from __future__ import annotations
 
 import copy

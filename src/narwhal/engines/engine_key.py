@@ -1,5 +1,3 @@
-"""The engine key of one tool run, and the process check a connection passes before it."""
-
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
@@ -17,8 +15,6 @@ Hooks = dict[str, list[Callable[[httpx.Request], Awaitable[None]]]]
 
 
 class EngineKey:
-    """The fleet's engine key, for the connections of one tool run."""
-
     def __init__(
         self,
         cfg: FleetConfig,
@@ -37,18 +33,14 @@ class EngineKey:
         self.trust = FirstStartTrust(specs, process_start or read) if self.headers else None
 
     def hooks(self) -> Hooks | None:
-        """Return the `httpx` event hooks of a client that sends the key, or None with no key."""
         return None if self.trust is None else self.trust.hooks()
 
     def client(self, **options: Any) -> httpx.AsyncClient:
-        """Return an `httpx` client that sends the key on engine connections that pass the check."""
         return httpx.AsyncClient(headers=self.headers, event_hooks=self.hooks(), **options)
 
     def transport(self, inner: httpx.AsyncBaseTransport) -> httpx.AsyncBaseTransport:
-        """Return a transport that checks each engine connection `inner` opens."""
         return inner if self.trust is None else self.trust.transport(inner)
 
     def engine_options(self) -> dict[str, Any]:
-        """Return the `EngineClient` options under which a connection passes the check."""
         trust = self.trust
         return {"trust": trust, "process_start": None if trust is None else trust.process_start}

@@ -1,5 +1,3 @@
-"""Tests for fabric budgets and directed sample evidence."""
-
 from __future__ import annotations
 
 import json
@@ -99,7 +97,6 @@ def test_budget_from_a_transfer_record_prices_the_measured_handoff(workload):
 
 
 def layer(**fields):
-    """Cache layer record for a runtime layout."""
     return {"layer": 0, "page_bytes": 1, "block_tokens": 16, "extra_blocks": 0} | fields
 
 
@@ -231,7 +228,6 @@ def test_link_fingerprint_refuses_an_incomplete_link_record(change, match):
 
 @pytest.fixture
 def edge_files(tmp_path):
-    """Link record, 25 Gbit/s sample and 10 Gbit/s budget files."""
     paths = {name: tmp_path / name for name in ("link.json", "sample.json", "budget.json")}
     paths["link.json"].write_text(json.dumps(LINK))
     paths["sample.json"].write_text(iperf(25.0, "10.0.0.1", "10.0.0.2"))

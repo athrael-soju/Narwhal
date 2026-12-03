@@ -1,5 +1,3 @@
-"""Test parsing, pinning and signature checks of a release manifest."""
-
 from __future__ import annotations
 
 import json
@@ -14,13 +12,11 @@ HEX = "f" * 64
 
 @pytest.fixture
 def document(release):
-    """Release manifest as a JSON document."""
     return json.loads(release.encode())
 
 
 @pytest.fixture
 def cosign(tmp_path, monkeypatch, fp):
-    """Fake `cosign` on PATH, answered by the `fp` fixture."""
     folder = tmp_path / "bin"
     folder.mkdir()
     path = folder / "cosign"
@@ -43,7 +39,6 @@ def test_parse_accepts_a_manifest_without_charts_when_charts_are_optional(docume
 
 
 def change(document, dotted, value):
-    """Change one dotted key of `document` and encode it."""
     *parents, key = dotted.split(".")
     node = document
     for part in parents:

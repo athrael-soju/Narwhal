@@ -1,5 +1,3 @@
-"""Check that each configured listener is free or held by this Compose project."""
-
 from __future__ import annotations
 
 import errno
@@ -20,10 +18,6 @@ from .stack import Runner, Stack
 
 
 def listener_available(listener: Listener) -> bool:
-    """Return whether every resolved endpoint can accept the configured listener.
-
-    The probe binds with `SO_REUSEADDR`, as Prometheus and Grafana do, so TIME-WAIT is free.
-    """
     try:
         addresses = socket.getaddrinfo(
             listener.host,
@@ -56,7 +50,6 @@ def listener_available(listener: Listener) -> bool:
 
 
 def listener_owner(listener: Listener, runner: Runner = subprocess.run) -> str:
-    """Describe the processes or socket units listening on the configured port."""
     try:
         result = runner(
             ["ss", "-H", "-ltnp", f"sport = :{listener.port}"],
@@ -149,7 +142,6 @@ def _ss_line_matches_listener(line: str, listener: Listener) -> bool:
 
 
 def _address_matches_listener(value: str, listener: Listener) -> bool:
-    """Return whether a socket address matches the listener; wildcard hosts match any host."""
     if value.startswith("["):
         end = value.find("]")
         if end < 0 or value[end + 1 : end + 2] != ":":
@@ -224,7 +216,6 @@ def check_listeners(
     available: Callable[[Listener], bool] = listener_available,
     owner: Callable[[Listener], str] = listener_owner,
 ) -> None:
-    """Reject listeners held outside the expected running Compose project."""
     for service in services:
         if available(service.listener):
             continue

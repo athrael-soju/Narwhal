@@ -1,5 +1,3 @@
-"""Test fleet requests and the answers written by the controller."""
-
 from __future__ import annotations
 
 import json
@@ -16,7 +14,6 @@ STATUS = kubernetes_fleet.Request(NONCE, "status").value()
 
 
 def request(api, controller, value, answers=None):
-    """Annotate the fleet with request `value` and pump the informer."""
     fleet = api.get(FLEET, "fleet")
     fleet["metadata"]["annotations"] = {kubernetes_fleet.FLEET_REQUEST: value}
     if answers is not None:
@@ -26,13 +23,11 @@ def request(api, controller, value, answers=None):
 
 
 def answer(api):
-    """Read the fleet's answer to request `NONCE`."""
     return next(entry for entry in status(api)["fleetRequests"] if entry["nonce"] == NONCE)
 
 
 @pytest.fixture
 def ran(controller, api, live_fleet):
-    """Fleet controller after one pass."""
     controller.pump()
     controller.work_once()
     return controller

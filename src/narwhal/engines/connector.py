@@ -12,8 +12,6 @@ class HandoffExpired(Exception): ...
 
 
 class HandoffStepError(Exception):
-    """An engine refused or failed a handoff step that the router runs outside the two legs."""
-
     def __init__(self, status: int, detail: str) -> None:
         super().__init__(f"handoff step failed ({status}): {detail[:240]}")
         self.status = status
@@ -21,8 +19,6 @@ class HandoffStepError(Exception):
 
 
 class EngineCalls(Protocol):
-    """The engine requests a staged handoff makes; each raises HandoffStepError on a non-200."""
-
     async def get(self, url: str, path: str, *, timeout_s: float) -> dict[str, Any]: ...
 
     async def post(
@@ -30,7 +26,6 @@ class EngineCalls(Protocol):
     ) -> dict[str, Any]: ...
 
 
-# The leg a staged handoff step belongs to.
 HandoffPhase = Literal["prefill", "decode"]
 
 
@@ -56,22 +51,16 @@ class PrefillResult:
         return params
 
 
-# "sequential": the prefill leg returns a descriptor that the decode leg continues from.
-# "concurrent": both legs run at once and meet at a rendezvous the router assigns.
 LegOrder = Literal["sequential", "concurrent"]
 
 
 class KvHandoff(ABC):
     name: str
-    # The connector name an engine contract records for this handoff.
     contract_name: str
     leg_order: ClassVar[LegOrder]
-    # Handoff fields that transfer diagnostics record for each pair.
     diagnostics_fields: ClassVar[tuple[str, ...]] = ()
 
-    # True when the router runs the steps below on the engines around a sequential handoff's legs.
     staged: ClassVar[bool] = False
-    # The fewest output tokens a decode leg returns, whatever output limit the request sets.
     min_output_tokens: ClassVar[int] = 1
 
     @property
@@ -82,15 +71,12 @@ class KvHandoff(ABC):
     def handoff_bound(self, lease_s: int) -> float: ...
 
     async def claim(self, calls: EngineCalls, url: str, phase: HandoffPhase) -> dict[str, Any]:
-        """Reserve what a leg needs on its engine and return the body fields that select it."""
         return {}
 
     def release(self, url: str, phase: HandoffPhase, seat: Mapping[str, Any]) -> None:
-        """Free what `claim` reserved, once the leg and its steps have ended."""
         return None
 
     def forget(self, url: str) -> None:
-        """Drop what the handoff keeps for the engine at `url` after it leaves the fleet."""
         return None
 
     async def export(
@@ -102,7 +88,6 @@ class KvHandoff(ABC):
         *,
         timeout_s: float,
     ) -> PrefillResult:
-        """Make the producer's state reachable by a consumer once its prefill leg has returned."""
         return result
 
     async def restore(
@@ -114,23 +99,15 @@ class KvHandoff(ABC):
         *,
         timeout_s: float,
     ) -> None:
-        """Load the exported state into the consumer before its decode leg opens."""
         return None
 
     def discard(self, result: PrefillResult) -> None:
-        """Free what `export` holds for one handoff.
-
-        Runs when the handoff is consumed or dropped, including after a `restore`, so it
-        accepts a handoff it has already freed.
-        """
         return None
 
     def first_token_bound(self, limit: float | None) -> float | None:
-        """Return the decode leg's first-token deadline under the caller's limit."""
         return limit
 
     def rendezvous(self, producer: Mapping[str, Any]) -> dict[str, Any] | None:
-        """Assign the fields that pair a concurrent request's legs; None for sequential legs."""
         return None
 
     @abstractmethod
@@ -155,7 +132,6 @@ class KvHandoff(ABC):
         return None
 
     def check_handoff(self, result: object, endpoint: str) -> None:
-        """Raise unless `result` is what this connector's prefill returned for `endpoint`."""
         if not isinstance(result, PrefillResult):
             raise ValueError("decode requires the typed result returned by prefill")
         if result.connector != self.name or result.endpoint != endpoint:
@@ -165,7 +141,6 @@ class KvHandoff(ABC):
 class KvConnector(KvHandoff):
     leg_order: ClassVar[LegOrder] = "sequential"
 
-    # Same-engine decode must remove this client-supplied field.
     param_key: ClassVar[str]
 
     @abstractmethod
@@ -213,7 +188,6 @@ class KvConnector(KvHandoff):
 
 class RendezvousConnector(KvHandoff):
     leg_order: ClassVar[LegOrder] = "concurrent"
-    # The engine never times out a decode leg whose prefill is lost.
     decode_wait_s: ClassVar[float]
 
     @abstractmethod

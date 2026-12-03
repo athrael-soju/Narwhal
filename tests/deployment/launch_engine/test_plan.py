@@ -1,5 +1,3 @@
-"""Test launch plan preparation, loading and model file checks."""
-
 from __future__ import annotations
 
 import hashlib
@@ -221,7 +219,6 @@ def test_prepare_refuses_an_existing_launch_directory(prepared, tmp_path):
 
 @pytest.fixture
 def gguf(model_dir):
-    """Write a GGUF model file and return it with its SHA-256."""
     path = model_dir / "model.gguf"
     path.write_bytes(b"GGUF")
     return path, hashlib.sha256(b"GGUF").hexdigest()
@@ -402,7 +399,6 @@ def test_config_files_changed_names_nothing_for_a_plan_without_engine_files(prep
 
 @pytest.fixture
 def kv_root(tmp_path_factory, monkeypatch):
-    """Point cache-event sockets at a short test directory."""
     root = tmp_path_factory.mktemp("kv")
     monkeypatch.setattr(plan_module, "KV_EVENTS_ROOT", root)
     return root

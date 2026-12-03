@@ -1,8 +1,3 @@
-"""Serve and fetch the evidence a Kubernetes engine pod keeps in its own directory.
-
-The pod's directory is an emptyDir no gate Job can mount; the sidecar serves what the gates read.
-"""
-
 from __future__ import annotations
 
 import base64
@@ -38,7 +33,6 @@ def _regular(path: Path) -> bool:
 
 
 def collect(pod_evidence: Path) -> dict[str, bytes]:
-    """Return what the gates read in the pod's directory, by path within it."""
     found: dict[str, bytes] = {}
     for name in RECORDS:
         if _regular(pod_evidence / name):
@@ -63,7 +57,6 @@ def collect(pod_evidence: Path) -> dict[str, bytes]:
 
 
 def document(pod_evidence: Path) -> dict[str, Any]:
-    """Return the sidecar's answer on EVIDENCE_PATH."""
     return {
         "schema": SCHEMA,
         "schema_version": SCHEMA_VERSION,
@@ -74,10 +67,6 @@ def document(pod_evidence: Path) -> dict[str, Any]:
 
 
 def authorized(expected: Mapping[str, str] | None, sent: str | None) -> bool:
-    """Return whether a request may read the evidence.
-
-    An engine without a key serves any request; otherwise the Authorization header must be its key.
-    """
     key = next((v for k, v in (expected or {}).items() if k.lower() == "authorization"), "")
     if not key:
         return True
@@ -85,7 +74,6 @@ def authorized(expected: Mapping[str, str] | None, sent: str | None) -> bool:
 
 
 def files(answer: Any) -> dict[str, bytes]:
-    """Return a sidecar answer's files, and refuse a malformed answer or an unsafe path."""
     if (
         not isinstance(answer, dict)
         or answer.get("schema") != SCHEMA
@@ -110,7 +98,6 @@ def files(answer: Any) -> dict[str, bytes]:
 
 
 def evidence_url(attestation_url: str) -> str:
-    """Return the sidecar's EVIDENCE_PATH beside the attestation route the plan pins."""
     url = urlsplit(attestation_url)
     return urlunsplit((url.scheme, url.netloc, EVIDENCE_PATH, "", ""))
 
@@ -128,16 +115,10 @@ def _replace(directory: Path, found: Mapping[str, bytes]) -> None:
 
 
 def records_ready(directory: Path) -> str | None:
-    """None while the pod's records are missing, "" once both are there."""
     return "" if all(_regular(directory / name) for name in RECORDS) else None
 
 
 def published_ready(container_id: str) -> Callable[[Path], str | None]:
-    """Wait for engine container `container_id`'s published attempt.
-
-    The wait returns None while the container has none, "" once it has, and the sidecar's reason
-    once the sidecar refused to publish one.
-    """
 
     def ready(directory: Path) -> str | None:
         home = directory / CONTAINERS / container_id
@@ -161,11 +142,6 @@ def fetch(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
-    """Ask the sidecar at `url` until `ready` passes on what it serves, written to `into`.
-
-    Raise ValueError with the sidecar's reason once `ready` names one, or with the last answer
-    once `seconds` pass.
-    """
     deadline = clock() + seconds
     into.parent.mkdir(parents=True, exist_ok=True)
     last = "no answer yet"

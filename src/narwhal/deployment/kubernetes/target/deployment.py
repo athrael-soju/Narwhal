@@ -1,5 +1,3 @@
-"""The Kubernetes target's core: the cluster, fleet objects, the stage table and stop."""
-
 from __future__ import annotations
 
 import copy
@@ -85,7 +83,6 @@ FLEET = Kind(
 
 GATE_CONTAINER = kubernetes_objects.GATE
 
-# A gate's log is read whole. The kubelet rotates a container log at 10 MiB by default.
 WRITE_TRIES = 3
 
 
@@ -105,7 +102,6 @@ TIMEOUT_RECOVERY = (
 )
 
 
-# The chart's controller Role must grant these.
 RULES: tuple[dict[str, Any], ...] = (
     {"apiGroups": [fleet_resource.GROUP], "resources": [FLEET.plural], "verbs": ["get"]},
     {"apiGroups": ["batch"], "resources": ["jobs"], "verbs": ["get", "list", "create", "delete"]},
@@ -137,8 +133,6 @@ STOP_INVALIDATES = ("install", "engine-start", "sidecar-start", "router-start")
 
 
 class _Action:
-    """A stage action as the runner calls it, with the Jobs of its attempt kept in order."""
-
     def __init__(
         self,
         deployment: KubernetesDeployment,
@@ -182,8 +176,6 @@ class _Action:
 
 
 class KeyedRunner(Runner):
-    """The deployment's runner, which keys the credential inputs by HMAC."""
-
     def __init__(self, deployment: KubernetesDeployment, *args: Any, **options: Any) -> None:
         super().__init__(*args, **options)
         self.deployment = deployment
@@ -196,7 +188,6 @@ class KeyedRunner(Runner):
         stop: Stop | None = None,
         reuse_from: Path | None = None,
     ) -> RunResult:
-        """Run the stages with the credentials keyed into the inputs, observing an unchecked key."""
         deployment = self.deployment
         recorded = deployment.credentials.recorded_credential() or {}
         held = {"control_hmac", *(["hmac"] if api_key_secret(deployment.env) else [])}
@@ -213,7 +204,6 @@ class KeyedRunner(Runner):
         until: str | None = None,
         reuse_from: Path | None = None,
     ) -> RunResult:
-        """Plan the stages with the credentials keyed into the inputs, without observing the key."""
         keyed = self.deployment.credentials.located(
             self.deployment.credentials.keyed(inputs, observe=False)
         )
@@ -221,8 +211,6 @@ class KeyedRunner(Runner):
 
 
 class KubernetesDeployment:
-    """The actions, live checks and topology of one fleet's deployment in one run directory."""
-
     def __init__(
         self,
         directory: Path,
@@ -257,7 +245,6 @@ class KubernetesDeployment:
         self.routers = routers.Routers(self)
 
     def runner(self) -> KeyedRunner:
-        """Return the runner with each stage's action and live check bound to this deployment."""
         actions = {
             "access": self.access.access,
             "model": self.access.model,
@@ -301,7 +288,6 @@ class KubernetesDeployment:
         )
 
     def place_reused(self, context: StageContext, files: Sequence[reuse.Evidence]) -> None:
-        """Write a reused attempt's `host/` files into its work directory on the state volume."""
         if self.state_root is None:
             raise ValueError(
                 f"{context.stage}: only the fleet controller, which mounts the state volume, "
@@ -314,7 +300,6 @@ class KubernetesDeployment:
         reuse.write(self.state_root / jobs.on_state(self.state_dir(context)), moved)
 
     def host_fingerprints(self, read: Read) -> dict[str, Any]:
-        """Return each engine node's fingerprint, from the inspection records `discover` wrote."""
         return {
             key("host_fingerprint", role): host_fingerprint(
                 json.loads(read("discover", f"inspection/{role}.json"))
@@ -323,7 +308,6 @@ class KubernetesDeployment:
         }
 
     def topology_env(self) -> dict[str, str]:
-        """Return the fleet's variables with the topology of the last or current `discover`."""
         if self.derived_topology is None:
             try:
                 path = self.recorded("discover") / "config" / placement.TOPOLOGY_ENV
@@ -333,29 +317,21 @@ class KubernetesDeployment:
         return topology.overlay(self.env, self.derived_topology)
 
     def engines(self) -> list[str]:
-        """Return the engine roles the topology places."""
         return list(engine_nodes(self.topology_env()))
 
     def node(self, role: str) -> str:
-        """Return the node that runs engine `role`."""
         return engine_nodes(self.topology_env())[role]
 
     def attestation_url(self, role: str) -> str:
-        """Return the attestation URL discovery gave engine `role`."""
         return discovery.value(self.topology_env(), node_number(role), "ATTESTATION_URL")
 
     def recorded(self, stage: str, instance: str = "") -> Path:
-        """Return the attempt directory of a stage's last passed attempt, from the run record."""
         entry = run_record.read(self.directory)["stages"].get(key(stage, instance))
         if entry is None or entry["status"] != PASSED:
             raise ValueError(f"{key(stage, instance)} has not passed in {self.directory}")
         return self.directory / entry["directory"]
 
     def start_roles(self) -> dict[str, str]:
-        """Return each engine role's role in the fleet file fleet-limits wrote, or {} before it ran.
-
-        The routers start each engine in it and may move it later.
-        """
         try:
             fleet = placement.read_json(self.recorded("fleet-limits") / "fleet.json")
         except (OSError, ValueError):
@@ -369,37 +345,30 @@ class KubernetesDeployment:
         return found
 
     def stage_env(self) -> dict[str, str]:
-        """Return the environment with the variables discovery derived."""
         config = self.recorded("discover") / "config"
         return topology.overlay(self.env, read_environment(config / "deployment.env"))
 
     def package(self) -> Path:
-        """Return the deployment package that `discover` wrote."""
         return self.recorded("discover") / "package"
 
     def cluster(self, context: StageContext | None = None) -> Cluster:
-        """Return a cluster client that logs into the attempt's directory, or the live directory."""
         logs = context.directory / "logs" if context is not None else self.directory / "live"
         cluster = self._cluster(self.env, logs)
         return cluster if self.progress is None else Answered(cluster, self.progress)
 
     @staticmethod
     def node_lost(cluster: Cluster, name: str) -> str:
-        """Why the node `name` is not Ready, as `node_not_ready` says, or "" when it is."""
         return node_not_ready(cluster.get(NODE, name)) if name else ""
 
     @staticmethod
     def state_dir(context: StageContext) -> str:
-        """Return the attempt directory's counterpart on the state volume."""
         relative = context.directory.relative_to(context.run_directory).as_posix()
         return f"{STATE}/deploy/{context.run_id}/{relative}"
 
     def owner(self) -> Owner:
-        """Return the owner reference that ties derived objects to the fleet."""
         return Owner(fleet_resource.NAME, self.env[FLEET_UID], self.env[NAMESPACE])
 
     def fleet(self) -> kubernetes_objects.Fleet:
-        """Return what every object this deployment builds shares, from the fleet's inputs."""
         if self._fleet is None:
             env = self.env
             secret = api_key_secret(env)
@@ -444,11 +413,9 @@ class KubernetesDeployment:
         return self._fleet
 
     def launches(self) -> dict[str, Path]:
-        """Each engine's prepared launch directory, from the passed engine-prepare stages."""
         return {role: self.recorded("engine-prepare", role) / "launch" for role in self.engines()}
 
     def placement(self, roles: Sequence[str]) -> dict[str, str]:
-        """Return the node discovery measured each engine role on, for engine-start to pin."""
         nodes = engine_nodes(self.topology_env())
         if missing := [role for role in roles if role not in nodes]:
             raise ValueError(
@@ -458,10 +425,6 @@ class KubernetesDeployment:
         return {role: nodes[role] for role in roles}
 
     def apply(self, cluster: Cluster, document: Mapping[str, Any]) -> dict[str, Any]:
-        """Apply one object the fleet owns.
-
-        An apply is idempotent, so one whose outcome is unknown is made again.
-        """
         kind = jobs.kind_of(document)
         for attempt in range(WRITE_TRIES):
             try:
@@ -472,7 +435,6 @@ class KubernetesDeployment:
         raise AssertionError("unreachable")
 
     def controls(self, cluster: Cluster, live: Mapping[str, Any]) -> bool:
-        """Return whether the fleet controls an object, directly or for a pod through its owner."""
         owner = self.owner()
         if controlled(owner, live):
             return True
@@ -490,7 +452,6 @@ class KubernetesDeployment:
         return False
 
     def remove(self, cluster: Cluster, kind: Kind, name: str) -> None:
-        """Delete one object the fleet controls, in the background."""
         for attempt in range(WRITE_TRIES):
             live = cluster.get(kind, name)
             if (
@@ -509,17 +470,12 @@ class KubernetesDeployment:
                     raise
 
     def pause(self, seconds: float) -> None:
-        """Wait `seconds` between two reads of a wait, unless the stage attempt ran out of time."""
         self.check_limit()
         if self.progress is not None:
             self.progress()
         self.sleep(seconds)
 
     def check_limit(self) -> None:
-        """Raise `StageTimeout` once the stage attempt this thread runs is past its limit.
-
-        An attempt of a stage it sets none for runs on.
-        """
         limit: jobs.Limit | None = getattr(self.limits, "current", None)
         if limit is not None and self.clock() >= limit.deadline:
             raise StageTimeout(
@@ -532,15 +488,10 @@ class KubernetesDeployment:
             )
 
     def limited(self, seconds: float) -> float:
-        """Return how long a wait or Job of the running stage attempt may take."""
         limit: jobs.Limit | None = getattr(self.limits, "current", None)
         return seconds if limit is None else limit.seconds
 
     def stop(self, cluster: Cluster) -> list[kubernetes_objects.Deletion]:
-        """Delete every workload the fleet controls, keeping the volumes, and return the deletions.
-
-        The order is the routers, HAProxy, the engines and then the Jobs.
-        """
         pods = {pod["metadata"]["uid"] for pod in cluster.list(POD) if self.controls(cluster, pod)}
         live = [item for kind in STOP_KINDS for item in cluster.list(kind)]
         components = {
@@ -570,7 +521,6 @@ class KubernetesDeployment:
         return deletions
 
     def down(self) -> list[dict[str, Any]]:
-        """Stop the routers, engines and gate Jobs of this run's fleet, keeping the volumes."""
         check_directory(self.directory)
         stopped = []
         with run_record.locked(self.directory):
@@ -605,7 +555,6 @@ class KubernetesDeployment:
         return stopped
 
     def forget_started(self) -> None:
-        """Mark the passed instances of `STOP_INVALIDATES` invalidated in the run record."""
         if not (self.directory / run_record.RECORD).is_file():
             return
         record = run_record.read(self.directory)
@@ -621,7 +570,6 @@ class KubernetesDeployment:
 
 
 def redacted(objects: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Return the objects an attempt keeps: every ConfigMap's content by its digest only."""
     kept = copy.deepcopy([dict(item) for item in objects])
     for item in kept:
         if item.get("kind") != "ConfigMap":
@@ -636,7 +584,6 @@ def redacted(objects: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 
 def capable(env: Mapping[str, str], capability: str) -> bool:
-    """Return whether the fleet `env` describes has `capability`."""
     found = target_stages.capable(env, capability)
     if found is not None:
         return found
@@ -644,13 +591,10 @@ def capable(env: Mapping[str, str], capability: str) -> bool:
 
 
 class Topology:
-    """The deployment's instances, from the inputs and the outputs of passed stages."""
-
     def __init__(self, deployment: KubernetesDeployment) -> None:
         self.deployment = deployment
 
     def instances(self, scope: str) -> Sequence[str]:
-        """Return the instances of `scope`: engines, cache group representatives or fabric edges."""
         if scope == ENGINE:
             return self.deployment.engines()
         if scope == GROUP:
@@ -660,11 +604,9 @@ class Topology:
         raise ValueError(f"the Kubernetes topology has no scope {scope}")
 
     def capable(self, capability: str, instance: str) -> bool:
-        """Return whether the fleet has `capability`."""
         return capable(self.deployment.env, capability)
 
     def related(self, relation: str, instance: str) -> Sequence[str]:
-        """Return the instances `relation` ties to `instance`: its group or the group's edges."""
         group = cache_groups.group_of(self.deployment.recorded("cache-groups"), instance)
         if relation == "group":
             return [group["representative"]]

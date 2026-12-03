@@ -1,5 +1,3 @@
-"""Test the instance checks for engines launched by an NVIDIA template."""
-
 from __future__ import annotations
 
 import copy
@@ -19,7 +17,6 @@ A, B = "GPU-a", "GPU-b"
 
 @pytest.fixture
 def launched_template(model_bytes, port_base):
-    """Build the small vLLM template with the test model and tokenizer pinned."""
     spec = copy.deepcopy(template.default_template())
     spec["model"].update(filename="tiny.gguf", sha256=sha256(model_bytes))
     spec["model"]["tokenizer_sha256"] = {"config.json": sha256(TOKENIZER)}
@@ -38,7 +35,6 @@ def launched_template(model_bytes, port_base):
 
 @pytest.fixture
 def gpus(fp):
-    """Make a fake `nvidia-smi` list the given GPUs."""
 
     def register(*rows, returncode=0):
         names = "".join(f"{name}, {uuid}\n" for name, uuid, *_ in rows)
@@ -53,7 +49,6 @@ def gpus(fp):
 
 @pytest.fixture
 def materialize(tmp_path, launched_template, model_bytes, fp):
-    """Write an instance of `launched_template` with its model files."""
     fp.register([sys.executable, "-c", fp.any()], occurrences=2)
     model = tmp_path / "model" / "tiny.gguf"
     model.parent.mkdir()

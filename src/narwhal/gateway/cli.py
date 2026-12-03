@@ -1,5 +1,3 @@
-"""Run the endpoint picker in a pod: `python -m narwhal.gateway.cli`."""
-
 from __future__ import annotations
 
 import argparse

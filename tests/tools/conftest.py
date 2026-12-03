@@ -1,5 +1,3 @@
-"""Fixtures for the tool tests."""
-
 from __future__ import annotations
 
 import email.message
@@ -14,8 +12,6 @@ import pytest
 
 
 class Web:
-    """Serve urllib downloads from routes and record each request."""
-
     def __init__(self) -> None:
         self.routes: dict[str, tuple[int, bytes]] = {}
         self.requested: list[str] = []
@@ -42,7 +38,6 @@ class Web:
 
 @pytest.fixture
 def web() -> Iterator[Web]:
-    """Serve urllib requests from a `Web`, with 404 for unknown URLs."""
     found = Web()
     urllib.request.install_opener(urllib.request.build_opener(found.handler()))
     yield found
@@ -51,7 +46,6 @@ def web() -> Iterator[Web]:
 
 @pytest.fixture
 def argv(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
-    """Set the command line parsed by a tool's `main()`."""
 
     def set_argv(*arguments: str) -> None:
         monkeypatch.setattr(sys, "argv", ["tool", *arguments])
@@ -61,7 +55,6 @@ def argv(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
 
 @pytest.fixture
 def tree(tmp_path: Path) -> Callable[[Mapping[str, str | bytes]], Path]:
-    """Write files by relative path under `tmp_path`."""
 
     def write(files: Mapping[str, str | bytes]) -> Path:
         for name, content in files.items():

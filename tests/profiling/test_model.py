@@ -1,5 +1,3 @@
-"""Test profile row validation and the capacity figures predicted by a profile."""
-
 from __future__ import annotations
 
 import math
@@ -102,7 +100,6 @@ def test_validation_names_an_unnamed_profile():
 
 @pytest.fixture
 def profile() -> Profile:
-    """Measured profile with a prefill domain of 100 to 4000 tokens."""
     return Profile(**measured(prefill_min_tokens=100, prefill_max_tokens=4000, **CACHED))
 
 

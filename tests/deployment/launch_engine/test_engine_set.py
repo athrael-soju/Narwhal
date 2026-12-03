@@ -1,5 +1,3 @@
-"""Test the StatefulSet values built from Kubernetes launch plans."""
-
 from __future__ import annotations
 
 import json
@@ -18,7 +16,6 @@ from .conftest import ENGINE_IMAGE, SIDECAR_IMAGE, with_settings
 
 @pytest.fixture
 def engine_run(prepared_kubernetes, kubernetes_record, kubernetes_env):
-    """Prepare the Kubernetes launch directory of engine `n`."""
 
     def prepare_engine(n, *, record_settings=None, env_settings=None):
         env = {

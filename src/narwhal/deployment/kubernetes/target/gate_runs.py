@@ -1,5 +1,3 @@
-"""Gate Jobs of a stage attempt: create, adopt, wait, read and clean up."""
-
 from __future__ import annotations
 
 import functools
@@ -67,8 +65,6 @@ exit "$(cat "${KEEP_ENV}/status")"
 
 
 class GateRuns:
-    """Gate Jobs of a stage attempt: create, adopt, wait, read and clean up."""
-
     def __init__(self, deployment: KubernetesDeployment) -> None:
         self.deployment = deployment
         self._jobs: dict[tuple[str, str, int], list[str]] = {}
@@ -77,17 +73,14 @@ class GateRuns:
 
     @staticmethod
     def attempt_key(context: StageContext) -> tuple[str, str, int]:
-        """Return the key of a stage attempt's Jobs."""
         return (context.stage, context.instance, context.attempt)
 
     def begin(self, context: StageContext) -> None:
-        """Restart the numbering of this attempt's Jobs from the first."""
         self._jobs[self.attempt_key(context)] = []
 
     def create_job(
         self, cluster: Cluster, job: Mapping[str, Any], *, recorded: str | None = None
     ) -> bool:
-        """Create a gate Job, or adopt the one of its name, and return whether it was adopted."""
         name = job["metadata"]["name"]
         self._uids.pop(name, None)
         unknown = False
@@ -100,7 +93,6 @@ class GateRuns:
                 if live is None:
                     if isinstance(error, Conflict) or attempt + 1 == kubernetes_target.WRITE_TRIES:
                         raise
-                    # A lost create made nothing, so a Job of this name is another client's.
                     unknown = False
                     continue
                 if not controlled(self.deployment.owner(), live):
@@ -147,7 +139,6 @@ class GateRuns:
         )
 
     def replaced(self, name: str, job: Mapping[str, Any]) -> str:
-        """Return why the Job read under `name` is not the gate Job this process made."""
         bound = self._uids.get(name)
         uid = str((job.get("metadata") or {}).get("uid") or "")
         if bound is None:
@@ -161,7 +152,6 @@ class GateRuns:
         return ""
 
     def gone(self, cluster: Cluster, name: str) -> None:
-        """Wait until the Job of `name` and its pods are deleted."""
 
         def held(pod: Mapping[str, Any]) -> bool:
             node = (pod.get("spec") or {}).get("nodeName")
@@ -178,7 +168,6 @@ class GateRuns:
         )
 
     def wait_gone(self, what: str, left: Callable[[], bool]) -> None:
-        """Poll until `left()` is false, for at most GONE_SECONDS."""
         deadline = self.deployment.clock() + GONE_SECONDS
         while left():
             if self.deployment.clock() > deadline:
@@ -186,10 +175,6 @@ class GateRuns:
             self.deployment.pause(jobs.POLL_SECONDS)
 
     def adopt(self, previous: Mapping[str, Any]) -> bool:
-        """Return whether any Job an interrupted attempt recorded exists, so the runner resumes it.
-
-        A recorded name another owner holds is refused.
-        """
         cluster = self.deployment.cluster()
         found = False
         where = key(previous["stage"], previous["instance"])
@@ -216,7 +201,6 @@ class GateRuns:
         return found
 
     def remove_stale(self, context: StageContext) -> None:
-        """Delete the Jobs, and their inputs, that earlier attempts of this stage left."""
         stale = list(context.stale_jobs)
         if not stale:
             return
@@ -229,7 +213,6 @@ class GateRuns:
         context.jobs_deleted(stale)
 
     def clean_up(self, context: StageContext) -> None:
-        """Delete the Jobs of a passed attempt, and those a resumed attempt did not meet."""
         cluster = self.deployment.cluster(context)
         started = self._jobs.pop(self.attempt_key(context), [])
         recorded = list(context.previous["jobs"]) if context.resumed and context.previous else []
@@ -255,7 +238,6 @@ class GateRuns:
         return name
 
     def next_job_name(self, context: StageContext, kind: str) -> str:
-        """Return the name the attempt's next Job takes, without taking it."""
         started = self._jobs.get(self.attempt_key(context), [])
         return kubernetes_objects.job_name(
             kind,
@@ -275,7 +257,6 @@ class GateRuns:
     def gate_job_at(
         gate: jobs.Gate, name: str, keep: str, run: str | None, seconds: int | None = None
     ) -> GateJob:
-        """Return the Job that runs `gate` as `name`, keeping `keep`, within `seconds`."""
         return GateJob(
             name=name,
             kind=gate.kind,
@@ -303,7 +284,6 @@ class GateRuns:
         gates: Sequence[jobs.Gate],
         before: Callable[[], None] | None = None,
     ) -> list[str]:
-        """Start each gate's Job, with its inputs ConfigMap, and return their names."""
         cluster = self.deployment.cluster(context)
         fleet = self.deployment.fleet()
         names = [self._job_name(context, gate.kind) for gate in gates]
@@ -322,7 +302,6 @@ class GateRuns:
         for gate, (name, inputs, document) in zip(gates, built, strict=True):
             self._old_pods[name] = self.old_pods(cluster, gate.node, {}) if gate.node else []
             if isinstance(context, contexts.LiveContext):
-                # A live check never adopts a Job: one under its name is an earlier check's.
                 self.deployment.remove(cluster, JOB, name)
                 self.gone(cluster, name)
             if inputs is not None:
@@ -333,7 +312,6 @@ class GateRuns:
         return names
 
     def job_pods(self, cluster: Cluster, job: Mapping[str, Any]) -> list[dict[str, Any]]:
-        """Return the Job's own pods, newest last."""
         uid = job["metadata"].get("uid")
         if not uid:
             return []
@@ -348,7 +326,6 @@ class GateRuns:
         return sorted(pods, key=lambda pod: pod["metadata"].get("creationTimestamp", ""))
 
     def job_log(self, cluster: Cluster, job: Mapping[str, Any], *, finished: bool = True) -> str:
-        """Return the log of the Job's newest pod."""
         name = job["metadata"]["name"]
         backoff = jobs.POLL_SECONDS
         for attempt in range(LOG_TRIES):
@@ -378,10 +355,6 @@ class GateRuns:
         raise AssertionError("unreachable")
 
     def _patient(self, name: str, limit: float, call: Callable[[], Any]) -> Any:
-        """Return `call`, tried again with backoff while the API is unavailable.
-
-        After that the attempt is interrupted, for the next pass to adopt its Job.
-        """
         started = self.deployment.clock()
         backoff = jobs.POLL_SECONDS
         while True:
@@ -398,7 +371,6 @@ class GateRuns:
                 backoff = min(backoff * 2, BACKOFF_SECONDS)
 
     def _cancel(self, context: StageContext, cluster: Cluster) -> None:
-        """Delete every Job the cancelled attempt started, wait for their pods, and end it."""
         names = self._jobs.get(self.attempt_key(context), [])
         for name in names:
             self.deployment.remove(cluster, JOB, name)
@@ -410,7 +382,6 @@ class GateRuns:
     def finish_gate(
         self, context: StageContext, gate: jobs.Gate, name: str, where: str = ""
     ) -> jobs.GateResult:
-        """Wait for one gate Job, keep its log, and return its output and files."""
         cluster = self.deployment.cluster(context)
         here = where or gate.node or "cluster"
         limit = self.deployment.limited(jobs.JOB_SECONDS[gate.kind]) + GRACE_SECONDS
@@ -440,7 +411,6 @@ class GateRuns:
                     name, limit, functools.partial(self.deployment.node_lost, cluster, gate.node)
                 )
             ):
-                # The kubelet of a lost node neither starts the pod nor reports its end.
                 self.deployment.remove(cluster, JOB, name)
                 if gate.files:
                     self.deployment.remove(cluster, CONFIG_MAP, name)
@@ -488,7 +458,6 @@ class GateRuns:
             output = self._patient(name, limit, lambda: self.job_log(cluster, job))
         log = context.directory / "logs" / f"{name}.log"
         log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # The log belongs to the Job just read, not to an earlier Job of the name.
         replace_private(log, output.encode())
         if gate.files:
             self._patient(name, limit, lambda: self.deployment.remove(cluster, CONFIG_MAP, name))
@@ -508,7 +477,6 @@ class GateRuns:
         return jobs.GateResult(name, log, output, files, pod)
 
     def old_pods(self, cluster: Cluster, node: str, pod: Mapping[str, Any]) -> list[str]:
-        """Return the fleet's engine and gate pods, but `pod`, that are being deleted on `node`."""
         uid = (pod.get("metadata") or {}).get("uid")
         found = set()
         for component in (kubernetes_objects.ENGINE, kubernetes_objects.GATE):
@@ -529,7 +497,6 @@ class GateRuns:
         cause: str,
         deadline: float,
     ) -> None:
-        """Interrupt a gate the kubelet refused for want of what the fleet's old pods still hold."""
         reason = str((pod.get("status") or {}).get("reason") or "")
         if not gate.node or not reason.startswith("OutOf"):
             return
@@ -571,7 +538,6 @@ class GateRuns:
     def gates(
         self, context: StageContext, gates: Sequence[jobs.Gate], into: Path | None = None
     ) -> list[jobs.GateResult]:
-        """Run gate Jobs together. Write each one's returned files under `into`."""
         names = self.start_gates(context, gates)
         results = [
             self.finish_gate(context, gate, name) for gate, name in zip(gates, names, strict=True)
@@ -587,7 +553,6 @@ class GateRuns:
     def gate(
         self, context: StageContext, gate: jobs.Gate, into: Path | None = None
     ) -> jobs.GateResult:
-        """Run one gate and return its result."""
         return self.gates(context, [gate], into)[0]
 
     def narwhal_gate(
@@ -599,7 +564,6 @@ class GateRuns:
         files: Mapping[str, bytes] | None = None,
         **options: Any,
     ) -> jobs.GateResult:
-        """Return a gate Job in the Narwhal image that runs `script` and returns `returns`."""
         archive = {kubernetes_gate.INPUTS: kubernetes_gate.pack(dict(files))} if files else {}
         command = jobs.gate_command(inputs=bool(files), returns=returns, command=jobs.shell(script))
         return self.gate(

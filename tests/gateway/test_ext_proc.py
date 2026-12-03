@@ -1,5 +1,3 @@
-"""Test the ext_proc stream that routes each gateway request to the Lease holder."""
-
 from __future__ import annotations
 
 import asyncio
@@ -15,7 +13,6 @@ from narwhal.gateway import picker as p
 
 
 def headers(**metadata: dict) -> pb.ProcessingRequest:
-    """Build a request headers message with `metadata` as filter metadata."""
     request = pb.ProcessingRequest(request_headers=pb.HttpHeaders())
     for namespace, fields in metadata.items():
         request.metadata_context.filter_metadata[namespace].update(fields)
@@ -23,7 +20,6 @@ def headers(**metadata: dict) -> pb.ProcessingRequest:
 
 
 async def process(processor: ext_proc.Processor, *requests: pb.ProcessingRequest) -> list:
-    """Run one `Process` stream over `requests` and collect the responses."""
 
     async def stream():
         for request in requests:

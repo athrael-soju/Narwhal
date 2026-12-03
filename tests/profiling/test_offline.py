@@ -1,5 +1,3 @@
-"""Test refits of saved samples, merges of measured stores and profile copies."""
-
 from __future__ import annotations
 
 import json
@@ -34,7 +32,6 @@ LENGTHS = (256, 1024, 4096)
 
 
 def warm_samples() -> list[dict[str, Any]]:
-    """Build warm and cold samples on the fake engine's prefill curve."""
     samples = []
     for prefix in (512, 1024, 2048):
         for suffix in (100, 300):
@@ -57,7 +54,6 @@ def warm_samples() -> list[dict[str, Any]]:
 
 
 def sample_row(iid: str, **changes: Any) -> dict[str, Any]:
-    """Build a saved sample row of `iid` on the fake engine's prefill curve."""
     profile = Profile(
         **measured(iid, ttft_c=0.5, decode_prefill_slowdown=1.0, decode_prefill_max_share=0.5)
     )
@@ -71,7 +67,6 @@ def sample_row(iid: str, **changes: Any) -> dict[str, Any]:
 
 @pytest.fixture
 def sidecar(tmp_path) -> Path:
-    """Sample sidecar saved for engines e0 and e1."""
     path = tmp_path / "saved.samples.json"
     path.write_text(json.dumps({"engines": {"e0": sample_row("e0"), "e1": sample_row("e1")}}))
     return path
@@ -273,7 +268,6 @@ LAUNCH = {"args": ["--port", "8000"], "model_sha256": "m" * 8, "launch_sha256": 
 
 @pytest.fixture
 def member(tmp_path, engines):
-    """Contract fleet with e0's measured profile and its evidence."""
     cfg = fleet_config(tmp_path, engine_contract=COMPLETE_CONTRACT)
     engines.attest("e0", LAUNCH)
     engines.attest("e1", LAUNCH | {"launch_sha256": "1" * 64})
@@ -287,7 +281,6 @@ def member(tmp_path, engines):
 
 
 async def copy(cfg, engines, tmp_path, source="e0", target="e1"):
-    """Copy `source`'s profile to `target` through the fake engines."""
     return await copy_profile(
         cfg, source, target, tmp_path / "copied.json", transport=engines.transport
     )
@@ -313,7 +306,6 @@ async def test_copy_binds_the_member_profile_to_the_new_engine(member, engines, 
 
 
 def edit_store(cfg, *rows):
-    """Replace the fleet's profile store with `rows`."""
     cfg.profiles_path.unlink()
     store = ProfileStore(cfg.profiles_path, load=False)
     for row in rows:

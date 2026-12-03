@@ -1,5 +1,3 @@
-"""Resolve explicit environment references in fleet endpoint fields."""
-
 from __future__ import annotations
 
 import os
@@ -9,7 +7,6 @@ _REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
 def resolve_endpoint(value: str, field: str) -> str:
-    """Resolve a whole-value ${VARIABLE} endpoint without expanding other fields."""
     if "${" not in value:
         return value
     match = _REFERENCE.fullmatch(value)

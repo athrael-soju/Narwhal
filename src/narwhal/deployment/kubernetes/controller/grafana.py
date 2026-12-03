@@ -1,5 +1,3 @@
-"""The Grafana admin Secret the controller makes for the monitoring stack."""
-
 from __future__ import annotations
 
 import math
@@ -41,15 +39,12 @@ _GRAFANA_LABELS = (
 
 
 class GrafanaAdmin:
-    """The Grafana admin Secret the controller makes for the monitoring stack."""
-
     def __init__(self, controller: Controller) -> None:
         self.controller = controller
         self._grafana_admin_due = -math.inf
         self._grafana_admin_said = ""
 
     def grafana_admin_once(self) -> None:
-        """Create the Grafana admin Secret when its check is due, each minute once it exists."""
         if (
             not self.controller.lease.valid()
             or self.controller.monotonic() < self._grafana_admin_due
@@ -61,10 +56,6 @@ class GrafanaAdmin:
         )
 
     def make_grafana_admin(self) -> bool:
-        """Create the Grafana admin Secret the settings name, owned by its Deployment.
-
-        The controller cannot read the Secret, so the create's answer says whether it exists.
-        """
         admin = self.controller.settings.grafana_admin
         if admin is None:
             return True
@@ -125,8 +116,6 @@ class GrafanaAdmin:
         return False
 
     def grafana_admin_work(self, stop: threading.Event) -> None:
-        # Its own thread, so a pass that waits on its Jobs does not hold the Secret back.
-        """Run Grafana admin passes until `stop` is set."""
         while not stop.is_set():
             try:
                 self.grafana_admin_once()

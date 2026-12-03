@@ -1,5 +1,3 @@
-"""Test the gate Job command run by `kubernetes_gate` in an engine image."""
-
 from __future__ import annotations
 
 import hashlib
@@ -15,7 +13,6 @@ from narwhal.deployment import kubernetes_gate, remote
 
 @pytest.fixture(autouse=True)
 def kept_umask():
-    """Restore the process umask that `main` changes."""
     found = os.umask(0o022)
     os.umask(found)
     yield
@@ -38,7 +35,6 @@ def test_pack_gives_equal_bytes_for_equal_files_and_unpack_restores_them(tmp_pat
 
 
 def archive_with(tmp_path, info: tarfile.TarInfo):
-    """Write an inputs archive holding the entry `info`."""
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w:gz") as tar:
         tar.addfile(info, io.BytesIO(b"x" * info.size))
@@ -48,7 +44,6 @@ def archive_with(tmp_path, info: tarfile.TarInfo):
 
 
 def link(name: str) -> tarfile.TarInfo:
-    """Symbolic link entry named `name`."""
     info = tarfile.TarInfo(name)
     info.type, info.linkname = tarfile.SYMTYPE, "/etc"
     return info

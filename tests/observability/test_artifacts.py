@@ -1,5 +1,3 @@
-"""Test the staged monitoring files and the dashboard."""
-
 from __future__ import annotations
 
 import json
@@ -28,7 +26,6 @@ SERIES = [load_backend(name).metrics.dashboard_series for name in backend_names(
 
 
 def source(**elements: object) -> dict:
-    """Build a minimal dashboard with the given panel queries."""
     items = [{"spec": {"element": {"name": name}}} for name in elements]
     rows = [{"spec": {"layout": {"spec": {"items": items}}}}]
     return {
@@ -97,7 +94,6 @@ def test_the_shipped_dashboard_renders_with_every_placeholder_filled():
 
 @pytest.fixture(scope="module")
 def mounts(tmp_path_factory):
-    """Stage the mounts for one router and one tool, with no Alertmanager."""
     root = tmp_path_factory.mktemp("stage") / "mounts"
     stage_artifacts(load_contract(["http://10.0.0.1:8000"]), tools="127.0.0.1:18030", root=root)
     return root
@@ -105,7 +101,6 @@ def mounts(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def chart():
-    """Dashboard served by the chart's Grafana."""
     return chart_dashboard()
 
 

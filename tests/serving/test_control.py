@@ -1,5 +1,3 @@
-"""Test the control token, router startup and the control routes."""
-
 from __future__ import annotations
 
 import dataclasses

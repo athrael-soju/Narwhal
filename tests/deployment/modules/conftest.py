@@ -1,5 +1,3 @@
-"""Checkpoint trees, a local host and HTTP fakes for the module tests."""
-
 from __future__ import annotations
 
 import email.message
@@ -25,15 +23,11 @@ FILES = {"config.json": b'{"architectures": ["TestForCausalLM"]}', "weights/mode
 
 @pytest.fixture(autouse=True)
 def instant_sync(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make `os.sync` return at once."""
-    # A sync flushes every file system of the shared machine and can take over 1 s.
     monkeypatch.setattr(os, "sync", lambda: None)
 
 
 @pytest.fixture(autouse=True)
 def one_trusted_certificate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Trust one CA certificate in each TLS context built by the code."""
-    # Loading the whole CA bundle takes most of a second on a loaded machine.
     bundle = Path(certifi.where()).read_text()
     end = "-----END CERTIFICATE-----\n"
     (tmp_path / "ca.pem").write_text(bundle[: bundle.index(end) + len(end)])
@@ -42,7 +36,6 @@ def one_trusted_certificate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
 
 @pytest.fixture
 def make_tree(tmp_path: Path) -> Callable[..., Path]:
-    """Write checkpoint trees under `tmp_path`."""
 
     def make(name: str = "tree", files: dict[str, bytes] | None = None) -> Path:
         root = tmp_path / name
@@ -56,7 +49,6 @@ def make_tree(tmp_path: Path) -> Callable[..., Path]:
 
 @pytest.fixture
 def tree_digest(make_tree: Callable[..., Path]) -> Callable[[dict[str, bytes]], str]:
-    """Compute the tree digest of a set of files."""
     names = iter(range(1000))
 
     def compute(files: dict[str, bytes] = FILES) -> str:
@@ -68,8 +60,6 @@ def tree_digest(make_tree: Callable[..., Path]) -> Callable[[dict[str, bytes]], 
 
 
 class LocalHost:
-    """Run each host script with the local `sh`, raising on a non-zero exit."""
-
     def __init__(self, logs: Path) -> None:
         self.logs = logs
         self.scripts: list[str] = []
@@ -91,14 +81,11 @@ class LocalHost:
 
 @pytest.fixture
 def local_host(tmp_path: Path) -> LocalHost:
-    """Local host with its logs under `tmp_path`."""
     return LocalHost(tmp_path / "logs")
 
 
 @dataclass
 class Answer:
-    """Hold the status, body and headers of one HTTP answer."""
-
     status: int = 200
     body: bytes = b""
     headers: dict[str, str] = field(default_factory=dict)
@@ -108,8 +95,6 @@ Route = Answer | Callable[[str, dict[str, str]], Answer]
 
 
 class Web:
-    """Answer each request from the route for its URL, with or without the query."""
-
     def __init__(self) -> None:
         self.routes: dict[str, Route] = {}
         self.requests: list[tuple[str, dict[str, str]]] = []
@@ -130,8 +115,6 @@ class Web:
 
 
 class _Response(io.BytesIO):
-    """Serve one canned answer as an `http.client` response."""
-
     def __init__(self, answer: Answer) -> None:
         super().__init__(answer.body)
         self.status = answer.status
@@ -143,8 +126,6 @@ class _Response(io.BytesIO):
 
 
 class _Connection:
-    """Send each `http.client` request to the Web."""
-
     web: Web
     scheme: str
     _get_content_length = staticmethod(http.client.HTTPConnection._get_content_length)
@@ -163,8 +144,6 @@ class _Connection:
 
 
 class _Handler(urllib.request.HTTPHandler):
-    """Send each `urllib` request to the Web."""
-
     def __init__(self, web: Web) -> None:
         super().__init__()
         self.web = web
@@ -183,7 +162,6 @@ class _Handler(urllib.request.HTTPHandler):
 
 @pytest.fixture
 def web(monkeypatch: pytest.MonkeyPatch) -> Web:
-    """Fake web for `http.client` connections and `urllib` requests."""
     found = Web()
     monkeypatch.setattr(urllib.request, "_opener", urllib.request.build_opener(_Handler(found)))
     for scheme, name in (("https", "HTTPSConnection"), ("http", "HTTPConnection")):

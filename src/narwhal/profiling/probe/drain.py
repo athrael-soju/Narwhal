@@ -1,5 +1,3 @@
-"""The router's drain state of the engines a role-switching sweep uses."""
-
 from __future__ import annotations
 
 import asyncio
@@ -14,7 +12,6 @@ from ...contracts import LIFECYCLE, MEMBERSHIP, validate_document
 
 
 async def _endpoints(url: str, timeout_s: float) -> set[tuple[str, int]]:
-    """Return the addresses and port that `url` reaches, plus its host and port."""
     parsed = httpx.URL(url)
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     named = {(parsed.host, port)}
@@ -46,7 +43,6 @@ async def _document(client: httpx.AsyncClient, url: str, name: str) -> dict[str,
 
 
 def _refusal(response: httpx.Response) -> str:
-    """Return `: <message> (<reason>)` for a router's error body, such as a standby's refusal."""
     try:
         error = response.json()["error"]
         message, reason = error["message"], error.get("reason")
@@ -56,12 +52,10 @@ def _refusal(response: httpx.Response) -> str:
 
 
 def _held(record: Mapping[str, Any]) -> bool:
-    """Whether the router keeps the engine out of placement and sends it nothing."""
     resident = record.get("resident")
     idle = isinstance(resident, Mapping) and not any(resident.values())
     if record.get("state") == "drained":
         return record.get("ready_to_stop") is True
-    # A readmission that failed its checks holds the engine until an operator acts.
     return (
         record.get("state") == "blocked"
         and record.get("accepts_new") is False
@@ -79,7 +73,6 @@ async def refuse_undrained(
     colocated: bool = False,
     action: str = "switch",
 ) -> None:
-    """Raise unless every engine in `engines` is drained or outside the router's fleet."""
     base = router_url.rstrip("/")
     async with httpx.AsyncClient(timeout=timeout_s) as client:
         membership = await _document(client, f"{base}/narwhal/engines", MEMBERSHIP)

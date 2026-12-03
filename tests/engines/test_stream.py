@@ -1,5 +1,3 @@
-"""Test the server-sent event parser and frame helpers."""
-
 from __future__ import annotations
 
 import pytest
@@ -22,7 +20,6 @@ from narwhal.engines.stream import (
 
 
 async def chunks(*parts: bytes):
-    """Yield each part as one transport chunk."""
     for part in parts:
         yield part
 

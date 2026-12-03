@@ -1,5 +1,3 @@
-"""Test the kubectl and API cluster clients and their error mapping."""
-
 from __future__ import annotations
 
 import json
@@ -24,7 +22,6 @@ ENV = {"NARWHAL_KUBERNETES_NAMESPACE": "narwhal"}
 
 @pytest.fixture
 def client(tmp_path) -> cluster.KubectlCluster:
-    """Kubectl client for the `narwhal` namespace."""
     return cluster.KubectlCluster(ENV, tmp_path / "logs")
 
 
@@ -172,8 +169,6 @@ def test_kubectl_error_maps_the_reason_kubectl_prints(tmp_path, status, cause, w
 
 
 class Recorder:
-    """Answer each cluster call with its verb, or raise `error`."""
-
     namespace = "narwhal"
 
     def __init__(self, error: Exception | None = None) -> None:

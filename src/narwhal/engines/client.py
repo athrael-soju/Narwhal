@@ -100,7 +100,6 @@ def leg_failure_class(exc: BaseException) -> str | None:
         return LEG_TIMEOUT
     if isinstance(exc, EngineError):
         if exc.status == 401:
-            # The router forwards no client credential, so a refused one is the engine's fault.
             return LEG_INFERENCE_STATUS
         if 400 <= exc.status < 500:
             return LEG_OVERLOAD if exc.status in (408, 429) else None
@@ -146,8 +145,6 @@ async def _bounded(leg: Awaitable[ProbeLeg], limit: float | None, late: str) -> 
 
 
 class _HandoffCalls:
-    """A staged handoff's engine requests: posts on the data connections, with the credential."""
-
     def __init__(self, client: EngineClient) -> None:
         self._client = client
 
@@ -216,9 +213,7 @@ class EngineClient:
         self.kv = kv
         self.dialect = dialect
         self.model = model
-        # Bounds gaps between transport chunks. 0 disables the bound.
         self._read_timeout = read_timeout_s if read_timeout_s > 0 else None
-        # 0 is the derive marker of the unvalidated config. A standalone client uses 2.
         control_connections = control_connections if control_connections > 0 else 2
         self.control_connections = control_connections
         self._data_timeout = httpx.Timeout(
@@ -253,7 +248,6 @@ class EngineClient:
         self._calls = _HandoffCalls(self)
 
     def _auth(self, headers: dict[str, str] | None, url: str) -> dict[str, str]:
-        """Add the engine credential to `headers` for the engine at base URL `url`."""
         out = dict(headers) if headers else {}
         if (
             self._engine_api_key is not None
@@ -264,20 +258,17 @@ class EngineClient:
         return out
 
     def _gate(self) -> tuple[EngineTrust, ProcessRead] | None:
-        """Return the trust and process read that gate connections, or None when none do."""
         if self._engine_api_key is None or self.trust is None or not self.trust.attested:
             return None
         return None if self.process_start is None else (self.trust, self.process_start)
 
     def _voucher(self, url: str, headers: Mapping[str, str]) -> Vouch | None:
-        """Return the check a wire connection to `url` passes before it carries `headers`."""
         gate = self._gate()
         if gate is None or headers.get("authorization") != f"Bearer {self._engine_api_key}":
             return None
         return partial(self._vouch, url)
 
     async def _vouch(self, url: str, opened_at: float) -> None:
-        """Check the process behind a connection to `url` that opened at loop time `opened_at`."""
         gate = self._gate()
         if gate is None:
             return
@@ -290,7 +281,6 @@ class EngineClient:
         await asyncio.shield(found[1])
 
     def guard(self, url: str, headers: dict[str, str]) -> dict[str, Any]:
-        """Return the extensions of an HTTP request to the engine at `url`, and adjust `headers`."""
         gate = self._gate()
         if gate is None:
             return {}
@@ -300,7 +290,6 @@ class EngineClient:
         return {"trace": on_connect(lambda: self._vouch(url, asyncio.get_running_loop().time()))}
 
     def request_hook(self, url: str) -> Callable[[httpx.Request], Awaitable[None]]:
-        """Return an `httpx` request hook that applies `guard` to each request to `url`."""
 
         async def hook(request: httpx.Request) -> None:
             headers: dict[str, str] = {}
@@ -312,7 +301,6 @@ class EngineClient:
         return hook
 
     def _refused(self, url: str, exc: BaseException) -> None:
-        """Revoke the trust of an attested engine at `url` when `exc` is a refused connection."""
         if isinstance(exc, httpx.ConnectError) and self.trust is not None and self.trust.attested:
             self.trust.revoke(url)
             if self.on_refused is not None:
@@ -320,7 +308,6 @@ class EngineClient:
 
     @contextmanager
     def _watched(self, url: str) -> Iterator[None]:
-        """Run a request to the engine at `url`, revoking its trust if it refuses the connection."""
         try:
             yield
         except httpx.ConnectError as exc:
@@ -481,7 +468,6 @@ class EngineClient:
         *,
         request_id: str | None = None,
     ) -> PrefillResult | None:
-        """Run one prefill leg and return its descriptor, which a concurrent leg lacks."""
         leg = self._prefill_leg(body, rendezvous)
         if not self.kv.staged:
             r = await self._post_prefill(url, endpoint, leg, headers, request_id)
@@ -532,7 +518,6 @@ class EngineClient:
         deadline: float | None,
         step: Callable[[float], Awaitable[T]],
     ) -> T:
-        """Run one staged handoff step inside its leg's deadline, as that leg's failure."""
         left = self._prefill_timeout
         if deadline is not None:
             left = deadline - asyncio.get_running_loop().time()
@@ -548,7 +533,6 @@ class EngineClient:
                 f"prefill exceeded its {self._prefill_timeout:g}s elapsed deadline"
             ) from exc
         except HandoffStepError as exc:
-            # A step the engine fails is a retryable leg failure, whatever status it answered.
             status = exc.status if exc.status >= 500 else 502
             raise EngineError(phase, url, status, f"{NO_HANDOFF_DETAIL}: {exc.detail}") from exc
 
@@ -590,8 +574,6 @@ class EngineClient:
             rendezvous=handoff.rendezvous,
         )
         task = handoff.task
-        # Only a trailer read or a concurrent prefill passes its argument, so a decode without
-        # either keeps its signature.
         extra: dict[str, Any] = {} if task is None else {"prefill": task}
         decode = leg(trailer=True, **extra) if trailer else leg(**extra)
         if task is None:
@@ -670,13 +652,6 @@ class EngineClient:
         trailer: bool = False,
         prefill: asyncio.Future[Any] | None = None,
     ) -> AsyncGenerator[list[SseEvent], None]:
-        """Stream a decode leg.
-
-        With `trailer`, the stream also yields the events the engine sends after its [DONE]
-        terminator, until the engine closes the response. `prefill` is a concurrent prefill leg:
-        the first-token deadline starts when it finishes, and until then the connector's
-        `decode_wait_s` bounds the wait.
-        """
         try:
             leg = self.kv.decode_body(
                 body, result=kv_params, rendezvous=rendezvous, url=url, endpoint=endpoint

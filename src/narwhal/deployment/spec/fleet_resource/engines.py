@@ -1,5 +1,3 @@
-"""The schema's engine section: launch, model volume, ports, fetch, nodes and tolerations."""
-
 from __future__ import annotations
 
 from typing import Any
@@ -174,7 +172,6 @@ PORTS_IN_RANGE = (
 
 
 def default_ports(engine: int) -> dict[str, Any]:
-    """Return the ports engine `engine` (from 1) takes when no setting names them."""
     found = topology.default_ports(engine)
     return {
         key: found[name] if key == "ucxTcpPortRange" else int(found[name])
@@ -202,9 +199,6 @@ def _ports(description: str) -> dict:
             "LOW-HIGH, the ports UCX TCP listeners take", 11, pattern=_PORT_RANGE
         ),
     }
-    # Either level may set some of the ports and leave the others to the engine's own entry or
-    # the defaults. So the controller and the SSH target check the ports they resolve, and the
-    # rules check the ports this object sets.
     held = ", ".join(f"has(self.{name}) ? self.{name} : -1" for name in _SINGLE_PORTS)
     pairs = [("engine", "attestation"), ("engine", "sideChannel"), ("attestation", "sideChannel")]
     distinct = " && ".join(

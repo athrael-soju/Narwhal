@@ -1,5 +1,3 @@
-"""Run `narwhal deploy run --target local` as stages of the dev stage graphs."""
-
 from __future__ import annotations
 
 import contextlib
@@ -64,7 +62,6 @@ from .template import _check_free_ports, starts_directly
 
 RECORD = "launch"
 _IDENTITY = ("pid", "boot_id", "start_ticks")
-# Discarded requests each engine on its own GPU serves in each role before profiling.
 WARMUP_REQUESTS = 8
 HEALTH_SECONDS = 30
 READY_TIMEOUT_S = 60
@@ -74,7 +71,6 @@ SUPERVISOR = ProcessGroups()
 
 
 def launches(run: Path) -> dict[str, list[Path]]:
-    """Each engine's launch directories in this run, oldest attempt first."""
     found: dict[str, list[tuple[int, Path]]] = {}
     for attempt in (run / RECORD / "stages" / "engine-prepare").glob("engine-*/attempt-*"):
         engine = attempt.parent.name
@@ -86,7 +82,6 @@ def launches(run: Path) -> dict[str, list[Path]]:
 
 
 def supervisor(run: Path, name: str) -> ProcessGroups:
-    """Return the supervisor that stops the process `name` of the run directory `run`."""
     if name != "router":
         return SUPERVISOR
     try:
@@ -114,11 +109,10 @@ def _engine_running(launch: Path) -> bool:
     return path.is_file() and _running(lifecycle._read_identity(path))
 
 
-ROUTER_TOKEN_FILE = "router-token"  # noqa: S105 - a file name
+ROUTER_TOKEN_FILE = "router-token"  # noqa: S105
 
 
 def router_token(root: Path) -> str:
-    """Return the router's control token, `NARWHAL_ROUTER_TOKEN` when set."""
     if exported := os.environ.get(ROUTER_TOKEN_ENV, ""):
         if problem := token_problem(exported):
             raise ValueError(problem)
@@ -133,7 +127,6 @@ def router_token(root: Path) -> str:
 
 
 def _key_variable(fleet: dict) -> str | None:
-    """Return the variable that holds the engines' API key, as the run's fleet file names it."""
     configured = fleet.get("engine", {}).get("engine_api_key_env")
     if configured:
         return str(configured)
@@ -164,7 +157,6 @@ def _free(url: str) -> None:
 
 @contextlib.contextmanager
 def _undisturbed() -> Iterator[None]:
-    """Ignore SIGINT and SIGTERM while a stage stops what it started, as `stages.run` does."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
@@ -286,7 +278,7 @@ class _Launch:
             if cause is None:
                 raise
             with contextlib.suppress(AttributeError):
-                setattr(cause, "run_stage", error.key)  # noqa: B010 - any exception type
+                setattr(cause, "run_stage", error.key)  # noqa: B010
             raise cause from cause.__cause__
         except (HelpersSurvived, RunLocked) as error:
             _report_stale(getattr(error, "stale_lock", None))
@@ -329,7 +321,6 @@ class _Launch:
         return recorded if _running(recorded) else None
 
     def verification_holds(self, instance: str, recorded: Any) -> Any:
-        """Return `recorded` while the router runs, answers `/ready` and keeps its evidence."""
         if not _running(recorded["router"]) or not Path(recorded["evidence"]).is_dir():
             return None
         try:
@@ -343,7 +334,6 @@ class _Launch:
         return recorded if all(map(_running, recorded.values())) else None
 
     def launch_usable(self, instance: str, recorded: Any) -> Any:
-        """Return `recorded` while no engine started from the launch directory."""
         directory = self.run / RECORD / recorded["directory"]
         if not (directory / "launch.json").is_file():
             return None
@@ -362,14 +352,12 @@ class _Launch:
         self.state["processes"] = processes
 
     def _forget(self, name: str) -> None:
-        """Stop the recorded process `name`, from an earlier attempt, and drop its record."""
         for record in [r for r in self.state["processes"] if r["name"] == name]:
             supervisor(self.run, name).stop(process_group(record["identity"]))
             self.state["processes"].remove(record)
             lifecycle.write(self.root / "lifecycle.json", self.state)
 
     def _abandon(self, names: Sequence[str], error: BaseException) -> None:
-        """Stop what a failed stage started, keeping the stage's error."""
         with _undisturbed():
             for name in names:
                 try:
@@ -385,7 +373,6 @@ class _Launch:
         environment: Mapping[str, str],
         url: str,
     ) -> ProcessGroup:
-        """Start `name` in place of an earlier attempt's process, once `url`'s port is free."""
         self._forget(name)
         _free(url)
         lifecycle.write(context.directory / f"{name}.command.json", {"argv": argv})
@@ -412,7 +399,6 @@ class _Launch:
         url: str,
         checks: Sequence[tuple[str, float]],
     ) -> Outcome:
-        """Start one process and wait for each route. A process that fails a check stops."""
         group = self._start(context, name, argv, environment, url)
         try:
             for route, seconds in checks:
@@ -426,11 +412,9 @@ class _Launch:
 
     @staticmethod
     def _log(context: StageContext, name: str) -> Path:
-        """Return the log that the process `name` writes for as long as it runs."""
         return context.directory / f"{name}.log"
 
     def package(self, context: StageContext) -> None:
-        """Write the run's fleet file and, for launched engines, each engine's launch record."""
         fleet = lifecycle.read(self.root / "fleet.json")
         fleet.setdefault("recovery", {})["state_path"] = str(self.run / "router-state.json")
         variable = _key_variable(fleet)
@@ -447,7 +431,6 @@ class _Launch:
         lifecycle.write(context.directory / "fleet.json", fleet)
 
     def start_router(self, context: StageContext) -> Outcome:
-        """Start the router with the control token `router_token` gives."""
         self._forget("router")
         source = "package" if self.direct else "finalize-fleet"
         fleet = lifecycle.read(context.outputs(source) / "fleet.json")
@@ -483,7 +466,6 @@ class _Launch:
         )
 
     def verify(self, context: StageContext) -> Outcome:
-        """Check the running fleet with routed requests, and keep the evidence in the attempt."""
         evidence = context.directory
         fleet = lifecycle.read(self.run / "fleet.json")
         router = self.config["router_url"]
@@ -783,12 +765,10 @@ class _Launch:
 
 
 def run(root: Path, run: Path, config: dict, spec: dict, state: dict, resuming: bool) -> None:
-    """Run the instance's stage graph in `run`, skipping the stages whose results still hold."""
     _Launch(root, run, config, spec, state, resuming).execute()
 
 
 def planned(root: Path, run: Path, config: dict, spec: dict, state: dict) -> RunResult:
-    """Plan what a run in `run` would do, read-only, with every live fact checked again."""
     launch = _Launch(root, run, config, spec, state, False)
     return launch.runner().plan(launch.inputs())
 
@@ -796,12 +776,10 @@ def planned(root: Path, run: Path, config: dict, spec: dict, state: dict) -> Run
 def inspected(
     root: Path, run: Path, config: dict, spec: dict, state: dict
 ) -> tuple[dict[str, Any], tuple[LiveCheck, ...]]:
-    """Return the run record of `run` and each live fact of its passed stages as it holds now."""
     return _Launch(root, run, config, spec, state, False).runner().inspect(refresh=False)
 
 
 def verification(run: Path) -> str | None:
-    """Return the evidence directory of the run's passed `verify` stage, or None."""
     from narwhal.deployment.pipeline import run_record
 
     if not (run / RECORD / run_record.RECORD).is_file():
@@ -813,7 +791,6 @@ def verification(run: Path) -> str | None:
 
 
 def _report_closed_metrics(client: httpx.Client, fleet: Mapping[str, Any]) -> None:
-    """Print one line when a keyed fleet's engine refuses its metrics to a request without a key."""
     engine = fleet.get("engine", {})
     if not engine.get("engine_api_key_env") or not fleet.get("engines"):
         return

@@ -1,5 +1,3 @@
-"""The `narwhal deploy` commands for SSH hosts, Kubernetes clusters and this workstation."""
-
 from __future__ import annotations
 
 import argparse
@@ -49,7 +47,6 @@ from .ssh.commands import (
 )
 from .ssh.target import deployment as stage_run
 
-# Kubernetes stages share the SSH stages' names; `install` exists only on Kubernetes.
 RUN_STAGES = DEPLOY_GRAPH.order()[: DEPLOY_GRAPH.order().index(TRIAL_STAGE) + 1] + tuple(
     stage for stage in KUBERNETES_GRAPH.order() if stage not in DEPLOY_GRAPH.stages
 )
@@ -100,7 +97,6 @@ LOCAL_FLEET = local_target.FLEET_FILE
 
 
 def forward_ports(value: str) -> tuple[int, int]:
-    """Parse LOCAL_PORT:REMOTE_PORT into a port pair."""
     if not re.fullmatch(r"[0-9]{1,5}:[0-9]{1,5}", value):
         raise argparse.ArgumentTypeError("Use LOCAL_PORT:REMOTE_PORT")
     local, remote = map(int, value.split(":"))
@@ -110,7 +106,6 @@ def forward_ports(value: str) -> tuple[int, int]:
 
 
 def _concurrency(value: str) -> int:
-    """Parse how many stage instances run at once: a positive whole number."""
     try:
         count = int(value)
     except ValueError:
@@ -121,7 +116,6 @@ def _concurrency(value: str) -> int:
 
 
 def _gpus_per_engine(value: str) -> int:
-    """How many GPUs each engine takes."""
     try:
         count = int(value)
     except ValueError:
@@ -132,7 +126,6 @@ def _gpus_per_engine(value: str) -> int:
 
 
 def role_file(value: str) -> tuple[str, Path]:
-    """Parse ROLE=PATH into an engine role and a file path."""
     role, separator, path = value.partition("=")
     if not separator or not re.fullmatch(r"engine-[1-9][0-9]*", role) or not path:
         raise argparse.ArgumentTypeError("Use ROLE=PATH with an engine-<n> role")
@@ -140,7 +133,6 @@ def role_file(value: str) -> tuple[str, Path]:
 
 
 def add_commands(commands: Any) -> None:
-    """Register `deploy` beneath the installed root command."""
     deploy = commands.add_parser(
         "deploy",
         help="Deploy a fleet on SSH hosts or a Kubernetes cluster, or run one of its stages alone",
@@ -420,7 +412,6 @@ def add_commands(commands: Any) -> None:
 
 
 def _first_run_options(action: argparse.ArgumentParser) -> None:
-    """Return the options with which `run` writes a missing fleet file, as `init` does."""
     first = action.add_argument_group(
         "a first run",
         f"On SSH hosts with no fleet file yet, run writes {deploy_init.FLEET_FILE} and its "
@@ -659,7 +650,6 @@ def _init_options(action: argparse.ArgumentParser) -> None:
 
 
 def _check_options(args: argparse.Namespace) -> None:
-    """Refuse the options of another target."""
     if args.target == "local":
         for option in (
             "timeout",
@@ -775,7 +765,6 @@ def _dispatch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
 
 
 def run(args: argparse.Namespace) -> int:
-    """Run one `narwhal deploy` action and return its exit code."""
     results.set_operation("deploy " + args.action)
     context = f"deploy {args.action}"
     try:

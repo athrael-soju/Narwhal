@@ -1,5 +1,3 @@
-"""Define the stage graphs of `narwhal deploy run --target local`."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -38,7 +36,6 @@ def _stage(
 
 
 def _shared(name: str, stages: tuple[Stage, ...], scope: str | None = None) -> Fact:
-    """Return a deployment fact whose rules name only the given stages, in `scope` if given."""
     fact = _DEPLOY_FACTS[name]
     names = {stage.name for stage in stages}
     return replace(
@@ -49,7 +46,6 @@ def _shared(name: str, stages: tuple[Stage, ...], scope: str | None = None) -> F
 
 
 def _package() -> Stage:
-    """Return the fact for the run's fleet file and each engine's launch record."""
     return Stage("package", RUN, PACKAGE_SECTION, PACKAGE_PAGE)
 
 
@@ -58,7 +54,6 @@ def _verify() -> Stage:
 
 
 def _verified(what: str) -> Fact:
-    """Return the fact for the verification `verify` recorded."""
     return Fact(
         "verification",
         LIVE,
@@ -70,7 +65,6 @@ def _verified(what: str) -> Fact:
 
 
 def _router_restarted(stages: tuple[Stage, ...]) -> Fact:
-    """Return the fact for a router restart."""
     fact = _shared("router_identity", stages, scope=RUN)
     return replace(fact, reruns=(*fact.reruns, Rerun("verify")))
 
@@ -106,7 +100,6 @@ def _inputs(files: str) -> tuple[Fact, ...]:
 
 
 def _engines_restarted(reruns: tuple[Rerun, ...]) -> Fact:
-    """Return the fact for engine restarts."""
     return replace(
         _DEPLOY_FACTS["engine_identity"],
         scope=RUN,
@@ -131,8 +124,6 @@ LAUNCHED_STAGES = (
 
 LAUNCHED_FACTS = (
     *_inputs("`instance.json`, `template.json`, `fleet.json` and `engine-launch.json`"),
-    # A launch directory starts one engine once. When its engine has stopped, or another
-    # engine of the fleet needs a fresh directory, dev prepares and checks the engine again.
     Fact(
         "launch",
         LIVE,
@@ -141,7 +132,6 @@ LAUNCHED_FACTS = (
         "The launch directory and the SHA-256 of its `launch.json`",
         (Rerun("engine-check"), Rerun("engine-start")),
     ),
-    # Readmission to a running router is a deployment step. Dev reruns what it ran before.
     _engines_restarted(
         tuple(
             rerun

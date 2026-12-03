@@ -1,5 +1,3 @@
-"""Test that `drain`, `readmit` and `reset` act at the lease holder."""
-
 from __future__ import annotations
 
 import httpx
@@ -15,7 +13,6 @@ JOIN = "/narwhal/engines"
 
 
 def outcomes(document):
-    """List each change as (action, engine, outcome)."""
     return [(c["action"], c["engine"], c["outcome"]) for c in document["changes"]]
 
 

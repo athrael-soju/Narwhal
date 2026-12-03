@@ -1,5 +1,3 @@
-"""Test the state handoff and its replay on a new router."""
-
 from __future__ import annotations
 
 import copy
@@ -13,7 +11,6 @@ from narwhal.types import Role
 
 @pytest.fixture
 def doc(router) -> dict:
-    """Snapshot a router with traffic, an ejection and a role change."""
     router.served, router.failed = 7, 2
     router.lease_epoch, router.lease_holder = 3, "router-a:1"
     router.scheduler.eject("d1", "liveness")

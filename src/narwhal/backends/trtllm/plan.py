@@ -20,13 +20,10 @@ from .runtime import SHARED_GPU_FLAG
 CONNECTORS = {"ucx": "UCX", "nixl": "NIXL"}
 CONFIG_FILE = "engine.json"
 BLOCK_REUSE = "kv_cache_config.enable_block_reuse"
-# The context worker frees an unclaimed handoff's KV after this many seconds.
 KV_LEASE_S = 60
 MIN_KV_LEASE_S = 6
 MAX_BATCH_SIZE = 64
-# The scheduler's token budget per iteration. Chunked prefill serves longer prompts.
 MAX_NUM_TOKENS = 8192
-# MiB a bounded engine holds for activations, CUDA graphs and transfer buffers.
 MEMORY_RESERVE_MIB = 8192
 VALUE_OPTIONS = {
     "--free_gpu_memory_fraction",
@@ -108,16 +105,13 @@ def validate_runtime(runtime: dict) -> None:
 
 
 def engine_config(runtime: dict) -> dict:
-    """Return the server configuration that the launch writes for both leg types on every worker."""
     kv_cache = {
-        # The C++ transceiver requires the version 1 KV cache manager.
         "use_kv_cache_manager_v2": False,
     }
     if "block_size" in runtime:
         kv_cache["tokens_per_block"] = runtime["block_size"]
     return {
         "dtype": runtime["model_dtype"],
-        # A worker that serves context legs completes none under load with the overlap scheduler on.
         "disable_overlap_scheduler": True,
         "enable_chunked_prefill": True,
         "enable_iter_perf_stats": True,
@@ -162,7 +156,6 @@ def serve_args(record: dict, *, model: str, served_name: str, host: str, port: i
         str(runtime["context_length"]),
         "--max_batch_size",
         str(count(runtime, SETTINGS, "max_sequences")),
-        # /metrics serves its statistics from one frontend only.
         "--num_serve_frontends",
         "1",
     ]

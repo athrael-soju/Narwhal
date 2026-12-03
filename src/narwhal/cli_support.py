@@ -1,5 +1,3 @@
-"""Shared options and failure messages for installed Narwhal commands."""
-
 from __future__ import annotations
 
 import argparse
@@ -16,7 +14,6 @@ from .observability.tools import METRICS_URL_ENV, listen_address
 
 
 def add_version_argument(parser: argparse.ArgumentParser) -> None:
-    """Add `--version`, reporting this environment's narwhal-inference distribution version."""
     try:
         version = provenance.installed_version() + provenance.install_commit()
     except metadata.PackageNotFoundError:
@@ -30,7 +27,6 @@ def add_version_argument(parser: argparse.ArgumentParser) -> None:
 
 
 def positive_seconds(value: str) -> float:
-    """Parse a positive number of seconds, below 10**7, for an option's `type`."""
     try:
         seconds = float(value)
     except ValueError:
@@ -41,7 +37,6 @@ def positive_seconds(value: str) -> float:
 
 
 def add_tool_metrics_argument(parser: argparse.ArgumentParser) -> None:
-    """Add `--metrics-url`, where an operation that sends requests to engines serves metrics."""
     parser.add_argument(
         "--metrics-url",
         help="serve the operation, its engines and its progress at URL/metrics, where URL is "
@@ -51,10 +46,6 @@ def add_tool_metrics_argument(parser: argparse.ArgumentParser) -> None:
 
 
 def tool_metrics_url(parser: argparse.ArgumentParser, url: str | None) -> str | None:
-    """Return `--metrics-url`, else the environment's URL.
-
-    Exit with a usage error naming the source when the URL is not an http://host:port origin.
-    """
     source = "--metrics-url"
     if url is None:
         url, source = os.environ.get(METRICS_URL_ENV) or None, METRICS_URL_ENV
@@ -67,8 +58,6 @@ def tool_metrics_url(parser: argparse.ArgumentParser, url: str | None) -> str | 
 
 
 def failure(command: str, operation: str, error: Exception, status: int) -> int:
-    """Print `command: operation: detail` for `error` to standard error and return `status`."""
-    # Timeouts carry no message; their type names the failure.
     detail = str(error) or type(error).__name__
     if isinstance(error, httpx.HTTPError):
         try:

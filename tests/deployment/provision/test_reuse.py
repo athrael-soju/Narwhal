@@ -1,5 +1,3 @@
-"""Tests for reusing evidence of an earlier run."""
-
 from __future__ import annotations
 
 import hashlib
@@ -23,7 +21,6 @@ ATTEMPT = "stages/images/attempt-1"
 
 @pytest.fixture
 def recorded(tmp_path):
-    """Salt and stage entry of a recorded attempt."""
     salt = run_record.salt(tmp_path)
     path = tmp_path / ATTEMPT / "images.json"
     path.parent.mkdir(parents=True)
@@ -97,7 +94,6 @@ def test_write_refuses_a_path_outside_the_attempt_and_an_existing_attempt(tmp_pa
 
 
 def write_record(directory, entry, **changes):
-    """Write an ssh run record with one images stage."""
     lists = ("live_outputs", "processes", "jobs", "stale_jobs", "reasons")
     stage = {name: [] for name in lists}
     stage |= {"products": {}, "observed_at": {}, "job_uids": {}, "input_digests": {}}

@@ -1,5 +1,3 @@
-"""Test the default engine dialect and the engine metrics readers."""
-
 from __future__ import annotations
 
 import pytest

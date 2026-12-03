@@ -1,5 +1,3 @@
-"""The router's start checks: the saved handoff, first-token calibration and the engine set."""
-
 from __future__ import annotations
 
 import logging
@@ -16,11 +14,6 @@ log = logging.getLogger("narwhal.app")
 
 
 async def check_startup(router: NarwhalRouter, *, standby: bool) -> None:
-    """Apply a saved handoff, then raise RuntimeError when the router must not start.
-
-    A standby applies no handoff, and its profile store may hold engines that joined on the
-    primary.
-    """
     cfg = router.cfg
     transport = router.lifecycle_transport
     adopted = False
@@ -49,7 +42,6 @@ async def check_startup(router: NarwhalRouter, *, standby: bool) -> None:
         router.profiles, router.membership.ids, "configured", exact=exact
     ):
         raise RuntimeError(problem)
-    # The takeover refuses extra profiles unless it adopts a membership that holds them.
     extra: str | None = None
     if not exact and not adopted:
         extra = engine_set_problem(router.profiles, router.membership.ids, "configured", exact=True)

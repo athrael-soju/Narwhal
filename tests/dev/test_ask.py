@@ -1,5 +1,3 @@
-"""Test `narwhal dev ask` against a launched fleet's router."""
-
 from __future__ import annotations
 
 import itertools
@@ -16,13 +14,11 @@ USAGE = {"choices": [], "usage": {"completion_tokens": 3}}
 
 
 def answered(body: dict) -> httpx.Response:
-    """Answer with three tokens and the request ID `r1`."""
     chunks = stream(token("Tok"), {"choices": [{"delta": {"reasoning_content": "x"}}]}, token("yo"))
     return httpx.Response(200, headers={"x-request-id": "r1"}, content=chunks + stream(USAGE))
 
 
 def unnamed(body: dict) -> httpx.Response:
-    """Answer with one token."""
     return httpx.Response(200, content=stream(token("a")))
 
 

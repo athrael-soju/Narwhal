@@ -1,5 +1,3 @@
-"""Bound helper processes and retain their output and Linux ownership evidence."""
-
 from __future__ import annotations
 
 import contextlib
@@ -22,13 +20,10 @@ from narwhal.files import replace_private
 
 
 def write_evidence(path: Path, record: dict) -> None:
-    """Replace a private record at mode 0600, so a crash leaves the old or the new record whole."""
     replace_private(path, json.dumps(record, indent=2) + "\n")
 
 
 class StageTimeout(ValueError):
-    """A helper exhausted its execution budget. `context` records cleanup separately."""
-
     def __init__(self, stage: str, context: dict):
         self.stage = stage
         self.context = context
@@ -37,8 +32,6 @@ class StageTimeout(ValueError):
 
 
 class StageCancelled(KeyboardInterrupt):
-    """Cancellation with retained stage and owned-process cleanup evidence."""
-
     def __init__(self, stage: str, context: dict):
         self.stage = stage
         self.context = context
@@ -54,7 +47,6 @@ def seconds(name: str, default: float) -> float:
 
 @contextlib.contextmanager
 def cancellation() -> Iterator[None]:
-    """Turn SIGTERM into an exception while the owning command can run its cleanup."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
@@ -189,7 +181,6 @@ def _cleanup(
 
 
 def active(record: dict) -> dict[int, int]:
-    """Find recorded helper processes whose boot and start tick still match."""
     if record.get("boot_id") != processes.boot_id():
         return {}
     running = processes.table()
@@ -203,7 +194,6 @@ def active(record: dict) -> dict[int, int]:
 
 
 def recover(path: Path) -> dict:
-    """Stop helpers observed before controller death using persisted Linux identities."""
     record = json.loads(path.read_text())
     owned = {int(pid): ticks for pid, ticks in record.get("processes", {}).items()}
     owned.setdefault(record["pid"], -1)
@@ -229,7 +219,6 @@ def recover(path: Path) -> dict:
 
 
 def cancel(child: subprocess.Popen, *, stage: str, evidence: Path) -> dict:
-    """Stop a child started in its own session, and every descendant it left, then record it."""
     owned: dict[int, int] = {}
     with _reaper():
         cleanup = _cleanup(
@@ -263,7 +252,6 @@ def run(
     default_timeout: float = 300,
     retain_descendants: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-    """Execute one stage. Execution and cleanup have independent finite budgets."""
     default = seconds("NARWHAL_STAGE_TIMEOUT_SECONDS", default_timeout)
     override = "NARWHAL_STAGE_" + re.sub(r"[^A-Z0-9]", "_", stage.upper()) + "_TIMEOUT_SECONDS"
     budget = timeout if timeout is not None else seconds(override, default)

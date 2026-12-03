@@ -1,5 +1,3 @@
-"""Write the Prometheus router discovery targets for one deployed Narwhal router or pair."""
-
 from __future__ import annotations
 
 import argparse
@@ -11,6 +9,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
+
+DESCRIPTION = (
+    "Write the Prometheus router discovery targets for one deployed Narwhal router or pair."
+)
 
 DEFAULT_TARGETS_DIR = Path("runs") / "observability" / "mounts" / "prometheus" / "targets"
 ENGINE_TARGETS_PATH = "/narwhal/targets"
@@ -26,8 +28,6 @@ FLEET_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
 
 @dataclass(frozen=True)
 class TargetContract:
-    """Expected Prometheus router targets for one deployment."""
-
     routers: tuple[str, ...]
     targets: str
     sidecars: tuple[str, ...] = ()
@@ -41,7 +41,6 @@ class TargetContract:
 
 
 def metrics_authority(url: str) -> str:
-    """Return the host and port Prometheus scrapes from an HTTP base URL."""
     try:
         parsed = urlsplit(url)
         port = parsed.port
@@ -59,7 +58,6 @@ def metrics_authority(url: str) -> str:
 
 
 def _write_json(path: Path, value: object) -> None:
-    """Replace one discovery document after its complete contents reach disk."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.parent.chmod(0o755)
     descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
@@ -77,12 +75,10 @@ def _write_json(path: Path, value: object) -> None:
 
 
 def router_urls(values: Sequence[str]) -> list[str]:
-    """Split repeated or comma-separated router URLs into one URL per router."""
     return [url.strip() for value in values for url in value.split(",") if url.strip()]
 
 
 def alertmanager_origin(url: str) -> tuple[str, str, str]:
-    """Return the scheme, `host:port` and path prefix of an Alertmanager URL."""
     try:
         parsed = urlsplit(url)
         port = parsed.port
@@ -104,10 +100,6 @@ def load_contract(
     alertmanager: str | None = None,
     witness: str | None = None,
 ) -> TargetContract:
-    """Validate the router origins Prometheus scrapes and the origin of the engine targets.
-
-    A router pair needs `targets_url`, an origin that reaches the active router.
-    """
     routers = tuple(metrics_authority(url) for url in router_urls(urls))
     if not routers:
         raise ValueError(f"--router-url or {ROUTER_URL_ENV} requires at least one router origin")
@@ -148,7 +140,6 @@ def write_contract(
     contract: TargetContract,
     targets_dir: Path = DEFAULT_TARGETS_DIR,
 ) -> None:
-    """Write the router, sidecar and witness discovery documents."""
     _write_json(targets_dir / "router.json", [{"targets": list(contract.routers)}])
     _write_json(
         targets_dir / "sidecars.json",
@@ -165,15 +156,13 @@ def write_targets(
     targets_url: str | None = None,
     targets_dir: Path = DEFAULT_TARGETS_DIR,
 ) -> TargetContract:
-    """Generate the router discovery document and return its expected identity."""
     contract = load_contract(urls, targets_url)
     write_contract(contract, targets_dir)
     return contract
 
 
 def main() -> int:
-    """Generate the router discovery document for a deployed router or router pair."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "--router-url",
         action="append",

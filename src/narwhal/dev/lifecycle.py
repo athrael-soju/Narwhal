@@ -159,10 +159,6 @@ def _run(root: Path, module: str, args: list[str], log: str, default_timeout: fl
 
 @contextlib.contextmanager
 def memory_samples(run: Path, gpus: list[str], name: str) -> Iterator[None]:
-    """Sample each GPU's memory every half second, at least once.
-
-    With several GPUs, each row names its GPU.
-    """
     stopped = threading.Event()
 
     def sample() -> None:
@@ -200,7 +196,6 @@ def _helper_records(run: Path) -> list[tuple[Path, dict]]:
 
 
 def _engine_records(run: Path, *, every_attempt: bool) -> list[dict]:
-    """Return the engines of a launched instance, as their launch directories record them."""
     from . import launch
 
     records = []
@@ -254,7 +249,6 @@ def _mark(root: Path) -> str:
 
 
 def _started_elsewhere(root: Path, record: bool) -> list[Path]:
-    """Return the user's other instances with a fleet up, read from the user's record directory."""
     try:
         directory = host_process._records()
     except (OSError, ValueError):
@@ -288,7 +282,6 @@ def _started_elsewhere(root: Path, record: bool) -> list[Path]:
 
 
 def _fleet_up(root: Path) -> bool:
-    """Whether a lifecycle command holds the instance, or a recorded process of its fleet runs."""
     if not root.is_dir():
         return False
     if _busy(root):
@@ -296,12 +289,10 @@ def _fleet_up(root: Path) -> bool:
     state = json.loads((root / "lifecycle.json").read_text())
     if state["phase"] == "stopped":
         return False
-    # A recorded PID that another process took since names no process of this fleet.
     return any(native_engine.owns_process(record["identity"]) for record in state["processes"])
 
 
 def check_alone(root: Path, alongside: bool = False) -> None:
-    """Refuse while another of the user's fleets is up, unless `alongside`."""
     others = _started_elsewhere(root, record=False)
     if others and not alongside:
         raise ValueError(
@@ -369,7 +360,6 @@ def up(root: Path, alongside: bool = False) -> dict:
 
 
 def _launch_checks(root: Path, config: dict, spec: dict) -> set[int]:
-    """Check the engine runtime and the model files against the instance. Return its ports."""
     if starts_directly(config):
         from . import direct
 
@@ -390,7 +380,6 @@ def _launch_checks(root: Path, config: dict, spec: dict) -> set[int]:
 
 
 def _remove_earlier_runs(root: Path, previous: dict | None) -> None:
-    """Keep the logs of the last run for review after a restart. Remove earlier runs."""
     kept = Path(previous["run"]).name if previous is not None else None
     for earlier in root.glob("run-*"):
         if earlier.name == kept:
@@ -492,7 +481,6 @@ def down(root: Path) -> dict:
 
 
 def remove(root: Path) -> dict:
-    """Stop the instance's fleet and delete its directory, downloads and logs included."""
     down(root)
     if not (root / "instance.json").is_file():
         raise ValueError(f"{root} holds no instance")

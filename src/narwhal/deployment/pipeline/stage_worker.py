@@ -1,8 +1,3 @@
-"""Keep one helper tree attached to an isolated Linux subreaper until release."""
-
-# Every stage command starts this worker, so it imports only the standard library: importing
-# narwhal, which reads the installed version, adds about 70 ms to each command.
-
 from __future__ import annotations
 
 import contextlib
@@ -17,7 +12,6 @@ from pathlib import Path
 
 
 def _descendants() -> dict[int, int]:
-    """Return this worker's live descendants by start tick."""
     rows = {}
     for path in Path("/proc").iterdir():
         if path.name.isdecimal():
@@ -60,7 +54,6 @@ def _signal(processes: dict[int, int], sig: signal.Signals) -> None:
 
 
 def _stop(grace: float, kill: float) -> None:
-    """Send SIGTERM to every descendant, then SIGKILL to those alive after `grace`."""
     for sig, budget in ((signal.SIGTERM, grace), (signal.SIGKILL, kill)):
         deadline = time.monotonic() + budget
         signalled: set[int] = set()
@@ -73,7 +66,6 @@ def _stop(grace: float, kill: float) -> None:
 
 
 def main() -> None:
-    """Run the helper while keeping forked workers attached after their leader exits."""
     result = Path(sys.argv[1])
     release = Path(sys.argv[2])
     start = Path(sys.argv[3])
@@ -88,7 +80,6 @@ def main() -> None:
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.prctl(36, 1, 0, 0, 0):
         raise OSError(ctypes.get_errno(), "could not enable isolated helper reaping")
-    # Caught handlers reset to default in the exec'd helper, where ignored ones would persist.
     terminated: list[int] = []
     signal.signal(signal.SIGTERM, lambda signum, frame: terminated.append(signum))
     signal.signal(signal.SIGINT, lambda signum, frame: None)

@@ -72,7 +72,6 @@ async def run(
     rep = report or Report()
     key = EngineKey(cfg)
     client = EngineClient(**client_options(cfg), **key.engine_options())
-    # The gates switch engines to place each pair. A running router keeps the roles it set.
     switcher = load_backend(cfg.backend).role_switcher(cfg.connector)
     roles: dict[str, tuple[Role, Mapping[str, Any] | None]] = {}
     activity.plan(11 + (evidence_out is not None))
@@ -105,7 +104,6 @@ async def run(
             rep.skip("produce and consume: skipped by --no-kv")
             activity.advance(2)
         elif slow or incompatible:
-            # A stalled transfer can terminate a healthy peer's engine core.
             blocked = slow | incompatible
             names = ", ".join(sorted(blocked))
             rep.skip(f"produce and consume: pre-transfer gate failed on {names}")

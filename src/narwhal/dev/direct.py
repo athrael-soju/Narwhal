@@ -1,5 +1,3 @@
-"""A development fleet whose engines start as plain processes and take nominal profiles."""
-
 from __future__ import annotations
 
 import copy
@@ -54,10 +52,6 @@ def _runtime(spec: dict) -> dict:
 
 
 def _cgroup_quota(cgroups: Path, membership: Path) -> float | None:
-    """Return the CPUs that the cgroup quota of the process allows, or None for no limit.
-
-    The tightest quota along the process's path wins.
-    """
     try:
         lines = membership.read_text().splitlines()
     except OSError:
@@ -93,14 +87,12 @@ def _cgroup_quota(cgroups: Path, membership: Path) -> float | None:
 def usable_cpus(
     cgroups: Path = Path("/sys/fs/cgroup"), membership: Path = Path("/proc/self/cgroup")
 ) -> int:
-    """CPUs this process can use: its affinity, capped by a container's CPU quota."""
     cpus = len(os.sched_getaffinity(0))
     quota = _cgroup_quota(cgroups, membership)
     return cpus if quota is None else max(1, min(cpus, math.ceil(quota)))
 
 
 def _threads(count: int, cpus: int | None = None) -> int:
-    # One CPU stays with the router, which polls every engine.
     usable = (usable_cpus() if cpus is None else cpus) - 1
     return max(1, min(MAX_THREADS, usable // count))
 
@@ -140,7 +132,6 @@ def materialize(
     accelerated: bool | None,
     recorded: dict | None = None,
 ) -> Path:
-    """Check the engine build, model file, host memory and ports, then write a fresh instance."""
     spec = copy.deepcopy(spec)
     if engine_count is not None:
         spec["allocation"]["engine_count"] = engine_count
@@ -154,7 +145,6 @@ def materialize(
     runtime = _runtime(spec)
     version = _direct_start(spec).check(binary, runtime)
     model = _model(spec, model_path)
-    # With the model on an accelerator its weights sit in device memory, not measured here.
     required, available = count * runtime["memory_mib"], _available_mib()
     if accelerated is False and available < required:
         raise ValueError(
@@ -222,7 +212,6 @@ def materialize(
         }
         write_private(output / "instance.json", json.dumps(instance, indent=2) + "\n")
     except BaseException:
-        # write_private refuses a file that exists, so each of these is this call's own.
         for name in written:
             (output / name).unlink(missing_ok=True)
         raise

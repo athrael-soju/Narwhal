@@ -1,5 +1,3 @@
-"""The `narwhal deploy --target kubernetes` commands: plan, run, status and down."""
-
 from __future__ import annotations
 
 import argparse
@@ -37,12 +35,10 @@ from .target import deployment as kubernetes_target
 
 
 def _own(managers: list[str]) -> str:
-    """Return the field managers as the subject of "own": "helm (Update) owns", "a and b own"."""
     return f"{', '.join(managers)} {'owns' if len(managers) == 1 else 'own'}"
 
 
 def _cluster_fleet(args: argparse.Namespace, env: dict[str, str]) -> Any:
-    """Return the fleet the workstation's inputs describe, or None after reporting each problem."""
     try:
         built = kubernetes_cli.prepare(
             args.fleet_document,
@@ -59,7 +55,6 @@ def _cluster_fleet(args: argparse.Namespace, env: dict[str, str]) -> Any:
 
 
 def _refused(action: str, error: kubernetes_target.ClusterError) -> int | None:
-    """Report an apply the API server refused as invalid. Leave any other error to `run`."""
     if error.code != 422:
         return None
     results.record_error("invalid_input", error.message, stage="apply")
@@ -79,7 +74,6 @@ def _conflict(action: str, error: kubernetes_cli.FleetConflict, status: str, cod
 
 
 def _fleet_line(fleet: Mapping[str, Any]) -> None:
-    """Print the fleet's identity and its kstatus conditions."""
     found = kubernetes_cli.summary(fleet)
     states = ", ".join(f"{c['type']} {c['status']}" for c in found["conditions"])
     print(
@@ -93,7 +87,6 @@ def _fleet_line(fleet: Mapping[str, Any]) -> None:
 
 
 def _evidence(session: kubernetes_cli.Session, action: str) -> dict[str, Any]:
-    """Copy the controller's evidence into the run directory. A failed copy is a warning."""
     try:
         return session.export().data()
     except (kubernetes_cli.ExportError, kubernetes_target.ClusterError, OSError) as error:
@@ -102,7 +95,6 @@ def _evidence(session: kubernetes_cli.Session, action: str) -> dict[str, Any]:
 
 
 def _recorded_env(directory: Path, env: Mapping[str, str]) -> tuple[dict[str, str], str]:
-    """Return the variables the estimate prices on Kubernetes, and which topology they come from."""
     if feasibility.named(env):
         return dict(env), ""
     recorded = placement.recorded_topology(directory) if directory.is_dir() else {}
@@ -242,7 +234,6 @@ def _cluster_run(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 
 def _reused(directory: Path) -> dict[str, str]:
-    """Return the earlier run whose evidence each stage of the mirrored record copied, by stage."""
     if not (directory / run_record.RECORD).is_file():
         return {}
     stages = run_record.read(directory)["stages"]
@@ -252,7 +243,6 @@ def _reused(directory: Path) -> dict[str, str]:
 def _followed(
     followed: kubernetes_cli.Followed, data: dict[str, Any], directory: Path, timeout: float
 ) -> int:
-    """Return the result of `run` once following the fleet ended."""
     fleet = data["fleet"]
     if followed.outcome == "ready":
         reused = _reused(directory)
@@ -311,7 +301,6 @@ def _followed(
 
 
 def _bound_session(args: argparse.Namespace, env: dict[str, str]) -> kubernetes_cli.Session:
-    """Return the session of a run directory that follows a fleet, after owner and mode checks."""
     directory = args.run.resolve()
     if not directory.exists():
         raise ValueError(
@@ -331,10 +320,6 @@ def _bound_session(args: argparse.Namespace, env: dict[str, str]) -> kubernetes_
 def _condition_rows(
     fleet: Mapping[str, Any],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Print each stage the fleet's stage conditions report.
-
-    Return every row and those of stopped stages.
-    """
     found = kubernetes_cli.conditions(fleet)
     counts = (fleet.get("status") or {}).get("stages") or {}
     rows = []
@@ -366,10 +351,6 @@ def _condition_rows(
 
 
 def _fleet_status(directory: Path, env: dict[str, str]) -> int:
-    """Show the fleet's own status for `status` with no run directory.
-
-    It only reads the fleet: nothing is written to the cluster or the run directory.
-    """
     namespace = env.get(cluster_client.NAMESPACE)
     logs = access_logs() / kubernetes_cli.KUBECTL_LOGS
     live = kubernetes_cli.Session(directory, env, logs=logs).live()
@@ -399,7 +380,6 @@ def _fleet_status(directory: Path, env: dict[str, str]) -> int:
     )
     stall = kubernetes_cli.conditions(live).get(fleet_resource.STALLED) or {}
     stalled = stall.get("status") == "True"
-    # A refused input stops the controller before any pass, so the live stall is the fleet's state.
     if stopped and not (stalled and kubernetes_cli.input_stall(stall)):
         stopped_stages(stopped)
         return 1
@@ -478,10 +458,6 @@ def _cluster_status(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 
 def _recorded_processes(session: kubernetes_cli.Session) -> list[dict[str, Any]]:
-    """Return each process the mirrored record started.
-
-    `ran` says whether its pod runs it until now.
-    """
     directory = session.directory
     if not (directory / run_record.RECORD).is_file():
         return []
@@ -538,7 +514,6 @@ def _cluster_down(args: argparse.Namespace, env: dict[str, str]) -> int:
         data["stopped"] = followed.outcome == "stopped"
         if followed.outcome != "gone":
             data["evidence"] = _evidence(session, "down")
-        # A fleet that has not stopped is never deleted: its evidence is not all copied yet.
         if args.delete and data["stopped"]:
             data["deleted"] = session.delete(uid)
     for process in processes:

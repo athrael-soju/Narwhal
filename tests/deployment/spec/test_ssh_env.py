@@ -1,5 +1,3 @@
-"""Test the variables derived by `fleet_spec.load` for SSH hosts."""
-
 from __future__ import annotations
 
 import importlib
@@ -19,13 +17,11 @@ PAIR = {
 
 @pytest.fixture(scope="module", autouse=True)
 def kubernetes_target():
-    """Import the Kubernetes target once for the module."""
     importlib.import_module("narwhal.deployment.kubernetes.cli")
 
 
 @pytest.fixture
 def ssh_load(ssh_fleet, edit, write_yaml):
-    """Load the variables of the SSH fleet with dotted keys set."""
 
     def load(settings=(), **options):
         path = write_yaml(edit(ssh_fleet, dict(settings)))
@@ -36,7 +32,6 @@ def ssh_load(ssh_fleet, edit, write_yaml):
 
 @pytest.fixture
 def refused(ssh_load):
-    """Collect the problems reported by `load` for the SSH fleet with dotted keys set."""
 
     def problems(settings):
         with pytest.raises(InputError) as raised:

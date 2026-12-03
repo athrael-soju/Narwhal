@@ -1,5 +1,3 @@
-"""Test the key check and the recorded credential HMACs."""
-
 from __future__ import annotations
 
 import json

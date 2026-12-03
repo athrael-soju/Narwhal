@@ -11,17 +11,10 @@ from ..observability.metrics.exposition import Sample, parse
 
 @dataclass(frozen=True)
 class Series:
-    """Where a reader finds a number: a sample's value, or the value of one of its labels.
-
-    Without a name, every sample that carries `label` counts. Values that are not finite numbers
-    are skipped.
-    """
-
     name: str | None = None
     label: str | None = None
 
     def values(self, samples: Iterable[Sample]) -> list[float]:
-        """Return this series' numbers among `samples`."""
         found = []
         for sample in samples:
             if self.name is not None and sample.name != self.name:
@@ -39,16 +32,11 @@ class Series:
 
 
 class EngineMetrics(ABC):
-    # The engine route whose text the methods below read.
     path: ClassVar[str] = "/metrics"
     dashboard_series: ClassVar[Mapping[str, str]] = {}
-    # The histogram whose `_count` and `_sum` count KV transfers and their seconds.
     transfer_series: ClassVar[str | None] = None
-    # The KV cache size in tokens, and the tokens per cache block; None where the engine
-    # publishes neither.
     kv_capacity_series: ClassVar[Series | None]
     block_tokens_series: ClassVar[Series | None]
-    # The prompt tokens the prefix cache served, summed over the series' samples.
     prefix_hits_series: ClassVar[Series | None]
 
     def kv_capacity(self, metrics: str) -> int | None:
@@ -60,12 +48,10 @@ class EngineMetrics(ABC):
         return values.pop() if len(values) == 1 and min(values) > 0 else None
 
     def prefix_cache_hits(self, metrics: str) -> int | None:
-        """Return the prompt tokens the prefix cache served, or None where none are reported."""
         values = _read(self.prefix_hits_series, metrics)
         return round(sum(values)) if values else None
 
     def transfer_totals(self, metrics: str) -> tuple[float, float] | None:
-        """Return the transfer count and seconds, or None where the engine reports neither."""
         if self.transfer_series is None:
             return None
         samples = self.transfer_samples(parse(metrics))
@@ -76,7 +62,6 @@ class EngineMetrics(ABC):
         return sum(count), sum(seconds)
 
     def transfer_samples(self, samples: list[Sample]) -> list[Sample]:
-        """Return the samples of `transfer_series` that count completed transfers."""
         return samples
 
 

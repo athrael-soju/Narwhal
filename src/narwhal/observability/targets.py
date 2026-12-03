@@ -12,10 +12,6 @@ if TYPE_CHECKING:
 
 
 def scrape_targets(cfg: FleetConfig, engines: Iterable[EngineSpec]) -> list[dict[str, Any]]:
-    """Return the Prometheus HTTP discovery groups of `engines`, one for each.
-
-    An engine that guards its routes with the engine key is scraped through its attestation sidecar.
-    """
     backend = load_backend(cfg.backend)
     through_sidecar = bool(cfg.engine_api_key_env) and backend.identity.identity_needs_key
     groups = []

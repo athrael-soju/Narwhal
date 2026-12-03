@@ -12,7 +12,7 @@ SIZING = "runtime_padded_page_upper_bound"
 
 
 class Unsupported(Exception):
-    """A cache the hook cannot size. Serving continues, and capture-cache reports why."""
+    pass
 
 
 def digest(path: Path) -> str:
@@ -20,7 +20,6 @@ def digest(path: Path) -> str:
 
 
 def state_bytes(manager: Any) -> int:
-    """Bytes of recurrent state one sequence holds on this rank, sent with its pages."""
     try:
         from tensorrt_llm._torch.pyexecutor.resource_manager import (  # type: ignore[import-not-found]
             LinearCacheType,
@@ -42,7 +41,6 @@ def state_bytes(manager: Any) -> int:
 
 
 def rank_layout(creator: Any, manager: Any) -> dict:
-    """Return the pages one sequence of a complete prompt occupies on this rank."""
     tokens = int(manager.tokens_per_block)
     layers = [
         {
@@ -53,7 +51,6 @@ def rank_layout(creator: Any, manager: Any) -> dict:
         }
     ]
     if state := state_bytes(manager):
-        # One state per sequence: a block as long as the longest sequence.
         layers.append(
             {
                 "layer": "recurrent_state",
@@ -106,7 +103,6 @@ def record(creator: Any, resources: dict) -> None:
     output = Path(os.environ["NARWHAL_CACHE_OUTPUT"])
     path = output.with_name(f"{output.stem}.rank{rank}{output.suffix}")
     text = json.dumps(value, indent=2) + "\n"
-    # A Kubernetes pod's attestation sidecar, another user, reads the record.
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     except FileExistsError:
@@ -131,15 +127,12 @@ def patch(module: Any) -> None:
 
 
 class CreatorFinder(MetaPathFinder):
-    """Patch the KV cache creator when a worker imports it, and only then."""
-
     def __init__(self) -> None:
         self.searching = False
 
     def find_spec(self, name: str, path: Any, target: Any = None) -> Any:
         if name != CREATOR_MODULE or self.searching:
             return None
-        # The other finders locate the module. This one only wraps its loader.
         self.searching = True
         try:
             spec = importlib.util.find_spec(name)

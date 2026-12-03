@@ -1,5 +1,3 @@
-"""Test copying reusable stage evidence with `--reuse-from`."""
-
 from __future__ import annotations
 
 import pytest
@@ -10,7 +8,6 @@ from narwhal.deployment.pipeline.runner.contract import Input, StageFailed
 
 @pytest.fixture
 def earlier(make_runner, fleet, inputs, tmp_path):
-    """Directory of a finished earlier run of the same fleet."""
     directory = tmp_path / "earlier"
     make_runner(directory=directory).run(inputs)
     fleet.calls.clear()
@@ -18,7 +15,6 @@ def earlier(make_runner, fleet, inputs, tmp_path):
 
 
 def report_decision(result):
-    """Find the decision for `report`."""
     return next(decision for decision in result.decisions if decision.key == "report")
 
 

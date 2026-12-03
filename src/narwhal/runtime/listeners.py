@@ -31,5 +31,4 @@ def check_engine_bind(host: str, port: int, *, dual_stack: bool = False) -> None
         if dual_stack and family == socket.AF_INET6:
             listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
         listener.bind((host, port))
-        # SO_REUSEADDR can share a bound socket until one of the owners listens.
         listener.listen(1)

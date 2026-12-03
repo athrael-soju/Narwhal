@@ -1,5 +1,3 @@
-"""Test the `narwhal config validate` and `narwhal config inspect` commands."""
-
 from __future__ import annotations
 
 import json

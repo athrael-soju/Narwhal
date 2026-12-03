@@ -47,7 +47,6 @@ async def _refresh(router: NarwhalRouter, iid: str, producers: list[str]) -> Non
 
 
 def refresh_consumers(router: NarwhalRouter) -> None:
-    """Hold the least loaded stale producer out of new placements until its work drains."""
     state = router.transfer_refresh
     if not router.role_switch.engine_held or state.tasks:
         return

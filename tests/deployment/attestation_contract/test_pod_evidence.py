@@ -1,5 +1,3 @@
-"""Test pod evidence served by a sidecar and fetched by a gate."""
-
 from __future__ import annotations
 
 import base64
@@ -18,7 +16,6 @@ RECORDS = {"checkpoint.json": b'{"tree": 1}', "runtime-check.json": b'{"ok": tru
 
 
 def published(pod, container_id=CID):
-    """Publish one capture attempt for `container_id` in the pod directory."""
     home = pod / "containers" / container_id
     attempt = capture.new_attempt(home)
     (attempt / "engine-attestation.json").write_text("{}")
@@ -29,7 +26,6 @@ def published(pod, container_id=CID):
 
 @pytest.fixture
 def pod(tmp_path):
-    """Pod directory holding both records."""
     root = tmp_path / "pod-evidence"
     root.mkdir()
     for name, data in RECORDS.items():
@@ -107,7 +103,6 @@ def test_published_ready_reports_a_refusal_and_a_publication(pod):
 
 
 def answering(*answers: httpx.Response | Exception) -> httpx.Client:
-    """Fake sidecar giving `answers` in turn and repeating the last."""
     replies = itertools.chain(answers, itertools.repeat(answers[-1]))
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -120,7 +115,6 @@ def answering(*answers: httpx.Response | Exception) -> httpx.Client:
 
 
 def evidence_answer(files: dict[str, bytes]) -> httpx.Response:
-    """Sidecar answer carrying `files`."""
     encoded = {name: base64.b64encode(data).decode() for name, data in files.items()}
     return httpx.Response(
         200, json={"schema": pod_evidence.SCHEMA, "schema_version": 1, "files": encoded}
@@ -128,8 +122,6 @@ def evidence_answer(files: dict[str, bytes]) -> httpx.Response:
 
 
 class Clock:
-    """Fake monotonic clock for the fetch loop, in seconds."""
-
     def __init__(self) -> None:
         self.now = 0.0
 

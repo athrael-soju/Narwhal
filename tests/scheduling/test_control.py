@@ -1,5 +1,3 @@
-"""Tests for SLO checks, outcome buckets and the prefill floor."""
-
 from __future__ import annotations
 
 import math

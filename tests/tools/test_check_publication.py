@@ -1,5 +1,3 @@
-"""Test the Git index scan behind `make publication`."""
-
 from __future__ import annotations
 
 import hashlib
@@ -8,14 +6,12 @@ import pytest
 
 from tools.maintenance.check_publication import main, private_path
 
-# The publication check refuses this file if it holds the marker in one piece.
 MARKER = b"OPENSSH PRIVATE " + b"KEY"
 KEY = b"-----BEGIN " + MARKER + b"-----\nkey-body-secret\n-----END " + MARKER + b"-----\n"
 
 
 @pytest.fixture
 def index(fp, tmp_path):
-    """Answer the scan's git commands for a given index."""
 
     def stage(
         entries: dict[str, bytes],

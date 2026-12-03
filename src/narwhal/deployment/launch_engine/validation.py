@@ -1,8 +1,3 @@
-"""The `narwhal-engine` actions that validate an engine host and its live engine.
-
-A failed check exits 1, and with `--format json` reports `failed_gate`.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -46,7 +41,6 @@ def add_arguments(public: dict[str, argparse.ArgumentParser]) -> None:
 
 
 def run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
-    """Run `inspect-host` or `probe`, reporting a failed check as a failed gate."""
     os.umask(0o077)
     out = args.out.resolve()
     context = f"narwhal-engine: {args.command}"

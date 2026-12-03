@@ -11,7 +11,6 @@ PROPS_PATH = "/props"
 
 
 def context_tokens(props: Any) -> int | None:
-    """Return the context one slot serves, or None when `props` does not report it."""
     settings = props.get("default_generation_settings") if isinstance(props, dict) else None
     limit = settings.get("n_ctx") if isinstance(settings, dict) else None
     return limit if type(limit) is int and limit > 0 else None
@@ -25,7 +24,6 @@ def slot_count(props: Any) -> int | None:
 class LlamacppIdentity(HostStartReader):
     engine_name = "llama.cpp"
     contract_fields = frozenset()
-    # /props answers only with the engine credential.
     identity_needs_key = True
 
     async def version(

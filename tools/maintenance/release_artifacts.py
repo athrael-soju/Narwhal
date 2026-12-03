@@ -1,21 +1,3 @@
-"""Write the release manifest, and package, stamp, check and push the release's Helm chart.
-
-The release workflow and `make release-dry-run` run these commands.
-
-- `image-digest` prints the registry digest of an image docker pushed.
-- `published` prints the digest a tag already names, or nothing, so a retried release never
-  moves a tag. `--revision` refuses an image built from another commit.
-- `manifest` writes the `narwhal.release-manifest`: the built images, the upstream images
-  `release_manifest.UPSTREAM` pins, and the chart once it is pushed.
-- `package` and `verify` package the narwhal chart at the manifest's version and check it.
-- `push-chart` pushes one package and prints its digest.
-- `check-pushed` refuses an image, chart or manifest that an earlier attempt pushed and that
-  differs from this run's build, before the sign job signs.
-
-`manifest` needs `narwhal-inference` installed in the Python that runs it. The other commands
-need only the standard library, docker with buildx, and helm.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -29,6 +11,10 @@ import tempfile
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+
+DESCRIPTION = (
+    "Write the release manifest, and package, stamp, check and push the release's Helm chart."
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "src") not in sys.path:
@@ -73,10 +59,6 @@ def checked_image(value: str) -> str:
 
 
 def _value_lines(text: str) -> dict[tuple[str, ...], list[int]]:
-    """Return the line numbers of each mapping key in `text`, by key path.
-
-    `text` is block-style YAML with two-space indents and no flow mapping spanning lines.
-    """
     found: dict[tuple[str, ...], list[int]] = {}
     stack: list[tuple[int, str]] = []
     for number, line in enumerate(text.splitlines()):
@@ -99,7 +81,6 @@ def _line(text: str, path: tuple[str, ...]) -> int:
 
 
 def stamp_values(text: str, images: Mapping[tuple[str, ...], str]) -> str:
-    """Return values.yaml with each image default in `images` set, by key path."""
     lines = text.splitlines(keepends=True)
     for path, image in images.items():
         checked_image(image)
@@ -111,7 +92,6 @@ def stamp_values(text: str, images: Mapping[tuple[str, ...], str]) -> str:
 
 
 def stamped_image(text: str, path: tuple[str, ...] = ("images", "narwhal")) -> str:
-    """Return the image default at `path` in a narwhal chart's values.yaml."""
     match = _KEY.match(text.splitlines()[_line(text, path)])
     assert match is not None
     return match[3].strip().strip('"')
@@ -126,7 +106,6 @@ def stamps(manifest: Manifest) -> dict[tuple[str, ...], str]:
 
 
 def package(manifest: Manifest, out: Path, helm: str = "helm") -> dict[str, Path]:
-    """Package each chart at the manifest's version."""
     version = checked_version(manifest.version)
     out.mkdir(parents=True, exist_ok=True)
     packages = {}
@@ -174,7 +153,6 @@ def chart_field(text: str, field: str) -> str:
 
 
 def verify(directory: Path, manifest: Manifest) -> None:
-    """Check each package in `directory`."""
     version = checked_version(manifest.version)
     for name in CHARTS:
         archive = directory / f"{name}-{version}.tgz"
@@ -201,7 +179,6 @@ def verify(directory: Path, manifest: Manifest) -> None:
 
 
 def repository(reference: str) -> str:
-    """Return `reference` without its tag."""
     name, _, tail = reference.rpartition("/")
     if ":" not in tail:
         raise ValueError(f"image {reference!r} has no tag")
@@ -209,7 +186,6 @@ def repository(reference: str) -> str:
 
 
 def image_digest(reference: str, docker: str = "docker") -> str:
-    """Return the registry digest of `reference` after docker pushed it."""
     inspected = subprocess.run(
         [docker, "image", "inspect", "--format", "{{json .RepoDigests}}", reference],
         check=True,
@@ -228,10 +204,6 @@ def image_digest(reference: str, docker: str = "docker") -> str:
 
 
 def published(reference: str, revision: str | None = None, docker: str = "docker") -> str:
-    """Return the registry digest the tag `reference` names, or "" when the registry holds none.
-
-    With `revision`, refuse an image whose revision label names another commit.
-    """
     repository(reference)
     command = [docker, "buildx", "imagetools", "inspect", reference, "--format"]
     found = subprocess.run([*command, "{{json .Manifest}}"], capture_output=True, text=True)
@@ -262,7 +234,6 @@ def published(reference: str, revision: str | None = None, docker: str = "docker
 
 
 def registry_fetch(docker: str = "docker") -> Callable[[str, bool], dict]:
-    """Return a reader of a registry's documents through `docker buildx imagetools inspect`."""
 
     def fetch(reference: str, config: bool) -> dict:
         command = [docker, "buildx", "imagetools", "inspect", reference]
@@ -283,7 +254,6 @@ def _platform(entry: Mapping) -> str:
 
 
 def inspect_image(reference: str, fetch: Callable[[str, bool], dict]) -> Image:
-    """Return the manifest entry of `reference`."""
     checked_image(reference)
     repo = reference.split("@", 1)[0]
     if ":" in repo.rsplit("/", 1)[-1]:
@@ -310,10 +280,6 @@ def inspect_image(reference: str, fetch: Callable[[str, bool], dict]) -> Image:
 
 
 def tested_engines() -> dict[str, str]:
-    """Each backend's tested engine image, from the backends the installed package registers.
-
-    A package that registers too few backends stops the tool before it writes a short manifest.
-    """
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     declared = set(project["entry-points"][backends.GROUP])
     missing = sorted(declared - set(backends.names()))
@@ -335,7 +301,6 @@ def write_manifest(
     fetch: Callable[[str, bool], dict],
     charts: Mapping[str, str] | None = None,
 ) -> Manifest:
-    """Return the manifest of release `version`."""
     checked_version(version)
     if set(built) != set(release_manifest.BUILT):
         raise ValueError(f"name the built images {', '.join(release_manifest.BUILT)}, each once")
@@ -349,12 +314,10 @@ def write_manifest(
         name: inspect_image(reference, fetch) for name, reference in tested_engines().items()
     }
     manifest = Manifest(version, images, found, engines)
-    # Parse what is written, so a release never attaches a manifest a deploy refuses.
     return release_manifest.parse(manifest.encode(), charts=bool(charts))
 
 
 def push_chart(archive: Path, remote: str, helm: str = "helm", plain_http: bool = False) -> str:
-    """Push one chart package to an OCI registry and return its manifest digest."""
     if not remote.startswith("oci://"):
         raise ValueError(f"chart remote {remote!r} is not oci://")
     result = subprocess.run(
@@ -377,7 +340,6 @@ def check_pushed(
     held: bytes | None = None,
     read: Callable[[str], str] = published,
 ) -> None:
-    """Refuse to sign unless the registry, the manifest and the release hold this run's build."""
     if set(built) != set(release_manifest.BUILT) or set(charts) != set(CHARTS):
         raise ValueError(
             f"name the built images {', '.join(release_manifest.BUILT)} and the charts "
@@ -438,7 +400,7 @@ def _pairs(values: Sequence[str], what: str) -> dict[str, str]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     commands = parser.add_subparsers(dest="command", required=True)
     digest = commands.add_parser("image-digest", help="print a pushed image's digest")
     digest.add_argument("reference")

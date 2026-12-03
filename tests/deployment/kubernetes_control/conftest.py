@@ -1,5 +1,3 @@
-"""Fixtures for the controller tests."""
-
 from __future__ import annotations
 
 import base64
@@ -41,7 +39,6 @@ from narwhal.runtime.kubernetes_api import (
 
 NAMESPACE = "narwhal"
 
-# The source digest and the first API client take over 1 s, once per process.
 provenance.source_digest()
 ApiClient(Connection("http://api.example.com", NAMESPACE), field_manager="tests").close()
 
@@ -64,8 +61,6 @@ KEY_REPORT = {"hmac_sha256": "e" * 64, "control_hmac_sha256": "f" * 64, "engine_
 
 
 class FakeApi:
-    """Answer the `ApiClient` verbs from memory and raise the errors queued by a test."""
-
     def __init__(self) -> None:
         self.namespace = NAMESPACE
         self.objects: dict[tuple[str, str], dict[str, Any]] = {}
@@ -174,8 +169,6 @@ class FakeApi:
 
 
 class FakeLease:
-    """Answer the controller's Lease calls as the test sets them."""
-
     def __init__(self, owned: bool = True, is_valid: bool = True) -> None:
         self.owned = owned
         self.is_valid = is_valid
@@ -200,8 +193,6 @@ class FakeLease:
 
 
 class Clock:
-    """Fake clock that a test or `sleep` moves forward."""
-
     def __init__(self) -> None:
         self.now = 1_700_000_000.0
 
@@ -213,18 +204,15 @@ class Clock:
 
 
 def status(api: FakeApi, name: str = "fleet") -> dict[str, Any]:
-    """Read the status of fleet `name` from the fake API."""
     return api.objects[("narwhalfleets", name)].get("status") or {}
 
 
 def condition(api: FakeApi, kind: str, name: str = "fleet") -> tuple[str, str, str]:
-    """Read the status, reason and message of condition `kind`."""
     found = next(c for c in status(api, name)["conditions"] if c["type"] == kind)
     return found["status"], found["reason"], found["message"]
 
 
 def job_pod(job: Mapping[str, Any], phase: str, **status: Any) -> dict[str, Any]:
-    """Build the pod of `job` in `phase`."""
     exit_code = 0 if phase == "Succeeded" else 1
     gate = {"name": "gate", "state": {"terminated": {"exitCode": exit_code}}}
     uid = job["metadata"]["uid"]
@@ -239,7 +227,6 @@ def job_pod(job: Mapping[str, Any], phase: str, **status: Any) -> dict[str, Any]
 
 
 def ready_node(name: str, gpus: str = "1", **allocatable: str) -> dict[str, Any]:
-    """Build a Ready node with `gpus` GPUs."""
     return {
         "metadata": {"name": name},
         "status": {
@@ -250,7 +237,6 @@ def ready_node(name: str, gpus: str = "1", **allocatable: str) -> dict[str, Any]
 
 
 def gate_log(files: Mapping[str, bytes], before: str = "") -> str:
-    """Write the gate Job log that returns `files`."""
     lines = [before] if before else []
     lines += [f"narwhal-file {n} {base64.b64encode(d).decode()}" for n, d in files.items()]
     manifest = {
@@ -260,12 +246,10 @@ def gate_log(files: Mapping[str, bytes], before: str = "") -> str:
 
 
 def key_check(report: Mapping[str, Any] = KEY_REPORT) -> Callable[[dict], tuple[str, str]]:
-    """Complete each Job with the key check `report`."""
     return lambda job: ("Complete", gate_log({"key.json": json.dumps(report).encode()}))
 
 
 def add_stage(directory: Path, stage: str, instance: str = "", **fields: Any) -> Path:
-    """Record a passed attempt of `stage` and return its directory."""
     record = run_record.read(directory)
     attempt = f"stages/{stage}/{instance + '/' if instance else ''}attempt-1"
     entry = {**record["stages"]["access"], "stage": stage, "instance": instance}
@@ -278,7 +262,6 @@ def add_stage(directory: Path, stage: str, instance: str = "", **fields: Any) ->
 
 @pytest.fixture
 def settings_values() -> dict[str, Any]:
-    """controller.json as written by the narwhal chart."""
     return {
         "stateClaim": "narwhal-state",
         "engineServiceAccount": "narwhal-engine",
@@ -295,13 +278,11 @@ def settings_values() -> dict[str, Any]:
 
 @pytest.fixture
 def settings(settings_values: dict[str, Any]) -> Settings:
-    """Build the controller settings from `settings_values`."""
     return Settings.of(settings_values)
 
 
 @pytest.fixture
 def fleet() -> dict[str, Any]:
-    """Fleet with two engines on the nodes gpu-a and gpu-b."""
     return {
         "apiVersion": "narwhal-inference.com/v1alpha1",
         "kind": "NarwhalFleet",
@@ -321,7 +302,6 @@ def fleet() -> dict[str, Any]:
 
 @pytest.fixture
 def api() -> FakeApi:
-    """Fake API with the CRD, the admission policies and two Ready nodes."""
     api = FakeApi()
     api.put(CUSTOM_RESOURCE_DEFINITION, crd())
     for name in (POLICY, f"{POLICY}-secrets"):
@@ -336,19 +316,16 @@ def api() -> FakeApi:
 
 @pytest.fixture
 def clock() -> Clock:
-    """Fake clock for the controller and the deployment."""
     return Clock()
 
 
 @pytest.fixture
 def state(tmp_path: Path) -> Path:
-    """State volume of the controller."""
     return tmp_path / "state"
 
 
 @pytest.fixture
 def lease() -> FakeLease:
-    """Held, valid Lease of the controller."""
     return FakeLease()
 
 
@@ -356,7 +333,6 @@ def lease() -> FakeLease:
 def make_controller(
     api: FakeApi, settings: Settings, state: Path, clock: Clock, lease: FakeLease
 ) -> Callable[..., Controller]:
-    """Build controllers over the fake API and record their exit codes."""
 
     def make(**options: Any) -> Controller:
         exits: list[int] = []
@@ -378,19 +354,16 @@ def make_controller(
 
 @pytest.fixture
 def controller(make_controller: Callable[..., Controller]) -> Controller:
-    """Fleet controller over the fake API."""
     return make_controller()
 
 
 @pytest.fixture
 def run_directory(state: Path) -> Path:
-    """Run directory of the test fleet."""
     return state / "runs" / NAMESPACE / FLEET_UID
 
 
 @pytest.fixture
 def env(fleet: dict[str, Any], settings: Settings) -> dict[str, str]:
-    """Deployment environment of `fleet`."""
     return rollout.settings_env(fleet, settings.values)
 
 
@@ -398,7 +371,6 @@ def env(fleet: dict[str, Any], settings: Settings) -> dict[str, str]:
 def make_deployment(
     api: FakeApi, env: dict[str, str], tmp_path: Path, clock: Clock
 ) -> Callable[..., KubernetesDeployment]:
-    """Build deployments of the fleet over the fake API and collect their announcements."""
 
     def make(**options: Any) -> KubernetesDeployment:
         directory = tmp_path / "run"
@@ -421,19 +393,16 @@ def make_deployment(
 
 @pytest.fixture
 def deployment(make_deployment: Callable[..., KubernetesDeployment]) -> KubernetesDeployment:
-    """Deployment of the fleet over the fake API."""
     return make_deployment()
 
 
 @pytest.fixture
 def live_fleet(api: FakeApi, fleet: dict[str, Any]) -> dict[str, Any]:
-    """Store `fleet` in the fake API."""
     return api.put(FLEET, fleet)
 
 
 @pytest.fixture
 def stage_inputs(env: dict[str, str], settings: Settings) -> dict[str, Any]:
-    """Stage inputs of `env`."""
     return k8s_inputs.inputs(env, policy=settings.policy)
 
 
@@ -441,6 +410,5 @@ def stage_inputs(env: dict[str, str], settings: Settings) -> dict[str, Any]:
 def accessed(
     deployment: KubernetesDeployment, live_fleet: dict[str, Any], stage_inputs: dict[str, Any]
 ) -> KubernetesDeployment:
-    """Deployment after a run that passed `access`."""
     deployment.runner().run(stage_inputs, until="access")
     return deployment

@@ -1,5 +1,3 @@
-"""Test how the picker chooses the router that holds the Lease."""
-
 from __future__ import annotations
 
 import pytest

@@ -1,5 +1,3 @@
-"""Check installed entry points, package data and HTTP contracts outside the checkout."""
-
 import argparse
 import asyncio
 import importlib.metadata
@@ -22,9 +20,10 @@ import narwhal
 from narwhal.config import SLO, EngineSpec, FleetConfig
 from narwhal.serving.app import create_app
 
+DESCRIPTION = "Check installed entry points, package data and HTTP contracts outside the checkout."
+
 
 async def check_http() -> None:
-    """Build an installed app and inspect its model, state and metrics routes."""
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         cfg = FleetConfig(
@@ -54,7 +53,6 @@ async def check_http() -> None:
 
 
 def check_offline_config() -> None:
-    """Validate and inspect a fleet before profiles and engine credentials exist."""
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         fleet = root / "fleet.json"
@@ -105,7 +103,6 @@ def check_offline_config() -> None:
 
 
 def check_command_results() -> None:
-    """Exercise versioned stdout through installed commands outside the checkout."""
     from narwhal.contracts import COMMAND_RESULT, validate_document
 
     cases = [
@@ -128,7 +125,6 @@ def check_command_results() -> None:
 
 
 def check_diagnostics() -> None:
-    """Collect local HTTP fixtures through the installed command and inspect its artifacts."""
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -216,7 +212,6 @@ def check_diagnostics() -> None:
 
 
 def check_stage_supervisor() -> None:
-    """Execute the installed helper supervisor through completion and deadline expiry."""
     from narwhal.deployment.pipeline import stages
 
     with tempfile.TemporaryDirectory() as folder:
@@ -246,7 +241,6 @@ def check_stage_supervisor() -> None:
 
 
 def check_cli_failures() -> None:
-    """Exercise operator errors through installed commands and their real streams."""
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         missing = root / "missing.json"
@@ -305,7 +299,6 @@ def check_cli_failures() -> None:
                 ),
             ]
         )
-        # Keeping a bound, non-listening socket reserves a refused loopback endpoint.
         with socket.socket() as endpoint:
             endpoint.bind(("127.0.0.1", 0))
             url = f"http://127.0.0.1:{endpoint.getsockname()[1]}"
@@ -335,8 +328,7 @@ def check_cli_failures() -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Check distribution identity, bundled files and every installed console command."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("--expected-version", required=True)
     parser.add_argument("--source-root", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -406,7 +398,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             timeout=30,
         )
         assert result.returncode == 0 and "stopped" in result.stdout
-    # narwhal.fleet is the package of `narwhal fleet`, so it is not among these.
     for module in ("narwhal.benchmarking", "narwhal.diagnostics.qualification"):
         assert importlib.util.find_spec(module) is None, module
     check_offline_config()

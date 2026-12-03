@@ -1,5 +1,3 @@
-"""Pydantic models for the public HTTP responses."""
-
 from __future__ import annotations
 
 from typing import Any, Literal
@@ -8,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class HealthOut(BaseModel):
-    """Health response."""
+    model_config = ConfigDict(json_schema_extra={"description": "Health response."})
 
     status: str
     instances: int
@@ -16,7 +14,7 @@ class HealthOut(BaseModel):
 
 
 class ModelOut(BaseModel):
-    """OpenAI model entry."""
+    model_config = ConfigDict(json_schema_extra={"description": "OpenAI model entry."})
 
     id: str
     object: str
@@ -24,20 +22,28 @@ class ModelOut(BaseModel):
 
 
 class ModelsOut(BaseModel):
-    """OpenAI model list."""
+    model_config = ConfigDict(json_schema_extra={"description": "OpenAI model list."})
 
     object: str
     data: list[ModelOut]
 
 
 class AdmissionOut(BaseModel):
-    """Admission occupancy, saturation signals and refusal counts.
-
-    `inflight` counts requests holding one of the `limit` admission seats. `rejected`
-    counts requests rejected at the in-flight limit, by router saturation, or while the
-    router is not ready. `refused` counts requests that predictive admission refused for a
-    projected TTFT or decode SLO miss before dispatch.
-    """
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "Admission occupancy, saturation signals and refusal counts.\n"
+                "\n"
+                "`inflight` counts requests holding one of the `limit` admission "
+                "seats. `rejected`\n"
+                "counts requests rejected at the in-flight limit, by router "
+                "saturation, or while the\n"
+                "router is not ready. `refused` counts requests that predictive "
+                "admission refused for a\n"
+                "projected TTFT or decode SLO miss before dispatch."
+            )
+        }
+    )
 
     inflight: int
     queued: int = 0
@@ -58,7 +64,11 @@ class AdmissionOut(BaseModel):
 
 
 class AttemptFailuresOut(BaseModel):
-    """Failed attempts in one request phase for one failure reason."""
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": "Failed attempts in one request phase for one failure reason."
+        }
+    )
 
     phase: str
     reason: str
@@ -66,7 +76,13 @@ class AttemptFailuresOut(BaseModel):
 
 
 class EngineSeatsOut(BaseModel):
-    """One engine's seats. `0` means the engine has no seat limit for that phase."""
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "One engine's seats. `0` means the engine has no seat limit for that phase."
+            )
+        }
+    )
 
     prefill: int = 0
     decode: int = 0
@@ -74,18 +90,31 @@ class EngineSeatsOut(BaseModel):
 
 
 class SeatsOut(BaseModel):
-    """Per-engine seats and the mean sized input length that sets prefill seats."""
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "Per-engine seats and the mean sized input length that sets prefill seats."
+            )
+        }
+    )
 
     mean_input_len: float | None = None
     engines: dict[str, EngineSeatsOut] = Field(default_factory=dict)
 
 
 class EngineHandoffOut(BaseModel):
-    """One producer's attested KV lease and the handoff bound derived from it.
-
-    `null` values mean the engine's attestation records no lease, and the request
-    deadline bounds its handoffs.
-    """
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "One producer's attested KV lease and the handoff bound derived from "
+                "it.\n"
+                "\n"
+                "`null` values mean the engine's attestation records no lease, and "
+                "the request\n"
+                "deadline bounds its handoffs."
+            )
+        }
+    )
 
     kv_lease_s: int | None = None
     renewal_s: int | None = None
@@ -93,7 +122,13 @@ class EngineHandoffOut(BaseModel):
 
 
 class ServingOut(BaseModel):
-    """Accounting for HTTP retention and physical attempts across original requests."""
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "Accounting for HTTP retention and physical attempts across original requests."
+            )
+        }
+    )
 
     http_retained: int = 0
     http_retained_limit: int = 0
@@ -112,10 +147,17 @@ class ServingOut(BaseModel):
 
 
 class HttpPoolsOut(BaseModel):
-    """Engine HTTP pools: a bounded pool for data legs and a reserved pool for control probes.
-
-    `pool_timeout_s` is the maximum wait for a connection slot on either pool.
-    """
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "Engine HTTP pools: a bounded pool for data legs and a reserved pool "
+                "for control probes.\n"
+                "\n"
+                "`pool_timeout_s` is the maximum wait for a connection slot on "
+                "either pool."
+            )
+        }
+    )
 
     data_connections: int
     control_connections: int
@@ -123,21 +165,23 @@ class HttpPoolsOut(BaseModel):
 
 
 class PoolsOut(BaseModel):
-    """Engine IDs grouped by current role."""
+    model_config = ConfigDict(
+        json_schema_extra={"description": "Engine IDs grouped by current role."}
+    )
 
     prefill: list[str]
     decode: list[str]
 
 
 class LoadOut(BaseModel):
-    """SLO-relative load for each pool."""
+    model_config = ConfigDict(json_schema_extra={"description": "SLO-relative load for each pool."})
 
     prefill: float
     decode: float
 
 
 class ThresholdsOut(BaseModel):
-    """Active controller thresholds."""
+    model_config = ConfigDict(json_schema_extra={"description": "Active controller thresholds."})
 
     expand: float
     shrink: float
@@ -148,11 +192,18 @@ class ThresholdsOut(BaseModel):
 
 
 class SLOOut(BaseModel):
-    """Latency targets used by placement and control, and where they came from.
-
-    The source is the fleet's own targets, or targets `fleet-limits` derived from the profiles and
-    calibration.
-    """
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "Latency targets used by placement and control, and where they came "
+                "from.\n"
+                "\n"
+                "The source is the fleet's own targets, or targets `fleet-limits` "
+                "derived from the profiles and\n"
+                "calibration."
+            )
+        }
+    )
 
     ttft_s: float
     tpot_s: float
@@ -160,14 +211,14 @@ class SLOOut(BaseModel):
 
 
 class ResidentOut(BaseModel):
-    """In-flight counts for one engine."""
+    model_config = ConfigDict(json_schema_extra={"description": "In-flight counts for one engine."})
 
     prefill: int
     decode: int
 
 
 class FlipOut(BaseModel):
-    """Completed role change."""
+    model_config = ConfigDict(json_schema_extra={"description": "Completed role change."})
 
     at: float
     iid: str
@@ -179,7 +230,9 @@ class FlipOut(BaseModel):
 
 
 class FlipRefusedOut(BaseModel):
-    """Role change refused by a controller guard."""
+    model_config = ConfigDict(
+        json_schema_extra={"description": "Role change refused by a controller guard."}
+    )
 
     at: float
     to: str
@@ -187,10 +240,16 @@ class FlipRefusedOut(BaseModel):
 
 
 class AttainmentOut(BaseModel):
-    """SLO outcome counts in `bucket_s` time buckets retained for `retained_s` seconds.
-
-    Prune counters track expired buckets and their outcomes.
-    """
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "SLO outcome counts in `bucket_s` time buckets retained for "
+                "`retained_s` seconds.\n"
+                "\n"
+                "Prune counters track expired buckets and their outcomes."
+            )
+        }
+    )
 
     bucket_s: float = 0.0
     retained_s: float = 0.0
@@ -202,10 +261,15 @@ class AttainmentOut(BaseModel):
 
 
 class DemandEvidenceOut(BaseModel):
-    """Demand estimates, window coverage and risk events.
-
-    They decide whether a decode engine can move to prefill.
-    """
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "Demand estimates, window coverage and risk events.\n"
+                "\n"
+                "They decide whether a decode engine can move to prefill."
+            )
+        }
+    )
 
     span_s: float = 0.0
     arrivals: int = 0
@@ -224,10 +288,16 @@ class DemandEvidenceOut(BaseModel):
 
 
 class MonitoringStageOut(BaseModel):
-    """Failure ledger for one monitoring stage.
-
-    `last_class` carries no exception message. `last_at` is on the router's monotonic clock.
-    """
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "Failure ledger for one monitoring stage.\n"
+                "\n"
+                "`last_class` carries no exception message. `last_at` is on the "
+                "router's monotonic clock."
+            )
+        }
+    )
 
     failures: int = 0
     consecutive: int = 0
@@ -236,11 +306,17 @@ class MonitoringStageOut(BaseModel):
 
 
 class MonitoringOut(BaseModel):
-    """Monitoring-loop failure accounting and the degraded admission gate.
-
-    While `core_consecutive` is at or above `monitor_failure_limit`, `degraded` is true
-    and `reason` is the streak's first failure as `<class>:<stage>`.
-    """
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "Monitoring-loop failure accounting and the degraded admission gate.\n"
+                "\n"
+                "While `core_consecutive` is at or above `monitor_failure_limit`, "
+                "`degraded` is true\n"
+                "and `reason` is the streak's first failure as `<class>:<stage>`."
+            )
+        }
+    )
 
     degraded: bool = False
     reason: str | None = None
@@ -253,7 +329,9 @@ class MonitoringOut(BaseModel):
 
 
 class DecodeFloorOut(BaseModel):
-    """Live decode capacity and floor recovery."""
+    model_config = ConfigDict(
+        json_schema_extra={"description": "Live decode capacity and floor recovery."}
+    )
 
     min_decode: int = 1
     live_decode: int = 0
@@ -262,9 +340,10 @@ class DecodeFloorOut(BaseModel):
 
 
 class ControllerDecisionOut(BaseModel):
-    """Most recent proposed or applied controller split."""
-
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={"description": "Most recent proposed or applied controller split."},
+    )
 
     at: float
     prefill: int
@@ -346,7 +425,11 @@ class ControllerDecisionOut(BaseModel):
 
 
 class ControlOut(BaseModel):
-    """Controller mode, latest decision, and process-lifetime event totals."""
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": "Controller mode, latest decision, and process-lifetime event totals."
+        }
+    )
 
     advisory: bool = False
     last_decision: ControllerDecisionOut | None = None
@@ -358,7 +441,9 @@ class ControlOut(BaseModel):
 
 
 class BelowFloorOut(BaseModel):
-    """Current and cumulative prefill-floor breach state."""
+    model_config = ConfigDict(
+        json_schema_extra={"description": "Current and cumulative prefill-floor breach state."}
+    )
 
     active: bool
     live_prefill: int
@@ -368,7 +453,13 @@ class BelowFloorOut(BaseModel):
 
 
 class MembershipStateOut(BaseModel):
-    """The membership generation and the join and leave outcomes since process start."""
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "The membership generation and the join and leave outcomes since process start."
+            )
+        }
+    )
 
     generation: int = 0
     joins: dict[str, int] = Field(default_factory=dict)
@@ -376,7 +467,9 @@ class MembershipStateOut(BaseModel):
 
 
 class HAOut(BaseModel):
-    """Router lease and readiness state."""
+    model_config = ConfigDict(
+        json_schema_extra={"description": "Router lease and readiness state."}
+    )
 
     ready: bool
     role: Literal["active", "standby", "fenced"]
@@ -387,20 +480,19 @@ class HAOut(BaseModel):
 
 
 class DrainIn(BaseModel):
-    """One lifecycle drain action."""
+    model_config = ConfigDict(json_schema_extra={"description": "One lifecycle drain action."})
 
     engines: list[str] = Field(default_factory=list)
     wave: bool = False
     deadline_s: float = 300.0
-    # False holds a running engine out of placement, such as for a calibration, and
-    # readmits the same process.
     restart: bool = True
 
 
 class SharedDeviceIn(BaseModel):
-    """A shared-device allocation as the fleet file holds it."""
-
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={"description": "A shared-device allocation as the fleet file holds it."},
+    )
 
     group: str
     gpu_uuid: str
@@ -409,9 +501,10 @@ class SharedDeviceIn(BaseModel):
 
 
 class EngineSpecIn(BaseModel):
-    """One engine entry as the fleet file holds it."""
-
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={"description": "One engine entry as the fleet file holds it."},
+    )
 
     iid: str
     url: str
@@ -422,7 +515,7 @@ class EngineSpecIn(BaseModel):
 
 
 class EngineSpecOut(BaseModel):
-    """One member's engine entry."""
+    model_config = ConfigDict(json_schema_extra={"description": "One member's engine entry."})
 
     iid: str
     url: str
@@ -433,7 +526,7 @@ class EngineSpecOut(BaseModel):
 
 
 class JoinOut(BaseModel):
-    """The result of one join request."""
+    model_config = ConfigDict(json_schema_extra={"description": "The result of one join request."})
 
     iid: str
     joined: bool
@@ -442,9 +535,10 @@ class JoinOut(BaseModel):
 
 
 class MembershipOut(BaseModel):
-    """The router's engine membership snapshot."""
-
-    model_config = ConfigDict(serialize_by_alias=True)
+    model_config = ConfigDict(
+        serialize_by_alias=True,
+        json_schema_extra={"description": "The router's engine membership snapshot."},
+    )
 
     schema_id: Literal["narwhal.membership"] = Field(alias="schema")
     schema_version: Literal[1]
@@ -456,14 +550,16 @@ class MembershipOut(BaseModel):
 
 
 class ReadmitIn(BaseModel):
-    """One lifecycle validation and readmission action."""
+    model_config = ConfigDict(
+        json_schema_extra={"description": "One lifecycle validation and readmission action."}
+    )
 
     engines: list[str] = Field(default_factory=list)
     wave: bool = False
 
 
 class LifecycleWaveOut(BaseModel):
-    """Whole-wave lifecycle state."""
+    model_config = ConfigDict(json_schema_extra={"description": "Whole-wave lifecycle state."})
 
     id: str
     active: bool
@@ -471,16 +567,21 @@ class LifecycleWaveOut(BaseModel):
 
 
 class LifecycleRouterOut(BaseModel):
-    """Router ownership and traffic readiness during lifecycle work."""
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": "Router ownership and traffic readiness during lifecycle work."
+        }
+    )
 
     controls_fleet: bool
     ready: bool
-    # SHA-256 of the fleet file the router loaded, empty when it was built in code.
     fleet_sha256: str = ""
 
 
 class LifecycleEngineOut(BaseModel):
-    """One engine's operator lifecycle state."""
+    model_config = ConfigDict(
+        json_schema_extra={"description": "One engine's operator lifecycle state."}
+    )
 
     state: str
     draining: bool
@@ -500,7 +601,9 @@ class LifecycleEngineOut(BaseModel):
 
 
 class LifecycleViewOut(BaseModel):
-    """Lifecycle state embedded in the router state response."""
+    model_config = ConfigDict(
+        json_schema_extra={"description": "Lifecycle state embedded in the router state response."}
+    )
 
     engine_restart_policy: Literal["individual", "whole_wave"] = "individual"
     process_starts: dict[str, float] = Field(default_factory=dict)
@@ -512,19 +615,23 @@ class LifecycleViewOut(BaseModel):
 
 
 class HealthEngineOut(BaseModel):
-    """Drift-window evidence accounting for one engine."""
+    model_config = ConfigDict(
+        json_schema_extra={"description": "Drift-window evidence accounting for one engine."}
+    )
 
     scored: int = 0
-    # Windows closed with evidence too sparse to score; that evidence was dropped.
     undersampled: int = 0
-    # Seconds since the last scored window; null until one scores.
     last_scored_s_ago: float | None = None
     prefill_paused: bool = False
     prefill_pauses: int = 0
 
 
 class EngineStreaksOut(BaseModel):
-    """One engine's consecutive breaker failure streaks, keyed by class."""
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": "One engine's consecutive breaker failure streaks, keyed by class."
+        }
+    )
 
     connection: int = 0
     timeout: int = 0
@@ -536,14 +643,20 @@ class EngineStreaksOut(BaseModel):
 
 
 class VerifyingOut(BaseModel):
-    """One engine with a breaker verification probe in flight."""
+    model_config = ConfigDict(
+        json_schema_extra={"description": "One engine with a breaker verification probe in flight."}
+    )
 
     iid: str
     kind: str
 
 
 class EjectionCountOut(BaseModel):
-    """Ejections of one engine for one cause since process start."""
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": "Ejections of one engine for one cause since process start."
+        }
+    )
 
     iid: str
     cause: str
@@ -551,7 +664,11 @@ class EjectionCountOut(BaseModel):
 
 
 class HoldStartCountOut(BaseModel):
-    """Holds of one kind started on one engine since process start."""
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": "Holds of one kind started on one engine since process start."
+        }
+    )
 
     iid: str
     kind: Literal["timed", "inference"]
@@ -559,7 +676,13 @@ class HoldStartCountOut(BaseModel):
 
 
 class HoldEndCountOut(BaseModel):
-    """Holds of one kind on one engine that ended for one cause since process start."""
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "Holds of one kind on one engine that ended for one cause since process start."
+            )
+        }
+    )
 
     iid: str
     kind: Literal["timed", "inference"]
@@ -568,7 +691,13 @@ class HoldEndCountOut(BaseModel):
 
 
 class ProbeCountOut(BaseModel):
-    """Verification probe outcomes for one engine and probe kind since process start."""
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "Verification probe outcomes for one engine and probe kind since process start."
+            )
+        }
+    )
 
     iid: str
     kind: str
@@ -577,7 +706,14 @@ class ProbeCountOut(BaseModel):
 
 
 class ReadmissionCountOut(BaseModel):
-    """Returns of one ejected engine to placement by one recovery path since process start."""
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "Returns of one ejected engine to placement by one recovery path "
+                "since process start."
+            )
+        }
+    )
 
     iid: str
     evidence: str
@@ -585,10 +721,16 @@ class ReadmissionCountOut(BaseModel):
 
 
 class BreakerOut(BaseModel):
-    """Breaker failure accounting: per-class streaks, pending probes and transition counts.
-
-    `liveness` streaks count health-sweep misses.
-    """
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "Breaker failure accounting: per-class streaks, pending probes and "
+                "transition counts.\n"
+                "\n"
+                "`liveness` streaks count health-sweep misses."
+            )
+        }
+    )
 
     failures: dict[str, EngineStreaksOut] = Field(default_factory=dict)
     verifying: list[VerifyingOut] = Field(default_factory=list)
@@ -600,32 +742,42 @@ class BreakerOut(BaseModel):
 
 
 class TimedHoldOut(BaseModel):
-    """One engine under a timed failure quarantine."""
+    model_config = ConfigDict(
+        json_schema_extra={"description": "One engine under a timed failure quarantine."}
+    )
 
     iid: str
-    # Seconds since the hold started; null for a hold restored without its start time.
     held_s: float | None = None
     remaining_s: float
 
 
 class InferenceHoldOut(BaseModel):
-    """One engine held until an inference probe passes."""
+    model_config = ConfigDict(
+        json_schema_extra={"description": "One engine held until an inference probe passes."}
+    )
 
     iid: str
     held_s: float | None = None
-    # Producers whose transfers to this engine failed; empty for a standalone probe.
     recorded_producers: list[str] = Field(default_factory=list)
 
 
 class HoldsOut(BaseModel):
-    """Current placement holds, split by kind."""
+    model_config = ConfigDict(
+        json_schema_extra={"description": "Current placement holds, split by kind."}
+    )
 
     timed: list[TimedHoldOut] = Field(default_factory=list)
     inference: list[InferenceHoldOut] = Field(default_factory=list)
 
 
 class ResidencyOut(BaseModel):
-    """One engine's prefix-residency synchronisation with its attestation sidecar."""
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "One engine's prefix-residency synchronisation with its attestation sidecar."
+            )
+        }
+    )
 
     known: bool
     reason: str
@@ -637,14 +789,23 @@ class ResidencyOut(BaseModel):
 
 
 class PeerReleaseOut(BaseModel):
-    """Release rounds for one ejected engine."""
+    model_config = ConfigDict(
+        json_schema_extra={"description": "Release rounds for one ejected engine."}
+    )
 
     rounds: int
     next_round_s: float | None
 
 
 class FirstTokenCalibrationOut(BaseModel):
-    """First-token calibration verified at startup, labelled by each engine's process start."""
+    model_config = ConfigDict(
+        json_schema_extra={
+            "description": (
+                "First-token calibration verified at startup, labelled by each "
+                "engine's process start."
+            )
+        }
+    )
 
     status: Literal["measured", "reused", "uncalibrated"]
     captured_at_unix: float | None
@@ -653,9 +814,10 @@ class FirstTokenCalibrationOut(BaseModel):
 
 
 class StateOut(BaseModel):
-    """Live router and scheduler state."""
-
-    model_config = ConfigDict(serialize_by_alias=True)
+    model_config = ConfigDict(
+        serialize_by_alias=True,
+        json_schema_extra={"description": "Live router and scheduler state."},
+    )
 
     schema_id: Literal["narwhal.state"] = Field(alias="schema")
     schema_version: Literal[1]
@@ -666,9 +828,7 @@ class StateOut(BaseModel):
     unsized_offered: int = 0
     expired: int = 0
     failed: int
-    # Clients that disconnected before the work finished; excluded from `failed`.
     cancelled: int = 0
-    # Malformed client bodies rejected before admission; excluded from `failed`.
     invalid_requests: int
     controller: str
     token_accounting: str

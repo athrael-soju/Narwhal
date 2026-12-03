@@ -28,7 +28,6 @@ from .model import (
 
 
 def _defaults(model: type) -> dict[str, Any]:
-    """Return the default of each field of the dataclass `model` that has a plain default."""
     return {field.name: field.default for field in fields(model) if field.default is not MISSING}
 
 
@@ -41,7 +40,6 @@ _ENGINE = _defaults(EngineSpec)
 
 
 def load(path: str | Path) -> FleetConfig:
-    """Return the fleet configuration at `path`, or raise ValueError naming every problem."""
     data = Path(path).read_bytes()
     raw = json.loads(data.decode(), parse_constant=_reject_constant)
     try:
@@ -121,7 +119,6 @@ def _read_fields(
     reads: Mapping[str, Reader],
     defaults: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Return each key of `reads` read from the `section` object, or its default when absent."""
     return {
         key: read(problems, f"{section}.{key}", raw.get(key, defaults[key]))
         for key, read in reads.items()
@@ -133,7 +130,6 @@ def _read_fleet_fields(
     sections: Mapping[str, Mapping[str, Any]],
     reads: tuple[tuple[str, str, Reader], ...],
 ) -> dict[str, Any]:
-    """Return each `(field, section, read)` FleetConfig field, its key unprefixed in the section."""
     values = {}
     for field, section, read in reads:
         key = field.removeprefix(_FIELD_PREFIX.get(section, ""))
@@ -217,7 +213,6 @@ def _read_contract(
         return None
     _check_unknown(problems, "engine_contract", raw, _ENGINE_CONTRACT_KEYS)
     attested = attested_contract_fields(str(engine_raw.get("backend", _FLEET["backend"])))
-    # A backend without a handshake check leaves the field null.
     handshake_checked = checks_handshake(attested)
     handshake_raw = raw.get("enforce_handshake_compat", handshake_checked or None)
     handshake = (
@@ -268,10 +263,6 @@ _SHARED_DEVICE_KEYS = {"group", "gpu_uuid", "device_allowance", "gpu_memory_util
 
 
 def read_engine_spec(raw: object, label: str = "engine", *, strict: bool = True) -> EngineSpec:
-    """Read one engine entry as the fleet file holds it. Raise ValueError naming each problem.
-
-    With `strict` false, the reader ignores keys that this release does not know.
-    """
     problems: list[str] = []
     spec = _read_engine(problems, label, raw, strict=strict)
     if problems or spec is None:
@@ -423,7 +414,6 @@ def _contract_connector(engine_raw: dict[str, Any]) -> str:
 
 
 def _reject_constant(name: str) -> NoReturn:
-    # Fleet values must be finite. NaN passes every range comparison.
     raise ValueError(f"non-finite JSON constant {name}")
 
 
@@ -508,7 +498,6 @@ _NESTED_SECTIONS = {
     "controller.reactive": ("controller", "reactive", _REACTIVE_KEYS),
     "recovery.health": ("recovery", "health", _HEALTH_KEYS),
 }
-# The prefix a FleetConfig field carries that its key in the section does not.
 _FIELD_PREFIX = {
     "controller.reactive": "reactive_",
     "recovery.health": "health_",
@@ -545,7 +534,6 @@ _CONTRACT_READS: dict[str, Reader] = {
     "transfer_mode": _read_str,
     "speculative_config": _read_str,
 }
-# Read before the profile, hardware and contract sections, so their problems come first.
 _EARLY_FLEET_FIELDS: tuple[tuple[str, str, Reader], ...] = (
     ("advisory", "controller", _read_bool),
     ("min_prefill", "controller", _read_int),

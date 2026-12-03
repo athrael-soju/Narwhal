@@ -1,5 +1,3 @@
-"""Rate-independent demand history with counted, conservative overflow cohorts."""
-
 from __future__ import annotations
 
 import math
@@ -12,8 +10,6 @@ T = TypeVar("T", bound=Hashable)
 
 @dataclass
 class Cohort(Generic[T]):
-    """Identical observations, or a conservative envelope after shape overflow."""
-
     value: T
     first: float
     last: float
@@ -23,11 +19,6 @@ class Cohort(Generic[T]):
 
 
 class DemandWindow(Generic[T]):
-    """Retain at most `max_shapes + 1` cohorts per fixed time bucket.
-
-    Extra shapes merge into one overflow cohort through `merge`, keeping every count.
-    """
-
     def __init__(
         self,
         clock: Callable[[], float],
@@ -53,7 +44,6 @@ class DemandWindow(Generic[T]):
         self._head = math.floor(clock() / bucket_s)
 
     def prune(self, now: float | None = None) -> None:
-        """Drop buckets older than `retained_s` before `now`."""
         index = math.floor((self._clock() if now is None else now) / self.bucket_s)
         if index <= self._head:
             return
@@ -64,7 +54,6 @@ class DemandWindow(Generic[T]):
             self._overflow.pop(old, None)
 
     def add(self, value: T, *, at: float | None = None) -> Cohort[T] | None:
-        """Count an observation; return its cohort, or None when older than retention."""
         now = self._clock()
         seen = now if at is None else at
         self.prune(max(now, seen))
@@ -90,10 +79,6 @@ class DemandWindow(Generic[T]):
         return row
 
     def replace(self, row: Cohort[T] | None, value: T, *, at: float) -> Cohort[T] | None:
-        """Move one retained observation to `value`; return the cohort now holding it.
-
-        Removing an observation at a cohort's last timestamp makes that timestamp uncertain.
-        """
         self.prune()
         index = math.floor(at / self.bucket_s)
         bucket = self._buckets.get(index)
@@ -115,7 +100,6 @@ class DemandWindow(Generic[T]):
         return self.add(value, at=at)
 
     def rows(self, since: float | None = None) -> Iterator[Cohort[T]]:
-        """Yield cohorts whose last observation is at or after `since`."""
         self.prune()
         cutoff = self._clock() - self.retained_s if since is None else since
         for index, bucket in self._buckets.items():
@@ -127,15 +111,9 @@ class DemandWindow(Generic[T]):
                 yield overflow
 
     def count(self, since: float | None = None) -> int:
-        """Count observations, including all coalesced shapes."""
         return sum(row.count for row in self.rows(since))
 
     def evidence(self, since: float) -> tuple[int, float | None]:
-        """Return guaranteed post-cutoff count and oldest guaranteed timestamp.
-
-        A cohort straddling the cutoff contributes one observation when its
-        last timestamp is certain. Later cohorts contribute their full count.
-        """
         count = 0
         oldest: float | None = None
         for row in self.rows(since):
@@ -148,12 +126,10 @@ class DemandWindow(Generic[T]):
         return count, oldest
 
     def clear(self) -> None:
-        """Discard observations without changing the window configuration."""
         self._buckets.clear()
         self._overflow.clear()
 
     def summary(self) -> dict[str, int | float]:
-        """Return storage bounds, cell use and overflow counts."""
         rows = list(self.rows())
         return {
             "bucket_s": self.bucket_s,
@@ -166,7 +142,6 @@ class DemandWindow(Generic[T]):
 
 
 def weighted_median(values: list[tuple[float, int]]) -> float:
-    """Compute the ordinary median of counted values without expanding them."""
     count = sum(weight for _, weight in values)
     if not count:
         raise ValueError("median requires observations")

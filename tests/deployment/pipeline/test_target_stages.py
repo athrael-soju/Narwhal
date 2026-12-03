@@ -1,5 +1,3 @@
-"""Test the stage computations shared by the deploy targets."""
-
 from __future__ import annotations
 
 import json
@@ -49,13 +47,11 @@ LIMITS = StageGraph(
 
 
 def write_json(path, value):
-    """Write `value` as JSON, creating parent directories."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value))
 
 
 def limits_runner(directory, calibrate, limits=None):
-    """Build a runner over profile, calibrate and fleet-limits."""
 
     def profile(context):
         write_json(context.directory / "host" / "profiles.json", {"profiles": []})
@@ -163,7 +159,6 @@ def test_calibration_base_skips_an_attempt_of_another_fleet(tmp_path):
 
 
 def calibrated(candidate):
-    """Build a calibrate action with a `candidate` deadline."""
 
     def calibrate(context):
         host = context.directory / "host"
@@ -200,7 +195,6 @@ def test_limits_fleet_refuses_a_calibration_without_a_candidate_deadline(tmp_pat
 
 
 def attestation(path, launch):
-    """Write an attestation with the default contract."""
     fields = {**EngineContract().fields(), "engine_version": "1.0", "connector": "NixlConnector"}
     body = {"contract": fields, "sources": dict.fromkeys(fields, "test")}
     write_json(path, versioned(ATTESTATION, {**body, **({"launch": launch} if launch else {})}))

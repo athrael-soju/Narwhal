@@ -1,5 +1,3 @@
-"""Fleet requests: `narwhal fleet` on a Kubernetes fleet."""
-
 from __future__ import annotations
 
 import json
@@ -23,14 +21,11 @@ RESULT_MAX_BYTES = 32 * 1024
 ERROR_MAX_BYTES = 1024
 REQUEST_INTERVAL_SECONDS = 5.0
 RUNNING = "a fleet request is running; retry"
-# The longest drain deadline the router takes, as a request carries it.
 MAX_DEADLINE_SECONDS = 86400.0
 
 
 @dataclass(frozen=True)
 class Request:
-    """One fleet request."""
-
     nonce: str
     verb: str
     engines: tuple[str, ...] = ()
@@ -57,7 +52,6 @@ class Request:
 
     @classmethod
     def parse(cls, text: object) -> Request:
-        """Return the request an annotation holds, or raise ValueError for one that is refused."""
         if not isinstance(text, str) or len(text.encode()) > REQUEST_MAX_BYTES:
             raise ValueError(f"{FLEET_REQUEST} must be JSON of at most {REQUEST_MAX_BYTES} bytes")
         try:
@@ -84,7 +78,6 @@ class Request:
 
 
 def check(verb: str, engines: Sequence[Any], deadline_s: float | None) -> list[str]:
-    """Every problem of a request's verb, engines and drain deadline."""
     problems = []
     if verb not in VERBS:
         problems.append(f"verb must be one of {', '.join(VERBS)}, not {verb!r}")
@@ -108,12 +101,10 @@ def check(verb: str, engines: Sequence[Any], deadline_s: float | None) -> list[s
 
 
 def in_flight(answer: Mapping[str, Any]) -> bool:
-    """Whether an answer names a request the controller still runs."""
     return "result" not in answer and not answer.get("error")
 
 
 def kept(answers: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Return the newest `KEPT_ANSWERS` answers, keeping an answer in flight until last."""
     found = [dict(answer) for answer in answers]
     while len(found) > KEPT_ANSWERS:
         index = next((n for n, answer in enumerate(found) if not in_flight(answer)), 0)
@@ -122,7 +113,6 @@ def kept(answers: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 
 def answer(request: Request, document: Mapping[str, Any], job: str) -> dict[str, Any]:
-    """Return the answer that carries a request's result document, or why it is too large."""
     text = json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False)
     found: dict[str, Any] = {"nonce": request.nonce, "verb": request.verb, "job": job}
     if len(text.encode()) > RESULT_MAX_BYTES:
@@ -135,6 +125,5 @@ def answer(request: Request, document: Mapping[str, Any], job: str) -> dict[str,
 
 
 def refused(nonce: str, verb: str, message: str) -> dict[str, Any]:
-    """Return the answer to a request the controller did not run."""
     found = {"nonce": nonce, "error": message[:ERROR_MAX_BYTES]}
     return {**found, "verb": verb} if verb in VERBS else found

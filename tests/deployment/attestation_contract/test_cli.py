@@ -1,5 +1,3 @@
-"""Test the `narwhal-attest` evidence commands on refused launches."""
-
 from __future__ import annotations
 
 import pytest

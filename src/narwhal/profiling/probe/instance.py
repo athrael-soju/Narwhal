@@ -62,12 +62,6 @@ async def _require_cold(
 
 
 def covered_decode_requests(decode: list[tuple[float, float, float]]) -> float:
-    """Return the cohort of the measured decode cell that held the most KV tokens.
-
-    The profile's request and KV bounds then meet at a measured cell. A larger cohort measured
-    only at shorter inputs would otherwise claim coverage of requests and KV tokens that no
-    cell held together.
-    """
     return max(decode, key=lambda row: (row[1], row[0]))[0]
 
 
@@ -94,7 +88,6 @@ async def profile_instance(
     s = sweep or Sweep()
     print(f"  {iid}")
     if s.warmup_requests:
-        # Kernels an engine builds on first use would otherwise slow the sweep's first points.
         warm_input = min(s.prefill_lens)
         if max_model_len is not None:
             warm_input = max(1, min(warm_input, max_model_len - s.decode_tokens - 1))
@@ -234,7 +227,6 @@ async def profile_instance(
             )
             slowdown, max_share = fit_prefill_slowdown(runs)
         except (ValueError, RuntimeError, httpx.HTTPError) as exc:
-            # The engine keeps its profile without the fit, so placement never borrows it.
             print(f"    prefill share left unfitted: {exc}")
             if evidence is not None:
                 evidence["prefill_share"] = {"samples": share_samples, "reason": str(exc)}

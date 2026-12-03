@@ -1,5 +1,3 @@
-"""`narwhal-engine probe`: prove that a checked plan's engine serves over HTTP."""
-
 from __future__ import annotations
 
 import asyncio
@@ -21,13 +19,11 @@ from .plan import launch_headers
 
 SCHEMA = "narwhal.engine-probe"
 RECORD = "probe.json"
-# Seconds per request, including the completion on an engine that just started.
 REQUEST_TIMEOUT_S = 60.0
 COMPLETION = {"prompt": "The sea is", "max_tokens": 32, "temperature": 0}
 
 
 def responses(live: LiveProbe) -> tuple[str, ...]:
-    """Return the response files a probe of an engine with `live` writes, in request order."""
     return (
         "health.txt",
         "version.json",
@@ -44,15 +40,10 @@ def probe(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict:
-    """Probe the engine of the checked plan in `run`, and write the evidence into `out`.
-
-    Returns the probe record that `probe.json` holds once every check passed.
-    """
     if plan.get("backend") == "kubernetes":
         raise ValueError("probe does not apply to a Kubernetes plan; the kubelet starts its pod")
     require_checked(run, plan)
     checked = read_checked(run)
-    # An endpoint answers for whichever process holds its port; bind the probe to the started one.
     try:
         engine = live_identity(run, plan, checked)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -116,7 +107,6 @@ async def _requests(
     ) as client:
         health = _ok(await client.get(f"{base}/health"))
         write_private(out / "health.txt", health.content)
-        # The reader returns only the version: a route such as /server_info carries API keys too.
         try:
             version = await identity.version(client, base)
         except httpx.HTTPStatusError as error:
@@ -163,7 +153,6 @@ async def _requests(
 
 
 def summary(record: Mapping[str, Any]) -> str:
-    """Return the pass line that text output prints."""
     parts = ["health", "version", "model"]
     if "process_start_time_seconds" in record:
         parts.append("process start")

@@ -1,5 +1,3 @@
-"""Load client process that offers one client's share of a rate."""
-
 from __future__ import annotations
 
 import argparse
@@ -19,14 +17,12 @@ from .fleet import MODEL
 
 
 def text_prompt(ids: list[int]) -> str:
-    """Return one letter per token ID."""
     return "".join(chr(ord("a") + i) for i in ids)
 
 
 def client_bodies(
     input_tokens: int, output_tokens: int, requests: int, clients: int, index: int
 ) -> list[tuple[int, dict]]:
-    """Return the sequences and request bodies offered by one client."""
     workload = {
         "schema": 1,
         "kind": "synthetic-token-length",
@@ -76,7 +72,6 @@ async def offer_requests(args: argparse.Namespace, bodies: list[tuple[int, dict]
 
 
 def run_client(args: argparse.Namespace) -> int:
-    """Offer one client's share of a rate at the start time read from stdin."""
     bodies = client_bodies(
         args.input_tokens, args.output_tokens, args.requests, args.clients, args.index
     )
@@ -86,7 +81,6 @@ def run_client(args: argparse.Namespace) -> int:
 def client_argv(
     args: argparse.Namespace, base: str, rate: float, requests: int, index: int, directory: Path
 ) -> list[str]:
-    """Command line of load client `index` for one offered rate against `base`."""
     return [
         args.python,
         "-m",

@@ -1,5 +1,3 @@
-"""Test credential redaction."""
-
 from __future__ import annotations
 
 import pytest
@@ -9,7 +7,6 @@ from narwhal.redaction import REDACTED, Redactor, credential_field, redact_secre
 
 @pytest.fixture
 def redactor(monkeypatch):
-    """Build a redactor with a long and a short environment credential."""
     monkeypatch.setenv("NARWHAL_TEST_TOKEN", "s3cr3t-value")
     monkeypatch.setenv("NARWHAL_TEST_KEY", "ab")
     return Redactor()

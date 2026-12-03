@@ -1,5 +1,3 @@
-"""Test the stage graph rules, rerun expansion and documentation tables."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -26,16 +24,13 @@ GROUP = Relation("group", "H", "G", "the host's group")
 
 
 def stage(name: str, scope: str, after: tuple[str, ...] = (), **fields: object) -> Stage:
-    """Build a stage with a placeholder section and page."""
     return Stage(name, scope, name.title(), f"page.md#{name}", after, **fields)
 
 
 def fact(name: str, kind: str, scope: str, *reruns: Rerun, **fields: object) -> Fact:
-    """Build a fact with placeholder change and digest texts."""
     return Fact(name, kind, scope, f"{name} change", f"{name} digest", reruns, **fields)
 
 
-# a (W) -> b (H, produces made) -> c (G) -> d (W, produces seen)
 BASE_STAGES = (
     stage("a", "W"),
     stage("b", "H", ("a",), produces=("made",)),
@@ -55,17 +50,14 @@ def graph(
     relations: tuple[Relation, ...] = (GROUP,),
     scopes: tuple[Scope, ...] = (W, H, G),
 ) -> StageGraph:
-    """Build the base graph with some parts replaced."""
     return StageGraph(scopes, relations, stages, facts)
 
 
 def with_stage(index: int, **fields: object) -> tuple[Stage, ...]:
-    """Copy the base stages with one stage changed."""
     return tuple(replace(s, **fields) if i == index else s for i, s in enumerate(BASE_STAGES))
 
 
 def with_fact(index: int, **fields: object) -> tuple[Fact, ...]:
-    """Copy the base facts with one fact changed."""
     return tuple(replace(f, **fields) if i == index else f for i, f in enumerate(BASE_FACTS))
 
 
@@ -219,7 +211,6 @@ def test_document_lists_every_part_of_the_graph():
 
 
 def rerun_cells(table: str) -> dict[str, str]:
-    """Collect the Reruns cell of each row, by Change."""
     rows = [line.split(" | ") for line in table.splitlines() if line.endswith(" |")]
     return {row[0].removeprefix("| "): row[-1].removesuffix(" |") for row in rows}
 

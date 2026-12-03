@@ -1,8 +1,3 @@
-"""The live identity of an engine container in a Kubernetes pod.
-
-The service account needs `get` on pods in its own namespace.
-"""
-
 from __future__ import annotations
 
 import json
@@ -25,23 +20,18 @@ SERVICE_ACCOUNT = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 API_SERVER = "https://kubernetes.default.svc"
 API_TIMEOUT_S = 10.0
 ENGINE_CONTAINER = "engine"
-# The kernel's boot time and the kubelet's startedAt have one-second resolution, so two
-# readings of one moment can differ by this many seconds.
 START_TOLERANCE_S = 2.0
 CONTAINER_ID = re.compile(r"([a-z][a-z0-9.-]*)://([0-9a-f]{64})")
 IMAGE_DIGEST = re.compile(r"(?:^|@)(sha256:[0-9a-f]{64})$")
-# A container's runtime ID ends its cgroup path, as `cri-containerd-<id>.scope`, `crio-<id>`,
-# or `<id>` under the cgroupfs driver. crun under the systemd driver on cgroup v2 runs the
-# container's processes in a `container` cgroup below the scope.
 CGROUP_CONTAINER = re.compile(r"(?:^|[/-])([0-9a-f]{64})(?:\.scope)?(?:/container)?$")
 
 
 class PodIdentityError(ValueError):
-    """The pod, its engine container or the engine process does not bind."""
+    pass
 
 
 class EngineNotRunning(PodIdentityError):
-    """The pod's engine container has not started, or has stopped."""
+    pass
 
 
 @dataclass(frozen=True)
@@ -78,7 +68,6 @@ def service_account_namespace() -> str:
 
 
 def read_pod(namespace: str, name: str) -> dict:
-    """Return the pod object through the Kubernetes API, with the service account's token."""
     try:
         token = (SERVICE_ACCOUNT / "token").read_text().strip()
         context = ssl.create_default_context(cafile=str(SERVICE_ACCOUNT / "ca.crt"))
@@ -115,7 +104,6 @@ def read_pod(namespace: str, name: str) -> dict:
 
 
 def container_status(pod: dict, container: str) -> dict:
-    """Return a running container's runtime, ID, image, image digest, start and restarts."""
     name = pod.get("metadata", {}).get("name")
     statuses = [
         status
@@ -151,7 +139,6 @@ def container_status(pod: dict, container: str) -> dict:
 
 
 def cgroup_container(pid: int) -> str | None:
-    """Return the container ID that a process's cgroup path names, if it names one."""
     found = set()
     for line in (PROC / str(pid) / "cgroup").read_text().splitlines():
         match = CGROUP_CONTAINER.search(line.split(":", 2)[-1])
@@ -161,7 +148,6 @@ def cgroup_container(pid: int) -> str | None:
 
 
 def container_process(container_id: str) -> tuple[int, int]:
-    """Return the process ID and start ticks of a container's first process."""
     first = []
     seen = False
     for entry in PROC.iterdir():
@@ -192,7 +178,6 @@ def container_process(container_id: str) -> tuple[int, int]:
 
 
 def process_start(ticks: int) -> float:
-    """Seconds since the epoch of a process start, from its start ticks."""
     return boot_time() + ticks / os.sysconf("SC_CLK_TCK")
 
 
@@ -203,7 +188,6 @@ def read_identity(
     image: str,
     container: str = ENGINE_CONTAINER,
 ) -> PodIdentity:
-    """Return the live identity of `container` in this pod, checked through the API and /proc."""
     pod = read_pod(namespace, pod_name)
     metadata, spec = pod.get("metadata", {}), pod.get("spec", {})
     if metadata.get("uid") != pod_uid:
@@ -236,8 +220,6 @@ def read_identity(
         )
     pid, ticks = container_process(status["container_id"])
     started = process_start(ticks)
-    # The runtime forks the first process before it reports startedAt, so that process starts
-    # at or before it. A later start is a process such as one `kubectl exec` left behind.
     if started > started_at_seconds(status["started_at"]) + START_TOLERANCE_S:
         raise EngineNotRunning(
             f"process {pid} of the {container} container started at {started}, after the "
@@ -259,7 +241,6 @@ def read_identity(
 
 
 def live_process(container_id: str, pid: int, ticks: int) -> float:
-    """Return the start of process `pid` while it runs as the first process of the container."""
     try:
         found = processes.stat(pid, PROC)
         bound = cgroup_container(pid) == container_id
@@ -271,6 +252,5 @@ def live_process(container_id: str, pid: int, ticks: int) -> float:
 
 
 def pod_clock(container_id: str) -> Callable[[], float]:
-    """Return the clock of a container's first process, found in this process namespace now."""
     pid, ticks = container_process(container_id)
     return lambda: live_process(container_id, pid, ticks)

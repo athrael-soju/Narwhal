@@ -1,5 +1,3 @@
-"""Shared fixtures for the backend tests."""
-
 from __future__ import annotations
 
 import copy
@@ -40,19 +38,16 @@ RUNTIMES: dict[str, dict[str, Any]] = {
 
 @pytest.fixture
 def runtime() -> Callable[..., dict[str, Any]]:
-    """Build the smallest valid runtime record of a backend."""
     return lambda backend, **fields: {**copy.deepcopy(RUNTIMES[backend]), **fields}
 
 
 @pytest.fixture
 def setting() -> Callable[[Mapping[str, str]], Callable[[str, str], str]]:
-    """Turn launch policy values into a discovery `setting` lookup."""
     return lambda values: lambda name, default: values.get(name, default)
 
 
 @pytest.fixture
 def engine_client() -> Callable[..., httpx.AsyncClient]:
-    """Build an async engine client served from a route table."""
 
     def build(routes: Mapping[str, Any], seen: list | None = None, **options: Any):
         def handle(request: httpx.Request) -> httpx.Response:
@@ -71,8 +66,6 @@ def engine_client() -> Callable[..., httpx.AsyncClient]:
 
 
 class FakeCalls:
-    """Record the engine calls of a staged handoff and answer them."""
-
     def __init__(self, props: dict[str, Any]) -> None:
         self.props = props
         self.gets: list[tuple[str, str]] = []
@@ -94,13 +87,11 @@ class FakeCalls:
 
 @pytest.fixture
 def engine_calls() -> FakeCalls:
-    """Engine calls to a llama.cpp server with two slots."""
     return FakeCalls({"total_slots": 2})
 
 
 @pytest.fixture
 def launch_dir(tmp_path: Path) -> Callable[..., tuple[Path, dict[str, Any]]]:
-    """Write a launch plan and its runtime check into a run directory."""
 
     def write(plan: dict[str, Any], **checked: Any) -> tuple[Path, dict[str, Any]]:
         run = tmp_path / "run"
@@ -116,7 +107,6 @@ def launch_dir(tmp_path: Path) -> Callable[..., tuple[Path, dict[str, Any]]]:
 
 @pytest.fixture
 def distribution(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str, str], Path]:
-    """Install package metadata on the import path."""
     site = tmp_path / "site"
     site.mkdir()
     monkeypatch.syspath_prepend(str(site))

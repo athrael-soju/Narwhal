@@ -15,15 +15,14 @@ from narwhal import processes
 
 log = logging.getLogger("narwhal.host")
 BOOT_ID = processes.BOOT_ID
-# Holds one directory for each user, mode 0700, checked for its owner before every use.
-BOOT_RECORDS = Path("/tmp")  # noqa: S108 - see the comment above
+BOOT_RECORDS = Path("/tmp")  # noqa: S108
 DRAFT_SECONDS = 60.0
 _warned = False
 _STARTED_AT = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?Z")
 
 
 def container_start(container: str) -> float:
-    result = subprocess.run(  # noqa: S603 - fixed executable and argv, no shell
+    result = subprocess.run(  # noqa: S603
         ["docker", "inspect", "--format", "{{.State.Running}} {{.State.StartedAt}}", container],  # noqa: S607
         capture_output=True,
         text=True,
@@ -37,7 +36,6 @@ def container_start(container: str) -> float:
 
 
 def started_at_seconds(started: str) -> float:
-    """Seconds since the epoch of a container's `State.StartedAt`."""
     match = _STARTED_AT.fullmatch(started)
     if match is None:
         raise ValueError(f"container start {started!r} is not a UTC RFC 3339 time")
@@ -54,7 +52,6 @@ def _reported_boot_time() -> int:
 
 
 def _records() -> int:
-    """Open this user's record directory, creating it. Raise an error when others can reach it."""
     path = BOOT_RECORDS / f"narwhal-{os.geteuid()}"
     with contextlib.suppress(FileExistsError):
         os.mkdir(path, 0o700)
@@ -92,7 +89,6 @@ def _record(directory: int, name: str, reported: int) -> None:
         stream.write(str(reported))
     try:
         try:
-            # A link fails when another reader recorded the boot first, and that record wins.
             os.link(draft, name, src_dir_fd=directory, dst_dir_fd=directory)
         except FileExistsError:
             if _recorded(directory, name) is None:
@@ -105,7 +101,6 @@ def _record(directory: int, name: str, reported: int) -> None:
 
 
 def boot_time() -> int:
-    """Return the host's boot time as first read by one of this user's processes in this boot."""
     reported = _reported_boot_time()
     try:
         name = f"boot-{processes.boot_id(BOOT_ID)}"

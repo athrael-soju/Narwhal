@@ -1,5 +1,3 @@
-"""Time limits, interruption and failures of the commands a stage runs, on any target."""
-
 from __future__ import annotations
 
 import math
@@ -13,7 +11,6 @@ from typing import TYPE_CHECKING, Protocol
 if TYPE_CHECKING:
     from ..spec.hosts import Host
 
-# NARWHAL_STAGE_<STAGE>_TIMEOUT_SECONDS and NARWHAL_STAGE_TIMEOUT_SECONDS override these seconds.
 STAGE_LIMITS = {
     "access": 60.0,
     "model": 21600.0,
@@ -46,12 +43,10 @@ STAGE_LIMITS = {
     "down": 300.0,
     "deployment-status": 60.0,
 }
-# `timeout` reads a zero duration as no limit, and `bounded` passes milliseconds.
 MIN_STAGE_LIMIT_S = 0.001
 
 
 def stage_limit(env: Mapping[str, str], stage: str) -> float:
-    """Return the seconds one remote command of `stage` may run."""
     default = STAGE_LIMITS[stage]
     for name in (
         "NARWHAL_STAGE_" + re.sub(r"[^A-Z0-9]", "_", stage.upper()) + "_TIMEOUT_SECONDS",
@@ -69,8 +64,6 @@ def stage_limit(env: Mapping[str, str], stage: str) -> float:
 
 
 class RemoteError(RuntimeError):
-    """A remote command failed on the named host."""
-
     def __init__(self, host: str, stage: str, operation: str, log: Path, cause: str = ""):
         self.stage = stage
         self.context = {"host": host, "operation": operation, "log": str(log)}
@@ -78,8 +71,6 @@ class RemoteError(RuntimeError):
 
 
 class RemoteTimeout(TimeoutError):
-    """A remote command exceeded its stage's time limit on the named host."""
-
     def __init__(self, host: str, stage: str, operation: str, log: Path, limit: float):
         self.stage = stage
         self.context = {
@@ -94,15 +85,10 @@ class RemoteTimeout(TimeoutError):
 
 
 class CommandCancelled(KeyboardInterrupt):
-    """Another thread interrupted this thread's host command through its `Interruption`."""
+    pass
 
 
 class Interruption:
-    """A handle that lets another thread interrupt the host commands one thread runs.
-
-    A thread runs its commands under `interruptible(interruption)`.
-    """
-
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._pending = False
@@ -116,7 +102,6 @@ class Interruption:
             self._hit |= self._running
 
     def _take(self) -> bool:
-        """Whether an interruption waits for the next command, which takes it."""
         with self._lock:
             pending, self._pending = self._pending, False
             return pending
@@ -129,7 +114,6 @@ class Interruption:
                 self._hit.add(token)
 
     def _interrupted(self, token: str) -> bool:
-        """Return whether an interruption reached the command `token` names."""
         with self._lock:
             if token in self._hit:
                 self._hit.discard(token)
@@ -148,14 +132,12 @@ _THREAD = threading.local()
 
 
 def current_interruption() -> Interruption | None:
-    """Return the `Interruption` this thread's host commands run under, if any."""
     found: Interruption | None = getattr(_THREAD, "interruption", None)
     return found
 
 
 @contextmanager
 def interruptible(interruption: Interruption | None) -> Iterator[None]:
-    """Run this thread's host commands under `interruption` until the block ends."""
     previous = current_interruption()
     _THREAD.interruption = interruption
     try:
@@ -165,8 +147,6 @@ def interruptible(interruption: Interruption | None) -> Iterator[None]:
 
 
 class Shell(Protocol):
-    """Runs a stage's script on a host: over SSH, in the host's image or in a Kubernetes Job."""
-
     def run(
         self,
         host: Host,
@@ -176,6 +156,4 @@ class Shell(Protocol):
         *,
         payload: Path | None = None,
         reason: str | None = None,
-    ) -> str:
-        """Run `script` on `host` within its stage's time limit and return its output."""
-        ...
+    ) -> str: ...

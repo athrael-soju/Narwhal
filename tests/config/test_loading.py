@@ -1,5 +1,3 @@
-"""Test loading fleet files: format, header, layout, value types and engines."""
-
 from __future__ import annotations
 
 import hashlib
@@ -15,7 +13,6 @@ from narwhal.types import Role
 
 EXAMPLE = Path(__file__).parents[2] / "config" / "fleet.example.json"
 
-# Objects in the fleet layout, as dotted paths into `complete_fleet`. "" is the top level.
 SECTIONS = [
     *["", "slo", "controller", "controller.thresholds", "controller.reactive", "serving"],
     *["engine", "recovery", "recovery.health", "profiles", "hardware", "engine_contract"],
@@ -25,7 +22,6 @@ OPTIONAL = [section for section in SECTIONS if section not in ("", "slo", "engin
 
 
 def label(dotted: str) -> str:
-    """Name a dotted fleet path the way errors do, such as `engines[0].url`."""
     return re.sub(r"\.(\d+)", r"[\1]", dotted)
 
 

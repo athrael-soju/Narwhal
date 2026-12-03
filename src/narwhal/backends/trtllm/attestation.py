@@ -14,12 +14,10 @@ from .identity import SERVER_INFO_PATH, VERSION_PATH
 from .plan import CONFIG_FILE
 
 SERVER_FIELDS = ("tokens_per_block", "max_batch_size", "kv_cache_hash_algo")
-# Flags whose values change per launch. A native launch's config path names its run directory.
 LAUNCH_VARYING_FLAGS = frozenset(("--host", "--port", "--served_model_name", "--config"))
 
 
 def server_fields(client: httpx.Client, base: str, checked: dict) -> dict[str, Any]:
-    """Return the `/version` and `/server_info` fields that the evidence records."""
     version = client.get(f"{base}{VERSION_PATH}")
     version.raise_for_status()
     info = client.get(f"{base}{SERVER_INFO_PATH}")
@@ -34,7 +32,6 @@ def server_fields(client: httpx.Client, base: str, checked: dict) -> dict[str, A
 
 
 def capture_server(run: Path, out: Path) -> Path:
-    """Capture the live engine's server evidence of the launch in `run` into `out`."""
     return evidence.capture_server(run, out, server_fields)
 
 

@@ -1,5 +1,3 @@
-"""Test the router witness lease against an in-process witness."""
-
 from __future__ import annotations
 
 import httpx
@@ -22,13 +20,11 @@ MARGIN = 1.0
 
 @pytest.fixture
 def gate(token, wall) -> Gate:
-    """Build a witness gate on the manual wall clock."""
     return Gate(token, wall_clock=wall)
 
 
 @pytest.fixture
 def make_witness_lease(witness, gate, witness_transport, token, clock, wall):
-    """Build router witness leases on the manual clocks."""
 
     def make(holder="router-a:1", transport=None, **options) -> WitnessLease:
         return WitnessLease(
@@ -47,8 +43,6 @@ def make_witness_lease(witness, gate, witness_transport, token, clock, wall):
 
 
 class Switch(httpx.BaseTransport):
-    """Forward to `inner`, or refuse connections while `down` is set."""
-
     def __init__(self, inner: httpx.BaseTransport) -> None:
         self.inner = inner
         self.down = False

@@ -1,5 +1,3 @@
-"""Test the SGLang KV handoff measurement tool."""
-
 from __future__ import annotations
 
 import argparse
@@ -59,8 +57,6 @@ def arguments(tmp_path, **options):
 
 
 class Engines:
-    """Answer the tool's engine calls and record each completion body."""
-
     def __init__(self, before, after):
         self.snapshots = [before.encode(), after.encode()]
         self.completions = []

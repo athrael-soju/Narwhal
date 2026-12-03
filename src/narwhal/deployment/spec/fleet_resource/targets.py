@@ -1,5 +1,3 @@
-"""The schema's SSH and local target sections."""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -202,8 +200,6 @@ SSH = object_field(
 )
 
 
-# One workstation: `narwhal deploy --target local` reads spec.local. The CRD does not hold it,
-# because no cluster runs a workstation's fleet. That target checks `LOCAL_SPEC`.
 LOCAL = object_field(
     "A fleet on one workstation, from a dev template that pins the model, the runtime, the "
     "memory budget and the ports. Each field but template overrides the template",

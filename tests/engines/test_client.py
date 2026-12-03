@@ -1,5 +1,3 @@
-"""Test the engine client legs, token counts, health checks and probes."""
-
 from __future__ import annotations
 
 import json
@@ -38,17 +36,14 @@ PARAMS = {"remote_engine_id": "p0", "remote_block_ids": [1, 2]}
 
 
 def handoff(producer: str = "http://p0:8000") -> PrefillResult:
-    """Build a NIXL prefill result from `producer`."""
     return PrefillResult("nixl", producer, "/v1/completions", None, json.dumps(PARAMS))
 
 
 async def events(stream) -> list[Any]:
-    """Collect the event data of a decode stream."""
     return [event.data or event.line async for batch in stream for event in batch]
 
 
 def is_stream(sent) -> bool:
-    """Match a decode leg request."""
     return sent.body.get("stream") is True
 
 
@@ -305,7 +300,6 @@ async def test_a_concurrent_prefill_failure_fails_the_decode_with_its_error(make
 
 
 def completions(prefill: httpx.Response, decode: bytes) -> httpx.MockTransport:
-    """Answer the prefill and decode legs of an inference probe."""
 
     def answer(request: httpx.Request) -> httpx.Response:
         if json.loads(request.content)["stream"]:
@@ -407,8 +401,6 @@ async def test_an_untrusted_engine_receives_no_key(make_client, engine):
 
 
 class SlotConnector(NixlConnector):
-    """Claim an engine slot for each leg and record each release."""
-
     staged: ClassVar[bool] = True
 
     def __init__(self) -> None:

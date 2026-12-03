@@ -1,5 +1,3 @@
-"""Write the reference fleets in `deploy/layouts` that the deploy pages link to."""
-
 from __future__ import annotations
 
 import argparse
@@ -19,6 +17,8 @@ from typing import Any
 from unittest.mock import patch
 
 import yaml
+
+DESCRIPTION = "Write the reference fleets in `deploy/layouts` that the deploy pages link to."
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -165,7 +165,6 @@ def release() -> deploy_init.Release:
 
 
 def initialize(layout: Layout) -> str:
-    """Run `narwhal deploy init` as the SSH page does and return the fleet it wrote."""
     if layout.kubernetes:
         raise ValueError(f"{layout.name} is a Kubernetes layout, which init does not write")
 
@@ -273,7 +272,6 @@ def document(layout: Layout, name: str = FLEET) -> dict[str, Any]:
 
 
 def replace(item: dict[str, Any], settings: Mapping[str, Any]) -> dict[str, Any]:
-    """Return `item` with each dotted path of `settings` replaced."""
     found = json.loads(json.dumps(item))
     for dotted, value in settings.items():
         parts: list[Any] = []
@@ -308,7 +306,7 @@ def write(directory: Path = DIRECTORY) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    argparse.ArgumentParser(description=__doc__).parse_args(argv)
+    argparse.ArgumentParser(description=DESCRIPTION).parse_args(argv)
     write()
     return 0
 

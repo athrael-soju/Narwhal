@@ -1,5 +1,3 @@
-"""Fixtures for the fleet tests."""
-
 from __future__ import annotations
 
 import functools
@@ -18,7 +16,6 @@ from narwhal.fleet.routers import RouterClient
 HOLDER = "http://r0:8000"
 STANDBY = "http://r1:8000"
 TOKEN = "a" * 64
-# The body that a router without the lease returns for a fleet read.
 REFUSAL = {
     "error": {
         "message": "this router does not control the fleet",
@@ -30,8 +27,6 @@ REFUSAL = {
 
 
 class Fleet:
-    """Answer each request as the router pair of one fleet and record each action in `sent`."""
-
     def __init__(self) -> None:
         self.urls = [HOLDER, STANDBY]
         self.holder: str | None = HOLDER
@@ -55,19 +50,16 @@ class Fleet:
         }
 
     def set(self, iid: str, **record: Any) -> None:
-        """Set the lifecycle record of engine `iid` and make it a member."""
         self.lifecycle["engines"][iid] = record
         if all(entry["iid"] != iid for entry in self.membership["engines"]):
             self.membership["engines"].append({"iid": iid, "role": "decode"})
 
     def wave(self, *members: str, state: str = "drained") -> None:
-        """Start a whole-wave restart of `members` with each member in `state`."""
         self.lifecycle["wave"] = {"id": "w1", "active": True}
         for iid in members:
             self.set(iid, state=state, wave_id="w1")
 
     def handle(self, request: httpx.Request) -> httpx.Response:
-        """Answer `request` as the router at its origin."""
         origin = f"{request.url.scheme}://{request.url.netloc.decode()}"
         path = request.url.path
         if origin in self.down:
@@ -106,7 +98,6 @@ class Fleet:
         return httpx.Response(200, json={})
 
     def client(self, *urls: str) -> RouterClient:
-        """Client for `urls`, or for both routers by default."""
         return RouterClient(
             urls or self.urls, timeout_s=1.0, transport=httpx.MockTransport(self.handle), retry_s=0
         )
@@ -114,19 +105,16 @@ class Fleet:
 
 @pytest.fixture
 def fleet() -> Fleet:
-    """Fleet of two active engines matching the fleet file."""
     return Fleet()
 
 
 @pytest.fixture
 def client(fleet: Fleet) -> RouterClient:
-    """Client for both routers of `fleet`."""
     return fleet.client()
 
 
 @pytest.fixture
 def configured() -> list[dict[str, Any]]:
-    """Engines from the fleet file of `fleet`."""
     return [
         {"iid": "p0", "url": "http://p0:8000", "role": "prefill"},
         {"iid": "d0", "url": "http://d0:8000", "role": "decode"},
@@ -137,7 +125,6 @@ def configured() -> list[dict[str, Any]]:
 def narwhal_fleet(
     fleet: Fleet, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> Callable[..., int]:
-    """Run `narwhal fleet` against both routers of `fleet` in `tmp_path`."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("NARWHAL_ROUTER_TOKEN", raising=False)
     transport = httpx.MockTransport(fleet.handle)

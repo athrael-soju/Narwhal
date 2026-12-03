@@ -1,5 +1,3 @@
-"""`narwhal-check --calibrate-first-token`: measure directed first-token groups."""
-
 from __future__ import annotations
 
 import asyncio
@@ -268,8 +266,6 @@ class _Lockstep:
                     if first is None and any(
                         sse_token_bearing(event, self.dialect) for event in batch
                     ):
-                        # A concurrent prefill leg ends after the decode leg starts; the
-                        # router's deadline runs from whichever came later.
                         first = time.monotonic() - max(began, handoff.prefilled_at or began)
                         attempt.row["first_token_seconds"] = first
                 if first is None:
@@ -302,7 +298,6 @@ def reusable_groups(
     samples_per_group: int,
     generations: Mapping[str, str],
 ) -> dict[Group, tuple[list[dict[str, Any]], float]]:
-    """Return the groups of `base` that the run keeps, with their attempts and capture time."""
     if base.get("schema") != SCHEMA or base.get("schema_version") != 1:
         raise ValueError("calibration base has an unknown schema or version")
     contract = cfg.engine_contract.fingerprint() if cfg.engine_contract else None
@@ -355,10 +350,6 @@ async def calibrate(
     router_url: str | None = None,
     pairs_with: str | None = None,
 ) -> int:
-    """Measure the directed first-token groups that `base` does not supply and write `out`.
-
-    With `router_url`, refuse to measure an engine that the active router has not drained.
-    """
     activity = activity or ToolActivity("calibration")
     if not input_tokens or any(value < 1 for value in input_tokens):
         raise ValueError("--input-tokens requires positive token counts")
@@ -487,7 +478,6 @@ async def calibrate(
                     else {}
                 )
                 if switcher.engine_held:
-                    # A serving member keeps the role its router sets, so restore measured ones.
                     roles = await current_roles(
                         switcher,
                         sizing,

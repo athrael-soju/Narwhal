@@ -1,5 +1,3 @@
-"""Test owner-only file writes and SHA-256 file digests."""
-
 from __future__ import annotations
 
 import hashlib
@@ -12,7 +10,6 @@ from narwhal.files import digest, regular_file_digest, replace_private, write_on
 
 
 def mode(path):
-    """Read the permission bits of `path`."""
     return stat.S_IMODE(path.stat().st_mode)
 
 

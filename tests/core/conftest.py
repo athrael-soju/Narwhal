@@ -1,5 +1,3 @@
-"""Fixtures for the top-level module tests."""
-
 from __future__ import annotations
 
 import json
@@ -20,7 +18,6 @@ Run = Callable[..., tuple[int, dict[str, Any], str]]
 
 @pytest.fixture
 def run_json(capsys: pytest.CaptureFixture[str]) -> Run:
-    """Run a command callback with `--format json` and parse its result."""
 
     def run(
         callback: Callable[[list[str]], int], argv: list[str] | None = None, **options: Any
@@ -35,7 +32,6 @@ def run_json(capsys: pytest.CaptureFixture[str]) -> Run:
 
 @pytest.fixture
 def fleet_file(tmp_path: Path) -> Path:
-    """Write a valid six-engine fleet with a 4-connection pool."""
     document = json.loads((DATA / "fleet.json").read_text())
     document["serving"] = {"max_connections": 4}
     path = tmp_path / "fleet.json"
@@ -45,14 +41,12 @@ def fleet_file(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def router_token(monkeypatch: pytest.MonkeyPatch) -> str:
-    """Set a valid router control token."""
     monkeypatch.setenv("NARWHAL_ROUTER_TOKEN", SHORTEST_ROUTER_TOKEN)
     return SHORTEST_ROUTER_TOKEN
 
 
 @pytest.fixture
 def no_distribution(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Hide every installed distribution from the package metadata."""
 
     def missing(name: str) -> None:
         raise metadata.PackageNotFoundError(name)

@@ -1,5 +1,3 @@
-"""Write llms.txt from the site navigation and page descriptions."""
-
 from pathlib import Path
 
 from mkdocs.config.defaults import MkDocsConfig
@@ -11,7 +9,6 @@ _nav: list[Navigation] = []
 
 
 def on_nav(nav: Navigation, config: MkDocsConfig, files: Files) -> Navigation:
-    """Keep the navigation for the post-build step."""
     _nav[:] = [nav]
     return nav
 
@@ -39,7 +36,6 @@ def _sections(title: str, items: list, site_url: str) -> list[tuple[str, list[st
 
 
 def on_post_build(config: MkDocsConfig) -> None:
-    """Write llms.txt at the site root."""
     site_url = config.site_url or ""
     lines = [f"# {config.site_name}", "", f"> {config.site_description}", ""]
     for title, entries in _sections(config.site_name, _nav[0].items, site_url):

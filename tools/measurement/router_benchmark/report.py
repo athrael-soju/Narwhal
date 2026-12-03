@@ -1,5 +1,3 @@
-"""Rate rows, stop conditions and the benchmark point of one run."""
-
 from __future__ import annotations
 
 import json
@@ -41,7 +39,6 @@ def rejection_reason(row: dict) -> str:
 
 
 def client_totals(rate: float, offered: int, rows: list[dict]) -> dict:
-    """Return the rate's completions and relayed frames, and their rates over the clients' span."""
     completed = sum(row["outcome"] == "completed" for row in rows)
     relayed = sum(row["token_events"] for row in rows)
     starts = [row["scheduled_mono"] + row["schedule_lag_s"] for row in rows]
@@ -60,14 +57,12 @@ def client_totals(rate: float, offered: int, rows: list[dict]) -> dict:
 
 
 def loop_busy_share(first: dict, last: dict, window_s: float) -> float | None:
-    """Return the router's event-loop busy share between two metric samples, when it reports it."""
     if BUSY_METRIC in first and BUSY_METRIC in last:
         return (last[BUSY_METRIC] - first[BUSY_METRIC]) / window_s
     return None
 
 
 def highest_clean(rows: list[dict], fields: tuple[str, ...]) -> dict | None:
-    """Return `fields` of the highest offered rate without saturation rejections."""
     clean = [row for row in rows if row["saturation_rejections"] == 0]
     if not clean:
         return None
@@ -83,7 +78,6 @@ def rate_row(
     allocation: Allocation,
     roles: dict[str, str],
 ) -> dict:
-    """Compute one report row from client rows and the rate's samples."""
     before, t0, t1, after = (samples[key] for key in ("before", "t0", "t1", "after"))
     totals = client_totals(rate, offered, rows)
     completed = [row for row in rows if row["outcome"] == "completed"]
@@ -202,5 +196,4 @@ def stop_reason(row: dict, client_failed: bool) -> str | None:
 
 
 def select_point(rows: list[dict]) -> dict | None:
-    """Return the highest offered rate without saturation rejections."""
     return highest_clean(rows, POINT_FIELDS)

@@ -1,5 +1,3 @@
-"""Collect bounded router snapshots and selected artifacts into a private directory."""
-
 from __future__ import annotations
 
 import argparse
@@ -58,8 +56,6 @@ def _now() -> str:
 
 
 class Redactor(redaction.Redactor):
-    """Remove credentials, and request content unless it is included, from exported sources."""
-
     every_env_reference = True
     every_field_type = True
 
@@ -68,7 +64,6 @@ class Redactor(redaction.Redactor):
         self.include_request_content = include_request_content
 
     def text(self, value: str, extra: Iterable[str] = ()) -> str:
-        """Scrub text, which ends at its first labelled credential or request field."""
         if match := _SENSITIVE_TEXT.search(value):
             value = value[: match.start()] + redaction.REDACTED
         if not self.include_request_content and (match := _REQUEST_TEXT.search(value)):
@@ -76,7 +71,6 @@ class Redactor(redaction.Redactor):
         return _BASIC.sub(r"\1" + redaction.REDACTED, super().text(value, extra))
 
     def value(self, value: Any, keep: Callable[[str, str], bool] | None = None) -> Any:
-        """Scrub structured fields and request bodies under the selected inclusion policy."""
         if isinstance(value, dict) and not self.include_request_content:
             value = {
                 key: redaction.REDACTED
@@ -87,7 +81,6 @@ class Redactor(redaction.Redactor):
         return super().value(value, keep)
 
     def body(self, data: bytes) -> bytes:
-        """Redact JSON and JSONL fields, retaining safe prefixes of malformed text."""
         text = data.decode("utf-8", errors="replace")
         try:
             value = json.loads(text)
@@ -111,7 +104,6 @@ class Redactor(redaction.Redactor):
 
 
 def _credential_file(path: Path) -> bool:
-    # `narwhal deploy init` writes a fleet's secrets beside it as `<fleet>-secrets.yaml`.
     return (
         path.stem.endswith("-secrets")
         or path.name == ".env"
@@ -130,7 +122,6 @@ class _Read:
 
 
 def _read(path: Path, maximum: int, deadline: float) -> _Read:
-    # Descriptor-relative resolution keeps symlinks from redirecting reads outside the tree.
     with contextlib.ExitStack() as stack:
         parent = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
         stack.callback(os.close, parent)
@@ -201,7 +192,6 @@ async def collect(
     include_request_content: bool = False,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
-    """Retain every selected source's outcome, including partial HTTP and file failures."""
     parsed = urlsplit(router)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         raise ValueError("--router requires an absolute HTTP or HTTPS URL")
@@ -383,7 +373,6 @@ async def collect(
 
 
 def add_commands(commands: Any) -> None:
-    """Register diagnostic collection beneath the installed root command."""
     diagnostic = commands.add_parser(
         "diagnostics",
         help="Collect private router and run diagnostics",
@@ -439,7 +428,6 @@ def add_commands(commands: Any) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    """Collect one bundle and attach its manifest to the command result."""
     from .. import command_results
 
     command_results.set_operation("diagnostics collect")

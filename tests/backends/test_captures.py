@@ -1,5 +1,3 @@
-"""Test the cache layout and inspection captures of a checked launch."""
-
 from __future__ import annotations
 
 import hashlib
@@ -161,7 +159,6 @@ def test_inspections_pass_valid_scripts_and_the_plans_connector():
 
 @pytest.fixture
 def trtllm_run(launch_dir):
-    """Build a checked native TensorRT-LLM launch with two TP ranks."""
     plan = {
         **BINDING,
         "backend": "native",

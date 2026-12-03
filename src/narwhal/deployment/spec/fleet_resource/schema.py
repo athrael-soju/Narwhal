@@ -1,5 +1,3 @@
-"""The complete fleet spec and status schema and its printer columns."""
-
 from __future__ import annotations
 
 from .. import router_settings
@@ -148,7 +146,6 @@ _SPEC = object_field(
 )
 
 
-# metav1.Condition, as controller-gen writes it.
 _CONDITION = object_field(
     "One condition of the fleet",
     {

@@ -1,5 +1,3 @@
-"""The inputs an SSH deploy reads and the checks they must pass."""
-
 from __future__ import annotations
 
 import ipaddress
@@ -61,15 +59,12 @@ from . import trial as capacity
 ROUTER_STOP_MARGIN_SECONDS = 15
 _LOOPBACK = re.compile(r"localhost|127\.[0-9.]+|::1|\[::1\]")
 _PORT_RANGE = re.compile(r"([0-9]{1,5})-([0-9]{1,5})")
-# What `docker run -v` or a shell would misread in a directory a step binds.
 _UNBOUND = re.compile(r"[:,\x00-\x1f\x7f]").search
 _IMAGE = re.compile(r"(?:sha256:|[^\s]+@sha256:)[0-9a-f]{64}")
 
 
 @dataclass(frozen=True)
 class Pair:
-    """The router pair's standby, load balancer, HAProxy image and lease witness."""
-
     standby_url: str
     balancer_url: str
     balancer_bind: str
@@ -78,7 +73,6 @@ class Pair:
 
 
 def _origin(env: Mapping[str, str], name: str, what: str, problems: list[str]) -> str:
-    """`name`'s `host:port`, or "" after naming the problem."""
     address = urlsplit(env.get(name, ""))
     try:
         port = address.port
@@ -91,7 +85,6 @@ def _origin(env: Mapping[str, str], name: str, what: str, problems: list[str]) -
 
 
 def _wildcard(host: str) -> bool:
-    """Return whether `host` is the wildcard address, which names no host to reach."""
     try:
         return ipaddress.ip_address(host).is_unspecified
     except ValueError:
@@ -99,7 +92,6 @@ def _wildcard(host: str) -> bool:
 
 
 def paired(env: Mapping[str, str]) -> bool:
-    """Return whether the fleet runs a router pair."""
     return bool(env.get("NARWHAL_STANDBY_ROUTER_SSH"))
 
 
@@ -110,7 +102,6 @@ SINGLE_ROUTER = (
 
 
 def pair(env: Mapping[str, str]) -> Pair:
-    """Read the router pair's settings, naming every missing or malformed variable."""
     problems: list[str] = []
     primary = _origin(env, "NARWHAL_ROUTER_URL", "the primary router", [])
     standby = _origin(env, "NARWHAL_STANDBY_ROUTER_URL", "the standby router", problems)
@@ -172,7 +163,6 @@ _ROLE_NAMES = {
 
 
 def survival(env: Mapping[str, str]) -> str:
-    """Return which host's loss the router layout survives, and how long a first start waits."""
     if not paired(env):
         return SINGLE_ROUTER
     hosts = discovery.derive_hosts(env)
@@ -217,7 +207,6 @@ def _values(env: Mapping[str, str], names: Sequence[str]) -> dict[str, str]:
 
 
 def _router_stop_problems(env: Mapping[str, str]) -> list[str]:
-    """Return why a router's stop could outlast the `router-start` time limit it runs under."""
     try:
         serving = router_settings.read(env).get("serving") or {}
         stop = supervision.stop_timeout(router_settings.drain_seconds({"serving": serving}))
@@ -244,10 +233,6 @@ def _is_ip(text: str) -> bool:
 
 
 def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> dict[str, Input]:
-    """Return the digest of every input fact of the deployment graph, after checking each input.
-
-    Raise `InputError` naming every missing or malformed input, before any host is touched.
-    """
     problems: list[str] = []
     if trial is not None:
         try:
@@ -271,7 +256,6 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
             f"{ROUTER_TOKEN_ENV} equals the engine API key in {ENGINE_KEY_ENV}; the engines hold "
             "that key, so generate a separate control token"
         )
-    # The record keeps a salted digest, so a short key cannot be found from a run directory copy.
     if env.get(ENGINE_KEY_ENV) and token_problem(env[ENGINE_KEY_ENV], ENGINE_KEY_ENV):
         problems.append(
             f"{ENGINE_KEY_ENV} must hold at least 32 random bytes: {HEX_DIGITS} hex digits or "
@@ -312,7 +296,6 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
                         f"{role}: {own if own in env else f'NARWHAL_{field}'} {path!r} must be "
                         "an absolute path below /, without ':', ',' or a control character"
                     )
-            # `discover` writes these into the fleet and the launch records as they are.
             for field, form in (
                 ("URL", "http://HOST:PORT, with no path"),
                 ("ATTESTATION_URL", "http://HOST:PORT/v1/attestation"),
@@ -408,7 +391,6 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         "discovery": Input.value(discovered, source),
         "model": Input.value(model, source if model else "no NARWHAL_MODEL_SOURCE"),
         "release": Input.value(_values(env, RELEASE), "spec.release"),
-        # A fleet that sets none adds nothing, so its digest is the one the targets alone give.
         "slo": Input.value(_values(env, (*SLO, router_settings.ENV)), source),
         "deadline_margin": Input.value(_values(env, (MARGIN,)), source),
         "profiling": Input.value(_values(env, PROFILE), source),
@@ -434,7 +416,6 @@ DESTINATIONS = "the SSH destination variables"
 
 
 def placed(env: Mapping[str, str], hosts: Sequence[Host], *, engines: bool) -> dict[str, Any]:
-    """Return the SSH destination and the engine roles, or the other roles, of each host."""
     found: dict[str, Any] = {}
     for host in hosts:
         roles = [role for role in host.roles if role.startswith("engine-") == engines]
@@ -444,10 +425,6 @@ def placed(env: Mapping[str, str], hosts: Sequence[Host], *, engines: bool) -> d
 
 
 def model_inputs(env: Mapping[str, str], hosts: Sequence[Host]) -> dict[str, Any] | None:
-    """Return what the `model` input digests, or None when no source turns the stage on.
-
-    Raise `ValueError` for a source that the stage cannot fetch.
-    """
     found = model_fetch.source(env)
     if found is None:
         return None

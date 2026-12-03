@@ -5,7 +5,6 @@ from typing import Any
 from ..engines.stream import SseEvent
 
 _INTEGER_FIELDS = ("n", "best_of", "max_tokens", "max_completion_tokens")
-# Request fields that change the prefilled tokens outside the counted render.
 UNCOUNTED_RENDER_FIELDS = ("truncate_prompt_tokens", "documents", "reasoning_effort")
 
 

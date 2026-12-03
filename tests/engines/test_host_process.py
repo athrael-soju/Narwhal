@@ -1,5 +1,3 @@
-"""Test the host process clocks and the boot time record."""
-
 from __future__ import annotations
 
 import os

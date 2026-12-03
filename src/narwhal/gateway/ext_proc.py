@@ -1,5 +1,3 @@
-"""The Envoy external processing service of the Gateway API Inference Extension picker."""
-
 from __future__ import annotations
 
 import asyncio
@@ -34,7 +32,6 @@ NO_ROUTER = "no_router"
 
 
 def subset(request: Any) -> list[str] | None:
-    """Return the endpoints the gateway restricts the pick to, or None when it names none."""
     namespaces = request.metadata_context.filter_metadata
     if SUBSET_NAMESPACE not in namespaces:
         return None
@@ -52,7 +49,6 @@ def _header(key: str, value: str) -> Any:
 
 
 def routed(destination: str) -> Any:
-    """Return the request headers response that sends the request to `destination`."""
     metadata = struct_pb2.Struct()
     metadata.update({METADATA_NAMESPACE: {DESTINATION: destination}})
     return pb.ProcessingResponse(
@@ -66,7 +62,6 @@ def routed(destination: str) -> Any:
 
 
 def refused(reason: str) -> Any:
-    """Return the immediate 503 the gateway sends the client when no router may take the request."""
     body = {
         "error": {
             "message": "No router holds the fleet's Lease and is ready",
@@ -99,8 +94,6 @@ def _body(field: str, chunk: Any, streamed: bool) -> Any:
 
 
 class Processor(pb_grpc.ExternalProcessorServicer):
-    """The `Process` stream, one for each request through the gateway."""
-
     def __init__(self, picker: Picker, hold_s: float = 0.0, interval_s: float = 0.05) -> None:
         self.picker = picker
         self.hold_s = hold_s
@@ -145,8 +138,6 @@ class Processor(pb_grpc.ExternalProcessorServicer):
 
 
 class Health:
-    """The gRPC health service, whose readiness follows the picker's."""
-
     def __init__(self) -> None:
         self.servicer = health.aio.HealthServicer()
         self.ready: bool | None = None
@@ -171,7 +162,6 @@ class Health:
 def server(
     picker: Picker, health_service: Health, address: str, hold_s: float = 0.0
 ) -> tuple[Any, int]:
-    """Return a gRPC server on `address` with the processor and the health service, and its port."""
     found = grpc.aio.server()
     pb_grpc.add_ExternalProcessorServicer_to_server(Processor(picker, hold_s), found)
     health_pb2_grpc.add_HealthServicer_to_server(health_service.servicer, found)

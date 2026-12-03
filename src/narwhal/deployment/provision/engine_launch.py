@@ -110,7 +110,6 @@ def selected_launch(document: dict, role: str, env: dict[str, str]) -> dict:
 
 
 def expose_colocated_gpus(launches: dict[str, dict], hosts: list[list[str]]) -> None:
-    """Show each CUDA IPC engine the GPUs of the CUDA IPC engines on its host, after its own."""
     for roles in hosts:
         cuda = [
             role
@@ -128,12 +127,6 @@ def expose_colocated_gpus(launches: dict[str, dict], hosts: list[list[str]]) -> 
 
 
 def select_intra_host_transport(launches: dict[str, dict], hosts: list[list[str]]) -> None:
-    """Give engines on one host that all reach each other over NVLink their intra-host transport.
-
-    Every engine must use CUDA IPC, hold its own GPUs and list every other engine's GPUs in its
-    `nvlink_peers`. When any engine's runtime environment sets one of the variables, no engine
-    gets them: engines on different transports cannot reach each other.
-    """
     groups = [found for roles in hosts if (found := [role for role in roles if role in launches])]
     if len(groups) != 1:
         return
@@ -164,7 +157,6 @@ def load_launches(path: Path, roles: list[str], envs: dict[str, dict[str, str]])
 
 
 def profiling_limits(launches: dict[str, dict], fleet: dict) -> dict:
-    """Return the profiling-limits document from each engine's sequence limit."""
     limits = {}
     for role, record in launches.items():
         runtime = record.get("runtime", {})
@@ -179,7 +171,6 @@ def profiling_limits(launches: dict[str, dict], fleet: dict) -> dict:
 
 
 def check_hardware(fleet: dict, launches: dict[str, dict]) -> None:
-    """Refuse a fleet whose `hardware` fields differ from an engine's launch record."""
     hardware = fleet.get("hardware") or {}
     for role, record in launches.items():
         declared = {

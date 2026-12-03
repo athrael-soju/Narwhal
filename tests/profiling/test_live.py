@@ -1,5 +1,3 @@
-"""Test live `narwhal-profile` sweeps against fake engines."""
-
 from __future__ import annotations
 
 import json
@@ -31,13 +29,11 @@ SWEEP = [
 
 @pytest.fixture(autouse=True)
 def no_tool_metrics(monkeypatch):
-    """Clear the tool metrics URL from the environment."""
     monkeypatch.delenv("NARWHAL_TOOL_METRICS_URL", raising=False)
 
 
 @pytest.fixture
 def sweep(fleet_file, timed_engines, routed):
-    """Run a live sweep of e0 against the timed fake engines."""
     routed(timed_engines.transport)
     fleet = fleet_file()
 
@@ -48,7 +44,6 @@ def sweep(fleet_file, timed_engines, routed):
 
 
 def evidence(tmp_path) -> dict:
-    """Read the sweep's sample sidecar."""
     return json.loads((tmp_path / "profiles.samples.json").read_text())["engines"]
 
 

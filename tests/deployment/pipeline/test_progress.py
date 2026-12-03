@@ -1,5 +1,3 @@
-"""Test `narwhal deploy` output: plain lines, live view and summaries."""
-
 from __future__ import annotations
 
 import io
@@ -19,17 +17,14 @@ pytestmark = pytest.mark.usefixtures("rich_loaded")
 
 @pytest.fixture
 def screen():
-    """Plain 120-column console writing to a buffer."""
     return Console(file=io.StringIO(), width=120, height=60, color_system=None)
 
 
 def shown(console):
-    """Read the text printed by `console`."""
     return console.file.getvalue()
 
 
 def view(console, **options):
-    """Build a view that redraws on each event."""
     return progress.View(console, refresh_per_second=0, **options)
 
 
@@ -232,7 +227,6 @@ def test_view_estimates_a_stage_from_its_earlier_attempts(screen):
 
 
 def plan_rows(*decisions):
-    """Build the rows printed by `plan` for `decisions`."""
     return [
         {
             "stage": d.key,

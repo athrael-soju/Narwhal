@@ -8,14 +8,12 @@ import httpx
 
 from ..types import Role, RoleModel
 
-# Decode graph capture takes seconds, longer on a GPU's first capture.
 ROLE_SWITCH_TIMEOUT_S = 60.0
 
 
 class RoleSwitcher(ABC):
     model: ClassVar[RoleModel]
     requires_idle: ClassVar[bool] = False
-    # The connectors whose engines switch roles; None means every connector.
     connectors: ClassVar[frozenset[str] | None] = None
 
     @property
@@ -41,14 +39,12 @@ class RoleSwitcher(ABC):
         await self.switch(client, consumer[0], Role.DECODE, consumer[1])
 
     def stale_handoff(self, producer: str, consumer: str) -> bool:
-        """Whether `consumer` must refresh before it takes a handoff from `producer`."""
         return False
 
     def record_handoff(self, producer: str, consumer: str) -> None:
         return None
 
     def forget(self, base: str) -> None:
-        """Drop the transfer state recorded for an engine that left the fleet."""
         return None
 
     async def refresh(
@@ -58,11 +54,9 @@ class RoleSwitcher(ABC):
         role: Role,
         launch: Mapping[str, Any] | None = None,
     ) -> None:
-        """Clear the transfer state `base` holds from earlier handoffs; it keeps `role`."""
         return None
 
     async def role(self, client: httpx.AsyncClient, base: str) -> Role | None:
-        """Return the role `base` serves now, or None when the engine does not report it."""
         return None
 
 
@@ -91,13 +85,10 @@ class RouterRoleSwitch(RoleSwitcher):
 
 
 class EngineHeldRoles(RoleSwitcher):
-    """A decode engine keeps each producer's endpoint until it switches; prefill opens a new one."""
-
     model = RoleModel.ENGINE
 
     def __init__(self) -> None:
         self._generations: dict[str, int] = {}
-        # Per decode engine, the producer generations it took handoffs from since its last switch.
         self._received: dict[str, dict[str, int]] = {}
 
     @abstractmethod
@@ -107,8 +98,7 @@ class EngineHeldRoles(RoleSwitcher):
         base: str,
         role: Role,
         launch: Mapping[str, Any] | None,
-    ) -> bool:
-        """Switch the engine at `base` to `role`; return False when it already serves it."""
+    ) -> bool: ...
 
     async def switch(
         self,
@@ -136,14 +126,12 @@ class EngineHeldRoles(RoleSwitcher):
         self.record_handoff(producer[0], consumer[0])
 
     def stale_handoff(self, producer: str, consumer: str) -> bool:
-        # An engine this switcher has not switched may hold endpoints from before it.
         source, target = producer.rstrip("/"), consumer.rstrip("/")
         received = self._received.get(target)
         generation = self._generations.get(source, 0)
         return received is None or received.get(source, generation) != generation
 
     def forget(self, base: str) -> None:
-        # A rejoining engine reads as stale to every peer.
         base = base.rstrip("/")
         self._received.pop(base, None)
         self._generations[base] = self._generations.get(base, 0) + 1
@@ -170,7 +158,6 @@ async def current_roles(
     client: httpx.AsyncClient,
     launches: Mapping[str, Mapping[str, Any] | None],
 ) -> dict[str, tuple[Role, Mapping[str, Any] | None]]:
-    """Return the role each engine base in `launches` serves now, leaving out an unreadable one."""
     roles: dict[str, tuple[Role, Mapping[str, Any] | None]] = {}
     for base, launch in launches.items():
         try:
@@ -187,10 +174,6 @@ async def restore_roles(
     client: httpx.AsyncClient,
     roles: Mapping[str, tuple[Role, Mapping[str, Any] | None]],
 ) -> None:
-    """Serve each engine in `roles` as its role again, with no transfer state from before.
-
-    An engine that fails does not stop the others; the failures raise together at the end.
-    """
     failures: list[str] = []
 
     async def attempt(base: str, change: Awaitable[None]) -> bool:

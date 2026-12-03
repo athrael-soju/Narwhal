@@ -33,7 +33,6 @@ _VERDICT_BY_CLASS = {
     LEG_STREAM: "verify_inference",
 }
 
-# Health and inference verification also lift ejection and quarantine.
 _EVIDENCE_CLASSES: dict[str, tuple[str, ...]] = {
     "transport": (LEG_CONNECTION, LEG_INFERENCE_STATUS),
     "health": (LEG_CONNECTION, LEG_TIMEOUT, LEG_OVERLOAD, LIVENESS),
@@ -43,7 +42,6 @@ _EVIDENCE_CLASSES: dict[str, tuple[str, ...]] = {
 }
 _RECOVERY_EVIDENCE = ("health", "verification")
 
-# Metrics start these counters at 0, so a counter's first rise shows.
 EJECTION_CAUSES = (
     LEG_CONNECTION,
     LIVENESS,
@@ -56,7 +54,6 @@ EJECTION_CAUSES = (
 )
 READMISSION_EVIDENCE = (*_RECOVERY_EVIDENCE, "lifecycle")
 
-# A timed quarantine expires at its deadline; an inference hold lasts until a probe resolves it.
 HOLD_TIMED = "timed"
 HOLD_INFERENCE = "inference"
 HOLD_KINDS = (HOLD_TIMED, HOLD_INFERENCE)
@@ -87,9 +84,7 @@ class EngineAvailability:
         self.ejected: dict[str, float] = {}
         self.draining: set[str] = set()
         self.switching: set[str] = set()
-        # Unlike an ejection, this hold leaves the liveness miss threshold in charge.
         self.unattested: set[str] = set()
-        # True when an engine serves only its current role's legs.
         self.roles_bound = False
         self.failures: dict[str, Counter[str]] = {klass: Counter() for klass in LEG_CLASSES}
         self.liveness_misses: dict[str, int] = {}
@@ -146,7 +141,6 @@ class EngineAvailability:
         return released
 
     def forget(self, iid: str) -> None:
-        """Drop every breaker, hold and counter entry of an engine that left the fleet."""
         self.ejected.pop(iid, None)
         self.draining.discard(iid)
         self.switching.discard(iid)
@@ -167,7 +161,6 @@ class EngineAvailability:
         if klass not in _VERDICT_BY_CLASS:
             raise ValueError(f"unknown breaker class {klass!r}")
         if iid not in self.monitor.instances:
-            # A leg that outlived its engine's membership.
             return None
         counter = self.failures[klass]
         counter[iid] += 1
@@ -191,7 +184,6 @@ class EngineAvailability:
         previous = self.quarantined.get(iid)
         until = max(previous or 0.0, now + seconds)
         if previous is not None and hold_kind(previous) != hold_kind(until):
-            # An inference hold replaces a running timed quarantine.
             self._end_hold(iid, "superseded")
             previous = None
         self.quarantined[iid] = until
@@ -247,7 +239,6 @@ class EngineAvailability:
         return True
 
     def hold_unattested(self, iid: str) -> bool:
-        """Hold an engine out of placement until it attests again; False if already out."""
         if iid not in self.monitor.instances or iid in self.ejected or iid in self.unattested:
             return False
         self.unattested.add(iid)
@@ -280,7 +271,6 @@ class EngineAvailability:
         if iid not in self.monitor.instances:
             raise KeyError(iid)
         self.draining.discard(iid)
-        # Readmission validation counts as verification evidence.
         self.record_answer(iid, "verification", via="lifecycle")
 
     def role_pool(self, role: Role, instances: list[Instance]) -> list[Instance]:

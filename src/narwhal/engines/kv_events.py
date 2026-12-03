@@ -19,12 +19,10 @@ class StoredBlocks:
     token_ids: tuple[int, ...]
     block_size: int
     adapter: str | None = None
-    # One entry per reported block hash.
     extra_keys: tuple[tuple[object, ...] | None, ...] | None = None
     group: int | None = None
     kind: str | None = None
     medium: str | None = None
-    # Tokens a sliding-window group attends to; None for other groups.
     sliding_window: int | None = None
 
     @property
@@ -71,13 +69,11 @@ def _cache_salt(event: StoredBlocks) -> tuple[bool, str | None]:
         if extras[: len(adapter)] != adapter:
             return False, None
         rest = extras[len(adapter) :]
-        # The salt is mixed into the first prompt block only.
         if index == 0 and event.parent_hash is None and len(rest) == 1:
             if not isinstance(rest[0], str):
                 return False, None
             salt = rest[0]
         elif rest:
-            # Multimodal and prompt-embedding keys have no Narwhal identity.
             return False, None
     return True, salt
 
@@ -110,9 +106,7 @@ def block_hashes(values: Any) -> tuple[Hashable, ...]:
 
 
 class KvEventDecoder(ABC):
-    # The engine always computes a prompt's final token, so a cached prefix never covers it.
     recomputes_final_token: ClassVar[bool] = True
-    # Shortest block the residency index publishes; shorter pages publish as runs of pages.
     min_block_tokens: ClassVar[int | None] = None
 
     @abstractmethod
@@ -120,7 +114,6 @@ class KvEventDecoder(ABC):
 
 
 class MsgpackKvEvents(KvEventDecoder):
-    # The batch layout the shape error names.
     batch_shape: ClassVar[str] = "[timestamp, events, ...]"
 
     @abstractmethod

@@ -1,5 +1,3 @@
-"""Engine and attestation sidecar stages: prepare, install, start, pin and check."""
-
 from __future__ import annotations
 
 import functools
@@ -81,8 +79,6 @@ POD_COPY = "/tmp/narwhal-pod"
 
 
 class Engines:
-    """Engine and attestation sidecar stages: prepare, install, start, pin and check."""
-
     def __init__(self, deployment: KubernetesDeployment) -> None:
         self.deployment = deployment
 
@@ -93,7 +89,6 @@ class Engines:
         credential: bool,
         extra: Mapping[str, str] | None = None,
     ) -> bytes:
-        """Return a role file for a Job's inputs ConfigMap, which holds no secret."""
         fleet = placement.read_json(self.deployment.package() / "fleet.json")
         key = fleet.get("engine", {}).get("engine_api_key_env")
         values = {**role_env, **(extra or {})}
@@ -107,7 +102,6 @@ class Engines:
         return "".join(lines).encode()
 
     def engine_prepare(self, context: StageContext) -> Outcome:
-        """Write the engine's launch plan in a gate Job: the `engine-prepare` stage."""
         role = context.instance
         package = self.deployment.package()
         host = self.deployment.node(role)
@@ -151,7 +145,6 @@ class Engines:
         )
 
     def engine_objects(self) -> list[dict[str, Any]]:
-        """Return the engines' hook ConfigMaps, Service and StatefulSet."""
         values = engine_set.statefulset_values(list(self.deployment.launches().values()))
         roles = [f"engine-{n}" for n in range(1, int(values["count"]) + 1)]
         return kubernetes_objects.engines(
@@ -159,7 +152,6 @@ class Engines:
         )
 
     def install(self, context: StageContext) -> None:
-        """Apply the engines' objects, then delete the engine objects the fleet does not hold."""
         cluster = self.deployment.cluster(context)
         desired = self.engine_objects()
         write_json(context.directory / "objects.json", kubernetes_target.redacted(desired))
@@ -178,7 +170,6 @@ class Engines:
         write_json(context.directory / "statefulset.json", statefulset.get("status", {}))
 
     def engine_start(self, context: StageContext) -> Outcome:
-        """Roll the engine pod and record its checked identity: the `engine-start` stage."""
         role = context.instance
         cluster = self.deployment.cluster(context)
         launch = context.product("launch", role)
@@ -280,7 +271,6 @@ class Engines:
         return Outcome({"engine_identity": value}, ({"name": role, "host": node, **value},))
 
     def _pin(self, cluster: Cluster, pod: Mapping[str, Any], role: str) -> None:
-        """Pin a pod held at its scheduling gate to the node discovery measured, then release it."""
         for attempt in range(kubernetes_target.WRITE_TRIES):
             try:
                 self._pin_once(cluster, pod, role)
@@ -316,7 +306,6 @@ class Engines:
             )
         index = gates.index(PLACEMENT_GATE)
         path = f"/spec/schedulingGates/{index}"
-        # The sidecar's port goes on with the gate's removal, so a scheduled pod carries it.
         port = urlsplit(self.deployment.attestation_url(role)).port
         if port is None:
             raise ValueError(f"discover derived no attestation URL for {role}")
@@ -345,7 +334,6 @@ class Engines:
         self.deployment.announce(f"engine-start[{role}]: pinned pod {role} to node {node}")
 
     def _observed_engines(self, context: StageContext) -> dict:
-        """Return the engine StatefulSet once its controller has seen the applied template."""
         cluster = self.deployment.cluster(context)
         deadline = self.deployment.clock() + START_SECONDS
         while why := rollout.observed(
@@ -379,7 +367,6 @@ class Engines:
             self.deployment.pause(jobs.POLL_SECONDS)
 
     def _launch_files(self, role: str) -> dict[str, bytes]:
-        """Return the files of the launch engine-prepare wrote for `role`, by path within it."""
         launch = self.deployment.recorded("engine-prepare", role) / "launch"
         return {
             path.relative_to(launch).as_posix(): path.read_bytes()
@@ -388,7 +375,6 @@ class Engines:
         }
 
     def engine_check(self, context: StageContext) -> None:
-        """Check the records of the engine pod that engine-start started."""
         role = context.instance
         identity = context.product("engine_identity", role)
         uid = identity["pod_uid"]
@@ -419,7 +405,6 @@ class Engines:
         self._give_check(self.deployment.cluster(context), role, uid, text)
 
     def _give_check(self, cluster: Cluster, role: str, uid: str, text: str) -> None:
-        """Set the CHECKED_ANNOTATION of pod `role`, only while it is the pod `uid`."""
         pointer = "/metadata/annotations/" + placement.pointer(CHECKED_ANNOTATION)
         for attempt in range(kubernetes_target.WRITE_TRIES):
             pod = cluster.get(POD, role) or {}
@@ -451,7 +436,6 @@ class Engines:
                     raise
 
     def published(self, context: StageContext, role: str, into: str) -> None:
-        """Copy the engine container's published attestation attempt into the attempt."""
         identity = context.product("engine_identity", role)
         container = shlex.quote(identity["container_id"])
         launch = self.deployment.recorded("engine-prepare", role) / "launch" / "launch.json"
@@ -470,7 +454,6 @@ class Engines:
         )
 
     def engine_running(self, instance: str, recorded: Any) -> Any:
-        """Return the recorded engine identity while its container still runs, else None."""
         pod = self.deployment.cluster().get(POD, recorded["pod"])
         if pod is None or pod["metadata"].get("uid") != recorded["pod_uid"]:
             return None
@@ -480,7 +463,6 @@ class Engines:
         return recorded
 
     def sidecar_start(self, context: StageContext) -> Outcome:
-        """Wait for the engine pod's sidecar and record its identity: the `sidecar-start` stage."""
         role = context.instance
         engine = context.product("engine_identity", role)
         cluster = self.deployment.cluster(context)
@@ -516,7 +498,6 @@ class Engines:
         )
 
     def sidecar_verify(self, context: StageContext) -> None:
-        """Verify the sidecar against the live engine in a gate Job: the `sidecar-verify` stage."""
         role = context.instance
         identity = context.product("engine_identity", role)
         files = {f"launch/{name}": data for name, data in self._launch_files(role).items()}
@@ -543,7 +524,6 @@ class Engines:
         )
 
     def sidecar_running(self, instance: str, recorded: Any) -> Any:
-        """Return the recorded sidecar identity while its container still runs, else None."""
         pod = self.deployment.cluster().get(POD, recorded["pod"])
         if pod is None or pod["metadata"].get("uid") != recorded["pod_uid"]:
             return None

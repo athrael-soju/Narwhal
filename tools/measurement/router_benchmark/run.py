@@ -1,5 +1,3 @@
-"""One benchmark run: simulated engines, one router and a rate sweep."""
-
 from __future__ import annotations
 
 import argparse
@@ -43,7 +41,6 @@ SIMULATED_ENGINE = ROOT / "tools" / "measurement" / "simulated_engine.py"
 
 
 def package_digest(directory: Path) -> str:
-    """Return the SHA-256 of the `sha256sum` listing of `directory`'s .py files in name order."""
     listing = "".join(
         f"{file_digest(path)}  {path.name}\n" for path in sorted(directory.glob("*.py"))
     )
@@ -79,8 +76,6 @@ def settings_of(args: argparse.Namespace) -> dict:
 
 
 class Run:
-    """One benchmark run: simulated engines, one router and a rate sweep."""
-
     def __init__(
         self,
         args: argparse.Namespace,
@@ -99,7 +94,6 @@ class Run:
         self.ramp_s = args.output_tokens * args.token_interval
 
     async def execute(self) -> int:
-        """Run the sweep and write the report. Return 1 when a client failed."""
         args, out = self.args, self.out
         out.mkdir(mode=0o700, parents=True)
         probe = subprocess.run(
@@ -244,7 +238,6 @@ class Run:
         }
 
     async def start_router(self, http: httpx.AsyncClient) -> str:
-        """Start the router, wait for readiness and return its source digest."""
         port = free_port()
         self.base = f"http://127.0.0.1:{port}"
         argv = router_argv(
@@ -287,7 +280,6 @@ class Run:
         *,
         sampled: bool,
     ) -> dict:
-        """Offer `rate` for `duration` from the clients. Sample the router when `sampled`."""
         args = self.args
         directory.mkdir(mode=0o700, parents=True)
         requests = round(rate * duration)

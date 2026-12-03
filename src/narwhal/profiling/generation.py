@@ -42,7 +42,7 @@ def identity_generation(identity: EngineIdentity) -> GenerationEvidence:
 
 
 class AttestationMismatch(ValueError):
-    """An engine's attestation does not match the fleet's engine contract."""
+    pass
 
 
 async def read_generation(
@@ -53,7 +53,6 @@ async def read_generation(
     transport: httpx.AsyncBaseTransport | None = None,
     key: EngineKey | None = None,
 ) -> GenerationEvidence:
-    """Read the engine's process generation. Under a contract, read its verified attestation."""
     contract = cfg.engine_contract
     if timeout_s is None:
         timeout_s = cfg.health_timeout_s
@@ -95,12 +94,10 @@ def generation_problem(iid: str, saved: str | None, live: str) -> str | None:
 
 
 def bound_profiles(store: ProfileStore, iid: str) -> tuple[Profile, ...]:
-    """Return the engine's profiles that a generation check applies to."""
     return tuple(profile for profile in store.profiles_for_engine(iid) if not profile.nominal)
 
 
 def nominal_problem(store: ProfileStore, iid: str) -> str | None:
-    """Return why a fleet with an engine contract refuses the engine's nominal profile."""
     if any(profile.nominal for profile in store.profiles_for_engine(iid)):
         return f"{iid} has a nominal profile; engine_contract requires a measured one"
     return None
@@ -109,7 +106,6 @@ def nominal_problem(store: ProfileStore, iid: str) -> str | None:
 def profile_generation_problems(
     store: ProfileStore, iid: str, live: str, *, contract: bool
 ) -> list[str]:
-    """Return why the engine's profiles do not fit its live generation `live`."""
     if not store.profiles_for_engine(iid):
         return [f"{iid} has no loaded profile; reprofile before admission"]
     if contract and (problem := nominal_problem(store, iid)):

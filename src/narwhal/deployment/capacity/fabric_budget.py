@@ -1,5 +1,3 @@
-"""Size a declared KV workload's link budget and bind directed link samples to it."""
-
 from __future__ import annotations
 
 import hashlib
@@ -17,9 +15,7 @@ EVIDENCE_SCHEMA = "narwhal.fabric-edge-evidence"
 COMPARISON_SCHEMA = "narwhal.fabric-edge-comparison"
 EVIDENCE_VERSION = 2
 TRANSPORTS = ("ucx_tcp", "ucx_rdma")
-# The column of a perftest report, run with --report_gbits, that holds the average rate.
 RDMA_AVERAGE = "BW average[Gb/sec]"
-# The workload variables: Workload field, variable name and type.
 WORKLOAD = (
     ("prompt_tokens", "NARWHAL_FABRIC_PROMPT_TOKENS", int),
     ("handoffs_per_s", "NARWHAL_FABRIC_HANDOFFS_PER_S", float),
@@ -45,8 +41,6 @@ def integer(document: dict, key: str) -> int:
 
 @dataclass(frozen=True)
 class Workload:
-    """The declared workload one directed host edge must carry for each source cache group."""
-
     prompt_tokens: int
     handoffs_per_s: float
     burst: int
@@ -82,7 +76,6 @@ def workload_budget(payload: int, workload: Workload) -> dict:
 
 
 def runtime_payload(layout: dict, tp: int, prompt_tokens: int) -> int:
-    """Bound a complete prompt's padded cache pages, summing every recorded TP rank."""
     integer({"prompt_tokens": prompt_tokens}, "prompt_tokens")
     integer({"tp": tp}, "tp")
     if layout["schema_version"] != 1 or layout["sizing"] != "runtime_padded_page_upper_bound":
@@ -106,7 +99,6 @@ def runtime_payload(layout: dict, tp: int, prompt_tokens: int) -> int:
 
 
 def runtime_layout_name(layout: dict) -> str | None:
-    """Return the one KV cache layout every TP rank resolved, or None when no rank names one."""
     names = {rank.get("kv_cache_layout") for rank in layout["ranks"]}
     if names == {None}:
         return None
@@ -121,7 +113,6 @@ def runtime_layout_name(layout: dict) -> str | None:
 
 
 def transfer_record(data: bytes, prompt_tokens: int) -> tuple[int, dict]:
-    """Return the measured bytes per handoff and the budget evidence of a transfer record."""
     record = json.loads(data)
     if record.get("schema") != TRANSFER_SCHEMA or record.get("schema_version") != 1:
         raise ValueError("unsupported KV transfer measurement record")
@@ -156,7 +147,6 @@ def budget(
     runtime_layout: bytes | None = None,
     transfer: bytes | None = None,
 ) -> dict:
-    """Return the budget document of one cache group from its representative's cache source."""
     if (runtime_layout is None) == (transfer is None):
         raise ValueError("size the budget from one runtime layout or one transfer record")
     tp = json.loads(launch_data)["tensor_parallel_size"]
@@ -189,7 +179,6 @@ def budget(
 
 
 def received_gbps(sample: dict) -> float:
-    """Return the receiver's aggregate rate of an iperf3 TCP sample, in decimal Gbit/s."""
     if sample.get("error"):
         raise ValueError(f"iperf3 reported an error: {sample['error']}")
     protocol = sample["start"]["test_start"]["protocol"]
@@ -201,7 +190,6 @@ def received_gbps(sample: dict) -> float:
 
 
 def rdma_gbps(report: str, message_bytes: int) -> float:
-    """Return the average rate of an `ib_write_bw --report_gbits` report, in Gbit/s."""
     lines = [line.strip() for line in report.splitlines()]
     headers = [index for index, line in enumerate(lines) if RDMA_AVERAGE in line]
     if len(headers) != 1:
@@ -217,7 +205,6 @@ def rdma_gbps(report: str, message_bytes: int) -> float:
 
 
 def sample_gbps(transport: str, data: bytes, message_bytes: int | None = None) -> float:
-    """Return the measured rate of a directed sample of `transport`."""
     if transport == "ucx_tcp":
         return received_gbps(json.loads(data))
     if transport == "ucx_rdma" and message_bytes is not None:
@@ -241,7 +228,6 @@ LINK_FIELDS = {
 
 
 def link_fingerprint(link: dict) -> str:
-    """Bind one directed measurement to its hosts, routes and test conditions."""
     if set(link) != LINK_FIELDS:
         raise ValueError("link record requires host, address, interface, route and test fields")
     for name in LINK_FIELDS - {"test_parameters"}:
@@ -270,7 +256,6 @@ def _required(budget_data: bytes) -> float:
 def record_edge(
     link_path: Path, budget_path: Path, sample_path: Path, role: str, out: Path
 ) -> dict:
-    """Write the evidence of a fresh sample against one source role's budget, and return it."""
     link = json.loads(link_path.read_text())
     fingerprint = link_fingerprint(link)
     sample_data = sample_path.read_bytes()
@@ -294,7 +279,6 @@ def record_edge(
 
 
 def retained_evidence(evidence: dict, fingerprint: str, sample_data: bytes) -> bool:
-    """Whether retained evidence holds for the current link record and its retained sample."""
     return (
         evidence.get("schema") == EVIDENCE_SCHEMA
         and evidence.get("schema_version") == EVIDENCE_VERSION
@@ -311,7 +295,6 @@ def reuse_edge(
     role: str,
     out: Path,
 ) -> dict:
-    """Write a comparison of a retained sample with one source role's budget, and return it."""
     fingerprint = link_fingerprint(json.loads(link_path.read_text()))
     evidence_data = evidence_path.read_bytes()
     evidence = json.loads(evidence_data)
@@ -337,5 +320,4 @@ def reuse_edge(
 
 
 def write_json(path: Path, value: dict) -> None:
-    """Write `value` as indented JSON to a new owner-only file."""
     files.write_private(path, json.dumps(value, indent=2) + "\n")

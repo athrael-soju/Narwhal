@@ -1,5 +1,3 @@
-"""Test the KV handoff connectors of each backend."""
-
 from __future__ import annotations
 
 import asyncio

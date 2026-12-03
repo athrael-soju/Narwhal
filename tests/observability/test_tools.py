@@ -1,5 +1,3 @@
-"""Test the tool metrics endpoint."""
-
 from __future__ import annotations
 
 import socket
@@ -16,7 +14,6 @@ from narwhal.observability.tools import (
 
 
 def series(activity: ToolActivity) -> list:
-    """Render an activity and parse the samples."""
     return parse(activity.render())
 
 

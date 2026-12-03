@@ -1,5 +1,3 @@
-"""The source that the host inspection probes of the SSH and Kubernetes targets share."""
-
 from __future__ import annotations
 
 import inspect

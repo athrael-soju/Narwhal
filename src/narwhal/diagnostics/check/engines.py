@@ -36,7 +36,6 @@ async def colocated_restart_risk(
     if cfg.engine_restart_policy != "individual" or contract is None or not contract.connector:
         return ""
     if not load_backend(cfg.backend).fabric.release_after_s:
-        # No consumer keeps this backend's KV mapped past a handoff.
         return ""
     hosts: dict[str, list[EngineSpec]] = {}
     for spec in cfg.engines:
@@ -146,7 +145,6 @@ async def gate_contract(
     observed: dict[str, str] = {}
     unsafe: set[str] = set()
     models: dict[str, dict] = {}
-    # The client sends the key only with version reads, never to a sidecar.
     async with httpx.AsyncClient(
         timeout=cfg.health_timeout_s, transport=transport, event_hooks=key.hooks()
     ) as client:
@@ -243,7 +241,6 @@ async def gate_model(
             if cfg.model in names:
                 rep.ok(f"{spec.iid} serves {cfg.model}")
             else:
-                # Cross-model KV reuse can corrupt output without an engine error.
                 rep.fail(f"{spec.iid} serves {names}; expected {cfg.model}")
                 incompatible.add(spec.iid)
     return incompatible
@@ -450,5 +447,4 @@ async def gate_tokenize(
         if n:
             rep.ok(f"{spec.iid} {route} -> {n} tokens")
         else:
-            # Character-ratio error is squared by the quadratic prefill model.
             rep.fail(f"{spec.iid} {route} returned no count")

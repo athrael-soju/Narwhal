@@ -1,5 +1,3 @@
-"""Test the `narwhal deploy` commands on SSH hosts."""
-
 from __future__ import annotations
 
 import json
@@ -12,14 +10,12 @@ from narwhal.deployment.pipeline import run_record
 
 A, B, C = "deploy@host-a", "deploy@host-b", "deploy@host-c"
 RELEASE = ("--release-manifest", "manifest.json", "--skip-signature-check")
-# A model configuration that omits the fields used by the first-token estimate.
 CONFIG = json.dumps({"architectures": ["TestForCausalLM"]})
 PLATFORM = "narwhal-platform linux/amd64\n"
 
 
 @pytest.fixture
 def checked(answer, round_trip):
-    """Answer the host checks of `plan` and `run` on both hosts."""
 
     def register(a=None, b=None, config=CONFIG, image=PLATFORM):
         answer(round_trip(a), destination=A)
@@ -34,7 +30,6 @@ def checked(answer, round_trip):
 
 @pytest.fixture
 def accessed(fleet_file, deploy, checked, answer):
-    """Run the fleet until `access` and return the result."""
     checked()
     answer("host-a\n", destination=A)
     answer("host-b\n", destination=B)
@@ -45,7 +40,6 @@ def accessed(fleet_file, deploy, checked, answer):
 
 @pytest.fixture
 def inventory(tmp_path):
-    """Host inventory: engine 1 and the router on node-1, engine 2 on node-2."""
     path = tmp_path / "hosts.local.json"
     hosts = [
         {"id": "node-1", "ssh_env": "NARWHAL_NODE_1_SSH", "roles": ["engine-1", "router"]},
@@ -323,7 +317,6 @@ def test_status_of_a_run_that_stopped_at_a_failed_stage_exits_1(
 
 @pytest.fixture
 def recorded(fleet_file, write_record, entry):
-    """Write the fleet's run record of `entries`."""
 
     def write(*entries, target="ssh"):
         return write_record(

@@ -98,8 +98,6 @@ class NarwhalRouter:
         self.lease: RouterLease | None = None
         self.lease_epoch = 0
         self.lease_holder = ""
-        # Set while a lease renewal failed: the router serves again if the store holds its epoch,
-        # otherwise it exits with `exit_status` and its supervisor restarts it as the standby.
         self.lease_lost = False
         self.exit_status = 0
         self.handoff_writer: HandoffWriter | None = None
@@ -110,7 +108,6 @@ class NarwhalRouter:
         self.checked_exact = True
         self._clock = clock
         self.profiles = ProfileStore(cfg.profiles_path)
-        # The only source of membership in the router process.
         self.membership = Membership.initial(cfg.engines)
         self.residency = ResidencySubscriptions(self.membership.specs)
         self.monitor = InstanceMonitor(
@@ -157,7 +154,6 @@ class NarwhalRouter:
             on_floor_event=self.journal.write,
             on_control_event=self.journal.write,
             on_availability_event=self.journal.write,
-            # Four controller windows cover the deepest evidence horizon any consumer reads.
             outcome_bucket_s=cfg.monitor_interval_s,
             outcome_retained_s=4 * cfg.reactive_window_s,
             prefill_on_decode=cfg.serving.prefill_on_decode,
@@ -188,9 +184,7 @@ class NarwhalRouter:
             configured=(spec.url for spec in self.membership),
         )
         self.attested_specs: dict[str, EngineSpec] = {}
-        # Reads process starts for the connection check, with no credential.
         self.process_client: httpx.AsyncClient | None = None
-        # A new connection carries the credential once the engine's process start is attested.
         self.engines = EngineClient(
             **client_options(cfg),
             transport=transport,
@@ -237,7 +231,6 @@ class NarwhalRouter:
         self.outcome_reasons: dict[str, Counter[str]] = {
             terminal: Counter() for terminal in OUTCOME_REASONS
         }
-        # The share of these totals that state handoffs carried in, which /metrics leaves out.
         self.adopted = AdoptedCounts(exported=OUTCOME_REASONS)
         self.standby_refusals: Counter[str] = Counter()
         self.attempt_failures: Counter[tuple[str, str]] = Counter()
@@ -299,16 +292,11 @@ class NarwhalRouter:
         return members
 
     def _pinned(self) -> frozenset[str]:
-        """Return the members excluded from role changes: every member under fixed roles."""
         if self.role_switch.model is RoleModel.FIXED:
             return frozenset(self.membership.ids)
         return frozenset(spec.iid for spec in self.membership if spec.pin)
 
     def apply_membership(self, membership: Membership) -> None:
-        """Replace the snapshot and bring every per-engine table to its engine set.
-
-        Callers that remove engines hold `lifecycle.lock` or run with no await between checks.
-        """
         current = self.membership
         if membership.generation <= current.generation:
             raise ValueError(
@@ -332,7 +320,6 @@ class NarwhalRouter:
             self.scheduler.roles.joined(spec.iid)
 
     def adopt_membership(self, membership: Membership) -> None:
-        """Take a saved snapshot, keeping its generation, on a resumed start or a takeover."""
         current = self.membership
         if membership.generation < current.generation:
             raise ValueError(
@@ -364,7 +351,6 @@ class NarwhalRouter:
             self.monitor.add(Instance(iid=spec.iid, url=spec.url, role=spec.role))
             self.trust.configure(spec.url)
             self.verifier.verified_at.pop(spec.iid, None)
-        # The monitor keeps the snapshot's order, which placement iterates.
         ordered = [(iid, self.monitor.instances[iid]) for iid in membership.ids]
         self.monitor.instances.clear()
         self.monitor.instances.update(ordered)
@@ -450,7 +436,6 @@ class NarwhalRouter:
         return await self._engine_side(iid, role, refresh=False)
 
     async def switch_spec_role(self, spec: EngineSpec, role: Role) -> str | None:
-        """Switch an engine outside the snapshot, such as one asking to join, to `role`."""
         return await self._engine_side(spec.iid, role, refresh=False, url=spec.url)
 
     async def resume_role(self, iid: str) -> str | None:
@@ -505,7 +490,6 @@ class NarwhalRouter:
             self.role_switch.record_handoff(instances[producer].url, instances[consumer].url)
 
     def attested(self, iid: str, payload: Any, *, candidate: bool = False) -> None:
-        """Record a verified attestation's launch and limits for a member or a `candidate`."""
         if iid not in self.membership and not candidate:
             return
         identity = self.backend.identity

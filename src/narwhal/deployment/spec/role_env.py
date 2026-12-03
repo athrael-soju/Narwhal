@@ -1,5 +1,3 @@
-"""Select each router and engine role's private environment from the workstation's values."""
-
 from __future__ import annotations
 
 import re
@@ -41,8 +39,6 @@ HELPER_DIRECTORY = "runs/deployment-tools"
 
 @dataclass(frozen=True)
 class Helper:
-    """A standard-library script that engine hosts run as a copy checked by its SHA-256."""
-
     name: str
     source: Path
     path_env: str
@@ -50,7 +46,6 @@ class Helper:
 
 
 def helpers(engine: EngineLauncher) -> list[Helper]:
-    """Return the helper snapshots that the engine hosts of a fleet on `engine` receive."""
     selected: list[Helper] = []
     if (capture := cache_capture(engine)) is not None:
         selected.append(
@@ -76,11 +71,6 @@ def helpers(engine: EngineLauncher) -> list[Helper]:
 def select_values(
     role: str, node: int | None, fleet: dict, env: Mapping[str, str], *, by_reference: bool = False
 ) -> dict[str, str]:
-    """Select role inputs, resolving node overrides before shared engine defaults.
-
-    With `by_reference`, the role file holds neither the engine API key nor the variable
-    `NARWHAL_ENGINE_API_KEY`, and the function refuses an environment that holds the key.
-    """
     values: dict[str, str] = {}
 
     def include(name: str, source: str | None = None, *, required: bool = True) -> None:
@@ -149,7 +139,6 @@ def select_values(
 
 
 def read_environment(path: Path) -> dict[str, str]:
-    """Return the values of a role file that `write_environment` wrote."""
     values = {}
     for number, line in enumerate(path.read_text().splitlines(), start=1):
         words = shlex.split(line)
@@ -161,7 +150,6 @@ def read_environment(path: Path) -> dict[str, str]:
 
 
 def write_environment(path: Path, values: Mapping[str, str]) -> None:
-    """Create a mode-0600 shell file, preserving any existing destination."""
     content = "".join(
         f"export {name}={shlex.quote(value)}\n" for name, value in sorted(values.items())
     )

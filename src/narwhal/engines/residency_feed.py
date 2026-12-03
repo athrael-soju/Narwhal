@@ -79,13 +79,6 @@ class ResidencyFeed:
             dealer.close()
 
     def _catch_up(self, start: int, until: int | None = None) -> bool | None:
-        """Apply the replayed batches from `start`, up to `until`.
-
-        Return True once the replay reached its end marker or `until`, or showed that its buffer
-        lost `start`. The index records that loss. Return False for an empty buffer. Return None
-        while a replay that stopped short of its end leaves the history incomplete, even after
-        some rounds applied batches.
-        """
         expected = start
         applied = False
         for _ in range(self.max_replay_rounds):

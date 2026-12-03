@@ -1,5 +1,3 @@
-"""`narwhal dev`: exercise a fleet that `narwhal deploy run --target local` runs."""
-
 from __future__ import annotations
 
 import argparse
@@ -21,7 +19,6 @@ from . import target as local_target
 
 
 def add_commands(commands: Any) -> None:
-    """Add `narwhal dev` and its subcommands to the root command's subparsers."""
     dev = commands.add_parser(
         "dev",
         help="Exercise a fleet that narwhal deploy runs on this workstation",
@@ -124,7 +121,6 @@ def add_commands(commands: Any) -> None:
 
 
 def check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    """Exit through the root `parser` with a usage error for `narwhal dev` values out of range."""
     if args.action in ("watch", "demo") and not (
         math.isfinite(args.interval) and args.interval > 0
     ):
@@ -141,7 +137,6 @@ def check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -
 
 
 def run(args: argparse.Namespace) -> int:
-    """Run the `narwhal dev` action that `args` names."""
     results.set_operation("dev " + args.action)
     root = args.run.expanduser().absolute()
     results.set_data({"run": str(root)})
@@ -217,7 +212,6 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _demo(root: Path, args: argparse.Namespace) -> dict:
-    """Write the fleet file if there is none, start the fleet if it is down, run the demo load."""
     path = root / local_target.FLEET_FILE
     fields = {
         field: value
@@ -240,7 +234,6 @@ def _demo(root: Path, args: argparse.Namespace) -> dict:
             ]
         )
     fleet = local_target.load(path)
-    # The recorded phase stays `ready` after the processes end, so the live status decides.
     if not local_target.prepared(fleet, root) or lifecycle.status(root)["status"] != "ready":
         print("starting the fleet ...", file=sys.stderr, flush=True)
         local_target.run(fleet, root)

@@ -9,7 +9,6 @@ from typing import Any
 
 from .dialect import EngineDialect
 
-# SSE ends lines with CRLF, CR or LF only.
 _LINE_END = re.compile(r"\r\n|\r|\n")
 
 
@@ -163,7 +162,6 @@ def sse_token_ids(event: SseEvent) -> tuple[int, ...] | None:
 
 
 def sse_finished(event: SseEvent) -> bool:
-    """Return whether the event carries a choice's finish reason."""
     obj = event.data
     if obj is None:
         return False
@@ -177,7 +175,6 @@ def sse_token_bearing(event: SseEvent, dialect: EngineDialect, endpoint: str | N
     if dialect.token_ids if endpoint is None else dialect.streams_token_ids(endpoint):
         ids = sse_token_ids(event)
         return ids is None or bool(ids)
-    # An engine with no token IDs ends a reply of no text with its finish frame alone.
     return sse_token_count(event) > 0 or (not dialect.token_ids and sse_finished(event))
 
 

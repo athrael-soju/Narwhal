@@ -1,5 +1,3 @@
-"""Test the instance and lifecycle records, fleet state and stage graphs."""
-
 from __future__ import annotations
 
 import json

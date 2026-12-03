@@ -1,5 +1,3 @@
-"""Test the prefix block identities of prompt tokens."""
-
 from __future__ import annotations
 
 import pytest
