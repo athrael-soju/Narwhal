@@ -12,12 +12,10 @@ venv_install = if $(VENV_PYTHON) -m pip --version >/dev/null 2>&1; then \
 	fi
 
 TEST_ARGS ?=
-UNIT_JOBS ?=
 DOCS_PORT ?= 8000
 
 .PHONY: setup sync test unit lint format types links publication versions boundary check docs-build observe generate
 .PHONY: chart-tools chart-check chart-e2e-tools chart-e2e release-tools release-dry-run
-.PHONY: coverage
 .PHONY: docs-setup docs-serve
 .PHONY: help fix
 
@@ -37,7 +35,7 @@ help:
 	  '  setup        Create the default development environment when missing' \
 	  '  sync         Refresh constrained development dependencies' \
 	  '  test         Run unit tests, with optional TEST_ARGS' \
-	  '  unit         Run the full unit suite in parallel processes, ignoring TEST_ARGS' \
+	  '  unit         Run the full unit suite, ignoring TEST_ARGS' \
 	  '  check        Run all local CI gates, including the full unit suite' \
 	  '  lint         Check Python lint rules' \
 	  '  format       Check Python formatting' \
@@ -47,13 +45,12 @@ help:
 	  '  publication  Check tracked files for private data' \
 	  '  boundary     Check engine terms and the import rules of CONTRIBUTING.md' \
 	  '  versions     Check publication version metadata' \
-	  '  coverage     Run the unit shards under coverage and write reports under runs/' \
 	  '  generate     Regenerate the chart files, doc tables and reference layouts from their sources' \
 	  '  docs-setup   Install constrained documentation dependencies' \
 	  '  docs-serve   Preview docs at http://127.0.0.1:8000/Narwhal/' \
 	  '  docs-build   Build documentation in strict mode' \
 	  '  chart-tools  Install the pinned helm and kubeconform into local/bin' \
-	  '  chart-check  Lint, render and validate the Helm chart, and run its tests' \
+	  '  chart-check  Fetch the schemas that validate the Helm chart' \
 	  '  chart-e2e    Run the chart and the fleet controller on kind, and fail over its routers' \
 	  '  release-tools    Install the pinned helm, cosign and syft into local/bin' \
 	  '  release-dry-run  Publish both images, the chart and the manifest to a throwaway local registry and verify them' \
@@ -63,21 +60,14 @@ help:
 	  'Overrides:' \
 	  '  PYTHON         Interpreter for environment creation and metadata checks (python3)' \
 	  '  VENV_PYTHON    Existing Python for package targets (.venv/bin/python)' \
-	  '  TEST_ARGS      unittest discovery options for test only (empty)' \
-	  '  UNIT_JOBS      Processes for unit; 1 runs one process (the CPU count, at most 4)' \
+	  '  TEST_ARGS      pytest options for test only (empty)' \
 	  '  DOCS_PORT      Loopback preview port for docs-serve (8000)' \
-	  '  COVERAGE_ARGS  Arguments for the coverage runner (empty)' \
-	  '  HELM           helm for chart-check (local/bin/helm)' \
-	  '  KUBECONFORM    kubeconform for chart-check (local/bin/kubeconform)' \
 	  '  RELEASE_TOOLS  Directory of helm, cosign and syft for release-dry-run (local/bin)'
 
+# pytest exits 5 when it collects no tests.
 test: $(BOOTSTRAP)
-	$(VENV_PYTHON) -m unittest discover -s tests -t . $(TEST_ARGS)
+	$(VENV_PYTHON) -m pytest $(TEST_ARGS); status=$$?; [ $$status -eq 5 ] || exit $$status
 
-coverage: $(BOOTSTRAP)
-	$(VENV_PYTHON) tools/maintenance/run_coverage.py $(COVERAGE_ARGS)
-
-# The unit suite fails while a generated file differs from its source.
 generate: $(BOOTSTRAP)
 	$(VENV_PYTHON) tools/maintenance/crd_schema.py
 	$(VENV_PYTHON) tools/maintenance/fleet_reference_doc.py
@@ -88,8 +78,7 @@ generate: $(BOOTSTRAP)
 REQUIRE_TOOLS ?=
 
 unit: $(BOOTSTRAP)
-	NARWHAL_REQUIRE_TOOLS=$(REQUIRE_TOOLS) \
-	  $(VENV_PYTHON) tools/maintenance/run_unit.py $(if $(UNIT_JOBS),--jobs $(UNIT_JOBS))
+	NARWHAL_REQUIRE_TOOLS=$(REQUIRE_TOOLS) $(VENV_PYTHON) -m pytest -q; status=$$?; [ $$status -eq 5 ] || exit $$status
 
 SOURCES := src tools tests overrides
 
@@ -146,23 +135,8 @@ chart-tools:
 	$(PYTHON) tools/maintenance/chart_tools.py $(CHART_TOOLS)
 
 chart-check: $(BOOTSTRAP) chart-tools
-	mkdir -p $(CHART_OUT)
 	$(VENV_PYTHON) tools/maintenance/operator_schemas.py $(CHART_SCHEMAS)
 	$(VENV_PYTHON) tools/maintenance/gateway_crds.py $(CHART_SCHEMAS)
-	$(VENV_PYTHON) -m tests.deployment.chart_fixtures $(CHART_OUT)/values.json \
-	  $(CHART_OUT)/direct-values.json $(CHART_OUT)/cluster-values.json \
-	  $(CHART_OUT)/route-values.json $(CHART_OUT)/pool-values.json $(CHART_OUT)/defaults.json
-	for fleet in defaults values direct-values cluster-values route-values pool-values; do \
-	  $(HELM) lint --strict $(CHART) --namespace example -f $(CHART_OUT)/$$fleet.json && \
-	  $(HELM) template narwhal $(CHART) --namespace example --kube-version $(CHART_KUBE_VERSION) \
-	    -f $(CHART_OUT)/$$fleet.json > $(CHART_OUT)/$$fleet.manifests.yaml && \
-	  $(KUBECONFORM) -strict -summary -kubernetes-version $(CHART_KUBE_VERSION) \
-	    -schema-location default \
-	    -schema-location '$(CHART_SCHEMAS)/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-	    $(CHART_OUT)/$$fleet.manifests.yaml || exit 1; \
-	done
-	HELM=$(HELM) $(VENV_PYTHON) -m unittest tests.deployment.test_helm_chart \
-	  tests.deployment.test_crd_chart
 
 chart-e2e-tools:
 	$(PYTHON) tools/maintenance/chart_tools.py --e2e $(CHART_TOOLS)

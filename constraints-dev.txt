@@ -33,6 +33,7 @@ id==1.6.1
 identify==2.6.19
 idna==3.19
 importlib-metadata==9.0.1
+iniconfig==2.3.1
 jaraco-classes==3.4.0
 jaraco-context==6.1.2
 jaraco-functools==4.6.0
@@ -53,6 +54,7 @@ nodeenv==1.10.0
 packaging==26.3
 pathspec==1.1.1
 platformdirs==4.11.8
+pluggy==1.7.0
 pre-commit==4.6.2
 protobuf==7.36.2
 pycparser==3.0
@@ -60,6 +62,7 @@ pydantic==2.14.4
 pydantic-core==2.50.5
 pygments==2.21.0
 pyproject-hooks==1.2.0
+pytest==9.2.0
 python-discovery==1.9.5
 pyyaml==6.0.4
 pyzmq==27.2.0

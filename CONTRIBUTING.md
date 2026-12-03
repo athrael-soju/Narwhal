@@ -60,9 +60,8 @@ These targets run the checks:
 | `make links`               | Checks links and HTML targets in unfenced Markdown, heading anchors, and canonical Narwhal URLs                                                |
 | `make docs-build`          | Builds the public site in strict mode and reports navigation, asset, and rendering errors                                                      |
 | `make test`                | Runs the unit suite                                                                                                                            |
-| `make coverage`            | Runs the unit shards under coverage and writes the combined reports under `runs/coverage/`                                                     |
 | `make generate`            | Regenerates the chart files, doc tables and reference layouts from their sources                                                              |
-| `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin`, then lints the Helm chart, validates its manifests and runs the chart tests          |
+| `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin` and fetches the schemas that validate the chart's manifests                         |
 | `make chart-e2e`           | Installs the pinned kind and kubectl too, then runs the chart and the fleet controller on kind and fails over its router pair                   |
 
 Stage new files with `git add` before running `make publication`.
@@ -75,13 +74,13 @@ make fix
 
 `make fix` formats `src/`, `tools/`, and `tests/`. It stops before formatting if any lint errors remain.
 
-Pass unittest discovery options through `TEST_ARGS`:
+Pass pytest options through `TEST_ARGS`:
 
 ```bash
 make test TEST_ARGS='-k failover -v'
 ```
 
-`make unit` and `make check` always run the full unit suite and ignore `TEST_ARGS`, including one set in the environment. `tools/maintenance/run_unit.py` splits the modules into one process per CPU, at most 4, balanced by the seconds in `tools/maintenance/unit_weights.py`. `make unit UNIT_JOBS=1` runs one process. After adding a slow test module, run `python tools/maintenance/run_unit.py --weigh --jobs 1` to record its weight.
+`make unit` and `make check` always run the full unit suite and ignore `TEST_ARGS`, including one set in the environment.
 
 To run the remote CI on a pull request, tick **Run CI** in its description. It runs again on each push while the box stays ticked. You can also start it from GitHub Actions or with `gh workflow run ci.yml --ref <branch>`.
 
@@ -91,19 +90,7 @@ On the GitHub-hosted runners, the suite covers:
 - the unit suite and installed-wheel checks on Python 3.11 through 3.15
 - the documentation build and unit suite from an extracted source distribution on Python 3.12
 
-The source distribution leaves out the image build files and the dev container, so the tests that read them skip there (`tests/source_tree.py`).
-
-### Coverage and test scope
-
-`make coverage` writes its reports to a fresh `runs/coverage/run-*` directory. Set the path with `COVERAGE_ARGS='--out runs/coverage/review'`.
-
-Tests of `src/narwhal/<package>` live in `tests/<package>`, and tests of the top-level modules such as `cli.py` and `contracts.py` in `tests/core`. `tests/measurement` covers `tools/measurement`, `tests/maintenance` covers `tools/maintenance` and the repository's own rules, and `tests/characterization` pins recorded behaviour across packages. Assert a named failure or invariant, and reuse the synthetic profiles, fleets and `Clock` in `tests/fixtures.py`.
-
-A test that compares output with a record calls `assert_golden` from `tests/characterization/golden.py`. With `NARWHAL_UPDATE_GOLDEN=1` it rewrites the record instead. The records in `tests/deployment/golden/` hold what the Kubernetes builders make of `tests/deployment/kubernetes_inputs.json`.
-
-A fake, fixture or base case that more than one test module uses lives in a helper module without the `test_` prefix, in the directory of the tests that use it most, such as `tests/serving/http_harness.py` or `tests/deployment/deploy_hosts.py`. No module under `tests/` imports a `test_*` module; `tests/maintenance/test_test_layout.py` fails when one does. A base case may hold tests that its subclasses in a `test_*` module run, as `tests/backends/contract_cases.py` does for `test_contract.py`. What a tool in `tools/` shares with the tests lives in `tools/maintenance/`, such as `fleet_fixtures.py` and `fake_cluster.py`, since tools do not import the test tree.
-
-`tests/__init__.py` isolates each test from process state that the code under test changes. A test fails when a process it started still runs after its cleanups, and each test starts at the umask the run started with, since entry points such as `launch_engine/cli.py` set it to 0077.
+### Chart checks
 
 Run `make chart-check` after a change to any of these:
 
@@ -120,9 +107,7 @@ Run `make chart-e2e` by hand after a change to any of these:
 - the router or HAProxy objects
 - the router lease
 
-`make chart-e2e` needs Docker and about 3 GB of memory, so CI does not run it. The tests that render the chart skip without helm in `make test` and `make unit`, and fail without it in `make check`.
-
-The `tests/observability/test_*_promql.py` modules run promtool from the Prometheus image pinned in `src/narwhal/observability/stack/compose.yml`, or a `promtool` on `PATH` of the same major version. They skip when neither is available, and fail when Docker does not run promtool within two minutes. `REQUIRE_TOOLS` names the tools whose tests fail rather than skip when the tool is missing: `make check` sets `helm`, and CI sets `helm,promtool`.
+`make chart-e2e` needs Docker and about 3 GB of memory, so CI does not run it.
 
 To measure the router's per-request bookkeeping cost, run `python tools/measurement/bookkeeping_bench.py`. It prints one JSON line per measurement with the median microseconds per call. `--calls` sets the calls per round (default 20000) and `--rounds` the rounds (default 7).
 
@@ -215,7 +200,7 @@ Paths are relative to `src/narwhal/`. Put each change in the package that implem
 
 `serving/lifecycle.py` manages individual requests. `runtime/lifecycle/` handles engine drains and replacement.
 
-`deployment/` splits by concern. `pipeline/` runs stages and records runs, `spec/` reads the fleet inputs and resources, `capacity/` budgets the fabric and estimates fit, and `provision/` builds launch records, discovers hosts and starts engines. Each deploy target has its own package, `ssh/` and `kubernetes/`. A module that an image, the chart or a deploy stage starts with `python -m` stays directly under `deployment/`, since released images name its path; `tests/maintenance/test_module_entrypoints.py` holds that list.
+`deployment/` splits by concern. `pipeline/` runs stages and records runs, `spec/` reads the fleet inputs and resources, `capacity/` budgets the fabric and estimates fit, and `provision/` builds launch records, discovers hosts and starts engines. Each deploy target has its own package, `ssh/` and `kubernetes/`. A module that an image, the chart or a deploy stage starts with `python -m` stays directly under `deployment/`, since released images name its path.
 
 `make boundary` checks these import rules with `tools/maintenance/check_boundary.py`:
 

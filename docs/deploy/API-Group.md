@@ -40,9 +40,9 @@ The fleet has no finalizer. One added later takes the name `<group>/<name>`. The
 
 ## Changing the group in this repository
 
-`API_GROUP` in `src/narwhal/contracts.py` is the one definition. `deployment/spec/fleet_resource/identity.py`, the engine pod launch and the routers' Lease derive their names from it, and the chart reads it from generated templates. `tests/deployment/test_api_group.py` fails while any code, test or chart file writes the group itself.
+`API_GROUP` in `src/narwhal/contracts.py` is the one definition. `deployment/spec/fleet_resource/identity.py`, the engine pod launch and the routers' Lease derive their names from it, and the chart reads it from generated templates.
 
-1. Set `API_GROUP` to the new group, and update its comment. Rewrite the opening of this page, and the group paragraph of the [NarwhalFleet reference](NarwhalFleet.md), which `test_the_page_states_the_group_and_that_the_version_will_change` in `tests/maintenance/test_fleet_reference_doc.py` reads.
+1. Set `API_GROUP` to the new group, and update its comment. Rewrite the opening of this page, and the group paragraph of the [NarwhalFleet reference](NarwhalFleet.md).
 2. Regenerate the files that hold the group:
 
     ```bash
@@ -56,14 +56,9 @@ The fleet has no finalizer. One added later takes the name `<group>/<name>`. The
       | xargs sed -i 's/<old group>/<new group>/g'
     ```
 
-    `test_api_group` fails on a page line that still states the old group.
-
 4. Run the checks:
 
     ```bash
-    PYTHONPATH=src:. .venv/bin/python -m unittest tests.deployment.test_api_group \
-      tests.deployment.test_crd_chart tests.deployment.test_fleet_resource \
-      tests.maintenance.test_fleet_reference_doc tests.deployment.test_reference_layouts
     make chart-check
     make docs-build
     make check

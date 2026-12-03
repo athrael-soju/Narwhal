@@ -53,6 +53,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "coverage==7.16.1",
+  "pytest==9.2.0",
   "ruff==0.16.7",
   "mypy==2.3.1",
   "pre-commit>=4",
@@ -145,6 +146,9 @@ convention = "pep257"
 "src/narwhal/backends/llamacpp/*.py" = ["S"]
 "src/narwhal/backends/trtllm/*.py" = ["S"]
 "src/narwhal/observability/stack/**/*.py" = ["S"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [tool.mypy]
 python_version = "3.11"
