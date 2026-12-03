@@ -1,4 +1,4 @@
-"""Test the tool metrics endpoint."""
+"""Test the metrics served by a Narwhal tool."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from narwhal.observability.tools import (
 
 
 def series(activity: ToolActivity) -> list:
-    """Render an activity and parse the samples."""
+    """Parse the samples rendered by an activity."""
     return parse(activity.render())
 
 
