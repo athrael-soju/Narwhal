@@ -259,7 +259,7 @@ def export_log(root: Path, attempts: list[str], after: str = "", budget: int = 8
 
 @pytest.fixture
 def session(run_dir: Path, kubectl: Kubectl) -> cli.Session:
-    """Workstation session on a fake clock, with printed lines kept."""
+    """Workstation session on a fake clock that keeps its printed lines."""
     slept: list[float] = []
     lines: list[str] = []
     env = {"NARWHAL_KUBERNETES_NAMESPACE": NAMESPACE}
