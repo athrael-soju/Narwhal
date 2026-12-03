@@ -1,4 +1,4 @@
-"""Test the `narwhal-attest` evidence commands on launches they refuse."""
+"""Test `narwhal-attest` evidence command refusals."""
 
 from __future__ import annotations
 

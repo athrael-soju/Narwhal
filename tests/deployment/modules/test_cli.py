@@ -1,4 +1,4 @@
-"""Test how `narwhal deploy` checks its options before it reaches a host or cluster."""
+"""Test `narwhal deploy` option checks."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Test the gate Job command that `kubernetes_gate` runs in an engine image."""
+"""Test the `kubernetes_gate` Job command."""
 
 from __future__ import annotations
 

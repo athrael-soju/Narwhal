@@ -1,4 +1,4 @@
-"""Test the host steps that `remote` builds and runs over SSH."""
+"""Test `remote` host steps over SSH."""
 
 from __future__ import annotations
 

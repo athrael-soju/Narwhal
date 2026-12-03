@@ -1,4 +1,4 @@
-"""Test the container checks of the `host_image` entry point."""
+"""Test `host_image` container checks."""
 
 from __future__ import annotations
 

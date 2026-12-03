@@ -1,4 +1,4 @@
-"""Test the HAProxy configuration that `balancer` renders for a router pair."""
+"""Test the HAProxy configuration for a router pair."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Test how the sidecar reads its pod's engine container."""
+"""Test sidecar reads of the pod's engine container."""
 
 from __future__ import annotations
 

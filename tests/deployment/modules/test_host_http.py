@@ -1,4 +1,4 @@
-"""Test the HTTP checks that `host_http` makes on a host."""
+"""Test `host_http` checks."""
 
 from __future__ import annotations
 

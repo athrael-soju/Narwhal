@@ -1,4 +1,4 @@
-"""Test the sidecar arguments and checks that bind it to its engine."""
+"""Test sidecar arguments and engine binding checks."""
 
 from __future__ import annotations
 
