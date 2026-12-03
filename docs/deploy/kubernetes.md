@@ -13,7 +13,7 @@ For the shortest path to a first fleet, see [Kubernetes quick start](../get-star
 - Complete [Helm chart installation](helm-chart.md) in the namespace of the fleet.
 - Complete [Installation](../get-started/installation.md) on the workstation.
 - Install `kubectl` on the workstation. `narwhal deploy` runs `kubectl` in the current context of the kubeconfig, or in the context that `NARWHAL_KUBERNETES_CONTEXT` names.
-- Bind the Role `<release>-fleet-editor` to the workstation's identity, as in "Grant write access to the fleet" of [Helm chart installation](helm-chart.md). The identity also needs `get` on `pods` and `pods/log` in the namespace, because `narwhal deploy` reads the evidence of a run from the log of an export Job's pod.
+- Bind the Role `<release>-fleet-editor` to the workstation's identity, as in [Grant write access to the fleet](helm-chart.md#grant-write-access-to-the-fleet). The identity also needs `get` on `pods` and `pods/log` in the namespace, because `narwhal deploy` reads the evidence of a run from the log of an export Job's pod.
 - Create a volume that every engine node can mount for the checkpoint, such as a PersistentVolumeClaim in the namespace.
 
 ## Write the fleet file
@@ -68,7 +68,7 @@ Skip this step to run the images that the chart names.
 
 ## Stage the checkpoint
 
-`spec.engines.modelVolume` names the volume that serves the checkpoint to every engine pod at `/model`, read-only. Set exactly one source: `persistentVolumeClaim`, `hostPath`, `nfs` or `csi`. The chart allows only `persistentVolumeClaim` until the cluster administrator allows another source, as in "Allow the model volume source" of [Helm chart installation](helm-chart.md).
+`spec.engines.modelVolume` names the volume that serves the checkpoint to every engine pod at `/model`, read-only. Set exactly one source: `persistentVolumeClaim`, `hostPath`, `nfs` or `csi`. The chart allows only `persistentVolumeClaim` until the cluster administrator allows another source, as in [Allow the model volume source](helm-chart.md#allow-the-model-volume-source).
 
 Choose one of the two ways to put the checkpoint in the volume.
 
@@ -239,4 +239,4 @@ narwhal deploy down --target kubernetes --fleet narwhal-fleet.yaml
 narwhal deploy down --target kubernetes --fleet narwhal-fleet.yaml --delete
 ```
 
-The state claim and the model volume stay. To remove the controller as well, see "Uninstall the chart" in [Helm chart installation](helm-chart.md).
+The state claim and the model volume stay. To remove the controller as well, see [Uninstall the chart](helm-chart.md#uninstall-the-chart).
