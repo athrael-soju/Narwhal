@@ -235,15 +235,22 @@ class Measurement:
         values = settings(self.deployment.env)
         source = context.outputs("profile") / "host" / "fleet.json"
         work = self.deployment.remote(context)
+        upload = {"fleet.json": source}
+        earlier = target_stages.calibration_base(context, values, source)
+        if earlier is not None:
+            upload["calibration-base.json"] = earlier / "host" / "first-token-calibration.json"
         self.deployment.routers.router_step(
             context,
             "calibrate the first-token deadline",
             shlex.join(
                 target_stages.calibrate_args(
-                    values, f"{work}/fleet.json", f"{work}/first-token-calibration.json"
+                    values,
+                    f"{work}/fleet.json",
+                    f"{work}/first-token-calibration.json",
+                    None if earlier is None else f"{work}/calibration-base.json",
                 )
             ),
-            {"fleet.json": source},
+            upload,
             self.deployment.primary(),
         )
 
