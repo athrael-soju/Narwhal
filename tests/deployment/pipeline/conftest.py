@@ -85,7 +85,7 @@ class Fleet:
         return dict.fromkeys(GRAPH.stages, self.act)
 
     def act(self, context: StageContext) -> Outcome:
-        """Run one stage and apply the hook or failure set for it."""
+        """Run one stage, with its hook or failure."""
         name = key(context.stage, context.instance)
         self.calls.append(name)
         if hook := self.hooks.get(name):
