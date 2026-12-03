@@ -1,4 +1,4 @@
-"""Metric and alert reference pages rendered from the metric text and the alert rule file."""
+"""Metric and alert reference pages rendered from the metric families and the alert rule file."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import json
 import re
 import sys
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -21,6 +21,7 @@ for entry in (ROOT, ROOT / "src"):
         sys.path.insert(0, str(entry))
 
 import yaml
+from prometheus_client.core import Metric
 
 from tools.maintenance.http_reference import router_app
 from tools.maintenance.http_reference_pages import table
@@ -33,13 +34,13 @@ __all__ = [
     "MetricPage",
     "Section",
     "alerts",
-    "expositions",
     "families",
     "main",
     "page_families",
     "render",
     "render_alerts",
     "section_families",
+    "sources",
 ]
 
 DESCRIPTION = "Write the metric and alert reference pages under docs/ from the code."
@@ -48,11 +49,6 @@ DOCS = ROOT / "docs"
 SCRIPT = "tools/maintenance/telemetry_reference.py"
 ALERT_RULES = ROOT / "src/narwhal/observability/stack/prometheus-alerts.yml"
 HEADER = ("Metric", "Type", "Labels", "Description")
-HELP = re.compile(r"# HELP (\S+) (.*)")
-TYPE = re.compile(r"# TYPE (\S+) (\S+)")
-SAMPLE = re.compile(r"([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{(.*)\})?\s")
-LABEL = re.compile(r'([a-zA-Z_][a-zA-Z0-9_]*)="(?:[^"\\]|\\.)*"')
-HISTOGRAM_SUFFIXES = ("_bucket", "_sum", "_count")
 
 
 @dataclass(frozen=True)
@@ -67,9 +63,9 @@ class Family:
 
 @dataclass(frozen=True)
 class Section:
-    """Hand-written heading and text of one metric table, and the exposition it lists.
+    """Hand-written heading and text of one metric table, and the source it lists.
 
-    `source` names an entry of the expositions that the fixture renders. A section with a
+    `source` names an entry of the sources that the fixture renders. A section with a
     `pattern` lists the families of the source whose whole name matches it. A section without
     one lists the families that no pattern of the page claims.
     """
@@ -458,27 +454,22 @@ ROUTER_MODULES = ("traffic", "control", "engines", "runtime")
 HISTOGRAMS = "traffic"
 
 
-def families(text: str) -> list[Family]:
-    """Metric families of exposition text, with the label names that their samples carry."""
-    helps: dict[str, str] = {}
-    kinds: dict[str, str] = {}
-    labels: dict[str, list[str]] = {}
-    for line in text.splitlines():
-        if found := HELP.fullmatch(line):
-            helps[found[1]] = found[2]
-        elif found := TYPE.fullmatch(line):
-            kinds[found[1]] = found[2]
-            labels.setdefault(found[1], [])
-        elif line and (found := SAMPLE.match(line)):
-            name = _family(found[1], kinds)
-            for label in LABEL.findall(found[2] or ""):
-                if label not in labels[name] and not (label == "le" and kinds[name] == "histogram"):
-                    labels[name].append(label)
-    return [Family(name, kinds[name], tuple(labels[name]), helps[name]) for name in kinds]
+def families(metrics: Iterable[Metric]) -> list[Family]:
+    """Name, type, help text and sample label names of each metric family."""
+    found = []
+    for metric in metrics:
+        labels: list[str] = []
+        for sample in metric.samples:
+            for label in sample.labels:
+                if label not in labels and not (label == "le" and metric.type == "histogram"):
+                    labels.append(label)
+        name = f"{metric.name}_total" if metric.type == "counter" else metric.name
+        found.append(Family(name, metric.type, tuple(labels), metric.documentation))
+    return found
 
 
-def expositions() -> dict[str, str]:
-    """Exposition text of every metric source, rendered from the fixture state."""
+def sources() -> dict[str, list[Metric]]:
+    """Metric families of every metric source, rendered from the fixture state."""
     from narwhal.gateway import metrics as picker_metrics
     from narwhal.gateway.picker import Picker
     from narwhal.observability.metrics.deployment import render_deployment
@@ -487,38 +478,34 @@ def expositions() -> dict[str, str]:
     from narwhal.observability.tools import ToolActivity
     from narwhal.runtime.witness import StateFile, Witness
 
-    found: dict[str, str] = {}
+    found: dict[str, list[Metric]] = {}
     with router_app() as app:
         router = app.state.router
         state = _merged(router.state(), STATE)
         requests = {"e0": 1}
-        found["router"] = render_router(
-            state, router.ttft, router.tpot, router.seat, router.queue_wait, requests
-        )
+        found["router"] = list(render_router(state, router.histograms, requests))
         for name, module in _router_modules().items():
-            lines = []
+            found[name] = []
             for function in _render_functions(module):
                 wanted = inspect.signature(function).parameters
-                argument = requests if "requests" in wanted else state
-                lines += function(argument)
-            found[name] = "\n".join(lines) + "\n"
-    found["deployment"] = _text(render_deployment(DEPLOYMENT_STATUS))
-    found["restarts"] = _text(render_restarts({"router": 0}, {"engine": 0}))
+                found[name] += function(requests if "requests" in wanted else state)
+    found["deployment"] = list(render_deployment(DEPLOYMENT_STATUS))
+    found["restarts"] = list(render_restarts({"router": 0}, {"engine": 0}))
     with tempfile.TemporaryDirectory() as directory:
         state_file = StateFile(Path(directory) / "witness.json")
         state_file.save({"epoch": 1, "holder": "router-a:1", "ttl_s": 5.0, "released": False})
-        found["witness"] = Witness(state_file, clock=lambda: 0.0).metrics()
-    found["picker"] = picker_metrics.render(Picker(["router-0"], 8000))
+        found["witness"] = list(Witness(state_file, clock=lambda: 0.0).metrics())
+    found["picker"] = list(picker_metrics.render(Picker(["router-0"], 8000)))
     activity = ToolActivity("profile")
     activity.use(["e0"])
     activity.plan(1)
-    found["tools"] = activity.render()
+    found["tools"] = list(activity.render())
     return found
 
 
-def section_families(texts: Mapping[str, str]) -> dict[str, list[Family]]:
+def section_families(collected: Mapping[str, Iterable[Metric]]) -> dict[str, list[Family]]:
     """Families of each section source, with the router histograms listed as traffic metrics."""
-    found = {name: families(text) for name, text in texts.items()}
+    found = {name: families(metrics) for name, metrics in collected.items()}
     router = found.pop("router")
     owned = {family.name for name in ROUTER_MODULES for family in found[name]}
     order = {family.name: index for index, family in enumerate(router)}
@@ -620,7 +607,7 @@ def render_alerts(page: AlertPage, rules: Sequence[Alert]) -> str:
 def main() -> int:
     """Write every page under docs/."""
     argparse.ArgumentParser(description=DESCRIPTION).parse_args()
-    found = section_families(expositions())
+    found = section_families(sources())
     written = [(page.path, render(page, found)) for page in PAGES]
     written.append((ALERTS.path, render_alerts(ALERTS, alerts())))
     for path, text in written:
@@ -639,23 +626,13 @@ def _front(title: str, description: str, intro: str) -> list[str]:
     ]
 
 
-def _family(sample: str, kinds: Mapping[str, str]) -> str:
-    if sample in kinds:
-        return sample
-    for suffix in HISTOGRAM_SUFFIXES:
-        base = sample.removesuffix(suffix)
-        if kinds.get(base) == "histogram":
-            return base
-    raise ValueError(f"sample {sample} has no TYPE line")
-
-
 def _router_modules() -> dict[str, ModuleType]:
     from narwhal.observability.metrics import control, engines, runtime, traffic
 
     return {"traffic": traffic, "control": control, "engines": engines, "runtime": runtime}
 
 
-def _render_functions(module: ModuleType) -> list[Callable[..., list[str]]]:
+def _render_functions(module: ModuleType) -> list[Callable[..., Iterator[Metric]]]:
     return [
         function
         for name, function in vars(module).items()
@@ -673,10 +650,6 @@ def _merged(base: Mapping[str, Any], extra: Mapping[str, Any]) -> dict[str, Any]
         else:
             found[key] = copy.deepcopy(value)
     return found
-
-
-def _text(lines: Sequence[str]) -> str:
-    return "\n".join(lines) + "\n"
 
 
 def _sentence(text: str) -> str:

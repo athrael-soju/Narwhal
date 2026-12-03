@@ -233,19 +233,20 @@ def test_every_route_of_an_application_is_on_exactly_one_page(application):
             openapi = document(app)
     else:
         openapi = document(sidecar_app())
-    listed = [
-        (route.method, route.path)
-        for page in PAGES
-        if page.application == application
-        for route in page.routes
-    ]
+    routes = [route for page in PAGES if page.application == application for route in page.routes]
+    listed = [(route.method, route.path) for route in routes if not route.summary]
     assert sorted(listed) == sorted(openapi_routes(openapi))
+    assert [(route.method, route.path) for route in routes if route.summary] == [
+        ("GET", "/metrics")
+    ]
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda page: Path(page.path).stem)
 def test_every_declared_status_is_explained_on_the_page(page):
     openapi = load(page)
     for route in page.routes:
+        if route.summary:
+            continue
         declared = openapi["paths"][route.path][route.method.lower()]["responses"]
         written = route.text + route.after
         for status in declared:

@@ -1,0 +1,1323 @@
+{
+  "gateway": {
+    "narwhal_endpoint_picker_held": {
+      "help": "Requests the endpoint picker held while no ready router held the Lease.",
+      "series": {
+        "narwhal_endpoint_picker_held_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_endpoint_picker_lease_changes": {
+      "help": "Changes of the router Lease's holder or epoch the picker saw.",
+      "series": {
+        "narwhal_endpoint_picker_lease_changes_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_endpoint_picker_no_router": {
+      "help": "Requests the endpoint picker returned 503 for, by reason.",
+      "series": {
+        "narwhal_endpoint_picker_no_router_total": [
+          "reason"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_endpoint_picker_picks": {
+      "help": "Requests the endpoint picker sent to the router that holds the Lease.",
+      "series": {
+        "narwhal_endpoint_picker_picks_total": [
+          "router"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_endpoint_picker_synced": {
+      "help": "1 once the picker has read the Lease and every router pod.",
+      "series": {
+        "narwhal_endpoint_picker_synced": []
+      },
+      "type": "gauge"
+    }
+  },
+  "router": {
+    "narwhal_admission_inflight": {
+      "help": "Requests with an admission seat",
+      "series": {
+        "narwhal_admission_inflight": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_admission_inflight_limit": {
+      "help": "Router in-flight limit: --max-concurrent, else serving.max_connections",
+      "series": {
+        "narwhal_admission_inflight_limit": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_admission_info": {
+      "help": "Admission mode set by serving.admission",
+      "series": {
+        "narwhal_admission_info": [
+          "mode"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_admission_margin": {
+      "help": "Fraction serving.admission_margin adds to the TTFT budget",
+      "series": {
+        "narwhal_admission_margin": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_attainment_evidence_buckets": {
+      "help": "Time buckets that currently have SLO outcome diagnostics",
+      "series": {
+        "narwhal_attainment_evidence_buckets": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_attainment_evidence_covered_seconds": {
+      "help": "Observed SLO outcome span, oldest bucket to now, capped at the retained span",
+      "series": {
+        "narwhal_attainment_evidence_covered_seconds": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_attainment_evidence_outcomes": {
+      "help": "Completed-request outcomes currently held as SLO outcome diagnostics",
+      "series": {
+        "narwhal_attainment_evidence_outcomes": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_attainment_evidence_pruned": {
+      "help": "Attainment evidence dropped after aging beyond the retained span",
+      "series": {
+        "narwhal_attainment_evidence_pruned_total": [
+          "kind"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_attempt_failures": {
+      "help": "Failed attempts by request phase and failure reason",
+      "series": {
+        "narwhal_attempt_failures_total": [
+          "phase",
+          "reason"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_cancelled": {
+      "help": "Requests abandoned by their client before completion",
+      "series": {
+        "narwhal_cancelled_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_contract_info": {
+      "help": "Machine-readable Narwhal metrics contract version",
+      "series": {
+        "narwhal_contract_info": [
+          "contract",
+          "version"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_controller_advisory": {
+      "help": "1 while controller decisions are recorded without changing roles",
+      "series": {
+        "narwhal_controller_advisory": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_controller_decisions": {
+      "help": "Controller decisions by caller and result",
+      "series": {
+        "narwhal_controller_decisions_total": [
+          "by",
+          "result"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_controller_decode_model": {
+      "help": "Live decode correction and measured-domain coverage",
+      "series": {
+        "narwhal_controller_decode_model": [
+          "value"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_controller_decode_requests_per_engine": {
+      "help": "Projected active decode requests per engine",
+      "series": {
+        "narwhal_controller_decode_requests_per_engine": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_controller_decode_tokens_per_engine": {
+      "help": "Projected decode tokens per engine and profiled SLO capacity",
+      "series": {
+        "narwhal_controller_decode_tokens_per_engine": [
+          "value"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_controller_last_decision": {
+      "help": "1 for the most recent controller decision and its result",
+      "series": {
+        "narwhal_controller_last_decision": [
+          "by",
+          "reason",
+          "result"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_controller_objective": {
+      "help": "Candidate pressure and improvement over the current split",
+      "series": {
+        "narwhal_controller_objective": [
+          "value"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_controller_phase_work_engines": {
+      "help": "Measured phase work in engine equivalents",
+      "series": {
+        "narwhal_controller_phase_work_engines": [
+          "phase"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_controller_projected_slo_ratio": {
+      "help": "Projected SLO ratio after the most recent proposal",
+      "series": {
+        "narwhal_controller_projected_slo_ratio": [
+          "phase"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_controller_proposed_engines": {
+      "help": "Engine count in the most recent controller decision",
+      "series": {
+        "narwhal_controller_proposed_engines": [
+          "role"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_decode_attempts": {
+      "help": "Decode HTTP attempts including retries",
+      "series": {
+        "narwhal_decode_attempts_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_decode_below_floor": {
+      "help": "1 while live decode capacity is below min_decode",
+      "series": {
+        "narwhal_decode_below_floor": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_decode_floor": {
+      "help": "Configured minimum live decode engines",
+      "series": {
+        "narwhal_decode_floor": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_decode_floor_restorations": {
+      "help": "Moves made to restore the live decode floor",
+      "series": {
+        "narwhal_decode_floor_restorations_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_decode_tokens_observed": {
+      "help": "Exact decode tokens read across all attempts when supported",
+      "series": {
+        "narwhal_decode_tokens_observed_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_demand_evidence_arrivals": {
+      "help": "Arrival samples retained for decode consolidation",
+      "series": {
+        "narwhal_demand_evidence_arrivals": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_demand_evidence_closed": {
+      "help": "1 while the consolidation evidence window has closed",
+      "series": {
+        "narwhal_demand_evidence_closed": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_demand_evidence_envelope_decode_engines": {
+      "help": "Conservative decode demand envelope priced into consolidation candidates",
+      "series": {
+        "narwhal_demand_evidence_envelope_decode_engines": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_demand_evidence_refused": {
+      "help": "1 on the gate currently refusing decode consolidation (risk, evidence, or trend)",
+      "series": {
+        "narwhal_demand_evidence_refused": [
+          "gate"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_demand_evidence_risk_age_seconds": {
+      "help": "Age of the newest decode risk event (0 while none is recorded)",
+      "series": {
+        "narwhal_demand_evidence_risk_age_seconds": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_demand_evidence_risk_events": {
+      "help": "Decode risk events re-arming the consolidation evidence window, by kind",
+      "series": {
+        "narwhal_demand_evidence_risk_events_total": [
+          "kind"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_demand_evidence_short_decode_engines": {
+      "help": "Short-horizon decode demand estimate behind the rising-demand gate",
+      "series": {
+        "narwhal_demand_evidence_short_decode_engines": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_demand_evidence_span_seconds": {
+      "help": "Elapsed span of arrival evidence retained for decode consolidation",
+      "series": {
+        "narwhal_demand_evidence_span_seconds": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_demand_evidence_trend_ratio": {
+      "help": "Short/long decode demand ratio; consolidation refuses above 1 plus the tolerance",
+      "series": {
+        "narwhal_demand_evidence_trend_ratio": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_demand_history_cell_limit": {
+      "help": "Maximum retained demand history cohorts",
+      "series": {
+        "narwhal_demand_history_cell_limit": [
+          "window"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_demand_history_cells": {
+      "help": "Retained demand history cohorts",
+      "series": {
+        "narwhal_demand_history_cells": [
+          "window"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_demand_history_observations": {
+      "help": "Original observations counted in demand history",
+      "series": {
+        "narwhal_demand_history_observations": [
+          "window"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_demand_history_overflow_observations": {
+      "help": "Observations coalesced after shape cardinality overflow",
+      "series": {
+        "narwhal_demand_history_overflow_observations": [
+          "window"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_deployment_calibrated_timestamp_seconds": {
+      "help": "When the first-token deadline was last calibrated",
+      "series": {
+        "narwhal_deployment_calibrated_timestamp_seconds": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_deployment_engine_node_ready": {
+      "help": "1 while the Kubernetes node each engine runs on is Ready, 0 while it is not",
+      "series": {
+        "narwhal_deployment_engine_node_ready": [
+          "iid",
+          "node"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_deployment_info": {
+      "help": "The deployment run this router last received the status of",
+      "series": {
+        "narwhal_deployment_info": [
+          "run_id",
+          "target"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_deployment_last_passed_timestamp_seconds": {
+      "help": "When a deployment run last passed every stage",
+      "series": {
+        "narwhal_deployment_last_passed_timestamp_seconds": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_deployment_profiled_timestamp_seconds": {
+      "help": "When the fleet's engines were last profiled",
+      "series": {
+        "narwhal_deployment_profiled_timestamp_seconds": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_deployment_qualified_timestamp_seconds": {
+      "help": "When preflight last passed for the fleet",
+      "series": {
+        "narwhal_deployment_qualified_timestamp_seconds": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_deployment_stage_reused_info": {
+      "help": "1 for each stage instance of the last deployment run whose evidence it reused from an earlier run, by that run's ID",
+      "series": {
+        "narwhal_deployment_stage_reused_info": [
+          "source_run_id",
+          "stage",
+          "stage_instance"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_deployment_stage_state": {
+      "help": "1 for the state of each stage instance of the last deployment run",
+      "series": {
+        "narwhal_deployment_stage_state": [
+          "stage",
+          "stage_instance",
+          "state"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_deployment_updated_timestamp_seconds": {
+      "help": "When the last deployment run last changed a stage",
+      "series": {
+        "narwhal_deployment_updated_timestamp_seconds": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_ejected": {
+      "help": "1 while this instance is ejected",
+      "series": {
+        "narwhal_ejected": [
+          "iid"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_ejected_instances": {
+      "help": "Instances the breaker currently keeps out of scheduling and both loads",
+      "series": {
+        "narwhal_ejected_instances": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_engine_attestation_generation_info": {
+      "help": "1 for the attested binding digest of each engine",
+      "series": {
+        "narwhal_engine_attestation_generation_info": [
+          "generation",
+          "iid"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_engine_attested_timestamp_seconds": {
+      "help": "When each engine's attestation was last captured",
+      "series": {
+        "narwhal_engine_attested_timestamp_seconds": [
+          "iid"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_engine_breaker_streak": {
+      "help": "Consecutive engine failures held against one engine, by breaker class",
+      "series": {
+        "narwhal_engine_breaker_streak": [
+          "class",
+          "iid"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_engine_breaker_verifying": {
+      "help": "1 while this engine has a breaker verification probe in flight, by kind",
+      "series": {
+        "narwhal_engine_breaker_verifying": [
+          "iid",
+          "kind"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_engine_draining": {
+      "help": "1 while an operator drain excludes the engine from new placement",
+      "series": {
+        "narwhal_engine_draining": [
+          "iid"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_engine_ejections": {
+      "help": "Engine ejections since router start or engine join, by cause",
+      "series": {
+        "narwhal_engine_ejections_total": [
+          "cause",
+          "iid"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_engine_held": {
+      "help": "1 while a hold of this kind, timed quarantine or inference, excludes the engine",
+      "series": {
+        "narwhal_engine_held": [
+          "iid",
+          "kind"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_engine_hold_ends": {
+      "help": "Placement holds ended since router start or engine join, by hold kind and cause",
+      "series": {
+        "narwhal_engine_hold_ends_total": [
+          "cause",
+          "iid",
+          "kind"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_engine_hold_starts": {
+      "help": "Placement holds started since router start or engine join, by hold kind",
+      "series": {
+        "narwhal_engine_hold_starts_total": [
+          "iid",
+          "kind"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_engine_joins": {
+      "help": "Engine joins since router start, by outcome",
+      "series": {
+        "narwhal_engine_joins_total": [
+          "outcome"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_engine_leaves": {
+      "help": "Engine removals since router start, by outcome",
+      "series": {
+        "narwhal_engine_leaves_total": [
+          "outcome"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_engine_leaving": {
+      "help": "1 while a removal drains the engine before it leaves the membership",
+      "series": {
+        "narwhal_engine_leaving": [
+          "iid"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_engine_lifecycle_state": {
+      "help": "1 for the engine's current lifecycle state",
+      "series": {
+        "narwhal_engine_lifecycle_state": [
+          "iid",
+          "state"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_engine_probes": {
+      "help": "Engine verification probe outcomes since router start or engine join, by probe kind",
+      "series": {
+        "narwhal_engine_probes_total": [
+          "iid",
+          "kind",
+          "outcome"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_engine_quarantined": {
+      "help": "1 while a failure quarantine or inference-probe hold excludes the engine from placement",
+      "series": {
+        "narwhal_engine_quarantined": [
+          "iid"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_engine_readmissions": {
+      "help": "Ejected engines returned to placement since router start or engine join, by recovery evidence",
+      "series": {
+        "narwhal_engine_readmissions_total": [
+          "evidence",
+          "iid"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_engine_ready_to_stop": {
+      "help": "1 after a drained engine has no resident work and a recorded process identity",
+      "series": {
+        "narwhal_engine_ready_to_stop": [
+          "iid"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_engine_requests": {
+      "help": "Requests the router has sent to each engine since it started or the engine joined, including its probes",
+      "series": {
+        "narwhal_engine_requests_total": [
+          "iid"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_engine_seats": {
+      "help": "Engine seats by phase; 0 means no seat limit",
+      "series": {
+        "narwhal_engine_seats": [
+          "iid",
+          "phase"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_event_loop_busy_seconds": {
+      "help": "Event-loop thread CPU seconds since the monitoring loop started",
+      "series": {
+        "narwhal_event_loop_busy_seconds_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_event_loop_lag_high_water_seconds": {
+      "help": "Largest monitoring deadline delay observed by this router process",
+      "series": {
+        "narwhal_event_loop_lag_high_water_seconds": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_event_loop_lag_seconds": {
+      "help": "Delay beyond the latest scheduled monitoring deadline",
+      "series": {
+        "narwhal_event_loop_lag_seconds": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_expired": {
+      "help": "Original requests terminated by their admission or total deadline, by reason",
+      "series": {
+        "narwhal_expired_total": [
+          "reason"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_fabric_edge_budget_gbps": {
+      "help": "Bandwidth each directed edge must carry for its sources' KV handoffs, in Gbit/s",
+      "series": {
+        "narwhal_fabric_edge_budget_gbps": [
+          "edge"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_fabric_edge_measured_gbps": {
+      "help": "Bandwidth fabric qualification measured on each directed edge, in Gbit/s",
+      "series": {
+        "narwhal_fabric_edge_measured_gbps": [
+          "edge"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_failed": {
+      "help": "Requests that ended in an error, by reason",
+      "series": {
+        "narwhal_failed_total": [
+          "reason"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_flip_inflight": {
+      "help": "Requests resident on an instance at the moment it was flipped",
+      "series": {
+        "narwhal_flip_inflight_total": [
+          "phase"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_flip_reversals": {
+      "help": "Role changes that put an instance back where it came from",
+      "series": {
+        "narwhal_flip_reversals_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_flips": {
+      "help": "Role changes by target pool and caller",
+      "series": {
+        "narwhal_flips_total": [
+          "by",
+          "to"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_flips_refused": {
+      "help": "Role-change attempts declined by timing, availability, pins, floors, or advisory mode",
+      "series": {
+        "narwhal_flips_refused_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_handoff_bound_seconds": {
+      "help": "Time after prefill completion by which decode must reach its engine",
+      "series": {
+        "narwhal_handoff_bound_seconds": [
+          "iid"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_health_prefill_paused": {
+      "help": "Decode drift evidence paused until fresh gaps without local prefill interference",
+      "series": {
+        "narwhal_health_prefill_paused": [
+          "iid"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_health_prefill_pauses": {
+      "help": "Times local prefill interference restarted decode drift evidence",
+      "series": {
+        "narwhal_health_prefill_pauses_total": [
+          "iid"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_health_windows_scored": {
+      "help": "Drift windows that collected enough observations to reach a verdict",
+      "series": {
+        "narwhal_health_windows_scored_total": [
+          "iid"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_health_windows_undersampled": {
+      "help": "Drift windows that dropped gathered evidence too sparse to score",
+      "series": {
+        "narwhal_health_windows_undersampled_total": [
+          "iid"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_http_retained": {
+      "help": "Completion requests that use body, queue or response capacity",
+      "series": {
+        "narwhal_http_retained": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_http_retained_high_water": {
+      "help": "Largest number of retained completion HTTP requests",
+      "series": {
+        "narwhal_http_retained_high_water": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_http_retained_limit": {
+      "help": "Maximum retained completion HTTP requests",
+      "series": {
+        "narwhal_http_retained_limit": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_instance_role": {
+      "help": "Current pool assignment for each engine (1 = assigned this role)",
+      "series": {
+        "narwhal_instance_role": [
+          "iid",
+          "role"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_invalid_requests": {
+      "help": "Client requests rejected as malformed or unsupported before dispatch",
+      "series": {
+        "narwhal_invalid_requests_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_kv_lease_seconds": {
+      "help": "Producer KV lease from the engine's attestation",
+      "series": {
+        "narwhal_kv_lease_seconds": [
+          "iid"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_membership_generation": {
+      "help": "Generation of the engine membership snapshot this router serves",
+      "series": {
+        "narwhal_membership_generation": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_monitoring_core_consecutive_failures": {
+      "help": "Consecutive monitoring passes in which any stage failed",
+      "series": {
+        "narwhal_monitoring_core_consecutive_failures": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_monitoring_core_failures": {
+      "help": "Total monitoring passes in which any stage failed",
+      "series": {
+        "narwhal_monitoring_core_failures_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_monitoring_degraded": {
+      "help": "1 while repeated monitoring-pass failures fence new admissions",
+      "series": {
+        "narwhal_monitoring_degraded": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_monitoring_stage_consecutive_failures": {
+      "help": "Current consecutive failure streak of one monitoring stage",
+      "series": {
+        "narwhal_monitoring_stage_consecutive_failures": [
+          "stage"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_monitoring_stage_failures": {
+      "help": "Monitoring stage failures, by stage",
+      "series": {
+        "narwhal_monitoring_stage_failures_total": [
+          "stage"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_offered": {
+      "help": "Original completion requests received, including early refusals",
+      "series": {
+        "narwhal_offered_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_output_tokens": {
+      "help": "Measured output tokens of completed requests",
+      "series": {
+        "narwhal_output_tokens_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_pool_instances": {
+      "help": "Instances in each pool",
+      "series": {
+        "narwhal_pool_instances": [
+          "role"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_pool_load": {
+      "help": "Pool load as a ratio against its own SLO target",
+      "series": {
+        "narwhal_pool_load": [
+          "role"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_prefill_attempts": {
+      "help": "Prefill HTTP attempts including retries",
+      "series": {
+        "narwhal_prefill_attempts_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_prefill_below_floor": {
+      "help": "1 while the live prefill pool is below min_prefill",
+      "series": {
+        "narwhal_prefill_below_floor": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_prefill_below_floor_events": {
+      "help": "Prefill floor breaches",
+      "series": {
+        "narwhal_prefill_below_floor_events_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_prefill_below_floor_seconds": {
+      "help": "Seconds spent below the prefill floor",
+      "series": {
+        "narwhal_prefill_below_floor_seconds_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_probation_instances": {
+      "help": "Engines the drift instrument has deprioritized",
+      "series": {
+        "narwhal_probation_instances": [
+          "iid"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_queue_capacity": {
+      "help": "Bounded request queue occupancy or capacity",
+      "series": {
+        "narwhal_queue_capacity": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_queue_high_water": {
+      "help": "Bounded request queue occupancy or capacity",
+      "series": {
+        "narwhal_queue_high_water": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_queue_wait_seconds": {
+      "help": "Wait per original request at each stage it reached: admission, prefill or decode seat",
+      "series": {
+        "narwhal_queue_wait_seconds_bucket": [
+          "le",
+          "slo",
+          "stage"
+        ],
+        "narwhal_queue_wait_seconds_count": [
+          "slo",
+          "stage"
+        ],
+        "narwhal_queue_wait_seconds_sum": [
+          "slo",
+          "stage"
+        ]
+      },
+      "type": "histogram"
+    },
+    "narwhal_queued": {
+      "help": "Bounded request queue occupancy or capacity",
+      "series": {
+        "narwhal_queued": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_refused": {
+      "help": "Requests predictive admission refused for a projected TTFT or decode SLO miss, by cause",
+      "series": {
+        "narwhal_refused_total": [
+          "cause"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_rejected": {
+      "help": "Requests refused with HTTP 429 for capacity or HTTP 503 for router readiness, by reason",
+      "series": {
+        "narwhal_rejected_total": [
+          "reason"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_request_sizing_delay_seconds": {
+      "help": "Median request sizing delay over the trailing window",
+      "series": {
+        "narwhal_request_sizing_delay_seconds": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_resident_requests": {
+      "help": "Requests resident on each instance",
+      "series": {
+        "narwhal_resident_requests": [
+          "iid",
+          "phase"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_retry_attempts": {
+      "help": "Additional prefill attempts after an original attempt failed",
+      "series": {
+        "narwhal_retry_attempts_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_retry_credits": {
+      "help": "Retry credits currently available",
+      "series": {
+        "narwhal_retry_credits": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_retry_credits_spent": {
+      "help": "Retry credits spent by retries that dispatched",
+      "series": {
+        "narwhal_retry_credits_spent_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_retry_denied": {
+      "help": "Retries denied by the shared retry quota",
+      "series": {
+        "narwhal_retry_denied_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_router_lease_epoch": {
+      "help": "Current router lease epoch, or zero when fencing is disabled",
+      "series": {
+        "narwhal_router_lease_epoch": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_router_loop_lag_seconds": {
+      "help": "Latest router event-loop wake-up lateness",
+      "series": {
+        "narwhal_router_loop_lag_seconds": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_router_ready": {
+      "help": "1 while this router may admit new traffic",
+      "series": {
+        "narwhal_router_ready": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_router_role": {
+      "help": "1 on the router's lease role: active, standby or fenced",
+      "series": {
+        "narwhal_router_role": [
+          "role"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_saturation_threshold_seconds": {
+      "help": "Loop lag or sizing delay at which ingress returns a saturation 429",
+      "series": {
+        "narwhal_saturation_threshold_seconds": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_seat_seconds": {
+      "help": "How long an admission seat was held",
+      "series": {
+        "narwhal_seat_seconds_bucket": [
+          "le",
+          "slo"
+        ],
+        "narwhal_seat_seconds_count": [
+          "slo"
+        ],
+        "narwhal_seat_seconds_sum": [
+          "slo"
+        ]
+      },
+      "type": "histogram"
+    },
+    "narwhal_served": {
+      "help": "Requests completed without error",
+      "series": {
+        "narwhal_served_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_served_after_retry": {
+      "help": "Requests completed by an attempt after the first",
+      "series": {
+        "narwhal_served_after_retry_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_slo_met": {
+      "help": "Requests completed within the TTFT and TPOT SLOs",
+      "series": {
+        "narwhal_slo_met_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_slo_seconds": {
+      "help": "Service-level latency budget in seconds, configured or derived as origin says",
+      "series": {
+        "narwhal_slo_seconds": [
+          "metric",
+          "origin",
+          "slo"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_standby_refusals": {
+      "help": "Requests a standby refused while its primary controlled the fleet, for retry there",
+      "series": {
+        "narwhal_standby_refusals_total": [
+          "reason"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_supervisor_restarts": {
+      "help": "Times Docker's restart policy restarted this process's container since it was created",
+      "series": {
+        "narwhal_supervisor_restarts": [
+          "process"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_tpot_seconds": {
+      "help": "Mean seconds per output token after prefill completion",
+      "series": {
+        "narwhal_tpot_seconds_bucket": [
+          "le",
+          "slo"
+        ],
+        "narwhal_tpot_seconds_count": [
+          "slo"
+        ],
+        "narwhal_tpot_seconds_sum": [
+          "slo"
+        ]
+      },
+      "type": "histogram"
+    },
+    "narwhal_ttft_seconds": {
+      "help": "Router arrival to prefill completion",
+      "series": {
+        "narwhal_ttft_seconds_bucket": [
+          "le",
+          "slo"
+        ],
+        "narwhal_ttft_seconds_count": [
+          "slo"
+        ],
+        "narwhal_ttft_seconds_sum": [
+          "slo"
+        ]
+      },
+      "type": "histogram"
+    },
+    "narwhal_unserved": {
+      "help": "Phase placements with no SLO-eligible candidate",
+      "series": {
+        "narwhal_unserved_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_unsized_offered": {
+      "help": "Original requests terminated before input sizing",
+      "series": {
+        "narwhal_unsized_offered_total": []
+      },
+      "type": "counter"
+    },
+    "narwhal_upstream_seconds": {
+      "help": "Summed HTTP leg duration including transfer and failed attempts; not GPU execution time",
+      "series": {
+        "narwhal_upstream_seconds_total": [
+          "phase"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_waiting_decode": {
+      "help": "Bounded request queue occupancy or capacity",
+      "series": {
+        "narwhal_waiting_decode": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_waiting_prefill": {
+      "help": "Bounded request queue occupancy or capacity",
+      "series": {
+        "narwhal_waiting_prefill": []
+      },
+      "type": "gauge"
+    }
+  },
+  "sidecar": {
+    "narwhal_kubelet_restarts": {
+      "help": "The kubelet's restart count of each container of this engine pod",
+      "series": {
+        "narwhal_kubelet_restarts": [
+          "container"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_supervisor_restarts": {
+      "help": "Times Docker's restart policy restarted this process's container since it was created",
+      "series": {
+        "narwhal_supervisor_restarts": [
+          "process"
+        ]
+      },
+      "type": "gauge"
+    }
+  },
+  "tool": {
+    "narwhal_tool_engine_in_use": {
+      "help": "Engine the operation sends requests to",
+      "series": {
+        "narwhal_tool_engine_in_use": [
+          "iid",
+          "operation"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_tool_operation": {
+      "help": "Operation this Narwhal tool is running",
+      "series": {
+        "narwhal_tool_operation": [
+          "operation"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_tool_steps_completed": {
+      "help": "Steps of the operation completed",
+      "series": {
+        "narwhal_tool_steps_completed": [
+          "operation"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_tool_steps_total": {
+      "help": "Steps the operation plans",
+      "series": {
+        "narwhal_tool_steps_total": [
+          "operation"
+        ]
+      },
+      "type": "gauge"
+    }
+  },
+  "witness": {
+    "narwhal_witness_hold_seconds": {
+      "help": "Seconds the witness still grants no lease after starting without its state",
+      "series": {
+        "narwhal_witness_hold_seconds": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_witness_lease_epoch": {
+      "help": "The lease's epoch, its fencing token",
+      "series": {
+        "narwhal_witness_lease_epoch": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_witness_lease_held": {
+      "help": "1 while a router's lease is unexpired",
+      "series": {
+        "narwhal_witness_lease_held": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_witness_lease_holder": {
+      "help": "1 for the router whose lease is unexpired",
+      "series": {
+        "narwhal_witness_lease_holder": [
+          "router"
+        ]
+      },
+      "type": "gauge"
+    },
+    "narwhal_witness_lease_remaining_seconds": {
+      "help": "Seconds until the lease expires",
+      "series": {
+        "narwhal_witness_lease_remaining_seconds": []
+      },
+      "type": "gauge"
+    },
+    "narwhal_witness_requests": {
+      "help": "Lease requests by operation and outcome",
+      "series": {
+        "narwhal_witness_requests_total": [
+          "operation",
+          "outcome"
+        ]
+      },
+      "type": "counter"
+    },
+    "narwhal_witness_start_time_seconds": {
+      "help": "When the witness started, as Unix time",
+      "series": {
+        "narwhal_witness_start_time_seconds": []
+      },
+      "type": "gauge"
+    }
+  }
+}

@@ -86,6 +86,6 @@ The model served by the router.
 
 ## `GET /metrics`
 
-Returns the router metrics in Prometheus text format 0.0.4. For the metrics, see [Traffic metrics](../telemetry/traffic-metrics.md), [Role control metrics](../telemetry/control-metrics.md), [Engine and runtime metrics](../telemetry/engine-metrics.md) and [Deployment and process metrics](../telemetry/process-metrics.md).
+Returns the router metrics in Prometheus text format 0.0.4, or in OpenMetrics 1.0.0 when the `Accept` header lists `application/openmetrics-text` first. Both formats carry the same series. Sample values are floats, and the labels of a series are in name order. The route also answers `HEAD`, and the OpenAPI schema does not list it. For the metrics, see [Traffic metrics](../telemetry/traffic-metrics.md), [Role control metrics](../telemetry/control-metrics.md), [Engine and runtime metrics](../telemetry/engine-metrics.md) and [Deployment and process metrics](../telemetry/process-metrics.md).
 
 The deployment status metrics appear when `narwhal-serve` runs with `--deployment-status`, and the restart count when `NARWHAL_SUPERVISOR_CONTAINER` is set to the router's container.

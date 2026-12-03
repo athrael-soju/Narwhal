@@ -123,7 +123,7 @@ Returns the transmit counter of the HCA port that the engine sends KV through, n
 
 ## `GET /metrics`
 
-Returns the restart counts of the sidecar container and, with `--pod`, of each container of the engine pod, in Prometheus text format. For the metrics, see [Deployment and process metrics](../telemetry/process-metrics.md).
+Returns the restart counts of the sidecar container and, with `--pod`, of each container of the engine pod, in the formats of the router's [`GET /metrics`](inspection.md#get-metrics). For the metrics, see [Deployment and process metrics](../telemetry/process-metrics.md).
 
 ## `GET /v1/engine-metrics`
 

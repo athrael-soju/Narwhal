@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import socket
+import threading
 
 import pytest
 
@@ -17,6 +19,7 @@ from narwhal.runtime.witness import (
     StateError,
     StateFile,
     Witness,
+    WitnessServer,
     answer_signature,
     main,
     respond,
@@ -296,11 +299,10 @@ def test_witness_refuses_a_max_ttl_that_is_not_positive(witness_state):
         Witness(witness_state, max_ttl_s=0.0)
 
 
-def metric_samples(text: str) -> dict[str, str]:
+def metric_samples(witness) -> dict[str, float]:
     """Sample values by metric and labels."""
-    return dict(
-        line.rsplit(" ", 1) for line in text.splitlines() if line and not line.startswith("#")
-    )
+    found = [sample for family in witness.metrics() for sample in family.samples]
+    return {"/".join([s.name, *s.labels.values()]): s.value for s in found}
 
 
 def test_metrics_report_the_lease_holder_and_request_outcomes(witness, clock):
@@ -308,25 +310,46 @@ def test_metrics_report_the_lease_holder_and_request_outcomes(witness, clock):
     acquire(witness, holder="router-b:1")
     clock.advance(2.0)
 
-    samples = metric_samples(witness.metrics())
+    samples = metric_samples(witness)
 
-    assert samples["narwhal_witness_lease_epoch"] == "5"
-    assert samples["narwhal_witness_lease_held"] == "1"
-    assert samples["narwhal_witness_lease_remaining_seconds"] == "3.000"
-    assert samples['narwhal_witness_lease_holder{router="router-a"}'] == "1"
-    key = 'narwhal_witness_requests_total{operation="acquire",outcome="%s"}'
-    assert (samples[key % "granted"], samples[key % "refused"]) == ("1", "1")
+    assert samples["narwhal_witness_lease_epoch"] == 5
+    assert samples["narwhal_witness_lease_held"] == 1
+    assert samples["narwhal_witness_lease_remaining_seconds"] == 3.0
+    assert samples["narwhal_witness_lease_holder/router-a"] == 1
+    key = "narwhal_witness_requests_total/acquire/%s"
+    assert (samples[key % "granted"], samples[key % "refused"]) == (1, 1)
 
 
 def test_metrics_report_no_holder_once_the_lease_expired(witness, clock):
     acquire(witness)
     clock.advance(6.0)
 
-    samples = metric_samples(witness.metrics())
+    samples = metric_samples(witness)
 
-    assert samples["narwhal_witness_lease_held"] == "0"
-    assert samples["narwhal_witness_lease_remaining_seconds"] == "0.000"
+    assert samples["narwhal_witness_lease_held"] == 0
+    assert samples["narwhal_witness_lease_remaining_seconds"] == 0
     assert not any(name.startswith("narwhal_witness_lease_holder") for name in samples)
+
+
+def test_the_server_exports_the_families_of_the_witness(witness, token, metric_series):
+    acquire(witness, holder="router-a:1")
+    server = WitnessServer(("127.0.0.1", 0), witness, token)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+        connection.request("GET", "/metrics")
+        text = connection.getresponse().read().decode()
+        connection.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+    found, expected = metric_series("witness", text)
+
+    assert found == expected
+    assert all(family["series"] for family in found.values())
 
 
 def test_respond_signs_the_answer_to_the_request_nonce(witness, token, wall):

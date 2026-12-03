@@ -63,8 +63,8 @@ One request can take more than one prefill attempt. These metrics count the HTTP
 | `narwhal_waiting_prefill` | gauge | | Bounded request queue occupancy or capacity. |
 | `narwhal_waiting_decode` | gauge | | Bounded request queue occupancy or capacity. |
 | `narwhal_engine_seats` | gauge | `iid`, `phase` | Engine seats by phase; 0 means no seat limit. |
-| `narwhal_seat_seconds` | histogram | `slo` | How long an admission seat was held. |
 | `narwhal_queue_wait_seconds` | histogram | `stage`, `slo` | Wait per original request at each stage it reached: admission, prefill or decode seat. |
+| `narwhal_seat_seconds` | histogram | `slo` | How long an admission seat was held. |
 
 ## Placement and KV handoff
 

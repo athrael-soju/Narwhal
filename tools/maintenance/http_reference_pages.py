@@ -14,7 +14,8 @@ class Route:
 
     `text` follows the heading of the route and `after` follows its generated tables. `group`
     labels the route in the route table of the page. `before` pairs a heading with the Markdown
-    of a section that precedes the route.
+    of a section that precedes the route. `summary` is the summary of a route that the OpenAPI
+    document of the application does not list.
     """
 
     method: str
@@ -23,6 +24,7 @@ class Route:
     after: str = ""
     group: str = ""
     before: tuple[tuple[str, str], ...] = ()
+    summary: str = ""
 
 
 @dataclass(frozen=True)
@@ -314,7 +316,11 @@ INSPECTION = Page(
         Route(
             "GET",
             "/metrics",
-            "Returns the router metrics in Prometheus text format 0.0.4. For the metrics, see "
+            "Returns the router metrics in Prometheus text format 0.0.4, or in OpenMetrics 1.0.0 "
+            "when the `Accept` header lists `application/openmetrics-text` first. Both formats "
+            "carry the same series. Sample values are floats, and the labels of a series are in "
+            "name order. The route also answers `HEAD`, and the OpenAPI schema does not list it. "
+            "For the metrics, see "
             "[Traffic metrics](../telemetry/traffic-metrics.md), [Role control "
             "metrics](../telemetry/control-metrics.md), [Engine and runtime "
             "metrics](../telemetry/engine-metrics.md) and [Deployment and process "
@@ -322,6 +328,7 @@ INSPECTION = Page(
             "The deployment status metrics appear when `narwhal-serve` runs with "
             "`--deployment-status`, and the restart count when `NARWHAL_SUPERVISOR_CONTAINER` is "
             "set to the router's container.",
+            summary="Prometheus counters and latency histograms",
         ),
     ),
 )
@@ -734,9 +741,11 @@ SIDECAR = Page(
             "GET",
             "/metrics",
             "Returns the restart counts of the sidecar container and, with `--pod`, of each "
-            "container of the engine pod, in Prometheus text format. For the metrics, see "
+            "container of the engine pod, in the formats of the router's "
+            "[`GET /metrics`](inspection.md#get-metrics). For the metrics, see "
             "[Deployment and process metrics](../telemetry/process-metrics.md).",
             group="Metrics",
+            summary="The restart counts of this sidecar and its engine pod",
         ),
         Route(
             "GET",

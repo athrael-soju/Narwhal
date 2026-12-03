@@ -15,7 +15,7 @@ import httpx
 
 from narwhal.deployment import load_trial as trial
 from narwhal.deployment.ssh.reconcile import metric_values
-from narwhal.observability.metrics import exposition
+from narwhal.observability.metrics import families
 from tools.measurement.simulated_engine import ACTIVE_METRIC
 
 from .client import client_argv, sleep_until
@@ -78,7 +78,7 @@ def engine_active(text: str) -> dict[str, float]:
     """Prefill and decode requests in progress from a simulated engine's metrics text."""
     return {
         sample.labels["phase"]: sample.value
-        for sample in exposition.parse(text)
+        for sample in families.samples(text)
         if sample.name == ACTIVE_METRIC and sample.labels.get("phase") in ("prefill", "decode")
     }
 

@@ -45,7 +45,7 @@ from narwhal.deployment.provision.direct_engine_set import direct_values, fleet_
 from narwhal.deployment.spec import fleet_env
 from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.deployment.spec.role_env import read_environment
-from narwhal.observability.metrics import exposition
+from narwhal.observability.metrics import families
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 from narwhal.runtime.lease import holder_router
 from tools.maintenance import (
@@ -2202,15 +2202,15 @@ def picker_counts(cluster: Cluster) -> dict[str, float]:
         text = cluster.kubectl(
             "exec", pod["metadata"]["name"], "--", "python3", "-I", "-c", PICKER_METRICS
         )
-        for sample in exposition.parse(text):
-            key = sample.name + exposition.label_text(sample.labels)
+        for sample in families.samples(text):
+            key = sample.name + "".join(f"/{value}" for value in sample.labels.values())
             total[key] = total.get(key, 0.0) + sample.value
     return total
 
 
 def picks(counts: dict[str, float], router: str) -> float:
     """Number of times the endpoint picker picked a router."""
-    return counts.get(f'narwhal_endpoint_picker_picks_total{{router="{router}"}}', 0.0)
+    return counts.get(f"narwhal_endpoint_picker_picks_total/{router}", 0.0)
 
 
 def gateway_routes(cluster: Cluster, document: dict, model: dict, summary: Summary) -> None:

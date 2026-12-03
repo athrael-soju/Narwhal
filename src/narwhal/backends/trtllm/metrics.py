@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from typing import ClassVar
 
 from ...engines.metrics import EngineMetrics, Series
-from ...observability.metrics.exposition import parse
+from ...observability.metrics.families import samples
 
 METRICS_PATH = "/prometheus/metrics"
 _MAX_BLOCKS = Series("trtllm_kv_cache_max_blocks")
@@ -45,7 +45,7 @@ class TrtllmMetrics(EngineMetrics):
     def kv_capacity(self, metrics: str) -> int | None:
         """KV cache capacity in tokens, from the block count and the tokens in a block."""
         tokens = self.cache_block_tokens(metrics)
-        blocks = [int(value) for value in _MAX_BLOCKS.values(parse(metrics))]
+        blocks = [int(value) for value in _MAX_BLOCKS.values(samples(metrics))]
         if tokens is None or not blocks or min(blocks) <= 0:
             return None
         return min(blocks) * tokens

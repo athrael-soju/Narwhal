@@ -216,6 +216,8 @@ def _routes(page: Page, openapi: Document) -> str:
 
 
 def _operation(openapi: Document, route: Route) -> Document:
+    if route.summary:
+        return {"summary": route.summary, "responses": {}}
     operation: Document = openapi["paths"][route.path][route.method.lower()]
     return operation
 
