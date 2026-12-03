@@ -20,7 +20,7 @@ from unittest.mock import patch
 
 import yaml
 
-DESCRIPTION = "Write the reference fleets in `deploy/layouts` that the deploy pages link to."
+DESCRIPTION = "Write the reference fleet files of every layout in deploy/layouts."
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))

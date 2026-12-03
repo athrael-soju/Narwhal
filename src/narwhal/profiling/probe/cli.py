@@ -46,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _main(argv: list[str]) -> int:
-    ap = _parser()
+    ap = build_parser()
     args = ap.parse_args(argv)
     live = not args.merge and args.refit_samples is None and args.copy_from is None
     if args.observation_timeout_s is not None and (
@@ -125,7 +125,8 @@ def _main(argv: list[str]) -> int:
         return failure("narwhal-profile", f"profile fleet {args.fleet}", exc, 1)
 
 
-def _parser() -> argparse.ArgumentParser:
+def build_parser() -> argparse.ArgumentParser:
+    """Parser of narwhal-profile."""
     ap = argparse.ArgumentParser(
         description="Measure the prefill and decode curves of running engines and write a "
         "profile for each to the profiles.path of the fleet config. With --refit-samples, refit "

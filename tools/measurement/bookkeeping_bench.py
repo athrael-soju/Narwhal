@@ -12,7 +12,10 @@ from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
-DESCRIPTION = "Time per-request router bookkeeping against synthetic router state."
+DESCRIPTION = (
+    "Time the per-request bookkeeping of the router against synthetic router state and print one "
+    "JSON row for each measurement."
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
@@ -139,8 +142,20 @@ def measure(out: Path, calls: int, rounds: int) -> list[dict]:
 def main(argv: list[str] | None = None) -> int:
     """Run the bookkeeping benchmark and print one JSON row for each measurement."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
-    parser.add_argument("--calls", type=int, default=20000, help="output_token calls per round")
-    parser.add_argument("--rounds", type=int, default=7)
+    parser.add_argument(
+        "--calls",
+        type=int,
+        default=20000,
+        help="number of output_token calls in each round, at least 50. The other measurements make "
+        "a fiftieth of them (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--rounds",
+        type=int,
+        default=7,
+        help="number of rounds, at least 1. Each row reports the median round "
+        "(default: %(default)s)",
+    )
     args = parser.parse_args(argv)
     if args.calls < 50 or args.rounds < 1:
         parser.error("--calls must be at least 50 and --rounds at least 1")

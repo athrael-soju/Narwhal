@@ -46,8 +46,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--ring",
         action="store_true",
-        help="probe a rotation of pairs that covers every engine as producer and as consumer "
-        "(default: every directed pair)",
+        help="probe a rotation of pairs that covers every engine as producer and as consumer. "
+        "Without it, the check probes every directed pair",
     )
     ap.add_argument(
         "--calibrate-first-token",
@@ -104,7 +104,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--no-kv",
         action="store_true",
-        help="skip the produce and consume gates",
+        help="skip the hca, produce and consume gates",
     )
     ap.add_argument(
         "--evidence-out",

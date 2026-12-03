@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 DESCRIPTION = (
-    "Write the release manifest, and package, stamp, check and push the release's Helm chart."
+    "Write the release manifest, and package, verify and push the Helm charts of a release."
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -428,38 +428,152 @@ def main() -> None:
     """Run one release artifact command."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     commands = parser.add_subparsers(dest="command", required=True)
-    digest = commands.add_parser("image-digest", help="print a pushed image's digest")
-    digest.add_argument("reference")
-    held = commands.add_parser("published", help="print the digest a tag already names")
-    held.add_argument("reference")
-    held.add_argument("--revision")
-    write = commands.add_parser("manifest", help="write the release manifest")
-    write.add_argument("--version", required=True)
-    write.add_argument("--image", action="append", default=[], metavar="NAME=REFERENCE")
-    write.add_argument("--chart", action="append", default=[], metavar="NAME=REFERENCE")
-    write.add_argument("--docker", default="docker")
-    write.add_argument("--out", type=Path, required=True)
-    for name in ("package", "verify"):
-        command = commands.add_parser(name, help=f"{name} the chart package")
-        command.add_argument("--manifest", type=Path, required=True)
-        command.add_argument("--helm", default="helm")
-        if name == "package":
-            command.add_argument("--out", type=Path, required=True)
-        else:
-            command.add_argument("directory", type=Path)
-    push = commands.add_parser("push-chart", help="push a chart package and print its digest")
-    push.add_argument("archive", type=Path)
-    push.add_argument("remote")
-    push.add_argument("--helm", default="helm")
-    push.add_argument("--plain-http", action="store_true")
-    pushed = commands.add_parser(
-        "check-pushed", help="refuse a pushed artifact that differs from this run's build"
+    described = "Print the registry digest of a pushed image in the local Docker store."
+    digest = commands.add_parser("image-digest", help=described, description=described)
+    digest.add_argument(
+        "reference",
+        help="tagged reference of the image",
     )
-    pushed.add_argument("--version", required=True)
-    pushed.add_argument("--manifest", type=Path, required=True)
-    pushed.add_argument("--image", action="append", default=[], metavar="NAME=REFERENCE")
-    pushed.add_argument("--chart", action="append", default=[], metavar="NAME=REFERENCE")
-    pushed.add_argument("--held", type=Path, metavar="FILE", help="the release's manifest")
+    described = (
+        "Print the digest that a tag names in its registry, or an empty line when the tag is "
+        "absent."
+    )
+    held = commands.add_parser("published", help=described, description=described)
+    held.add_argument(
+        "reference",
+        help="tagged reference to read from its registry",
+    )
+    held.add_argument(
+        "--revision",
+        help="revision label that an image under the tag must carry. The command "
+        "fails when the label differs",
+    )
+    described = (
+        "Write the release manifest of the built, upstream and tested engine images and the "
+        "pushed charts."
+    )
+    write = commands.add_parser("manifest", help=described, description=described)
+    write.add_argument(
+        "--version",
+        required=True,
+        help="release version, as MAJOR.MINOR.PATCH",
+    )
+    write.add_argument(
+        "--image",
+        action="append",
+        default=[],
+        metavar="NAME=REFERENCE",
+        help="name and reference of one built image. Repeat it for each built image",
+    )
+    write.add_argument(
+        "--chart",
+        action="append",
+        default=[],
+        metavar="NAME=REFERENCE",
+        help="name of one pushed chart and its reference, as <reference>@<digest>. "
+        "Repeat it for each chart",
+    )
+    write.add_argument(
+        "--docker",
+        default="docker",
+        help="Docker command that reads the images from their registries (default: %(default)s)",
+    )
+    write.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="file that receives the manifest",
+    )
+    chart_commands = {
+        "package": "Package each chart at the version of the manifest, with the images of the "
+        "manifest stamped in its values, and print the path of each archive.",
+        "verify": "Check that the chart archives in a directory carry the version, the images and "
+        "the generated files of the manifest.",
+    }
+    for name, described in chart_commands.items():
+        command = commands.add_parser(name, help=described, description=described)
+        command.add_argument(
+            "--manifest",
+            type=Path,
+            required=True,
+            help="release manifest file",
+        )
+        command.add_argument(
+            "--helm",
+            default="helm",
+            help="helm command (default: %(default)s)",
+        )
+        if name == "package":
+            command.add_argument(
+                "--out",
+                type=Path,
+                required=True,
+                help="directory that receives the chart archives",
+            )
+        else:
+            command.add_argument(
+                "directory",
+                type=Path,
+                help="directory of the chart archives",
+            )
+    described = "Push a chart archive to an OCI registry and print its digest."
+    push = commands.add_parser("push-chart", help=described, description=described)
+    push.add_argument(
+        "archive",
+        type=Path,
+        help="chart archive to push",
+    )
+    push.add_argument(
+        "remote",
+        help="registry location that receives the chart, as oci://<registry>/<path>",
+    )
+    push.add_argument(
+        "--helm",
+        default="helm",
+        help="helm command (default: %(default)s)",
+    )
+    push.add_argument(
+        "--plain-http",
+        action="store_true",
+        help="push over plain HTTP",
+    )
+    described = (
+        "Check that the registry, the manifest and the GitHub release hold the build of this run."
+    )
+    pushed = commands.add_parser("check-pushed", help=described, description=described)
+    pushed.add_argument(
+        "--version",
+        required=True,
+        help="release version, as MAJOR.MINOR.PATCH",
+    )
+    pushed.add_argument(
+        "--manifest",
+        type=Path,
+        required=True,
+        help="release manifest file that this run wrote",
+    )
+    pushed.add_argument(
+        "--image",
+        action="append",
+        default=[],
+        metavar="NAME=REFERENCE",
+        help="name of one built image and its reference, as "
+        "<repository>@sha256:<hex>. Repeat it for each built image",
+    )
+    pushed.add_argument(
+        "--chart",
+        action="append",
+        default=[],
+        metavar="NAME=REFERENCE",
+        help="name of one chart and its reference, as <repository>@sha256:<hex>. "
+        "Repeat it for each chart",
+    )
+    pushed.add_argument(
+        "--held",
+        type=Path,
+        metavar="FILE",
+        help="copy of the release manifest that the GitHub release holds",
+    )
     args = parser.parse_args()
     try:
         if args.command == "image-digest":

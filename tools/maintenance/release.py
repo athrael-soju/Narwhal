@@ -16,7 +16,11 @@ from pathlib import Path
 from typing import Any
 
 DESCRIPTION = (
-    "Validate release identity and publish verified distributions without overwriting assets."
+    "Check the release identity of the checkout and publish its GitHub release and distributions. "
+    "check compares the version metadata. candidate reports whether a commit is a release commit. "
+    "pypi-status reports the state of the version on PyPI. publish creates the tag and the GitHub "
+    "release of HEAD and uploads the missing distributions. title checks the PR title for a "
+    "conventional commit prefix."
 )
 
 REPOSITORY = "athrael-soju/Narwhal"
@@ -309,11 +313,33 @@ def check_title(title: str) -> None:
 def main() -> None:
     """Run one release action."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
-    parser.add_argument("action", choices=["check", "candidate", "publish", "pypi-status", "title"])
-    parser.add_argument("--release", action="store_true")
-    parser.add_argument("--tag")
-    parser.add_argument("--sha")
-    parser.add_argument("--dist", type=Path, default=Path("dist"))
+    parser.add_argument(
+        "action",
+        choices=["check", "candidate", "publish", "pypi-status", "title"],
+        help="release action to run",
+    )
+    parser.add_argument(
+        "--release",
+        action="store_true",
+        help="check the version against the release manifest and the changelog as "
+        "well. Applies to check",
+    )
+    parser.add_argument(
+        "--tag",
+        help="release tag that must equal v<version>. Applies to check, which then "
+        "also checks the release manifest and the changelog",
+    )
+    parser.add_argument(
+        "--sha",
+        help="full SHA of the commit that candidate examines (default: HEAD)",
+    )
+    parser.add_argument(
+        "--dist",
+        type=Path,
+        default=Path("dist"),
+        help="directory of the distribution files. Applies to pypi-status and "
+        "publish (default: %(default)s)",
+    )
     args = parser.parse_args()
     root = Path.cwd()
     try:

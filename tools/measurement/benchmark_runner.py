@@ -19,7 +19,10 @@ from urllib.parse import urlsplit
 
 import httpx
 
-DESCRIPTION = "Run ordered external benchmark clients against a qualified Narwhal router."
+DESCRIPTION = (
+    "Run the external benchmark client of each plan point in order against a Narwhal router, and "
+    "stop at the first point that does not complete."
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from narwhal.deployment.load_trial import poll_drain
@@ -390,18 +393,23 @@ def main(argv: list[str] | None = None) -> int:
     """Validate the plan and the options, write the manifest and run the points."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
-        "--base", required=True, help="private router URL, or the router pair's load balancer"
+        "--base", required=True, help="URL of the router, or of the load balancer of a router pair"
     )
     parser.add_argument(
         "--state-base",
-        help="the lease holder's own router URL, for the drain state and evidence reads, which a "
-        "load balancer at --base answers with 404 (default: --base)",
+        help="URL of the router that holds the lease. The drain waits and the evidence reads use "
+        "it (default: --base)",
     )
-    parser.add_argument("--model", required=True, help="expected served model ID")
-    parser.add_argument("--plan", required=True, type=Path)
-    parser.add_argument("--out", required=True, type=Path, help="fresh private run directory")
+    parser.add_argument("--model", required=True, help="model ID that the router must serve")
     parser.add_argument(
-        "--api-key-env", help="environment variable containing ingress bearer token"
+        "--plan",
+        required=True,
+        type=Path,
+        help="JSON file of the benchmark plan",
+    )
+    parser.add_argument("--out", required=True, type=Path, help="run directory. Must not exist")
+    parser.add_argument(
+        "--api-key-env", help="name of the environment variable that holds the bearer token"
     )
     args = parser.parse_args(argv)
     for option, value in (("--base", args.base), ("--state-base", args.state_base)):

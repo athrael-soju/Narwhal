@@ -16,20 +16,11 @@ from typing import Any
 import yaml
 
 DESCRIPTION = (
-    "Write the Prometheus Operator schemas `make chart-check` checks the chart's "
-    "monitors against.\n"
-    "\n"
-    "`python tools/maintenance/operator_schemas.py <directory>` downloads the CRDs of "
-    "the pinned\n"
-    "Prometheus Operator release and checks them against the SHA-256 pinned here. It "
-    "writes each\n"
-    "CRD version's schema as kubeconform reads it, to "
-    "`<directory>/<group>/<kind>_<version>.json`.\n"
-    "A download already in the directory is kept only while its SHA-256 equals the "
-    "pinned one.\n"
-    "\n"
-    "The schemas refuse a field the CRD does not name, as the API server prunes or "
-    "refuses it.\n"
+    "Write the kubeconform schema of each served CRD version of the pinned Prometheus Operator "
+    "release. make chart-check validates the monitors of the chart against the schemas. Download "
+    "the CRDs of the release, check them against the pinned SHA-256 and write each schema to "
+    "<directory>/<group>/<kind>_<version>.json. Reuse a download in the directory when its "
+    "SHA-256 equals the pinned one. Each schema refuses a field that the CRD does not name."
 )
 
 VERSION = "v0.95.2"
@@ -126,7 +117,9 @@ def install(directory: Path) -> list[Path]:
 def main() -> None:
     """Run the schema download."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
-    parser.add_argument("directory", type=Path, help="directory for the schemas")
+    parser.add_argument(
+        "directory", type=Path, help="directory that receives the download and the schemas"
+    )
     args = parser.parse_args()
     written = install(args.directory)
     print(f"wrote {len(written)} Prometheus Operator {VERSION} schemas in {args.directory}")

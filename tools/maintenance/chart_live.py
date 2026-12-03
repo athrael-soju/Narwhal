@@ -22,7 +22,10 @@ from narwhal.deployment.spec import fleet_env
 from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.runtime.control_token import ROUTER_TOKEN_ENV
 
-DESCRIPTION = "The narwhal chart's RBAC and admission policy, as an API server applies them."
+DESCRIPTION = (
+    "Check the RBAC and the admission policy of an installed narwhal chart release against its "
+    "API server. Print each problem and exit 1 when there is one."
+)
 
 FLEETS = (fleet_resource.GROUP, fleet_resource.PLURAL)
 CONTROLLER_RULES: frozenset[tuple[str, str, str, str]] = frozenset(
@@ -1456,24 +1459,55 @@ def check_lifecycle(
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the checks from the command line, print each problem and return the exit status."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
-    parser.add_argument("--kubectl", default="kubectl")
-    parser.add_argument("--kubeconfig", required=True)
-    parser.add_argument("--namespace", required=True)
-    parser.add_argument("--release", required=True)
-    parser.add_argument("--policy", type=json.loads, default=POLICIES[0])
-    parser.add_argument("--engines", help="a JSON file of engine values to admit")
-    parser.add_argument("--helm", default="helm")
+    parser.add_argument(
+        "--kubectl",
+        default="kubectl",
+        help="kubectl command (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--kubeconfig",
+        required=True,
+        help="kubeconfig file of the cluster",
+    )
+    parser.add_argument(
+        "--namespace",
+        required=True,
+        help="namespace of the release",
+    )
+    parser.add_argument(
+        "--release",
+        required=True,
+        help="name of the Helm release",
+    )
+    parser.add_argument(
+        "--policy",
+        type=json.loads,
+        default=POLICIES[0],
+        help="model volume policy of the chart values, as a JSON object (default: "
+        "persistentVolumeClaim as the only model volume source)",
+    )
+    parser.add_argument(
+        "--engines",
+        help="JSON file of engine values. Adds the engine StatefulSet and its pods to the cases "
+        "that the admission policy must admit",
+    )
+    parser.add_argument(
+        "--helm",
+        default="helm",
+        help="helm command that --lifecycle runs (default: %(default)s)",
+    )
     parser.add_argument(
         "--lifecycle",
         nargs=2,
         metavar=("CHART", "VALUES"),
-        help="first uninstall and reinstall the release from CHART and VALUES, as check_lifecycle",
+        help="chart and values file of the release. Uninstalls, installs, upgrades and reinstalls "
+        "the release before the checks",
     )
     parser.add_argument(
         "--upgrade-set",
         action="append",
         default=[],
-        help="a --set for the lifecycle's upgrade, which should change a pod template",
+        help="helm --set value for the upgrade of --lifecycle. Repeat it for each value",
     )
     args = parser.parse_args(argv)
     kubectl = [args.kubectl, "--kubeconfig", args.kubeconfig]
