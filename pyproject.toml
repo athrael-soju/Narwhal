@@ -54,6 +54,7 @@ dependencies = [
 dev = [
   "coverage==7.16.1",
   "pytest==9.2.0",
+  "pytest-cov==7.1.0",
   "pytest-subprocess==1.6.0",
   "pytest-timeout==2.4.0",
   "pytest-xdist==3.8.0",
@@ -158,14 +159,24 @@ addopts = "--strict-markers -p no:cacheprovider"
 timeout = 1
 timeout_func_only = true
 markers = [
-  "behaviour(*ids): the inventoried behaviours the test covers",
   "slow: starts a real process; may take 10 s",
 ]
+
+# `make unit` enforces fail_under, a floor that rises as packages gain tests.
+[tool.coverage.run]
+source = ["narwhal"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 14
+show_missing = true
+skip_covered = true
+skip_empty = true
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "time.sleep".msg = "Advance the clock double; tests do not wait."
 "asyncio.sleep".msg = "Advance the clock double; tests do not wait."
-"unittest.mock".msg = "Use the doubles in tests/support."
+"unittest.mock".msg = "Use real objects, fixtures and monkeypatch."
 "unittest.TestCase".msg = "Tests are pytest functions."
 
 [tool.mypy]
