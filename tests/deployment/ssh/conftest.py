@@ -42,7 +42,7 @@ def no_disk_sync(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def run_id() -> str:
-    """Run ID of the records `write_record` writes."""
+    """Run ID of the records written by `write_record`."""
     return RUN_ID
 
 
