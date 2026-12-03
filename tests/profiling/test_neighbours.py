@@ -17,7 +17,7 @@ WORKLOAD = ColocatedWorkload(500.0, 500.0, 5, 5, 2)
 
 
 class Served:
-    """Count completions the fake engines serve and wake a waiter at a target."""
+    """Count completions served by the fake engines and wake a waiter at a target."""
 
     def __init__(self, engines) -> None:
         self.engines = engines
