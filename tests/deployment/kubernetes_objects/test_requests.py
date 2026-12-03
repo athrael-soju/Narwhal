@@ -1,4 +1,4 @@
-"""Test workstation export and fleet requests."""
+"""Test the export and fleet requests sent by the workstation."""
 
 from __future__ import annotations
 
