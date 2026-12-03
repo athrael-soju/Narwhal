@@ -1,3 +1,5 @@
+"""Metrics of the TensorRT-LLM server."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -6,14 +8,14 @@ from typing import ClassVar
 from ...engines.metrics import EngineMetrics, Series
 from ...observability.metrics.exposition import parse
 
-# The server's Prometheus route, served while the launch's configuration sets
-# return_perf_metrics. Reads leave its values in place, unlike the JSON /metrics route.
 METRICS_PATH = "/prometheus/metrics"
 _MAX_BLOCKS = Series("trtllm_kv_cache_max_blocks")
 _CACHED_TOKENS = Series("trtllm_prompt_cached_tokens_total")
 
 
 class TrtllmMetrics(EngineMetrics):
+    """Metric names and dashboard queries of the TensorRT-LLM server."""
+
     path = METRICS_PATH
     kv_capacity_series = _MAX_BLOCKS
     block_tokens_series = Series("trtllm_kv_cache_tokens_per_block")
@@ -26,7 +28,6 @@ class TrtllmMetrics(EngineMetrics):
             "(sum by(iid) (rate(trtllm_prompt_cached_tokens_total{@sel}[$__rate_interval])) / "
             "sum by(iid) (rate(trtllm_prompt_tokens_total{@sel}[$__rate_interval])))"
         ),
-        # A generation engine also counts the prompt of each request it decodes.
         "prompt_tokens": (
             "(sum by(iid) (rate(trtllm_prompt_tokens_total{@sel}[$__rate_interval])) unless "
             'on(iid) (max by(iid) (narwhal_instance_role{job="narwhal-router",'
@@ -35,7 +36,6 @@ class TrtllmMetrics(EngineMetrics):
         "output_tokens": (
             "sum by(iid) (rate(trtllm_generation_tokens_total{@sel}[$__rate_interval]))"
         ),
-        # A counter that moves whenever the engine computes prompt tokens or generates output.
         "processed_tokens": (
             'sum by(iid) ({__name__=~"trtllm_prompt_tokens_total|trtllm_generation_tokens_total",'
             "@sel})"
@@ -43,6 +43,7 @@ class TrtllmMetrics(EngineMetrics):
     }
 
     def kv_capacity(self, metrics: str) -> int | None:
+        """KV cache capacity in tokens, from the block count and the tokens in a block."""
         tokens = self.cache_block_tokens(metrics)
         blocks = [int(value) for value in _MAX_BLOCKS.values(parse(metrics))]
         if tokens is None or not blocks or min(blocks) <= 0:

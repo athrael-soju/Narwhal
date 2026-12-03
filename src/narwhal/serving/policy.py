@@ -1,4 +1,4 @@
-"""Explicit queue capacity and bounded retry settings for one router process."""
+"""Serving policy settings."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from .retry import RetryPolicy
 
 @dataclass(frozen=True)
 class ServingPolicy:
-    """Serve without a queue and retry a failed attempt once until limits are configured."""
+    """Queue, retry, body size and prefill placement settings of the serving path."""
 
     queue_capacity: int = 0
     queue_timeout_s: float = 0.0
@@ -19,14 +19,12 @@ class ServingPolicy:
     retry_cap_s: float = 1.0
     retry_budget: int = 10
     retry_replenish: float = 0.1
-    # Byte ceilings bound retained bodies independently of token estimates.
     max_request_bytes: int = 4 * 1024 * 1024
     max_response_bytes: int = 16 * 1024 * 1024
-    # Lets placement send a prefill leg to a decode-role engine inside its profiled envelope.
     prefill_on_decode: bool = False
 
     def validate(self) -> None:
-        """Reject unbounded, mistyped, and contradictory serving settings."""
+        """Reject serving settings that are out of range."""
         for name in ("queue_capacity", "retry_budget"):
             value = getattr(self, name)
             if type(value) is not int or value < 0:
@@ -56,5 +54,5 @@ class ServingPolicy:
             raise ValueError("serving.prefill_on_decode must be a boolean")
 
     def retry_policy(self) -> RetryPolicy:
-        """Return the per-request attempt and delay policy."""
+        """Retry policy built from the serving settings."""
         return RetryPolicy(self.max_attempts, self.retry_base_s, self.retry_cap_s)

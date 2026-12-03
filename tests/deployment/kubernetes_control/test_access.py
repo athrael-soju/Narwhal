@@ -1,4 +1,4 @@
-"""Test the access stage checks of the fleet and its GPU nodes."""
+"""Tests for the access and model stages of the Kubernetes target."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from .conftest import GPU, TREE, gate_log, key_check, ready_node
 
 @pytest.fixture
 def run_access(api, fleet, settings, make_deployment):
-    """Store `fleet` and run its deployment up to access."""
+    """Function that runs the stages up to access and returns the deployment."""
 
     def run(stored=True):
         if stored:
@@ -33,14 +33,14 @@ def run_access(api, fleet, settings, make_deployment):
 
 
 def access_failure(run_access, **options):
-    """Run access and return the failure message."""
+    """Failure message of an access stage that fails."""
     with pytest.raises(StageFailed) as raised:
         run_access(**options)
     return raised.value.record["failure"]["message"]
 
 
 def recorded_access(deployment):
-    """Read the access.json of the deployment."""
+    """Access record written by the passed access stage."""
     return json.loads((deployment.recorded("access") / "access.json").read_text())
 
 
@@ -103,7 +103,7 @@ def test_access_finds_the_gpu_resource_the_named_nodes_offer(run_access, fleet):
 
 @pytest.fixture
 def unnamed(api, fleet):
-    """Fleet with no named nodes, and a third Ready GPU node."""
+    """Fleet without named engine nodes, in a cluster with a third GPU node."""
     del fleet["spec"]["engines"]["nodes"]
     api.put(NODE, ready_node("gpu-c"))
     return fleet
@@ -134,14 +134,14 @@ def test_access_fails_when_no_node_matches_the_node_selector(run_access, unnamed
 
 
 def staged(index=0):
-    """Write the log of a model Job that fetched the checkpoint."""
+    """Job outcome of a model-fetch Job that fetched the checkpoint."""
     report = json.dumps({"action": "fetched", "tree_sha256": TREE}).encode()
     return "Complete", gate_log({f"staged-{index}.json": report})
 
 
 @pytest.fixture
 def run_model(api, fleet, settings, make_deployment):
-    """Run the deployment of a fleet with a model fetch up to the model stage."""
+    """Function that runs the stages up to model with the given model-fetch outcomes."""
     fleet["spec"]["engines"]["model"]["fetch"] = {"source": "hf://org/model", "revision": "a" * 40}
     api.put(FLEET, fleet)
 
@@ -159,7 +159,7 @@ def run_model(api, fleet, settings, make_deployment):
 
 
 def model_jobs(api):
-    """Names of the model fetch Jobs created by the stage."""
+    """Names of the model-fetch Jobs created."""
     return [
         name
         for verb, kind, name in api.writes

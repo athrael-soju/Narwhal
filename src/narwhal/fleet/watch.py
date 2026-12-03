@@ -1,4 +1,4 @@
-"""Read what `narwhal fleet watch` draws from the router that controls a fleet."""
+"""Synchronous reader of router state and metrics for `narwhal fleet watch`."""
 
 from __future__ import annotations
 
@@ -13,16 +13,11 @@ import httpx
 from .routers import STATE_PATH, NoController, RouterClient, refusal
 
 METRICS_PATH = "/metrics"
-# Seconds one frame's reads may take, including the wait for a takeover to finish.
 READ_SECONDS = 5.0
 
 
 class Reader:
-    """Read `/narwhal/state` and `/metrics` from the router that controls the fleet.
-
-    Each read finds the controlling router again, so the reader follows a takeover. It sends no
-    control token. `check` runs after a failed read and raises when the way to the routers is gone.
-    """
+    """Reader of the state and metrics of the router in control, for the live view."""
 
     def __init__(
         self,
@@ -54,8 +49,6 @@ class Reader:
             self._loop.close()
 
     def _cancel_pending(self) -> None:
-        # Ctrl+C stops run_until_complete mid-read and leaves the read's task pending. Closing the
-        # loop with it pending makes asyncio log an InvalidStateError traceback.
         pending = [task for task in asyncio.all_tasks(self._loop) if not task.done()]
         for task in pending:
             task.cancel()
@@ -64,11 +57,11 @@ class Reader:
 
     @property
     def url(self) -> str:
-        """Return the router that answered the last read."""
+        """URL of the router that answered last."""
         return self.client.url
 
     def fetch(self, url: str) -> tuple[dict[str, Any], str]:
-        """Return the controlling router's state and metrics. `url` is unused."""
+        """State and metrics text of the router in control."""
         try:
             return self._loop.run_until_complete(self._read())
         except httpx.HTTPError:
@@ -84,7 +77,6 @@ class Reader:
         state = response.json()
         if not isinstance(state, dict):
             raise ValueError(f"router {self.url} answered {STATE_PATH} with no JSON object")
-        # Each router counts only what it served, so the metrics come from the router just read.
         metrics = await self.client.get(METRICS_PATH, self.read_s)
         metrics.raise_for_status()
         return state, metrics.text

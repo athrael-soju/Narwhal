@@ -1,4 +1,4 @@
-"""Version persisted documents and machine-readable operator interfaces."""
+"""Schema names and versions of the documents that Narwhal reads and writes."""
 
 from __future__ import annotations
 
@@ -29,22 +29,19 @@ DEPLOYMENT_STATUS = "deployment_status"
 TRIAL = "trial"
 RELEASE_MANIFEST = "release_manifest"
 
-# The group of `NarwhalFleet` and of every Kubernetes label, annotation, condition type,
-# scheduling gate and Lease name that Narwhal writes. docs/deploy/API-Group.md gives the steps to
-# change it.
 API_GROUP = "narwhal-inference.com"
 
 
 @dataclass(frozen=True)
 class Contract:
-    """One interface's written and accepted versions."""
+    """Schema name of a document with the versions that this build writes and reads."""
 
     schema: str
     current: int = 1
-    # Earlier versions that a reader accepts and migrates. Writers emit only `current`.
     older: tuple[int, ...] = ()
 
     def reads(self) -> tuple[int, ...]:
+        """Schema versions that this build reads."""
         return (*self.older, self.current)
 
 
@@ -52,7 +49,6 @@ CONTRACTS: dict[str, Contract] = {
     FLEET: Contract("narwhal.fleet", 2),
     EFFECTIVE_CONFIG: Contract("narwhal.effective-config", 2),
     PROFILES: Contract("narwhal.profiles"),
-    # A version 1 primary signs no handoff, so no version 2 standby can shadow it.
     HANDOFF: Contract("narwhal.handoff", 2),
     LEASE: Contract("narwhal.router-lease"),
     WITNESS: Contract("narwhal.witness-lease"),
@@ -65,7 +61,6 @@ CONTRACTS: dict[str, Contract] = {
     CLI: Contract("narwhal.contract-manifest"),
     COMMAND_RESULT: Contract("narwhal.command-result"),
     DIAGNOSTIC_BUNDLE: Contract("narwhal.diagnostic-bundle"),
-    # A record before version 6 reruns discover and later stages; no build reads one before 7.
     DEPLOYMENT_RUN: Contract("narwhal.deployment-run", 7),
     DEPLOYMENT_STATUS: Contract("narwhal.deployment-status"),
     TRIAL: Contract("narwhal.capacity-trial"),
@@ -74,22 +69,24 @@ CONTRACTS: dict[str, Contract] = {
 
 
 class ContractVersionError(ValueError):
-    """A document violates the declared interface contract."""
+    """Error for a document whose schema or version this build does not read."""
+
+    pass
 
 
 def current(name: str) -> int:
-    """Return the version new writers must emit for `name`."""
+    """Schema version that this build writes for a contract."""
     return _contract(name).current
 
 
 def versioned(name: str, body: Mapping[str, Any]) -> dict[str, Any]:
-    """Prefix a document or row with its schema identity and current version."""
+    """Document body with the schema name and current version of its contract."""
     spec = writer_contract(name, body)
     return {"schema": spec.schema, "schema_version": spec.current, **body}
 
 
 def writer_contract(name: str, body: Mapping[str, Any]) -> Contract:
-    """Return the contract that `name` writes `body` under. The body cannot set schema fields."""
+    """Contract of a document to write, whose body carries no schema fields of its own."""
     if "schema" in body or "schema_version" in body:
         fields = ", ".join(sorted({"schema", "schema_version"} & set(body)))
         raise ValueError(f"{name} body cannot replace {fields}")
@@ -97,13 +94,13 @@ def writer_contract(name: str, body: Mapping[str, Any]) -> Contract:
 
 
 def canonical_digest(value: Any) -> str:
-    """Return the SHA-256 digest of `value` serialized as sorted, compact JSON."""
+    """SHA-256 digest of a value in canonical JSON."""
     raw = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
     return "sha256:" + sha256(raw).hexdigest()
 
 
 def validate_document(document: Any, name: str) -> int:
-    """Validate one document and return the version its reader observed."""
+    """Check the schema of a document and return its schema version."""
     if not isinstance(document, Mapping):
         raise ContractVersionError(f"{name} document must be an object")
     spec = _contract(name)
@@ -130,7 +127,7 @@ def validate_document(document: Any, name: str) -> int:
 
 
 def validate_any_document(document: Any, names: tuple[str, ...]) -> tuple[str, int]:
-    """Validate a row accepted under one of several related contracts."""
+    """Check a document against the contract of its schema and return the name and version."""
     if not names:
         raise ValueError("at least one contract name is required")
     if not isinstance(document, Mapping):
@@ -144,7 +141,7 @@ def validate_any_document(document: Any, names: tuple[str, ...]) -> tuple[str, i
 
 
 def validate_jsonl_row(row: Any, *names: str) -> tuple[str, int]:
-    """Validate a JSONL metadata or data row under the allowed contracts."""
+    """Check a JSONL row, or its `meta` header, and return the contract name and version."""
     if not isinstance(row, Mapping):
         raise ContractVersionError("JSONL row must be an object")
     document = row.get("meta") if isinstance(row.get("meta"), Mapping) else row
@@ -152,7 +149,7 @@ def validate_jsonl_row(row: Any, *names: str) -> tuple[str, int]:
 
 
 def read_jsonl(path: Path, *names: str) -> list[dict[str, Any]]:
-    """Read JSONL and reject malformed or incompatible rows with a line number."""
+    """Rows of a JSONL file, each checked against the contracts."""
     rows: list[dict[str, Any]] = []
     for line_number, line in enumerate(path.read_text().splitlines(), start=1):
         if not line.strip():
@@ -167,7 +164,7 @@ def read_jsonl(path: Path, *names: str) -> list[dict[str, Any]]:
 
 
 def read_json(path: Path, name: str) -> dict[str, Any]:
-    """Read one JSON object and enforce its interface version."""
+    """JSON document of a file, checked against its contract."""
     try:
         document = json.loads(path.read_text())
     except json.JSONDecodeError as exc:
@@ -177,7 +174,7 @@ def read_json(path: Path, name: str) -> dict[str, Any]:
 
 
 def manifest() -> dict[str, Any]:
-    """Return the machine-readable contract registry exposed by the CLI."""
+    """Manifest of every contract with the versions that this build writes and reads."""
     rows = {
         name: {
             "schema": spec.schema,

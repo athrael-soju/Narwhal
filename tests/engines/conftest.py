@@ -1,4 +1,4 @@
-"""Fixtures for the engines tests."""
+"""Fixtures for the engine tests: fake engine, clients, HTTP replies and attestation records."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def http(
     end: bool = True,
     close: bool = True,
 ) -> bytes:
-    """Build a raw HTTP/1.1 response with a JSON, text or chunked body."""
+    """Raw HTTP/1.1 response with a plain or chunked body."""
     head = [f"HTTP/1.1 {status} X", f"connection: {'close' if close else 'keep-alive'}"]
     if chunks is not None:
         head.append("transfer-encoding: chunked")
@@ -47,7 +47,7 @@ def http(
 
 
 def sse(*frames: dict | str) -> bytes:
-    """Build a server-sent event body with one event per frame."""
+    """SSE body with one data line for each frame."""
     return b"".join(
         f"data: {frame if isinstance(frame, str) else json.dumps(frame)}\n\n".encode()
         for frame in frames
@@ -55,13 +55,13 @@ def sse(*frames: dict | str) -> bytes:
 
 
 def token(text: str = "x", ids: list[int] | None = None) -> dict:
-    """Build a completion chunk with one token."""
+    """Completion frame that carries one token."""
     return {"choices": [{"index": 0, "text": text, "token_ids": [7] if ids is None else ids}]}
 
 
 @dataclass
 class Sent:
-    """One request received by the fake engine."""
+    """Request received by the fake engine."""
 
     line: str
     headers: dict[str, str]
@@ -69,7 +69,7 @@ class Sent:
 
 
 class Engine:
-    """Serve queued replies to the requests on each dialled socket pair."""
+    """Fake engine that answers requests on socket pairs with scripted replies."""
 
     def __init__(self) -> None:
         self.replies: list[tuple[bytes, bool, Callable[[Sent], bool] | None]] = []
@@ -80,10 +80,11 @@ class Engine:
     def reply(
         self, raw: bytes, *, hang_up: bool = False, when: Callable[[Sent], bool] | None = None
     ) -> None:
-        """Queue a reply for the next request accepted by `when`."""
+        """Queue a raw reply, for the next request or for the first one that matches."""
         self.replies.append((raw, hang_up, when))
 
     async def dial(self, host: str, port: int) -> socket.socket:
+        """Open a socket pair that the fake engine answers."""
         ours, peer = socket.socketpair()
         ours.setblocking(False)
         peer.setblocking(False)
@@ -117,6 +118,7 @@ class Engine:
                     break
 
     def close(self) -> None:
+        """Close every socket of the fake engine."""
         for peer in self.peers:
             if self._loop is not None and not self._loop.is_closed():
                 self._loop.remove_reader(peer)
@@ -125,7 +127,7 @@ class Engine:
 
 @pytest.fixture
 def engine() -> Any:
-    """Serve a fake engine to the wire client and close it after the test."""
+    """Fake engine, closed after the test."""
     fake = Engine()
     yield fake
     fake.close()
@@ -133,7 +135,7 @@ def engine() -> Any:
 
 @pytest.fixture
 def make_client(engine: Engine) -> Callable[..., EngineClient]:
-    """Build vLLM engine clients that dial the fake engine."""
+    """Factory of engine clients that dial the fake engine."""
 
     def make(**options: Any) -> EngineClient:
         settings: dict[str, Any] = {
@@ -149,7 +151,7 @@ def make_client(engine: Engine) -> Callable[..., EngineClient]:
 
 
 def routes(table: dict[str, Any]) -> httpx.MockTransport:
-    """Answer each path in `table` with its entry, and others with 404."""
+    """Mock transport that answers each path from a table."""
 
     def handle(request: httpx.Request) -> httpx.Response:
         found = table.get(request.url.path)
@@ -167,7 +169,7 @@ def routes(table: dict[str, Any]) -> httpx.MockTransport:
 
 
 def vllm_routes(version: str = VERSION, started: float = STARTED, **extra: Any) -> dict:
-    """Build the identity routes of a vLLM engine."""
+    """Version and metrics routes of a vLLM engine."""
     return {
         "/version": {"version": version},
         "/metrics": f"process_start_time_seconds {started}\n",
@@ -177,13 +179,13 @@ def vllm_routes(version: str = VERSION, started: float = STARTED, **extra: Any) 
 
 @pytest.fixture
 def contract() -> EngineContract:
-    """Engine contract of the fleet and the attestation document."""
+    """Engine contract with a version, an image digest and the NIXL connector."""
     return EngineContract(engine_version=VERSION, image_digest=DIGEST, connector="NixlConnector")
 
 
 @pytest.fixture
 def document(contract: EngineContract) -> AttestationDocument:
-    """Attestation document with sources and a launch."""
+    """Attestation document with a source for each populated field and a launch record."""
     sources = {"engine_version": "image", "image_digest": "registry", "connector": "launch"}
     sources["enforce_handshake_compat"] = "launch"
     return AttestationDocument(contract, sources, {"args": ["--max-num-seqs", "8"]})
@@ -191,13 +193,13 @@ def document(contract: EngineContract) -> AttestationDocument:
 
 @pytest.fixture
 def identity() -> EngineIdentity:
-    """Identity of the engine served by `vllm_routes`."""
+    """Identity of the running test engine."""
     return EngineIdentity(VERSION, STARTED)
 
 
 @pytest.fixture
 def fleet(contract: EngineContract) -> FleetConfig:
-    """Build a two-engine vLLM fleet with sidecars and an engine contract."""
+    """Fleet of two engines with attestation sidecars and the test contract."""
     engines = [
         EngineSpec("e0", "http://e0:8000", attestation_url="http://e0:8010/v1/attestation"),
         EngineSpec("e1", "http://e1:8000", attestation_url="http://e1:8010/v1/attestation"),
@@ -209,7 +211,7 @@ def fleet(contract: EngineContract) -> FleetConfig:
 
 @pytest.fixture
 def records(tmp_path, monkeypatch):
-    """Create the boot record directory of this user for boot ID `b1`."""
+    """Boot record directory in the test directory, with boot ID b1."""
     monkeypatch.setattr(host_process, "BOOT_RECORDS", tmp_path)
     monkeypatch.setattr(host_process, "BOOT_ID", tmp_path / "boot_id")
     (tmp_path / "boot_id").write_text("b1\n")

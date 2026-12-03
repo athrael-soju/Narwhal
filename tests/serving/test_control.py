@@ -1,4 +1,4 @@
-"""Test the control token, router startup and the control routes."""
+"""Tests for control route authentication, startup, shutdown, membership and lifecycle routes."""
 
 from __future__ import annotations
 

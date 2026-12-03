@@ -1,3 +1,5 @@
+"""FastAPI application of the router: lifespan, inspection routes and completion routes."""
+
 from __future__ import annotations
 
 import asyncio
@@ -66,7 +68,9 @@ UNAUTHENTICATED: dict[int | str, dict[str, Any]] = {
 
 
 class Unauthenticated(Exception):
-    """A control route's request carries no valid control token."""
+    """Control request without the router control token."""
+
+    pass
 
 
 async def _unauthenticated(request: HTTPRequest, exc: Exception) -> Response:
@@ -98,16 +102,12 @@ def create_app(
     claim_first: bool = False,
     control_token: str | None = None,
 ) -> FastAPI:
-    """Build the router application.
-
-    `control_token` defaults to `NARWHAL_ROUTER_TOKEN`; the router refuses to start without one.
-    """
+    """Router application for a fleet, with its lease and standby settings."""
     if control_token is None:
         control_token = read_token()
     elif problem := token_problem(control_token, "control_token"):
         raise ValueError(problem)
     cfg = cfg or FleetConfig.from_env()
-    # The engines hold their key, so a token equal to it would let an engine change the fleet.
     if cfg.engine_api_key_env and hmac.compare_digest(
         control_token.encode(), (os.environ.get(cfg.engine_api_key_env) or "").encode()
     ):
@@ -144,7 +144,6 @@ def create_app(
     router.failover_blocked = ""
 
     def stop_server() -> None:
-        """Ask the server that runs this app, when `narwhal-serve` set one, to shut down."""
         stop = getattr(app.state, "stop_server", None)
         if stop is not None:
             stop()
@@ -202,7 +201,6 @@ def create_app(
             await router.residency_client.aclose()
             if router.process_client is not None:
                 await router.process_client.aclose()
-            # Only a router still holding the lease after cleanup writes the final handoff.
             if persist_final_state and (lease is None or lease.valid()):
                 with contextlib.suppress(OSError):
                     handoff_state.save(router, handoff_state.snapshot(router))
@@ -211,19 +209,16 @@ def create_app(
             journal.close()
 
     async def yield_control() -> None:
-        """Release a held lease as shutdown starts, before in-flight requests drain."""
         if lease is None or not controls_fleet(router):
             return
         router.standby = True
         router.failover_blocked = "shutting down"
         with contextlib.suppress(OSError):
             handoff_state.save(router, handoff_state.snapshot(router))
-        # Off the event loop: the drain's open streams keep running while the store answers.
         await asyncio.to_thread(lease.release)
         log.info("released the lease at epoch %d for shutdown", router.lease_epoch)
 
     def begin_shutdown() -> None:
-        """Refuse readiness and fleet-state reads from the start of shutdown, still serving."""
         router.stopping = True
 
     app = FastAPI(title="narwhal", version=__version__, lifespan=lifespan)
@@ -266,7 +261,6 @@ def create_app(
     )
     async def health(response: Response) -> dict[str, Any]:
         if router.lease_lost:
-            # This process never controls the fleet again, so its pod is not Ready.
             response.status_code = 503
         status = (
             "ok"
@@ -289,7 +283,6 @@ def create_app(
 
     @app.get("/ready", summary="Active-router readiness for external load balancers")
     async def readiness() -> Response:
-        # A stopping router refuses at once, so the load balancer and standby stop counting on it.
         serving = ready(router) and not router.stopping
         content = {
             "status": "ready" if serving else "not_ready",
@@ -315,7 +308,6 @@ def create_app(
 
     @app.get("/narwhal/handoff", summary="The live control-plane handoff document", **controlled)
     async def handoff() -> JSONResponse:
-        # A standby accepts only a signed document; the token itself never leaves the router.
         response = JSONResponse(content=handoff_state.snapshot(router))
         body = bytes(response.body)
         signature = handoff_state.sign(json.loads(body), body, control_token)
@@ -389,6 +381,7 @@ def create_app(
 async def _completion_body(
     router: NarwhalRouter, request: HTTPRequest
 ) -> dict[str, Any] | JSONResponse:
+    """Parsed completion body, or the error response for an oversized or invalid body."""
     state: RequestLifecycle | None = request.scope.get(LIFECYCLE)
     try:
         raw = json.loads(await bounded_body(request, router.cfg.serving.max_request_bytes))
@@ -407,7 +400,6 @@ async def _completion_body(
     problem = completion_body_error(raw, dialect.reserved_fields)
     if problem is not None:
         return _invalid_refusal(state, *problem)
-    # Every decode leg streams, so a field the engine refuses on a stream fails the request.
     for name in dialect.stream_refused_fields(request.url.path):
         if raw.get(name):
             return _invalid_refusal(

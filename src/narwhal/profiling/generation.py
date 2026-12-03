@@ -1,3 +1,5 @@
+"""Engine generation digests and their checks against stored profiles."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -19,6 +21,8 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class GenerationEvidence:
+    """Digest of an engine's generation with the document that it was computed from."""
+
     digest: str
     document: dict[str, Any]
     process_start_time_seconds: float
@@ -30,6 +34,7 @@ class GenerationEvidence:
 
 
 def identity_generation(identity: EngineIdentity) -> GenerationEvidence:
+    """Generation evidence built from an engine's version and process start time."""
     document: dict[str, Any] = {
         "engine": {
             "version": identity.version,
@@ -42,7 +47,9 @@ def identity_generation(identity: EngineIdentity) -> GenerationEvidence:
 
 
 class AttestationMismatch(ValueError):
-    """An engine's attestation does not match the fleet's engine contract."""
+    """Error for an engine whose attestation breaks the engine contract."""
+
+    pass
 
 
 async def read_generation(
@@ -53,7 +60,7 @@ async def read_generation(
     transport: httpx.AsyncBaseTransport | None = None,
     key: EngineKey | None = None,
 ) -> GenerationEvidence:
-    """Read the engine's process generation. Under a contract, read its verified attestation."""
+    """Generation evidence read from a running engine, attested when the fleet has a contract."""
     contract = cfg.engine_contract
     if timeout_s is None:
         timeout_s = cfg.health_timeout_s
@@ -83,10 +90,12 @@ async def read_generation(
 
 
 def binding_digest(payload: dict[str, Any]) -> str:
+    """Digest that binds a profile to an attestation payload."""
     return str(payload.get("launch_digest") or payload["attestation_digest"])
 
 
 def generation_problem(iid: str, saved: str | None, live: str) -> str | None:
+    """Problem with a profile's generation digest against the live engine, or None."""
     if saved is None:
         return f"{iid} profile has no generation evidence; reprofile before admission"
     if saved != live:
@@ -95,12 +104,12 @@ def generation_problem(iid: str, saved: str | None, live: str) -> str | None:
 
 
 def bound_profiles(store: ProfileStore, iid: str) -> tuple[Profile, ...]:
-    """Return the engine's profiles that a generation check applies to."""
+    """Measured profiles stored for an engine."""
     return tuple(profile for profile in store.profiles_for_engine(iid) if not profile.nominal)
 
 
 def nominal_problem(store: ProfileStore, iid: str) -> str | None:
-    """Return why a fleet with an engine contract refuses the engine's nominal profile."""
+    """Problem that names an engine with a nominal profile, or None."""
     if any(profile.nominal for profile in store.profiles_for_engine(iid)):
         return f"{iid} has a nominal profile; engine_contract requires a measured one"
     return None
@@ -109,7 +118,7 @@ def nominal_problem(store: ProfileStore, iid: str) -> str | None:
 def profile_generation_problems(
     store: ProfileStore, iid: str, live: str, *, contract: bool
 ) -> list[str]:
-    """Return why the engine's profiles do not fit its live generation `live`."""
+    """Problems that stop the stored profiles of an engine from matching its live generation."""
     if not store.profiles_for_engine(iid):
         return [f"{iid} has no loaded profile; reprofile before admission"]
     if contract and (problem := nominal_problem(store, iid)):

@@ -1,4 +1,4 @@
-"""Test the supervisor and kubelet restart counts."""
+"""Tests for the restart counts read from Docker and the kubelet."""
 
 from __future__ import annotations
 

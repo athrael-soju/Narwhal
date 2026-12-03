@@ -1,4 +1,4 @@
-"""Shared fixtures for the scheduling tests."""
+"""Fixtures for the scheduling tests: fake clock, profiles, schedulers and controllers."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from narwhal.scheduling.monitor import InstanceMonitor
 from narwhal.scheduling.scheduler.placement import GlobalScheduler
 from narwhal.types import Instance, Phase, Request, Role
 
-# Prefill takes 10 ms plus 1 ms per prompt token. A decode token takes 10 ms plus 1 us per KV token.
+# Prefill takes 1 ms per prompt token plus 10 ms. A token interval is 10 ms plus 1 µs per KV token.
 PROFILE_FIELDS = {
     "ttft_a": 0.0,
     "ttft_b": 0.001,
@@ -32,7 +32,7 @@ PROFILE_FIELDS = {
     "decode_cv_mape": 0.01,
 }
 
-# A warm prefill takes 10 ms plus 1 ms per uncached token for 1 to 10000 cached tokens.
+# Warm prefill takes 1 ms per uncached token plus 10 ms.
 WARM_PREFILL_FIELDS = {
     "cached_ttft_a": 0.0,
     "cached_ttft_b": 0.001,
@@ -53,16 +53,17 @@ class Clock:
         self.now = now
 
     def __call__(self) -> float:
+        """Current time."""
         return self.now
 
     def advance(self, seconds: float) -> None:
+        """Move the clock forward."""
         self.now += seconds
 
 
 @pytest.fixture(scope="session", autouse=True)
 def build_stamp() -> None:
-    """Build metadata for profile writes, read before the timed tests."""
-    # The first stamp runs git and hashes the package source.
+    """Provenance stamp computed once for the session."""
     stamp()
 
 
@@ -74,7 +75,7 @@ def clock() -> Clock:
 
 @pytest.fixture
 def make_profile() -> Callable[..., Profile]:
-    """Profile builder, with an optional warm prefill fit."""
+    """Builder for engine profiles, with a warm prefill fit on request."""
 
     def make(iid: str, *, warm: bool = False, **fields: object) -> Profile:
         base = PROFILE_FIELDS | (WARM_PREFILL_FIELDS if warm else {})
@@ -91,7 +92,7 @@ def store(tmp_path: Path) -> ProfileStore:
 
 @pytest.fixture
 def request_for() -> Callable[..., Request]:
-    """Request builder."""
+    """Builder for requests in a phase."""
 
     def make(rid: str, input_len: int = 100, phase: str = "prefill", **fields: object) -> Request:
         return Request(rid, input_len, Phase(phase), **fields)
@@ -103,9 +104,7 @@ def request_for() -> Callable[..., Request]:
 def build(
     clock: Clock, store: ProfileStore, make_profile: Callable[..., Profile]
 ) -> Callable[..., GlobalScheduler]:
-    """Scheduler builder over engines named by a role string."""
-    # Each letter of `roles` adds one engine. P is prefill and D is decode.
-    # The engine name is the lowercase letter and its position, so "PD" gives p0 and d1.
+    """Builder for schedulers over profiled engines, one engine for each letter of a role string."""
 
     def make(
         roles: str = "PD",
@@ -135,7 +134,7 @@ def build(
 
 @pytest.fixture
 def controller_for(clock: Clock) -> Callable[..., ReactiveController]:
-    """Reactive controller builder."""
+    """Builder for reactive controllers with short test horizons."""
 
     def make(scheduler: GlobalScheduler, **kwargs: object) -> ReactiveController:
         settings: dict[str, object] = {

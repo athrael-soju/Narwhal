@@ -1,3 +1,5 @@
+"""The TensorRT-LLM engine backend."""
+
 from __future__ import annotations
 
 from importlib import resources
@@ -23,6 +25,7 @@ def _launcher() -> EngineLauncher:
 
 
 def backend() -> EngineBackend:
+    """Build the TensorRT-LLM backend."""
     return EngineBackend(
         name="trtllm",
         label="TensorRT-LLM",
@@ -37,7 +40,6 @@ def backend() -> EngineBackend:
         metrics=TrtllmMetrics(),
         fabric=FabricLifecycle(),
         launcher=_launcher,
-        # A worker launched with the context settings serves both leg types; the router holds roles.
         role_switch=RouterRoleSwitch(),
         icon=resources.files(__name__).joinpath("icon.png").read_bytes(),
         tested_image=(

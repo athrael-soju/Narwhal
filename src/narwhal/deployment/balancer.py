@@ -1,7 +1,4 @@
-"""The load balancer of an SSH router pair: `deploy/ha/haproxy.cfg` bound to the pair's origins.
-
-The chart and `tools/measurement/takeover_check.py` render the same configuration.
-"""
+"""HAProxy configuration of the load balancer in front of the router pair."""
 
 from __future__ import annotations
 
@@ -11,8 +8,6 @@ from importlib import resources
 
 CONFIG = "haproxy.cfg"
 CONTAINER_CONFIG = "/usr/local/etc/haproxy/haproxy.cfg"
-# Lists SERVING_ROUTES. The chart renders the Gateway API HTTPRoute's matches from it, without
-# the routes marked "gateway": false, which HAProxy forwards for monitoring.
 ROUTES = "serving-routes.json"
 
 
@@ -21,20 +16,16 @@ def _serving_routes() -> tuple[tuple[str, str], ...]:
     return tuple((route["method"], route["path"]) for route in document["routes"])
 
 
-# The routes HAProxy forwards to the active router, on SSH hosts and in the chart. Every other one,
-# including /narwhal/state and /metrics, answers 404 there.
 SERVING_ROUTES = _serving_routes()
 
 
 def shipped() -> str:
+    """HAProxy configuration shipped with the package."""
     return resources.files(__package__).joinpath(CONFIG).read_text()
 
 
 def route_rules() -> str:
-    """Return the frontend lines that refuse every request except those `SERVING_ROUTES` names.
-
-    They match the method and the exact path, so no encoding or extra slash reaches another route.
-    """
+    """HAProxy rules that deny every request outside the serving routes."""
     lines = []
     methods = sorted({method for method, _ in SERVING_ROUTES})
     for method in methods:
@@ -47,10 +38,7 @@ def route_rules() -> str:
 
 
 def render(text: str, bind: str, routers: tuple[str, str]) -> str:
-    """Return the configuration that listens on `bind` and forwards only `SERVING_ROUTES`.
-
-    `bind` and each router are `host:port`.
-    """
+    """HAProxy configuration with the bind address, router addresses and route rules filled in."""
     for name, address in zip(("A", "B"), routers, strict=True):
         placeholder = f"ROUTER_{name}_ADDRESS:8000"
         if text.count(placeholder) != 1:

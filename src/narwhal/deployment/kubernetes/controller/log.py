@@ -1,4 +1,4 @@
-"""The logger every controller module writes to; operators filter on its name."""
+"""Logger of the Kubernetes controller."""
 
 from __future__ import annotations
 

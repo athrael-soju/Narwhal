@@ -1,4 +1,4 @@
-"""Test the pooled HTTP/1.1 wire client."""
+"""Tests for the requests, connection pool and identity checks of the wire client."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ pytestmark = pytest.mark.anyio
 
 
 def wire(engine, **options) -> WireClient:
-    """Build a wire client for the fake engine with short limits."""
+    """Wire client that dials the fake engine."""
     settings = {
         "max_connections": 4,
         "max_keepalive": 2,

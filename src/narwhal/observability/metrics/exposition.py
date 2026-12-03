@@ -1,4 +1,4 @@
-"""Prometheus text exposition: the lines Narwhal writes, the samples it reads, and histograms."""
+"""Prometheus text exposition: histograms, metric lines and a sample parser."""
 
 from __future__ import annotations
 
@@ -8,23 +8,22 @@ from dataclasses import dataclass, field
 
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 
-# Histogram bucket edges as fractions of the SLO.
 _SLO_FRACTIONS = (0.025, 0.05, 0.1, 0.2, 0.35, 0.5, 0.7, 1.0, 1.5, 3.0, 10.0)
 
 
 def buckets_for(slo_s: float) -> tuple[float, ...]:
-    """Scale histogram edges to an SLO in seconds."""
+    """Histogram bucket edges at fixed fractions of an SLO target."""
     return tuple(round(f * slo_s, 6) for f in _SLO_FRACTIONS)
 
 
 def slo_label(slo_s: float) -> str:
-    """Label value naming the target that scaled a histogram's edges."""
+    """Value of the slo label for an SLO target."""
     return f"{slo_s:g}"
 
 
 @dataclass
 class Histogram:
-    """Prometheus histogram with fixed bucket edges."""
+    """Cumulative Prometheus histogram with fixed bucket edges."""
 
     buckets: tuple[float, ...]
     counts: list[int] = field(default_factory=list)
@@ -37,7 +36,7 @@ class Histogram:
             self.counts = [0] * len(self.buckets)
 
     def observe(self, value: float) -> None:
-        """Add `value` to the bucket counts, sum and count."""
+        """Count one value in every bucket at or above it."""
         self.total += value
         self.n += 1
         for i, edge in enumerate(self.buckets):
@@ -45,11 +44,11 @@ class Histogram:
                 self.counts[i] += 1
 
     def render(self, name: str, help_text: str) -> list[str]:
-        """Render the histogram's Prometheus exposition lines."""
+        """Exposition lines of the histogram under its HELP and TYPE header."""
         return [f"# HELP {name} {help_text}", f"# TYPE {name} histogram", *self.samples(name)]
 
     def samples(self, name: str) -> list[str]:
-        """Render this series' bucket, sum and count lines without the family header."""
+        """Bucket, sum and count lines of the histogram."""
         out: list[str] = []
         prefix = "".join(f'{k}="{escape(v)}",' for k, v in self.labels.items())
         series = "{" + prefix[:-1] + "}" if prefix else ""
@@ -62,7 +61,7 @@ class Histogram:
 
 
 def render_histograms(name: str, help_text: str, series: Sequence[Histogram]) -> list[str]:
-    """Render several labelled series of one histogram family."""
+    """Exposition lines of several histogram series under one HELP and TYPE header."""
     out = [f"# HELP {name} {help_text}", f"# TYPE {name} histogram"]
     for histogram in series:
         out += histogram.samples(name)
@@ -70,7 +69,7 @@ def render_histograms(name: str, help_text: str, series: Sequence[Histogram]) ->
 
 
 def slo_histogram(slo_s: float) -> Histogram:
-    """Histogram whose edges scale with `slo_s`, labelled with that target."""
+    """Empty histogram with the buckets and the slo label of an SLO target."""
     return Histogram(buckets_for(slo_s), labels={"slo": slo_label(slo_s)})
 
 
@@ -80,19 +79,19 @@ def metric_lines(
     kind: str,
     samples: Sequence[tuple[Mapping[str, str], float | int | str]],
 ) -> list[str]:
-    """Return one metric family's HELP, TYPE and sample lines; a str value is written as given."""
+    """Exposition lines of one metric family, with one line for each sample."""
     out = [f"# HELP {name} {help_text}", f"# TYPE {name} {kind}"]
     out += [f"{name}{label_text(labels)} {value}" for labels, value in samples]
     return out
 
 
 def escape(value: str) -> str:
-    """Escape a label value's backslashes, double quotes and newlines."""
+    """Label value escaped for the exposition format."""
     return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
 def label_text(labels: Mapping[str, str]) -> str:
-    """Return the `{name="value",...}` part of a sample line, or "" without labels."""
+    """Label set in exposition syntax."""
     if not labels:
         return ""
     return "{" + ",".join(f'{k}="{escape(v)}"' for k, v in labels.items()) + "}"
@@ -100,14 +99,13 @@ def label_text(labels: Mapping[str, str]) -> str:
 
 @dataclass(frozen=True)
 class Sample:
-    """One sample line: the series name, its labels with values unescaped, and its value."""
+    """One sample parsed from exposition text."""
 
     name: str
     labels: Mapping[str, str]
     value: float
 
 
-# A sample line may end with a timestamp, and in OpenMetrics with a `# {...} value` exemplar.
 _SAMPLE = re.compile(
     r"([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{(.*?)\})?\s+(\S+)(?:\s+-?[0-9]+)?(?:\s*#\s*\{.*)?"
 )
@@ -116,6 +114,7 @@ _UNESCAPE = re.compile(r"\\(.)")
 
 
 def _labels(text: str) -> dict[str, str] | None:
+    """Labels parsed from the text between the braces, or None when the text is malformed."""
     found: dict[str, str] = {}
     at = 0
     while at < len(text):
@@ -128,7 +127,7 @@ def _labels(text: str) -> dict[str, str] | None:
 
 
 def parse(text: str) -> list[Sample]:
-    """Return the samples of a Prometheus text document, skipping comments and unreadable lines."""
+    """Samples of every readable line in exposition text."""
     found = []
     for line in text.splitlines():
         line = line.strip()
@@ -150,7 +149,7 @@ def parse(text: str) -> list[Sample]:
 def values(
     samples: Iterable[Sample], name: str, labels: Mapping[str, str] | None = None
 ) -> list[float]:
-    """Return the values of `name`'s samples whose labels include every one of `labels`."""
+    """Values of the samples with a metric name and every wanted label."""
     wanted = (labels or {}).items()
     return [
         sample.value

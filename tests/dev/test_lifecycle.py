@@ -1,4 +1,4 @@
-"""Test the instance and lifecycle records, fleet state and stage graphs."""
+"""Tests for the lifecycle of a workstation fleet: status, lock, teardown and router token."""
 
 from __future__ import annotations
 

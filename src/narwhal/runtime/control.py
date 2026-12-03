@@ -1,4 +1,4 @@
-"""Router control at start: the lease a router runs with, and its claim or standby."""
+"""Router lease setup and the start of a router as primary or standby."""
 
 from __future__ import annotations
 
@@ -28,10 +28,7 @@ log = logging.getLogger("narwhal.app")
 
 @dataclass(frozen=True)
 class Standby:
-    """The peer a standby router shadows, and when it takes over.
-
-    `claim_first` makes the router try the lease at start and shadow `peer` only when it loses.
-    """
+    """Standby settings of a router: the peer to shadow and the takeover thresholds."""
 
     peer: str | None = None
     probe_interval_s: float | None = None
@@ -52,10 +49,7 @@ def router_lease(
     router_id: str,
     token: str,
 ) -> RouterLease | None:
-    """Return the given lease, or the one `options` name.
-
-    Raise ValueError for conflicting lease arguments, or a lease or standby timing out of range.
-    """
+    """Lease of a router, built from the lease options once the settings pass validation."""
     if lease is not None and options.shared:
         raise ValueError("give one of lease, lease_path, kubernetes_lease and lease_url")
     if lease is not None and options.witness is not None:
@@ -93,11 +87,7 @@ async def take_control(
     token: str,
     on_lost: Callable[[], None],
 ) -> list[asyncio.Task[None]]:
-    """Claim `router.lease`, or shadow the standby's peer, and start the loops that keep either.
-
-    Returns the started tasks in the order to cancel them. A router that claims the lease waits
-    out any unseen holder's lease before it returns.
-    """
+    """Claim the lease or start shadowing the peer, and return the renewal and standby tasks."""
     lease: RouterLease | None = router.lease
     tasks: list[asyncio.Task[None]] = []
     claimed = False
@@ -108,7 +98,6 @@ async def take_control(
             claimed = _claim(router, lease, standby.peer)
         renewal = asyncio.create_task(lease_renew_loop(router, renew_interval_s, on_lost=on_lost))
         if claimed and (delay := lease.serving_delay()):
-            # The lease may have had a holder this router never saw; its renewals go on.
             log.warning(
                 "claimed epoch %d; waiting %.1fs for any unseen holder's lease to lapse",
                 lease.epoch,
@@ -139,6 +128,7 @@ async def take_control(
 
 
 def _claim(router: NarwhalRouter, lease: RouterLease, peer: str | None) -> bool:
+    """Claim the lease at start, and make the router a standby when another router holds it."""
     try:
         claimed = lease.claim()
     except LeaseError as exc:

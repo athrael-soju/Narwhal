@@ -1,4 +1,4 @@
-"""Keep the picker's view of the router Lease and the router pods current."""
+"""Watches that feed the Lease and the router pods to the picker."""
 
 from __future__ import annotations
 
@@ -20,11 +20,13 @@ RELEASED_SILENCE_S = 30.0
 
 
 class WatchClient(Protocol):
-    """The verbs a `NamedWatch` needs: `kubernetes_api.ApiClient` in a pod."""
+    """Kubernetes API operations used by a watch."""
 
     def get(
         self, kind: k.Kind, name: str, *, namespace: str | None = None
-    ) -> dict[str, Any] | None: ...
+    ) -> dict[str, Any] | None:
+        """Object by name, or None when it does not exist."""
+        ...
 
     def watch(
         self,
@@ -36,7 +38,9 @@ class WatchClient(Protocol):
         fields: Mapping[str, str] | None = None,
         timeout_s: float = k.WATCH_TIMEOUT_S,
         read_timeout_s: float | None = None,
-    ) -> Iterator[k.WatchEvent]: ...
+    ) -> Iterator[k.WatchEvent]:
+        """Watch events of a kind since a resource version."""
+        ...
 
 
 def _version(obj: Mapping[str, Any]) -> str:
@@ -44,10 +48,7 @@ def _version(obj: Mapping[str, Any]) -> str:
 
 
 class NamedWatch:
-    """Deliver one named object to `deliver(obj, written)` each time it changes.
-
-    `written` is False for an object read with get. `obj` is None while the object does not exist.
-    """
+    """Watch of one named object that delivers each change to a callback."""
 
     def __init__(
         self,
@@ -73,7 +74,7 @@ class NamedWatch:
         self._silence = silence
 
     def run(self, stop: threading.Event) -> None:
-        """Read and watch until `stop` is set, backing off after each failure."""
+        """Read the object and follow its changes until the stop event is set."""
         failures = 0
         while not stop.is_set():
             try:
@@ -92,7 +93,6 @@ class NamedWatch:
                 failures += 1
 
     def _follow(self, found: dict[str, Any], stop: threading.Event) -> None:
-        """Watch from the version of `found` until the object is deleted or `stop` is set."""
         version = _version(found)
         while not stop.is_set():
             started = self._clock()
@@ -121,7 +121,7 @@ class NamedWatch:
 
 
 def lease_silence(lease: Mapping[str, Any], picker: Picker) -> float | None:
-    """Return how long the Lease watch may hear nothing, or None to wait for the server."""
+    """Seconds a Lease watch may stay silent before it is read again, or None for no bound."""
     spec = lease.get("spec") or {}
     duration = spec.get("leaseDurationSeconds")
     if not isinstance(duration, int | float) or isinstance(duration, bool) or duration <= 0:
@@ -132,7 +132,7 @@ def lease_silence(lease: Mapping[str, Any], picker: Picker) -> float | None:
 
 
 def watches(clients: Callable[[], WatchClient], picker: Picker, lease: str) -> list[NamedWatch]:
-    """One watch of the Lease and one of each router pod, each on its own client."""
+    """Watches of the Lease and of each router pod, each with its own client."""
 
     def lease_seen(obj: dict[str, Any] | None, written: bool) -> None:
         picker.observe_lease(obj, written=written)

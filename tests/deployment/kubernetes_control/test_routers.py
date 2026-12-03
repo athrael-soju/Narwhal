@@ -1,4 +1,4 @@
-"""Test the router, engine probes and the status read by the routers."""
+"""Tests for the live probes, router URLs and published status of the router stages."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from narwhal.runtime.kubernetes_api import CONFIG_MAP, POD
 
 
 def running_pod(name, container, container_id="containerd://c1", ready=True):
-    """Build pod `name` with `container` running."""
+    """Pod with one running container."""
     state = {"running": {"startedAt": "2026-01-01T00:00:00Z"}}
     found = {
         "name": container,
@@ -24,7 +24,7 @@ def running_pod(name, container, container_id="containerd://c1", ready=True):
 
 
 def identity(api, name, **fields):
-    """Build the recorded identity of pod `name`."""
+    """Identity recorded for the running container of a stored pod."""
     uid = api.get(POD, name)["metadata"]["uid"]
     return {
         "pod_uid": uid,

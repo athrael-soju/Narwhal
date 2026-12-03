@@ -1,4 +1,4 @@
-"""Test stage time limits and the helper supervisor."""
+"""Tests for stage time limits, interruption and supervised stage commands."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Test the round schedules, reusable groups and input checks of first-token calibration."""
+"""Tests for the calibration round schedules, the reuse of a base and the calibration run."""
 
 from __future__ import annotations
 
@@ -69,7 +69,7 @@ def test_exclusive_rounds_use_each_slot_once_per_round():
 
 @pytest.fixture
 def cfg(tmp_path):
-    """Two-engine fleet without an engine contract."""
+    """Fleet config with two engines."""
     return fleet_config(tmp_path)
 
 
@@ -202,7 +202,7 @@ async def test_calibrate_requires_a_role_permitted_pair(cfg, tmp_path):
 
 @pytest.fixture
 def local(tmp_path, engines, routed):
-    """Fleet on closed local ports, with control reads served by a fake engine."""
+    """Fleet config with two engines on loopback ports, served by the fake engines."""
     routed(engines.transport)
     cfg = fleet_config(tmp_path)
     cfg.engines = [EngineSpec("e0", "http://127.0.0.1:1"), EngineSpec("e1", "http://127.0.0.1:2")]

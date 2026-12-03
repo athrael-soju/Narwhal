@@ -1,3 +1,5 @@
+"""Fleet file document written from a fleet configuration."""
+
 from __future__ import annotations
 
 import json
@@ -12,7 +14,7 @@ if TYPE_CHECKING:
 
 
 def engine_row(e: EngineSpec) -> dict[str, Any]:
-    """Return one engine entry as the fleet file holds it."""
+    """Fleet file entry of one engine."""
     return (
         {"iid": e.iid, "url": e.url, "role": e.role.value}
         | ({"pin": True} if e.pin else {})
@@ -22,7 +24,7 @@ def engine_row(e: EngineSpec) -> dict[str, Any]:
 
 
 def document(config: FleetConfig) -> dict[str, Any]:
-    """Return the fleet document, which holds credential references and never secret values."""
+    """Fleet file document of a configuration."""
     out = {
         "model": config.model,
         "engines": [engine_row(e) for e in config.engines],
@@ -134,4 +136,5 @@ def document(config: FleetConfig) -> dict[str, Any]:
 
 
 def save(config: FleetConfig, path: str | Path) -> None:
+    """Write a configuration as a fleet file."""
     Path(path).write_text(json.dumps(document(config), indent=2) + "\n")

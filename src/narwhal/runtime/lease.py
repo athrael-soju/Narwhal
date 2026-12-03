@@ -1,4 +1,4 @@
-"""Ownership leases for fenced router failover, and the file-backed lease of SSH hosts."""
+"""Router lease protocol, the file lease and the lease options."""
 
 from __future__ import annotations
 
@@ -21,11 +21,8 @@ from ..contracts import LEASE, ContractVersionError, validate_document, versione
 
 log = logging.getLogger("narwhal.app")
 
-# Seconds between attempts on a held lock. A blocking NFS lock waits out a longer backoff.
 LOCK_RETRY_S = 0.01
-# Seconds of clock skew between router hosts that a lease reserves before expiry.
 DEFAULT_SAFETY_MARGIN_S = 1.0
-# A temporary file older than this many TTLs lost its writer mid-write.
 ORPHAN_TTLS = 10
 
 
@@ -33,19 +30,21 @@ def _boot_clock() -> float:
     return time.clock_gettime(time.CLOCK_BOOTTIME)
 
 
-# CLOCK_BOOTTIME keeps counting while the host is suspended and CLOCK_MONOTONIC does not. Prefer it.
+# CLOCK_BOOTTIME keeps counting while the host is suspended. On Linux, time.monotonic stops.
 FENCE_CLOCK: Callable[[], float] = (
     _boot_clock if hasattr(time, "CLOCK_BOOTTIME") else time.monotonic
 )
 
 
 class LeaseError(RuntimeError):
-    """A shared lease read or update failed."""
+    """Failure to read or write the lease store."""
+
+    pass
 
 
 @dataclass(frozen=True)
 class LeaseRecord:
-    """One holder's epoch and wall-clock expiry. An empty holder is a free lease."""
+    """Lease as stored: epoch, holder and expiry."""
 
     epoch: int
     holder: str
@@ -54,36 +53,44 @@ class LeaseRecord:
 
 
 class RouterLease(Protocol):
-    """The lease one router of a pair holds while it controls the fleet.
-
-    `valid` is the fence: it turns false on the router's monotonic clock before another claims.
-    """
+    """Lease that makes one router the primary of a fleet."""
 
     holder: str
     epoch: int
 
     @property
-    def owned(self) -> bool: ...
-
-    def valid(self) -> bool: ...
-
-    def serving_delay(self) -> float:
-        """Seconds a held lease waits before it is valid; 0 once it may serve."""
+    def owned(self) -> bool:
+        """Whether this router held the lease at its last claim or renewal."""
         ...
 
-    def read(self) -> LeaseRecord | None: ...
+    def valid(self) -> bool:
+        """Whether this router holds the lease and may still serve on it."""
+        ...
 
-    def claim(self) -> bool: ...
+    def serving_delay(self) -> float:
+        """Seconds to wait after a claim before the router serves."""
+        ...
 
-    def renew(self) -> bool: ...
+    def read(self) -> LeaseRecord | None:
+        """Lease record in the store, or None when the store holds no lease."""
+        ...
 
-    def release(self) -> None: ...
+    def claim(self) -> bool:
+        """Take the lease when it is free, expired or already held by this router."""
+        ...
+
+    def renew(self) -> bool:
+        """Extend the lease held by this router."""
+        ...
+
+    def release(self) -> None:
+        """Give up the lease so that another router can claim it at once."""
+        ...
 
 
 class FileLease:
-    """Coordinate one active router through a shared POSIX lock and JSON file."""
+    """Router lease kept in a JSON file on a shared directory and guarded by a file lock."""
 
-    # A standby never starts the pair cold on a lease file: over NFS two routers both claim epoch 1.
     cold_start = False
 
     def __init__(
@@ -123,19 +130,19 @@ class FileLease:
 
     @property
     def owned(self) -> bool:
-        """Return whether this process last acquired or renewed the lease."""
+        """Whether this router held the lease at its last claim or renewal."""
         return self._owned
 
     def valid(self) -> bool:
-        """Return whether local ownership remains inside its monotonic deadline."""
+        """Whether this router holds the lease and may still serve on it."""
         return self._owned and self._monotonic_clock() < self._valid_until
 
     def serving_delay(self) -> float:
-        """Return zero, since a claimed file lease is valid at once."""
+        """Seconds to wait after a claim before the router serves."""
         return 0.0
 
     def remove_orphans(self) -> list[Path]:
-        """Remove this lease's temporary files that a writer left when it died mid-write."""
+        """Delete the temporary lease files left by writers that crashed and return their paths."""
         name = re.compile(rf"\.{re.escape(self.path.name)}\.[0-9]+\.[0-9a-f]{{32}}\.(tmp|now)")
         with self._locked():
             cutoff = self._storage_now() - ORPHAN_TTLS * self.ttl_s
@@ -144,7 +151,6 @@ class FileLease:
 
     @staticmethod
     def _orphaned(entry: Path, name: re.Pattern[str], cutoff: float) -> bool:
-        """Remove `entry` if it is an orphaned temporary file, and say whether it was."""
         if not name.fullmatch(entry.name):
             return False
         try:
@@ -157,7 +163,7 @@ class FileLease:
         return True
 
     def _storage_now(self) -> float:
-        """Return the lease storage's clock: the modification time of a file created on it."""
+        """Current time on the clock of the lease directory's file system."""
         probe = self.path.with_name(f".{self.path.name}.{os.getpid()}.{uuid.uuid4().hex}.now")
         descriptor = os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         try:
@@ -168,7 +174,7 @@ class FileLease:
                 probe.unlink()
 
     def read(self) -> LeaseRecord | None:
-        """Read the shared record while holding the coordination lock."""
+        """Lease record in the store, or None when the store holds no lease."""
         try:
             with self._locked():
                 return self._read_unlocked()
@@ -176,7 +182,7 @@ class FileLease:
             raise LeaseError(f"cannot read lease {self.path}: {exc}") from exc
 
     def claim(self) -> bool:
-        """Acquire an absent or expired lease and advance its epoch."""
+        """Take the lease when it is free, expired or already held by this router."""
         epoch = 0
         valid_until = 0.0
         try:
@@ -201,7 +207,7 @@ class FileLease:
         return True
 
     def renew(self) -> bool:
-        """Extend this holder's unexpired epoch, or fence local ownership."""
+        """Extend the lease held by this router."""
         if not self._owned:
             return False
         valid_until = 0.0
@@ -225,7 +231,7 @@ class FileLease:
         return True
 
     def release(self) -> None:
-        """Expire this holder's epoch without disturbing a replacement holder."""
+        """Give up the lease so that another router can claim it at once."""
         if not self._owned:
             return
         try:
@@ -245,13 +251,8 @@ class FileLease:
 
     @contextlib.contextmanager
     def _locked(self, deadline: float | None = None) -> Iterator[TextIO]:
-        """Hold the coordination lock, waiting until the monotonic deadline at most.
-
-        A renewal passes the holder's own deadline, so a lock it cannot take in time fences it.
-        """
         if deadline is None:
             deadline = self._monotonic_clock() + self.ttl_s - self.safety_margin_s
-        # A missing lease directory is a missing mount. Creating it would give this host a lease.
         if not self.path.parent.is_dir():
             raise LeaseError(f"lease directory {self.path.parent} does not exist")
         if self.witness is not None and not self.witness.is_file():
@@ -322,7 +323,6 @@ class FileLease:
             },
         )
         temporary = self.path.with_name(f".{self.path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
-        # `remove_orphans` matches exactly this name.
         try:
             temporary.write_text(json.dumps(document, sort_keys=True) + "\n")
             os.replace(temporary, self.path)
@@ -332,17 +332,15 @@ class FileLease:
 
 
 def new_holder(router_id: str) -> str:
-    """Return the lease holder name for one start of the router `router_id`."""
+    """Unique lease holder name for one start of a router."""
     return f"{router_id}:{uuid.uuid4().hex}"
 
 
 def holder_router(holder: str) -> str:
-    """Return the router ID that the lease holder name `holder` starts with."""
+    """Router id in a lease holder name."""
     return holder.rpartition(":")[0] or holder
 
 
-# How `LeaseOptions.check` names each option in its errors: as `narwhal-serve` flags or as
-# `create_app` arguments.
 FLAG_NAMES = {
     "path": "--lease-path",
     "witness": "--lease-witness",
@@ -365,7 +363,7 @@ ARGUMENT_NAMES = {
 
 @dataclass(frozen=True)
 class LeaseOptions:
-    """Where a router's lease lives and how long it lasts."""
+    """Lease settings of a router: the store, the TTL, the renewal interval and the margin."""
 
     path: str | None = None
     witness: str | None = None
@@ -377,11 +375,11 @@ class LeaseOptions:
 
     @property
     def shared(self) -> bool:
-        """Return whether the options name a lease that a router pair can share."""
+        """Whether a lease store is configured."""
         return any(option is not None for option in (self.path, self.kubernetes, self.url))
 
     def check(self, names: dict[str, str] = ARGUMENT_NAMES) -> None:
-        """Raise `ValueError` for options no lease can hold, naming them by `names`."""
+        """Reject lease settings that conflict or are out of range."""
         for field in ("ttl_s", "renew_interval_s", "safety_margin_s"):
             if not math.isfinite(getattr(self, field)):
                 raise ValueError(f"{names[field]} must be finite")
@@ -416,10 +414,7 @@ class LeaseOptions:
                 raise ValueError(f"{names['url']}: {exc}") from None
 
     def build(self, holder: str, token: str) -> RouterLease | None:
-        """Return the lease the options name for `holder`, or None when they name none.
-
-        A file lease first removes the temporary files that a writer left when it died.
-        """
+        """Lease on the configured store, or None when no store is configured."""
         if self.kubernetes is not None:
             from .kubernetes_lease import KubernetesLease
 

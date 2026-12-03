@@ -1,4 +1,4 @@
-"""Test the watches that keep the picker's Lease and router pods current."""
+"""Tests for the watches that feed the Lease and the router pods to the picker."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from narwhal.runtime import kubernetes_api as k
 
 
 class ScriptedClient:
-    """Answer each get and watch from a script, raise scripted errors and set `stop` at its end."""
+    """Fake API client that answers reads and watches from a script and then stops the watch."""
 
     def __init__(self, reads=(), streams=()) -> None:
         self.reads, self.streams = list(reads), list(streams)
@@ -21,6 +21,7 @@ class ScriptedClient:
         self.stop = threading.Event()
 
     def get(self, kind, name, *, namespace=None):
+        """Next scripted read, raised when it is an exception."""
         if not self.reads:
             self.stop.set()
             raise k.KubernetesError(0, "script", "finished")
@@ -29,6 +30,7 @@ class ScriptedClient:
         return found
 
     def watch(self, kind, *, resource_version, **options):
+        """Events of the next scripted watch stream."""
         self.watched.append({"resource_version": resource_version, **options})
         for event in self.streams.pop(0) if self.streams else []:
             if isinstance(event, Exception):
@@ -39,12 +41,12 @@ class ScriptedClient:
 
 
 def obj(version: str) -> dict:
-    """Build an object at resource version `version`."""
+    """Object named thing at a resource version."""
     return {"metadata": {"name": "thing", "resourceVersion": version}}
 
 
 def run(client: ScriptedClient) -> list:
-    """Run a watch of `client` to the end of its script and return each delivery."""
+    """Deliveries of a watch that runs against a scripted client."""
     seen: list = []
     ticks = itertools.count(0.0, 10.0)
     backoff = k.Backoff(base_s=0.001, cap_s=0.001)

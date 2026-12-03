@@ -1,4 +1,4 @@
-"""Test the KV handoff connectors of each backend."""
+"""Tests for the handoff connectors of each backend."""
 
 from __future__ import annotations
 
@@ -17,22 +17,27 @@ NIXL_PARAMS = {"remote_engine_id": "engine-a", "remote_block_ids": [0, 1, 2]}
 
 
 def nixl():
+    """NIXL connector of the vLLM backend."""
     return load("vllm").connector("nixl")
 
 
 def transceiver():
+    """UCX transceiver connector of the TensorRT-LLM backend."""
     return load("trtllm").connector("ucx")
 
 
 def slot_file():
+    """New slot file connector."""
     return SlotFileConnector()
 
 
 def nixl_reply(**params):
+    """Prefill reply with NIXL transfer parameters."""
     return {"kv_transfer_params": {**NIXL_PARAMS, **params}}
 
 
 def prefill(connector, payload):
+    """Prefill result of a connector for a reply from the producer."""
     return connector.prefill_result(payload, url=PRODUCER, endpoint=ENDPOINT, request_id="r")
 
 
@@ -144,6 +149,7 @@ def test_transceiver_prefill_asks_for_a_context_only_leg_with_a_positive_id():
 
 
 def context_reply(**exported):
+    """Context-only reply of a TensorRT-LLM engine."""
     params = {"ctx_request_id": 11, "first_gen_tokens": [5], **exported}
     return {"choices": [{"disaggregated_params": params}], "prompt_token_ids": [1, 2, 3]}
 
@@ -267,6 +273,7 @@ async def test_slot_file_cancelled_wait_leaves_the_released_slot_free(engine_cal
 
 
 async def export(connector, calls, seat=None):
+    """Export slot 0 of the producer through a connector."""
     seat = seat or {"id_slot": 0}
     return await connector.export(calls, PRODUCER, seat, prefill(connector, {}), timeout_s=1.0)
 

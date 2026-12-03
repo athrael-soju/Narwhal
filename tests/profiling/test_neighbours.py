@@ -1,4 +1,4 @@
-"""Test the paced neighbour load of a colocated sweep."""
+"""Tests for the neighbour load on colocated engines."""
 
 from __future__ import annotations
 
@@ -12,12 +12,12 @@ from narwhal.profiling.probe.neighbours import ColocatedWorkload, NeighbourLoad
 from narwhal.types import Role
 
 PEERS = [("e1", "http://e1:8000", Role.PREFILL), ("e2", "http://e2:8000", Role.DECODE)]
-# 500 requests per second gives a 2 ms pacing period.
+# 500 requests/s per neighbour, 5 input tokens and 2 decode output tokens.
 WORKLOAD = ColocatedWorkload(500.0, 500.0, 5, 5, 2)
 
 
 class Served:
-    """Count completions served by the fake engines and wake a waiter at a target."""
+    """Request handler that counts the completions served by the fake engines."""
 
     def __init__(self, engines) -> None:
         self.engines = engines
@@ -26,6 +26,7 @@ class Served:
         self.reached = asyncio.Event()
 
     async def handle(self, request: httpx.Request) -> httpx.Response:
+        """Answer a request and count it when it is a completion."""
         response = await self.engines.handle(request)
         if request.url.path == "/v1/completions":
             self.count += 1
@@ -34,19 +35,20 @@ class Served:
         return response
 
     async def wait(self, more: int) -> None:
+        """Wait until a number of further completions are served."""
         self.target, self.reached = self.count + more, asyncio.Event()
         await self.reached.wait()
 
 
 @pytest.fixture
 async def served(engines):
-    """Completion counter in front of the fake engines."""
+    """Counting handler over the fake engines."""
     return Served(engines)
 
 
 @pytest.fixture
 async def load(served):
-    """Neighbour load on e1 and e2 through the counted fake engines."""
+    """Neighbour load on one prefill peer and one decode peer."""
     async with httpx.AsyncClient(transport=httpx.MockTransport(served.handle)) as client:
         yield NeighbourLoad(client, PEERS, "m", load_backend("vllm").dialect, 3.8, WORKLOAD, 1.0)
 

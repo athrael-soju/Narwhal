@@ -1,3 +1,5 @@
+"""Peer release rounds for engines that are out of service."""
+
 from __future__ import annotations
 
 import asyncio
@@ -15,13 +17,13 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("narwhal.peer_release")
 
-# Outcomes a retry within the round leaves unchanged.
 SETTLED = ("sent", "no producer", "no model")
-# Lifecycle states that hold an engine out of placement after its drain.
 RELEASED_STATES = ("drained", "deadline_exceeded", "validating", "blocked")
 
 
 class PeerRelease:
+    """Schedule of peer release rounds for each engine out of service."""
+
     def __init__(self, clock: Callable[[], float], fabric: FabricLifecycle) -> None:
         self.fabric = fabric
         self._clock = clock
@@ -29,20 +31,17 @@ class PeerRelease:
         self.tasks: set[asyncio.Task[dict[str, str]]] = set()
         self.missed: set[str] = set()
         self.retry_at = 0.0
-        # Engines that left the fleet while a round ran.
         self._departed: set[str] = set()
-        # Engines that left the fleet and keep their remaining rounds, so peers that mapped
-        # their memory release it on an idle fleet.
         self._left: set[str] = set()
 
     def track(self, released: Mapping[str, str]) -> None:
+        """Start the rounds of each newly released engine and drop the engines back in service."""
         now = self._clock()
         schedule = self.fabric.release_after_s
         for iid in sorted(self._left):
             if iid in released or self._rounds.get(iid, ("", 0.0, len(schedule)))[2] >= len(
                 schedule
             ):
-                # An engine that rejoined and is released again starts a fresh schedule.
                 self._left.discard(iid)
                 self._rounds.pop(iid, None)
         for iid in set(self._rounds) - set(released) - self._left:
@@ -55,7 +54,7 @@ class PeerRelease:
             self.missed.clear()
 
     def forget(self, iid: str) -> None:
-        """Keep the remaining release rounds of an engine that left the fleet."""
+        """Keep the remaining rounds of an engine that left the membership."""
         reason, since, done = self._rounds.get(iid, ("left", self._clock(), 0))
         self._rounds[iid] = (reason, since, done)
         self._left.add(iid)
@@ -64,6 +63,7 @@ class PeerRelease:
             self._departed.add(iid)
 
     def due(self) -> list[str]:
+        """Engines with a release round due now, each round counted as started."""
         now = self._clock()
         due = []
         schedule = self.fabric.release_after_s
@@ -74,6 +74,7 @@ class PeerRelease:
         return due
 
     def finish(self, task: asyncio.Task[dict[str, str]], *, retry: bool) -> None:
+        """Record the consumers missed by a finished round and set the time of their retry."""
         departed, self._departed = self._departed, set()
         if task.cancelled() or task.exception() is not None:
             return
@@ -88,9 +89,11 @@ class PeerRelease:
         self.retry_at = self._clock() + self.fabric.release_retry_s
 
     def retry_due(self) -> bool:
+        """Whether missed consumers are due for a retry."""
         return bool(self.missed) and self._clock() >= self.retry_at
 
     def snapshot(self) -> dict[str, dict[str, float | int | None]]:
+        """Rounds run and seconds to the next round for each released engine."""
         now = self._clock()
         schedule = self.fabric.release_after_s
         return {
@@ -107,11 +110,12 @@ class PeerRelease:
         }
 
     def departed(self) -> list[str]:
-        """Return the engines that left the fleet and still have release rounds."""
+        """Engines that left the membership with release rounds remaining."""
         return sorted(self._left)
 
 
 def released_engines(router: NarwhalRouter) -> dict[str, str]:
+    """Engines out of service, each with its reason: ejected or its lifecycle state."""
     released = dict.fromkeys(router.scheduler.ejected, "ejected")
     for iid, record in router.lifecycle.records.items():
         if record.state in RELEASED_STATES:
@@ -120,6 +124,7 @@ def released_engines(router: NarwhalRouter) -> dict[str, str]:
 
 
 def release_peers(router: NarwhalRouter) -> None:
+    """Start a peer release round when a round or a retry is due."""
     release = router.peer_release
     if router.cfg.engine_restart_policy != "individual":
         return
@@ -144,12 +149,12 @@ def release_peers(router: NarwhalRouter) -> None:
 async def release_round(
     router: NarwhalRouter, gone: list[str], only: set[str] | None = None
 ) -> dict[str, str]:
+    """Probe each live consumer through a producer and return the outcome for each consumer."""
     specs = router.membership.by_id()
     live = [inst for inst in router.scheduler.live_instances() if inst.iid in specs]
     producers = [inst for inst in live if can_produce(specs[inst.iid])]
     consumers = [inst for inst in live if can_consume(specs[inst.iid])]
     deadline = router.cfg.probe_deadline_s()
-    # A retry takes the next producer in each consumer's rotation.
     shift = 0 if only is None else 1
 
     async def probe(index: int, consumer_iid: str, url: str) -> str:

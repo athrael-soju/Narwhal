@@ -1,4 +1,4 @@
-"""Test the serving settings, retry rules and failure reasons."""
+"""Tests for the serving policy, the retry budget, failure reasons and error responses."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from narwhal.serving.retry import RetryBudget, RetryPolicy, leg_failure_reason, 
 
 
 def engine_error(status: int) -> EngineError:
+    """Decode engine error with a status."""
     return EngineError("decode", "http://d0:8000", status, "detail")
 
 
@@ -138,6 +139,7 @@ def test_a_timeout_error_is_a_timeout_leg_failure():
 
 
 def wrapped(cause: BaseException) -> EngineError:
+    """Engine error raised from a cause."""
     error = engine_error(502)
     error.__cause__ = cause
     return error

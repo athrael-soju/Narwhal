@@ -1,4 +1,4 @@
-"""Test the completion refusals before engine dispatch."""
+"""Tests for request validation, readiness refusals, the admission queue and admission pricing."""
 
 from __future__ import annotations
 

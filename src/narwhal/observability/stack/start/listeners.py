@@ -1,4 +1,4 @@
-"""Check that each configured listener is free or held by this Compose project."""
+"""Availability checks and owner lookup for the listeners of the stack services."""
 
 from __future__ import annotations
 
@@ -20,10 +20,7 @@ from .stack import Runner, Stack
 
 
 def listener_available(listener: Listener) -> bool:
-    """Return whether every resolved endpoint can accept the configured listener.
-
-    The probe binds with `SO_REUSEADDR`, as Prometheus and Grafana do, so TIME-WAIT is free.
-    """
+    """Whether every address of a listener is free to bind."""
     try:
         addresses = socket.getaddrinfo(
             listener.host,
@@ -56,7 +53,7 @@ def listener_available(listener: Listener) -> bool:
 
 
 def listener_owner(listener: Listener, runner: Runner = subprocess.run) -> str:
-    """Describe the processes or socket units listening on the configured port."""
+    """Description of the process, socket unit or container that holds a listener."""
     try:
         result = runner(
             ["ss", "-H", "-ltnp", f"sport = :{listener.port}"],
@@ -124,6 +121,7 @@ def _line_mentions_listener(line: str, listener: Listener) -> bool:
 
 
 def _listener_hosts(listener: Listener) -> set[str]:
+    """Host of a listener and the addresses that it resolves to."""
     host = listener.host.strip("[]")
     hosts = {host}
     try:
@@ -149,7 +147,7 @@ def _ss_line_matches_listener(line: str, listener: Listener) -> bool:
 
 
 def _address_matches_listener(value: str, listener: Listener) -> bool:
-    """Return whether a socket address matches the listener; wildcard hosts match any host."""
+    """Whether a host:port value names the listener on its host or on a wildcard address."""
     if value.startswith("["):
         end = value.find("]")
         if end < 0 or value[end + 1 : end + 2] != ":":
@@ -168,6 +166,7 @@ def _address_matches_listener(value: str, listener: Listener) -> bool:
 
 
 def _docker_listener_owner(listener: Listener, runner: Runner) -> str:
+    """Description of the host-network container configured with a listener, or an empty string."""
     try:
         listed = runner(
             ["docker", "ps", "--quiet"],
@@ -224,7 +223,7 @@ def check_listeners(
     available: Callable[[Listener], bool] = listener_available,
     owner: Callable[[Listener], str] = listener_owner,
 ) -> None:
-    """Reject listeners held outside the expected running Compose project."""
+    """Fail the startup when a listener is held outside the container of this Compose project."""
     for service in services:
         if available(service.listener):
             continue

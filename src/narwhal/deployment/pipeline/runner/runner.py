@@ -1,4 +1,4 @@
-"""Run a stage graph in a run directory, skipping each stage whose recorded result holds."""
+"""Runner of a stage graph over a run directory."""
 
 from __future__ import annotations
 
@@ -35,12 +35,11 @@ from .contract import (
     check_source,
 )
 
-# `place(context, files)` writes a reused attempt's files where later stages read them.
 Place = Callable[[StageContext, Sequence[reuse.Evidence]], None]
 
 
 class Runner:
-    """Runs one stage graph for one target in one run directory."""
+    """Stage graph bound to a run directory, with its actions, topology and probes."""
 
     def __init__(
         self,
@@ -59,10 +58,6 @@ class Runner:
         concurrency: int = 1,
         observer: Observer | None = None,
     ) -> None:
-        """Set up a pass over `graph` in `directory`.
-
-        `max_age` is how many seconds an observation of a live fact holds, by fact.
-        """
         if concurrency < 1:
             raise ValueError("concurrency must be at least 1")
         if target not in TARGETS:
@@ -99,10 +94,7 @@ class Runner:
         stop: Stop | None = None,
         reuse_from: Path | None = None,
     ) -> RunResult:
-        """Run every stage up to and including `until`, or the whole graph.
-
-        `reuse_from` names an earlier run directory whose evidence a reusable stage copies.
-        """
+        """Run the stages under the lock of the run directory."""
         order = self._order(until)
         self._check_inputs(inputs)
         source = self._source(reuse_from)
@@ -119,14 +111,13 @@ class Runner:
         until: str | None = None,
         reuse_from: Path | None = None,
     ) -> RunResult:
-        """Decide every stage up to `until` as `run` would, without running or recording one."""
+        """Decide which stages a run would execute, without running them."""
         order = self._order(until)
         self._check_inputs(inputs)
         source = self._source(reuse_from)
         return run.Run(self, inputs, until, order, dry=True, source=source).execute()
 
     def _source(self, directory: Path | None) -> reuse.Source | None:
-        """Return the earlier run `reuse_from` names, checked as `status` checks a run directory."""
         if directory is None:
             return None
         check_source(directory, self.directory)
@@ -135,10 +126,7 @@ class Runner:
     def inspect(
         self, *, refresh: bool, watcher: Any = None
     ) -> tuple[dict[str, Any], tuple[LiveCheck, ...]]:
-        """Check the live facts of every passed stage, and return the record and what was found.
-
-        With `refresh`, a restarted process that passed its check replaces its recorded identity.
-        """
+        """Run record and the current state of each live fact of the passed stages."""
         if not (self.directory / run_record.RECORD).exists():
             raise ValueError(f"{self.directory} holds no run record; run narwhal deploy run")
         check_directory(self.directory)
@@ -194,7 +182,6 @@ class Runner:
             present: dict[str, set[str] | None] = {}
 
             def left(entry: Mapping[str, Any]) -> bool:
-                """Return whether the topology no longer has the entry's instance."""
                 scope = self.graph.stages[entry["stage"]].scope
                 if not entry["instance"]:
                     return False
@@ -208,7 +195,6 @@ class Runner:
 
             for (name, entry, fact, _), (found, current) in zip(live, observed, strict=True):
                 fact_key = key(fact, entry["instance"])
-                # An instance that left the fleet may be gone, and its host out of reach.
                 if (not found or current is None) and left(entry):
                     continue
                 if not found:
@@ -238,7 +224,6 @@ class Runner:
         return {**record, "stages": ordered}, tuple(checks)
 
     def _observe(self, calls: Sequence[tuple[bool, Callable[[], Any]]]) -> list[tuple[bool, Any]]:
-        """Make each live check, and return `(True, value)` or `(False, error)` in order."""
         results: list[tuple[bool, Any]] = []
         batch: list[Callable[[], Any]] = []
         for index, (together, call) in enumerate(calls):

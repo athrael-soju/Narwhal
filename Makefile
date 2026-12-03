@@ -71,9 +71,12 @@ test: $(BOOTSTRAP)
 
 generate: $(BOOTSTRAP)
 	$(VENV_PYTHON) tools/maintenance/crd_schema.py
-	$(VENV_PYTHON) tools/maintenance/fleet_reference_doc.py
-	$(VENV_PYTHON) tools/maintenance/stage_graph_doc.py
 	$(VENV_PYTHON) tools/maintenance/reference_layouts.py
+	$(VENV_PYTHON) tools/maintenance/cli_reference.py
+	$(VENV_PYTHON) tools/maintenance/product_reference.py
+	$(VENV_PYTHON) tools/maintenance/configuration_reference.py
+	$(VENV_PYTHON) tools/maintenance/http_reference.py
+	$(VENV_PYTHON) tools/maintenance/telemetry_reference.py
 
 # Tools whose tests fail, rather than skip, when the tool is missing: helm, promtool.
 REQUIRE_TOOLS ?=
@@ -116,10 +119,10 @@ docs-setup: $(BOOTSTRAP)
 	$(call venv_install,-e '.[docs]' -c constraints-dev.txt)
 
 docs-serve: $(BOOTSTRAP)
-	$(VENV_PYTHON) -m mkdocs serve --dev-addr 127.0.0.1:$(DOCS_PORT)
+	$(VENV_PYTHON) -m zensical serve --dev-addr 127.0.0.1:$(DOCS_PORT)
 
 docs-build: $(BOOTSTRAP)
-	$(VENV_PYTHON) -m mkdocs build --strict --clean
+	$(VENV_PYTHON) -m zensical build --strict --clean
 
 observe: $(BOOTSTRAP)
 	$(VENV_PYTHON) -m narwhal.observability.stack.start.cli

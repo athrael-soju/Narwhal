@@ -1,4 +1,4 @@
-"""Test the host process clocks and the boot time record."""
+"""Tests for container and process start times and the recorded boot time."""
 
 from __future__ import annotations
 

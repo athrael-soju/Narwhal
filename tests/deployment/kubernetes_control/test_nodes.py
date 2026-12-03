@@ -1,4 +1,4 @@
-"""Test the discover stage's node checks, inventory and tree pin."""
+"""Tests for node loss, the stale inventory and the pinned checkpoint tree in discover."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ TREES = {"engine-1": "1" * 64, "engine-2": "1" * 64}
 
 
 def discover_failure(deployment, stage_inputs):
-    """Run up to discover and return the failure message."""
+    """Failure message of a discover stage that fails."""
     with pytest.raises(StageFailed):
         deployment.runner().run(stage_inputs, until="discover")
     return run_record.read(deployment.directory)["stages"]["discover"]["failure"]["message"]

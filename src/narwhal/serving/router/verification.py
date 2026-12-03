@@ -1,3 +1,5 @@
+"""Health and inference probes of engines suspected after failed legs."""
+
 from __future__ import annotations
 
 import asyncio
@@ -24,6 +26,8 @@ log = logging.getLogger("narwhal.server")
 
 
 class SuspectVerifier:
+    """Verifier that probes suspect engines and clears or ejects them."""
+
     def __init__(self, router: NarwhalRouter) -> None:
         self.router = router
         self.sources: dict[str, set[str]] = {}
@@ -50,7 +54,7 @@ class SuspectVerifier:
             log.exception("probe journal event write failed")
 
     def forget(self, iid: str) -> None:
-        """Drop an engine that left the fleet, as a suspect and as a recorded producer."""
+        """Drop the probe state of an engine that left the membership."""
         self.sources.pop(iid, None)
         self.verified_at.pop(iid, None)
         for peers in self.sources.values():
@@ -61,6 +65,7 @@ class SuspectVerifier:
             del self.probes[key]
 
     def probe_counts(self) -> list[dict[str, Any]]:
+        """Probe counts by engine, kind and outcome."""
         return [
             {"iid": iid, "kind": kind, "outcome": outcome, "count": count}
             for (iid, kind, outcome), count in sorted(self.probes.items())
@@ -74,6 +79,7 @@ class SuspectVerifier:
         prefill_iid: str | None = None,
         decode_leg: bool = False,
     ) -> None:
+        """Record a failed leg against an engine and start the verification that it calls for."""
         if isinstance(exc, httpx.PoolTimeout):
             log.info("%s leg waited out the local HTTP pool; no breaker evidence", iid)
             return
@@ -82,7 +88,6 @@ class SuspectVerifier:
         if prefill_iid is not None and prefill_iid not in self.router.membership:
             prefill_iid = None
         status = exc.status if isinstance(exc, EngineError) else 500
-        # A 401 refuses the router's own engine credential, so it is no healthy answer.
         if 400 <= status < 500 and status not in (401, 408, 429):
             self.router.scheduler.record_answer(iid, "transport")
             return
@@ -94,7 +99,6 @@ class SuspectVerifier:
         if klass is None:
             return
         if decode_leg and first_output_timeout(exc):
-            # The deadline comes from an idle fleet, so a miss shows load, not a fault.
             klass = LEG_OVERLOAD
         if klass == "stream":
             self.sources.setdefault(iid, set()).add(prefill_iid or "")
@@ -114,14 +118,13 @@ class SuspectVerifier:
                     log.warning(
                         "%s stays live during inference verification: it alone serves its role", iid
                     )
-            # One pending probe per engine and verdict kind; extra failures
-            # while it runs only grow the streak it will resolve.
             key = (iid, verdict)
             if key not in self.router.scheduler.verifying:
                 self.router.scheduler.verifying.add(key)
                 self.start(iid, verdict)
 
     def start(self, iid: str, kind: str) -> None:
+        """Start a background verification of an engine."""
         task = asyncio.create_task(self._verify_suspect(iid, kind))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
@@ -168,6 +171,7 @@ class SuspectVerifier:
             log.warning("ejected %s: timeout-shaped failures and /health did not answer", iid)
 
     async def verify_inference(self, iid: str, url: str) -> None:
+        """Probe an engine over each recorded handoff path and clear it when all pass."""
         from ...runtime.lifecycle.identity import allow_profile_recovery
 
         sources = self.sources.get(iid, {""}).copy()
@@ -185,7 +189,7 @@ class SuspectVerifier:
         log.info("suspect %s passed inference verification; failures cleared", iid)
 
     def producers(self, iid: str, recorded: str) -> list[str]:
-        """Return the producers to try for `iid`, where an empty ID is the standalone probe."""
+        """Producers to try for an inference probe of a suspect, the recorded one first."""
         scheduler = self.router.scheduler
         if not recorded and not scheduler.availability.roles_bound:
             return [""]
@@ -202,7 +206,6 @@ class SuspectVerifier:
         return [*order, ""]
 
     async def _verify_path(self, iid: str, url: str, recorded: str) -> bool:
-        """Verify `iid` through each producer until one runs the probe."""
         scheduler = self.router.scheduler
         if scheduler.availability.roles_bound:
             inst = self.router.monitor.instances.get(iid)
@@ -252,8 +255,6 @@ class SuspectVerifier:
             if prefill.failed is None and not prefill.inconclusive and decode.failed is not None:
                 self._peer_failed(iid, "consumer", consumer.iid, decode.failed, **fields)
                 continue
-            # The suspect's verdict rests on its own leg; a decode leg after a failed
-            # prefill tested nothing.
             own = InferenceProbe(
                 prefill=prefill,
                 decode=decode if prefill.failed is None else ProbeLeg(),
@@ -282,7 +283,6 @@ class SuspectVerifier:
     def _resolve_inference_probe(
         self, iid: str, probe: InferenceProbe | None, **fields: Any
     ) -> bool:
-        """Return whether the probe passed; a pass leaves the hold for the caller to lift."""
         if probe is None:
             self._probe_outcome(iid, "verify_inference", "unavailable", **fields)
             log.warning("inference probe unavailable for %s; verification deferred", iid)

@@ -1,4 +1,4 @@
-"""Fixtures for the launch tests."""
+"""Fixtures for the engine launch tests: launch records, environments and prepared runs."""
 
 from __future__ import annotations
 
@@ -26,7 +26,6 @@ SIDECAR_IMAGE = "registry.test/narwhal@sha256:" + "c" * 64
 POD_UID = "0f0f0f0f-1111-2222-3333-444444444444"
 NODE = "node-a"
 HCA = "mlx5_0"
-# Passing vLLM probe output for a plan without cache events.
 PROBE_OUTPUT = "\n".join(
     [
         '{"vllm": "0.11.0", "nixl": "0.6.0"}',
@@ -41,7 +40,7 @@ Document = dict[str, Any]
 
 
 def with_settings(document: Document, settings: Mapping[str, object]) -> Document:
-    """Copy `document` with dotted keys set, removing each key set to None."""
+    """Copy of a document with dotted settings applied, None removing a key."""
     document = copy.deepcopy(document)
     for dotted, value in settings.items():
         *parents, key = dotted.split(".")
@@ -57,7 +56,7 @@ def with_settings(document: Document, settings: Mapping[str, object]) -> Documen
 
 @pytest.fixture
 def model_dir(tmp_path: Path) -> Path:
-    """Write a small model directory."""
+    """Model directory with a configuration, a tokenizer configuration and one weights file."""
     model = tmp_path / "model"
     model.mkdir()
     (model / "config.json").write_text(
@@ -70,7 +69,7 @@ def model_dir(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def record() -> Document:
-    """Launch record of a vLLM engine on one CUDA GPU over UCX TCP."""
+    """Launch record of engine-1 on one CUDA GPU with vLLM over UCX TCP."""
     return {
         "role": "engine-1",
         "accelerator": "Test GPU",
@@ -95,7 +94,7 @@ def record() -> Document:
 
 @pytest.fixture
 def launch_env(tmp_path: Path, model_dir: Path) -> dict[str, str]:
-    """Deployment environment of engine 1."""
+    """Deployment environment of engine-1 with a cache capture hook."""
     hook = tmp_path / "capture_hook.py"
     hook.write_text('"""Cache capture hook."""\nCAPTURE = True\n')
     return {
@@ -119,7 +118,7 @@ def launch_env(tmp_path: Path, model_dir: Path) -> dict[str, str]:
 
 @pytest.fixture
 def kubernetes_record(record: Document) -> Document:
-    """Launch record of an engine that sends KV over one HCA port."""
+    """Launch record of an engine that transfers over RDMA through one HCA port."""
     return with_settings(
         record,
         {
@@ -134,7 +133,7 @@ def kubernetes_record(record: Document) -> Document:
 
 @pytest.fixture
 def kubernetes_env(launch_env: dict[str, str]) -> dict[str, str]:
-    """Deployment environment of engine 1 as a Kubernetes pod."""
+    """Deployment environment of an engine pod in the serving namespace."""
     return {
         **launch_env,
         "NARWHAL_ENGINE_IMAGE": ENGINE_IMAGE,
@@ -150,7 +149,7 @@ def kubernetes_env(launch_env: dict[str, str]) -> dict[str, str]:
 
 @pytest.fixture
 def write_record(tmp_path: Path) -> Callable[[Document], Path]:
-    """Write each launch record to a new file."""
+    """Function that writes a launch record to a new file."""
     names = (f"engine-launch-{n}.json" for n in itertools.count())
 
     def write(document: Document) -> Path:
@@ -165,7 +164,7 @@ def write_record(tmp_path: Path) -> Callable[[Document], Path]:
 def launch_inputs(
     record: Document, launch_env: dict[str, str], write_record: Callable[[Document], Path]
 ) -> Callable[..., dict[str, str]]:
-    """Write a launch record and build the environment that names it."""
+    """Function that builds the prepare environment from a launch record and overrides."""
 
     def inputs(
         *,
@@ -183,7 +182,7 @@ def launch_inputs(
 
 @pytest.fixture
 def prepared(tmp_path: Path, launch_inputs: Callable[..., dict[str, str]]) -> Callable[..., Path]:
-    """Prepare a launch directory from the launch inputs."""
+    """Function that prepares a launch directory."""
 
     def prepare_run(*, backend: str = "container", name: str = "run", **inputs: Any) -> Path:
         out = tmp_path / name
@@ -197,7 +196,7 @@ def prepared(tmp_path: Path, launch_inputs: Callable[..., dict[str, str]]) -> Ca
 def prepared_kubernetes(
     prepared: Callable[..., Path], kubernetes_record: Document, kubernetes_env: dict[str, str]
 ) -> Callable[..., Path]:
-    """Prepare a launch directory with the Kubernetes backend."""
+    """Function that prepares a Kubernetes launch directory."""
 
     def prepare_run(**inputs: Any) -> Path:
         inputs.setdefault("base", kubernetes_record)
@@ -208,7 +207,7 @@ def prepared_kubernetes(
 
 
 def write_checked(run: Path, **fields: object) -> dict:
-    """Write the checked.json of a passing check."""
+    """Write checked.json for the plan of a launch directory."""
     plan = json.loads((run / "launch.json").read_text())
     identity: dict[str, object] = {"image_id": IMAGE_ID}
     if plan.get("backend") == "native":
@@ -231,7 +230,7 @@ def write_checked(run: Path, **fields: object) -> dict:
 
 @pytest.fixture
 def environ(monkeypatch: pytest.MonkeyPatch) -> Callable[[Mapping[str, str]], None]:
-    """Set each variable of a mapping in the process environment."""
+    """Function that sets process environment variables for the test."""
 
     def set_all(values: Mapping[str, str]) -> None:
         for name, value in values.items():
@@ -242,10 +241,9 @@ def environ(monkeypatch: pytest.MonkeyPatch) -> Callable[[Mapping[str, str]], No
 
 @pytest.fixture
 def pod_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[Path], Path]:
-    """Write the ConfigMaps, model and HCA for an engine pod."""
+    """Function that lays out the mounts of an engine pod under the test directory."""
     root = tmp_path / "pod"
     monkeypatch.setattr(pod, "ROOT", root)
-    # The pod runs its steps under `python3 -B`.
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
     monkeypatch.setenv(pod.POD_UID_ENV, POD_UID)
     monkeypatch.setenv(pod.NODE_NAME_ENV, NODE)
@@ -278,7 +276,7 @@ def pod_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[Path]
 
 @pytest.fixture
 def passing_probe(fp: Any) -> Any:
-    """Fake the runtime probe with a passing output."""
+    """Fake subprocess that answers the runtime check with passing output."""
     fp.register([sys.executable, "-c", fp.any()], stdout=PROBE_OUTPUT)
     return fp
 
@@ -290,7 +288,7 @@ def own_uid() -> int:
 
 
 def container_command(run: Path, name: str) -> list[str]:
-    """Read the command of one container in the engine pod."""
+    """Command of a container in the rendered pod spec."""
     spec = json.loads((run / MANIFESTS).read_text())["podSpec"]
     [container] = [c for c in spec["initContainers"] + spec["containers"] if c["name"] == name]
     return container["command"]
@@ -298,7 +296,7 @@ def container_command(run: Path, name: str) -> list[str]:
 
 @pytest.fixture
 def pod_steps(pod_root: Callable[[Path], Path], fp: Any, own_uid: int) -> Callable[..., Path]:
-    """Run both pod init steps with a fake probe output."""
+    """Function that runs the checkpoint and runtime check steps of a pod."""
 
     def run_steps(run: Path, output: str = PROBE_OUTPUT) -> Path:
         fp.register([sys.executable, "-c", fp.any()], stdout=output)

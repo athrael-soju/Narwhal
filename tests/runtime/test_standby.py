@@ -1,4 +1,4 @@
-"""Test lease roles, lease renewal and standby takeover."""
+"""Tests for the lease roles, lease renewal and standby takeover."""
 
 from __future__ import annotations
 
@@ -93,6 +93,7 @@ async def test_a_router_whose_lease_another_router_claimed_fences_and_exits(
 
 
 def signed(doc: dict, token: str) -> httpx.Response:
+    """Handoff response signed with the control token."""
     body = json.dumps(doc).encode()
     return httpx.Response(
         200, content=body, headers={state.SIGNATURE_HEADER: state.sign(doc, body, token)}
@@ -100,13 +101,14 @@ def signed(doc: dict, token: str) -> httpx.Response:
 
 
 class Primary:
-    """Answer standby probes in order, then refuse connections."""
+    """Fake primary router that serves scripted answers and then stops answering."""
 
     def __init__(self, *answers: httpx.Response) -> None:
         self.answers = list(answers)
         self.paths: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        """Serve the next scripted answer, or refuse the connection when none is left."""
         self.paths.append(request.url.path)
         if not self.answers:
             raise httpx.ConnectError("primary stopped", request=request)
@@ -115,7 +117,7 @@ class Primary:
 
 @pytest.fixture
 def standby(make_router, write_profiles):
-    """Build a standby router with profiles for the fleet."""
+    """Standby router with profiles for its engines."""
     write_profiles(["p0", "d0", "d1"])
     router = make_router()
     router.standby = True
@@ -124,7 +126,7 @@ def standby(make_router, write_profiles):
 
 @pytest.fixture
 def handoff(make_router, lease_path, token) -> httpx.Response:
-    """Sign the handoff of a primary at epoch 1 with 12 served."""
+    """Signed handoff of a primary that holds the file lease at epoch 1."""
     primary = make_router()
     primary.lease = FileLease(lease_path, "router-a:1", 5.0)
     primary.lease.claim()

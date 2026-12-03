@@ -1,4 +1,4 @@
-"""Test the Markdown link checker behind `make links`."""
+"""Tests for the dangling link check of the Markdown pages."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ CANONICAL = "https://github.com/athrael-soju/Narwhal"
 
 @pytest.fixture
 def check(tree):
-    """Check the links of `page.md` beside a target page and file."""
+    """Function that returns the dangling links of one page beside a target page."""
 
     def run(page: str) -> list[str]:
         root = tree({"page.md": page, "target.md": TARGET, "dir/file.txt": "x"})

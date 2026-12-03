@@ -1,4 +1,4 @@
-"""Test capture attempts and their publication."""
+"""Tests for capture attempts, their sharing and their publication."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from narwhal.deployment.attestation_contract import capture
 
 @pytest.fixture
 def attempt(tmp_path):
-    """Capture attempt holding a document and an identity record."""
+    """New capture attempt with a document, an identity record and a nested log."""
     found = capture.new_attempt(tmp_path / "home")
     (found / "engine-attestation.json").write_text("{}")
     (found / "pod-identity.json").write_text(json.dumps({"container_id": "home"}))

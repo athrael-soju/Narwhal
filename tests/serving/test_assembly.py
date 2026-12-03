@@ -1,4 +1,4 @@
-"""Test the assembly of non-streaming responses."""
+"""Tests for the assembly of a streamed answer into one response."""
 
 from __future__ import annotations
 
@@ -14,10 +14,12 @@ TEXT = "/v1/completions"
 
 
 def chat(*deltas: dict[str, Any], **choice: Any) -> list[SseEvent]:
+    """Chat stream events with one delta each."""
     return [SseEvent("data:", {"choices": [{"index": 0, "delta": d, **choice}]}) for d in deltas]
 
 
 def tool(index: int, **fields: Any) -> dict[str, Any]:
+    """Delta that carries one tool call fragment."""
     return {"tool_calls": [{"index": index, **fields}]}
 
 

@@ -1,4 +1,4 @@
-"""Process entry points."""
+"""Command line of `narwhal-serve`, which runs a router over an engine fleet."""
 
 from __future__ import annotations
 
@@ -33,7 +33,6 @@ from .serving.app import create_app
 
 server_log = logging.getLogger("uvicorn.error")
 
-# Seconds a stopping router serves after readiness fails, so the 0.2 s HAProxy check drops it.
 SHUTDOWN_DRAIN_S = 0.5
 STARTUP_FAILED_EXIT = 1
 
@@ -49,16 +48,12 @@ LOG_LEVELS = {
 
 
 def _first_start(lease: RouterLease, args: argparse.Namespace) -> bool:
-    """Return whether a `--first-start-primary` router starts as the primary and claims the lease.
-
-    Any other Kubernetes Lease, or one it cannot read, starts the router as the standby.
-    """
+    """Whether the lease is absent, free or stale enough for this router to start as the primary."""
     try:
         record = lease.read()
     except (LeaseError, ValueError):
         return False
     if args.kubernetes_lease:
-        # Every claim and creation sets leaseTransitions to 1 or more, and a release keeps it.
         return record is None or (record.epoch == 0 and not record.holder)
     return (
         record is None
@@ -68,14 +63,13 @@ def _first_start(lease: RouterLease, args: argparse.Namespace) -> bool:
 
 
 def serve(argv: list[str] | None = None) -> int:
-    """Run the serving CLI."""
-    ap = _parser()
+    """Run a router over the fleet named on the command line and return its exit status."""
+    ap = build_parser()
     args = ap.parse_args(argv if argv is not None else sys.argv[1:])
     if not 0 <= args.port <= 65535:
         ap.error(f"--port must be between 0 and 65535, got {args.port}")
     if args.max_concurrent is not None and args.max_concurrent < 1:
         ap.error(f"--max-concurrent must be at least 1, got {args.max_concurrent}")
-    # uvicorn counts this forward from SIGTERM.
     if args.graceful_timeout is not None and args.graceful_timeout < 0:
         ap.error(f"--graceful-timeout cannot be negative, got {args.graceful_timeout}")
     if not (math.isfinite(args.shutdown_drain) and args.shutdown_drain >= 0):
@@ -103,7 +97,6 @@ def serve(argv: list[str] | None = None) -> int:
         lease = options.build(new_holder(router_id), token)
     except (OSError, ValueError) as exc:
         return failure("narwhal-serve", f"configure router from {args.fleet}", exc, 2)
-    # A first start claims the lease; if another router claims it first, this router shadows it.
     claim_first = bool(args.first_start_primary and lease and _first_start(lease, args))
     try:
         app = create_app(
@@ -126,10 +119,13 @@ def serve(argv: list[str] | None = None) -> int:
     return _run(app, cfg, args)
 
 
-def _parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(description="Run Narwhal over a disaggregated engine fleet")
+def build_parser() -> argparse.ArgumentParser:
+    """Parser of narwhal-serve."""
+    ap = argparse.ArgumentParser(
+        description="Run a router over the engines of a router fleet file."
+    )
     add_version_argument(ap)
-    ap.add_argument("--fleet", required=True, help="fleet config JSON")
+    ap.add_argument("--fleet", required=True, help="router fleet file")
     ap.add_argument("--host", default="127.0.0.1", help="bind address (default: %(default)s)")
     ap.add_argument("--port", type=int, default=8000, help="TCP port (default: %(default)s)")
     ap.add_argument(
@@ -141,99 +137,103 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--journal",
         default="",
-        help="append the per-request journal here, one file per run "
-        "(default journal.jsonl beside the profiles)",
+        help="request journal file. The router appends its rows "
+        "(default: journal.jsonl beside the profiles file)",
     )
     ap.add_argument(
         "--max-concurrent",
         type=int,
         default=None,
-        help="requests served at once, the rest answered 429 "
-        "(default: the config's max_connections, the engine pool)",
+        help="requests in flight at once (default: the fleet file's max_connections)",
     )
     ap.add_argument(
         "--graceful-timeout",
         type=int,
         default=None,
-        help="nonnegative integer seconds for in-flight requests to finish on shutdown "
-        "(default: the config's graceful_timeout_s)",
+        help="whole seconds that in-flight requests get to finish at shutdown. Zero or greater "
+        "(default: the fleet file's graceful_timeout_s)",
     )
     ap.add_argument(
         "--shutdown-drain",
         type=float,
         default=SHUTDOWN_DRAIN_S,
-        help="finite nonnegative seconds that a stopping router keeps serving after its readiness "
-        "fails and before it stops listening. Set it longer than the health-check interval of "
-        f"the load balancer (default {SHUTDOWN_DRAIN_S:g})",
+        help="seconds that a stopping router keeps serving after its readiness fails and before "
+        "it stops listening. Zero or greater. Set it longer than the health-check interval of "
+        "the load balancer (default: %(default)s)",
     )
     ap.add_argument(
         "--standby-of",
         default="",
         metavar="URL",
-        help="run as a warm standby of the primary router at URL. The standby stays non-ready "
-        "while it shadows the handoff of the primary. It attempts a fenced takeover after the "
-        "primary is silent and its lease expires",
+        help="URL of the primary router that this router shadows as a standby. The standby "
+        "reports not ready while it follows the handoff of the primary. It attempts a takeover "
+        "once the primary stops answering and the lease expires",
     )
     ap.add_argument(
         "--first-start-primary",
         action="store_true",
-        help="start as the primary while the lease is absent or free. Start as the standby of "
-        "--standby-of once another router holds the lease, so that a restart by a supervisor "
-        "rejoins the pair",
+        help="start as the primary when the lease is absent or has never been held, or when a "
+        "file or witness lease has no holder or expired more than --standby-max-handoff-age "
+        "seconds ago. Start as the standby of --standby-of otherwise",
     )
     ap.add_argument(
         "--standby-probe-interval",
         type=float,
         default=None,
-        help="finite positive seconds between standby probes of the primary (default 0.25)",
+        help="seconds between the standby's probes of the primary. Positive (default: 0.25)",
     )
     ap.add_argument(
         "--standby-takeover-after",
         type=int,
         default=None,
-        help="consecutive failed probes before the standby takes over, at least 1 (default 4)",
+        help="consecutive failed probes before the standby attempts a takeover. At least 1 "
+        "(default: 4)",
     )
     ap.add_argument(
         "--standby-max-handoff-age",
         type=float,
         default=MAX_HANDOFF_AGE_S,
-        help="finite positive maximum state age in seconds for automatic takeover (default 30)",
+        help="maximum age in seconds of the handoff state the standby takes over with. Positive "
+        "(default: %(default)s)",
     )
     ap.add_argument(
         "--lease-path",
         default="",
-        help="lease JSON on storage shared by the primary and standby",
+        help="lease file on storage that the primary and the standby share",
     )
     ap.add_argument(
         "--lease-witness",
         default="",
-        help="file on the shared lease storage that must exist before the router touches the "
-        "lease. The lease check of narwhal deploy leaves such a file beside the lease",
+        help="marker file on the storage of --lease-path. The router reads and writes the lease "
+        "only while the file exists",
     )
     ap.add_argument(
         "--kubernetes-lease",
         default="",
         metavar="NAME",
-        help="elect the primary through the coordination.k8s.io Lease NAME in the pod's "
-        "namespace, with the pod's ServiceAccount, instead of a --lease-path file",
+        help="name of the coordination.k8s.io Lease that elects the primary. The router reaches "
+        "it in the namespace of its pod with the ServiceAccount of the pod. Excludes --lease-path "
+        "and --lease-url",
     )
     ap.add_argument(
         "--lease-url",
         default="",
         metavar="URL",
-        help="elect the primary through the lease narwhal-witness serves at http://HOST:PORT, "
-        "authenticated with NARWHAL_ROUTER_TOKEN, instead of a --lease-path file",
+        help="address of the narwhal-witness whose lease elects the primary, as "
+        "http://HOST:PORT. The router signs its requests with NARWHAL_ROUTER_TOKEN. Excludes "
+        "--lease-path and --kubernetes-lease",
     )
     ap.add_argument(
         "--router-id",
         default="",
-        help="stable router name reported with its unique lease holder token",
+        help="router name at the start of its lease holder name "
+        "(default: the host name and the port, as HOST:PORT)",
     )
     ap.add_argument(
         "--lease-ttl",
         type=float,
         default=5.0,
-        help="finite lease lifetime in seconds. It must exceed --lease-renew-interval plus "
+        help="lease lifetime in seconds. It must exceed --lease-renew-interval plus "
         "--lease-safety-margin. With --kubernetes-lease it must be a whole number "
         "(default: %(default)s)",
     )
@@ -241,45 +241,44 @@ def _parser() -> argparse.ArgumentParser:
         "--lease-renew-interval",
         type=float,
         default=1.0,
-        help="finite positive seconds between lease renewals (default: %(default)s)",
+        help="seconds between lease renewals. Positive (default: %(default)s)",
     )
     ap.add_argument(
         "--lease-safety-margin",
         type=float,
         default=DEFAULT_SAFETY_MARGIN_S,
-        help="finite nonnegative seconds before its lease expires that the holder fences. For a "
-        "lease file, it covers the relative clock skew. With --kubernetes-lease or --lease-url, "
-        "it must be positive and cover clock rate and scheduling (default: %(default)s)",
+        help="seconds before the lease expires at which its holder fences itself. Zero or "
+        "greater, and positive with --kubernetes-lease or --lease-url. For a lease file, set it "
+        "above the clock skew between the router hosts (default: %(default)s)",
     )
     ap.add_argument(
         "--deployment-status",
         default="",
         metavar="PATH",
-        help="narwhal.deployment-status document. /metrics exports its stage states, times, "
-        "fabric edges and attested engines, and reads it on every scrape",
+        help="deployment status document whose stage states, times, fabric edges and "
+        "attested engines /metrics exports. The router reads it on every scrape",
     )
     ap.add_argument(
         "--resume",
         action="store_true",
-        help="restore roles, breaker holds, and counters from the last state handoff",
+        help="restore the roles, ejections, lifecycle state and counters of the saved state "
+        "handoff",
     )
     return ap
 
 
 def _configure_logging(level: str) -> None:
-    """Log at `level`, keeping the per-request httpx lines below DEBUG."""
     logging.basicConfig(
         level=LOG_LEVELS[level],
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    # httpx logs one INFO line per engine leg, and httpx2 one per Kubernetes Lease request.
     if LOG_LEVELS[level] != "DEBUG":
         for name in ("httpx", "httpx2"):
             logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def _lease_options(ap: argparse.ArgumentParser, args: argparse.Namespace) -> LeaseOptions:
-    """Return the lease options, or exit on an invalid standby or lease flag."""
+    """Lease options of the command line, checked together with the standby options."""
     for name in ("standby_probe_interval", "standby_max_handoff_age"):
         value = getattr(args, name)
         if value is not None and not math.isfinite(value):
@@ -314,7 +313,7 @@ def _lease_options(ap: argparse.ArgumentParser, args: argparse.Namespace) -> Lea
 
 
 def _run(app: FastAPI, cfg: FleetConfig, args: argparse.Namespace) -> int:
-    """Serve `app` until it stops; return the router's exit status."""
+    """Serve the app until the router stops and return its exit status."""
     config = uvicorn.Config(
         app,
         host=args.host,
@@ -329,8 +328,6 @@ def _run(app: FastAPI, cfg: FleetConfig, args: argparse.Namespace) -> int:
     try:
         server.run()
     except SystemExit as exc:
-        # Uvicorn exits with status 3 when the app's startup raises. For narwhal-serve, status 3
-        # means a lost lease.
         if exc.code != STARTUP_FAILURE:
             raise
         print(
@@ -343,17 +340,14 @@ def _run(app: FastAPI, cfg: FleetConfig, args: argparse.Namespace) -> int:
 
 
 class YieldingServer(uvicorn.Server):
-    """Hand router control to the standby once the router stops accepting connections."""
+    """Uvicorn server that serves through a drain period and hands over control when it stops."""
 
     def __init__(self, config: uvicorn.Config, *, drain_s: float = SHUTDOWN_DRAIN_S) -> None:
         super().__init__(config)
         self.drain_s = drain_s
 
     async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
-        """Run uvicorn's shutdown, releasing the lease before the open requests drain.
-
-        Closing earlier resets connections the load balancer just opened, giving clients HTTP 502.
-        """
+        """Stop the router after the drain period and the handover of control."""
         state = getattr(self.config.app, "state", None)
         yield_control = getattr(state, "yield_control", None)
         if yield_control is None:
@@ -389,7 +383,7 @@ class YieldingServer(uvicorn.Server):
 
 
 def _port_in_use(port: int, host: str = "127.0.0.1") -> str | None:
-    """Return the configured listener's bind failure, or None when it binds."""
+    """Reason that the router cannot bind the address, or None when it can."""
     try:
         check_http_bind(host, port)
     except OSError as error:

@@ -1,4 +1,4 @@
-"""Test profile store loading, writing, role-mix selection and measurement evidence."""
+"""Tests for loading, writing and querying the profile store, and for reading sidecar evidence."""
 
 from __future__ import annotations
 
@@ -121,7 +121,7 @@ def test_put_rejects_an_invalid_profile_and_names_the_store(tmp_path):
 
 @pytest.fixture
 def mixed(write_store) -> ProfileStore:
-    """Store with three role-mix rows of e0, one of e1 and a plain e2."""
+    """Store with role-mix variants for e0 and e1 and a plain profile for e2."""
     return ProfileStore(
         write_store(
             colocated("e0", "g0", 1, 1, "decode", ttft_c=0.1),
@@ -194,7 +194,7 @@ def test_adopt_takes_the_other_store_rows_and_keeps_bindings(mixed, write_store,
 
 @pytest.fixture
 def pair(write_store) -> ProfileStore:
-    """Store of e0 and e1 with decode intercepts 0.01 and 0.03."""
+    """Store with two measured engines."""
     return ProfileStore(write_store(measured("e0"), measured("e1", tpot_intercept=0.03)))
 
 
@@ -226,7 +226,7 @@ def test_covers_decode_requires_every_selected_profile(pair):
 
 
 def write_json(path, document) -> str:
-    """Write `document` to `path` as JSON and hash the file."""
+    """Write a JSON document and return the digest of the file."""
     path.write_text(json.dumps(document))
     return digest(path)
 

@@ -1,4 +1,4 @@
-"""Test the launch wrappers that run inside each engine's environment."""
+"""Tests for the launch wrappers that run inside the engine images."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ class MooncakeKVManager:
 
 @pytest.fixture
 def sglang_tree(tmp_path, monkeypatch):
-    """Write an importable SGLang source tree with the patched modules."""
+    """Importable SGLang source tree with the modules that the wrapper patches."""
     root = tmp_path / "site" / "sglang"
     for name, text in SGLANG_SOURCES.items():
         path = root / name
@@ -65,7 +65,7 @@ def sglang_tree(tmp_path, monkeypatch):
 
 @pytest.fixture
 def record_factory():
-    """Restore the log record factory after the test."""
+    """Log record factory, restored after the test."""
     factory = logging.getLogRecordFactory()
     yield factory
     logging.setLogRecordFactory(factory)
@@ -203,6 +203,7 @@ def test_weight_bytes_rejects_a_directory_without_weights(tmp_path):
 
 
 def shared_launch(model, *flags):
+    """TensorRT-LLM serve arguments for a model on two ranks."""
     return ["serve", str(model), "--tensor_parallel_size", "2", *flags]
 
 
@@ -256,6 +257,7 @@ def test_vllm_engine_arguments_leave_out_the_entrypoint_and_http_listener():
 
 
 def spec(kind, **fields):
+    """Fake cache spec of a layer kind."""
     return type(kind, (), {"block_size": 16, "page_size_bytes": 4096, **fields})()
 
 
@@ -302,7 +304,7 @@ def test_vllm_write_once_accepts_the_same_text_and_rejects_other_text(tmp_path):
 
 @pytest.fixture
 def kept_umask():
-    """Restore the process umask after the test."""
+    """Process umask, restored after the test."""
     mask = os.umask(0o077)
     os.umask(mask)
     yield mask

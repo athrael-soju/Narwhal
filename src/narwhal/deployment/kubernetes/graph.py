@@ -1,7 +1,4 @@
-"""The stage graph of `narwhal deploy --target kubernetes`.
-
-`engine-check` follows `engine-start` because the kubelet starts the engine pod first.
-"""
+"""Stage graph of the Kubernetes deployment target."""
 
 from __future__ import annotations
 
@@ -19,7 +16,8 @@ from ..pipeline.deploy_graph import (
 )
 from ..pipeline.graph import INPUT, LIVE, PRODUCT, Fact, Relation, Rerun, Scope, Stage, StageGraph
 
-PAGE = "deploy/Kubernetes.md"
+STAGE_FAILED = "troubleshooting/kubernetes.md#stalled-is-true-with-stagefailed"
+ENGINE_POD = "troubleshooting/kubernetes.md#an-engine-pod-does-not-start"
 
 SCOPES = (
     Scope(WORKSTATION, "run", "Once per run, for the whole fleet", single=True),
@@ -37,23 +35,29 @@ _DEPLOY_STAGES = {stage.name: stage for stage in deploy_graph.STAGES}
 _DEPLOY_FACTS = {fact.name: fact for fact in deploy_graph.FACTS}
 
 
-def _section(title: str) -> tuple[str, str]:
-    anchor = "".join(c for c in title.lower() if c.isalnum() or c in " -").replace(" ", "-")
-    return title, f"{PAGE}#{anchor}"
-
-
 def _own(
-    name: str, scope: str, title: str, after: tuple[str, ...] = (), produces: tuple[str, ...] = ()
+    name: str,
+    scope: str,
+    section: str,
+    after: tuple[str, ...] = (),
+    produces: tuple[str, ...] = (),
+    page: str = STAGE_FAILED,
 ) -> Stage:
-    section, page = _section(title)
+    """Stage that only the Kubernetes target runs."""
     return Stage(name, scope, section, page, after, produces)
 
 
 def _shared(
     name: str, scope: str, after: tuple[str, ...] = (), produces: tuple[str, ...] = ()
 ) -> Stage:
+    """Stage of the deploy graph with the scope and order of the Kubernetes target."""
     return replace(
-        _DEPLOY_STAGES[name], scope=scope, after=after, produces=produces, concurrent=False
+        _DEPLOY_STAGES[name],
+        scope=scope,
+        page=STAGE_FAILED,
+        after=after,
+        produces=produces,
+        concurrent=False,
     )
 
 
@@ -72,7 +76,14 @@ STAGES = (
     ),
     _own("engine-prepare", ENGINE, "Preparing the engine pods", ("discover",), ("launch",)),
     _own("install", WORKSTATION, "Applying the engines", ("engine-prepare",)),
-    _own("engine-start", ENGINE, "Starting the engine pods", ("install",), ("engine_identity",)),
+    _own(
+        "engine-start",
+        ENGINE,
+        "Starting the engine pods",
+        ("install",),
+        ("engine_identity",),
+        ENGINE_POD,
+    ),
     _own("engine-check", ENGINE, "Checking the engine pods", ("engine-start",)),
     replace(
         _shared("cache-capture", ENGINE, ("engine-check",), ("cache_geometry",)),
@@ -123,7 +134,7 @@ def _reruns(*names: str) -> tuple[Rerun, ...]:
 
 
 def _shared_fact(name: str, scope: str | None = None) -> Fact:
-    """Return a deployment fact whose rules name only this graph's stages."""
+    """Fact of the deploy graph, limited to the stages of the Kubernetes graph."""
     fact = _DEPLOY_FACTS[name]
     return replace(
         fact,
@@ -180,7 +191,6 @@ FACTS = (
         "The SHA-256 of the installed package's Python files, which build every object",
         (Rerun("discover", onward=True),),
     ),
-    # Rotate by pointing this at a new, immutable Secret; the key-check HMAC catches in-place edits.
     Fact(
         "credential",
         INPUT,
@@ -190,7 +200,6 @@ FACTS = (
         "Job, never the key itself",
         _reruns("engine-prepare", "router-start"),
     ),
-    # A new Secret, or an edit in place the key-check HMAC catches, restarts the routers.
     Fact(
         "control_credential",
         INPUT,

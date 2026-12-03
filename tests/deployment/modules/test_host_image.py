@@ -1,4 +1,4 @@
-"""Test the container checks of the `host_image` entry point."""
+"""Tests for the container checks of the host image."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import pytest
 from narwhal.deployment import host_image
 
 IDENTITY = "         0          0 4294967295\n"
-# A /dev mount line of /proc/self/mountinfo: device 0:5, root /, options ro, source devtmpfs.
 DEVTMPFS = "36 35 0:5 / /dev ro,nosuid master:2 - devtmpfs udev rw"
 
 
@@ -46,7 +45,7 @@ def test_host_dev_accepts_only_the_hosts_dev_mounted_read_only(mountinfo, device
 
 
 def write_proc(tmp_path, uid=IDENTITY, gid=IDENTITY, mountinfo=DEVTMPFS):
-    """Write the `/proc/self` files that `problems` reads."""
+    """Write the ID maps and mountinfo of a fake /proc directory."""
     for name, text in (("uid_map", uid), ("gid_map", gid), ("mountinfo", mountinfo)):
         if text is not None:
             (tmp_path / name).write_text(text)

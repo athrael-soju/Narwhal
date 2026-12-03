@@ -1,4 +1,4 @@
-"""The Kubernetes objects that the fleet controller derives from a `NarwhalFleet`."""
+"""Kubernetes objects of a fleet: engines, routers, HAProxy and gate Jobs."""
 
 from __future__ import annotations
 
@@ -41,7 +41,6 @@ VERSION_LABEL = "app.kubernetes.io/version"
 CONFIG_ANNOTATION = CONFIG_SHA256
 ALLOWED_LABELS = (NAME_LABEL, COMPONENT_LABEL, MANAGED_BY_LABEL, VERSION_LABEL)
 ALLOWED_PREFIX = f"{GROUP}/"
-# Helm, Argo CD and Flux tracking metadata. A `(key, value)` entry refuses that value only.
 NEVER_COPIED: tuple[str | tuple[str, str], ...] = (
     "app.kubernetes.io/instance",
     (MANAGED_BY_LABEL, "Helm"),
@@ -77,8 +76,6 @@ GATE_KINDS = (
     "key-check",
     "model-fetch",
 )
-# Gates that call engines get the key, and a key check reports its HMAC. Preparing a launch calls
-# no engine, so no launch file holds the key.
 CREDENTIAL_KINDS = (
     "key-check",
     "engine-check",
@@ -90,13 +87,10 @@ CREDENTIAL_KINDS = (
     "calibrate",
     "preflight",
 )
-# Gates that call the routers' control routes get the control token; a key check reports its HMAC.
 CONTROL_KINDS = ("key-check", "router-check")
 NODE_KINDS = ("discovery", "fabric-probe", "fabric-server", "fabric-client", "transfer-measure")
-# The chart's admission policy allows the host network and IPC_LOCK on these and the engine pods.
 HOST_NETWORK_KINDS = ("fabric-probe", "fabric-server", "fabric-client", "transfer-measure")
 ACCOUNT_KIND = "sidecar-verify"
-# The chart's admission policy lets these alone mount the model volume read-write.
 MODEL_WRITE_KINDS = ("model-fetch",)
 KEEP_ENV = "NARWHAL_GATE_KEEP"
 KEEP_MOUNT = "/narwhal-keep"
@@ -106,7 +100,6 @@ MODEL_MOUNT = "/model"
 INPUT_VOLUME = "narwhal-input"
 STATE_VOLUME = "narwhal-state"
 MODEL_VOLUME = engine_set.MODEL_VOLUME
-# A ConfigMap holds at most 1 MiB.
 INPUTS_BYTES = 1024 * 1024
 
 DNS_LABEL = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
@@ -119,13 +112,11 @@ RESOURCE_NAME = re.compile(
 QUANTITY = re.compile(r"[0-9]+(\.[0-9]+)?([KMGTPE]i?)?")
 LABEL_VALUE = re.compile(r"(([A-Za-z0-9][-A-Za-z0-9_.]{0,61})?[A-Za-z0-9])?")
 KEEP = re.compile(r"deploy(/[A-Za-z0-9][A-Za-z0-9._-]*)+")
-# The run directories under runs/ are the controller's alone.
 STATE_PATH = re.compile(r"(deploy|engines)(/[A-Za-z0-9][A-Za-z0-9._-]*)+")
 FILE_NAME = re.compile(r"[-._A-Za-z0-9]+")
 
 BACKGROUND = "Background"
 RUNTIME_DEFAULT = "RuntimeDefault"
-# Deletion order: workloads before what they mount.
 PRUNED_KINDS = ("Deployment", "StatefulSet", "Job", "Service", "ConfigMap")
 
 RESOLVERS = """resolvers kubernetes
@@ -156,7 +147,7 @@ def _digest(value: object, what: str) -> str:
 
 @dataclass(frozen=True)
 class Owner:
-    """The fleet every derived object names as its controlling owner."""
+    """NarwhalFleet that owns the objects of a fleet."""
 
     name: str
     uid: str
@@ -170,13 +161,14 @@ class Owner:
 
     @classmethod
     def of(cls, fleet: Mapping[str, Any]) -> Owner:
-        """Return the owner of a fleet as the API returns it."""
+        """Owner read from a stored NarwhalFleet."""
         if fleet.get("apiVersion") != API_VERSION or fleet.get("kind") != KIND:
             raise ValueError(f"expected a {API_VERSION} {KIND}")
         metadata = fleet.get("metadata") or {}
         return cls(metadata.get("name", ""), metadata.get("uid", ""), metadata.get("namespace", ""))
 
     def reference(self) -> dict[str, Any]:
+        """Controller owner reference to the fleet."""
         return {
             "apiVersion": API_VERSION,
             "kind": KIND,
@@ -187,14 +179,14 @@ class Owner:
 
 
 def labels(component: str, **extra: str) -> dict[str, str]:
-    """Return the selector labels of one component."""
+    """Labels of a fleet component."""
     found = {NAME_LABEL: "narwhal", COMPONENT_LABEL: component}
     found.update({f"{ALLOWED_PREFIX}{key}": value for key, value in extra.items()})
     return found
 
 
 def _version() -> str:
-    """Return the installed Narwhal version as a label value, which allows no `+`."""
+    """Narwhal version in the form of a label value."""
     value = re.sub(r"[^A-Za-z0-9_.-]", "_", __version__)[:63]
     return value.strip("_.-") or "unknown"
 
@@ -207,7 +199,7 @@ def metadata(
     extra: Mapping[str, str] | None = None,
     annotations: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Return an object's metadata."""
+    """Metadata of an object owned by the fleet."""
     found = labels(component, **dict(extra or {}))
     found[MANAGED_BY_LABEL] = MANAGER
     found[VERSION_LABEL] = _version()
@@ -224,7 +216,7 @@ def metadata(
 
 
 def denied(key: str, value: object) -> bool:
-    """Return whether `NEVER_COPIED` refuses this label or annotation."""
+    """Whether a label or annotation belongs to Helm, Argo CD or Flux."""
     for entry in NEVER_COPIED:
         if isinstance(entry, tuple):
             if (key, value) == entry:
@@ -251,7 +243,6 @@ def _check_keys(document: Mapping[str, Any], where: str) -> None:
 
 
 def _metadata_blocks(document: Any, path: str = "") -> Iterator[tuple[str, Mapping[str, Any]]]:
-    """Return every metadata mapping an object holds."""
     if isinstance(document, Mapping):
         for key, value in document.items():
             here = f"{path}.{key}" if path else key
@@ -265,14 +256,14 @@ def _metadata_blocks(document: Any, path: str = "") -> Iterator[tuple[str, Mappi
 
 
 def check_metadata(document: Mapping[str, Any]) -> None:
-    """Refuse an object with a label or annotation key outside the allow-list."""
+    """Reject a document with labels or annotations outside the allowed ones."""
     name = f"{document.get('kind')} {(document.get('metadata') or {}).get('name')}"
     for path, block in _metadata_blocks(document):
         _check_keys(block, f"{name} {path}")
 
 
 def controlled(owner: Owner, document: Mapping[str, Any]) -> bool:
-    """Whether the fleet is the object's controlling owner."""
+    """Whether the fleet is the controller owner of an object."""
     references = (document.get("metadata") or {}).get("ownerReferences") or []
     return any(
         reference.get("uid") == owner.uid
@@ -284,6 +275,7 @@ def controlled(owner: Owner, document: Mapping[str, Any]) -> bool:
 
 
 def _finished(document: dict[str, Any]) -> dict[str, Any]:
+    """Document with its metadata checked."""
     check_metadata(document)
     return document
 
@@ -292,10 +284,7 @@ CREDENTIAL = "credential"
 
 
 def generated_secret(owner: Owner, name: str, key: str, value: str) -> dict[str, Any]:
-    """Return an Opaque Secret that holds `value` under `key`, owned by the fleet.
-
-    The controller creates it once and never changes it.
-    """
+    """Immutable Secret that holds one generated credential."""
     _name(name, "the Secret's name")
     if not re.fullmatch(r"[-._A-Za-z0-9]+", key):
         raise ValueError(f"{key!r} is not a Secret key")
@@ -313,7 +302,7 @@ def generated_secret(owner: Owner, name: str, key: str, value: str) -> dict[str,
 
 @dataclass(frozen=True)
 class ApiKey:
-    """A credential in a Secret, set in the variable `env`."""
+    """Credential read from a Secret key into an environment variable."""
 
     env: str
     secret: str
@@ -327,15 +316,17 @@ class ApiKey:
             raise ValueError(f"the {self.env} Secret key {self.key!r} is not a key name")
 
     def reference(self) -> dict[str, str]:
+        """Name and key of the Secret."""
         return {"name": self.secret, "key": self.key}
 
     def variable(self) -> dict[str, Any]:
+        """Container environment variable that reads the Secret key."""
         return {"name": self.env, "valueFrom": {"secretKeyRef": self.reference()}}
 
 
 @dataclass(frozen=True)
 class Fleet:
-    """What every derived object of one fleet shares."""
+    """Images, Secrets, volumes and identity shared by the objects of one fleet."""
 
     owner: Owner
     narwhal_image: str
@@ -374,7 +365,6 @@ class Fleet:
         if not isinstance(self.haproxy_replicas, int) or self.haproxy_replicas < 1:
             raise ValueError("HAProxy needs at least one replica")
         for value, what in ((self.run_as_user, "user"), (self.run_as_group, "group")):
-            # 0 is root; Kubernetes takes IDs up to 2^31 - 1.
             if type(value) is not int or not 0 < value < 2**31:
                 raise ValueError(f"the routers run as a non-root {what} ID, not {value!r}")
         if not all(isinstance(toleration, Mapping) for toleration in self.tolerations):
@@ -382,6 +372,7 @@ class Fleet:
 
 
 def _volume_source(source: Mapping[str, Any], what: str) -> None:
+    """Reject a volume source outside the supported model volume sources."""
     if (
         not isinstance(source, Mapping)
         or len(source) != 1
@@ -392,10 +383,9 @@ def _volume_source(source: Mapping[str, Any], what: str) -> None:
 
 
 def engine_pod(values: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the engine pod."""
+    """Engine pod specification with the image, resource limits and model volume filled in."""
     spec = copy.deepcopy(dict(values["podTemplate"]))
     limits = {values["gpuResource"]: str(values["gpus"])}
-    # A ucx_tcp engine pod holds no HCA.
     if values["rdmaResource"] is not None:
         limits[values["rdmaResource"]] = "1"
     for container in [*spec["initContainers"], *spec["containers"]]:
@@ -412,7 +402,7 @@ def engine_pod(values: Mapping[str, Any]) -> dict[str, Any]:
 def engines(
     fleet: Fleet, values: Mapping[str, Any], placement: Mapping[str, str] | None = None
 ) -> list[dict[str, Any]]:
-    """Return the engines' hook ConfigMaps, headless Service and StatefulSet."""
+    """ConfigMaps, headless Service and StatefulSet of the engines."""
     owner = fleet.owner
     engine_set.check(
         values,
@@ -425,7 +415,6 @@ def engines(
             f"the engine URLs name the headless Service {values['serviceName']}; prepare the "
             f"engines with engine URLs in the fleet's Service {ENGINE_SERVICE}"
         )
-    # The fabric and discovery gates read these from the fleet, so the pods must use the same.
     if values["rdmaResource"] is not None and values["rdmaResource"] != fleet.rdma_resource:
         raise ValueError(
             f"the engine pods request RDMA resource {values['rdmaResource']} and the fleet "
@@ -481,7 +470,6 @@ def engines(
             "metadata": metadata(owner, service, ENGINE),
             "spec": {
                 "clusterIP": "None",
-                # The gate Jobs and routers reach an engine by its pod name before it is ready.
                 "publishNotReadyAddresses": True,
                 "selector": selector,
             },
@@ -497,7 +485,6 @@ def engines(
                 "replicas": count,
                 "ordinals": {"start": 1},
                 "podManagementPolicy": "Parallel",
-                # Only a drain and readmission replaces an engine.
                 "updateStrategy": {"type": "OnDelete"},
                 "selector": {"matchLabels": selector},
                 "template": {"metadata": {"labels": dict(selector)}, "spec": spec},
@@ -508,10 +495,7 @@ def engines(
 
 
 def job_name(kind: str, uid: str, stage: str, instance: str, attempt: int, index: int) -> str:
-    """Return the name of the Job of gate `index` in one attempt of a stage instance.
-
-    The name is the same on every replay, so a create that conflicts adopts the existing Job.
-    """
+    """Name of a gate Job, unique to its fleet, stage, instance, attempt and index."""
     if kind not in GATE_KINDS:
         raise ValueError(f"{kind!r} is no gate kind")
     seed = json.dumps([uid, stage, instance, attempt, index], separators=(",", ":"))
@@ -520,7 +504,7 @@ def job_name(kind: str, uid: str, stage: str, instance: str, attempt: int, index
 
 @dataclass(frozen=True)
 class GateJob:
-    """One gate Job: its kind, command, time limit, keep directory, placement and mounts."""
+    """Validated settings of one gate Job."""
 
     name: str
     kind: str
@@ -538,7 +522,6 @@ class GateJob:
     service_account: bool = False
     run: str | None = None
     state: Mapping[str, bool] = field(default_factory=dict)
-    # A fabric sample over TCP, as between ucx_tcp engines: it opens no RDMA device.
     tcp: bool = False
     model_writes: bool = False
 
@@ -617,7 +600,7 @@ def _gate_labels(gate: GateJob) -> dict[str, str]:
 
 
 def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
-    """Return the Job of one gate, which runs once within its time limit."""
+    """Job that runs a gate."""
     fabric = gate.kind.startswith("fabric-")
     probe = gate.kind == "fabric-probe"
     rdma = fabric and not gate.tcp and (not probe or fleet.rdma_resource is not None)
@@ -634,8 +617,6 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
     if model is None and gate.kind == "discovery":
         model = fleet.model_volume
     env: list[dict[str, Any]] = [{"name": KEEP_ENV, "value": KEEP_MOUNT}]
-    # The kubelet expands `$$` and `$(NAME)` in a container's command and environment; a gate's
-    # scripts and values reach its shell as written.
     env += [{"name": name, "value": engine_set.escape(gate.env[name])} for name in sorted(gate.env)]
     if fleet.api_key and gate.kind in CREDENTIAL_KINDS:
         env.append(fleet.api_key.variable())
@@ -659,7 +640,6 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
     if fabric:
         capabilities: dict[str, list[str]] = {"drop": ["ALL"]}
         if rdma and not probe:
-            # RDMA memory registration locks memory; the probe registers none.
             capabilities["add"] = ["IPC_LOCK"]
         container["securityContext"] = {
             "allowPrivilegeEscalation": False,
@@ -692,11 +672,9 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
     spec: dict[str, Any] = {
         "restartPolicy": "Never",
         "enableServiceLinks": False,
-        # The chart's admission policy refuses a pod outside the engines without a seccomp filter.
         "securityContext": {"seccompProfile": {"type": RUNTIME_DEFAULT}},
     }
     if not fabric and gate.image is None:
-        # The attestation sidecars share their published attempts with the controller's group.
         spec["securityContext"].update(
             runAsUser=fleet.run_as_user, runAsGroup=fleet.run_as_group, runAsNonRoot=True
         )
@@ -724,8 +702,6 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
             "metadata": metadata(fleet.owner, gate.name, GATE, extra=extra),
             "spec": {
                 "backoffLimit": 0,
-                # A pod the cluster evicts, preempts or ends for a node shutdown fails nothing:
-                # the Job starts another, within its time limit.
                 "podFailurePolicy": {
                     "rules": [
                         {"action": "Ignore", "onPodConditions": [{"type": "DisruptionTarget"}]}
@@ -739,7 +715,7 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
 
 
 def inputs(fleet: Fleet, gate: GateJob, files: Mapping[str, bytes]) -> dict[str, Any]:
-    """Return the ConfigMap a gate's `inputs` names, holding `files`."""
+    """ConfigMap with the input files of a gate."""
     if gate.inputs is None:
         raise ValueError(f"gate {gate.name} names no inputs ConfigMap")
     for name in files:
@@ -759,7 +735,7 @@ def inputs(fleet: Fleet, gate: GateJob, files: Mapping[str, bytes]) -> dict[str,
 
 
 def deployment_status(fleet: Fleet, document: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the ConfigMap that gives the routers the run's `narwhal.deployment-status`."""
+    """ConfigMap with the deployment status read by the routers."""
     data = json.dumps(document, indent=2, sort_keys=True) + "\n"
     if len(DEPLOYMENT_STATUS_KEY) + len(data.encode()) > INPUTS_BYTES:
         raise ValueError("the deployment status exceeds a ConfigMap's 1 MiB")
@@ -774,7 +750,7 @@ def deployment_status(fleet: Fleet, document: Mapping[str, Any]) -> dict[str, An
 
 
 def sidecar_targets(fleet: Fleet, addresses: Sequence[str]) -> dict[str, Any]:
-    """Return the ConfigMap that lists each engine's attestation sidecar as `host:port`."""
+    """ConfigMap with the Prometheus targets of the attestation sidecars."""
     targets = [{"targets": list(addresses)}] if addresses else []
     return _finished(
         {
@@ -787,7 +763,7 @@ def sidecar_targets(fleet: Fleet, addresses: Sequence[str]) -> dict[str, Any]:
 
 
 def haproxy_config(namespace: str, cluster_domain: str) -> str:
-    """Return deploy/ha/haproxy.cfg, forwarding only `SERVING_ROUTES`."""
+    """HAProxy configuration that reaches the router pair by DNS name."""
     config = resources.files("narwhal.deployment").joinpath("haproxy.cfg").read_text()
     bind = f"    bind :{HAPROXY_PORT}\n"
     if config.count(bind) != 1:
@@ -803,13 +779,12 @@ def haproxy_config(namespace: str, cluster_domain: str) -> str:
     return f"{config}\n{RESOLVERS}"
 
 
-# Seconds an HAProxy pod stays on a node that stopped answering, instead of the default 300.
 HAPROXY_EVICTION_SECONDS = 30
 NODE_LOST_TAINTS = ("node.kubernetes.io/unreachable", "node.kubernetes.io/not-ready")
 
 
 def spread(selector: Mapping[str, str]) -> list[dict[str, Any]]:
-    """Return a pod anti-affinity that spreads pods of `selector` across nodes."""
+    """Topology spread constraint that keeps the selected pods on separate nodes."""
     return [
         {
             "maxSkew": 1,
@@ -822,12 +797,12 @@ def spread(selector: Mapping[str, str]) -> list[dict[str, Any]]:
 
 
 def haproxy_replicas(nodes: Iterable[str]) -> int:
-    """Return the HAProxy pod count when the fleet sets none."""
+    """HAProxy replica count for the nodes of a fleet."""
     return max(1, min(HAPROXY_REPLICAS, len(set(nodes))))
 
 
 def haproxy(fleet: Fleet) -> list[dict[str, Any]]:
-    """Return HAProxy's ConfigMap, Deployment and Service in front of the router pair."""
+    """ConfigMap, Deployment and Service of HAProxy."""
     if fleet.haproxy_image is None:
         raise ValueError("HAProxy needs its image")
     owner = fleet.owner
@@ -901,7 +876,6 @@ def haproxy(fleet: Fleet) -> list[dict[str, Any]]:
 
 ROUTER = "router"
 ROUTER_SET = "router"
-# The chart makes this ServiceAccount and its Role; the controller holds no RBAC verbs.
 ROUTER_ACCOUNT = "narwhal-router"
 ROUTER_LEASE = "narwhal-router"
 ROUTER_PORT = 8000
@@ -919,7 +893,6 @@ DEPLOYMENT_STATUS_KEY = "deployment-status.json"
 DEPLOYMENT_STATUS_MOUNT = "/narwhal-deployment"
 SIDECAR_TARGETS = "sidecar-targets"
 SIDECAR_TARGETS_KEY = "sidecars.json"
-# Files travel gzip-compressed in parts of ROUTER_PART_BYTES, as binaryData keys `<file>.gz.<n>`.
 ROUTER_FLEET_MAP = "router-fleet"
 ROUTER_FLEET_VOLUME = "router-fleet"
 ROUTER_PACKED_VOLUME = "router-fleet-packed"
@@ -961,8 +934,6 @@ ROUTER_FLEET = re.compile(
 )
 ROUTER_ARG_LENGTH = 256
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
-# More options may not set these again: argparse takes the last value, so a repeat would move a
-# router off the Lease that fences the pair.
 ROUTER_OPTIONS = (
     "--fleet",
     "--host",
@@ -977,8 +948,6 @@ ROUTER_OPTIONS = (
     "--first-start-primary",
     "--deployment-status",
 )
-# Anything else with a leading dash is refused: --help, --version and -h exit, -- ends option
-# parsing, and an abbreviation or unknown option stops the router at start.
 ROUTER_SERVE_OPTIONS = (
     "--log-level",
     "--max-concurrent",
@@ -1034,10 +1003,7 @@ os.execv(sys.executable, argv)  # noqa: S606 - the router replaces this process
 
 
 def _option_problem(argument: str) -> str:
-    """Return why a fleet may not add this narwhal-serve argument.
-
-    The result is "" for an option of ROUTER_SERVE_OPTIONS or a value.
-    """
+    """Reason the router pair refuses an option, or an empty string."""
     if not argument.startswith("-") or NEGATIVE_NUMBER.fullmatch(argument):
         return ""
     option = argument.split("=", 1)[0]
@@ -1051,7 +1017,7 @@ def _option_problem(argument: str) -> str:
 
 @dataclass(frozen=True)
 class Routers:
-    """The router pair's settings."""
+    """Settings of the router pair: the fleet file, its companion files, storage and options."""
 
     fleet_file: str
     files: Mapping[str, bytes]
@@ -1090,7 +1056,7 @@ class Routers:
 
     @classmethod
     def of(cls, spec: Mapping[str, Any], fleet_file: str, files: Mapping[str, bytes]) -> Routers:
-        """Return the settings in a fleet's `spec.routers`."""
+        """Router settings from the routers block of the fleet."""
         return cls(
             fleet_file,
             dict(files),
@@ -1100,7 +1066,7 @@ class Routers:
         )
 
     def fleet_map(self) -> str:
-        """Return the name that the ConfigMaps holding `files` start with."""
+        """Base name of the ConfigMaps that hold the router files, derived from their content."""
         digest = hashlib.sha256()
         for name in sorted(self.files):
             digest.update(hashlib.sha256(name.encode()).digest())
@@ -1108,22 +1074,21 @@ class Routers:
         return f"{ROUTER_FLEET_MAP}-{digest.hexdigest()[:12]}"
 
     def stop_timeout(self) -> int:
-        """Return the seconds a router pod has after SIGTERM."""
+        """Termination grace period of a router pod in seconds."""
         document = json.loads(self.files[self.fleet_file.rpartition("/")[2]])
         if not isinstance(document, dict):
             raise ValueError(f"the routers' fleet file {self.fleet_file} is not a JSON object")
         return supervision.stop_timeout(router_settings.drain_seconds(document, self.args))
 
     def pins(self) -> dict[str, str]:
-        """Return the SHA-256 of each file, which the router pod's init container checks."""
+        """SHA-256 of each router file."""
         return {name: hashlib.sha256(self.files[name]).hexdigest() for name in sorted(self.files)}
 
     def packed(self) -> list[dict[str, bytes]]:
-        """Return the binaryData of each ConfigMap."""
+        """Compressed router files, split into parts and grouped by ConfigMap."""
         maps: list[dict[str, bytes]] = [{}]
         used = 0
         for name in sorted(self.files):
-            # No timestamp, so the same files give the same parts and names.
             compressed = gzip.compress(self.files[name], compresslevel=9, mtime=0)
             for index, start in enumerate(range(0, len(compressed), ROUTER_PART_BYTES)):
                 key = f"{name}.gz.{index}"
@@ -1142,18 +1107,18 @@ class Routers:
         return maps
 
     def unpacked_limit(self) -> str:
-        """Return the size limit of the emptyDir the files are unpacked to."""
+        """Size limit of the volume that holds the unpacked router files."""
         total = sum(len(content) for content in self.files.values())
         return f"{-(-total // (1024 * 1024)) + 1}Mi"
 
     def volume(self) -> dict[str, Any] | None:
-        """Return the router's own volume when it is an emptyDir, or None for a claim."""
+        """Volume of type emptyDir for the router state, or None with a storage class."""
         if self.storage_class:
             return None
         return {"name": ROUTER_VOLUME, "emptyDir": {"sizeLimit": self.size or ROUTER_VOLUME_LIMIT}}
 
     def claims(self) -> list[dict[str, Any]]:
-        """Return the StatefulSet's volume claim templates."""
+        """Volume claim templates for the router state with a storage class."""
         if not self.storage_class:
             return []
         return [
@@ -1169,7 +1134,7 @@ class Routers:
 
 
 def router_fleet(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
-    """Return the ConfigMaps that give the routers the fleet file and the files beside it."""
+    """Immutable ConfigMaps with the packed router files."""
     base = settings.fleet_map()
     return [
         _finished(
@@ -1188,7 +1153,7 @@ def router_fleet(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
 
 
 def router_unpack(fleet: Fleet, settings: Routers) -> dict[str, Any]:
-    """Return the router pod's init container, which unpacks the routers' files."""
+    """Init container that unpacks the router files and checks their digests."""
     return {
         "name": ROUTER_UNPACK,
         "image": fleet.narwhal_image,
@@ -1214,7 +1179,7 @@ def router_unpack(fleet: Fleet, settings: Routers) -> dict[str, Any]:
 
 
 def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
-    """Return the routers' fleet file ConfigMaps and the router pair's Service and StatefulSet."""
+    """ConfigMaps, headless Service and StatefulSet of the router pair."""
     owner = fleet.owner
     domain = f"{ROUTER_SERVICE}.{owner.namespace}.svc.{fleet.cluster_domain}"
     folder = settings.fleet_file.rpartition("/")[0]
@@ -1237,7 +1202,6 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
         ROUTER_LEASE,
         "--deployment-status",
         f"{DEPLOYMENT_STATUS_MOUNT}/{DEPLOYMENT_STATUS_KEY}",
-        # The kubelet expands $(NAME) in a command; a fleet's option stays as written.
         *(engine_set.escape(argument) for argument in settings.args),
     ]
     env: list[dict[str, Any]] = [
@@ -1257,12 +1221,10 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
         "env": env,
         "workingDir": ROUTER_HOME,
         "ports": [{"name": "http", "containerPort": ROUTER_PORT}],
-        # /health answers 200 on the primary and a standby, and 503 once the router lost its Lease.
         "readinessProbe": {
             "httpGet": {"path": "/health", "port": "http"},
             "periodSeconds": ROUTER_PROBE_SECONDS,
             "timeoutSeconds": ROUTER_PROBE_SECONDS,
-            # A router busy enough to miss one answer stays Ready.
             "failureThreshold": 3,
         },
         "securityContext": {
@@ -1319,7 +1281,6 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
             "fsGroupChangePolicy": "OnRootMismatch",
             "seccompProfile": {"type": "RuntimeDefault"},
         },
-        # They keep the default eviction from a lost node: the StatefulSet makes no new pod.
         "topologySpreadConstraints": spread(selector),
         "terminationGracePeriodSeconds": settings.stop_timeout(),
         "initContainers": [router_unpack(fleet, settings)],
@@ -1341,7 +1302,6 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
             token,
             *([own] if (own := settings.volume()) else []),
             {"name": TMP_VOLUME, "emptyDir": {"sizeLimit": TMP_LIMIT}},
-            # Optional: a router started before the first status exports none.
             {
                 "name": DEPLOYMENT_STATUS,
                 "configMap": {
@@ -1360,7 +1320,6 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
             "metadata": metadata(owner, ROUTER_SERVICE, ROUTER),
             "spec": {
                 "clusterIP": "None",
-                # A standby answers /ready with 503 yet must resolve, for its peer and HAProxy.
                 "publishNotReadyAddresses": True,
                 "selector": selector,
                 "ports": [{"name": "http", "port": ROUTER_PORT}],
@@ -1385,7 +1344,7 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
 
 @dataclass(frozen=True)
 class Deletion:
-    """One object to delete, and the delete options to send with it."""
+    """Object to delete, identified by kind, name and UID."""
 
     kind: str
     name: str
@@ -1393,6 +1352,7 @@ class Deletion:
     uid: str | None
 
     def options(self) -> dict[str, Any]:
+        """Delete options that apply only to the object with the recorded UID."""
         if not self.uid:
             raise ValueError(
                 f"{self.kind} {self.name}: no uid to delete it by; read the object first"
@@ -1406,11 +1366,7 @@ class Deletion:
 
 
 def mounted_maps(pods: Iterable[Mapping[str, Any]]) -> set[str]:
-    """Return the ConfigMaps the pods mount, directly or through a projected volume.
-
-    An engine pod keeps the spec it started with until engine-start replaces it, so the hook
-    ConfigMaps it mounts stay until then.
-    """
+    """Names of the ConfigMaps mounted by the pods."""
     names = set()
     for pod in pods:
         for volume in (pod.get("spec") or {}).get("volumes") or []:
@@ -1428,10 +1384,7 @@ def prune(
     live: Iterable[Mapping[str, Any]],
     pods: Iterable[Mapping[str, Any]] = (),
 ) -> list[Deletion]:
-    """Return the live objects the fleet controls that `desired` no longer holds, in deletion order.
-
-    A ConfigMap one of `pods` still mounts stays, and so does an object already being deleted.
-    """
+    """Objects owned by the fleet that are no longer desired."""
     wanted = set()
     for document in desired:
         if not controlled(owner, document):

@@ -1,4 +1,4 @@
-"""Test the endpoint picker's Prometheus metrics and their HTTP listener."""
+"""Tests for the metrics and the metrics listener of the endpoint picker."""
 
 from __future__ import annotations
 
@@ -11,23 +11,26 @@ from narwhal.gateway import picker as p
 
 
 class Writer:
-    """Collect the bytes a connection handler writes and record the close."""
+    """Fake stream writer that keeps what it is sent."""
 
     def __init__(self) -> None:
         self.data, self.closed = b"", False
 
     def write(self, data: bytes) -> None:
+        """Keep the bytes."""
         self.data += data
 
     async def drain(self) -> None:
+        """Return at once."""
         return None
 
     def close(self) -> None:
+        """Mark the writer as closed."""
         self.closed = True
 
 
 def samples(text: str) -> dict[str, str]:
-    """Map each sample line of `text` from series to value."""
+    """Sample values by metric and labels."""
     return dict(line.rsplit(" ", 1) for line in text.splitlines() if not line.startswith("#"))
 
 

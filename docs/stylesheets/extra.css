@@ -238,6 +238,24 @@
   background: var(--narwhal-ink);
 }
 
+.md-footer-meta__inner {
+  justify-content: center;
+}
+
+.md-copyright {
+  margin: auto;
+  text-align: center;
+  width: 100%;
+}
+
+.md-copyright__highlight {
+  display: inline;
+}
+
+.md-copyright__highlight::after {
+  content: "\00a0\00b7\00a0";
+}
+
 /* Whole-card links for grid cards */
 .md-typeset .grid.cards > ul > li {
   position: relative;
@@ -341,4 +359,15 @@
     width: auto;
     max-width: 100%;
   }
+}
+
+.narwhal-figure {
+  margin: 1.25rem 0 1.5rem;
+}
+
+.narwhal-figure img {
+  border-radius: 0.6rem;
+  display: block;
+  margin: 0 auto;
+  width: 100%;
 }

@@ -1,4 +1,4 @@
-"""Test reading a fleet file and a secrets file."""
+"""Tests for reading and checking a fleet file and its secrets file."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Test the capacity trial definition, router samples and series checks."""
+"""Tests for the capacity trial definition, router control and Prometheus series checks."""
 
 from __future__ import annotations
 
@@ -40,6 +40,7 @@ VALID = {
 
 
 def load_definition(**fields):
+    """Valid trial definition with the given fields changed."""
     document = {**VALID, **fields}
     return Definition(**{k: v for k, v in document.items() if not k.startswith("schema")})
 
@@ -166,7 +167,7 @@ def test_domain_problems_refuse_an_empty_profile_store():
 
 
 def router(state, metrics="narwhal_served_total 1\n", after=None):
-    """Fake router client that serves `state`, `metrics` and then `after`."""
+    """Client of a fake router that returns the given state, metrics and second state."""
     reads = iter([state, after if after is not None else state])
 
     def handle(request):
@@ -199,6 +200,7 @@ def test_router_sample_records_each_read_that_failed():
 
 
 def held(name, role="active", epoch=1, holder="h"):
+    """Router sample whose lease is steady across both state reads."""
     lease = {"role": role, "epoch": epoch, "holder": holder}
     return {"router": name, "state": {"ha": lease}, "ha_after": lease}
 
@@ -252,6 +254,7 @@ def test_control_problem_names_a_change_of_control_between_rounds(after, named):
 
 
 def prometheus_client(body):
+    """Client of a fake Prometheus that answers every query with one body."""
     return httpx.Client(
         transport=httpx.MockTransport(lambda request: httpx.Response(200, json=body))
     )
@@ -293,7 +296,7 @@ def test_each_series_expression_is_scoped_to_the_fleet_and_window(series):
 
 
 def answers(iids, missing=()):
-    """Fake Prometheus query that shows every series except for `missing` engines."""
+    """Fake query function in which each series shows every engine except the missing ones."""
 
     def query(text):
         if "by (iid)" in text:

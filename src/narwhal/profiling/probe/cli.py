@@ -1,4 +1,4 @@
-"""The narwhal-profile command."""
+"""Command line of narwhal-profile."""
 
 from __future__ import annotations
 
@@ -37,16 +37,16 @@ from .sweep import (
 
 
 def _int_list(text: str) -> tuple[int, ...]:
-    """Parse comma-separated integers, skipping blank items."""
     return tuple(int(item) for item in text.split(",") if item.strip())
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run narwhal-profile and return its exit status."""
     return results.invoke("narwhal-profile", argv, _main, operation="profile")
 
 
 def _main(argv: list[str]) -> int:
-    ap = _parser()
+    ap = build_parser()
     args = ap.parse_args(argv)
     live = not args.merge and args.refit_samples is None and args.copy_from is None
     if args.observation_timeout_s is not None and (
@@ -125,182 +125,188 @@ def _main(argv: list[str]) -> int:
         return failure("narwhal-profile", f"profile fleet {args.fleet}", exc, 1)
 
 
-def _parser() -> argparse.ArgumentParser:
+def build_parser() -> argparse.ArgumentParser:
+    """Parser of narwhal-profile."""
     ap = argparse.ArgumentParser(
-        description="Measure live prefill/decode curves into fleet profiles.path, refit saved "
-        "TTFT samples, or merge measured role mixes. Refits and merges use --out and write "
-        "a .samples.json sidecar. The sweep and neighbour options apply to live measurement.",
+        description="Measure the prefill and decode curves of running engines and write a "
+        "profile for each to the profiles.path of the fleet config. With --refit-samples, refit "
+        "the prefill curves from saved samples. With --merge, combine measured profile stores. "
+        "With --copy-from, copy a measured profile to an engine of the same generation. Each "
+        "mode also writes a .samples.json sidecar beside the profile store.",
     )
     add_version_argument(ap)
     add_tool_metrics_argument(ap)
     results.add_format(ap)
-    ap.add_argument("--fleet", required=True, help="fleet config JSON")
+    ap.add_argument("--fleet", required=True, help="fleet config JSON file")
     ap.add_argument(
         "--only",
         action="append",
         default=[],
-        help="live-sweep instance ID; repeatable (default: all configured engines)",
+        help="ID of an engine to profile. Repeat the option for more engines (default: every "
+        "engine of the fleet)",
     )
     ap.add_argument(
         "--refit-samples",
         type=Path,
-        help="refit TTFT from a generation-bound sample sidecar that covers the complete fleet, "
-        "and keep the decode fits. Requires --out. Cannot be combined with --only or --merge",
+        help="sample sidecar that covers every engine of the fleet. The command refits the "
+        "prefill curves from it, keeps the decode fits and writes the profiles to --out. Cannot "
+        "be combined with --only, --merge or --copy-from",
     )
     ap.add_argument(
         "--merge",
         type=Path,
         action="append",
         default=[],
-        help="measured profile store with a matching sidecar. Repeat the option for more "
-        "stores. A later store replaces earlier profiles for the same engine variant. Rows for "
-        "engines outside the fleet are dropped. Requires --out and full fleet coverage. Cannot "
-        "be combined with --refit-samples, --only, or --overwrite",
+        help="measured profile store that has a sample sidecar. Repeat the option for more "
+        "stores. A later store replaces the profiles of an earlier one for the same engine "
+        "variant. The command drops the rows of engines outside the fleet and writes the result "
+        "to --out. The stores together cover every engine of the fleet. Cannot be combined with "
+        "--refit-samples, --copy-from, --only or --overwrite",
     )
     ap.add_argument(
         "--copy-from",
         metavar="IID",
-        help="copy this member's measured profile at profiles.path to the one engine --only "
-        "selects. The command first checks that the engine attests the same generation and "
-        "reports the same KV capacity. Requires --out. Cannot be combined with --merge or "
-        "--refit-samples",
+        help="ID of an engine with a measured profile at profiles.path. The command copies that "
+        "profile to the one engine that --only selects and writes the copy to --out. The two "
+        "engines attest the same generation and report the same KV capacity. Cannot be combined "
+        "with --merge, --refit-samples or --overwrite",
     )
     ap.add_argument(
         "--out",
         type=Path,
-        help="fresh profile path. Required for --refit-samples and --merge. Optional for a "
-        "live sweep, where it replaces profiles.path. The command also writes PATH with the "
-        "suffix replaced by .samples.json",
+        help="profile store path to write. The path must not exist. Required with "
+        "--refit-samples, --merge and --copy-from. The command writes the sample sidecar to the "
+        "same path with the suffix .samples.json (default: profiles.path of the fleet config)",
     )
     ap.add_argument(
         "--limits",
         type=Path,
-        help="generated max_num_seqs limits for live decode cohorts "
-        "(default: use the requested concurrency points)",
+        help="profiling limits file with the max_num_seqs of every engine of the fleet. A live "
+        "sweep drops the decode concurrency points above the limit of an engine (default: no "
+        "limit)",
     )
     router = ap.add_mutually_exclusive_group()
     router.add_argument(
         "--router-url",
-        help="active router whose /narwhal/engines and /narwhal/lifecycle must show every engine "
-        "that a role-switching sweep uses as drained or outside the fleet. A role-switching "
-        "sweep with --only requires this option or --no-router",
+        help="URL of the active router. The sweep fails unless /narwhal/engines and "
+        "/narwhal/lifecycle of the router show every engine that the sweep uses as drained or "
+        "outside the fleet. A sweep with --only that switches engine roles requires this option "
+        "or --no-router",
     )
     router.add_argument(
         "--no-router",
         action="store_true",
-        help="state that no router serves the fleet's engines, for a role-switching sweep "
-        "with --only",
+        help="declare that no router serves the engines of the fleet. Applies to a sweep with "
+        "--only that switches engine roles",
     )
     ap.add_argument(
         "--observation-timeout-s",
         type=float,
-        help="positive diagnostic HTTP timeout for live health, tokenization, prefill, "
-        "decode, metrics and generation probes (default: each probe's built-in limit)",
+        help="HTTP timeout in seconds of the health, tokenization, prefill, decode, metrics and "
+        "generation requests of a live sweep (default: the built-in limit of each request)",
     )
     ap.add_argument(
         "--overwrite",
         action="store_true",
-        help="replace live-sweep profiles and the sample sidecar. With --only, the command "
-        "keeps the profiles of the engines you select (default: require fresh outputs). Refits "
-        "always require fresh outputs",
+        help="replace the profile store and the sample sidecar of a live sweep. With --only, the "
+        "new store has the profiles of the selected engines only",
     )
     ap.add_argument(
         "--prefill-lens",
         default=",".join(str(n) for n in PREFILL_LENS),
-        help="comma-separated positive input token lengths; at least three usable distinct "
-        "points within live max_model_len (default: %(default)s)",
+        help="comma-separated input token counts of the prefill sweep. The sweep needs at least "
+        "three distinct counts below the live max_model_len of each engine "
+        "(default: %(default)s)",
     )
     ap.add_argument(
         "--decode-concurrency",
         default=",".join(str(n) for n in DECODE_CONCURRENCY),
-        help="comma-separated positive simultaneous stream counts; at least two usable "
-        "distinct points after --limits (default: %(default)s)",
+        help="comma-separated counts of simultaneous decode streams. The sweep needs at least "
+        "two distinct counts within the --limits value of each engine (default: %(default)s)",
     )
     ap.add_argument(
         "--decode-input-lens",
         default=",".join(str(n) for n in DECODE_INPUT_LENS),
-        help="comma-separated positive input token lengths; at least two usable distinct "
-        "points with room for --decode-tokens (default: %(default)s)",
+        help="comma-separated input token counts of the decode sweep. The sweep needs at least "
+        "two distinct counts that leave room for --decode-tokens below the live max_model_len "
+        "of each engine (default: %(default)s)",
     )
     ap.add_argument(
         "--cached-prefix-lens",
         default=",".join(str(n) for n in CACHED_PREFIX_LENS),
-        help="comma-separated cached prefix lengths for the warm prefill sweep, which runs "
-        "when the engine reuses a cached prefix. Use at least two, and at least five cases "
-        "with --cached-suffix-lens (default: %(default)s)",
+        help="comma-separated cached prefix token counts of the warm prefill sweep. The sweep "
+        "needs at least two distinct counts, and at least five prefix and suffix cases with "
+        "--cached-suffix-lens (default: %(default)s)",
     )
     ap.add_argument(
         "--cached-suffix-lens",
         default=",".join(str(n) for n in CACHED_SUFFIX_LENS),
-        help="comma-separated uncached suffix lengths for the warm prefill sweep. "
-        "Use at least two (default: %(default)s)",
+        help="comma-separated uncached suffix token counts of the warm prefill sweep. The sweep "
+        "needs at least two distinct counts (default: %(default)s)",
     )
     ap.add_argument(
         "--decode-tokens",
         type=int,
         default=DECODE_TOKENS,
-        help="output tokens per decode stream, at least 3 (default: %(default)s)",
+        help="output tokens of each decode stream, at least 3 (default: %(default)s)",
     )
     ap.add_argument(
         "--decode-repeats",
         type=int,
         default=DECODE_REPEATS,
-        help="repetitions per decode input/concurrency point, whose median the fit takes, at "
-        "least 1 (default: %(default)s)",
+        help="repetitions of each decode input length and concurrency point, at least 1. The "
+        "fit takes their median (default: %(default)s)",
     )
     ap.add_argument(
         "--warmup-requests",
         type=int,
         default=0,
-        help="discarded requests each engine serves before each of its two sweep phases, "
-        "at least 0 "
-        "(default: %(default)s)",
+        help="discarded requests that each engine serves in each role before its sweep, at "
+        "least 0 (default: %(default)s)",
     )
     ap.add_argument(
         "--prefill-repeats",
         type=int,
         default=PREFILL_REPEATS,
-        help="repetitions per prefill length, at least 3. The fit takes the median "
+        help="repetitions of each prefill length, at least 3. The fit takes their median "
         "(default: %(default)s)",
     )
     ap.add_argument(
         "--colocated",
         action="store_true",
-        help="load peers in each target's shared_device group during the live sweep; "
-        "requires all five --neighbour-* options (default: target-only traffic)",
+        help="send load to the other engines of the shared_device group of each profiled "
+        "engine during the live sweep. Requires the five --neighbour-* options",
     )
     ap.add_argument(
         "--neighbour-prefill-rps",
         type=float,
-        help="finite positive requests/second per prefill neighbour. Required with --colocated",
+        help="requests per second to each prefill neighbour. Required with --colocated",
     )
     ap.add_argument(
         "--neighbour-decode-rps",
         type=float,
-        help="finite positive requests/second per decode neighbour. Required with --colocated",
+        help="requests per second to each decode neighbour. Required with --colocated",
     )
     ap.add_argument(
         "--neighbour-prefill-tokens",
         type=int,
-        help="positive input tokens per prefill neighbour request (one output token). "
-        "Required with --colocated",
+        help="input tokens of each request to a prefill neighbour. Required with --colocated",
     )
     ap.add_argument(
         "--neighbour-decode-input-tokens",
         type=int,
-        help="positive input tokens per decode neighbour request. Required with --colocated",
+        help="input tokens of each request to a decode neighbour. Required with --colocated",
     )
     ap.add_argument(
         "--neighbour-decode-output-tokens",
         type=int,
-        help="positive output tokens per decode neighbour request. Input plus output must "
-        "fit its live max_model_len. Required with --colocated",
+        help="output tokens of each request to a decode neighbour. Input plus output tokens fit "
+        "the live max_model_len of the neighbour. Required with --colocated",
     )
     return ap
 
 
 def _record_request(args: argparse.Namespace, cfg: FleetConfig) -> None:
-    """Record the operation, outputs and engines of a JSON-mode run."""
     results.protect_environment(cfg.engine_api_key_env)
     results.set_operation(
         "merge"
@@ -324,7 +330,6 @@ def _record_request(args: argparse.Namespace, cfg: FleetConfig) -> None:
 
 
 def _sweep(ap: argparse.ArgumentParser, args: argparse.Namespace) -> Sweep:
-    """Return the live sweep the options describe, or exit with the first bad option."""
     try:
         sweep = Sweep(
             prefill_lens=_int_list(args.prefill_lens),
@@ -372,7 +377,6 @@ def _sweep(ap: argparse.ArgumentParser, args: argparse.Namespace) -> Sweep:
 def _colocated_workload(
     ap: argparse.ArgumentParser, args: argparse.Namespace
 ) -> ColocatedWorkload | None:
-    """Return the neighbour load of a --colocated sweep, or None without --colocated."""
     neighbour_values = (
         args.neighbour_prefill_rps,
         args.neighbour_decode_rps,

@@ -1,4 +1,4 @@
-"""The parts of a stage context that Jobs outside a stage attempt use."""
+"""Stage contexts for the Jobs that run outside a stage."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ KEY_CHECK = "key-check"
 
 @dataclass
 class LiveContext:
-    """The parts of a stage context a live probe's Job uses."""
+    """Context for the Jobs of live checks, kept under the live directory of the run."""
 
     run_directory: Path
     stage: str = "live"
@@ -27,7 +27,7 @@ class LiveContext:
 
 @dataclass
 class FleetContext(LiveContext):
-    """The parts of a stage context a fleet request's Job uses."""
+    """Context for the Jobs of fleet requests, kept under the fleet directory of the run."""
 
     stage: str = "fleet"
 
@@ -38,7 +38,7 @@ class FleetContext(LiveContext):
 
 @dataclass
 class KeyContext:
-    """The parts of a stage context the key check's Job uses: where its log goes."""
+    """Context for the key-check Job."""
 
     directory: Path
     stage: str = KEY_CHECK

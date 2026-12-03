@@ -1,1 +1,1 @@
-"""Engine placement, phase load, and role control."""
+"""Request placement, engine availability and role control."""

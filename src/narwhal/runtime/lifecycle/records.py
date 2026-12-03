@@ -1,15 +1,19 @@
+"""Records of engine drains, membership changes and readmission validation."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
 
 class LifecycleError(ValueError):
-    """A lifecycle action violates the fleet contract."""
+    """Lifecycle request refused by the router."""
+
+    pass
 
 
 @dataclass
 class DrainRecord:
-    """Durable operator state for one engine."""
+    """State of one engine through drain, restart and readmission."""
 
     iid: str
     state: str
@@ -30,7 +34,7 @@ LEAVE_OUTCOMES = ("left", "refused", "cancelled")
 
 @dataclass
 class MembershipCounts:
-    """Join and leave outcomes since the router process started. A handoff does not carry them."""
+    """Counts of join and leave outcomes."""
 
     joins: dict[str, int] = field(default_factory=lambda: dict.fromkeys(JOIN_OUTCOMES, 0))
     leaves: dict[str, int] = field(default_factory=lambda: dict.fromkeys(LEAVE_OUTCOMES, 0))
@@ -38,33 +42,32 @@ class MembershipCounts:
 
 @dataclass
 class ValidationOutcome:
-    """Readmission evidence collected before scheduler mutation."""
+    """Checks passed and failed by each engine in a readmission validation."""
 
     starts: dict[str, float] = field(default_factory=dict)
     checks: dict[str, list[str]] = field(default_factory=dict)
     failures: dict[str, list[str]] = field(default_factory=dict)
-    # The failures of each engine that are KV transfers between a pair, from `fail_fabric`.
     fabric: dict[str, int] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool:
-        """Return whether every validation gate passed."""
+        """Whether no engine failed a check."""
         return not self.failures
 
     def ok(self, iid: str, message: str) -> None:
-        """Record a passing engine gate."""
+        """Record a check passed by an engine."""
         self.checks.setdefault(iid, []).append(message)
 
     def fail(self, iid: str, message: str) -> None:
-        """Record a failed engine gate."""
+        """Record a check failed by an engine."""
         self.failures.setdefault(iid, []).append(message)
 
     def fail_fabric(self, iid: str, message: str) -> None:
-        """Record a failed KV transfer of a pair the engine took part in."""
+        """Record a failed handoff over the transfer fabric of an engine."""
         self.fail(iid, message)
         self.fabric[iid] = self.fabric.get(iid, 0) + 1
 
     def fabric_only(self, iid: str) -> bool:
-        """Return whether the engine failed only KV transfers."""
+        """Whether every failure of an engine is a fabric failure."""
         failures = self.failures.get(iid, [])
         return bool(failures) and len(failures) == self.fabric.get(iid, 0)

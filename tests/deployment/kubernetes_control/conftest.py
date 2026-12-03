@@ -1,4 +1,4 @@
-"""Fixtures for the controller tests."""
+"""Fixtures for the controller and target tests: fake API, lease, clock and deployment."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ from narwhal.runtime.kubernetes_api import (
 
 NAMESPACE = "narwhal"
 
-# The source digest and the first API client take over 1 s, once per process.
+# Compute the source digest and build one API client here, so that no test pays for the first use.
 provenance.source_digest()
 ApiClient(Connection("http://api.example.com", NAMESPACE), field_manager="tests").close()
 
@@ -64,7 +64,7 @@ KEY_REPORT = {"hmac_sha256": "e" * 64, "control_hmac_sha256": "f" * 64, "engine_
 
 
 class FakeApi:
-    """Answer the `ApiClient` verbs from memory and raise the errors queued by a test."""
+    """Fake Kubernetes API client with objects in memory, queued failures and a Job runner."""
 
     def __init__(self) -> None:
         self.namespace = NAMESPACE
@@ -77,6 +77,7 @@ class FakeApi:
         self._serial = itertools.count(1)
 
     def fail(self, verb: str, kind: str, *errors: Exception) -> None:
+        """Queue errors for the next calls of a verb on a kind."""
         self.failures.setdefault((verb, kind), []).extend(errors)
 
     def _call(self, verb: str, kind: Kind, name: str = "") -> None:
@@ -86,6 +87,7 @@ class FakeApi:
             self.writes.append((verb, kind.kind, name))
 
     def put(self, kind: Kind, obj: Mapping[str, Any], event: str | None = None) -> dict[str, Any]:
+        """Store an object without a recorded write, with an optional watch event."""
         stored = copy.deepcopy(dict(obj))
         metadata = stored.setdefault("metadata", {})
         serial = next(self._serial)
@@ -100,10 +102,12 @@ class FakeApi:
         return copy.deepcopy(stored)
 
     def get(self, kind: Kind, name: str, **_: Any) -> dict[str, Any] | None:
+        """Stored object of a kind by name, or None."""
         self._call("get", kind)
         return copy.deepcopy(self.objects.get((kind.plural, name)))
 
     def list(self, kind: Kind, *, labels: Mapping[str, str] | None = None, **_: Any) -> Listing:
+        """Stored objects of a kind that carry the labels."""
         self._call("list", kind)
         items = [
             copy.deepcopy(obj)
@@ -114,10 +118,12 @@ class FakeApi:
         return Listing(items, str(next(self._serial)))
 
     def watch(self, kind: Kind, **_: Any) -> Iterator[WatchEvent]:
+        """Queued watch events, taken once."""
         events, self.events = self.events, []
         return iter(events)
 
     def create(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        """Store a new object, and run a Job to its end when a Job runner is set."""
         name = obj["metadata"]["name"]
         self._call("create", kind, name)
         if (kind.plural, name) in self.objects:
@@ -134,10 +140,12 @@ class FakeApi:
         return copy.deepcopy(self.objects[(kind.plural, name)])
 
     def apply(self, kind: Kind, obj: Mapping[str, Any], **_: Any) -> dict[str, Any]:
+        """Store an object in place of any stored one."""
         self._call("apply", kind, obj["metadata"]["name"])
         return self.put(kind, obj)
 
     def patch(self, kind: Kind, name: str, operations: Sequence[Mapping], **_: Any) -> dict:
+        """Apply test, add and remove operations to a stored object."""
         self._call("patch", kind, name)
         stored = copy.deepcopy(self.objects[(kind.plural, name)])
         for operation in operations:
@@ -156,6 +164,7 @@ class FakeApi:
         return copy.deepcopy(stored)
 
     def delete(self, kind: Kind, name: str, **_: Any) -> bool:
+        """Remove an object and the pods of a Job, and return whether it existed."""
         self._call("delete", kind, name)
         found = self.objects.pop((kind.plural, name), None)
         if found is not None and kind.kind == "Job":
@@ -166,15 +175,17 @@ class FakeApi:
         return found is not None
 
     def log(self, pod: str, **_: Any) -> bytes:
+        """Stored log of a pod."""
         self._call("log", POD)
         return self.logs[pod]
 
     def deleted(self, kind: str) -> list[str]:
+        """Names of the deleted objects of a kind."""
         return [name for verb, k, name in self.writes if verb == "delete" and k == kind]
 
 
 class FakeLease:
-    """Answer the controller's Lease calls as the test sets them."""
+    """Fake controller Lease with set ownership and validity, which counts claims and renewals."""
 
     def __init__(self, owned: bool = True, is_valid: bool = True) -> None:
         self.owned = owned
@@ -184,15 +195,18 @@ class FakeLease:
         self.error: Exception | None = None
 
     def valid(self) -> bool:
+        """Whether the Lease is set valid."""
         return self.is_valid
 
     def claim(self) -> bool:
+        """Count a claim and return the ownership."""
         self.claims += 1
         if self.error:
             raise self.error
         return self.owned
 
     def renew(self) -> bool:
+        """Count a renewal and return the ownership."""
         self.renewals += 1
         if self.error:
             raise self.error
@@ -200,31 +214,33 @@ class FakeLease:
 
 
 class Clock:
-    """Fake clock that a test or `sleep` moves forward."""
+    """Fake clock that advances when it sleeps."""
 
     def __init__(self) -> None:
         self.now = 1_700_000_000.0
 
     def __call__(self) -> float:
+        """Current time."""
         return self.now
 
     def sleep(self, seconds: float) -> None:
+        """Move the clock forward."""
         self.now += seconds
 
 
 def status(api: FakeApi, name: str = "fleet") -> dict[str, Any]:
-    """Read the status of fleet `name` from the fake API."""
+    """Status of the stored fleet."""
     return api.objects[("narwhalfleets", name)].get("status") or {}
 
 
 def condition(api: FakeApi, kind: str, name: str = "fleet") -> tuple[str, str, str]:
-    """Read the status, reason and message of condition `kind`."""
+    """Status, reason and message of one condition of the stored fleet."""
     found = next(c for c in status(api, name)["conditions"] if c["type"] == kind)
     return found["status"], found["reason"], found["message"]
 
 
 def job_pod(job: Mapping[str, Any], phase: str, **status: Any) -> dict[str, Any]:
-    """Build the pod of `job` in `phase`."""
+    """Pod of a Job in the given phase."""
     exit_code = 0 if phase == "Succeeded" else 1
     gate = {"name": "gate", "state": {"terminated": {"exitCode": exit_code}}}
     uid = job["metadata"]["uid"]
@@ -239,7 +255,7 @@ def job_pod(job: Mapping[str, Any], phase: str, **status: Any) -> dict[str, Any]
 
 
 def ready_node(name: str, gpus: str = "1", **allocatable: str) -> dict[str, Any]:
-    """Build a Ready node with `gpus` GPUs."""
+    """Ready node that offers GPUs."""
     return {
         "metadata": {"name": name},
         "status": {
@@ -250,7 +266,7 @@ def ready_node(name: str, gpus: str = "1", **allocatable: str) -> dict[str, Any]
 
 
 def gate_log(files: Mapping[str, bytes], before: str = "") -> str:
-    """Write the gate Job log that returns `files`."""
+    """Job log that returns the files with their manifest."""
     lines = [before] if before else []
     lines += [f"narwhal-file {n} {base64.b64encode(d).decode()}" for n, d in files.items()]
     manifest = {
@@ -260,12 +276,12 @@ def gate_log(files: Mapping[str, bytes], before: str = "") -> str:
 
 
 def key_check(report: Mapping[str, Any] = KEY_REPORT) -> Callable[[dict], tuple[str, str]]:
-    """Complete each Job with the key check `report`."""
+    """Job runner that completes a key-check Job with the report."""
     return lambda job: ("Complete", gate_log({"key.json": json.dumps(report).encode()}))
 
 
 def add_stage(directory: Path, stage: str, instance: str = "", **fields: Any) -> Path:
-    """Record a passed attempt of `stage` and return its directory."""
+    """Add a stage entry copied from access to the run record and return its attempt directory."""
     record = run_record.read(directory)
     attempt = f"stages/{stage}/{instance + '/' if instance else ''}attempt-1"
     entry = {**record["stages"]["access"], "stage": stage, "instance": instance}
@@ -278,7 +294,7 @@ def add_stage(directory: Path, stage: str, instance: str = "", **fields: Any) ->
 
 @pytest.fixture
 def settings_values() -> dict[str, Any]:
-    """controller.json as written by the narwhal chart."""
+    """Chart values of the controller."""
     return {
         "stateClaim": "narwhal-state",
         "engineServiceAccount": "narwhal-engine",
@@ -295,13 +311,13 @@ def settings_values() -> dict[str, Any]:
 
 @pytest.fixture
 def settings(settings_values: dict[str, Any]) -> Settings:
-    """Build the controller settings from `settings_values`."""
+    """Controller settings from the chart values."""
     return Settings.of(settings_values)
 
 
 @pytest.fixture
 def fleet() -> dict[str, Any]:
-    """Fleet with two engines on the nodes gpu-a and gpu-b."""
+    """Fleet with two engines on named nodes that runs up to access."""
     return {
         "apiVersion": "narwhal-inference.com/v1alpha1",
         "kind": "NarwhalFleet",
@@ -321,7 +337,7 @@ def fleet() -> dict[str, Any]:
 
 @pytest.fixture
 def api() -> FakeApi:
-    """Fake API with the CRD, the admission policies and two Ready nodes."""
+    """Fake API with the CRD, the admission policies, two GPU nodes and a passing key check."""
     api = FakeApi()
     api.put(CUSTOM_RESOURCE_DEFINITION, crd())
     for name in (POLICY, f"{POLICY}-secrets"):
@@ -336,19 +352,19 @@ def api() -> FakeApi:
 
 @pytest.fixture
 def clock() -> Clock:
-    """Fake clock for the controller and the deployment."""
+    """Fake clock at a fixed start time."""
     return Clock()
 
 
 @pytest.fixture
 def state(tmp_path: Path) -> Path:
-    """State volume of the controller."""
+    """Path of the state volume in the test directory."""
     return tmp_path / "state"
 
 
 @pytest.fixture
 def lease() -> FakeLease:
-    """Held, valid Lease of the controller."""
+    """Lease that is owned and valid."""
     return FakeLease()
 
 
@@ -356,7 +372,7 @@ def lease() -> FakeLease:
 def make_controller(
     api: FakeApi, settings: Settings, state: Path, clock: Clock, lease: FakeLease
 ) -> Callable[..., Controller]:
-    """Build controllers over the fake API and record their exit codes."""
+    """Factory for a controller on the fake API that records its exit codes."""
 
     def make(**options: Any) -> Controller:
         exits: list[int] = []
@@ -378,19 +394,19 @@ def make_controller(
 
 @pytest.fixture
 def controller(make_controller: Callable[..., Controller]) -> Controller:
-    """Fleet controller over the fake API."""
+    """Controller on the fake API."""
     return make_controller()
 
 
 @pytest.fixture
 def run_directory(state: Path) -> Path:
-    """Run directory of the test fleet."""
+    """Run directory of the fleet on the state volume."""
     return state / "runs" / NAMESPACE / FLEET_UID
 
 
 @pytest.fixture
 def env(fleet: dict[str, Any], settings: Settings) -> dict[str, str]:
-    """Deployment environment of `fleet`."""
+    """Run environment of the fleet under the controller settings."""
     return rollout.settings_env(fleet, settings.values)
 
 
@@ -398,7 +414,7 @@ def env(fleet: dict[str, Any], settings: Settings) -> dict[str, str]:
 def make_deployment(
     api: FakeApi, env: dict[str, str], tmp_path: Path, clock: Clock
 ) -> Callable[..., KubernetesDeployment]:
-    """Build deployments of the fleet over the fake API and collect their announcements."""
+    """Factory for a deployment on the fake API that collects its announcements."""
 
     def make(**options: Any) -> KubernetesDeployment:
         directory = tmp_path / "run"
@@ -421,19 +437,19 @@ def make_deployment(
 
 @pytest.fixture
 def deployment(make_deployment: Callable[..., KubernetesDeployment]) -> KubernetesDeployment:
-    """Deployment of the fleet over the fake API."""
+    """Deployment on the fake API."""
     return make_deployment()
 
 
 @pytest.fixture
 def live_fleet(api: FakeApi, fleet: dict[str, Any]) -> dict[str, Any]:
-    """Store `fleet` in the fake API."""
+    """Fleet stored in the fake API."""
     return api.put(FLEET, fleet)
 
 
 @pytest.fixture
 def stage_inputs(env: dict[str, str], settings: Settings) -> dict[str, Any]:
-    """Stage inputs of `env`."""
+    """Input facts of the fleet environment."""
     return k8s_inputs.inputs(env, policy=settings.policy)
 
 
@@ -441,6 +457,6 @@ def stage_inputs(env: dict[str, str], settings: Settings) -> dict[str, Any]:
 def accessed(
     deployment: KubernetesDeployment, live_fleet: dict[str, Any], stage_inputs: dict[str, Any]
 ) -> KubernetesDeployment:
-    """Deployment after a run that passed `access`."""
+    """Deployment whose access stage passed."""
     deployment.runner().run(stage_inputs, until="access")
     return deployment

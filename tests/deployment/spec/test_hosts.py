@@ -1,4 +1,4 @@
-"""Test the host inventory, the SSH runner and the bounded host command script."""
+"""Tests for the host inventory and for commands, tunnels and forwards over SSH."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ ENGINE = Host("node-1", "NODE_SSH", None, ("router", "engine-1"))
 
 @pytest.fixture
 def env(known_hosts):
-    """SSH settings of one host."""
+    """Environment with a known-hosts file, one destination and its password."""
     return {
         "NARWHAL_SSH_KNOWN_HOSTS": str(known_hosts),
         "NODE_SSH": "deploy@10.0.0.1",
@@ -36,12 +36,12 @@ def env(known_hosts):
 
 @pytest.fixture
 def ssh(env, tmp_path):
-    """SSH runner that logs below `tmp_path`."""
+    """SSH client that logs to the test directory."""
     return SSH(env, tmp_path / "logs")
 
 
 def command(fp, destination="deploy@10.0.0.1"):
-    """Match every ssh command to `destination`."""
+    """Pattern of the ssh command sent to a destination."""
     return ["ssh", fp.any(), destination, fp.any(min=0, max=1)]
 
 
@@ -52,14 +52,14 @@ def test_destination_refuses_a_value_openssh_reads_as_options(value):
 
 
 def write_inventory(tmp_path, entries):
-    """Write a host inventory file."""
+    """Write an inventory file with the given host entries."""
     path = tmp_path / "hosts.json"
     path.write_text(json.dumps({"hosts": entries}))
     return path
 
 
 def entry(host_id, ssh_env, *roles, password_env=None):
-    """Build one host inventory entry."""
+    """Inventory entry of a host."""
     return {"id": host_id, "ssh_env": ssh_env, "password_env": password_env, "roles": list(roles)}
 
 
@@ -290,7 +290,7 @@ def test_parallel_cancels_the_commands_in_flight_when_one_call_fails():
 
 @pytest.fixture
 def host_shell(tmp_path):
-    """Run a host script with HOME at `tmp_path`."""
+    """Function that runs a script in a local shell with the test directory as home."""
 
     def run(script):
         environ = {"HOME": str(tmp_path), "PATH": os.environ["PATH"]}

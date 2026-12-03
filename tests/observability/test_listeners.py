@@ -1,4 +1,4 @@
-"""Test the listener checks before the stack starts."""
+"""Tests for the listener availability probe and the owner lookup."""
 
 from __future__ import annotations
 
@@ -38,13 +38,13 @@ def test_an_address_this_host_cannot_bind_fails_the_probe():
 
 
 def missing(process) -> None:
-    """Fail the faked command as a missing program."""
+    """Fail a command as a missing program."""
     raise FileNotFoundError(process.args[0])
 
 
 @pytest.fixture
 def no_other_owner(fp):
-    """Register empty systemd and Docker answers for the owner lookup."""
+    """Empty listings of the systemd sockets and the Docker containers."""
     for command in (SOCKETS, USER_SOCKETS, ["docker", "ps", "--quiet"]):
         fp.register(command)
 

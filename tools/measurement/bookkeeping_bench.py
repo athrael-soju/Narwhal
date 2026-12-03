@@ -1,4 +1,4 @@
-"""Time per-request router bookkeeping against synthetic router state."""
+"""Benchmark of the router's per-request bookkeeping against synthetic router state."""
 
 from __future__ import annotations
 
@@ -11,6 +11,11 @@ import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
+
+DESCRIPTION = (
+    "Time the per-request bookkeeping of the router against synthetic router state and print one "
+    "JSON row for each measurement."
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
@@ -35,7 +40,7 @@ SHAPE = Shape(
 
 
 def router(out: Path, engines: int, prefill_engines: int) -> NarwhalRouter:
-    """Return a router over `engines` simulated engine records, with profiles and no network."""
+    """Build a router over a synthetic fleet of the given size."""
     out.mkdir(parents=True)
     lines = [
         {
@@ -53,7 +58,7 @@ def router(out: Path, engines: int, prefill_engines: int) -> NarwhalRouter:
 
 
 def resident(narwhal: NarwhalRouter, count: int, *, tag: str) -> list[tuple[str, str]]:
-    """Spread `count` decode residents over the decode engines; return (iid, rid) pairs."""
+    """Place decode requests on the decode engines and return the engine and request ID of each."""
     decode = [i for i in narwhal.monitor.instances.values() if i.role.value == "decode"]
     placed = []
     for index in range(count):
@@ -67,12 +72,13 @@ def resident(narwhal: NarwhalRouter, count: int, *, tag: str) -> list[tuple[str,
 
 
 def waiting(narwhal: NarwhalRouter, count: int) -> None:
+    """Add requests to the router's waiting queue."""
     for index in range(count):
         narwhal.monitor.waiting[f"w{index}"] = Request(f"w{index}", 512, arrived_at=0.0)
 
 
 def per_call_us(call: Callable[[], object], *, calls: int, rounds: int) -> float:
-    """Median over `rounds` of the mean microseconds per call."""
+    """Median time of one call in microseconds over several rounds."""
     samples = []
     for _ in range(rounds):
         started = time.perf_counter()
@@ -83,7 +89,7 @@ def per_call_us(call: Callable[[], object], *, calls: int, rounds: int) -> float
 
 
 def measure(out: Path, calls: int, rounds: int) -> list[dict]:
-    """Time each scoped hot path at the sizes #255 compares."""
+    """Time token accounting, decode admission, prefill projection and prefill scheduling."""
     rows = []
 
     def row(item: str, size: str, value: float) -> None:
@@ -134,9 +140,22 @@ def measure(out: Path, calls: int, rounds: int) -> list[dict]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--calls", type=int, default=20000, help="output_token calls per round")
-    parser.add_argument("--rounds", type=int, default=7)
+    """Run the bookkeeping benchmark and print one JSON row for each measurement."""
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
+    parser.add_argument(
+        "--calls",
+        type=int,
+        default=20000,
+        help="number of output_token calls in each round, at least 50. The other measurements make "
+        "a fiftieth of them (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--rounds",
+        type=int,
+        default=7,
+        help="number of rounds, at least 1. Each row reports the median round "
+        "(default: %(default)s)",
+    )
     args = parser.parse_args(argv)
     if args.calls < 50 or args.rounds < 1:
         parser.error("--calls must be at least 50 and --rounds at least 1")

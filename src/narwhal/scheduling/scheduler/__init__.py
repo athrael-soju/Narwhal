@@ -1,1 +1,1 @@
-"""SLO-aware request placement, decode occupancy, and role changes."""
+"""Request placement, role changes and decode occupancy."""

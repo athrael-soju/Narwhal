@@ -1,4 +1,4 @@
-"""Tests for host discovery and generated launch records."""
+"""Tests for the hosts, addresses, URLs and records derived by discovery."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ IMAGE = "sha256:" + "1" * 64
 
 
 def inspected(address, gpus=("0",), name="gpu-a"):
-    """Engine host inspection record."""
+    """Observation of an engine host with one fabric address and CUDA GPUs."""
     return {
         "interfaces": [
             {
@@ -253,7 +253,7 @@ def test_build_records_writes_a_fleet_and_launch_records_for_two_hosts(tmp_path)
 
 
 def observing(role, **changes):
-    """Host inspections with one role changed."""
+    """Observations of two engines with changes to one role."""
     observed = copy.deepcopy(OBSERVED)
     observed[role] |= changes
     return observed

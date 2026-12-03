@@ -1,4 +1,4 @@
-"""Test the live checks made by `Runner.inspect` for `status`."""
+"""Tests for the inspection of a run record and its live facts."""
 
 from __future__ import annotations
 
@@ -16,29 +16,31 @@ LATER = {"host": "h1", "generation": 2}
 
 
 class Watcher:
-    """Collect the live checks reported to a watcher."""
+    """Fake watcher that keeps the planned and checked keys."""
 
     def __init__(self):
         self.planned_keys = []
         self.checked_keys = []
 
     def planned(self, keys):
+        """Keep the keys of the planned checks."""
         self.planned_keys.extend(keys)
 
     def checked(self, name):
+        """Keep the key of a finished check."""
         self.checked_keys.append(name)
 
 
 @pytest.fixture
 def started(make_runner, inputs):
-    """Runner after one full passing run."""
+    """Runner whose run passed every stage."""
     runner = make_runner()
     runner.run(inputs)
     return runner
 
 
 def states(checks):
-    """Return the state of each live check, by fact key."""
+    """State of each live check by its key."""
     return {check.key: check.state for check in checks}
 
 

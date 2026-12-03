@@ -1,4 +1,4 @@
-"""Metrics a Narwhal tool serves while its operation sends requests to engines."""
+"""Progress metrics served by a Narwhal tool while its operation runs."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ METRICS_URL_ENV = "NARWHAL_TOOL_METRICS_URL"
 
 
 class ToolActivity:
-    """One operation's engines and progress, read by the metrics endpoint from its own thread."""
+    """Operation, engines in use and step progress of a running Narwhal tool."""
 
     def __init__(self, operation: str) -> None:
         self.operation = operation
@@ -27,24 +27,24 @@ class ToolActivity:
         self._count: Callable[[], int] | None = None
 
     def use(self, iids: Iterable[str]) -> None:
-        """Report `iids` as the engines the operation sends requests to."""
+        """Set the engines that receive the requests of the operation."""
         with self._lock:
             self._engines = frozenset(iids)
 
     def plan(self, total: int, count: Callable[[], int] | None = None) -> None:
-        """Set the operation's step total; `count`, when given, reads the completed steps."""
+        """Set the number of planned steps and reset the completed steps."""
         with self._lock:
             self._total = total
             self._completed = 0
             self._count = count
 
     def advance(self, steps: int = 1) -> None:
-        """Count `steps` more completed steps."""
+        """Add completed steps to the progress."""
         with self._lock:
             self._completed += steps
 
     def freeze(self) -> None:
-        """Keep the steps the shared count reports now, and stop reading it."""
+        """Fix the completed steps at the latest reading of the shared count."""
         completed, _ = self._progress()
         with self._lock:
             self._count = None
@@ -54,12 +54,12 @@ class ToolActivity:
         with self._lock:
             count, completed, total = self._count, self._completed, self._total
         if count is not None:
-            # A count shared with worker processes fails once their manager stops.
             with contextlib.suppress(OSError, EOFError):
                 completed = count()
         return completed, total
 
     def render(self) -> str:
+        """Prometheus exposition text of the operation, its engines and its progress."""
         with self._lock:
             engines = sorted(self._engines)
         completed, total = self._progress()
@@ -94,7 +94,7 @@ class ToolActivity:
 
 
 def listen_address(url: str, source: str = METRICS_URL_ENV) -> tuple[str, int]:
-    """Return the host and port in an `http://host:port` metrics URL that `source` names."""
+    """Host and port of a tool metrics URL."""
     try:
         parsed = urlsplit(url)
         port = parsed.port
@@ -124,7 +124,7 @@ class _Server6(_Server):
 
 @contextlib.contextmanager
 def serve_tool_metrics(activity: ToolActivity, url: str | None) -> Iterator[None]:
-    """Serve `activity` at `url`/metrics until the block exits; without `url`, serve nothing."""
+    """Serve the activity at /metrics on the URL while the block runs."""
     if not url:
         yield
         return
@@ -148,7 +148,6 @@ def serve_tool_metrics(activity: ToolActivity, url: str | None) -> Iterator[None
     try:
         server = (_Server6 if ":" in host else _Server)((host, port), Handler)
     except OSError as exc:
-        # The operation still runs; the dashboard then shows its engines as probing.
         print(f"tool metrics: cannot listen on {url}: {exc}", file=sys.stderr)
         yield
         return

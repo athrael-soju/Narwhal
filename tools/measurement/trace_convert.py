@@ -1,4 +1,4 @@
-"""Convert public LLM inference traces to `mooncake_trace` files for timestamped replay."""
+"""Conversion of public LLM inference traces to mooncake_trace files for timestamped replay."""
 
 from __future__ import annotations
 
@@ -13,8 +13,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+DESCRIPTION = (
+    "Convert a public LLM inference trace to a mooncake_trace file for timestamped replay and "
+    "print the conversion summary as JSON."
+)
+
 FORMATS = ("azure", "burstgpt", "mooncake")
-# Source column names of each CSV format: arrival time, input tokens, output tokens.
 COLUMNS = {
     "azure": ("TIMESTAMP", "ContextTokens", "GeneratedTokens"),
     "burstgpt": ("Timestamp", "Request tokens", "Response tokens"),
@@ -23,7 +27,7 @@ COLUMNS = {
 
 @dataclass(frozen=True, slots=True)
 class Arrival:
-    """One source request: its arrival in source seconds and its token counts."""
+    """One trace request with its arrival time, token lengths and optional hash IDs."""
 
     at_s: float
     input_length: int
@@ -33,7 +37,7 @@ class Arrival:
 
 @dataclass(frozen=True)
 class Conversion:
-    """What a conversion wrote and skipped."""
+    """Request counts and time spans of one converted trace."""
 
     requests: int
     skipped: int
@@ -41,12 +45,12 @@ class Conversion:
     replay_span_s: float
 
     def offered_rps(self) -> float | None:
-        """Return the mean arrival rate of the replay."""
+        """Mean offered rate of the replay in requests per second."""
         return mean_rate(self.requests, self.replay_span_s)
 
 
 def mean_rate(requests: int, span_s: float) -> float | None:
-    """Return arrival intervals per second over `span_s`, or None without an interval."""
+    """Mean request rate over a span, or None for fewer than two requests or an empty span."""
     if requests < 2 or span_s <= 0:
         return None
     return (requests - 1) / span_s
@@ -119,10 +123,7 @@ def _mooncake_rows(path: Path) -> Iterator[Arrival]:
 
 
 def read_arrivals(path: Path, kind: str) -> Iterator[Arrival]:
-    """Yield the requests of a source trace in file order.
-
-    Azure arrivals are seconds after the file's first row, so an earlier row is negative.
-    """
+    """Requests of a trace file in the Azure, BurstGPT or mooncake format."""
     if kind == "mooncake":
         return _mooncake_rows(path)
     if kind in COLUMNS:
@@ -137,13 +138,7 @@ def convert(
     duration_s: float | None = None,
     max_total_tokens: int | None = None,
 ) -> tuple[list[dict], Conversion]:
-    """Return the clipped, rebased and time-scaled `mooncake_trace` records.
-
-    The clip keeps requests that arrive from `start_s` to before `start_s + duration_s`
-    seconds after the earliest source request. The first kept request replays at 0, and
-    each gap is divided by `time_scale`, so the offered rate rises by that factor.
-    Requests whose input and output tokens together exceed `max_total_tokens` are skipped.
-    """
+    """Clip, filter and rescale arrivals into mooncake_trace records with a conversion summary."""
     if not (math.isfinite(time_scale) and time_scale > 0):
         raise ValueError("time scale must be finite and positive")
     if not (math.isfinite(start_s) and start_s >= 0):
@@ -160,8 +155,6 @@ def convert(
         offset = arrival.at_s - origin
         if offset < start_s or (duration_s is not None and offset >= start_s + duration_s):
             continue
-        # AIPerf needs at least one input token, and a request that produced no
-        # output tokens failed at the source.
         if (
             arrival.input_length < 1
             or arrival.output_length < 1
@@ -192,7 +185,7 @@ def convert(
 
 
 def write_trace(path: Path, records: list[dict]) -> None:
-    """Write `records` as a new owner-only JSONL file."""
+    """Write the records to a new owner-only JSONL file."""
     with open(
         path, "x", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)
     ) as stream:
@@ -201,27 +194,35 @@ def write_trace(path: Path, records: list[dict]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    """Convert one trace file and print the conversion summary as JSON."""
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("--format", required=True, choices=FORMATS, help="source trace format")
     parser.add_argument("--input", required=True, type=Path, help="source trace file")
-    parser.add_argument("--out", required=True, type=Path, help="new mooncake_trace JSONL file")
+    parser.add_argument(
+        "--out", required=True, type=Path, help="mooncake_trace JSONL file to write. Must not exist"
+    )
     parser.add_argument(
         "--time-scale",
         type=float,
         default=1.0,
-        help="factor that divides every arrival gap and multiplies the offered rate",
+        help="factor that divides every arrival gap and multiplies the offered rate "
+        "(default: %(default)s)",
     )
     parser.add_argument(
         "--start-s",
         type=float,
         default=0.0,
-        help="clip start, in source seconds after the earliest request",
+        help="clip start in source seconds after the earliest request (default: %(default)s)",
     )
-    parser.add_argument("--duration-s", type=float, help="clip length, in source seconds")
+    parser.add_argument(
+        "--duration-s",
+        type=float,
+        help="clip length in source seconds (default: to the end of the trace)",
+    )
     parser.add_argument(
         "--max-total-tokens",
         type=int,
-        help="skip requests whose input and output tokens together exceed this count",
+        help="highest sum of input and output tokens of a request. Requests above it are skipped",
     )
     args = parser.parse_args(argv)
     try:

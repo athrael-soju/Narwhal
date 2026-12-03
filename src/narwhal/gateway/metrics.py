@@ -1,4 +1,4 @@
-"""The endpoint picker's Prometheus metrics, and the plain HTTP listener that serves them."""
+"""Prometheus metrics of the endpoint picker."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ REQUEST_LIMIT = 8192
 
 
 def render(picker: Picker) -> str:
-    """Return the metrics in the Prometheus text format, every router and reason from zero."""
+    """Picker metrics in Prometheus exposition format."""
     picks, refusals, changes, held = picker.counts()
     lines = [
         *metric_lines(
@@ -29,7 +29,7 @@ def render(picker: Picker) -> str:
         ),
         *metric_lines(
             NO_ROUTER,
-            "Requests the endpoint picker answered with 503, by reason.",
+            "Requests the endpoint picker returned 503 for, by reason.",
             "counter",
             [({"reason": reason}, refusals.get(reason, 0)) for reason in REASONS],
         ),
@@ -58,7 +58,7 @@ def render(picker: Picker) -> str:
 def handler(
     body: Callable[[], str],
 ) -> Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]:
-    """Return a connection handler that answers `GET /metrics` with `body()` and 404 otherwise."""
+    """Connection handler that serves a body at GET /metrics."""
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -84,6 +84,7 @@ def handler(
 
 
 async def serve(picker: Picker, port: int, host: str | None = None) -> asyncio.Server:
+    """Start the metrics server of the picker."""
     return await asyncio.start_server(
         handler(lambda: render(picker)), host, port, limit=REQUEST_LIMIT
     )

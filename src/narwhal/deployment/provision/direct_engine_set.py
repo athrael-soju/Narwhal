@@ -1,4 +1,4 @@
-"""Turn a backend's direct start into the Helm chart's `directEngines` values."""
+"""Chart values and fleet entries of a set of engines started directly in Kubernetes."""
 
 from __future__ import annotations
 
@@ -22,7 +22,6 @@ _CPUS = re.compile(r"([1-9][0-9]*)")
 
 
 def _cpus(limit: Any) -> int:
-    """Whole CPUs of a limit such as 2 or "4". The engine runs one thread on each."""
     found = _CPUS.fullmatch(str(limit))
     if found is None:
         raise ValueError(f"give the CPU limit as whole CPUs, not {limit!r}")
@@ -45,7 +44,7 @@ def direct_values(
     service: str = "engines",
     state_claim: str = "narwhal-state",
 ) -> dict[str, Any]:
-    """Return the `directEngines` values of `count` engines of `backend`."""
+    """Chart values of a set of engines started directly from the engine binary."""
     if count < 2:
         raise ValueError("a disaggregated fleet needs at least two engines")
     start = load_backend(backend).direct_start()
@@ -85,7 +84,7 @@ def direct_values(
 
 
 def fleet_engines(values: Mapping[str, Any], cluster_domain: str = "cluster.local") -> list[dict]:
-    """Return the fleet file's engine entries for direct engines, with the first half prefill."""
+    """Fleet file entries of a direct engine set, with the first half of the engines on prefill."""
     count = values["count"]
     domain = f"{values['serviceName']}.{values['namespace']}.svc.{cluster_domain}"
     return [

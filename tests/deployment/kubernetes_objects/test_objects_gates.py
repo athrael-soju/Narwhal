@@ -1,4 +1,4 @@
-"""Test the gate Jobs and their input ConfigMaps."""
+"""Tests for the names, settings and Job documents of gates."""
 
 from __future__ import annotations
 
@@ -13,22 +13,22 @@ from .conftest import ENGINE_IMAGE, MODEL_VOLUME, UID
 
 
 def gate(kind: str = "preflight", **settings) -> objects.GateJob:
-    """Build a gate Job of `kind`."""
+    """Gate Job settings of a kind."""
     return objects.GateJob(f"{kind}-0", kind, ["true"], 600, "deploy/r/keep", **settings)
 
 
 def container(document: dict) -> dict:
-    """Find the gate container of a Job."""
+    """Container of a Job."""
     return document["spec"]["template"]["spec"]["containers"][0]
 
 
 def pod(document: dict) -> dict:
-    """Find the pod spec of a Job."""
+    """Pod specification of a Job."""
     return document["spec"]["template"]["spec"]
 
 
 def variables(document: dict) -> list[str]:
-    """List the variable names of the gate container."""
+    """Names of the environment variables of a Job."""
     return [item["name"] for item in container(document)["env"]]
 
 

@@ -1,3 +1,5 @@
+"""Prefill and decode legs of the KV handoff of one request."""
+
 from __future__ import annotations
 
 import asyncio
@@ -14,7 +16,7 @@ PrefillLeg = Callable[[dict[str, Any] | None], Awaitable[PrefillResult | None]]
 
 
 class HandoffLegs:
-    """One request's prefill and decode legs, run in the order the connector declares."""
+    """State of one request's handoff across its prefill and decode legs."""
 
     def __init__(self, kv: KvHandoff, producer: Mapping[str, Any] | None = None) -> None:
         self.kv = kv
@@ -22,13 +24,12 @@ class HandoffLegs:
         self.rendezvous = kv.rendezvous(producer or {})
         self.result: PrefillResult | None = None
         self.prefill_seconds: float | None = None
-        # The `time.monotonic()` at which the prefill leg returned.
         self.prefilled_at: float | None = None
-        # A concurrent prefill leg runs while the decode leg streams.
         self.task: asyncio.Task[PrefillResult | None] | None = None
         self._closed = False
 
     async def start(self, leg: PrefillLeg) -> HandoffLegs:
+        """Run the prefill leg, in the background for a concurrent connector."""
         started = time.monotonic()
 
         async def run() -> PrefillResult | None:
@@ -45,30 +46,35 @@ class HandoffLegs:
         return self
 
     def prefill_body(self, body: dict[str, Any], dialect: EngineDialect) -> dict[str, Any]:
+        """Request body of the prefill leg."""
         return prefill_leg(body, self.kv, dialect, self.rendezvous)
 
     def decode_body(self, body: dict[str, Any], *, url: str, endpoint: str) -> dict[str, Any]:
+        """Request body of the decode leg."""
         return self.kv.decode_body(
             body, result=self.result, rendezvous=self.rendezvous, url=url, endpoint=endpoint
         )
 
     def first_token_bound(self, limit: float | None) -> float | None:
+        """First-token time limit of the decode leg."""
         return self.kv.first_token_bound(limit)
 
     def close(self) -> None:
-        """Free what a staged connector exported for this handoff; later calls do nothing."""
+        """Discard the exported state of the handoff once."""
         if self._closed or self.result is None:
             return
         self._closed = True
         self.kv.discard(self.result)
 
     def failure(self) -> BaseException | None:
+        """Exception that ended the concurrent prefill leg, if any."""
         task = self.task
         if task is None or not task.done() or task.cancelled():
             return None
         return task.exception()
 
     async def settle(self, *, cancel: bool) -> BaseException | None:
+        """Wait for the concurrent prefill leg, or cancel it, and return its exception."""
         task = self.task
         if task is None:
             return None
@@ -80,15 +86,18 @@ class HandoffLegs:
 
     @property
     def descriptor_json(self) -> str:
+        """Handoff descriptor as JSON."""
         if self.result is not None:
             return self.result.descriptor_json
         return json.dumps(self.rendezvous or {}, sort_keys=True)
 
     @property
     def parameters(self) -> dict[str, Any]:
+        """Handoff parameters from the prefill result or the rendezvous."""
         return self.result.parameters() if self.result is not None else dict(self.rendezvous or {})
 
     def diagnostics(self) -> dict[str, Any]:
+        """Handoff parameters reported by the connector for diagnostics."""
         parameters = self.parameters
         return {name: parameters.get(name) for name in self.kv.diagnostics_fields}
 
@@ -99,6 +108,7 @@ def prefill_leg(
     dialect: EngineDialect,
     rendezvous: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """One-token, non-streaming request body of a prefill leg."""
     leg = kv.prefill_body({**body, "max_tokens": 1, "stream": False}, rendezvous)
     for name in dialect.prefill_incompatible:
         leg.pop(name, None)

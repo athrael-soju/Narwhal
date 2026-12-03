@@ -1,4 +1,4 @@
-"""Test the residency feed replay of buffered cache events."""
+"""Tests for the replay of cache events into a residency index."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ STORED = {
 
 @pytest.fixture
 def replay():
-    """Serve a fake engine replay socket and yield it with its endpoint."""
+    """Replay socket and its endpoint."""
     context = zmq.Context()
     router = context.socket(zmq.ROUTER)
     router.setsockopt(zmq.LINGER, 0)
@@ -33,7 +33,7 @@ def replay():
 
 
 def serve(router, *batches: bytes) -> int:
-    """Answer one replay request with batches and the end marker."""
+    """Answer one replay request with batches and return the sequence asked for."""
     assert router.poll(900)
     peer, _, start = router.recv_multipart()
     first = int.from_bytes(start, "big")
@@ -44,7 +44,7 @@ def serve(router, *batches: bytes) -> int:
 
 
 def run(index: ResidencyIndex, replay_endpoint: str | None, *batches: bytes, router=None) -> None:
-    """Run a feed through its replay and stop it."""
+    """Run a feed against a replay endpoint until it has replayed."""
     feed = ResidencyFeed(
         index, "tcp://127.0.0.1:1", replay_endpoint, decoder=VllmKvEvents(), replay_timeout_s=0.5
     )

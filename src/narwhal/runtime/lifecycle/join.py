@@ -1,3 +1,5 @@
+"""Validation and admission of a new engine into the membership."""
+
 from __future__ import annotations
 
 import asyncio
@@ -26,7 +28,7 @@ log = logging.getLogger("narwhal.lifecycle")
 
 @dataclass
 class JoinOutcome:
-    """The result of one join request."""
+    """Result of a join request: the generation, the checks and the refusal or failures."""
 
     iid: str
     joined: bool
@@ -37,6 +39,7 @@ class JoinOutcome:
 
     @property
     def error(self) -> str:
+        """Refusal or failures of the join as one message."""
         return self.refused or "; ".join(self.failures)
 
 
@@ -44,19 +47,18 @@ IID = re.compile(r"[A-Za-z0-9._-]+")
 
 
 def spec_problem(spec: EngineSpec) -> str:
-    """Return why `spec` is not a valid engine entry for a join, or ""."""
+    """Problem with the iid or the URLs of an engine entry, or an empty string."""
     if not IID.fullmatch(spec.iid):
         return "iid must be nonempty and hold only letters, digits, '.', '_' and '-'"
     for name, url in (("url", spec.url), ("attestation_url", spec.attestation_url)):
         parts = urlsplit(url)
-        # An empty attestation_url is refused later with its own reason.
         if (url or name == "url") and (parts.scheme not in ("http", "https") or not parts.hostname):
             return f"{name} must be an http or https URL with a host"
     return ""
 
 
 def join_refusal(router: NarwhalRouter, spec: EngineSpec) -> str:
-    """Return why the fleet cannot take `spec` now without contacting any engine, or ""."""
+    """Reason an engine cannot join the membership, or an empty string."""
     cfg = router.cfg
     if problem := spec_problem(spec):
         return problem
@@ -81,8 +83,7 @@ def join_refusal(router: NarwhalRouter, spec: EngineSpec) -> str:
 
 
 def _forget_candidate(router: NarwhalRouter, spec: EngineSpec) -> None:
-    """Drop what validating a refused candidate recorded."""
-    # A member that took this id during validation keeps its tables.
+    """Drop the router state kept for a candidate that did not join."""
     if spec.iid not in router.membership:
         for table in (router.sequence_limits, router.kv_leases, router.launches):
             table.pop(spec.iid, None)
@@ -95,7 +96,6 @@ def _forget_candidate(router: NarwhalRouter, spec: EngineSpec) -> None:
 async def _attestation_problem(
     router: NarwhalRouter, spec: EngineSpec, transport: httpx.AsyncBaseTransport | None
 ) -> str:
-    """Return why the candidate's attestation does not match the engine contract, or ""."""
     try:
         await read_generation(router.cfg, spec, transport=transport)
     except AttestationMismatch as exc:
@@ -111,10 +111,7 @@ async def join_engine(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> JoinOutcome:
-    """Validate `spec` out of placement and add it to a new generation when every check passes.
-
-    The caller holds `router.lifecycle.lock`.
-    """
+    """Validate a new engine and add it to the membership when every check passes."""
     manager = router.lifecycle
     current = router.membership
     counts = manager.membership_counts.joins
@@ -166,7 +163,6 @@ async def join_engine(
 
 
 def _failures(spec: EngineSpec, outcome: ValidationOutcome) -> list[str]:
-    """Return the candidate's failures, or every engine's when a peer failed."""
     return list(outcome.failures.get(spec.iid, [])) or [
         "; ".join(f"{iid}: {'; '.join(items)}" for iid, items in outcome.failures.items())
     ]
@@ -179,7 +175,6 @@ async def _validate_and_join(
     outcome: ValidationOutcome,
     transport: httpx.AsyncBaseTransport | None,
 ) -> bool:
-    """Run the join checks into `outcome` and apply the new generation when all pass."""
     if problem := await _attestation_problem(router, spec, transport):
         outcome.fail(spec.iid, problem)
         return False

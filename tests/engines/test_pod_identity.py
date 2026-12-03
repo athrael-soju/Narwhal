@@ -1,4 +1,4 @@
-"""Test the binding of an engine pod to its container and process."""
+"""Tests for the identity of an engine process in a Kubernetes pod."""
 
 from __future__ import annotations
 
@@ -28,13 +28,13 @@ from .conftest import DIGEST
 CID = "c" * 64
 IMAGE = f"registry/engine@{DIGEST}"
 BOOT = 1_700_000_000
-# BOOT is 2023-11-14T22:13:20Z, one second before STARTED_AT.
+# One second after BOOT.
 STARTED_AT = "2023-11-14T22:13:21Z"
 
 
 @pytest.fixture
 def proc(tmp_path, monkeypatch, records):
-    """Build a fake /proc and add processes to it."""
+    """Fake /proc directory with a function that adds a process."""
     (records / "boot-b1").write_text(str(BOOT))
     root = tmp_path / "proc"
     monkeypatch.setattr(pod_identity, "PROC", root)
@@ -49,7 +49,7 @@ def proc(tmp_path, monkeypatch, records):
 
 
 def pod(**status) -> dict:
-    """Build a running engine pod record with `status` fields replaced."""
+    """Pod object with a running engine container."""
     engine = {
         "name": "engine",
         "state": {"running": {"startedAt": STARTED_AT}},
@@ -72,7 +72,7 @@ def pod(**status) -> dict:
 
 @pytest.fixture
 def api(tmp_path, monkeypatch):
-    """Make the Kubernetes API answer pod reads with a pod or an error."""
+    """Mounted service account with a function that sets the reply of the Kubernetes API."""
     account = tmp_path / "account"
     account.mkdir()
     (account / "token").write_text("t\n")

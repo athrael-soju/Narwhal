@@ -1,16 +1,14 @@
-"""Router readiness, monitoring, engine lifecycle and membership metrics."""
+"""Metric lines for the router lease, monitoring failures, engine lifecycle and membership."""
 
 from __future__ import annotations
 
 from .exposition import metric_lines
 
-# The `/narwhal/state` `ha.role` values: the active router holds the lease, a standby shadows it,
-# and a fenced router can do neither.
 ROUTER_ROLES = ("active", "standby", "fenced")
 
 
 def render_runtime(state: dict) -> list[str]:
-    """Render router readiness and runtime status."""
+    """Metric lines for router readiness, the lease, monitoring failures and engine lifecycle."""
     out: list[str] = []
     ha = state.get("ha") or {}
     out += metric_lines(
@@ -131,7 +129,7 @@ def render_runtime(state: dict) -> list[str]:
 
 
 def render_membership(state: dict) -> list[str]:
-    """Render the membership generation and the join and leave outcomes since process start."""
+    """Metric lines for the membership generation and the engine joins and removals."""
     membership = state.get("membership") or {}
     out: list[str] = []
     out += metric_lines(
@@ -140,7 +138,6 @@ def render_membership(state: dict) -> list[str]:
         "gauge",
         [({}, membership.get("generation", 0))],
     )
-    # The state lists every outcome from startup; increase() skips a series' first sample.
     for kind, help_text in (
         ("joins", "Engine joins since router start, by outcome"),
         ("leaves", "Engine removals since router start, by outcome"),

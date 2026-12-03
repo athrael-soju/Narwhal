@@ -1,4 +1,4 @@
-"""Test the runtime check verdict and inputs."""
+"""Tests for the runtime check verdict, the cache binding and the check context."""
 
 from __future__ import annotations
 
@@ -60,13 +60,13 @@ def test_verdict_refuses_a_probe_output_that_differs_from_the_plan(old, new, pla
 
 @pytest.fixture
 def capture_plan(prepared):
-    """Prepare a container launch and load its plan."""
+    """Prepared launch directory and its plan."""
     run = prepared()
     return run, load(run)
 
 
 def capture_record(run, plan):
-    """Build a live cache layout record bound to the plan."""
+    """Cache capture record bound to a plan."""
     return {
         "image": plan["image"],
         "expected_packages": plan["expected_packages"],

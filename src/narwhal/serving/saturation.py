@@ -1,4 +1,4 @@
-"""Measure how late the router's event loop wakes and how long request sizing takes."""
+"""Router saturation checks on event loop lag and request sizing delay."""
 
 from __future__ import annotations
 
@@ -13,14 +13,12 @@ if TYPE_CHECKING:
 
 LAG_PROBE_S = 0.05
 SIZING_WINDOW_S = 2.0
-# Fewer sizing delays in the window leave the sizing signal at zero.
 SIZING_MIN_SAMPLES = 8
-# Delay at this share of the TTFT budget leaves admitted work unable to meet it.
 SATURATED_TTFT_SHARE = 0.25
 
 
 async def measure_loop_lag(router: NarwhalRouter) -> None:
-    """Record each probe's wake-up lateness in `router.loop_lag_s`."""
+    """Measure the event loop lag of the router every 50 ms."""
     loop = asyncio.get_running_loop()
     while True:
         started = loop.time()
@@ -29,18 +27,18 @@ async def measure_loop_lag(router: NarwhalRouter) -> None:
 
 
 def saturation_threshold(router: NarwhalRouter) -> float:
-    """Return the loop lag or median sizing delay at which ingress answers 429."""
+    """Delay in seconds at which the router counts as saturated."""
     return SATURATED_TTFT_SHARE * router.scheduler.slo.ttft_s
 
 
 def saturated(router: NarwhalRouter) -> bool:
-    """Return whether loop lag or recent request sizing takes a quarter of the TTFT budget."""
+    """Whether the event loop lag or the median sizing delay reached the threshold."""
     threshold = saturation_threshold(router)
     return router.loop_lag_s >= threshold or router.sizing_delays.median() >= threshold
 
 
 class RecentDelays:
-    """Keep delays observed within a trailing window, in arrival and sorted order."""
+    """Delays observed in a sliding time window, with their median."""
 
     def __init__(
         self, window_s: float, clock: Callable[[], float], *, min_samples: int = 1
@@ -50,7 +48,7 @@ class RecentDelays:
         self._sorted: list[float] = []
 
     def add(self, delay_s: float) -> None:
-        """Record one delay at the current time."""
+        """Record one delay."""
         self._rows.append((self._clock(), delay_s))
         insort(self._sorted, delay_s)
 
@@ -59,7 +57,7 @@ class RecentDelays:
         return len(self._rows)
 
     def median(self) -> float:
-        """Return the median delay inside the window, 0 below `min_samples` delays."""
+        """Median delay in the window, or 0.0 below the minimum sample count."""
         self._prune()
         count = len(self._sorted)
         if count < self.min_samples or count == 0:

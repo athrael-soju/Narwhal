@@ -1,4 +1,4 @@
-"""Request totals, admission, refusals, outcomes and SLO budget metrics."""
+"""Metric lines for request counts, admission, refusals, outcomes and SLO budgets."""
 
 from __future__ import annotations
 
@@ -25,10 +25,7 @@ _ADMISSION = ("rejected", "refused")
 
 @dataclass
 class AdoptedCounts:
-    """Counts that state handoffs added to this router process's own counts.
-
-    `/metrics` leaves them out, so each counter counts only what this process observed.
-    """
+    """Counts adopted from a router handoff and excluded from the counters of this process."""
 
     exported: Mapping[str, Collection[str]] = field(default_factory=dict)
     totals: Counter[str] = field(default_factory=Counter)
@@ -42,7 +39,7 @@ class AdoptedCounts:
         reasons_before: dict[str, Counter[str]],
         reasons_after: dict[str, Counter[str]],
     ) -> None:
-        """Record the change one handoff made to the totals and their reason counts."""
+        """Record the counts gained by restoring a handoff."""
         for name, value in after.items():
             self.totals[name] += value - before.get(name, 0)
         for terminal, counts in reasons_after.items():
@@ -51,7 +48,7 @@ class AdoptedCounts:
                 self.reasons[terminal][reason] += counts[reason] - previous[reason]
 
     def local(self, state: dict) -> dict:
-        """Return `state` with the adopted counts taken out."""
+        """Router state with the adopted counts subtracted from its counters."""
         out = dict(state)
         for name in _TOP_LEVEL:
             if name in out:
@@ -85,14 +82,13 @@ class AdoptedCounts:
 
 
 def _by_reason(state: dict, terminal: str, label: str) -> list:
-    """Return one sample per reason of a terminal outcome."""
     return [
         ({label: reason}, count) for reason, count in state["outcome_reasons"][terminal].items()
     ]
 
 
 def render_admission(state: dict) -> list[str]:
-    """Render request totals, queue occupancy and retry budgets."""
+    """Metric lines for request counts, attempts, admission, queues, engine seats and KV handoff."""
     out: list[str] = []
     out += metric_lines(
         "narwhal_contract_info",
@@ -149,7 +145,7 @@ def render_admission(state: dict) -> list[str]:
         ],
     )
     for field_name, help_text in (
-        ("http_retained", "Completion requests holding body, queue or response capacity"),
+        ("http_retained", "Completion requests that use body, queue or response capacity"),
         ("http_retained_limit", "Maximum retained completion HTTP requests"),
         ("http_retained_high_water", "Largest number of retained completion HTTP requests"),
         ("retry_credits", "Retry credits currently available"),
@@ -159,7 +155,7 @@ def render_admission(state: dict) -> list[str]:
         )
     admission = state.get("admission") or {}
     for name, field_name, help_text in (
-        ("admission_inflight", "inflight", "Requests holding an admission seat"),
+        ("admission_inflight", "inflight", "Requests with an admission seat"),
         (
             "admission_inflight_limit",
             "limit",
@@ -174,7 +170,7 @@ def render_admission(state: dict) -> list[str]:
         (
             "saturation_threshold_seconds",
             "saturation_threshold_s",
-            "Loop lag or sizing delay at which ingress answers a saturation 429",
+            "Loop lag or sizing delay at which ingress returns a saturation 429",
         ),
     ):
         out += metric_lines(f"narwhal_{name}", help_text, "gauge", [({}, admission[field_name])])
@@ -246,7 +242,7 @@ def render_admission(state: dict) -> list[str]:
 
 
 def render_refusals(state: dict) -> list[str]:
-    """Render admission refusal, rejection and invalid-request counters."""
+    """Metric lines for refused, rejected and invalid requests."""
     out: list[str] = []
     out += metric_lines(
         "narwhal_refused_total",
@@ -279,7 +275,7 @@ def render_refusals(state: dict) -> list[str]:
 
 
 def render_outcomes(state: dict) -> list[str]:
-    """Render request failures, cancellations and retained SLO outcomes."""
+    """Metric lines for failed, cancelled and unserved requests and the attainment evidence."""
     out: list[str] = []
     out += metric_lines(
         "narwhal_failed_total",
@@ -299,7 +295,6 @@ def render_outcomes(state: dict) -> list[str]:
         "counter",
         [({}, state.get("unserved", 0))],
     )
-    # Pruning expired outcome buckets can lower these totals.
     attainment = state.get("attainment") or {}
     out += metric_lines(
         "narwhal_attainment_evidence_covered_seconds",
@@ -315,7 +310,7 @@ def render_outcomes(state: dict) -> list[str]:
     )
     out += metric_lines(
         "narwhal_attainment_evidence_buckets",
-        "Time buckets currently holding SLO outcome diagnostics",
+        "Time buckets that currently have SLO outcome diagnostics",
         "gauge",
         [({}, attainment.get("buckets", 0))],
     )
@@ -333,7 +328,7 @@ def render_outcomes(state: dict) -> list[str]:
 
 
 def render_slo(state: dict) -> list[str]:
-    """Render the latency budgets that define histogram buckets and admission, with their origin."""
+    """Metric lines for the TTFT and TPOT budgets."""
     slo = state.get("slo") or {}
     origin = str(slo.get("origin") or "configured")
     return metric_lines(

@@ -103,6 +103,42 @@ Each package of `src/narwhal/` has its tests in `tests/<package>/`.
 - A test has 5 s to run, or 30 s when marked `slow`.
 - `make unit` enforces `fail_under` in `[tool.coverage.report]`.
 
+### Writing docstrings, comments and help text
+
+Each module and each public class, function and method has a docstring of one sentence on one line. Ruff refuses a public name without one in `src`, `tools` and `overrides`, and a module or class without one in `tests`. A test function has none, because its name states the behaviour.
+
+Say what the thing is for, and leave the arguments and the steps to the code.
+
+| Kind | Form | Example |
+| --- | --- | --- |
+| Module, class or record | Noun phrase | `"""Decode drift tracker with a health verdict for each engine."""` |
+| Function that acts | Starts with its verb | `"""Remove an engine from placement until it is readmitted."""` |
+| Function that returns a value | Names the value | `"""Engines on probation."""` |
+| Predicate | Starts with "Whether" | `"""Whether the placement price fits the budget of its phase."""` |
+| Test module | "Tests for" and the behaviour | `"""Tests for decode drift windows and health verdicts."""` |
+| Fixture | Names what it provides | `"""Fake clock at t=1000 s."""` |
+
+Write a comment only for what the code cannot say: a constraint from outside Narwhal, a reason the code does not show, or the meaning of a fixture value. When a better name can replace the comment, change the name.
+
+```python
+# coreutils timeout exits 124 when the limit expires and 137 after its KILL.
+```
+
+`make docs-generate` builds the CLI reference pages from the `--help` text, so the help text is documentation:
+
+- A command description starts with a verb, and its first sentence has at most 25 words.
+- An option's help is a noun phrase that names the value, in lower case with no final period. A flag's help starts with a verb.
+- A condition follows the value in its own sentence.
+
+```python
+action.add_argument(
+    "--engine-count",
+    type=int,
+    help="number of engines, from 2 to 8. Applies when demo writes the fleet file "
+    "(default: the template's count, 4)",
+)
+```
+
 ### Chart checks
 
 Run `make chart-check` after a change to any of these:
@@ -133,7 +169,7 @@ To count client errors through `deploy/ha/haproxy.cfg` across router takeovers, 
 
 The check writes `report.json`, the per-request rows and the HAProxy log to the `--out` directory. It exits 1 when a client request fails, apart from a request in flight on a killed router. It also exits 1 when both routers report ready at once.
 
-Fleet acceptance on GPU hosts follows [Deploying a fleet](docs/Deploy.md). Run the [monitoring stack](docs/deploy/07-Serve-and-Measure.md#starting-the-monitoring-stack) with `make observe` until the fleet stops, check the behaviour under test in the **Narwhal Orchestrator** dashboard, and keep screenshots of those panels with the private records.
+Fleet acceptance on GPU hosts follows [Deploying to SSH hosts](docs/deploy/ssh.md). Run the monitoring stack with `make observe` until the fleet stops, check the behaviour under test in the **Narwhal Orchestrator** dashboard, and keep screenshots of those panels with the private records.
 
 ### Documentation preview
 
@@ -163,7 +199,7 @@ Any documentation warning fails the build.
 
 ## Behaviour changes
 
-Add focused tests for serving and recovery changes, and validate process replacement and router failover on a deployed fleet with the [release drills](docs/operate/05-Release-Drills.md).
+Add focused tests for serving and recovery changes, and validate process replacement and router failover on a deployed fleet with the release drills.
 
 Put operator settings in `FleetConfig` and document them in `config/fleet.example.json`, keeping secret values in environment variables. `NARWHAL_FLEET` selects the fleet configuration.
 
@@ -185,7 +221,7 @@ To contribute a Narwhal dev template for a new small CUDA GPU, follow the checks
 | `docs/`        | Repository documentation and GitHub Pages source |
 | `deploy/`      | Optional deployment infrastructure               |
 | `tests/`       | Unit tests and shared fixtures                   |
-| `overrides/`   | MkDocs theme template and build hooks            |
+| `overrides/`   | Theme template of the documentation site         |
 
 ### Source responsibilities
 
@@ -555,7 +591,7 @@ Each module under `src/narwhal/` has a row here or in a table below, at a path r
 | `src/narwhal/observability/stack/start/readiness.py`    | Service, dashboard and target readiness          |
 | `src/narwhal/observability/stack/start/cli.py`          | Startup sequence and command                     |
 
-The [router benchmark](docs/measure/09-Router-Benchmark.md) runs `tools/measurement/router_benchmark/cli.py`:
+The router benchmark runs `tools/measurement/router_benchmark/cli.py`:
 
 | Module                                             | Contents                                                      |
 | -------------------------------------------------- | ------------------------------------------------------------- |
@@ -571,7 +607,7 @@ The [router benchmark](docs/measure/09-Router-Benchmark.md) runs `tools/measurem
 | `tools/measurement/router_benchmark/run.py`        | One run: engines, router, rate sweep and report               |
 | `tools/measurement/router_benchmark/cli.py`        | Options and command                                           |
 
-[`narwhal fleet`](docs/cli/Fleet.md) runs `src/narwhal/fleet/cli.py`:
+`narwhal fleet` runs `src/narwhal/fleet/cli.py`:
 
 | Module                          | Contents                                                                 |
 | ------------------------------- | ------------------------------------------------------------------------ |
@@ -596,9 +632,9 @@ Keep evaluation builders, deployment-specific datasets, experiment configuration
 | `narwhal fleet` action logs               | `fleet/actions.jsonl` in the run directory under `runs/`                                         |
 | Helm values files of a deployment         | The ignored `config/helm/` directory                                                             |
 
-A benchmark point's `summary.shareable.json` is the one evidence file meant for publication. [Benchmark evidence](docs/measure/06-Benchmark-Evidence.md) lists what it holds. It keeps `narwhal_revision`, `model_id`, `benchmark_client_version`, `engine_version`, `checkpoint_revision` and `gpu_shape` exactly as the plan supplies them, so review those labels for sensitive data before you publish the file.
+A benchmark point's `summary.shareable.json` is the one evidence file meant for publication. Benchmark evidence lists what it holds. It keeps `narwhal_revision`, `model_id`, `benchmark_client_version`, `engine_version`, `checkpoint_revision` and `gpu_shape` exactly as the plan supplies them, so review those labels for sensitive data before you publish the file.
 
-Site automation provides the hosts, their credentials and packages, the network configuration, and the staged checkpoint and engine image, as the [production boundary](docs/operate/01-Start-Routers.md#production-boundary) lists. The transfer fabric that it configures must pass [Qualify the transfer fabric](docs/deploy/04-Qualify-Fabric.md).
+Site automation provides the hosts, their credentials and packages, the network configuration, and the staged checkpoint and engine image, as the production boundary lists. The transfer fabric that it configures must pass Qualify the transfer fabric.
 
 ## Issues
 
@@ -696,7 +732,7 @@ Before the `publish` job creates the GitHub release, the same workflow publishes
     3. It attaches each image's SPDX SBOM from syft as a signed attestation.
     4. It attests each image's SLSA build provenance.
     5. It signs the manifest into `narwhal-release-manifest.json.sigstore.json` with `cosign sign-blob`.
-    6. It runs the `cosign verify` and `cosign verify-blob` of [Verifying a release](docs/deploy/Kubernetes.md#verifying-a-release).
+    6. It runs the `cosign verify` and `cosign verify-blob` of Verifying a release.
 
   Apart from `pypi`, `sign` is the only job that can request an OIDC token.
 - `attach` uploads the manifest and its bundle to the GitHub release. It skips an asset that is already there. It fails if the release holds a manifest with other bytes, because a fleet pins its SHA-256.
@@ -728,11 +764,10 @@ To check the images on another host, run `python3 tools/maintenance/release_dry_
 
 Edit the Markdown under `docs/` through a pull request. Add each public page to `nav` in `mkdocs.yml`.
 
-Some pages, chart files and layouts come from source files. After you change a source, run `make generate`, which regenerates all of them:
+Some chart files and layouts come from source files. After you change a source, run `make generate`, which regenerates all of them:
 
-- The stage tables in `docs/Deploy.md`, `docs/deploy/Kubernetes.md` and `docs/cli/Dev.md` come from `deploy_graph.py`, `kubernetes/graph.py` and `dev/graph.py`, through `tools/maintenance/stage_graph_doc.py`.
-- The chart's CRD, templates and dashboard, and the field tables in `docs/deploy/NarwhalFleet.md`, come from `SCHEMA` in `src/narwhal/deployment/spec/fleet_resource/schema.py`, through `tools/maintenance/crd_schema.py` and `tools/maintenance/fleet_reference_doc.py`.
-- The reference layouts in `deploy/layouts` are the fleet that `narwhal deploy init` writes for the SSH getting-started page's faked hosts. For each Kubernetes page, they hold the inputs the controller cannot default, with example values. `tools/maintenance/reference_layouts.py` defines and writes them.
+- The chart's CRD, templates and dashboard come from `SCHEMA` in `src/narwhal/deployment/spec/fleet_resource/schema.py`, through `tools/maintenance/crd_schema.py`.
+- The reference layouts in `deploy/layouts` are the fleet that `narwhal deploy init` writes for the faked hosts of the SSH quick start. For the Kubernetes quick start, they hold the inputs the controller cannot default, with example values. `tools/maintenance/reference_layouts.py` defines and writes them.
 
 The unit suite fails while a page, chart or layout differs from its source.
 

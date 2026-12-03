@@ -1,4 +1,4 @@
-"""Test `Runner.run` stage execution, records and failure handling."""
+"""Tests for runs of the stage graph: reruns, failures, concurrency, locks and recovery."""
 
 from __future__ import annotations
 
@@ -36,12 +36,12 @@ ALL = ("fetch", "start[h1]", "start[h2]", "check[h1]", "check[h2]", "report")
 
 
 def ran(result):
-    """Return the reasons for each decision that ran."""
+    """Reasons of each decision to run, by stage key."""
     return {decision.key: decision.reasons for decision in result.decisions if decision.ran}
 
 
 class Exited(RuntimeError):
-    """Stage failure carrying a failure context."""
+    """Failure of a host command that carries a context."""
 
     def __init__(self, context):
         super().__init__("host command failed")
@@ -301,7 +301,7 @@ def test_a_failed_stage_ends_the_run_with_its_record_and_recovery(
 
     assert raised.value.key == "check[h1]"
     assert entry["status"] == "failed"
-    assert entry["failure"]["recovery"] == "gates/02-Serve.md#checking"
+    assert entry["failure"]["recovery"] == "serve.md#checking"
     assert "check[h2]" not in run_record.read(run_dir)["stages"]
 
 
@@ -568,12 +568,12 @@ def test_run_refuses_a_recorded_owner_that_still_runs(make_runner, inputs, edit_
 
 
 def stale_owner():
-    """Identity of a runner on another host."""
+    """Lock owner on another host."""
     return {**run_record.owner(), "hostname": "elsewhere"}
 
 
 def interrupt(stage, **fields):
-    """Build a record change leaving `stage` running under a stale lock."""
+    """Record change that leaves a stage running under a stale lock."""
 
     def change(record):
         record["stages"][stage].update(status="running", ended_at=None, **fields)

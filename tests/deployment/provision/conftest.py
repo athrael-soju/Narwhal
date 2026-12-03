@@ -1,4 +1,4 @@
-"""Fixtures and fakes for the provision tests."""
+"""Fixtures for the provision tests: launch entries and a fake remote shell."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ RUNTIME = {
 
 
 def launch_entry(gpu_ids: list[str] | None = None, **changes: Any) -> dict[str, Any]:
-    """CUDA ucx_tcp launch record entry."""
+    """Valid launch entry of a CUDA engine over TCP, with the given changes."""
     entry = {
         "accelerator": "gpu-a",
         "gpu_ids": gpu_ids or ["0"],
@@ -40,12 +40,12 @@ def launch_entry(gpu_ids: list[str] | None = None, **changes: Any) -> dict[str, 
 
 
 def launch_document(**engines: dict[str, Any]) -> dict[str, Any]:
-    """Engine launch document for `engines`."""
+    """Launch config with the given engine entries."""
     return {"schema": "narwhal.engine-launch", "schema_version": 1, "engines": engines}
 
 
 class FakeShell:
-    """Recording fake shell for host operations and payloads."""
+    """Fake remote shell that records each call and gives canned replies."""
 
     def __init__(self, replies: dict[str, str] | None = None) -> None:
         self.replies = replies or {}
@@ -61,11 +61,12 @@ class FakeShell:
         payload: Path | None = None,
         reason: str | None = None,
     ) -> str:
+        """Record a call and return the reply for its operation."""
         self.calls.append((host.id, operation, payload.read_bytes() if payload else None))
         return self.replies.get(operation, "")
 
 
 @pytest.fixture
 def shell() -> FakeShell:
-    """Fake shell with empty replies."""
+    """Fake remote shell with no replies."""
     return FakeShell()

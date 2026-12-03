@@ -1,4 +1,4 @@
-"""Test the `narwhal config validate` and `narwhal config inspect` commands."""
+"""Tests for `narwhal config validate` and `narwhal config inspect`."""
 
 from __future__ import annotations
 

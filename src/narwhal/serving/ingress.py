@@ -1,4 +1,4 @@
-"""Bound retained HTTP requests before parsing and cancel work on disconnect."""
+"""ASGI middleware that admits completion requests and authenticates control requests."""
 
 from __future__ import annotations
 
@@ -24,12 +24,13 @@ if TYPE_CHECKING:
 LIFECYCLE = "narwhal.lifecycle"
 COMPLETION_PATHS = frozenset(("/v1/completions", "/v1/chat/completions"))
 READ_METHODS = frozenset(("GET", "HEAD", "OPTIONS"))
-# Bytes a control request's body may hold. The largest body, a join, takes well under 4 KiB.
 CONTROL_BODY_LIMIT = 64 * 1024
 
 
 class BodyTooLarge(Exception):
-    """The streamed request body exceeded the configured byte limit."""
+    """Request body over the byte limit."""
+
+    pass
 
 
 async def _overloaded(
@@ -40,7 +41,6 @@ async def _overloaded(
     receive: Receive,
     send: Send,
 ) -> None:
-    """Reject one request before its body is read."""
     response = overloaded_response(state, message, reason=reason)
     response.headers["x-request-id"] = state.rid
     async with asyncio.timeout(0):
@@ -48,13 +48,13 @@ async def _overloaded(
 
 
 class ServingIngress:
-    """Bound body readers, queued work and response writers as one retained pool."""
+    """Middleware that bounds completions in flight and requires the token on control routes."""
 
     def __init__(self, app: ASGIApp, router: NarwhalRouter, control_token: str = "") -> None:
         self.app, self.router, self.control_token = app, router, control_token
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Create one original owner before a completion endpoint reads its body."""
+        """Handle a request under the in-flight limit and the control token check."""
         if scope["type"] == "http" and scope["path"] not in COMPLETION_PATHS:
             if scope["method"] in READ_METHODS:
                 await self.app(scope, receive, send)
@@ -118,7 +118,6 @@ class ServingIngress:
             router.ingress_inflight -= 1
 
     async def _control(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Refuse a control request without the token before reading any of its body."""
         header = Headers(scope=scope).get("authorization")
         if not self.control_token or not authorized(header, self.control_token):
             await JSONResponse(
@@ -145,7 +144,7 @@ class ServingIngress:
 
 
 async def bounded_body(request: Request, limit: int) -> bytes:
-    """Read at most the configured bytes without trusting Content-Length."""
+    """Request body, read up to a byte limit."""
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > limit:
@@ -157,7 +156,7 @@ async def bounded_body(request: Request, limit: int) -> bytes:
 async def serve_connected(
     router: NarwhalRouter, request: Request, body: dict, headers: dict[str, str]
 ) -> Response:
-    """Watch disconnects after consuming the body and before ASGI sends the response."""
+    """Serve a completion and cancel it when the client disconnects before the response."""
 
     async def disconnected() -> None:
         while (await request.receive())["type"] != "http.disconnect":

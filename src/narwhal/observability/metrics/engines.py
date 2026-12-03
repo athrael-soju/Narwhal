@@ -1,4 +1,4 @@
-"""Engine role, pool, health and availability metrics."""
+"""Metric lines for engine roles, health, availability, load and request counts."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from .exposition import metric_lines
 
 
 def render_roles(state: dict) -> list[str]:
+    """Metric lines for the role of each engine."""
     out: list[str] = []
     out += metric_lines(
         "narwhal_instance_role",
@@ -32,7 +33,7 @@ def render_roles(state: dict) -> list[str]:
 
 
 def render_health(state: dict) -> list[str]:
-    """Render engine probation and drift-window metrics."""
+    """Metric lines for probation and the drift windows of each engine."""
     out: list[str] = []
     out += metric_lines(
         "narwhal_probation_instances",
@@ -69,11 +70,11 @@ def render_health(state: dict) -> list[str]:
 
 
 def render_availability(state: dict) -> list[str]:
-    """Render engine ejections, quarantines, breaker state and prefill-floor breaches."""
+    """Metric lines for ejections, quarantine, holds, the circuit breaker and the prefill floor."""
     out: list[str] = []
     out += metric_lines(
         "narwhal_ejected_instances",
-        "Instances the breaker currently holds out of scheduling and both loads",
+        "Instances the breaker currently keeps out of scheduling and both loads",
         "gauge",
         [({}, len(state.get("ejected", [])))],
     )
@@ -101,7 +102,6 @@ def render_availability(state: dict) -> list[str]:
         ],
     )
     breaker = state.get("breaker") or {}
-    # Counters start at 0 so `increase()` and `offset` comparisons see the first of each.
     members = sorted(breaker.get("failures") or {})
     out += _count_lines(
         breaker,
@@ -194,7 +194,7 @@ def _count_lines(
     *,
     zeros: Sequence[tuple[str, ...]] = (),
 ) -> list[str]:
-    """Render one counter family from the breaker's count rows."""
+    """Counter lines for one count table of the circuit breaker, with a zero for each given row."""
     counts: dict[tuple[str, ...], float | int] = dict.fromkeys(zeros, 0)
     for row in breaker.get(key, []):
         counts[tuple(str(row.get(label, "")) for label in labels)] = row.get("count", 0)
@@ -210,7 +210,7 @@ def _count_lines(
 
 
 def render_work(state: dict) -> list[str]:
-    """Render pool sizes, load and resident requests."""
+    """Metric lines for the size and load of each pool and the resident requests of each engine."""
     out: list[str] = []
     out += metric_lines(
         "narwhal_pool_instances",
@@ -238,7 +238,7 @@ def render_work(state: dict) -> list[str]:
 
 
 def render_requests(requests: Mapping[str, int]) -> list[str]:
-    """Render the requests the router has sent to each engine."""
+    """Metric lines for the requests sent to each engine."""
     return metric_lines(
         "narwhal_engine_requests_total",
         (

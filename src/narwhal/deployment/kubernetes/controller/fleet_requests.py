@@ -1,4 +1,4 @@
-"""Fleet requests: the `fleet-request` annotation, the routers' replies and the answers."""
+"""Controller side of fleet requests: status, drain, readmit and reset through the routers."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 
 def _nonce_of(value: object) -> tuple[str, str]:
-    """Return the nonce and verb of a fleet request that may be refused, or empty strings."""
+    """Nonce and verb of a request value, or empty strings without a valid nonce."""
     try:
         found = json.loads(str(value))
     except ValueError:
@@ -46,7 +46,7 @@ def _nonce_of(value: object) -> tuple[str, str]:
 
 
 class FleetRequests:
-    """Fleet requests: the `fleet-request` annotation, the routers' replies and the answers."""
+    """Fleet requests of the fleets and their answers in the fleet status."""
 
     def __init__(self, controller: Controller) -> None:
         self.controller = controller
@@ -57,13 +57,13 @@ class FleetRequests:
         self._fleet_running: str | None = None
 
     def forget(self, uid: str) -> None:
-        """Drop what this controller remembers of fleet `uid`'s requests."""
+        """Drop the time of the last request of a fleet."""
         self._fleet_last.pop(uid, None)
 
     def take_fleet_request(
         self, object_key: str, fleet: Mapping[str, Any], *, deleted: bool
     ) -> None:
-        """Queue the fleet's `narwhal fleet` request when its value is new."""
+        """Queue the fleet request of a fleet event, or refuse it while another request runs."""
         with self.controller.lock:
             if deleted:
                 self._fleet_pending.pop(object_key, None)
@@ -87,7 +87,7 @@ class FleetRequests:
         self._fleet_wake.set()
 
     def fleet_once(self) -> int:
-        """Run every queued fleet request, one at a time, and return how many were taken."""
+        """Serve the pending fleet requests and return the number taken."""
         if not self.controller.lease.valid():
             return 0
         with self.controller.lock:
@@ -111,7 +111,7 @@ class FleetRequests:
         return len(pending)
 
     def _fleet_request(self, fleet: Mapping[str, Any]) -> bool:
-        """Run the fleet's request in a router-check Job and answer it."""
+        """Run the fleet request of a fleet and return whether an answer was written."""
         uid = fleets.uid(fleet)
         value = ((fleet.get("metadata") or {}).get("annotations") or {}).get(FLEET_REQUEST)
         try:
@@ -130,7 +130,6 @@ class FleetRequests:
         answered = self.controller.fleet_answers.get(uid, (status or {}).get("fleetRequests") or [])
         found = [entry for entry in answered if entry.get("nonce") == request.nonce]
         if found and kubernetes_fleet.in_flight(found[0]):
-            # No request runs now, so the controller before this one took it and never answered.
             message = "the controller restarted while the request ran"
             if request.verb != "status":
                 message += (
@@ -175,7 +174,6 @@ class FleetRequests:
                 )
                 return True
             except (Interrupted, Cancelled) as exc:
-                # The Job ended unread (an API outage or a lost pod): the router may have acted.
                 message = f"the router-check Job was interrupted ({exc})"
                 if request.verb != "status":
                     message += (
@@ -211,7 +209,7 @@ class FleetRequests:
                 self._fleet_running = None
 
     def _fleet_answer(self, fleet: Mapping[str, Any], answer: dict[str, Any]) -> None:
-        """Name a fleet request's answer in `status.fleetRequests`, keeping the latest ones."""
+        """Write the answer to a fleet request to the fleet status."""
         uid = fleets.uid(fleet)
         with self.controller.status_lock:
             status = fleet.get("status") if isinstance(fleet.get("status"), dict) else {}
@@ -255,7 +253,7 @@ class FleetRequests:
             self.controller.written[uid] = dict(written.get("status") or {})
 
     def fleet_work(self, stop: threading.Event) -> None:
-        """Run fleet request passes until `stop` is set, retrying after a failed pass."""
+        """Serve fleet requests until stopped."""
         while not stop.is_set():
             self._fleet_wake.wait(controller_module.WORK_WAIT_SECONDS)
             try:

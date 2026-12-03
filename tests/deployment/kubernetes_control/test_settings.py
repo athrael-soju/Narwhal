@@ -1,4 +1,4 @@
-"""Test the controller settings and the state volume's NFS exports."""
+"""Tests for the validation and loading of the controller settings."""
 
 from __future__ import annotations
 

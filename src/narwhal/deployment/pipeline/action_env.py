@@ -1,4 +1,4 @@
-"""The variables a `narwhal deploy` action reads from the workstation and its fleet file."""
+"""Environment of a `narwhal deploy` action, built from its options and fleet file."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ DERIVED_ACTIONS = ("transfer-measure", "fabric", "shell", "tunnel")
 
 
 def followed_namespace(run: Path) -> str | None:
-    """Return the namespace of the fleet a Kubernetes run directory follows, or None."""
+    """Namespace of the Kubernetes fleet followed by a run directory, if recorded."""
     path = run / kubernetes_cli.FLEET_FILE
     try:
         found = json.loads(path.read_text())
@@ -31,10 +31,7 @@ def followed_namespace(run: Path) -> str | None:
 
 
 def environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[str, str] | None:
-    """Return the variables the action reads: the workstation's own and those the fleet file gives.
-
-    Return None after reporting every problem of the file.
-    """
+    """Environment of a deploy action, or None once invalid input is reported."""
     env = fleet_spec.workstation(environ)
     target = getattr(args, "target", "ssh")
     if args.action in ATTACH_ACTIONS and args.fleet is None:

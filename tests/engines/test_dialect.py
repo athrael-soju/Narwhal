@@ -1,4 +1,4 @@
-"""Test the default engine dialect and the engine metrics readers."""
+"""Tests for the tokenize requests of the default dialect and the engine metric readers."""
 
 from __future__ import annotations
 

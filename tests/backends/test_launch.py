@@ -1,4 +1,4 @@
-"""Test the serve arguments, engine environment and configuration files of each launcher."""
+"""Tests for the serving arguments, environment and limits of each launcher."""
 
 from __future__ import annotations
 
@@ -13,19 +13,23 @@ EVENTS = {"endpoint": "ipc:///tmp/events.sock", "replay_endpoint": "ipc:///tmp/r
 
 
 def launcher(name):
+    """Launcher of a backend."""
     return load(name).engine_launcher()
 
 
 def serve(name, runtime, *, kv_events=None, evict_peers=False, **record):
+    """Serving arguments and connector settings of a launcher for a runtime."""
     record = {"runtime": runtime, "tensor_parallel_size": 2, **record}
     return launcher(name).serve(record, **SERVE, kv_events=kv_events, evict_peers=evict_peers)
 
 
 def value(args, flag):
+    """Value that follows a flag in the arguments."""
     return args[args.index(flag) + 1]
 
 
 def values(args, expected):
+    """Value of each expected flag in the arguments."""
     return {flag: value(args, flag) for flag in expected}
 
 

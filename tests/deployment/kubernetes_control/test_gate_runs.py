@@ -1,4 +1,4 @@
-"""Test how gate Jobs start, get adopted, finish and return their files."""
+"""Tests for the creation, adoption, results and failures of gate Jobs."""
 
 from __future__ import annotations
 
@@ -29,18 +29,18 @@ GATE = jobs.Gate("preflight", "check", ["true"])
 
 @pytest.fixture
 def live(accessed):
-    """Live check context in the run directory of `accessed`."""
+    """Live context on the run directory of the accessed deployment."""
     return LiveContext(accessed.directory)
 
 
 @pytest.fixture
 def cluster(api):
-    """Cluster client over the fake API."""
+    """Cluster over the fake API."""
     return ApiCluster(api)  # type: ignore[arg-type]
 
 
 def job_document(deployment, name="gate-job", command=("true",)):
-    """Build the fleet's gate Job `name` running `command`."""
+    """Stamped preflight Job of the deployment."""
     gate = jobs.Gate("preflight", "check", list(command))
     job = deployment.gates.gate_job_at(gate, name, f"deploy/{name}", None)
     return jobs.stamp(kubernetes_objects.job(deployment.fleet(), job), None)
@@ -161,7 +161,7 @@ def test_create_job_raises_a_conflict_of_a_job_already_gone(deployment, api, clu
 
 
 def previous(names, uids=None):
-    """Build the record entry of an interrupted attempt with Jobs `names`."""
+    """Record entry of a previous preflight attempt with its Jobs."""
     return {
         "stage": "preflight",
         "instance": "",

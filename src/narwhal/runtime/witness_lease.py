@@ -1,3 +1,5 @@
+"""Router lease held on a narwhal-witness server."""
+
 from __future__ import annotations
 
 import json
@@ -28,10 +30,7 @@ log = logging.getLogger("narwhal.witness_lease")
 
 
 def check_url(url: str) -> str:
-    """Return the witness origin `url` names, without a trailing slash.
-
-    Raise `ValueError` for any other `url`.
-    """
+    """Witness URL without a trailing slash, rejected unless it is http://HOST:PORT."""
     address = urlsplit(url)
     try:
         port = address.port
@@ -50,7 +49,7 @@ def check_url(url: str) -> str:
 
 
 def check_settings(ttl_s: float, safety_margin_s: float) -> None:
-    """Refuse a timing the witness lease cannot fence on."""
+    """Reject a TTL or safety margin that a witness lease cannot use."""
     if not math.isfinite(ttl_s) or ttl_s <= 0:
         raise ValueError("a witness lease's ttl must be finite and positive")
     if not math.isfinite(safety_margin_s) or not 0 < safety_margin_s < ttl_s:
@@ -61,12 +60,12 @@ def check_settings(ttl_s: float, safety_margin_s: float) -> None:
 
 
 def _stamp_ceiling(started_at: float) -> float:
-    """Return the earliest time whose six-decimal stamp is not before `started_at`."""
+    """Witness start time rounded up to the microsecond precision of a request time."""
     return float(Decimal(started_at).quantize(Decimal("0.000001"), rounding=ROUND_CEILING))
 
 
 class _SignedBeforeStart(Exception):
-    """The witness's signed refusal of a request signed before it started."""
+    """Refusal of a request signed before the witness started."""
 
     def __init__(self, why: str, started_at: float) -> None:
         super().__init__(why)
@@ -74,9 +73,8 @@ class _SignedBeforeStart(Exception):
 
 
 class WitnessLease:
-    """Coordinate one active router through the lease `narwhal-witness` holds."""
+    """Router lease granted by a witness server over signed HTTP requests."""
 
-    # A standby may start the pair cold: every claim is decided at the one witness.
     cold_start = True
 
     def __init__(
@@ -110,31 +108,27 @@ class WitnessLease:
         self._owned = False
         self._valid_until = 0.0
         self._seen_epoch = 0
-        # The witness's last start, from its signed refusal: no request is signed before it.
         self._stamp_floor = 0.0
 
     def close(self) -> None:
+        """Close the HTTP connections to the witness."""
         self._client.close()
-
-    # The fence.
 
     @property
     def owned(self) -> bool:
-        """Return whether this process last claimed or renewed the lease."""
+        """Whether this router held the lease at its last claim or renewal."""
         return self._owned
 
     def valid(self) -> bool:
-        """Return whether this router may control the fleet now, on its monotonic clock."""
+        """Whether this router holds the lease and may still serve on it."""
         return self._owned and self._monotonic_clock() < self._valid_until
 
     def serving_delay(self) -> float:
-        """Return zero, since a granted claim is valid at once."""
+        """Seconds to wait after a claim before the router serves."""
         return 0.0
 
-    # Requests.
-
     def read(self) -> LeaseRecord | None:
-        """Read the lease. Its expiry is this router's estimate, on its own wall clock."""
+        """Lease record in the store, or None when the store holds no lease."""
         with self._lock:
             status, body = self._send("GET", "/lease", None)
             if status != 200:
@@ -145,12 +139,11 @@ class WitnessLease:
             now = self._wall_clock()
             remaining = view["remaining_s"]
             if view["hold_s"] > 0:
-                # A witness on its start hold grants nothing until the hold ends.
                 remaining = max(remaining, view["hold_s"])
             return LeaseRecord(view["epoch"], view["holder"], now + remaining, now)
 
     def claim(self) -> bool:
-        """Take the lease if it is free or expired at the witness, or keep this router's own."""
+        """Take the lease when it is free, expired or already held by this router."""
         with self._lock:
             body = {"holder": self.holder, "ttl_s": self.ttl_s, "after_epoch": self._seen_epoch}
             sent = self._monotonic_clock()
@@ -176,10 +169,7 @@ class WitnessLease:
             return True
 
     def renew(self) -> bool:
-        """Keep the lease, and return whether this router still holds it.
-
-        A renewal the witness does not answer returns True while the deadline lasts. The deadline
-        """
+        """Extend the lease held by this router."""
         with self._lock:
             if not self._live():
                 return False
@@ -203,7 +193,7 @@ class WitnessLease:
             return True
 
     def release(self) -> None:
-        """Free the lease after this router stopped controlling the fleet."""
+        """Give up the lease so that another router can claim it at once."""
         with self._lock:
             if not self._owned:
                 return
@@ -214,10 +204,7 @@ class WitnessLease:
             except LeaseError as exc:
                 log.warning("witness lease release failed: %s", exc)
 
-    # Helpers.
-
     def _live(self) -> bool:
-        """Whether the deadline still holds; past it this router no longer owns the lease."""
         if self._owned and self._monotonic_clock() < self._valid_until:
             return True
         self._owned = False
@@ -229,8 +216,6 @@ class WitnessLease:
         try:
             return self._send_once(method, path, body)
         except _SignedBeforeStart as refused:
-            # This clock runs behind the restarted witness's: sign from its start instead. A
-            # This clock runs behind the restarted witness's: sign from its start instead.
             if refused.started_at - self._wall_clock() > SIGNATURE_WINDOW_S:
                 raise LeaseError(
                     f"the witness at {self.url} refused the request: {refused}"
@@ -259,7 +244,6 @@ class WitnessLease:
             self._token, response.status_code, response.content, signed[NONCE_HEADER]
         )
         if not signature_matches(response.headers.get(SIGNATURE_HEADER), expected):
-            # Not the witness's answer to this request: a forgery, a replay or another token.
             raise LeaseError(
                 f"the answer from {self.url} carries no signature of this request under the "
                 "control token; give both routers and the witness the same NARWHAL_ROUTER_TOKEN"
@@ -288,7 +272,6 @@ class WitnessLease:
         return response.status_code, answer
 
     def _view(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Return the lease fields of a witness answer, checked, and record the epoch it names."""
         epoch, holder = body.get("epoch"), body.get("holder")
         remaining, hold = body.get("remaining_s"), body.get("hold_s")
         if not isinstance(epoch, int) or isinstance(epoch, bool) or epoch < 0:

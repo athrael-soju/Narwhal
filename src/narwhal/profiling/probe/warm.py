@@ -1,3 +1,5 @@
+"""Warm prefill probe and fit for prompts with a cached prefix."""
+
 from __future__ import annotations
 
 import math
@@ -16,7 +18,6 @@ from ..model import Profile
 from .engine import completion_body, count_tokens, make_prompt, prefix_cache_hits
 from .sweep import Sweep
 
-# Words a primer may add to end past its prefix's last full block.
 PRIMER_PAD_WORDS = 8
 
 
@@ -26,6 +27,7 @@ async def _complete(
     body: dict[str, Any],
     timeout_s: float | None,
 ) -> tuple[int, float]:
+    """Prompt tokens and elapsed time of a one-token completion."""
     start = time.monotonic()
     r = await client.post(f"{url}/v1/completions", json=body, timeout=timeout_s or 300.0)
     elapsed = time.monotonic() - start
@@ -63,18 +65,17 @@ async def probe_cached_prefill(
     max_model_len: int | None = None,
     block_tokens: int | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
+    """Warm and cold samples of each prefix and suffix case, and the reason for an early stop."""
     timeout = observation_timeout_s or 30.0
     exact = dialect.tokenize_path is not None
     samples: list[dict[str, Any]] = []
     for prefix_target in sweep.cached_prefix_lens:
         prefix, _ = await make_prompt(client, url, model, prefix_target, dialect, timeout_s=timeout)
-        # Boundary state exists only for a prompt that runs past a block boundary.
         primer = prefix + " context"
         if exact and block_tokens is not None:
             boundary = prefix_target // block_tokens * block_tokens
             for _ in range(PRIMER_PAD_WORDS):
                 count = await count_tokens(client, url, model, primer, dialect, timeout)
-                # With one-token blocks, every prompt past the prefix ends on a boundary.
                 if count > boundary and (block_tokens == 1 or count % block_tokens):
                     break
                 primer += " context"
@@ -164,6 +165,7 @@ async def probe_cached_prefill(
 def apply_cached_fit(
     profile: Profile, samples: list[dict[str, Any]]
 ) -> tuple[Profile, dict[str, Any]]:
+    """Profile with the warm prefill fit of the samples, and the fit evidence."""
     cases: dict[tuple[Any, Any], dict[str, list[float]]] = {}
     for sample in samples:
         case = cases.setdefault(

@@ -1,4 +1,4 @@
-"""Render router metrics in Prometheus text format."""
+"""Router metrics page assembled from every metric group."""
 
 from __future__ import annotations
 
@@ -32,10 +32,7 @@ def render(
     requests: Mapping[str, int] | None = None,
     adopted: AdoptedCounts | None = None,
 ) -> str:
-    """Render a `/narwhal/state` snapshot plus the latency histograms and request counts.
-
-    With `adopted`, the request counters leave out the totals a state handoff added.
-    """
+    """Exposition text of the router metrics for one state snapshot."""
     if adopted is not None:
         state = adopted.local(state)
     out: list[str] = []

@@ -1,4 +1,4 @@
-"""`narwhal-attest`: the attestation sidecar that serves one engine's identity and evidence."""
+"""Attestation sidecar of an engine, with its process, residency, metrics and HCA routes."""
 
 from __future__ import annotations
 
@@ -60,7 +60,7 @@ REPLAY_SOCKET = "replay.sock"
 
 @dataclass(frozen=True)
 class HcaPort:
-    """The RDMA device port that an engine sends its KV through, and the host it is on."""
+    """HCA port that an engine sends KV through."""
 
     device: str
     port: int
@@ -68,16 +68,14 @@ class HcaPort:
 
     @classmethod
     def parse(cls, value: str) -> HcaPort:
+        """HCA port parsed from DEVICE:PORT."""
         match = re.fullmatch(r"([A-Za-z0-9_.-]+):([1-9][0-9]{0,2})", value)
         if match is None:
             raise ValueError(f"an HCA port is DEVICE:PORT, such as mlx5_0:1, not {value!r}")
         return cls(match[1], int(match[2]))
 
     def counters(self) -> dict[str, Any]:
-        """Return the port's transmit counter, the host's boot ID and its name when it has one.
-
-        A port without the counter file sets `counter_missing`.
-        """
+        """Transmit counter reading of the port, with the error when the counter is unreadable."""
         boot_id = processes.boot_id(BOOT_ID)
         if not boot_id:
             raise ValueError(f"{BOOT_ID} is empty")
@@ -91,7 +89,6 @@ class HcaPort:
         except OSError as exc:
             error = f"{counter}: {exc}"
             if port.is_dir() and not (port / "counters").exists():
-                # No mount can show it: the sysfs of a host-network container is its node's.
                 error += (
                     f". The kernel shows port {self.port} of {self.device} here without its "
                     "counters, as it does to every network namespace but its initial one, such "
@@ -127,7 +124,7 @@ def build_app(
     evidence: Callable[[], dict[str, Any]] | None = None,
     metrics_path: str | None = None,
 ) -> FastAPI:
-    """Return the sidecar app."""
+    """Build the sidecar app bound to one engine process."""
     app = FastAPI(title="narwhal-engine-attestation")
     epoch = uuid4().hex
     identity_reader = reader or load_backend(DEFAULT_BACKEND).identity
@@ -280,7 +277,6 @@ def build_app(
 
 
 def _kubelet(pod: str | None) -> Callable[[], dict[str, int]] | None:
-    """Return the kubelet restart count of each container of `pod`, read from the pod status."""
     if pod is None:
         return None
     namespace, name = pod.split("/")
@@ -291,7 +287,7 @@ POD_WATCH_S = 1.0
 
 
 def watch_process(process: Callable[[], float]) -> None:
-    """Stop this sidecar once the engine process that `process` clocks has ended."""
+    """Stop the sidecar when the engine process ends."""
 
     def watch() -> None:
         while True:
@@ -306,17 +302,15 @@ def watch_process(process: Callable[[], float]) -> None:
     threading.Thread(target=watch, name="engine-process-watch", daemon=True).start()
 
 
-def main(
-    argv: list[str] | None = None,
-    *,
-    engine_headers: Mapping[str, str] | None = None,
-    evidence: Callable[[], dict[str, Any]] | None = None,
-) -> int:
-    """Run the sidecar."""
-    parser = argparse.ArgumentParser()
+def build_parser() -> argparse.ArgumentParser:
+    """Argument parser of the narwhal-attest command."""
+    parser = argparse.ArgumentParser(
+        description="Serve the attestation of one engine process, with its process start, cache "
+        "residency, HCA counter and metrics routes."
+    )
     add_version_argument(parser)
-    parser.add_argument("--document", required=True, help="attestation document JSON")
-    parser.add_argument("--engine-base", required=True, help="engine HTTP base URL")
+    parser.add_argument("--document", required=True, help="attestation document file")
+    parser.add_argument("--engine-base", required=True, help="base URL of the engine's HTTP API")
     parser.add_argument(
         "--backend",
         default=DEFAULT_BACKEND,
@@ -329,48 +323,67 @@ def main(
         "--timeout-s",
         type=float,
         default=5.0,
-        help="engine identity HTTP timeout in seconds (default: %(default)s)",
+        help="timeout in seconds of each HTTP read from the engine (default: %(default)s)",
     )
     parser.add_argument(
         "--engine-key-env",
         metavar="NAME",
-        help="environment variable holding the engine API key, sent as a bearer token on the "
-        "identity reads that need it",
+        help="environment variable that contains the engine API key. The sidecar sends the key "
+        "as a bearer token when it reads the identity and the metrics of an engine that "
+        "requires it",
     )
     parser.add_argument(
         "--kv-events",
         type=Path,
-        help="directory holding the engine's cache-event sockets. It enables residency routes",
+        help="directory of the engine's cache-event sockets, events.sock and replay.sock. The "
+        "residency routes respond only when it is set",
     )
-    parser.add_argument("--model", help="served model name; required with --kv-events")
+    parser.add_argument(
+        "--model",
+        help="served model name of the residency routes. Required with --kv-events",
+    )
     parser.add_argument(
         "--hca",
         metavar="DEVICE:PORT",
-        help="HCA port the engine sends KV through, even to engines on its own host. It "
-        "enables the HCA counter route",
+        help="HCA port that the engine sends KV through, such as mlx5_0:1. The HCA counter route "
+        "responds only when it is set",
     )
     parser.add_argument(
         "--hca-host",
-        help="the engine's host by name, such as its Kubernetes node. The HCA counter route "
-        "reports it, so that engines whose hosts share a kernel are told apart",
+        help="name of the engine's host, such as its Kubernetes node. The HCA counter route "
+        "reports it",
     )
     process_owner = parser.add_mutually_exclusive_group()
     process_owner.add_argument(
-        "--engine-container", help="engine container whose start time identifies the process"
+        "--engine-container",
+        help="engine container whose start time identifies the engine process",
     )
     process_owner.add_argument(
-        "--engine-pid", type=int, help="engine process ID whose start time identifies the process"
+        "--engine-pid",
+        type=int,
+        help="ID of the engine process whose start time identifies it",
     )
     process_owner.add_argument(
         "--engine-pod-container",
-        help="engine container of this pod, by runtime container ID. Its first process in the "
-        "shared process namespace identifies the engine. The sidecar exits once it ends",
+        help="runtime container ID of the engine container of this pod. The first process of "
+        "the container identifies the engine, and the sidecar exits when that process ends",
     )
     parser.add_argument(
         "--pod",
         metavar="NAMESPACE/NAME",
-        help="this engine pod, whose containers' kubelet restart counts /metrics exports",
+        help="engine pod whose container restart counts /metrics exports",
     )
+    return parser
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    engine_headers: Mapping[str, str] | None = None,
+    evidence: Callable[[], dict[str, Any]] | None = None,
+) -> int:
+    """Run the attestation sidecar of one engine."""
+    parser = build_parser()
     args = parser.parse_args(argv)
     if args.pod is not None and args.pod.count("/") != 1:
         parser.error("--pod must be NAMESPACE/NAME")

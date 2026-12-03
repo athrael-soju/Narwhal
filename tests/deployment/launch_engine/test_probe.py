@@ -1,4 +1,4 @@
-"""Test the live HTTP probe of a started engine."""
+"""Tests for the live engine probe and the probe command."""
 
 from __future__ import annotations
 
@@ -17,13 +17,12 @@ from .conftest import ENGINE_VERSION, IMAGE_ID, write_checked
 
 CID = "c" * 64
 STARTED_AT = "2026-01-01T00:00:00Z"
-# STARTED_AT in seconds since the epoch.
 STARTED_S = 1767225600.0
 
 
 @pytest.fixture
 def started_run(prepared, fp):
-    """Prepare a checked launch with a running container."""
+    """Checked launch directory with a recorded running container."""
     run = prepared()
     write_checked(run)
     (run / "container.id").write_text(CID + "\n")
@@ -39,7 +38,7 @@ def started_run(prepared, fp):
 
 
 def engine(**overrides):
-    """Serve vLLM engine routes, with per-route overrides."""
+    """Fake engine transport that passes every probe route unless overridden."""
     routes = {
         "/health": httpx.Response(200, text=""),
         "/version": httpx.Response(200, json={"version": ENGINE_VERSION}),

@@ -1,4 +1,4 @@
-"""Test deploy command rows, lines and refusals."""
+"""Tests for the result rows and printed lines of the deploy commands."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ RUN = "b" * 32
 
 
 def json_result(capsys, callback):
-    """Run `callback` inside a JSON `deploy` command and read the result."""
+    """JSON result printed by a deploy command that runs a callback."""
     command_results.invoke("deploy", ["--format", "json"], lambda argv: callback())
     return json.loads(capsys.readouterr().out)
 
@@ -86,7 +86,7 @@ def test_decision_rows_draw_the_plan_table_on_a_console():
 
 
 def stage_record():
-    """Record with a passed, a reused and a failed stage."""
+    """Run record with a passed stage, a reused stage and a failed stage."""
     base = {"attempt": 1, "failure": None, "reused": None}
     return {
         "stages": {
@@ -102,7 +102,10 @@ def stage_record():
                 "status": "failed",
                 "attempt": 2,
                 "directory": "stages/preflight/r1/attempt-2",
-                "failure": {"message": "budget exceeded", "recovery": "deploy/06-P.md#running"},
+                "failure": {
+                    "message": "budget exceeded",
+                    "recovery": "measure/preflight.md#run-preflight",
+                },
             },
         }
     }
@@ -114,7 +117,7 @@ def test_stage_rows_return_every_stage_and_the_stopped_ones(tmp_path, capsys):
     assert [row["stage"] for row in rows] == ["access[h1]", "profile", "preflight[r1]"]
     assert rows[1]["reused_from"] == RUN
     assert stopped == [rows[2]]
-    assert stopped[0]["recovery"].endswith("deploy/06-P/#running")
+    assert stopped[0]["recovery"].endswith("measure/preflight/#run-preflight")
     assert "preflight[r1]: failed, attempt 2" in capsys.readouterr().out
 
 
@@ -204,7 +207,7 @@ spec:
 
 @pytest.fixture
 def fleet_file(tmp_path):
-    """Write a fleet file with a fleet name and namespace."""
+    """Function that writes a fleet file with a fleet name and a namespace."""
 
     def write(name="second-fleet", namespace="team-a"):
         path = tmp_path / "narwhal-fleet.yaml"

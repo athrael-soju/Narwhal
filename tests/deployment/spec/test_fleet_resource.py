@@ -1,4 +1,4 @@
-"""Test the NarwhalFleet CRD, its digest, defaults and names."""
+"""Tests for the NarwhalFleet CRD, its schema defaults and its digest."""
 
 from __future__ import annotations
 

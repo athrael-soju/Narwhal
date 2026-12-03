@@ -1,4 +1,4 @@
-"""Test monitoring passes, the failure ledger, liveness and readmission."""
+"""Tests for the monitoring ledger, liveness sweeps, readmission and the monitoring pass."""
 
 from __future__ import annotations
 
@@ -11,17 +11,18 @@ from narwhal.runtime.monitoring import MonitoringLedger, monitor_once, readmit, 
 
 @pytest.fixture
 def events() -> list[dict]:
-    """Journal rows written by the ledger."""
+    """Journal events written by the ledger."""
     return []
 
 
 @pytest.fixture
 def ledger(events, clock) -> MonitoringLedger:
-    """Build a monitoring ledger on the manual clock."""
+    """Monitoring ledger on the fake clock that journals to the events list."""
     return MonitoringLedger(clock, on_event=events.append)
 
 
 def failed_pass(ledger: MonitoringLedger, stage: str, error: Exception, limit: int = 2) -> None:
+    """Run a monitoring pass in which one stage fails."""
     with ledger.stage(stage):
         raise error
     ledger.finish_pass(limit)
@@ -94,12 +95,13 @@ def test_event_loop_lag_keeps_its_high_water_mark(ledger):
 
 
 class Engines:
-    """Answer engine health probes and refuse silent engines."""
+    """Fake engines that answer health unless marked silent."""
 
     def __init__(self) -> None:
         self.silent: set[str] = set()
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        """Answer a health request, or refuse the connection of a silent engine."""
         if request.url.host in self.silent:
             raise httpx.ConnectError("refused", request=request)
         return httpx.Response(200, json={})
@@ -107,13 +109,13 @@ class Engines:
 
 @pytest.fixture
 def engines() -> Engines:
-    """Build the fake engine fleet."""
+    """Fake engines that all answer."""
     return Engines()
 
 
 @pytest.fixture
 def probed_router(make_router, write_profiles, engines, clock):
-    """Build a router on the manual clock and the fake engines."""
+    """Router with profiles whose engine calls reach the fake engines."""
     write_profiles(["p0", "d0", "d1"])
     return make_router(httpx.MockTransport(engines), clock=clock)
 

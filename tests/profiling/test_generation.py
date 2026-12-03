@@ -1,4 +1,4 @@
-"""Test process generation evidence and the generation checks on profiles."""
+"""Tests for reading engine generations and checking profiles against them."""
 
 from __future__ import annotations
 

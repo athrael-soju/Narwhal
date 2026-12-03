@@ -1,4 +1,4 @@
-"""Test `narwhal dev ask` against a launched fleet's router."""
+"""Tests for `narwhal dev ask`: one prompt, repeated requests and the request timings."""
 
 from __future__ import annotations
 
@@ -16,13 +16,13 @@ USAGE = {"choices": [], "usage": {"completion_tokens": 3}}
 
 
 def answered(body: dict) -> httpx.Response:
-    """Answer with three tokens and the request ID `r1`."""
+    """Streamed reply with a request ID, reasoning output and a token count."""
     chunks = stream(token("Tok"), {"choices": [{"delta": {"reasoning_content": "x"}}]}, token("yo"))
     return httpx.Response(200, headers={"x-request-id": "r1"}, content=chunks + stream(USAGE))
 
 
 def unnamed(body: dict) -> httpx.Response:
-    """Answer with one token."""
+    """Streamed reply without a request ID."""
     return httpx.Response(200, content=stream(token("a")))
 
 

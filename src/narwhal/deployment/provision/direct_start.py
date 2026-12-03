@@ -1,4 +1,4 @@
-"""Start a backend's engines as plain native processes, with no launch plan or attestation."""
+"""Backend contract for starting an engine binary directly and measuring its nominal figures."""
 
 from __future__ import annotations
 
@@ -11,13 +11,12 @@ from typing import Any
 
 import httpx
 
-# Seconds one measuring request may take.
 PROBE_TIMEOUT_S = 120.0
 
 
 @dataclass(frozen=True)
 class DirectEngine:
-    """One engine process of a fleet that shares a host."""
+    """Settings of one engine started directly from a binary."""
 
     model: Path
     served_name: str
@@ -31,6 +30,8 @@ class DirectEngine:
 
 @dataclass(frozen=True)
 class NominalFigures:
+    """Prefill and decode timings and capacity measured on one engine."""
+
     prefill_token_s: float
     token_interval_s: float
     kv_capacity_tokens: int
@@ -38,32 +39,39 @@ class NominalFigures:
 
 
 class DirectStart(ABC):
+    """Backend hooks for starting an engine binary directly and measuring it."""
+
     key_variable: str | None = None
 
     @abstractmethod
     def check(self, binary: Path, runtime: dict[str, Any]) -> str:
-        """Return the binary's version; raise ValueError when the runtime section refuses it."""
+        """Version reported by the engine binary."""
+        ...
 
     @abstractmethod
-    def command(self, binary: Path, engine: DirectEngine) -> list[str]: ...
+    def command(self, binary: Path, engine: DirectEngine) -> list[str]:
+        """Command line that starts the engine."""
+        ...
 
     def environment(
         self, binary: Path, inherited: Mapping[str, str] | None = None
     ) -> dict[str, str]:
-        """Return the variables the engine process needs in addition to `inherited`."""
+        """Environment variables needed by the engine binary."""
         return {}
 
     @abstractmethod
     def probe(self, served_name: str) -> tuple[str, dict[str, Any]]:
-        """Return the endpoint and body of a short request that measures an engine."""
+        """Endpoint path and request body of the measurement request."""
+        ...
 
     def probe_requests(self, runtime: dict[str, Any]) -> int:
-        """How many probe requests one engine serves at once when the fleet is measured."""
+        """Number of concurrent measurement requests sent to each engine."""
         return 1
 
     @abstractmethod
     def figures(self, reply: dict[str, Any], runtime: dict[str, Any]) -> NominalFigures:
-        """Return the engine's nominal profile figures from its reply to `probe`."""
+        """Nominal figures read from the reply to a measurement request."""
+        ...
 
 
 def measure(
@@ -72,7 +80,7 @@ def measure(
     runtime: dict,
     headers: Mapping[str, str] | None = None,
 ) -> dict[str, NominalFigures]:
-    """Each engine's figures with every engine serving its full number of requests."""
+    """Nominal figures of every engine in a fleet, measured with concurrent requests."""
     endpoint, body = start.probe(fleet["model"])
     each = start.probe_requests(runtime)
     if each < 1:

@@ -1,4 +1,4 @@
-"""Test engine drains, readmission, recovery, joins and leaves."""
+"""Tests for engine drains, restart waves, readmission, joins and leaves."""
 
 from __future__ import annotations
 
@@ -17,10 +17,12 @@ ALL = ["p0", "d0", "d1"]
 
 
 def actions(router) -> list[str]:
+    """Actions of the lifecycle events recorded by a router."""
     return [event["action"] for event in router.lifecycle.events]
 
 
 def passed(engines, start=2000.0) -> ValidationOutcome:
+    """Validation outcome in which every engine passed, with one process start."""
     outcome = ValidationOutcome()
     for iid in engines:
         outcome.starts[iid] = start
@@ -196,7 +198,7 @@ def test_check_readmission_refuses_an_engine_set_out_of_shape(router, engines, w
 
 @pytest.fixture
 def clocked_router(make_router, clock):
-    """Build a router on the manual monotonic clock."""
+    """Router on the fake clock."""
     return make_router(clock=clock)
 
 

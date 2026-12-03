@@ -1,4 +1,4 @@
-"""Fixtures for the runtime tests."""
+"""Fixtures for the runtime tests: clocks, routers, the engine contract and the witness."""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ from narwhal.runtime.witness import Gate, StateFile, Witness, respond
 from narwhal.serving.router.routing import NarwhalRouter
 from narwhal.types import Role
 
+# 64 hex digits, the shortest hex control token.
 TOKEN = "ab" * 32
-# A decode fit measured over 1 to 64 requests and 1 to 65536 KV tokens, within 5 % error.
 DECODE_FIT = {
     "decode_min_requests": 1,
     "decode_max_requests": 64,
@@ -50,39 +50,41 @@ ENGINES = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
 
 
 class Clock:
-    """Hold a time that a test moves with `advance`."""
+    """Fake clock, advanced by hand."""
 
     def __init__(self, now: float = 1000.0) -> None:
         self.now = now
 
     def __call__(self) -> float:
+        """Current time."""
         return self.now
 
     def advance(self, seconds: float) -> None:
+        """Move the clock forward."""
         self.now += seconds
 
 
 @pytest.fixture
 def clock() -> Clock:
-    """Manual monotonic clock."""
+    """Fake monotonic clock at t=1000 s."""
     return Clock()
 
 
 @pytest.fixture
 def wall() -> Clock:
-    """Manual wall clock, in Unix seconds."""
+    """Fake wall clock at Unix time 1 700 000 000."""
     return Clock(1_700_000_000.0)
 
 
 @pytest.fixture
 def token() -> str:
-    """Control token for the tests."""
+    """Valid router control token."""
     return TOKEN
 
 
 @pytest.fixture
 def write_profiles(tmp_path) -> Callable[[list[str]], None]:
-    """Write profiles for the given engines."""
+    """Write a nominal profile for each named engine to the profile store."""
 
     def write(engines: list[str]) -> None:
         store = ProfileStore(tmp_path / "profiles.json", load=False)
@@ -94,7 +96,7 @@ def write_profiles(tmp_path) -> Callable[[list[str]], None]:
 
 @pytest.fixture
 def make_config(tmp_path) -> Callable[..., FleetConfig]:
-    """Build a fleet config of one prefill and two decode engines."""
+    """Make a fleet configuration of one prefill and two decode engines."""
 
     def make(**overrides) -> FleetConfig:
         engines = [EngineSpec(iid, f"http://{iid}:8000", role=role) for iid, role in ENGINES]
@@ -110,7 +112,7 @@ def make_config(tmp_path) -> Callable[..., FleetConfig]:
 
 @pytest.fixture
 def make_router(make_config, tmp_path) -> Callable[..., NarwhalRouter]:
-    """Build routers over the test fleet."""
+    """Make a router of the three-engine fleet."""
 
     def make(
         transport: httpx.AsyncBaseTransport | None = None,
@@ -125,49 +127,49 @@ def make_router(make_config, tmp_path) -> Callable[..., NarwhalRouter]:
 
 @pytest.fixture
 def router(make_router) -> NarwhalRouter:
-    """Build a router in control of the test fleet."""
+    """Router of the three-engine fleet."""
     return make_router()
 
 
 @pytest.fixture
 def contract() -> EngineContract:
-    """Engine contract with every attested field set."""
+    """Complete engine contract."""
     return CONTRACT
 
 
 @pytest.fixture
 def replacement(make_router) -> NarwhalRouter:
-    """Build a second router that receives a handoff."""
+    """Second router of the same fleet, to take a handoff."""
     return make_router()
 
 
 @pytest.fixture
 def wave_router(make_router) -> NarwhalRouter:
-    """Build a router under the whole-wave restart policy."""
+    """Router under the whole-wave restart policy."""
     return make_router(engine_restart_policy="whole_wave")
 
 
 @pytest.fixture
 def contract_router(make_router, contract) -> NarwhalRouter:
-    """Build a router with an engine contract and a two-decode floor."""
+    """Router with an engine contract and a minimum of two decode engines."""
     return make_router(engine_contract=contract, min_decode=2)
 
 
 @pytest.fixture
 def lease_path(tmp_path) -> Path:
-    """Shared lease file in `tmp_path`."""
+    """Path of the lease file in the test directory."""
     return tmp_path / "router.lease"
 
 
 @pytest.fixture
 def witness_state(tmp_path) -> StateFile:
-    """Witness state file in `tmp_path`."""
+    """Witness state file in the test directory, not yet written."""
     return StateFile(tmp_path / "witness" / "lease.json")
 
 
 @pytest.fixture
 def make_witness(witness_state, clock, wall) -> Callable[..., Witness]:
-    """Build witnesses on the manual clocks."""
+    """Make a witness on the fake clocks."""
 
     def make(state: StateFile = witness_state, **options) -> Witness:
         return Witness(state, clock=clock, wall_clock=wall, **options)
@@ -177,7 +179,7 @@ def make_witness(witness_state, clock, wall) -> Callable[..., Witness]:
 
 @pytest.fixture
 def witness(make_witness, witness_state) -> Witness:
-    """Build a witness with a free lease at epoch 4."""
+    """Witness that starts from a stored free lease at epoch 4."""
     witness_state.path.parent.mkdir()
     witness_state.save({"epoch": 4, "holder": "", "ttl_s": 0.0, "released": True})
     return make_witness()
@@ -185,7 +187,7 @@ def witness(make_witness, witness_state) -> Witness:
 
 @pytest.fixture
 def witness_transport() -> Callable[[Witness, Gate], httpx.MockTransport]:
-    """Serve a witness's lease routes in process."""
+    """Make an HTTP transport that answers from a witness through its gate."""
 
     def make(witness: Witness, gate: Gate) -> httpx.MockTransport:
         def answer(request: httpx.Request) -> httpx.Response:

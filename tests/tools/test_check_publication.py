@@ -1,4 +1,4 @@
-"""Test the Git index scan behind `make publication`."""
+"""Tests for the check that keeps private files and key material out of the git index."""
 
 from __future__ import annotations
 
@@ -8,14 +8,14 @@ import pytest
 
 from tools.maintenance.check_publication import main, private_path
 
-# The publication check refuses this file if it holds the marker in one piece.
+# Split so that this file passes the publication check.
 MARKER = b"OPENSSH PRIVATE " + b"KEY"
 KEY = b"-----BEGIN " + MARKER + b"-----\nkey-body-secret\n-----END " + MARKER + b"-----\n"
 
 
 @pytest.fixture
 def index(fp, tmp_path):
-    """Answer the scan's git commands for a given index."""
+    """Function that fakes a git index with the given entries."""
 
     def stage(
         entries: dict[str, bytes],

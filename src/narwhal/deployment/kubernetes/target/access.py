@@ -1,4 +1,4 @@
-"""The access and model stages: cluster permissions, image pulls and the model volume."""
+"""Access and model stages of the Kubernetes target."""
 
 from __future__ import annotations
 
@@ -37,13 +37,13 @@ if TYPE_CHECKING:
 
 
 class Access:
-    """The access and model stages: cluster permissions, image pulls and the model volume."""
+    """Stages that check the cluster access and fetch the checkpoint."""
 
     def __init__(self, deployment: KubernetesDeployment) -> None:
         self.deployment = deployment
 
     def access(self, context: StageContext) -> None:
-        """Check the namespace holds the fleet and each engine's node offers the pods' resources."""
+        """Check the fleet and its engine nodes and record the node inventory."""
         cluster = self.deployment.cluster(context)
         problems = []
         found = cluster.get(kubernetes_target.FLEET, fleet_resource.NAME)
@@ -96,7 +96,6 @@ class Access:
                 problems.append(f"node {name} of {role} offers no {resource}")
             if rdma and not str(allocatable.get(rdma, "0")).strip("0"):
                 problems.append(f"node {name} of {role} offers no {rdma}")
-            # Condition taints pass: a lost node makes the stages that run there wait.
             taints = [
                 taint
                 for taint in topology.untolerated(node, [resource, rdma], tolerated)
@@ -158,7 +157,7 @@ class Access:
             )
 
     def model(self, context: StageContext) -> None:
-        """Fetch the checkpoint into the model volume with one model Job."""
+        """Fetch the checkpoint into the model volume with model-fetch Jobs."""
         found = model_source(self.deployment.env)
         assert found is not None
         volume = json.loads(self.deployment.env[MODEL_VOLUME])

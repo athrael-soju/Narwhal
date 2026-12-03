@@ -1,7 +1,4 @@
-"""Stage a checkpoint tree in a model directory, with the Python standard library only.
-
-The `model` stage runs this source on each host with `python3 -c`, before Narwhal is installed.
-"""
+"""Host script that stages a checkpoint tree in the model directory."""
 
 from __future__ import annotations
 
@@ -21,26 +18,24 @@ from pathlib import Path, PurePosixPath
 from typing import IO, Any
 
 MARKER = ".cache/huggingface/narwhal-staged.json"
-# The prefix of a failure line, as every host script of `narwhal deploy` writes it.
 FAILURE = "narwhal-host: "
 _PART = re.compile(r"\.(?P<name>.+)\.narwhal-(?:old-)?[0-9a-f]{32}")
 _CHUNK = 8 * 1024 * 1024
 
 
 def load_checkpoint(source: str) -> types.ModuleType:
-    """`checkpoint.py` as a module, from its source, without running its `main`."""
+    """Checkpoint module built from the source sent in the request."""
     module = types.ModuleType("narwhal_checkpoint")
     exec(compile(source, "checkpoint.py", "exec"), module.__dict__)
     return module
 
 
 def _excluded(relative: PurePosixPath) -> bool:
-    """Return whether the tree digest leaves `relative` out: the cache metadata of `hf download`."""
     return relative.parts[:2] == (".cache", "huggingface")
 
 
 def safe_name(name: str) -> PurePosixPath:
-    """Return a tree entry's relative path, refusing an absolute path, `..`, `.` or empty parts."""
+    """Validated relative path of a tree entry."""
     path = PurePosixPath(name)
     if (
         not name
@@ -54,7 +49,7 @@ def safe_name(name: str) -> PurePosixPath:
 
 
 def staged(checkpoint: Any, root: Path, expected: str) -> str | None:
-    """Return the file status fingerprint of `root` if it holds the tree with digest `expected`."""
+    """Status digest of a model directory that already holds the expected tree."""
     if root.is_symlink() or not (root / "config.json").is_file():
         return None
     try:
@@ -91,7 +86,7 @@ def _mark(root: Path, tree: str, status: str) -> None:
 
 @contextmanager
 def locked(target: Path) -> Iterator[None]:
-    """Hold the lock of model directory `target`, which a POSIX lock keeps over NFS too."""
+    """Hold the exclusive lock of a model directory."""
     target.parent.mkdir(parents=True, exist_ok=True)
     lock = target.parent / f".{target.name}.narwhal-lock"
     fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -103,7 +98,6 @@ def locked(target: Path) -> Iterator[None]:
 
 
 def _clear(target: Path) -> None:
-    """Remove what an interrupted stage of `target` left beside it."""
     for path in target.parent.iterdir():
         found = _PART.fullmatch(path.name)
         if found and found["name"] == target.name and path.is_dir() and not path.is_symlink():
@@ -136,7 +130,6 @@ def _write(path: Path, source: IO[bytes], size: int | None = None) -> None:
 
 
 def _extract(stream: IO[bytes], into: Path) -> None:
-    """Write the regular files of a tar stream under `into`, refusing any other entry."""
     with tarfile.open(fileobj=stream, mode="r|") as tar:
         for member in tar:
             relative = safe_name(member.name.removeprefix("./").rstrip("/"))
@@ -151,7 +144,6 @@ def _extract(stream: IO[bytes], into: Path) -> None:
 
 
 def _copy(source: Path, into: Path) -> None:
-    """Copy the regular files under `source` into `into`, refusing a link or special file."""
     if not source.is_dir() or source.is_symlink():
         raise ValueError(f"the source {source} is not a directory")
     for path in sorted(source.rglob("*")):
@@ -169,7 +161,6 @@ def _copy(source: Path, into: Path) -> None:
 
 
 def _replace(temporary: Path, target: Path) -> None:
-    """Put the tree in `temporary` at `target`, so `target` holds one whole tree throughout."""
     old = target.parent / f".{target.name}.narwhal-old-{uuid.uuid4().hex}"
     if target.exists():
         os.rename(target, old)
@@ -191,10 +182,7 @@ def stage(
     stream: IO[bytes] | None = None,
     source: Path | None = None,
 ) -> dict[str, str]:
-    """Stage the tree from `stream`, a tar, or from directory `source` at `target`.
-
-    A tree whose digest differs is removed and refused.
-    """
+    """Stage a checkpoint tree in the model directory from a tar stream or a source directory."""
     _check_target(target)
     with locked(target):
         _clear(target)
@@ -225,10 +213,7 @@ def stage(
 
 
 def promote(checkpoint: Any, tree: Path, manifest: dict[str, Any], root: Path) -> str:
-    """Make `root` hold exactly the files of `tree`, whose `manifest` matched, and mark it.
-
-    `root` is a mount point, so the function links or copies files in place instead of renaming.
-    """
+    """Make a mounted root hold exactly the fetched tree and return its status digest."""
     wanted = [str(row["path"]) for row in manifest["files"]]
     scratch = root / ".cache" / "huggingface"
     scratch.mkdir(parents=True, exist_ok=True)
@@ -277,7 +262,7 @@ def promote(checkpoint: Any, tree: Path, manifest: dict[str, Any], root: Path) -
 
 
 def status(checkpoint: Any, target: Path) -> str | None:
-    """Return the status fingerprint of the tree at `target`, or None when it holds none."""
+    """Status digest of the checkpoint in a directory."""
     try:
         return str(checkpoint.checkpoint_status(target))
     except (OSError, ValueError):
@@ -285,6 +270,7 @@ def status(checkpoint: Any, target: Path) -> str | None:
 
 
 def main() -> int:
+    """Answer one model request read from standard input."""
     stdin = sys.stdin.buffer
     try:
         request = json.loads(stdin.readline())

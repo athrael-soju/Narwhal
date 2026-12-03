@@ -1,4 +1,4 @@
-"""Test engine trust and the engine key of a tool run."""
+"""Tests for the process checks that guard the engine key."""
 
 from __future__ import annotations
 
@@ -21,16 +21,17 @@ URL = "http://e0:8000"
 
 
 class Connection:
-    """Record the close of a checked connection."""
+    """Fake connection that records its close."""
 
     closed = False
 
     async def aclose(self) -> None:
+        """Record the close."""
         self.closed = True
 
 
 def reader(*starts: float):
-    """Read each of `starts` in turn as the engine process start."""
+    """Process start reader that returns each start in turn."""
     pending = list(starts)
 
     async def read(url: str) -> float:

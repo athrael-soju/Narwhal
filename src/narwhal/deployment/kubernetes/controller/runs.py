@@ -1,4 +1,4 @@
-"""The run directories the controller keeps in its state volume."""
+"""Run directories of the fleets on the state volume."""
 
 from __future__ import annotations
 
@@ -20,12 +20,12 @@ RUNS = "runs"
 
 
 def run_directory(state: Path, namespace: str, uid: str) -> Path:
-    """Return the run directory of fleet `uid` in `namespace`."""
+    """Run directory of a fleet on the state volume."""
     return state / RUNS / namespace / uid
 
 
 def read_record(directory: Path) -> dict[str, Any] | None:
-    """Return the run record in `directory`, or None when it is missing or unreadable."""
+    """Run record of a directory, or None when it is absent or unreadable."""
     try:
         return run_record.read(directory) if (directory / run_record.RECORD).is_file() else None
     except (OSError, ValueError) as exc:
@@ -34,10 +34,7 @@ def read_record(directory: Path) -> dict[str, Any] | None:
 
 
 def read_private(path: Path) -> dict[str, Any] | None:
-    """Return a JSON object from a regular file this user owns, or None.
-
-    A symbolic link is never followed.
-    """
+    """JSON object of a regular file owned by this user, or None."""
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except FileNotFoundError:
@@ -66,10 +63,7 @@ _UID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 def prune_runs(
     state: Path, namespace: str, keep: str, retain: int, source: str | None = None
 ) -> list[str]:
-    """Delete all but the newest `retain` run directories of the namespace and return the uids kept.
-
-    The uids come newest first.
-    """
+    """Delete the oldest run directories of earlier fleets and return the UIDs kept."""
     parent = state / RUNS / namespace
     found = []
     for path in parent.iterdir() if parent.is_dir() else ():
@@ -99,13 +93,13 @@ def _prune_work_tree(tree: Path) -> None:
 
 
 def write_private(directory: Path, name: str, document: Mapping[str, Any]) -> None:
-    """Replace one of the controller's files in a checked run directory, atomically."""
+    """Write a JSON document into a checked run directory."""
     check_directory(directory)
     stages.write_evidence(directory / name, dict(document))
 
 
 def private_dirs(path: Path) -> None:
-    """Make `path` and its missing parents, each at mode 0700."""
+    """Create the missing directories of a path with mode 0700."""
     missing = []
     while not path.exists():
         missing.append(path)

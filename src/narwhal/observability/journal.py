@@ -1,4 +1,4 @@
-"""JSONL request journal."""
+"""JSON Lines journal of a process run."""
 
 from __future__ import annotations
 
@@ -15,10 +15,7 @@ from ..provenance import stamp_line
 
 @dataclass
 class RunJournal:
-    """Append completed requests to a JSONL journal under a per-process run ID.
-
-    `extra` adds run metadata to the provenance row and must be set before `open`.
-    """
+    """Journal file with the journal schema and the run ID on each row."""
 
     path: Path
     _fh: Any = None
@@ -30,21 +27,20 @@ class RunJournal:
         self.run = self.run or f"{int(self.started)}-{uuid.uuid4().hex[:8]}"
 
     def open(self) -> None:
-        """Open the journal and append a provenance row."""
+        """Open the journal for appending and write the metadata row."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._fh = self.path.open("a", buffering=1)
-        # Appended journals retain one provenance row per writer.
         self._fh.write(stamp_line(self.extra, contract=JOURNAL))
 
     def write(self, row: dict[str, Any]) -> None:
-        """Append a request row tagged with this process's run ID."""
+        """Append one row to the open journal."""
         if self._fh is not None:
             spec = writer_contract(JOURNAL, row)
             line = {"schema": spec.schema, "schema_version": spec.current, "run": self.run, **row}
             self._fh.write(json.dumps(line) + "\n")
 
     def close(self) -> None:
-        """Close the journal if open."""
+        """Close the journal file."""
         if self._fh is not None:
             self._fh.close()
             self._fh = None

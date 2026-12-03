@@ -1,4 +1,4 @@
-"""Test the engine scrape targets on `/narwhal/targets`."""
+"""Tests for the scrape targets of the engines."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from narwhal.observability.targets import scrape_targets
 
 
 def fleet(backend: str, key_env: str = "", *engines: EngineSpec) -> FleetConfig:
-    """Build a fleet config for a backend and its engines."""
+    """Fleet configuration with a backend, an engine key variable and engines."""
     return FleetConfig(
         model="m",
         engines=list(engines),

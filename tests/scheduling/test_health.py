@@ -9,8 +9,7 @@ from narwhal.scheduling.health import DriftTracker
 
 @pytest.fixture
 def tracker(clock):
-    """Drift tracker with short windows and low verdict counts."""
-    # Probation after 2 drifting windows, eviction after 3, recovery after 2 healthy windows.
+    """Drift tracker with 10 s windows: probation after 2, eviction after 3, recovery after 2."""
     return DriftTracker(
         clock=clock,
         window_s=10.0,
@@ -25,7 +24,7 @@ def tracker(clock):
 
 @pytest.fixture
 def run(tracker, clock):
-    """Drift window driver for each engine."""
+    """Close drift windows with the given residual for each engine."""
 
     def close(residuals: dict[str, float], windows: int = 1) -> list[tuple[str, str]]:
         verdicts = []

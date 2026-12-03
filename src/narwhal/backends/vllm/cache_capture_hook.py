@@ -1,3 +1,5 @@
+"""Startup hook that records the KV cache layout of a serving vLLM engine."""
+
 import hashlib
 import json
 import os
@@ -6,7 +8,6 @@ import time
 from pathlib import Path
 from typing import Any
 
-# Covers the router's first two peer release rounds after an ejection.
 PEER_RELEASE_WAIT_S = 180.0
 PEER_RELEASE_POLL_S = 5.0
 
@@ -22,6 +23,7 @@ if os.environ.get("NARWHAL_CAPTURE_CACHE") == "1":
     original_init_device = Worker.init_device
 
     def wait_for_device_memory(self: Any) -> Any:
+        """Wait for KV peers to release GPU memory before the worker initialises its device."""
         import torch  # type: ignore[import-not-found]
 
         budget = self.cache_config.gpu_memory_utilization
@@ -44,6 +46,7 @@ if os.environ.get("NARWHAL_CAPTURE_CACHE") == "1":
     original_initialize_caches = EngineCore._initialize_kv_caches
 
     def capture_caches(self: Any, vllm_config: Any) -> Any:
+        """Record the KV cache layout of every rank while the engine initialises its caches."""
         executor = self.model_executor
         original_initialize_from_config = executor.initialize_from_config
 
@@ -80,7 +83,6 @@ if os.environ.get("NARWHAL_CAPTURE_CACHE") == "1":
                 "cache_capture_sha256": plan["cache_capture_sha256"],
                 "ranks": ranks,
             }
-            # A Kubernetes pod's attestation sidecar, another user, reads the record.
             write_once(
                 Path(os.environ["NARWHAL_CACHE_OUTPUT"]),
                 json.dumps(value, indent=2) + "\n",

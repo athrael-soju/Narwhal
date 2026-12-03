@@ -1,4 +1,4 @@
-"""Run the endpoint picker in a pod: `python -m narwhal.gateway.cli`."""
+"""Command line of the endpoint picker for the Gateway API Inference Extension."""
 
 from __future__ import annotations
 
@@ -38,44 +38,71 @@ def _port(text: str) -> int:
 
 
 def parser() -> argparse.ArgumentParser:
+    """Argument parser of the endpoint picker."""
     found = argparse.ArgumentParser(
-        description="Pick the router that holds the router Lease for a Gateway API "
-        "Inference Extension pool"
+        description="Serve the endpoint picker that sends each request of a Gateway API Inference "
+        "Extension pool to the router that holds the router Lease."
     )
-    found.add_argument("--lease", default="narwhal-router", help="the router Lease's name")
+    found.add_argument(
+        "--lease", default="narwhal-router", help="name of the router Lease (default: %(default)s)"
+    )
     found.add_argument(
         "--pod",
         action="append",
         required=True,
-        help="a router pod's name, its --router-id, which starts its holderIdentity in the "
-        "Lease; give each router",
+        help="name of a router pod, which is its --router-id and the start of its holderIdentity "
+        "in the Lease. Repeat the option for each router",
     )
-    found.add_argument("--router-port", type=_port, default=8000, help="the routers' port")
-    found.add_argument("--grpc-port", type=_port, default=9002, help="the ext_proc port")
-    found.add_argument("--metrics-port", type=_port, default=9090, help="the metrics port")
+    found.add_argument(
+        "--router-port",
+        type=_port,
+        default=8000,
+        help="TCP port of the routers (default: %(default)s)",
+    )
+    found.add_argument(
+        "--grpc-port",
+        type=_port,
+        default=9002,
+        help="TCP port of the ext_proc service (default: %(default)s)",
+    )
+    found.add_argument(
+        "--metrics-port",
+        type=_port,
+        default=9090,
+        help="TCP port of the metrics server (default: %(default)s)",
+    )
     found.add_argument(
         "--lease-safety-margin",
         type=_seconds,
         default=DEFAULT_SAFETY_MARGIN_S,
-        help="the --lease-safety-margin of the routers. The picker stops picking a holder this "
-        "many seconds, plus half a second for the renewal to reach it, before its Lease would "
-        "expire unrenewed (default: %(default)s)",
+        help="--lease-safety-margin of the routers, in seconds. The picker stops picking a holder "
+        "this long, plus half a second, before its Lease expires unrenewed (default: %(default)s)",
     )
     found.add_argument(
         "--hold-seconds",
         type=_seconds,
         default=10.0,
-        help="seconds a request waits for a ready Lease holder before its 503, as HAProxy "
-        "holds one while the routers take over (default: %(default)s)",
+        help="seconds that a request waits for a ready Lease holder before it receives HTTP 503 "
+        "(default: %(default)s)",
     )
     found.add_argument(
-        "--grace", type=_seconds, default=30.0, help="seconds open streams get at SIGTERM"
+        "--grace",
+        type=_seconds,
+        default=30.0,
+        help="seconds that open streams get to finish after SIGTERM or SIGINT "
+        "(default: %(default)s)",
     )
-    found.add_argument("--log-level", default="info", choices=("debug", "info", "warning"))
+    found.add_argument(
+        "--log-level",
+        default="info",
+        choices=("debug", "info", "warning"),
+        help="log level (default: %(default)s)",
+    )
     return found
 
 
 async def serve(picker: Picker, args: argparse.Namespace) -> None:
+    """Serve ext_proc, health and metrics until SIGTERM or SIGINT."""
     health = ext_proc.Health()
     await health.start()
     grpc_server, _ = ext_proc.server(picker, health, f"[::]:{args.grpc_port}", args.hold_seconds)
@@ -101,6 +128,7 @@ async def serve(picker: Picker, args: argparse.Namespace) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run the endpoint picker."""
     args = parser().parse_args(argv)
     logging.basicConfig(
         level=args.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s %(message)s"

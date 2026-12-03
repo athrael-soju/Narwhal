@@ -1,4 +1,4 @@
-"""Test `narwhal deploy plan`, `run`, `status` and `down` on Kubernetes."""
+"""Tests for narwhal deploy plan, run, status and down on the Kubernetes target."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ FAILED_STAGE = condition("stage.narwhal-inference.com/access", "False", "Failed"
 
 @pytest.fixture
 def deploy(tmp_path, monkeypatch, capsys, fleet_document):
-    """Run `narwhal deploy` on the fleet file and parse its JSON result."""
+    """Function that runs a deploy action and returns its exit status, JSON result and stderr."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "fleet.yaml").write_text(json.dumps(fleet_document))
 
@@ -30,14 +30,14 @@ def deploy(tmp_path, monkeypatch, capsys, fleet_document):
 
 
 def live(fleet_document: dict, *conditions: dict, managers: tuple = (), **status) -> dict:
-    """Build the live fleet with conditions and field managers."""
+    """Stored fleet with conditions, status fields and managed fields."""
     found = stored(fleet_document, conditions=list(conditions), **status)
     found["metadata"]["managedFields"] = list(managers)
     return found
 
 
 def bind(tmp_path) -> None:
-    """Write a run directory that follows the stored fleet."""
+    """Create a run directory that follows the test fleet."""
     (tmp_path / "run").mkdir(mode=0o700)
     bound = {"namespace": "narwhal", "name": "fleet", "uid": UID, "context": ""}
     (tmp_path / "run/kubernetes-fleet.json").write_text(json.dumps(bound))

@@ -1,4 +1,4 @@
-"""Test the range and cross-field rules for fleet configs."""
+"""Tests for the range, cross-field and backend rules of a fleet file."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from narwhal.serving.policy import ServingPolicy
 
 
 def fields(section: str, *names: str) -> list[str]:
-    """Build dotted paths for settings in one fleet section."""
+    """Dotted names of the fields of a section."""
     return [f"{section}.{name}" for name in names]
 
 
@@ -51,18 +51,18 @@ AT_LEAST_ONE = [
 
 
 def subject(field: str) -> str:
-    """Match a problem about `field`."""
+    """Pattern that matches a problem about a field."""
     return rf"(?:^|[:;] ){re.escape(field)}\b"
 
 
 def shared(group="g0", gpu="GPU-0", allowance=1.0, memory=0.4) -> dict:
-    """Build a shared-device entry for one engine."""
+    """Shared device allocation of an engine."""
     entry = {"group": group, "gpu_uuid": gpu, "device_allowance": allowance}
     return entry | {"gpu_memory_utilization": memory}
 
 
 def engines(*allocations: dict | None) -> list[dict]:
-    """Build decode engine entries, one per shared-device allocation."""
+    """Engine entries, one for each allocation."""
     return [
         {"iid": f"e{n}", "url": f"http://e{n}:8000"} | ({"shared_device": a} if a else {})
         for n, a in enumerate(allocations)

@@ -1,4 +1,4 @@
-"""Test the backend registry and the `EngineBackend` lookups used by other packages."""
+"""Tests for the backend registry."""
 
 from __future__ import annotations
 

@@ -1,3 +1,5 @@
+"""Runtime check of a prepared launch plan."""
+
 from __future__ import annotations
 
 import json
@@ -31,6 +33,8 @@ CONTAINER_LAUNCHER = f"{HOOK_MOUNT}/launch_engine.py"
 
 @dataclass(frozen=True)
 class CheckContext:
+    """Launch plan, log and environment of one runtime check."""
+
     run: Path
     plan: dict
     log: str
@@ -40,18 +44,21 @@ class CheckContext:
 
     @property
     def native(self) -> bool:
+        """Whether the plan uses the native backend."""
         return self.plan.get("backend") == "native"
 
     @property
     def launcher_path(self) -> str:
+        """Path of the launcher script as the Python of the engine sees it."""
         return str(self.run / "hook/launch_engine.py") if self.native else CONTAINER_LAUNCHER
 
     def failure(self, message: str) -> ValueError:
+        """Error that names the check log to inspect."""
         return ValueError(f"{message}; inspect {self.run / self.log}")
 
 
 def require_cache_binding(record: dict, run: Path, plan: dict) -> None:
-    """Raise unless a live cache layout `record` carries the plan's identifying fields unchanged."""
+    """Reject a cache capture record made under another serving plan."""
     expected = {
         "image": plan["image"],
         "expected_packages": plan["expected_packages"],
@@ -67,9 +74,8 @@ def require_cache_binding(record: dict, run: Path, plan: dict) -> None:
 
 
 def launcher_probe(context: CheckContext) -> list[str]:
-    """Return the probe that runs the launcher's `_check` on the plan's pins and arguments."""
+    """Runtime check arguments that run the launcher's own check."""
     plan = context.plan
-    # The wrapper's own "-m launch_engine serve" precedes the server arguments.
     arguments = list(plan["args"][3:])
     return [
         context.launcher_path,
@@ -82,7 +88,7 @@ def launcher_probe(context: CheckContext) -> list[str]:
 def check_context(
     run: Path, plan: dict, log: str, environment: dict[str, str], *, model_metadata: bool = True
 ) -> CheckContext:
-    """Return the runtime check's inputs. With `model_metadata`, check the model's custom code."""
+    """Check context of a plan with the tokenizer and remote-code setting of its arguments."""
     mapping = plan_launcher(plan).launch_settings
     default_tokenizer = plan["model_dir"] if plan.get("backend") == "native" else MODEL_MOUNT
     flag = mapping.settings["tokenizer"].flag
@@ -100,7 +106,7 @@ def check_context(
 
 
 def check(run: Path, plan: dict) -> None:
-    """Run the runtime probe on this host, in the plan's image or its native runtime."""
+    """Run the runtime check of a container or native plan and write checked.json."""
     engine = plan_launcher(plan)
     native = plan.get("backend") == "native"
     if plan.get("backend") == "kubernetes":
@@ -145,7 +151,7 @@ def check(run: Path, plan: dict) -> None:
 
 
 def judge(context: CheckContext, output: str) -> dict:
-    """Return the verdict on the probe output, the evidence and notes of a passing probe."""
+    """Verdict on the output of a runtime check, with the log named on failure."""
     try:
         return verdict(
             plan_launcher(context.plan).probe_reader, context.plan, context.environment, output
@@ -155,7 +161,7 @@ def judge(context: CheckContext, output: str) -> dict:
 
 
 def finish_check(context: CheckContext, judged: dict, identity: dict) -> None:
-    """Write checked.json from a passing verdict and the identity of what ran the probe."""
+    """Write checked.json and print the result of the runtime check."""
     run, plan = context.run, context.plan
     engine = plan_launcher(plan)
     write_checked(run, judged["evidence"], identity)
@@ -173,10 +179,12 @@ def finish_check(context: CheckContext, judged: dict, identity: dict) -> None:
 
 
 def read_checked(run: Path) -> dict:
+    """Runtime check record of a launch directory."""
     return json.loads((run / "checked.json").read_text())
 
 
 def require_checked(run: Path, plan: dict) -> None:
+    """Reject a launch directory whose runtime check belongs to another plan."""
     checked = read_checked(run)
     if checked["plan_sha256"] != digest(run / "launch.json"):
         raise ValueError("launch plan changed after its runtime check")
@@ -191,6 +199,7 @@ def require_checked(run: Path, plan: dict) -> None:
 
 
 def start_check(run: Path, plan: dict) -> str:
+    """Record a new check attempt in the check log and return the log name."""
     log = "runtime-check.log" if plan.get("backend") == "native" else "image-check.log"
     if (run / "checked.json").exists():
         require_checked(run, plan)
@@ -207,6 +216,7 @@ def start_check(run: Path, plan: dict) -> str:
 
 
 def inspect_image(run: Path, plan: dict, log: str) -> dict:
+    """Docker inspection of the local image, refused when it differs from the image of the plan."""
     inspection = json.loads(docker(["image", "inspect", plan["image"]], run, log))[0]
     expected = plan["image"]
     if expected.startswith("sha256:"):
@@ -221,6 +231,7 @@ def inspect_image(run: Path, plan: dict, log: str) -> dict:
 def run_native_check(
     run: Path, plan: dict, log: str, arguments: list[str], env: dict[str, str]
 ) -> str:
+    """Output of the runtime check run by the Python of the plan."""
     result = stages.run(
         [plan["python_executable"], *arguments],
         env={**os.environ, **env},
@@ -237,7 +248,7 @@ def run_native_check(
 
 
 def write_checked(run: Path, fields: dict, identity: dict) -> None:
-    # write_once compares bytes, so the key order stays fixed: plan hash, probe fields, identity.
+    """Write checked.json once with the plan digest and the checked identity."""
     evidence = {"plan_sha256": digest(run / "launch.json"), **fields, **identity}
     write_once(
         run / "checked.json",

@@ -1,4 +1,4 @@
-"""Test the deployment status document written for the routers."""
+"""Tests for the deployment status document built from a run record."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ ORDER = DEPLOY_GRAPH.order()
 
 
 def entry(stage, instance="", status="passed", ended=10.0, **fields):
-    """Build the stage record fields read by the status."""
+    """Stage entry of a run record, passed by default."""
     return {
         "stage": stage,
         "instance": instance,
@@ -28,20 +28,20 @@ def entry(stage, instance="", status="passed", ended=10.0, **fields):
 
 
 def record(*entries):
-    """Build a run record holding `entries`."""
+    """Run record that holds the given stage entries."""
     keys = (f"{e['stage']}[{e['instance']}]" if e["instance"] else e["stage"] for e in entries)
     return {"run_id": "a" * 32, "stages": dict(zip(keys, entries, strict=True))}
 
 
 def build(found, directory, **options):
-    """Build the status document of `found` up to `last_stage`."""
+    """Deployment status of a record for fleet-a on the ssh target."""
     last = options.pop("last_stage", "monitoring")
     return deployment_status.build(found, directory, ORDER, last, "fleet-a", "ssh", **options)
 
 
 @pytest.fixture
 def passed():
-    """Record with every stage up to `monitoring` passed."""
+    """Run record with every stage up to monitoring passed."""
     stages = ORDER[: ORDER.index("monitoring") + 1]
     return record(*(entry(stage, ended=float(index)) for index, stage in enumerate(stages, 23)))
 
@@ -120,7 +120,7 @@ def test_build_lists_the_engine_nodes_it_is_given(tmp_path):
 
 
 def write_limits(directory, fleet):
-    """Write the fleet file of a passed `fleet-limits` attempt."""
+    """Write the fleet file of a passed fleet-limits stage and return its record."""
     found = entry("fleet-limits")
     (directory / found["directory"]).mkdir(parents=True)
     (directory / found["directory"] / "fleet.json").write_text(fleet)

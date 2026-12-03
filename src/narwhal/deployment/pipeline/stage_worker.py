@@ -1,7 +1,4 @@
-"""Keep one helper tree attached to an isolated Linux subreaper until release."""
-
-# Every stage command starts this worker, so it imports only the standard library: importing
-# narwhal, which reads the installed version, adds about 70 ms to each command.
+"""Supervisor process that runs one stage command and stops its descendants."""
 
 from __future__ import annotations
 
@@ -17,7 +14,7 @@ from pathlib import Path
 
 
 def _descendants() -> dict[int, int]:
-    """Return this worker's live descendants by start tick."""
+    """Live descendants of this process, each with its start time."""
     rows = {}
     for path in Path("/proc").iterdir():
         if path.name.isdecimal():
@@ -25,6 +22,8 @@ def _descendants() -> dict[int, int]:
                 fields = (path / "stat").read_text().rsplit(")", 1)[1].split()
             except OSError:
                 continue
+            # After the command name, /proc/<pid>/stat holds the state, the parent PID and,
+            # at index 19, the start time in clock ticks.
             rows[int(path.name)] = (fields[0], int(fields[1]), int(fields[19]))
     found: dict[int, int] = {}
     parents = [os.getpid()]
@@ -60,7 +59,6 @@ def _signal(processes: dict[int, int], sig: signal.Signals) -> None:
 
 
 def _stop(grace: float, kill: float) -> None:
-    """Send SIGTERM to every descendant, then SIGKILL to those alive after `grace`."""
     for sig, budget in ((signal.SIGTERM, grace), (signal.SIGKILL, kill)):
         deadline = time.monotonic() + budget
         signalled: set[int] = set()
@@ -73,7 +71,7 @@ def _stop(grace: float, kill: float) -> None:
 
 
 def main() -> None:
-    """Run the helper while keeping forked workers attached after their leader exits."""
+    """Run the stage command, report its return code and hold its descendants until released."""
     result = Path(sys.argv[1])
     release = Path(sys.argv[2])
     start = Path(sys.argv[3])
@@ -86,9 +84,9 @@ def main() -> None:
             sys.exit(1)
         time.sleep(0.005)
     libc = ctypes.CDLL(None, use_errno=True)
+    # prctl option 36 is PR_SET_CHILD_SUBREAPER.
     if libc.prctl(36, 1, 0, 0, 0):
         raise OSError(ctypes.get_errno(), "could not enable isolated helper reaping")
-    # Caught handlers reset to default in the exec'd helper, where ignored ones would persist.
     terminated: list[int] = []
     signal.signal(signal.SIGTERM, lambda signum, frame: terminated.append(signum))
     signal.signal(signal.SIGINT, lambda signum, frame: None)

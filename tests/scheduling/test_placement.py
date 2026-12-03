@@ -1,4 +1,4 @@
-"""Tests for prefill and decode placement and drift ejection."""
+"""Tests for prefill and decode placement, prefill lending and drift ejection."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import pytest
 from narwhal.scheduling.health import DriftTracker
 from narwhal.types import Role
 
-# A decode engine prefills beside its streams at slowdown 0.5 up to a 0.9 share of its time.
 LENDER = {"decode_prefill_slowdown": 0.5, "decode_prefill_max_share": 0.9}
 
 
@@ -120,7 +119,7 @@ def test_a_cached_prefix_places_warm_and_records_the_cold_choice(
 
 @pytest.fixture
 def lending(build):
-    """Scheduler with prefill on decode engines."""
+    """Scheduler over one prefill and two decode engines that can lend prefill."""
     return build("PDD", prefill_on_decode=True, profile_fields=LENDER)
 
 
@@ -227,7 +226,7 @@ def test_settle_on_own_keeps_prefill_engines_that_meet_ttft_warm_and_cold(lendin
 
 @pytest.fixture
 def drifting(build, clock, request_for):
-    """Builder for a scheduler with a drifting d1."""
+    """Builder for schedulers whose d1 decodes at its profile, then four times slower."""
 
     def make(roles: str, **kwargs):
         scheduler = build(
@@ -242,7 +241,6 @@ def drifting(build, clock, request_for):
         monitor.dispatched("d1", request_for("r1", phase="decode"))
         monitor.first_token("p0", "r1")
         monitor.output_token("d1", "r1")
-        # Two passes at the profiled 0.25 s interval, then two passes at four times it.
         for gaps in ([0.25] * 4, [0.25] * 4, [1.0], [1.0]):
             for gap in gaps:
                 clock.advance(gap)
