@@ -12,7 +12,14 @@ hide:
 
 Narwhal is a disaggregated inference framework. It hot-swaps prefill and decode roles as demand changes, without having to reload model weights.
 
-A fleet is a router, or a router pair, in front of a set of engines. Prefill engines process the prompts, and decode engines generate the output tokens. The router serves `/v1/completions` and `/v1/chat/completions`, places each request on a prefill engine and a decode engine, and moves one engine at a time between the roles. The engines are vLLM, SGLang, TensorRT-LLM or llama.cpp servers.
+Reading a prompt and writing a reply load a GPU in different ways. Narwhal gives each job to its own engines: prefill engines read prompts, and decode engines write replies.
+
+A router sits in front of the engines. It sends each request to one engine of each kind, and it moves engines between the two jobs as the mix of traffic changes.
+
+| Component | Description |
+| --- | --- |
+| Router | One router, or a pair for failover. Serves `/v1/completions` and `/v1/chat/completions`. |
+| Engines | vLLM, SGLang, TensorRT-LLM or llama.cpp servers. |
 
 ![One engine changing role while its weights stay resident.](assets/architectures/hotswap.svg)
 
