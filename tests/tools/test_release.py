@@ -303,7 +303,7 @@ def asset(name: str, content: bytes, number: int) -> dict:
 
 @pytest.fixture
 def publishing(monkeypatch, git, fp):
-    """Answer the commands `publish` runs up to the release lookup."""
+    """Answer the commands run by `publish` up to the release lookup."""
     monkeypatch.setenv("NARWHAL_RELEASES_ENABLED", "true")
 
     def answer(tag: str = "", releases: list[dict] | None = None) -> None:

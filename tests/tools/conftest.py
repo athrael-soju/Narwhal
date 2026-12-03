@@ -51,7 +51,7 @@ def web() -> Iterator[Web]:
 
 @pytest.fixture
 def argv(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
-    """Set the command line a tool's `main()` parses."""
+    """Set the command line parsed by a tool's `main()`."""
 
     def set_argv(*arguments: str) -> None:
         monkeypatch.setattr(sys, "argv", ["tool", *arguments])
