@@ -1,0 +1,160 @@
+"""Test the runtime records each launcher discovers from image and model facts."""
+
+from __future__ import annotations
+
+import pytest
+
+from narwhal.backends import load
+from narwhal.backends.sglang.discovery import at_least
+
+PIN = "cd" * 32
+PACKAGES = {
+    "vllm": {"vllm": "0.30.0", "nixl": "0.7.0", "vllm-gguf-plugin": "1.0"},
+    "sglang": {"sglang": "0.5.23", "mooncake-transfer-engine": "0.3.6"},
+    "trtllm": {"tensorrt_llm": "1.4.0"},
+}
+CONNECTORS = {"vllm": "nixl", "sglang": "mooncake", "trtllm": "ucx"}
+POLICY = {"DECODE_CUDA_GRAPH_MEMORY_GB": "2"}
+
+
+def discover(name, setting, values=POLICY, **observed):
+    facts = {"packages": PACKAGES[name], "image_environment": {}, "max_model_len": 32768}
+    facts.update(observed)
+    return load(name).engine_launcher().discovered_runtime(facts, setting(values), CONNECTORS[name])
+
+
+@pytest.mark.parametrize("name", ["vllm", "sglang", "trtllm"])
+def test_discovered_runtime_passes_the_launchers_own_validation(setting, name):
+    record = discover(name, setting, {**POLICY, "MAX_SEQUENCES": "16", "TOKENIZER": "/tok"})
+
+    load(name).engine_launcher().validate_runtime(record)
+    assert (record["context_length"], record["max_sequences"]) == (16384, 16)
+    assert record["tokenizer"] == "/tok"
+
+
+@pytest.mark.parametrize(
+    ("name", "flag"),
+    [("vllm", "--trust-remote-code"), ("sglang", "--trust-remote-code"),
+     ("trtllm", "--trust_remote_code")],
+)  # fmt: skip
+def test_discovery_trusts_remote_code_that_the_checkpoint_ships(setting, name, flag):
+    record = discover(name, setting, requires_trust_remote_code=True)
+
+    assert record["extra_args"].count(flag) == 1
+
+
+def test_vllm_discovery_starts_from_the_documented_defaults(setting):
+    record = discover("vllm", setting, model_dtype="float16", image_environment={"VLLM_A": "1"})
+
+    assert record["extra_args"] == ["--gpu-memory-utilization", "0.9", "--enforce-eager"]
+    assert (record["block_size"], record["max_sequences"]) == (128, 8)
+    assert record["model_dtype"] == "float16"
+    assert record["environment"] == {"VLLM_A": "1"}
+
+
+def test_vllm_discovery_sets_the_ds_layout_for_convolutional_ssm_state(setting):
+    record = discover("vllm", setting, conv_state_layers=True)
+
+    assert record["environment"]["VLLM_SSM_CONV_STATE_LAYOUT"] == "DS"
+
+
+def test_vllm_discovery_rejects_another_convolutional_state_layout(setting):
+    values = {"ENGINE_ENV": '{"VLLM_SSM_CONV_STATE_LAYOUT": "SD"}'}
+
+    with pytest.raises(ValueError, match="VLLM_SSM_CONV_STATE_LAYOUT=DS"):
+        discover("vllm", setting, values, conv_state_layers=True)
+
+
+def test_vllm_discovery_rejects_an_unreadable_language_model_only_setting(setting):
+    with pytest.raises(ValueError, match="NARWHAL_LANGUAGE_MODEL_ONLY"):
+        discover("vllm", setting, {"LANGUAGE_MODEL_ONLY": "yes"})
+
+
+GGUF_PINS = {"GGUF_PLUGIN_PYTHON_SHA256": PIN, "GGUF_PLUGIN_EXTENSION_SHA256": PIN}
+
+
+@pytest.mark.parametrize(
+    ("values", "multimodal", "text_only"),
+    [
+        pytest.param(GGUF_PINS, True, True, id="multimodal"),
+        pytest.param({**GGUF_PINS, "LANGUAGE_MODEL_ONLY": "false"}, True, False, id="encoders"),
+        pytest.param(GGUF_PINS, False, False, id="text-model"),
+    ],
+)  # fmt: skip
+def test_vllm_discovery_launches_a_gguf_file_with_its_configuration_and_pins(
+    setting, values, multimodal, text_only
+):
+    record = discover("vllm", setting, values, model_file="/m/q4.gguf", multimodal=multimodal)
+
+    args = record["extra_args"]
+    assert args[args.index("--load-format") + 1] == "gguf"
+    assert args[args.index("--hf-config-path") + 1] == "/model"
+    assert ("--language-model-only" in args) is text_only
+    assert record["tokenizer"] == "/model"
+    assert record["gguf_plugin_python_sha256"] == record["gguf_plugin_extension_sha256"] == PIN
+
+
+@pytest.mark.parametrize(
+    ("values", "observed", "problem"),
+    [
+        pytest.param(GGUF_PINS, {"model_file": "/m/model.bin"}, "NARWHAL_MODEL_PATH", id="bin"),
+        pytest.param({}, {"model_file": "/m/q4.gguf"}, "GGUF_PLUGIN", id="no-pins"),
+        pytest.param(GGUF_PINS, {"model_file": "/m/q4.gguf", "packages": {"vllm": "1"}},
+                     "vllm-gguf-plugin", id="no-plugin"),
+    ],
+)  # fmt: skip
+def test_vllm_discovery_rejects_an_unlaunchable_gguf_model(setting, values, observed, problem):
+    with pytest.raises(ValueError, match=problem):
+        discover("vllm", setting, values, **observed)
+
+
+def test_sglang_discovery_requires_the_decode_cuda_graph_budget(setting):
+    with pytest.raises(ValueError, match="NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB"):
+        discover("sglang", setting, {})
+
+
+@pytest.mark.parametrize(
+    ("version", "values", "conv", "added"),
+    [
+        pytest.param("0.5.23", POLICY, True, ["--decode-attention-backend", "flashinfer"],
+                     id="current"),
+        pytest.param("0.5.23", {**POLICY, "ENGINE_ARGS": '["--decode-attention-backend", "x"]'},
+                     False, ["--decode-attention-backend", "x"], id="current-chosen-backend"),
+        pytest.param("0.5.22", POLICY, True,
+                     ["--mamba-radix-cache-strategy", "no_buffer", "--disable-overlap-schedule"],
+                     id="earlier-ssm"),
+        pytest.param("0.5.22", POLICY, False, [], id="earlier-attention"),
+        pytest.param("0.5.22", {**POLICY, "PREFIX_CACHING": "false"}, True, [], id="no-cache"),
+    ],
+)  # fmt: skip
+def test_sglang_discovery_adds_the_scheduler_settings_of_its_release(
+    setting, version, values, conv, added
+):
+    packages = {**PACKAGES["sglang"], "sglang": version}
+
+    record = discover("sglang", setting, values, packages=packages, conv_state_layers=conv)
+
+    assert record["extra_args"] == added
+
+
+@pytest.mark.parametrize(
+    ("version", "current"),
+    [("0.5.23", True), ("v0.5.24", True), ("0.6", True), ("0.5.23.post1", True),
+     ("0.5.23+cu129", True), ("0.5.23rc1", False), ("0.5.23.dev0", False), ("0.5.22", False),
+     ("", False)],
+)  # fmt: skip
+def test_at_least_orders_releases_and_counts_a_pre_release_as_earlier(version, current):
+    assert at_least(version, (0, 5, 23)) is current
+
+
+def test_trtllm_discovery_refuses_cache_events(setting):
+    with pytest.raises(ValueError, match="NARWHAL_KV_EVENTS"):
+        discover("trtllm", setting, {"KV_EVENTS": "true"})
+
+
+def test_trtllm_discovery_records_the_backend_and_connector(setting):
+    record = discover("trtllm", setting, {"KV_EVENTS": "false", "PREFIX_CACHING": "false"})
+
+    assert (record["backend"], record["connector"]) == ("trtllm", "ucx")
+    assert record["prefix_caching"] is False
+    assert "kv_events" not in record
