@@ -105,7 +105,7 @@ def mounts(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def chart():
-    """Dashboard text the Helm chart's Grafana serves."""
+    """Dashboard served by the chart's Grafana."""
     return chart_dashboard()
 
 

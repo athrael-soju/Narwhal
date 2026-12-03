@@ -1,4 +1,4 @@
-"""Share fixtures and fakes across the observability tests."""
+"""Fixtures and fakes for the observability tests."""
 
 from __future__ import annotations
 
@@ -154,7 +154,7 @@ def collection() -> dict[str, Any]:
 
 @pytest.fixture
 def fake_get() -> type[FakeGet]:
-    """Provide the fake HTTP GET class."""
+    """Fake HTTP GET class."""
     return FakeGet
 
 
