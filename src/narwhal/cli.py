@@ -120,9 +120,11 @@ def serve(argv: list[str] | None = None) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(description="Run Narwhal over a disaggregated engine fleet")
+    ap = argparse.ArgumentParser(
+        description="Run a router over the engines of a router fleet file."
+    )
     add_version_argument(ap)
-    ap.add_argument("--fleet", required=True, help="fleet config JSON")
+    ap.add_argument("--fleet", required=True, help="router fleet file")
     ap.add_argument("--host", default="127.0.0.1", help="bind address (default: %(default)s)")
     ap.add_argument("--port", type=int, default=8000, help="TCP port (default: %(default)s)")
     ap.add_argument(
@@ -134,99 +136,103 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--journal",
         default="",
-        help="append the per-request journal here, one file per run "
-        "(default journal.jsonl beside the profiles)",
+        help="request journal file. The router appends its rows "
+        "(default: journal.jsonl beside the profiles file)",
     )
     ap.add_argument(
         "--max-concurrent",
         type=int,
         default=None,
-        help="requests served at once, the rest answered 429 "
-        "(default: the config's max_connections, the engine pool)",
+        help="requests in flight at once (default: the fleet file's max_connections)",
     )
     ap.add_argument(
         "--graceful-timeout",
         type=int,
         default=None,
-        help="nonnegative integer seconds for in-flight requests to finish on shutdown "
-        "(default: the config's graceful_timeout_s)",
+        help="whole seconds that in-flight requests get to finish at shutdown. Zero or greater "
+        "(default: the fleet file's graceful_timeout_s)",
     )
     ap.add_argument(
         "--shutdown-drain",
         type=float,
         default=SHUTDOWN_DRAIN_S,
-        help="finite nonnegative seconds that a stopping router keeps serving after its readiness "
-        "fails and before it stops listening. Set it longer than the health-check interval of "
-        f"the load balancer (default {SHUTDOWN_DRAIN_S:g})",
+        help="seconds that a stopping router keeps serving after its readiness fails and before "
+        "it stops listening. Zero or greater. Set it longer than the health-check interval of "
+        "the load balancer (default: %(default)s)",
     )
     ap.add_argument(
         "--standby-of",
         default="",
         metavar="URL",
-        help="run as a warm standby of the primary router at URL. The standby stays non-ready "
-        "while it shadows the handoff of the primary. It attempts a fenced takeover after the "
-        "primary is silent and its lease expires",
+        help="URL of the primary router that this router shadows as a standby. The standby "
+        "reports not ready while it follows the handoff of the primary. It attempts a takeover "
+        "once the primary stops answering and the lease expires",
     )
     ap.add_argument(
         "--first-start-primary",
         action="store_true",
-        help="start as the primary while the lease is absent or free. Start as the standby of "
-        "--standby-of once another router holds the lease, so that a restart by a supervisor "
-        "rejoins the pair",
+        help="start as the primary when the lease is absent or has never been held, or when a "
+        "file or witness lease has no holder or expired more than --standby-max-handoff-age "
+        "seconds ago. Start as the standby of --standby-of otherwise",
     )
     ap.add_argument(
         "--standby-probe-interval",
         type=float,
         default=None,
-        help="finite positive seconds between standby probes of the primary (default 0.25)",
+        help="seconds between the standby's probes of the primary. Positive (default: 0.25)",
     )
     ap.add_argument(
         "--standby-takeover-after",
         type=int,
         default=None,
-        help="consecutive failed probes before the standby takes over, at least 1 (default 4)",
+        help="consecutive failed probes before the standby attempts a takeover. At least 1 "
+        "(default: 4)",
     )
     ap.add_argument(
         "--standby-max-handoff-age",
         type=float,
         default=MAX_HANDOFF_AGE_S,
-        help="finite positive maximum state age in seconds for automatic takeover (default 30)",
+        help="oldest handoff state in seconds that the standby takes over with. Positive "
+        "(default: %(default)s)",
     )
     ap.add_argument(
         "--lease-path",
         default="",
-        help="lease JSON on storage shared by the primary and standby",
+        help="lease file on storage that the primary and the standby share",
     )
     ap.add_argument(
         "--lease-witness",
         default="",
-        help="file on the shared lease storage that must exist before the router touches the "
-        "lease. The lease check of narwhal deploy leaves such a file beside the lease",
+        help="marker file on the storage of --lease-path. The router reads and writes the lease "
+        "only while the file exists",
     )
     ap.add_argument(
         "--kubernetes-lease",
         default="",
         metavar="NAME",
-        help="elect the primary through the coordination.k8s.io Lease NAME in the pod's "
-        "namespace, with the pod's ServiceAccount, instead of a --lease-path file",
+        help="name of the coordination.k8s.io Lease that elects the primary. The router reaches "
+        "it in the namespace of its pod with the ServiceAccount of the pod. Excludes --lease-path "
+        "and --lease-url",
     )
     ap.add_argument(
         "--lease-url",
         default="",
         metavar="URL",
-        help="elect the primary through the lease narwhal-witness serves at http://HOST:PORT, "
-        "authenticated with NARWHAL_ROUTER_TOKEN, instead of a --lease-path file",
+        help="address of the narwhal-witness whose lease elects the primary, as "
+        "http://HOST:PORT. The router signs its requests with NARWHAL_ROUTER_TOKEN. Excludes "
+        "--lease-path and --kubernetes-lease",
     )
     ap.add_argument(
         "--router-id",
         default="",
-        help="stable router name reported with its unique lease holder token",
+        help="router name at the start of its lease holder name "
+        "(default: the host name and the port, as HOST:PORT)",
     )
     ap.add_argument(
         "--lease-ttl",
         type=float,
         default=5.0,
-        help="finite lease lifetime in seconds. It must exceed --lease-renew-interval plus "
+        help="lease lifetime in seconds. It must exceed --lease-renew-interval plus "
         "--lease-safety-margin. With --kubernetes-lease it must be a whole number "
         "(default: %(default)s)",
     )
@@ -234,27 +240,28 @@ def _parser() -> argparse.ArgumentParser:
         "--lease-renew-interval",
         type=float,
         default=1.0,
-        help="finite positive seconds between lease renewals (default: %(default)s)",
+        help="seconds between lease renewals. Positive (default: %(default)s)",
     )
     ap.add_argument(
         "--lease-safety-margin",
         type=float,
         default=DEFAULT_SAFETY_MARGIN_S,
-        help="finite nonnegative seconds before its lease expires that the holder fences. For a "
-        "lease file, it covers the relative clock skew. With --kubernetes-lease or --lease-url, "
-        "it must be positive and cover clock rate and scheduling (default: %(default)s)",
+        help="seconds before the lease expires at which its holder fences itself. Zero or "
+        "greater, and positive with --kubernetes-lease or --lease-url. For a lease file, set it "
+        "above the clock skew between the router hosts (default: %(default)s)",
     )
     ap.add_argument(
         "--deployment-status",
         default="",
         metavar="PATH",
-        help="narwhal.deployment-status document. /metrics exports its stage states, times, "
-        "fabric edges and attested engines, and reads it on every scrape",
+        help="deployment status document whose stage states, times, fabric edges and "
+        "attested engines /metrics exports. The router reads it on every scrape",
     )
     ap.add_argument(
         "--resume",
         action="store_true",
-        help="restore roles, breaker holds, and counters from the last state handoff",
+        help="restore the roles, ejections, lifecycle state and counters of the saved state "
+        "handoff",
     )
     return ap
 

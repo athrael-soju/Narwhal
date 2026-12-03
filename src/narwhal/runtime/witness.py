@@ -525,17 +525,18 @@ class WitnessServer(ThreadingHTTPServer):
         self.gate = Gate(token)
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Run the narwhal-witness command."""
+def build_parser() -> argparse.ArgumentParser:
+    """Argument parser of the narwhal-witness command."""
     parser = argparse.ArgumentParser(
         prog="narwhal-witness",
-        description="Serve the lease a router pair elects its primary through.",
+        description="Serve the lease through which a pair of routers elects its primary.",
     )
     add_version_argument(parser)
     parser.add_argument(
         "--state",
         required=True,
-        help="the lease's state file on local disk, written before each grant and release",
+        help="lease state file on local disk. The witness writes it before it answers each "
+        "grant and release",
     )
     parser.add_argument("--host", default="127.0.0.1", help="bind address (default: %(default)s)")
     parser.add_argument(
@@ -545,7 +546,7 @@ def main(argv: list[str] | None = None) -> int:
         "--max-ttl",
         type=float,
         default=DEFAULT_MAX_TTL_S,
-        help="longest lease TTL, in seconds, that a router may ask for. A witness that starts "
+        help="longest lease TTL in seconds that a router can request. A witness that starts "
         "without its state file grants no lease for this many seconds (default: %(default)s)",
     )
     parser.add_argument(
@@ -554,6 +555,12 @@ def main(argv: list[str] | None = None) -> int:
         choices=("debug", "info", "warning", "error"),
         help="logging threshold (default: %(default)s)",
     )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the narwhal-witness command."""
+    parser = build_parser()
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=args.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s %(message)s"
