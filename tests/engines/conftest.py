@@ -1,4 +1,4 @@
-"""Provide fake engines, fleets and attestation documents for the engines tests."""
+"""Fixtures for the engines tests."""
 
 from __future__ import annotations
 
