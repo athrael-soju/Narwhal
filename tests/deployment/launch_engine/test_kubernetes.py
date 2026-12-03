@@ -1,4 +1,4 @@
-"""Test Kubernetes plans, their engine pods and the check of pod records."""
+"""Test Kubernetes plans, engine pods and pod record checks."""
 
 from __future__ import annotations
 

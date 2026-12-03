@@ -1,4 +1,4 @@
-"""Test the runtime check verdict and its inputs."""
+"""Test the runtime check verdict and inputs."""
 
 from __future__ import annotations
 

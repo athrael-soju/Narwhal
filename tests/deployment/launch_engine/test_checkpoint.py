@@ -1,4 +1,4 @@
-"""Test the checkpoint manifest and its command."""
+"""Test the checkpoint manifest and command."""
 
 from __future__ import annotations
 
