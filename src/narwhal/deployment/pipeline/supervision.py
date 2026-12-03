@@ -293,7 +293,9 @@ class Runner(Protocol):
 
     def __call__(
         self, argv: Sequence[str], *, input: str | None = None
-    ) -> subprocess.CompletedProcess[str]: ...
+    ) -> subprocess.CompletedProcess[str]:
+        """Run a command and return the completed process."""
+        ...
 
 
 def run_local(argv: Sequence[str], *, input: str | None = None) -> subprocess.CompletedProcess[str]:

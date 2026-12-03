@@ -103,6 +103,42 @@ Each package of `src/narwhal/` has its tests in `tests/<package>/`.
 - A test has 5 s to run, or 30 s when marked `slow`.
 - `make unit` enforces `fail_under` in `[tool.coverage.report]`.
 
+### Writing docstrings, comments and help text
+
+Each module and each public class, function and method has a docstring of one sentence on one line. Ruff refuses a public name without one in `src`, `tools` and `overrides`, and a module or class without one in `tests`. A test function has none, because its name states the behaviour.
+
+Say what the thing is for, and leave the arguments and the steps to the code.
+
+| Kind | Form | Example |
+| --- | --- | --- |
+| Module, class or record | Noun phrase | `"""Decode drift tracker with a health verdict for each engine."""` |
+| Function that acts | Starts with its verb | `"""Remove an engine from placement until it is readmitted."""` |
+| Function that returns a value | Names the value | `"""Engines on probation."""` |
+| Predicate | Starts with "Whether" | `"""Whether the placement price fits the budget of its phase."""` |
+| Test module | "Tests for" and the behaviour | `"""Tests for decode drift windows and health verdicts."""` |
+| Fixture | Names what it provides | `"""Fake clock at t=1000 s."""` |
+
+Write a comment only for what the code cannot say: a constraint from outside Narwhal, a reason the code does not show, or the meaning of a fixture value. When a better name can replace the comment, change the name.
+
+```python
+# coreutils timeout exits 124 when the limit expires and 137 after its KILL.
+```
+
+`make docs-generate` builds the CLI reference pages from the `--help` text, so the help text is documentation:
+
+- A command description starts with a verb, and its first sentence has at most 25 words.
+- An option's help is a noun phrase that names the value, in lower case with no final period. A flag's help starts with a verb.
+- A condition follows the value in its own sentence.
+
+```python
+action.add_argument(
+    "--engine-count",
+    type=int,
+    help="number of engines, from 2 to 8. Applies when demo writes the fleet file "
+    "(default: the template's count, 4)",
+)
+```
+
 ### Chart checks
 
 Run `make chart-check` after a change to any of these:

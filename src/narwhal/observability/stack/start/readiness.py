@@ -25,7 +25,9 @@ class HttpGet(Protocol):
 
     def __call__(
         self, url: str, timeout_s: float, *, headers: Mapping[str, str] | None = None
-    ) -> tuple[int, str]: ...
+    ) -> tuple[int, str]:
+        """Status and body of a GET of a URL."""
+        ...
 
 
 def http_get(

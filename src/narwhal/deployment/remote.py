@@ -373,6 +373,7 @@ class SSHRunner:
     def __call__(
         self, argv: Sequence[str], *, input: str | None = None
     ) -> subprocess.CompletedProcess[str]:
+        """Run a command on the host and return its status and streams."""
         command = shlex.join(argv)
         script = f"""set -u
 out=$(mktemp) && err=$(mktemp) || exit 4

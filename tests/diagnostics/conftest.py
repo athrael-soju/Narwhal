@@ -190,6 +190,7 @@ class Clock:
         self.step = 0.0
 
     def __call__(self) -> float:
+        """Next reading, one step after the last."""
         self.now += self.step
         return self.now
 

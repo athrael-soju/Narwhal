@@ -101,6 +101,7 @@ class Engines:
         self.silent: set[str] = set()
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        """Answer a health request, or refuse the connection of a silent engine."""
         if request.url.host in self.silent:
             raise httpx.ConnectError("refused", request=request)
         return httpx.Response(200, json={})
