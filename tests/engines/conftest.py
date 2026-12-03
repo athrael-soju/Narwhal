@@ -61,7 +61,7 @@ def token(text: str = "x", ids: list[int] | None = None) -> dict:
 
 @dataclass
 class Sent:
-    """One request the fake engine received."""
+    """One request received by the fake engine."""
 
     line: str
     headers: dict[str, str]
@@ -80,7 +80,7 @@ class Engine:
     def reply(
         self, raw: bytes, *, hang_up: bool = False, when: Callable[[Sent], bool] | None = None
     ) -> None:
-        """Queue a reply for the next request `when` accepts."""
+        """Queue a reply for the next request accepted by `when`."""
         self.replies.append((raw, hang_up, when))
 
     async def dial(self, host: str, port: int) -> socket.socket:
@@ -191,7 +191,7 @@ def document(contract: EngineContract) -> AttestationDocument:
 
 @pytest.fixture
 def identity() -> EngineIdentity:
-    """Identity of the engine that `vllm_routes` serves."""
+    """Identity of the engine served by `vllm_routes`."""
     return EngineIdentity(VERSION, STARTED)
 
 

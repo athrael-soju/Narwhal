@@ -22,7 +22,7 @@ def result(descriptor: object = PARAMS, connector: str = "nixl") -> PrefillResul
 
 
 class Discarding(NixlConnector):
-    """Record each prefill result the handoff discards."""
+    """Record each prefill result discarded by the handoff."""
 
     def __init__(self) -> None:
         self.discarded: list[PrefillResult] = []
