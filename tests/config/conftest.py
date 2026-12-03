@@ -1,4 +1,4 @@
-"""Build fleet documents, fleet files and configs for the config tests."""
+"""Fixtures for the config tests."""
 
 from __future__ import annotations
 
