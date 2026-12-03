@@ -1,4 +1,4 @@
-"""Test the prefix block identities of prompt tokens."""
+"""Test prefix block identities for prompt tokens."""
 
 from __future__ import annotations
 

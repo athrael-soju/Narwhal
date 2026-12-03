@@ -1,4 +1,4 @@
-"""Test cache event decoding and the identities of stored blocks."""
+"""Test cache event decoding and stored block identities."""
 
 from __future__ import annotations
 
