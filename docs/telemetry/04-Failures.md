@@ -56,7 +56,7 @@ A hold keeps a [covered](../concepts/03-Failure-and-State.md#failure-evidence) e
 
 | Kind | Starts when | Ends when |
 | --- | --- | --- |
-| `timed` | A request leg fails and `recovery.failure_quarantine_s` is above `0`. A wait for a connection in the router's pool and an engine 4xx response other than 408 or 429 start no hold. | The deadline passes, or earlier when a `/health` answer or a passing inference probe meets the profile-match rule. |
+| `timed` | A request leg fails and `recovery.failure_quarantine_s` is above `0`. A wait for a connection in the router's pool, a missed first-token deadline and an engine 4xx response other than 408 or 429 start no hold. | The deadline passes, or earlier when a `/health` answer or a passing inference probe meets the profile-match rule. |
 | `inference` | A `stream`, `inference_status`, or `kv_handoff` streak reaches `recovery.eject_after`. | An inference probe passes every recorded path and the profile-match rule holds. The hold has no deadline. |
 
 An inference hold replaces a running timed quarantine on the same engine. A hold of either kind also ends in these cases:

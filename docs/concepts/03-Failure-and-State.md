@@ -52,8 +52,8 @@ The router sorts each failed leg into a class and keeps a separate streak of con
 | Read timeout on a decode leg, including one before the response headers | `stream` | Run an inference probe under a placement hold |
 | Any other transport timeout | `timeout` | Run a health probe |
 | [Dropped connection](../telemetry/04-Failures.md#dropped-connections) after the router sent the request | `timeout` | Run a health probe |
-| First-token deadline while the engine emits other output | `overload` | Run a health probe |
-| First-token deadline from a silent engine, silence between tokens, or a stream that ends without `[DONE]` or before any token | `stream` | Run an inference probe under a placement hold |
+| First-token deadline on a decode leg | `overload` | Run a health probe |
+| Silence between tokens, or a stream that ends without `[DONE]` or before any token | `stream` | Run an inference probe under a placement hold |
 | HTTP 408 or 429 | `overload` | Run a health probe |
 | HTTP 401, which refuses the router's engine key, or another HTTP 5xx response | `inference_status` | Run an inference probe under a placement hold |
 | vLLM prefill response without a readable KV handoff | `kv_handoff` | Run an inference probe under a placement hold |
@@ -94,7 +94,7 @@ At zero serving capacity, `/ready` and new completion requests return HTTP 503.
 
 ### Failure quarantine
 
-With `recovery.failure_quarantine_s` above `0`, a [covered](#failure-evidence) engine whose request leg fails leaves placement for a timed quarantine. [Hold kinds](../telemetry/04-Failures.md#hold-kinds) lists what starts and ends a timed quarantine and an inference hold.
+With `recovery.failure_quarantine_s` above `0`, a [covered](#failure-evidence) engine whose request leg fails leaves placement for a timed quarantine. A missed first-token deadline starts none, since the calibrated deadline comes from an idle fleet and a loaded engine misses it while healthy. [Hold kinds](../telemetry/04-Failures.md#hold-kinds) lists what starts and ends a timed quarantine and an inference hold.
 
 ### Clearing failure evidence
 

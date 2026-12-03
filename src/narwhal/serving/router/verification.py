@@ -15,7 +15,7 @@ from ...engines.client import (
     first_output_timeout,
     leg_failure_class,
 )
-from ...types import LEG_OVERLOAD, LEG_STREAM, Role
+from ...types import LEG_OVERLOAD, Role
 
 if TYPE_CHECKING:
     from .routing import NarwhalRouter
@@ -73,7 +73,6 @@ class SuspectVerifier:
         *,
         prefill_iid: str | None = None,
         decode_leg: bool = False,
-        progressed: bool = False,
     ) -> None:
         if isinstance(exc, httpx.PoolTimeout):
             log.info("%s leg waited out the local HTTP pool; no breaker evidence", iid)
@@ -94,7 +93,8 @@ class SuspectVerifier:
         )
         if klass is None:
             return
-        if klass == LEG_STREAM and progressed and first_output_timeout(exc):
+        if decode_leg and first_output_timeout(exc):
+            # The deadline comes from an idle fleet, so a miss shows load, not a fault.
             klass = LEG_OVERLOAD
         if klass == "stream":
             self.sources.setdefault(iid, set()).add(prefill_iid or "")
