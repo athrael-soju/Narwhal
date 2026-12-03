@@ -12,7 +12,7 @@ from .conftest import write_json
 
 
 def result(capsys: pytest.CaptureFixture[str]) -> dict:
-    """Read the printed `--format json` command result."""
+    """Read the command result printed by a `--format json` run."""
     return json.loads(capsys.readouterr().out)
 
 

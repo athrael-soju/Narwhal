@@ -1,4 +1,4 @@
-"""Test instance checks for launched GPU engines."""
+"""Test the instance checks for engines launched by a template on NVIDIA GPUs."""
 
 from __future__ import annotations
 
