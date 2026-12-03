@@ -8,7 +8,7 @@ description: Installation and the three quick starts, for one workstation, SSH h
 
     This section installs Narwhal and starts a first fleet on one of three targets. For the full guide to each target, see [Deploy](../deploy/index.md).
 
-Every quick start begins with [Installation](installation.md). The target then decides the quick start:
+Complete [Installation](installation.md) first, then follow the quick start of your target:
 
 <div class="grid cards" markdown>
 
