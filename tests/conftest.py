@@ -1,4 +1,4 @@
-"""Suite-wide pytest configuration."""
+"""Configure pytest for the whole suite."""
 
 from __future__ import annotations
 
