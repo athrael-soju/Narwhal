@@ -8,7 +8,9 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import ClassVar
 
-from ..observability.metrics.exposition import Sample, parse
+from prometheus_client.samples import Sample
+
+from ..observability.metrics.families import samples
 
 
 @dataclass(frozen=True)
@@ -18,10 +20,10 @@ class Series:
     name: str | None = None
     label: str | None = None
 
-    def values(self, samples: Iterable[Sample]) -> list[float]:
+    def values(self, among: Iterable[Sample]) -> list[float]:
         """Finite values of the series in the samples."""
         found = []
-        for sample in samples:
+        for sample in among:
             if self.name is not None and sample.name != self.name:
                 continue
             if self.label is None:
@@ -65,17 +67,17 @@ class EngineMetrics(ABC):
         """Count and total seconds of the KV transfers reported by the engine."""
         if self.transfer_series is None:
             return None
-        samples = self.transfer_samples(parse(metrics))
-        count = Series(f"{self.transfer_series}_count").values(samples)
-        seconds = Series(f"{self.transfer_series}_sum").values(samples)
+        found = self.transfer_samples(samples(metrics))
+        count = Series(f"{self.transfer_series}_count").values(found)
+        seconds = Series(f"{self.transfer_series}_sum").values(found)
         if not count and not seconds:
             return None
         return sum(count), sum(seconds)
 
-    def transfer_samples(self, samples: list[Sample]) -> list[Sample]:
+    def transfer_samples(self, found: list[Sample]) -> list[Sample]:
         """Samples that count toward the transfer totals."""
-        return samples
+        return found
 
 
 def _read(series: Series | None, metrics: str) -> list[float]:
-    return series.values(parse(metrics)) if series is not None else []
+    return series.values(samples(metrics)) if series is not None else []

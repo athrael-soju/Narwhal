@@ -7,7 +7,7 @@ import pytest
 from narwhal.backends.vllm.dialect import VllmDialect
 from narwhal.backends.vllm.metrics import VllmMetrics
 from narwhal.engines.metrics import Series
-from narwhal.observability.metrics.exposition import parse
+from narwhal.observability.metrics.families import samples
 
 DIALECT = VllmDialect()
 
@@ -93,7 +93,7 @@ def test_engine_metrics_are_none_where_the_engine_reports_nothing():
 
 
 def test_a_series_reads_sample_values_or_label_values():
-    samples = parse('a{n="2"} 1\nb{n="3"} +Inf\nb 4')
+    found = samples('a{n="2"} 1\nb{n="3"} +Inf\nb 4')
 
-    assert Series("b").values(samples) == [4.0]
-    assert Series(label="n").values(samples) == [2.0, 3.0]
+    assert Series("b").values(found) == [4.0]
+    assert Series(label="n").values(found) == [2.0, 3.0]

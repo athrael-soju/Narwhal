@@ -7,7 +7,7 @@ import json
 import pytest
 
 from narwhal.observability.metrics.deployment import read_status, render_deployment
-from narwhal.observability.metrics.exposition import parse, values
+from narwhal.observability.metrics.families import values
 
 
 @pytest.fixture
@@ -63,7 +63,7 @@ def test_read_status_returns_none_for_a_missing_or_invalid_document(tmp_path, co
 
 
 def test_render_deployment_exports_the_run_stages_fabric_and_engines(status):
-    samples = parse("\n".join(render_deployment(status)))
+    samples = [s for family in render_deployment(status) for s in family.samples]
 
     assert values(samples, "narwhal_deployment_info", {"run_id": "run-2", "target": "ssh"}) == [1]
     failed = {"stage": "trial", "stage_instance": "fleet", "state": "failed"}
@@ -81,7 +81,7 @@ def test_render_deployment_exports_the_run_stages_fabric_and_engines(status):
 
 
 def test_only_finite_numeric_times_render_as_timestamps(status):
-    samples = parse("\n".join(render_deployment(status)))
+    samples = [s for family in render_deployment(status) for s in family.samples]
 
     assert values(samples, "narwhal_deployment_updated_timestamp_seconds") == [1700000100]
     assert values(samples, "narwhal_deployment_last_passed_timestamp_seconds") == [1700000000.5]

@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import ClassVar
 
+from prometheus_client.samples import Sample
+
 from ...engines.metrics import EngineMetrics, Series
-from ...observability.metrics.exposition import Sample, parse
+from ...observability.metrics.families import samples
 
 TRANSFER_SERIES = "sglang:per_stage_req_latency_seconds"
 TRANSFER_STAGE = "decode_transferred"
@@ -48,8 +50,8 @@ class SglangMetrics(EngineMetrics):
         hits = super().prefix_cache_hits(metrics)
         if hits is not None:
             return hits
-        return 0 if _RUNNING.values(parse(metrics)) else None
+        return 0 if _RUNNING.values(samples(metrics)) else None
 
-    def transfer_samples(self, samples: list[Sample]) -> list[Sample]:
+    def transfer_samples(self, found: list[Sample]) -> list[Sample]:
         """Samples of the stage that transfers KV to the decode engine."""
-        return [s for s in samples if s.labels.get("stage") == TRANSFER_STAGE]
+        return [s for s in found if s.labels.get("stage") == TRANSFER_STAGE]

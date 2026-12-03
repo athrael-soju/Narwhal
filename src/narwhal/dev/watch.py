@@ -22,7 +22,7 @@ from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
-from narwhal.observability.metrics import exposition
+from narwhal.observability.metrics import families
 
 from ..logo import SMALL, art
 from . import lifecycle
@@ -60,7 +60,7 @@ def parse(at: float, state: dict[str, Any], metrics: str, router: str = "") -> S
     """Sample of a router state and its metrics text."""
     buckets: dict[str, dict[float, float]] = {"ttft": {}, "tpot": {}}
     counters: dict[str, float] = {}
-    for found in exposition.parse(metrics):
+    for found in families.samples(metrics):
         name, labels, number = found.name, found.labels, found.value
         for key in buckets:
             if name == f"narwhal_{key}_seconds_bucket" and "le" in labels:
