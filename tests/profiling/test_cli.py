@@ -1,4 +1,4 @@
-"""Test the arguments and offline modes of the `narwhal-profile` command."""
+"""Test `narwhal-profile` arguments and offline modes."""
 
 from __future__ import annotations
 
