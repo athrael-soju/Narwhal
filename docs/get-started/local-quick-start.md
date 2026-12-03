@@ -8,6 +8,8 @@ Start four llama.cpp engines and a router on one Linux or WSL2 machine. The demo
 
 Before you begin, [install Narwhal](index.md) and check the [local fleet requirements](../deploy/local.md). Run the commands below in the Python environment where you installed Narwhal.
 
+<a id="start-the-fleet-under-load"></a>
+
 ## Watch the engines change roles
 
 ```sh
@@ -17,6 +19,8 @@ narwhal dev demo
 The demo writes `runs/dev/fleet.yaml`, downloads the engine build and model pinned by the default template, and starts the fleet. It keeps eight requests in flight. For the first 30 seconds it asks for long replies. For the next 30 seconds it sends long prompts.
 
 In the terminal, watch the role column as the workload changes. When the demo finishes, the JSON summary gives the request and failure counts for each phase, the role switches and the final number of engines in each role. If a request fails, the command exits with status 1. For each part of the view, see [Reading the live view](../observe/live-view.md).
+
+<a id="send-a-request"></a>
 
 ## Send your own request
 
