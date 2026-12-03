@@ -1,4 +1,4 @@
-"""Test `model_fetch` source parsing and checkpoint fetches."""
+"""Test how `model_fetch` reads a source and fetches its checkpoint tree."""
 
 from __future__ import annotations
 

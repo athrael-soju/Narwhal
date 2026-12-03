@@ -1,4 +1,4 @@
-"""Test the evidence binding an attestation to a live engine."""
+"""Test the evidence that binds an attestation to its live engine."""
 
 from __future__ import annotations
 

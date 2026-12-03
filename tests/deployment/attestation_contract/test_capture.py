@@ -1,4 +1,4 @@
-"""Test capture attempts and publication."""
+"""Test capture attempts and their publication."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Test `model_host` checkpoint staging."""
+"""Test how `model_host` stages a checkpoint tree in a model directory."""
 
 from __future__ import annotations
 
