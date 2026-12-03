@@ -196,4 +196,4 @@ For ejections, holds and probes, see [Engine health](../../concepts/engine-healt
 | `leave_started` | `iid`, `generation` |
 | `left` | `iid`, `generation`, `process_start` |
 
-The router keeps the last 200 lifecycle events in memory and serves them in the `events` field of the lifecycle document. See [Router state files](router-state.md).
+The router keeps the last 200 lifecycle events in memory and serves them in the `events` field of the lifecycle document. See [Router state files](router-state.md#lifecycle-document).

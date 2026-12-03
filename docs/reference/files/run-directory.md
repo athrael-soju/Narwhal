@@ -61,7 +61,7 @@ Each host holds the files of the run under `Narwhal-deploy/<run id>/` in the hom
 | `runs/deployment-tools/` | Helper scripts of the engine backend, on an engine host. |
 | `config/engine-launch.<role>.json` | Launch settings of each engine role of the host. |
 | `runs/deploy/<run id>/stages/...` | Attempt directories of the stages that run on the host, at the same relative paths as on the workstation. |
-| `witness/lease.json` | State file of the lease witness, on the witness host. See [Router state files](router-state.md). |
+| `witness/lease.json` | State file of the lease witness, on the witness host. See [Router state files](router-state.md#witness-state-file). |
 
 The launch directory of an engine is `runs/deploy/<run id>/stages/engine-prepare/<role>/attempt-<n>/launch` on its host. The engine commands of later stages write their records there, and each stage copies the files in the table below back to its attempt directory on the workstation.
 

@@ -36,7 +36,7 @@ The reader rejects an unknown field.
 The stage refuses a trial before it offers load in these cases:
 
 - `checked.json` of an engine does not show `prefix_caching` as `false`.
-- `input_tokens` or `output_tokens` is outside the profiled range of an engine, or the two together exceed its `decode_max_kv_tokens`. See [Profile and calibration files](profiles.md).
+- `input_tokens` or `output_tokens` is outside the profiled range of an engine, or the two together exceed its `decode_max_kv_tokens`. See [Profile and calibration files](profiles.md#profile-row).
 
 ## Files of the `trial` stage
 
