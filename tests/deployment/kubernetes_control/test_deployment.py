@@ -39,13 +39,13 @@ def cluster(api):
 
 
 def owned(name, component="", **metadata):
-    """Build an object the fleet controls."""
+    """Build an object controlled by the fleet."""
     labels = {COMPONENT: component} if component else {}
     return {"metadata": {"name": name, "labels": labels, "ownerReferences": [OWNER], **metadata}}
 
 
 def config_map(name="settings"):
-    """Build a ConfigMap the fleet owns."""
+    """Build a ConfigMap owned by the fleet."""
     return {"apiVersion": "v1", "kind": "ConfigMap", **owned(name)}
 
 

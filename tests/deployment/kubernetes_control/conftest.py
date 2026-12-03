@@ -174,7 +174,7 @@ class FakeApi:
 
 
 class FakeLease:
-    """Answer the controller's Lease calls as the test sets them."""
+    """Answer the controller's Lease calls with the outcomes set by the test."""
 
     def __init__(self, owned: bool = True, is_valid: bool = True) -> None:
         self.owned = owned
@@ -200,7 +200,7 @@ class FakeLease:
 
 
 class Clock:
-    """Fake clock that a test or `sleep` moves forward."""
+    """Fake clock, moved forward by a test or by `sleep`."""
 
     def __init__(self) -> None:
         self.now = 1_700_000_000.0
@@ -278,7 +278,7 @@ def add_stage(directory: Path, stage: str, instance: str = "", **fields: Any) ->
 
 @pytest.fixture
 def settings_values() -> dict[str, Any]:
-    """controller.json as the narwhal chart writes it."""
+    """controller.json as written by the narwhal chart."""
     return {
         "stateClaim": "narwhal-state",
         "engineServiceAccount": "narwhal-engine",

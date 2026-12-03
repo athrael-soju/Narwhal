@@ -159,7 +159,7 @@ def run_model(api, fleet, settings, make_deployment):
 
 
 def model_jobs(api):
-    """Names of the model fetch Jobs the stage created."""
+    """Names of the model fetch Jobs created by the stage."""
     return [
         name
         for verb, kind, name in api.writes

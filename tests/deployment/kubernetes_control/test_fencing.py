@@ -17,7 +17,7 @@ from .conftest import FakeApi, FakeLease
 
 @pytest.fixture
 def sent():
-    """HTTP methods the mock API server receives."""
+    """HTTP methods received by the mock API server."""
     return []
 
 
