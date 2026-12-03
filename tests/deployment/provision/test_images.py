@@ -1,0 +1,154 @@
+"""Tests for the images stage."""
+
+from __future__ import annotations
+
+import io
+import json
+import tarfile
+
+import pytest
+
+from narwhal.deployment.provision.images import (
+    archive,
+    check,
+    copy,
+    found_images,
+    recorded,
+    remote_dir,
+    role_files,
+    target,
+    wanted,
+)
+from narwhal.deployment.spec import release_manifest
+from narwhal.deployment.spec.hosts import Host
+from narwhal.deployment.spec.release_manifest import Image, Manifest, Platform
+
+ROUTER = Host("node-1", "SSH_A", None, ("engine-1", "router", "load-balancer"))
+ENGINE = Host("node-2", "SSH_B", None, ("engine-2",))
+
+
+def image(reference, digit):
+    """Release manifest image for linux/amd64."""
+    platform = Platform("sha256:" + "0" * 64, "sha256:" + digit * 64)
+    return Image(
+        f"{reference}@sha256:{digit * 64}", "sha256:" + digit * 64, {"linux/amd64": platform}
+    )
+
+
+@pytest.fixture
+def manifest():
+    """Release manifest with a tested vLLM engine."""
+    images = {release_manifest.HOST: image("host", "1")}
+    images |= {
+        name: Image(ref, "sha256:" + "2" * 64, {})
+        for name, ref in release_manifest.UPSTREAM.items()
+    }
+    return Manifest("1.0.0", images, engines={"vllm": image("vllm", "3")})
+
+
+def test_remote_dir_needs_a_run_id_of_32_hex_digits():
+    assert remote_dir("a" * 32) == "Narwhal-deploy/" + "a" * 32
+    with pytest.raises(ValueError, match="run ID"):
+        remote_dir("A" * 32)
+
+
+def test_role_files_give_engine_hosts_helpers_and_router_hosts_the_fleet():
+    assert role_files(ENGINE, ["probe.py"]) == [
+        ".env.engine-2",
+        "engine-launch.engine-2.json",
+        "probe.py",
+    ]
+    assert set(role_files(ROUTER, [])) >= {
+        ".env.router",
+        "fleet.local.json",
+        "profiling-limits.json",
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "path"),
+    [
+        (".env.engine-1", "runs/deployment/.env.engine-1"),
+        ("fleet.local.json", "runs/deployment/fleet.json"),
+        ("profiling-limits.json", "runs/deployment/profiling-limits.json"),
+        ("probe.py", "runs/deployment-tools/probe.py"),
+        ("engine-launch.engine-1.json", "config/engine-launch.engine-1.json"),
+    ],
+)
+def test_target_places_each_role_file_in_the_deployment_directory(name, path):
+    assert target(name) == path
+
+
+def test_wanted_adds_the_monitoring_balancer_and_tested_engine_images(manifest):
+    env = {
+        "NARWHAL_ENGINE_BACKEND": "vllm",
+        "NARWHAL_ENGINE_IMAGE": manifest.engines["vllm"].reference,
+    }
+
+    assert sorted(wanted(ROUTER, env, manifest)) == sorted(
+        [
+            "narwhal-host",
+            "haproxy",
+            "prometheus",
+            "grafana",
+            "grafana-image-renderer",
+            "engine-vllm",
+        ]
+    )
+    assert list(wanted(ENGINE, {"NARWHAL_ENGINE_IMAGE": "other@sha256:" + "9" * 64}, manifest)) == [
+        "narwhal-host"
+    ]
+
+
+def test_wanted_refuses_a_balancer_image_the_release_does_not_pin(manifest):
+    with pytest.raises(ValueError, match=r"spec\.images\.haproxy is haproxy:other"):
+        wanted(ROUTER, {"NARWHAL_HAPROXY_IMAGE": "haproxy:other"}, manifest)
+
+
+def test_wanted_refuses_a_monitoring_image_this_narwhal_does_not_run(manifest):
+    images = dict(manifest.images) | {"grafana": image("grafana", "4")}
+
+    with pytest.raises(ValueError, match="pins grafana grafana@"):
+        wanted(ROUTER, {}, Manifest("1.0.0", images))
+
+
+def test_check_accepts_the_image_ids_the_pull_script_printed(manifest):
+    output = "narwhal-platform linux/amd64\nnarwhal-image narwhal-host sha256:" + "1" * 64 + "\n"
+
+    platform, found = found_images(output)
+
+    assert (platform, found) == ("linux/amd64", {"narwhal-host": "sha256:" + "1" * 64})
+    check(ENGINE, platform, found, {"narwhal-host": manifest.images["narwhal-host"]})
+
+
+@pytest.mark.parametrize(
+    ("found", "match"),
+    [({}, "reported no image ID"), ({"narwhal-host": "sha256:" + "8" * 64}, "does not record")],
+    ids=["missing", "other-id"],
+)
+def test_check_refuses_an_image_the_manifest_does_not_record(manifest, found, match):
+    with pytest.raises(ValueError, match=f"node-2: narwhal-host .*{match}"):
+        check(ENGINE, "linux/amd64", found, {"narwhal-host": manifest.images["narwhal-host"]})
+
+
+def test_copy_sends_the_role_files_as_a_tar_of_private_files(tmp_path, shell):
+    for name in role_files(ENGINE, ["probe.py"]):
+        (tmp_path / name).write_text(name)
+
+    copy(shell, ENGINE, tmp_path, "Narwhal-deploy/run", ["probe.py"])
+
+    [(host, operation, payload)] = shell.calls
+    assert (host, operation) == ("node-2", "copy the role files")
+    with tarfile.open(fileobj=io.BytesIO(payload)) as tar:
+        assert {(m.name, m.mode, m.uid) for m in tar.getmembers()} == {
+            (name, 0o600, 0) for name in role_files(ENGINE, ["probe.py"])
+        }
+    assert payload == archive(tmp_path, role_files(ENGINE, ["probe.py"]))
+
+
+def test_recorded_returns_the_image_id_the_images_stage_found(tmp_path):
+    (tmp_path / "images.json").write_text(json.dumps({"images": {"haproxy": "sha256:1"}}))
+
+    assert recorded(tmp_path, "haproxy") == "sha256:1"
+    with pytest.raises(ValueError, match="no grafana image"):
+        recorded(tmp_path, "grafana")
