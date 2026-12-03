@@ -175,10 +175,9 @@ class WitnessPairTests(unittest.TestCase):
         self.addCleanup(self.processes.stop)
         self.profiles = self.dir / "profiles.json"
         self.profiles.write_bytes((self.root / "profiles.json").read_bytes())
-        self.witness_port = harness.free_port()
         self.ports = {"a": harness.free_port(), "b": harness.free_port()}
         self.urls = {name: f"http://127.0.0.1:{port}" for name, port in self.ports.items()}
-        self.to_witness = {name: Proxy(self.witness_port) for name in self.ports}
+        self.to_witness = {name: Proxy(0) for name in self.ports}
         self.to_peer = {"a": Proxy(self.ports["b"]), "b": Proxy(self.ports["a"])}
         for proxy in (*self.to_witness.values(), *self.to_peer.values()):
             self.addCleanup(proxy.close)
@@ -201,16 +200,20 @@ class WitnessPairTests(unittest.TestCase):
         self.assertEqual(self.sampler.both(), [], "both routers served at once")
 
     def start_witness(self):
+        # A restart takes a new port: another test may hold the old one by then.
+        port = harness.free_port()
         process = self.processes.start(
             [
                 *(sys.executable, "-m", "narwhal.runtime.witness"),
                 *("--state", str(self.dir / "witness" / "lease.json")),
-                *("--port", str(self.witness_port), "--max-ttl", "10"),
+                *("--port", str(port), "--max-ttl", "10"),
             ],
             "witness",
             {ROUTER_TOKEN_ENV: CONTROL_TOKEN},
         )
-        self.processes.wait_for(f"http://127.0.0.1:{self.witness_port}/health", process, "witness")
+        self.processes.wait_for(f"http://127.0.0.1:{port}/health", process, "witness")
+        for proxy in self.to_witness.values():
+            proxy.target = port
 
     def start_router(self, name):
         fleet = {
