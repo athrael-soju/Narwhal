@@ -71,8 +71,6 @@ test: $(BOOTSTRAP)
 
 generate: $(BOOTSTRAP)
 	$(VENV_PYTHON) tools/maintenance/crd_schema.py
-	$(VENV_PYTHON) tools/maintenance/fleet_reference_doc.py
-	$(VENV_PYTHON) tools/maintenance/stage_graph_doc.py
 	$(VENV_PYTHON) tools/maintenance/reference_layouts.py
 
 # Tools whose tests fail, rather than skip, when the tool is missing: helm, promtool.
