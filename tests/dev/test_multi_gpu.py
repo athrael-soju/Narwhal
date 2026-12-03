@@ -264,7 +264,7 @@ class MultiGpuLifecycleTests(Instance):
             with lifecycle.memory_samples(run, ["GPU-aaaa", "GPU-bbbb"], "up"):
                 time.sleep(0.1)
             with lifecycle.memory_samples(run, ["GPU-aaaa"], "verify"):
-                time.sleep(0.1)
+                pass
         several = [json.loads(line) for line in (run / "up-memory.jsonl").read_text().splitlines()]
         self.assertEqual(
             [(row["gpu_uuid"], row["used_mib"]) for row in several[:2]],

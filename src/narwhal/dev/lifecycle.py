@@ -159,12 +159,15 @@ def _run(root: Path, module: str, args: list[str], log: str, default_timeout: fl
 
 @contextlib.contextmanager
 def memory_samples(run: Path, gpus: list[str], name: str) -> Iterator[None]:
-    """Sample each GPU's memory every half second. With several GPUs, each row names its GPU."""
+    """Sample each GPU's memory every half second, at least once.
+
+    With several GPUs, each row names its GPU.
+    """
     stopped = threading.Event()
 
     def sample() -> None:
         with (run / f"{name}-memory.jsonl").open("a") as output:
-            while not stopped.is_set():
+            while True:
                 for gpu in gpus:
                     named = {"gpu_uuid": gpu} if len(gpus) > 1 else {}
                     try:
@@ -173,7 +176,8 @@ def memory_samples(run: Path, gpus: list[str], name: str) -> Iterator[None]:
                         row = {"time": time.time(), **named, "error": str(exc)}
                     output.write(json.dumps(row) + "\n")
                 output.flush()
-                stopped.wait(0.5)
+                if stopped.wait(0.5):
+                    return
 
     thread = threading.Thread(target=sample, daemon=True)
     thread.start()
