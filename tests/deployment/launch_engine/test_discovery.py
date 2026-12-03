@@ -1,4 +1,4 @@
-"""Test the launch plan helpers used by discovery."""
+"""Test the launch plan helpers run by discovery."""
 
 from __future__ import annotations
 
