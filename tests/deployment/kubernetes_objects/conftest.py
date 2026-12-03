@@ -1,4 +1,4 @@
-"""Provide fleets, engine values and a scripted kubectl for the Kubernetes tests."""
+"""Fixtures for the Kubernetes tests."""
 
 from __future__ import annotations
 

@@ -15,7 +15,7 @@ THREE = {"engine-1": "a", "engine-2": "b", "engine-3": "b"}
 
 
 def ready_node(status: str = "True") -> dict:
-    """Build a Node whose Ready condition is `status`."""
+    """Build a Node with Ready condition `status`."""
     return {"status": {"conditions": [{"type": "Ready", "status": status}]}}
 
 
