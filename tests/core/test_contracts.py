@@ -1,4 +1,4 @@
-"""Test the schema identities and versions of documents and operator interfaces."""
+"""Test contract schema names and versions."""
 
 from __future__ import annotations
 

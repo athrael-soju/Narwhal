@@ -1,4 +1,4 @@
-"""Test the options and failure lines shared by the installed commands."""
+"""Test the shared command-line options and error output."""
 
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ def test_tool_metrics_url_rejects_a_url_that_is_not_an_origin_naming_its_source(
 
 
 def request_error() -> httpx.HTTPError:
-    """Build a read timeout of a GET request to an engine."""
+    """Read timeout from a GET to an engine."""
     request = httpx.Request("GET", "http://e0:8000/health")
     return httpx.ReadTimeout("", request=request)
 

@@ -1,4 +1,4 @@
-"""Test the `--format json` command result of docs/Command-Results.md."""
+"""Test the `--format json` command result."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Test the credential redaction of docs/Command-Results.md#redaction."""
+"""Test credential redaction."""
 
 from __future__ import annotations
 

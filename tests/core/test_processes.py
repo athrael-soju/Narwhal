@@ -1,4 +1,4 @@
-"""Test process identity read from a /proc tree."""
+"""Test reading process identity from /proc."""
 
 from __future__ import annotations
 

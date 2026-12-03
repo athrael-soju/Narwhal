@@ -12,7 +12,7 @@ from narwhal import command, provenance
 
 @pytest.fixture(scope="module", autouse=True)
 def subcommand_packages() -> None:
-    """Import the packages of the `narwhal` subcommands."""
+    """Import the `narwhal` subcommand packages."""
     for name in ("config.cli", "deployment.cli", "dev.cli", "diagnostics.bundle", "fleet.cli"):
         importlib.import_module(f"narwhal.{name}")
 

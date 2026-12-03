@@ -1,4 +1,4 @@
-"""Test the installed version and the build stamp of journal files."""
+"""Test the installed version and the journal build stamp."""
 
 from __future__ import annotations
 

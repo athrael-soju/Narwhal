@@ -1,4 +1,4 @@
-"""Build the fixtures for the tests of the top-level modules."""
+"""Fixtures for the top-level module tests."""
 
 from __future__ import annotations
 
@@ -13,8 +13,7 @@ import pytest
 from narwhal import command_results
 
 DATA = Path(__file__).parents[1] / "data"
-# 64 hex digits, the shortest router control token `narwhal-serve` accepts.
-ROUTER_TOKEN = "0123456789abcdef" * 4
+SHORTEST_ROUTER_TOKEN = "0123456789abcdef" * 4
 
 Run = Callable[..., tuple[int, dict[str, Any], str]]
 
@@ -47,8 +46,8 @@ def fleet_file(tmp_path: Path) -> Path:
 @pytest.fixture
 def router_token(monkeypatch: pytest.MonkeyPatch) -> str:
     """Set a valid router control token."""
-    monkeypatch.setenv("NARWHAL_ROUTER_TOKEN", ROUTER_TOKEN)
-    return ROUTER_TOKEN
+    monkeypatch.setenv("NARWHAL_ROUTER_TOKEN", SHORTEST_ROUTER_TOKEN)
+    return SHORTEST_ROUTER_TOKEN
 
 
 @pytest.fixture

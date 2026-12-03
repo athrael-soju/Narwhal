@@ -1,4 +1,4 @@
-"""Test the exit statuses of `narwhal-serve` in docs/cli/Serve.md."""
+"""Test the `narwhal-serve` exit statuses."""
 
 from __future__ import annotations
 
