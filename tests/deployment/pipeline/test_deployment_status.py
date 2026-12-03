@@ -13,7 +13,7 @@ ORDER = DEPLOY_GRAPH.order()
 
 
 def entry(stage, instance="", status="passed", ended=10.0, **fields):
-    """Build the stage record fields the status reads."""
+    """Build the stage record fields read by the status."""
     return {
         "stage": stage,
         "instance": instance,

@@ -36,7 +36,7 @@ ALL = ("fetch", "start[h1]", "start[h2]", "check[h1]", "check[h2]", "report")
 
 
 def ran(result):
-    """Map each decision that ran to its reasons."""
+    """Reasons for each decision that ran."""
     return {decision.key: decision.reasons for decision in result.decisions if decision.ran}
 
 

@@ -16,7 +16,7 @@ LATER = {"host": "h1", "generation": 2}
 
 
 class Watcher:
-    """Collect the live checks a watcher hears about."""
+    """Collect the live checks reported to a watcher."""
 
     def __init__(self):
         self.planned_keys = []
@@ -38,7 +38,7 @@ def started(make_runner, inputs):
 
 
 def states(checks):
-    """Map each live check's fact key to its state."""
+    """State of each live check, by fact key."""
     return {check.key: check.state for check in checks}
 
 

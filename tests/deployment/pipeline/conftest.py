@@ -81,11 +81,11 @@ class Fleet:
         self.hooks: dict[str, Callable[[StageContext], None]] = {}
 
     def actions(self) -> dict[str, Callable[[StageContext], Outcome]]:
-        """Map every stage of `GRAPH` to the fake action."""
+        """Use the fake action for every stage of `GRAPH`."""
         return dict.fromkeys(GRAPH.stages, self.act)
 
     def act(self, context: StageContext) -> Outcome:
-        """Run one stage, with its hook or failure."""
+        """Run one stage and apply the hook or failure set for it."""
         name = key(context.stage, context.instance)
         self.calls.append(name)
         if hook := self.hooks.get(name):
@@ -116,7 +116,7 @@ MEMORY = Path("/dev/shm")
 
 @pytest.fixture
 def tmp_path(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
-    """Scratch directory on tmpfs where the host has one."""
+    """Scratch directory, on tmpfs when available."""
     # The run record syncs each write to disk, and a sync on the shared build disk takes 50 ms.
     if not MEMORY.is_dir():
         yield tmp_path_factory.mktemp("run")
@@ -133,13 +133,13 @@ def fleet() -> Fleet:
 
 @pytest.fixture
 def run_dir(tmp_path: Path) -> Path:
-    """Run directory path, not created yet."""
+    """Path for a new run directory."""
     return tmp_path / "run"
 
 
 @pytest.fixture
 def inputs() -> dict[str, Input]:
-    """Build the inputs of `GRAPH`."""
+    """Build the inputs for `GRAPH`."""
     return {"config": Input.value({"model": "m"}, "fleet.yaml"), "tuning": Input.value(1, "flag")}
 
 

@@ -24,7 +24,7 @@ def screen():
 
 
 def shown(console):
-    """Read what `console` printed."""
+    """Read the text printed by `console`."""
     return console.file.getvalue()
 
 
@@ -232,7 +232,7 @@ def test_view_estimates_a_stage_from_its_earlier_attempts(screen):
 
 
 def plan_rows(*decisions):
-    """Build the rows `plan` prints for `decisions`."""
+    """Build the rows printed by `plan` for `decisions`."""
     return [
         {
             "stage": d.key,
