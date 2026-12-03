@@ -1,0 +1,344 @@
+"""Tests for reactive role control and its urgent recoveries."""
+
+from __future__ import annotations
+
+import pytest
+
+from narwhal.profiling.store import ProfileStore
+from narwhal.scheduling.control import Thresholds
+from narwhal.types import Role
+
+
+@pytest.fixture
+def fleet(build, controller_for, clock):
+    """Builder for a controller, 10 s after its scheduler starts."""
+
+    def make(roles: str, *, controller: dict | None = None, **kwargs):
+        kwargs.setdefault("thresholds", Thresholds(cooldown_s=0.0, sustained_intervals=1))
+        scheduler = build(roles, **kwargs)
+        made = controller_for(scheduler, **(controller or {}))
+        clock.advance(10.0)
+        return made
+
+    return make
+
+
+@pytest.fixture
+def offer(clock):
+    """Arrival recorder over the last 10 s."""
+
+    def record(controller, count: int, input_len: int, wanted_len: int) -> None:
+        for n in range(count):
+            controller.saw_arrival(
+                input_len, wanted_len=wanted_len, at=clock() - 10.0 + n * 10.0 / count
+            )
+
+    return record
+
+
+def last_decision(controller):
+    """Latest decision of a controller."""
+    return controller.scheduler.roles.control_snapshot()["last_decision"]
+
+
+@pytest.fixture
+def prefill_heavy(fleet, offer):
+    """Reactive controller under heavy prefill demand."""
+    controller = fleet("PDDD")
+    offer(controller, 30, 1000, 10)
+    return controller
+
+
+@pytest.fixture
+def decode_heavy(fleet, offer):
+    """Builder for a controller with heavy decode demand."""
+
+    def make(**kwargs):
+        controller = fleet("PPPD", **kwargs)
+        offer(controller, 30, 10, 4000)
+        return controller
+
+    return make
+
+
+def test_prefill_demand_moves_a_decode_engine_to_prefill(prefill_heavy):
+    moved = prefill_heavy.step()
+
+    assert (moved.iid, moved.role) == ("d1", Role.PREFILL)
+    decision = last_decision(prefill_heavy)
+    assert (decision["result"], decision["prefill"], decision["decode"]) == ("applied", 2, 2)
+    assert decision["eligibility_rule"] == "source_shrink"
+    assert (decision["prefill_work"], decision["projected_ttft_ratio"]) == (3.0, 1.875)
+
+
+def test_decode_demand_moves_a_prefill_engine_to_decode_and_restarts_evidence(decode_heavy):
+    controller = decode_heavy()
+
+    moved = controller.step()
+
+    assert (moved.iid, moved.role) == ("p0", Role.DECODE)
+    assert controller.safety.risk_handoff() == {
+        "kind": "p_to_d_recovery",
+        "age_s": 0.0,
+        "events": {"p_to_d_recovery": 1},
+    }
+
+
+def test_the_next_evaluation_waits_for_step_s(prefill_heavy, clock):
+    prefill_heavy.step()
+    decisions = prefill_heavy.scheduler.roles.control_snapshot()["decisions"]
+
+    assert prefill_heavy.step() is None
+    assert prefill_heavy.scheduler.roles.control_snapshot()["decisions"] == decisions
+
+
+def test_advisory_control_records_the_move_without_making_it(fleet, offer):
+    controller = fleet("PDDD", advisory=True)
+    offer(controller, 30, 1000, 10)
+
+    assert controller.step() is None
+    assert last_decision(controller)["result"] == "advisory"
+    assert controller.monitor.instances["d1"].role is Role.DECODE
+
+
+def test_moves_wait_for_the_required_confirmations(decode_heavy, clock):
+    controller = decode_heavy(
+        controller={"confirmations": 2},
+        thresholds=Thresholds(cooldown_s=0.0, sustained_intervals=1, expand=100.0),
+    )
+
+    assert controller.step() is None
+    assert last_decision(controller)["reason"] == "waiting for sustained demand"
+    clock.advance(1.0)
+    assert controller.step().iid == "p0"
+
+
+@pytest.mark.parametrize(
+    ("prepare", "reason"),
+    [
+        pytest.param(lambda c: None, "insufficient demand history", id="no-arrivals"),
+        pytest.param(
+            lambda c: setattr(c.demand, "unsized_pending", 5),
+            "incomplete demand requires observed phase pressure and fleet profiles",
+            id="unsized-offers",
+        ),
+        pytest.param(
+            lambda c: [c.scheduler.eject(iid, "drift") for iid in ("d2", "d3")],
+            "fleet health is changing",
+            id="no-live-decode",
+        ),
+    ],
+)
+def test_an_evaluation_without_a_basis_for_a_move_holds(fleet, prepare, reason):
+    controller = fleet("PPDD")
+    prepare(controller)
+
+    assert controller.step() is None
+    decision = last_decision(controller)
+    assert (decision["result"], decision["reason"]) == ("held", reason)
+    assert (decision["prefill"], decision["decode"]) == (2, 2)
+
+
+def test_a_balanced_split_holds_below_the_movement_margin(fleet, offer):
+    controller = fleet("PPDD")
+    offer(controller, 10, 100, 10)
+
+    assert controller.step() is None
+    assert last_decision(controller)["result"] == "held"
+
+
+def test_an_evaluation_restores_the_prefill_floor_first(fleet):
+    controller = fleet("PDDD", pinned=frozenset({"d1"}))
+    controller.scheduler.eject("p0", "drift")
+
+    moved = controller.step()
+
+    assert (moved.iid, moved.role) == ("d2", Role.PREFILL)
+    assert last_decision(controller)["reason"] == "restore min_prefill"
+    assert controller.within_floors(1) is True
+    assert controller.within_floors(4) is False
+
+
+@pytest.fixture
+def queued(fleet, offer, request_for, clock):
+    """Reactive controller with three prompts queued past TTFT."""
+    controller = fleet("PDDD")
+    offer(controller, 10, 100, 10)
+    for n in range(3):
+        request = request_for(f"q{n}", 1000, arrived_at=clock() - 0.5, wanted_len=10)
+        controller.monitor.waiting[request.rid] = request
+    return controller
+
+
+def test_a_projected_ttft_breach_moves_a_decode_engine_to_prefill_at_once(queued):
+    assert queued.note_prefill_risk(queued.monitor.waiting["q2"]) is True
+    assert queued.note_prefill_risk(queued.monitor.waiting["q1"]) is True
+
+    moved = queued.step(urgent=True)
+
+    assert moved.role is Role.PREFILL
+    decision = last_decision(queued)
+    assert decision["eligibility_rule"] == "projected_ttft_recovery"
+    assert (decision["trigger_rid"], decision["urgent_signals"]) == ("q2", 2)
+    assert decision["projected_ttft_s"] == pytest.approx(3.53)
+    assert queued.prefill_risk_pending is True
+
+
+def test_a_projected_ttft_risk_lapses_when_the_queue_drains(queued, clock):
+    queued.note_prefill_risk(queued.monitor.waiting["q2"])
+    queued.monitor.waiting.clear()
+
+    assert queued.consume_prefill_risk(clock()) is None
+    assert queued.prefill_risk_pending is False
+
+
+def test_a_projection_within_the_ttft_target_arms_nothing(queued, request_for):
+    queued.monitor.waiting.clear()
+
+    assert queued.note_prefill_risk(request_for("r", 100)) is False
+    queued.note_prefill_risk(request_for("r", 5000))
+    queued.clear_prefill_risk()
+    assert queued.prefill_risk_pending is False
+
+
+def test_projected_ttft_recovery_holds_without_fleet_profiles(
+    fleet, offer, store, request_for, clock, tmp_path
+):
+    controller = fleet("PDDD")
+    offer(controller, 10, 100, 10)
+    controller.monitor.waiting["q"] = request_for("q", 3000, arrived_at=clock())
+    controller.note_prefill_risk(controller.monitor.waiting["q"])
+    controller.scheduler.profiles = ProfileStore(tmp_path / "prefill-only.json", load=False)
+    controller.scheduler.profiles.put(store.get("p0"))
+
+    assert controller.step(urgent=True) is None
+    assert last_decision(controller)["reason"] == "projected TTFT recovery requires fleet profiles"
+
+
+@pytest.fixture
+def refused(decode_heavy, request_for):
+    """Builder for a decode-heavy controller with one slot-wait refusal."""
+
+    def make(**kwargs):
+        controller = decode_heavy(controller={"decode_recovery": True}, **kwargs)
+        controller.scheduler.slot_refusals.note(request_for("r", 10, wanted_len=4000))
+        return controller
+
+    return make
+
+
+def test_a_slot_wait_refusal_moves_a_prefill_engine_to_decode_early(refused, clock):
+    controller = refused()
+
+    assert controller.note_slot_refusal() is True
+    moved = controller.step(urgent=True)
+
+    assert moved.role is Role.DECODE
+    decision = last_decision(controller)
+    assert (decision["eligibility_rule"], decision["urgent_signals"]) == (
+        "early_decode_recovery",
+        1,
+    )
+    assert controller.note_slot_refusal() is False
+    clock.advance(1.0)
+    assert controller.decode_risk_pending is True
+    controller.clear_decode_risk()
+    assert controller.decode_risk_pending is False
+
+
+def test_a_slot_wait_refusal_inside_the_cooldown_arms_nothing(refused):
+    controller = refused(thresholds=Thresholds(cooldown_s=60.0))
+
+    assert controller.note_slot_refusal() is False
+    assert controller.consume_decode_risk() is None
+
+
+def test_an_old_slot_wait_refusal_lapses(refused, clock):
+    controller = refused()
+    clock.advance(5.0)
+
+    controller.note_slot_refusal()
+
+    assert controller.consume_decode_risk() is None
+
+
+def test_an_engine_side_switch_holds_its_busy_donor_until_it_is_idle(
+    decode_heavy, request_for, clock
+):
+    controller = decode_heavy()
+    scheduler = controller.scheduler
+    scheduler.switch_requires_idle = True
+    for iid in ("p0", "p1", "p2"):
+        scheduler.monitor.dispatched(iid, request_for(f"r-{iid}", 10, wanted_len=4000))
+
+    assert controller.step() is None
+    donor = scheduler.roles.held_donor
+    assert scheduler.held_for_switch() == {donor}
+    scheduler.monitor.first_token(donor, f"r-{donor}")
+    clock.advance(1.0)
+    assert controller.step().iid == donor
+
+
+def test_membership_changes_drop_a_switch_approval(decode_heavy, request_for):
+    controller = decode_heavy()
+    controller.scheduler.switch_requires_idle = True
+    for iid in ("p0", "p1", "p2"):
+        controller.scheduler.monitor.dispatched(iid, request_for(f"r-{iid}", 10, wanted_len=4000))
+    controller.step()
+
+    controller.membership_changed()
+
+    assert controller.scheduler.switch_holds == {}
+    assert controller.reactive.drain is None
+
+
+def test_consolidation_evidence_reports_its_blocking_gate(fleet, offer, clock):
+    controller = fleet("PPDD")
+    safety = controller.safety
+
+    assert safety.consolidation_evidence_snapshot()["blocked_gate"] == "evidence"
+    offer(controller, 10, 100, 10)
+    controller.step()
+    clock.advance(1.0)
+    assert safety.consolidation_evidence_snapshot()["blocked_gate"] == "none"
+    safety.note_risk_event("first_token_timeout")
+    snapshot = safety.consolidation_evidence_snapshot()
+    assert (snapshot["blocked_gate"], snapshot["risk_kind"]) == ("risk", "first_token_timeout")
+    assert snapshot["risk_events"] == {"first_token_timeout": 1, "p_to_d_recovery": 0}
+
+
+def test_a_risk_restores_from_a_handoff_and_closes_after_the_max_span(fleet, clock):
+    controller = fleet("PPDD")
+    safety = controller.safety
+
+    assert safety.risk_handoff() is None
+    assert safety.restore_risk(kind="first_token_timeout", age_s=40.0, events={"x": 2}) is True
+    evidence = safety.capture(clock())
+    assert (evidence.closed, evidence.allowed, evidence.risk_age_s) == (True, True, 40.0)
+    assert safety.risk_handoff()["events"] == {"x": 2}
+    assert safety.restore_risk(kind=None, age_s=0.0, events={}) is False
+    assert safety.risk_handoff() is None
+
+
+def test_project_prefill_projects_fifo_completion_on_the_live_prefill_pool(queued, clock):
+    projection = queued.scorer.project_prefill(clock())
+
+    assert (projection.rid, projection.waiting_prefill) == ("q2", 3)
+    assert projection.projected_ttft_s == pytest.approx(3.53)
+    assert projection.breached is True
+    assert projection.ratio == pytest.approx(3.53)
+
+
+def test_project_prefill_needs_profiles_for_the_whole_pool(fleet, request_for, clock):
+    controller = fleet("PDD", unprofiled=("p0",))
+
+    assert controller.scorer.project_prefill(clock(), request_for("r", 100)) is None
+
+
+def test_a_split_without_an_engine_in_a_role_scores_infinite(prefill_heavy, clock):
+    snapshot = prefill_heavy.scorer.capture(
+        clock(), prefill_heavy.last_demand, utilization=0.8, observed_load=(0.0, 0.0)
+    )
+
+    assert snapshot.score(4).objective == float("inf")
+    assert snapshot.score(1, include_resident=False).ttft_ratio == 0.0

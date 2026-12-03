@@ -1,0 +1,197 @@
+"""Tests for offered demand and output estimates."""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from narwhal.scheduling.demand import Arrival, DemandModel, rounded
+
+
+@pytest.fixture
+def model(build, clock):
+    """Demand model over a PPD fleet, 10 s into its window."""
+    scheduler = build("PPD")
+    model = DemandModel(scheduler.monitor, scheduler, clock, window_s=60.0, bucket_s=1.0)
+    clock.advance(10.0)
+    return model
+
+
+def price(model, clock, **kwargs):
+    """Demand priced now with a 1 s step."""
+    return model.estimate(clock(), window_s=60.0, step_s=1.0, **kwargs)
+
+
+def test_prefill_demand_is_the_batched_prefill_time_per_second(model, clock):
+    for _ in range(5):
+        model.saw_arrival(1000)
+
+    prefill, _ = price(model, clock)
+
+    assert prefill == pytest.approx(0.5)
+    assert model.last_demand.arrivals == 5
+    assert model.last_demand.complete is True
+
+
+def test_unsized_offers_scale_prefill_demand_by_the_parsed_mean(model, clock):
+    for _ in range(4):
+        model.saw_arrival(1000)
+    model.unsized_pending = 2
+    model.resolve_unsized(at=clock(), retain=True)
+    model.resolve_unsized(at=clock(), retain=False)
+
+    prefill, _ = price(model, clock)
+
+    assert prefill == pytest.approx(0.5)
+    assert (model.last_demand.unsized_offers, model.arrival_count()) == (1, 5)
+
+
+def test_demand_is_incomplete_with_unsized_offers_alone(model, clock):
+    model.unsized_pending = 1
+
+    assert price(model, clock) == (0.0, 0.0)
+    assert model.last_demand.complete is False
+
+
+def test_a_horizon_estimate_leaves_last_demand_unchanged(model, clock):
+    model.saw_arrival(1000)
+
+    price(model, clock, horizon_s=5.0)
+
+    assert model.last_demand.arrivals == 0
+
+
+def test_arrivals_past_the_profiled_prompt_range_are_counted(build, clock, store, make_profile):
+    scheduler = build("PD", profile_fields={"prefill_max_tokens": 500})
+    model = DemandModel(scheduler.monitor, scheduler, clock, window_s=60.0, bucket_s=1.0)
+    model.saw_arrival(400)
+    model.saw_arrival(800)
+
+    price(model, clock)
+
+    assert model.last_demand.arrivals_beyond_profile == 1
+
+
+def test_a_resized_arrival_prices_warm_on_the_engine_that_caches_it(
+    model, clock, store, make_profile
+):
+    store.put(make_profile("p1", warm=True))
+    observation = model.saw_arrival(10, wanted_len=10)
+
+    model.resize_arrival(observation, 1000, 10, at=clock(), cached_tokens={"p1": 900})
+    prefill, _ = price(model, clock)
+
+    assert prefill == pytest.approx(0.01)
+    assert [row.value for row in model.arrivals.rows()] == [Arrival(1000, (("p1", 900),))]
+
+
+def test_reprice_arrival_follows_a_requests_new_cache_evidence(model, clock, request_for):
+    arrival, _ = model.saw_arrival(1000)
+    request = request_for("r", 1000, arrived_at=clock(), demand_arrival=arrival)
+    request.cached_tokens = {"p0": 900}
+
+    model.reprice_arrival(request)
+
+    assert request.demand_arrival.value == Arrival.of(1000, {"p0": 900})
+
+
+def test_decode_demand_grows_with_expected_output(model, clock):
+    for _ in range(5):
+        model.saw_arrival(100, wanted_len=100)
+    _, short = price(model, clock)
+    for _ in range(5):
+        model.saw_arrival(100, wanted_len=1000)
+
+    _, long = price(model, clock)
+
+    assert 0.0 < short < long
+    assert model.last_demand.complete is True
+
+
+def test_decode_demand_is_incomplete_without_an_output_estimate(model, clock):
+    model.saw_arrival(100, wanted_len=0)
+
+    price(model, clock)
+
+    assert model.last_demand.complete is False
+
+
+def test_decode_demand_is_incomplete_for_output_the_profiles_cannot_serve(build, clock):
+    scheduler = build("PD", profile_fields={"decode_min_output_tokens": 500})
+    model = DemandModel(scheduler.monitor, scheduler, clock, window_s=60.0, bucket_s=1.0)
+    model.saw_arrival(100, wanted_len=10)
+
+    price(model, clock)
+
+    assert model.last_demand.complete is False
+
+
+def test_resident_decode_sets_a_floor_under_decode_demand(model, clock, request_for):
+    model.monitor.dispatched("d2", request_for("r0", 20_000, "decode"))
+
+    model.sample()
+
+    assert price(model, clock)[1] == pytest.approx(0.5)
+
+
+def test_three_completions_teach_the_fraction_of_the_requested_output(model, request_for):
+    for observed in (40, 50, 60):
+        model.saw_completion(100, 100, observed)
+
+    estimate = model.output_estimator()
+
+    assert estimate(request_for("r", 100, wanted_len=100)) == 50
+    assert estimate(request_for("r", 100, wanted_len=1000)) == 1000
+    assert estimate(request_for("r", 100)) == 50
+    assert estimate(request_for("r", 5000)) == 50
+
+
+def test_fewer_than_three_completions_keep_the_requested_output(model, request_for):
+    model.saw_completion(100, 100, 10)
+
+    assert model.output_estimator()(request_for("r", 100, wanted_len=100)) == 100
+
+
+def test_output_estimates_refresh_once_per_window(model, request_for, clock):
+    estimate = model.output_estimator()
+    for observed in (40, 50, 60):
+        model.saw_completion(100, 100, observed)
+
+    assert model.output_estimator()(request_for("r", 100, wanted_len=100)) == 100
+    assert estimate(request_for("r", 100)) == 0
+    clock.advance(60.0)
+    assert model.output_estimator()(request_for("r", 100, wanted_len=100)) == 50
+
+
+def test_overflowing_output_history_keeps_the_last_learned_estimates(model, request_for):
+    for observed in (40, 50, 60):
+        model.saw_completion(100, 100, observed)
+    model.refresh_output_estimates()
+    for n in range(200):
+        model.saw_completion(n, 100, 90)
+
+    ratios, _ = model.refresh_output_estimates()
+
+    assert ratios == {(128, 128): 0.5}
+    assert model.output_estimator()(request_for("r", 300)) == 0
+
+
+def test_history_summary_reports_each_window(model):
+    model.saw_arrival(100, wanted_len=10)
+
+    summary = model.history_summary()
+
+    assert set(summary) == {
+        "unsized",
+        "arrivals",
+        "expected_decode",
+        "observed_decode",
+        "residency",
+    }
+    assert (summary["arrivals"]["observations"], summary["unsized"]["pending"]) == (1, 0)
+
+
+@pytest.mark.parametrize(("value", "result"), [(1.23456789, 1.234568), (math.inf, None)])
+def test_rounded_rounds_finite_values_and_drops_the_rest(value, result):
+    assert rounded(value) == result
