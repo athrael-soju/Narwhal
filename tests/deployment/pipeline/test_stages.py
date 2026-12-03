@@ -84,6 +84,13 @@ def test_seconds_returns_the_default_without_the_variable(monkeypatch):
     assert stages.seconds("NARWHAL_TEST_SECONDS", 2.5) == 2.5
 
 
+def test_seconds_reads_a_given_environment_in_place_of_the_process_environment(monkeypatch):
+    monkeypatch.setenv("NARWHAL_TEST_SECONDS", "9")
+
+    assert stages.seconds("NARWHAL_TEST_SECONDS", 2.5, {"NARWHAL_TEST_SECONDS": "4"}) == 4.0
+    assert stages.seconds("NARWHAL_TEST_SECONDS", 2.5, {}) == 2.5
+
+
 def test_write_evidence_keeps_the_record_private(tmp_path):
     stages.write_evidence(tmp_path / "e.json", {"status": "running"})
 
@@ -156,6 +163,27 @@ def test_run_stops_a_command_that_exhausts_its_budget(tmp_path, monkeypatch):
     evidence = json.loads(Path(raised.value.context["evidence"]).read_text())
     assert evidence["status"] == "timeout"
     assert evidence["cleanup"]["surviving_processes"] == {}
+
+
+@pytest.mark.slow
+def test_run_takes_its_budget_from_a_given_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("NARWHAL_STAGE_PROFILE_TIMEOUT_SECONDS", "60")
+
+    with pytest.raises(stages.StageTimeout, match=r"profile exhausted 0\.2s"):
+        stages.run(
+            SLEEP,
+            stage="profile",
+            log=tmp_path / "command.log",
+            environ={"NARWHAL_STAGE_TIMEOUT_SECONDS": "0.2"},
+        )
+
+
+def test_run_with_a_timeout_does_not_read_the_time_limit_variables(tmp_path, monkeypatch):
+    monkeypatch.setenv("NARWHAL_STAGE_TIMEOUT_SECONDS", "soon")
+
+    result = stages.run(["true"], stage="profile", log=tmp_path / "command.log", timeout=30)
+
+    assert result.returncode == 0
 
 
 def test_run_refuses_a_timeout_that_is_not_positive(tmp_path):

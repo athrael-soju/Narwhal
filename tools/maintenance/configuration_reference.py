@@ -45,7 +45,6 @@ from tools.maintenance.configuration_reference_pages import (
     SECRETS,
     SETTING_VALUES,
     SKELETON_REQUIRED,
-    SKELETON_TARGETS,
     TEMPLATE_EXAMPLE,
     TEMPLATE_FIELDS,
     Page,
@@ -513,11 +512,13 @@ def _resource_table(argument: str) -> Table:
         "kind": _code(identity.KIND),
         "metadata": f"Object whose `name` is {_code(identity.NAME)}",
     }
+    meanings = {"metadata": "The resource's metadata."}
     rows = []
     for name in ("apiVersion", "kind", "metadata", "spec", "status"):
         node = properties[name]
         entry = Entry(name, node, name in required, (name,))
-        rows.append((_code(name), fixed.get(name) or _values(node), _meaning(entry, "")))
+        meaning = _meaning(entry, "") or meanings.get(name, "")
+        rows.append((_code(name), fixed.get(name) or _values(node), meaning))
     return Table(("Field", "Values", "Meaning"), tuple(rows))
 
 
@@ -612,7 +613,7 @@ def _skeleton(argument: str) -> Table:
         if name == "local":
             target = "Local target only"
         else:
-            found = SKELETON_TARGETS.get(name) or schema.TARGET_ONLY.get(f"spec.{name}")
+            found = schema.TARGET_ONLY.get(f"spec.{name}")
             target = {"SSH": "SSH hosts only", None: SHARED}.get(found, f"{found} only")
         groups.setdefault(target, []).append(name)
     lines = [

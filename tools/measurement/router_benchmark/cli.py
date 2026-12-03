@@ -281,7 +281,7 @@ def check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     for name in (
         "token_interval",
         "duration",
-        "warmup",
+        *(() if args.command == "scale" else ("warmup",)),
         "ttft_slo",
         "tpot_slo",
         "timeout",

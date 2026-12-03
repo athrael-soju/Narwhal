@@ -509,7 +509,7 @@
         "spec": {
           "id": 7,
           "title": "",
-          "description": "One row per engine, in engine ID order, 8 engines per page. State shows the most serious state, ranking Restarting (unreachable during a drain), Unreachable, Blocked, Validating, Ejected, Draining, Quarantined, Verifying, Probation, Preflight, Profiling, Calibrating (the Narwhal tool reports the engine), Probing (the engine serves requests from a client other than a router or a Narwhal tool that reports it), Backlogged (the engine has waiting requests), Switching (still finishing requests from its previous role) and Serving. Resident counts the router's requests on the engine and Running the requests the engine reports running. Their bars scale to the busiest engine; KV cache scales to 100%. Prefix hits is the share of prompt tokens served from the engine's prefix cache. Tokens/s counts prompt tokens on prefill engines and output tokens on decode engines. Select Engine detail to filter.",
+          "description": "One row per engine, in engine ID order, 8 engines per page. State shows the most serious state, ranking Restarting (unreachable during a drain), Unreachable, Blocked, Validating, Ejected, Leaving (a removal drains the engine before it leaves the membership), Draining, Quarantined, Verifying, Probation, Preflight, Profiling, Calibrating (the Narwhal tool reports the engine), Probing (the engine serves requests from a client other than a router or a Narwhal tool that reports it), Backlogged (the engine has waiting requests), Switching (still finishing requests from its previous role) and Serving. Resident counts the router's requests on the engine and Running the requests the engine reports running. Their bars scale to the busiest engine; KV cache scales to 100%. Prefix hits is the share of prompt tokens served from the engine's prefix cache. Tokens/s counts prompt tokens on prefill engines and output tokens on decode engines. Select Engine detail to filter.",
           "data": {
             "kind": "QueryGroup",
             "spec": {
@@ -1140,7 +1140,7 @@
         "spec": {
           "id": 8,
           "title": "Engine role history",
-          "description": "Role over time for the engines in the Engines table, in the same rows, followed by the engines that left during the displayed interval, each labelled with its ID. Quarantined, Draining, Ejected, Validating, Blocked, Unreachable and Restarting periods replace the role for their duration, in the Engines State colours.",
+          "description": "Role over time for the engines in the Engines table, in the same rows, followed by the engines that left during the displayed interval, each labelled with its ID. Quarantined, Draining, Leaving, Ejected, Validating, Blocked, Unreachable and Restarting periods replace the role for their duration, in the Engines State colours.",
           "data": {
             "kind": "QueryGroup",
             "spec": {

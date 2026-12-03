@@ -201,8 +201,8 @@ Drains an engine and removes it from the fleet once its resident work ends. Ever
 
 | Parameter | In | Type | Default | Description |
 | --- | --- | --- | :---: | --- |
-| `iid` | path | string | | Required. |
-| `deadline_s` | query | number | `300.0` | |
+| `iid` | path | string | | ID of the engine to remove. Required. |
+| `deadline_s` | query | number | `300.0` | Seconds the drain may take before the engine is past its deadline; positive. |
 
 ### Response
 

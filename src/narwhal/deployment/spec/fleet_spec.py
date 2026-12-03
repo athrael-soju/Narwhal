@@ -66,9 +66,6 @@ WORKSTATION = (
     "NARWHAL_STAGE_CLEANUP_GRACE_SECONDS",
     "NARWHAL_STAGE_KILL_GRACE_SECONDS",
 )
-WORKSTATION_NAME = re.compile(
-    "|".join(re.escape(name) for name in WORKSTATION) + r"|NARWHAL_TRIAL_.*"
-)
 GENERATED = ("NARWHAL_HOSTS", "NARWHAL_FLEET", "NARWHAL_LAUNCH_CONFIG")
 
 
@@ -727,7 +724,7 @@ def workstation(environ: Mapping[str, str]) -> dict[str, str]:
     return {
         name: value
         for name, value in environ.items()
-        if not name.startswith("NARWHAL_") or WORKSTATION_NAME.fullmatch(name)
+        if not name.startswith("NARWHAL_") or name in WORKSTATION
     }
 
 

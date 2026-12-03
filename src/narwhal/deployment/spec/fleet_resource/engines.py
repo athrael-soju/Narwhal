@@ -373,7 +373,7 @@ _TOLERATION = object_field(
 
 
 ENGINES = object_field(
-    "The engines",
+    "The engines: their image, model, nodes, ports, fabric and launch inputs",
     {
         "image": string_field(
             "The engine image: on SSH hosts its image ID, sha256:<hex>, or a registry digest, "

@@ -106,6 +106,17 @@ def test_selected_launch_refuses_an_invalid_allocation(changes, match):
         selected_launch(document, "engine-1", {})
 
 
+@pytest.mark.parametrize("runtime", [None, "sglang"], ids=["missing", "not-an-object"])
+def test_selected_launch_refuses_an_entry_without_a_runtime_record(runtime):
+    entry = launch_entry()
+    del entry["runtime"]
+    if runtime is not None:
+        entry["runtime"] = runtime
+
+    with pytest.raises(ValueError, match="engine-1: the launch config requires a runtime record"):
+        selected_launch(launch_document(**{"engine-1": entry}), "engine-1", {})
+
+
 @pytest.mark.parametrize(
     ("document", "match"),
     [

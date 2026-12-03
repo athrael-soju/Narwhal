@@ -111,6 +111,11 @@ def resident_gap(samples: list[dict]) -> dict:
     }
 
 
+def scale_settings(args: argparse.Namespace) -> dict:
+    """Run settings of a scale run, which has no warmup."""
+    return {name: value for name, value in settings_of(args).items() if name != "warmup_s"}
+
+
 def scale_row(
     rate: float,
     offered: int,
@@ -216,7 +221,7 @@ class ScaleRun:
             {
                 "label": args.label,
                 "routers": args.routers,
-                "settings": settings_of(args),
+                "settings": scale_settings(args),
                 "allocation": asdict(self.allocation),
                 "router_src": str(Path(args.router_src).resolve()),
                 "started_at": time.time(),
@@ -260,7 +265,7 @@ class ScaleRun:
             "label": args.label,
             "routers": args.routers,
             "router_source": router_source,
-            "settings": settings_of(args),
+            "settings": scale_settings(args),
             "allocation": asdict(self.allocation),
             "rates": rows,
             "stopped_by": stopped_by,

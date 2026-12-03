@@ -48,9 +48,6 @@ HEARTBEAT_SECONDS = 600.0
 
 SECRET = Kind("", "v1", "Secret", "secrets")
 
-
-SECRET = Kind("", "v1", "Secret", "secrets")
-
 ENGINES_STOPPED = "EnginesStopped"
 
 

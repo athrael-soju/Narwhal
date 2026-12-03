@@ -56,12 +56,17 @@ SETTINGS: tuple[Setting, ...] = (
     _s("controller.flip_history", "int", 1000, "Role changes the controller keeps in history"),
     _s("controller.thresholds.expand", "decimal", "1.0", "Pressure that grows a role"),
     _s("controller.thresholds.shrink", "decimal", "0.5", "Pressure that shrinks a role"),
-    _s("controller.thresholds.cooldown_s", "decimal", "10.0", "Seconds between role changes"),
+    _s(
+        "controller.thresholds.cooldown_s",
+        "decimal",
+        "10.0",
+        "Seconds after a move to decode before the next move to decode",
+    ),
     _s(
         "controller.thresholds.sustained_intervals",
         "int",
         3,
-        "Ticks a pressure must last before a role changes",
+        "Evaluations in a row a pressure must last before a role changes",
     ),
     _s("controller.thresholds.dwell_s", "decimal", "0.0", "Seconds an engine stays in a role"),
     _s("controller.thresholds.panic_ratio", "decimal", "0.0", "Pressure that skips the cooldown"),
@@ -162,7 +167,8 @@ SETTINGS: tuple[Setting, ...] = (
         "serving.queue_timeout_s",
         "decimal",
         "0.0",
-        "Seconds a queued request waits for prefill; positive with a queue",
+        "Seconds a request waits in the admission queue and for a prefill seat; positive with a "
+        "queue",
     ),
     _s(
         "serving.max_attempts", "int", 2, "Complete prefill and decode attempts per request, 1 to 3"

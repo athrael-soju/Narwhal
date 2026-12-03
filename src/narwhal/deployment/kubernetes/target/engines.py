@@ -267,7 +267,7 @@ class Engines:
                 1,
                 f"the scheduler placed {role} on {node}, and discovery inspected "
                 f"{self.deployment.node(role)}; free {self.deployment.node(role)} for it or set "
-                f"NARWHAL_NODE_{node_number(role)}_KUBERNETES_NODE to {node} and discover again",
+                f"spec.engines.nodes[{node_number(role) - 1}].node to {node} and discover again",
                 context.directory / "pod.json",
             )
         value = {

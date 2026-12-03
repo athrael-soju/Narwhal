@@ -1,4 +1,4 @@
-"""Command line of narwhal-attest: capture, serve, verify, fetch and finalize-fleet."""
+"""Command line of the attestation contract: capture, serve, verify, fetch and finalize-fleet."""
 
 from __future__ import annotations
 

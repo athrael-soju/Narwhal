@@ -42,8 +42,10 @@ _SUMMARY = (
 )
 
 
-def _load_client(argv: Sequence[str], log: Path, limit: float) -> int:
-    return stages.run(list(argv), stage="trial", log=log, cwd=log.parent, timeout=limit).returncode
+def _load_client(argv: Sequence[str], log: Path, limit: float, env: Mapping[str, str]) -> int:
+    return stages.run(
+        list(argv), stage="trial", log=log, cwd=log.parent, timeout=limit, environ=env
+    ).returncode
 
 
 def _reachable(address: str | None) -> str:
@@ -220,6 +222,7 @@ class TrialRun:
             ],
             context.directory / "workload.log",
             limit,
+            self.deployment.env,
         )
         alive()
         if prepared:
@@ -278,6 +281,7 @@ class TrialRun:
                 ],
                 log,
                 limit,
+                self.deployment.env,
             )
             alive()
             after_samples, after, unknown_after = sample()

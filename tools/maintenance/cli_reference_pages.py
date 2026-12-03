@@ -265,7 +265,7 @@ PAGES: tuple[Page, ...] = (
                     + "\n\nWith `--target local`:\n\n"
                     + _list(
                         "`init` takes `--run`, `--template`, `--engine-count`, `--port-base`, "
-                        "`--accelerator` and `--model`, ignores `--name` and rejects every other "
+                        "`--accelerator` and `--model`, and rejects every other "
                         "option except `--format`.",
                         "`--engine-count` is from 2 to 8, and `--port-base` is from 1 to 65535.",
                         "When the run directory already has a fleet file, `init` keeps the file "
@@ -388,7 +388,8 @@ PAGES: tuple[Page, ...] = (
                 "prints whether `run` would run or skip each stage. `run` runs the stages. "
                 "`status` prints the state of each stage and whether each started process still "
                 "runs. `down` stops what the run started. `--target` selects the target of each "
-                "of these subcommands, and the default is `ssh`.",
+                "of these subcommands: `ssh`, `kubernetes` or `local`, and the default is `ssh`. "
+                "`init` accepts `ssh` and `local`.",
                 "The remaining subcommands apply to SSH hosts only:",
                 _table(
                     ("Subcommand", "Purpose"),
@@ -449,9 +450,11 @@ PAGES: tuple[Page, ...] = (
                     "positive.\n\n"
                     "`drain` sends the requests in the order of the engines and prints one line "
                     "for each, as `drain <engine> at <router>: <outcome>`, with the reason of "
-                    "the router after an outcome other than `ok`. After a request that the "
-                    "router does not accept, `drain` sends no more and prints `not_sent` for "
-                    "each engine that remains.\n\n" + DRAIN_OUTCOMES,
+                    "the router after an outcome other than `ok`. The line omits "
+                    "` at <router>` when no router received the request: for `not_sent`, and "
+                    "for a failure before a controlling router was found. After a request that "
+                    "the router does not accept, `drain` sends no more and prints `not_sent` "
+                    "for each engine that remains.\n\n" + DRAIN_OUTCOMES,
                 ),
                 (
                     "readmit",
@@ -1015,7 +1018,11 @@ PAGES: tuple[Page, ...] = (
             Command(
                 "python -m narwhal.observability.stack.make_targets",
                 "narwhal.observability.stack.make_targets:build_parser",
-                intro=f"For the task, see {MONITORING}.",
+                intro=(
+                    "No Narwhal command runs this module. "
+                    "`narwhal.observability.stack.start.cli` writes the same target files when "
+                    f"it starts the stack. For the monitoring setup, see {MONITORING}."
+                ),
                 rules=(
                     (
                         "",

@@ -7,7 +7,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Any
 
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, Path, Query, Request
 from fastapi.responses import JSONResponse, Response
 
 from ..config.loading import read_engine_spec
@@ -157,7 +157,14 @@ def add_engine_routes(
             503: {"model": MembershipOut},
         },
     )
-    async def leave(iid: str, deadline_s: float = Query(300.0)) -> Response:
+    async def leave(
+        iid: str = Path(description="ID of the engine to remove"),
+        deadline_s: float = Query(
+            300.0,
+            description="Seconds the drain may take before the engine is past its deadline; "
+            "positive",
+        ),
+    ) -> Response:
         if not controls_fleet(router):
             return _reply(router, 503, error=NOT_CONTROLLING)
         if not math.isfinite(deadline_s) or deadline_s <= 0:

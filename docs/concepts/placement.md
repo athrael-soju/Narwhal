@@ -34,7 +34,7 @@ The headroom is the largest number of tokens the profile predicts the engine can
 
 Among the engines that meet the budget, the scheduler picks the one with the fewest resident prefill tokens, then the one that would use the smallest share of its headroom.
 
-The tokens of the request are its prompt tokens plus its output tokens. For example, take a decode engine that carries 6,000 tokens, a headroom of 10,000 tokens with one more stream, and the same request with 1,200 tokens. The price is 6,000 + 1,200 - 10,000 = -2,800 tokens, which meets the budget, and the request would bring the engine to 72% of its headroom.
+A request counts its prompt tokens plus the output tokens it has produced, so the request being placed counts its prompt tokens, and each resident request grows as it decodes. For example, take a decode engine that carries 6,000 tokens, a headroom of 10,000 tokens with one more stream, and the same request with 1,200 tokens. The price is 6,000 + 1,200 - 10,000 = -2,800 tokens, which meets the budget, and the request would bring the engine to 72% of its headroom.
 
 ### Decode correction
 

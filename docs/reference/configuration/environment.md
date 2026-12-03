@@ -28,7 +28,7 @@ The Narwhal commands and processes read the environment variables listed here. M
 
 Each duration is a finite number above zero.
 
-For the SSH and Kubernetes targets, `narwhal deploy` drops every other `NARWHAL_` variable of the shell from the environment of its stages and takes the values from the fleet file. It keeps `NARWHAL_KUBECTL`, `NARWHAL_KUBERNETES_CONTEXT`, `NARWHAL_KUBERNETES_STATE_CLAIM`, `NARWHAL_STAGE_CLEANUP_GRACE_SECONDS`, `NARWHAL_STAGE_KILL_GRACE_SECONDS` and every variable whose name starts with `NARWHAL_TRIAL_`.
+For the SSH and Kubernetes targets, `narwhal deploy` drops every other `NARWHAL_` variable of the shell from the environment of its stages and takes the values from the fleet file. It keeps `NARWHAL_KUBECTL`, `NARWHAL_KUBERNETES_CONTEXT`, `NARWHAL_KUBERNETES_STATE_CLAIM`, `NARWHAL_STAGE_CLEANUP_GRACE_SECONDS` and `NARWHAL_STAGE_KILL_GRACE_SECONDS`.
 
 <a id="variables-that-a-setting-names"></a>
 
@@ -91,7 +91,7 @@ The command sets `NARWHAL_PROMETHEUS_URL`, `NARWHAL_GRAFANA_URL`, `NARWHAL_GRAFA
 
 For an SGLang engine, `narwhal deploy` also sets `NARWHAL_TRANSFER_MEASURE_TOOL` and `NARWHAL_TRANSFER_MEASURE_SHA256`, the path and SHA-256 of the transfer measurement tool. The `transfer-measure` stage checks the digest before it runs the tool, and the tool reads the engine API key from `NARWHAL_ENGINE_API_KEY`.
 
-`narwhal-engine prepare --backend kubernetes` also reads these variables. For the fleet field behind one, see [Kubernetes target](#kubernetes-target).
+`narwhal-engine prepare --backend kubernetes` also reads these variables. For the fleet fields behind the GPU resource, the RDMA resource, the model volume, the API key Secret and the RuntimeClass, see [Kubernetes target](#kubernetes-target). The other variables have no fleet field.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |

@@ -77,7 +77,7 @@ async def lease_renew_loop(
         raise ValueError("lease renewal requires a configured lease")
     try:
         await _renew_until_lost(router, lease, interval_s)
-        why = "the lease store answers again"
+        why = "the router no longer holds the lease"
     except Exception:
         log.exception("router fenced: lease renewal stopped on an error")
         router.standby = True

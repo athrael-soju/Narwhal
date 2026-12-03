@@ -423,7 +423,7 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
                 "nodeSelector"
             )
     if len(nodes) == 1:
-        problems.append("set NARWHAL_NODE_<n>_KUBERNETES_NODE for each engine, at least two")
+        problems.append("name a node for each engine in spec.engines.nodes, at least two")
     if [node_number(role) for role in nodes] != list(range(1, len(nodes) + 1)):
         problems.append("number the engines' NARWHAL_NODE_<n>_KUBERNETES_NODE from 1, with no gap")
     for role, node in nodes.items() or {"engine-1": ""}.items():

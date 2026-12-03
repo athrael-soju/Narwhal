@@ -6,7 +6,7 @@ description: Offer a synthetic workload to a fleet at fixed rates with deploy ru
 
 A capacity trial offers a synthetic workload to a serving fleet at fixed request rates and passes a rate when enough of the offered requests meet both latency limits. `narwhal deploy run --trial` runs the trial as the last stage of an SSH deployment and checks the routers and the monitoring stack with it. `python -m narwhal.deployment.load_trial` runs the load client alone against any router.
 
-For the workload file and every result file, see [Capacity trial files](../reference/files/capacity-trial.md). For the options, see [`narwhal deploy`](../reference/cli/deploy.md) and [Module commands](../reference/cli/modules.md).
+For the trial file, the workload file and every result file, see [Capacity trial files](../reference/files/capacity-trial.md). For the options, see [`narwhal deploy`](../reference/cli/deploy.md) and [Module commands](../reference/cli/modules.md).
 
 ## Prerequisites
 
@@ -22,9 +22,9 @@ A rate passes when the share of offered requests that pass is at least `attainme
 
 ## Run the trial stage
 
-### Write the workload file
+### Write the trial file
 
-The workload file is a `narwhal.capacity-trial` JSON document. It sets the prompt and output length of every request, the number of requests at each rate, the rates in increasing order and the thresholds:
+The trial file is a `narwhal.capacity-trial` JSON document. It sets the prompt and output length of every request, the number of requests at each rate, the rates in increasing order and the thresholds:
 
 ```json
 {
@@ -65,7 +65,7 @@ The run's stage directory contains `trial-result.json` with one row for each rat
 
 | Figure | Field | Meaning |
 | --- | --- | --- |
-| Offered rate | `offered_rate_rps` | The requests per second that the client scheduled. It is the rate of the workload file, whatever the fleet completed. |
+| Offered rate | `offered_rate_rps` | The requests per second that the client scheduled. It is the rate of the trial file, whatever the fleet completed. |
 | Achieved throughput | `completed_rps_including_drain` | The completed requests per second over the window from the first offer to the end of the drain. `qualified_rps_including_drain` counts only the requests that passed. |
 | Attainment | `attainment` | The requests that passed, divided by the requests offered. This figure decides the rate. |
 
@@ -73,7 +73,7 @@ A fleet can complete every request at the offered rate and still fail the rate, 
 
 When the stage fails, `narwhal deploy run` reports the cause and the file to read. See [Run directory](../reference/files/run-directory.md).
 
-To run the trial again with other rates or thresholds, change the workload file and repeat the command. A changed file reruns only the `trial` stage.
+To run the trial again with other rates or thresholds, change the trial file and repeat the command. A changed file reruns only the `trial` stage.
 
 ## Run the load client alone
 

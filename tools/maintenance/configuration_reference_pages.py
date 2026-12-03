@@ -578,9 +578,6 @@ TEMPLATE_EXAMPLE: tuple[tuple[str, str], ...] = (
     ("serving.admission", "`spec.serving.admission`"),
 )
 
-# fleet_spec refuses spec.reuseFrom on SSH hosts, which the schema's TARGET_ONLY does not record.
-SKELETON_TARGETS: dict[str, str] = {"reuseFrom": "Kubernetes"}
-
 # fleet_spec and dev.target require these sections on one target; the schema requires none of them.
 SKELETON_REQUIRED: dict[str, str] = {
     "release": "required on SSH hosts",

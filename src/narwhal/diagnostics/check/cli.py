@@ -99,7 +99,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--repeats",
         type=int,
         default=1,
-        help="KV transfer probes per pair. A value below 1 counts as 1 (default: %(default)s)",
+        help="KV transfer probes per pair. A value below 1 counts as 1. With "
+        "--calibrate-first-token, any value other than 1 is an error (default: %(default)s)",
     )
     ap.add_argument(
         "--no-kv",

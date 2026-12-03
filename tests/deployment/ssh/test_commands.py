@@ -14,19 +14,26 @@ A, B, C = "deploy@host-a", "deploy@host-b", "deploy@host-c"
 RELEASE = ("--release-manifest", "manifest.json", "--skip-signature-check")
 CONFIG = json.dumps({"architectures": ["TestForCausalLM"]})
 PLATFORM = "narwhal-platform linux/amd64\n"
+# The script that reads the images a host holds, and not the one that pulls them.
+HELD = "(?s)(?!.*docker pull).*narwhal-platform.*"
+# More reads of the host image than one test makes.
+READS = 100
 
 
 @pytest.fixture
-def checked(answer, round_trip):
+def checked(fp, answer, round_trip):
     """Function that registers the host check answers of both hosts."""
 
     def register(a=None, b=None, config=CONFIG, image=PLATFORM):
+        # Host A's read of the host image fails when A holds no image, which cancels the read
+        # on host B. Whether B's read ran by then depends on thread timing, so its answer must
+        # not be the next one in the order of host B.
+        fp.register(["ssh", fp.any(), B, fp.regex(HELD)], stdout=PLATFORM, occurrences=READS)
         answer(round_trip(a), destination=A)
         answer(round_trip(b), destination=B)
         if config is not None:
             answer(config, destination=A)
         answer(image, destination=A, returncode=0 if image else 1)
-        answer(PLATFORM, destination=B)
 
     return register
 

@@ -296,7 +296,7 @@ class LifecycleManager:
             record = self.records.get(iid)
             if record is None or record.state not in {"drained", "blocked"}:
                 state = record.state if record is not None else "active"
-                raise LifecycleError(f"{iid} is {state}, expected drained")
+                raise LifecycleError(f"{iid} is {state}, expected drained or blocked")
             if record.restart_required and record.old_process_start is None:
                 raise LifecycleError(f"{iid} has no recorded pre-restart process identity")
         for iid in engines:

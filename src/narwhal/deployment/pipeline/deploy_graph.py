@@ -398,7 +398,7 @@ FACTS = (
         "topology",
         PRODUCT,
         WORKSTATION,
-        "Topology discover derived",
+        "Topology that discover derived",
         "Each engine's host, GPU IDs, ports, fabric interface, transport, HCA port, GID index "
         "and RoCE mode, and the source of each derived value",
         (_onward("roles"),),
@@ -407,7 +407,7 @@ FACTS = (
         "release",
         INPUT,
         WORKSTATION,
-        "Release",
+        "Release version or manifest digest",
         "`spec.release.version` and `spec.release.manifestSha256`, whose SHA-256 each role "
         "environment records as `NARWHAL_DEPLOYMENT_REVISION`",
         (_onward("images"),),

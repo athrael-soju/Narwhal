@@ -74,7 +74,7 @@ With `--target kubernetes`, `run` applies the edited NarwhalFleet, and the contr
 narwhal deploy status
 ```
 
-`status` prints one line for each stage with its state, its attempt number and its evidence directory. A stage that passed on a later attempt reads `passed, attempt <n>`.
+On a terminal, `status` prints one row for each gate whose stages all passed, as `passed: <n> stages`, with `up to attempt <n>` after a rerun. For a gate with a stopped stage, it lists the stages, and it prints the failure and the evidence directory of each stopped stage. When its output is not a terminal, it prints one line for each stage, as `<stage>: <status>, attempt <n>, <evidence directory>`.
 
 `run.json` in the run directory records why each attempt ran. After the example, the two stages differ in these fields of their entries:
 

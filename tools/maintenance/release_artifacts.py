@@ -498,12 +498,12 @@ def main() -> None:
             required=True,
             help="release manifest file",
         )
-        command.add_argument(
-            "--helm",
-            default="helm",
-            help="helm command (default: %(default)s)",
-        )
         if name == "package":
+            command.add_argument(
+                "--helm",
+                default="helm",
+                help="helm command (default: %(default)s)",
+            )
             command.add_argument(
                 "--out",
                 type=Path,

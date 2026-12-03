@@ -184,7 +184,7 @@ def prefill_share(stall_s: float, decode_s: float) -> float:
 
 
 def fit_prefill_slowdown(runs: Sequence[tuple[float, float, float]]) -> tuple[float, float]:
-    """Slope of the decode slowdown against prefill share, with the largest share measured."""
+    """Slope of the decode slowdown against prefill over decode time, with the largest share."""
     if any(not math.isfinite(v) for run in runs for v in run):
         raise ValueError("prefill share runs must be finite")
     if any(stall < 0 or window <= 0 or interval <= 0 for stall, window, interval in runs):

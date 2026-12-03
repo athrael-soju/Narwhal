@@ -140,8 +140,8 @@ class Measurement:
         )
         if installed != file_digest(fleet_path):
             problems.append(
-                "runs/deployment/fleet.json on the router host differs from the one the images "
-                "stage copied; restore it, or run images again"
+                "runs/deployment/fleet.json on the router host differs from the one the roles "
+                "stage copied; restore it, or run roles again"
             )
         if problems:
             raise ValueError("; ".join(problems))

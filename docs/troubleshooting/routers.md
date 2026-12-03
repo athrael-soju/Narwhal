@@ -87,7 +87,7 @@ router fenced: lease renewal failed for epoch <epoch>
 A fenced router admits no request. It then waits until the lease store responds again, and logs `router fenced: waiting for the lease store to answer: <error>` on the first failed read. Two outcomes follow:
 
 - **No other router claimed the lease**: The router claims its own lease again and logs `router fenced at epoch <epoch> serves again at epoch <epoch>: the lease store answers again, and no other router claimed the lease meanwhile`.
-- **Another router holds the lease**: The router logs `router fenced at epoch <epoch>: the lease store answers again; exiting with status 3 so that its supervisor starts it again as the standby`, and exits with status 3.
+- **Another router holds the lease**: The router logs `router fenced at epoch <epoch>: the router no longer holds the lease; exiting with status 3 so that its supervisor starts it again as the standby`, and exits with status 3.
 
 1. Read the error in the `waiting for the lease store to answer` line, and repair the lease store as in [The lease store refuses or fails](#the-lease-store-refuses-or-fails).
 2. Run `narwhal fleet status` and confirm that one router holds the lease and is ready.

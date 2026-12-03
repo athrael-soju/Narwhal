@@ -178,7 +178,7 @@ FACTS = (
         "topology",
         PRODUCT,
         WORKSTATION,
-        "Topology discover derived",
+        "Topology that discover derived",
         "Each engine's node, GPU IDs, ports, fabric interface, transport, HCA port, GID index "
         "and RoCE mode, and the source of each derived value",
         (Rerun("engine-prepare", onward=True),),

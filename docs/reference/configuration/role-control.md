@@ -39,8 +39,8 @@ Set `spec.slo.ttftS` and `spec.slo.tpotS` together or not at all. Without them, 
 | --- | --- | :---: | --- | --- |
 | `controller.thresholds.expand` | `controller.thresholds.expand` | `1.0` | Greater than 0 | Pressure that grows a role. |
 | `controller.thresholds.shrink` | `controller.thresholds.shrink` | `0.5` | 0 or greater, below `expand` | Pressure that shrinks a role. |
-| `controller.thresholds.cooldownS` | `controller.thresholds.cooldown_s` | `10.0` | 0 or greater | Seconds between role changes. |
-| `controller.thresholds.sustainedIntervals` | `controller.thresholds.sustained_intervals` | `3` | 1 or greater | Ticks a pressure must last before a role changes. |
+| `controller.thresholds.cooldownS` | `controller.thresholds.cooldown_s` | `10.0` | 0 or greater | Seconds after a move to decode before the next move to decode. |
+| `controller.thresholds.sustainedIntervals` | `controller.thresholds.sustained_intervals` | `3` | 1 or greater | Evaluations in a row a pressure must last before a role changes. |
 | `controller.thresholds.dwellS` | `controller.thresholds.dwell_s` | `0.0` | 0 or greater | Seconds an engine stays in a role. |
 | `controller.thresholds.panicRatio` | `controller.thresholds.panic_ratio` | `0.0` | 0 to turn it off, or 1 or greater | Pressure that skips the cooldown. |
 | `controller.thresholds.flipResidentGuard` | `controller.thresholds.flip_resident_guard` | `0` | 0 or greater | Resident requests above which an engine keeps its role. |

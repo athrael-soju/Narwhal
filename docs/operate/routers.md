@@ -96,4 +96,4 @@ A fenced router reports `fenced` on `/health` and returns HTTP 503 on `/ready`. 
 
 For every other reason, see [Routers and failover](../troubleshooting/routers.md).
 
-The router has recovered when its `/health` no longer reports `fenced`. `/ready` then returns HTTP 200 on the router that holds the lease, and HTTP 503 with the reason `shadowing` on its standby.
+The router has recovered when its `/health` no longer reports `fenced`. `/ready` then returns HTTP 200 on the router that holds the lease, unless it reports another `reason`, and HTTP 503 with the reason `shadowing` on its standby.

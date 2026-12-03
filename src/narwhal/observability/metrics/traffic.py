@@ -172,16 +172,16 @@ def render_admission(state: dict) -> Iterator[Metric]:
         "Fraction serving.admission_margin adds to the TTFT budget",
         [({}, admission["margin"])],
     )
-    for field_name in (
-        "queued",
-        "queue_capacity",
-        "queue_high_water",
-        "waiting_prefill",
-        "waiting_decode",
+    for field_name, help_text in (
+        ("queued", "Requests in the admission queue"),
+        ("queue_capacity", "Capacity of the admission queue, serving.queue_capacity"),
+        ("queue_high_water", "Most requests the admission queue has held"),
+        ("waiting_prefill", "Requests that wait for a prefill seat"),
+        ("waiting_decode", "Requests that wait for a decode seat"),
     ):
         yield gauge(
             f"narwhal_{field_name}",
-            "Bounded request queue occupancy or capacity",
+            help_text,
             [({}, admission.get(field_name, 0))],
         )
     seats = (state.get("seats") or {}).get("engines") or {}
