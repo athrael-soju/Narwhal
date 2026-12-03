@@ -1,1 +1,146 @@
+---
+description: Cluster requirements, the objects the narwhal chart installs, the install and upgrade commands and the model volume policy.
+---
+
 # Helm chart installation
+
+This page installs the `narwhal` Helm chart in one namespace of a Kubernetes cluster. The chart runs the fleet controller, which builds a fleet from the namespace's NarwhalFleet resource.
+
+To deploy a fleet after the installation, see [Deploying to Kubernetes](kubernetes.md). For every chart value, see [Helm chart values](../reference/configuration/helm-values.md).
+
+## Requirements
+
+| Requirement | Supported |
+| --- | --- |
+| Kubernetes | 1.35 or later |
+| Workstation tools | `helm` and `kubectl`, with access that can create a CustomResourceDefinition, a ClusterRole and a ValidatingAdmissionPolicy |
+| Namespace | One namespace for each release. The namespace runs nothing else. |
+| Storage | A StorageClass that offers ReadWriteMany for the state claim. The claim requests 200Gi by default. |
+| Shared storage ownership | The storage keeps the numeric user and group that each client gives a file. |
+| GPU device plugin | On every engine node |
+| RDMA device plugin | On every engine node, for a fleet whose engines use `ucx_rdma` |
+| Network plugin | One that enforces NetworkPolicy |
+| Pod Security | The `privileged` level in the namespace |
+
+The engine pods run on the host network and add the `IPC_LOCK` capability, which the Pod Security `baseline` level refuses. The chart's admission policy enforces the `baseline` rules on every other pod of the namespace.
+
+## What the chart installs
+
+The controller builds the engines, the gate Jobs, the router pair and HAProxy from the NarwhalFleet and owns them. The chart installs the rest:
+
+- The NarwhalFleet CustomResourceDefinition, `narwhalfleets.narwhal-inference.com`.
+- The controller Deployment `<release>-controller` with its ServiceAccount, Role and RoleBinding, and a ClusterRole that reads nodes and the CustomResourceDefinition.
+- The admission policies `<namespace>-narwhal` and `<namespace>-narwhal-secrets` with their bindings.
+- The engines' ServiceAccount `<release>-engine`, and the routers' ServiceAccount, Role, RoleBinding and Lease, all named `narwhal-router`.
+- The Role `<release>-fleet-editor`, which the chart leaves unbound.
+- The state PersistentVolumeClaim `narwhal-state`.
+- The NetworkPolicy `<release>-routers`.
+- Prometheus and Grafana, unless `monitoring.enabled` is `false`. See [Setting up monitoring](../observe/monitoring.md).
+- An `HTTPRoute`, when `gateway.mode` is set. See [Serving through a gateway](gateway.md).
+
+For what the controller does with these objects, see [Kubernetes controller](../concepts/kubernetes-controller.md). For the access rules, see [Security model](../concepts/security.md).
+
+## Install the chart
+
+### Verify the release
+
+Each release publishes the chart to `oci://ghcr.io/athrael-soju/charts/narwhal` at the version of the release. The image defaults of the published chart are the images of the release manifest, so the chart installs with no images in the values. To check the signatures of the chart and the images first, see [Verifying a release](release.md).
+
+### Label the namespace
+
+Skip this step unless the cluster enforces the Pod Security `baseline` level by default.
+
+Create the namespace and set its Pod Security level to `privileged`:
+
+```bash
+kubectl create namespace narwhal
+kubectl label namespace narwhal pod-security.kubernetes.io/enforce=privileged
+```
+
+### Choose the state storage
+
+The controller keeps every run directory on the state claim. With no `state.storageClassName`, the default StorageClass of the cluster provisions the claim, and that class must offer ReadWriteMany. Otherwise, name a class that does with `--set state.storageClassName=<class>` in the install command.
+
+### Allow the model volume source
+
+Skip this step when the engines read the checkpoint from a PersistentVolumeClaim, which is the only source that `modelVolumeSources` allows by default.
+
+Each other source of `spec.engines.modelVolume` needs its name in `modelVolumeSources` and an entry in its allow-list. An empty allow-list keeps the source off.
+
+| Source | Values to set |
+| --- | --- |
+| `hostPath` | A directory that holds the path in `modelHostPathPrefixes` |
+| `nfs` | The server in `modelNfsServers` and a directory that holds the path in `modelNfsPathPrefixes` |
+| `csi` | The driver in `modelCsiDrivers` |
+
+!!! warning
+
+    The state claim holds the salt of every run. List no NFS directory that is, holds or lies in the export behind the state claim, and no CSI driver that can reach its storage.
+
+### Allow the GPU RuntimeClass
+
+Skip this step when the default container runtime of the engine nodes exposes the GPUs.
+
+A pod in the namespace may name only a RuntimeClass that `runtimeClassNames` lists. Add `--set-json 'runtimeClassNames=["<class>"]'` to the install command, with the class that the fleet sets in `spec.engines.resources.runtimeClassName`.
+
+### Run the installation
+
+This command installs the release `narwhal` in the namespace `narwhal` with the default values:
+
+```bash
+helm install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+  --namespace narwhal --create-namespace
+```
+
+Helm installs the CustomResourceDefinition before the chart's templates.
+
+### Verify the installation
+
+Wait for the controller to become available:
+
+```bash
+kubectl rollout status deployment/narwhal-controller --namespace narwhal
+```
+
+The controller then waits for a NarwhalFleet named `fleet` in the namespace.
+
+## Grant write access to the fleet
+
+Writing the NarwhalFleet chooses the engine image, and that image receives the engine API key. Write access therefore amounts to read access to every Secret that the fleet names. The Kubernetes `edit` and `admin` roles do not include the NarwhalFleet resource.
+
+Bind the Role `<release>-fleet-editor` to each identity that deploys the fleet:
+
+```bash
+kubectl create rolebinding fleet-editors --namespace narwhal \
+  --role narwhal-fleet-editor --group <group>
+```
+
+## Upgrade the chart
+
+Helm never upgrades a CustomResourceDefinition. Apply the CustomResourceDefinition of the new release first, then upgrade the release:
+
+```bash
+helm show crds oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+  | kubectl apply --server-side --force-conflicts -f -
+helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+  --namespace narwhal --reset-then-reuse-values
+```
+
+Until the CustomResourceDefinition matches the schema of the controller, the fleet is `Stalled` with the reason `SchemaStale`. For the upgrade of a serving fleet and the meaning of the flags, see [Upgrading a fleet](../operate/upgrade.md).
+
+## Uninstall the chart
+
+`helm uninstall` keeps the state claim, the admission policy `<namespace>-narwhal` and its binding.
+
+!!! warning
+
+    `kubectl delete crd narwhalfleets.narwhal-inference.com` deletes the fleet of every namespace in the cluster.
+
+Once the namespace runs no fleet, delete the policy and its binding:
+
+```bash
+kubectl delete validatingadmissionpolicybinding narwhal-narwhal
+kubectl delete validatingadmissionpolicy narwhal-narwhal
+```
+
+When the fleet is gone for good, delete the state claim or the namespace as well, because the run directories on the claim hold the salts.
