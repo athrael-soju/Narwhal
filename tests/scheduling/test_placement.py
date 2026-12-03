@@ -1,0 +1,304 @@
+"""Tests for prefill and decode placement and drift ejection."""
+
+from __future__ import annotations
+
+import pytest
+
+from narwhal.scheduling.health import DriftTracker
+from narwhal.types import Role
+
+# A decode engine prefills beside its streams at slowdown 0.5 up to a 0.9 share of its time.
+LENDER = {"decode_prefill_slowdown": 0.5, "decode_prefill_max_share": 0.9}
+
+
+def test_a_prefill_goes_to_the_engine_with_the_least_resident_prefill(build, request_for):
+    scheduler = build("PPD")
+    scheduler.monitor.dispatched("p0", request_for("r0", 500))
+
+    assert scheduler.schedule(request_for("r1")).iid == "p1"
+    assert scheduler.unserved == 0
+
+
+def test_a_placement_past_the_ttft_budget_counts_as_unserved(build, request_for):
+    scheduler = build("PD")
+
+    assert scheduler.schedule(request_for("r1", 2000)).iid == "p0"
+    assert scheduler.unserved == 1
+
+
+def test_schedule_fails_without_a_live_engine(build, request_for):
+    scheduler = build("P")
+    scheduler.eject("p0", "drift")
+
+    with pytest.raises(RuntimeError, match="no schedulable instances"):
+        scheduler.schedule(request_for("r1"))
+
+
+def test_schedule_fails_when_pins_leave_no_engine_for_the_role(build, request_for):
+    scheduler = build("PD", pinned=frozenset({"d1"}))
+    scheduler.eject("p0", "drift")
+
+    with pytest.raises(RuntimeError, match="pinned roles"):
+        scheduler.schedule(request_for("r1"))
+
+
+def test_a_decode_leg_goes_to_the_engine_with_fewer_resident_prefill_tokens(build, request_for):
+    scheduler = build("PDD")
+    scheduler.monitor.dispatched("d1", request_for("b1", 100, borrowed=True))
+
+    assert scheduler.schedule(request_for("r1", phase="decode")).iid == "d2"
+
+
+def test_a_decode_leg_goes_to_the_engine_with_the_smaller_decode_share(build, request_for):
+    scheduler = build("PDD")
+    scheduler.monitor.dispatched("d1", request_for("r0", 5000, "decode"))
+
+    assert scheduler.schedule(request_for("r1", phase="decode")).iid == "d2"
+
+
+def test_a_decode_leg_avoids_its_own_producer(build, request_for):
+    scheduler = build("PDD")
+    scheduler.monitor.dispatched("d2", request_for("r0", 5000, "decode"))
+
+    leg = request_for("r1", phase="decode", prefill_instance="d1")
+
+    assert scheduler.schedule(leg).iid == "d2"
+
+
+def test_a_decode_leg_avoids_a_consumer_with_a_stale_handoff(build, request_for):
+    scheduler = build("PDD")
+    scheduler.monitor.dispatched("d2", request_for("r0", 5000, "decode"))
+    scheduler.stale_handoff = lambda producer, consumer: consumer == "d1"
+
+    leg = request_for("r1", phase="decode", prefill_instance="p0")
+
+    assert scheduler.schedule(leg).iid == "d2"
+    assert scheduler.has_fresh_consumer("p0", scheduler.live_instances(Role.DECODE)) is True
+
+
+def test_a_donor_held_for_a_role_switch_takes_no_placement_until_the_hold_lapses(
+    build, request_for, clock
+):
+    scheduler = build("PPD")
+    scheduler.monitor.dispatched("p1", request_for("r0", 500))
+    scheduler.hold_for_switch("p0")
+
+    assert scheduler.schedule(request_for("r1")).iid == "p1"
+    clock.advance(scheduler.switch_hold_s + 1.0)
+    assert scheduler.schedule(request_for("r2")).iid == "p0"
+
+
+def test_renew_draining_holds_extends_the_hold_of_a_busy_donor(build, request_for, clock):
+    scheduler = build("PPD")
+    scheduler.monitor.dispatched("p0", request_for("r0"))
+    scheduler.hold_for_switch("p0")
+    clock.advance(10.0)
+
+    scheduler.renew_draining_holds()
+    clock.advance(10.0)
+
+    assert scheduler.held_for_switch() == {"p0"}
+
+
+def test_a_cached_prefix_places_warm_and_records_the_cold_choice(
+    build, store, make_profile, request_for
+):
+    scheduler = build("PPD")
+    store.put(make_profile("p1", warm=True))
+    request = request_for("r1", 1000, cached_tokens={"p1": 900}, cache_sequences={"p1": 7})
+
+    assert scheduler.schedule(request).iid == "p1"
+    assert request.cache_placement == {
+        "placed_iid": "p1",
+        "placed_cached_tokens": 900,
+        "evidence_sequence": 7,
+        "predicted_prefill_s": pytest.approx(0.11),
+        "cold_prefill_s": pytest.approx(1.01),
+        "cold_choice_iid": "p0",
+    }
+
+
+@pytest.fixture
+def lending(build):
+    """Scheduler with prefill on decode engines."""
+    return build("PDD", prefill_on_decode=True, profile_fields=LENDER)
+
+
+def test_a_prefill_borrows_a_decode_engine_when_no_prefill_engine_meets_ttft(lending, request_for):
+    lending.monitor.dispatched("p0", request_for("r0", 990))
+    request = request_for("r1", 100)
+
+    assert lending.schedule(request).iid == "d1"
+    assert request.borrowed is True
+
+
+def test_a_prefill_stays_on_a_prefill_engine_that_meets_ttft(lending, request_for):
+    request = request_for("r1", 100)
+
+    assert lending.schedule(request).iid == "p0"
+    assert request.borrowed is False
+
+
+def test_a_prefill_stays_on_a_prefill_engine_when_no_lender_meets_ttft(lending, request_for):
+    lending.monitor.dispatched("p0", request_for("r0", 990))
+
+    assert lending.schedule(request_for("r1", 2000)).iid == "p0"
+
+
+@pytest.mark.parametrize(
+    ("wanted_len", "share", "borrows"),
+    [
+        pytest.param(0, 0.9, False, id="unknown-remaining-output"),
+        pytest.param(10, 0.9, True, id="short-stream"),
+        pytest.param(10, 0.01, False, id="share-past-the-envelope"),
+    ],
+)
+def test_a_decode_engine_lends_prefill_inside_its_envelope(
+    lending, request_for, store, make_profile, wanted_len, share, borrows
+):
+    store.put(make_profile("d1", decode_prefill_slowdown=0.5, decode_prefill_max_share=share))
+    lending.monitor.dispatched("d1", request_for("r0", 100, "decode", wanted_len=wanted_len))
+
+    assert lending.borrows(request_for("r1", 100), lending.monitor.instances["d1"]) is borrows
+
+
+def test_a_stream_that_would_miss_tpot_keeps_its_engine_from_lending(lending, request_for):
+    lending.monitor.dispatched("d1", request_for("r0", 100, "decode", wanted_len=2))
+
+    assert lending.borrows(request_for("r1", 5000), lending.monitor.instances["d1"]) is False
+
+
+@pytest.mark.parametrize(
+    "setting",
+    ["off", "pinned", "last-decode", "no-share-fit", "past-kv-domain"],
+)
+def test_a_decode_engine_that_cannot_lend_is_never_borrowed(
+    build, request_for, store, make_profile, setting
+):
+    scheduler = build(
+        "PDD" if setting != "last-decode" else "PD",
+        prefill_on_decode=setting != "off",
+        pinned=frozenset({"d1"}) if setting == "pinned" else frozenset(),
+        profile_fields=LENDER,
+    )
+    if setting == "no-share-fit":
+        store.put(make_profile("d1"))
+    length = 200_000 if setting == "past-kv-domain" else 100
+
+    assert scheduler.borrows(request_for("r1", length), scheduler.monitor.instances["d1"]) is False
+
+
+def test_admission_prices_a_busy_decode_engine_out_without_live_prefill(build, request_for):
+    scheduler = build("PDD")
+    scheduler.eject("p0", "drift")
+    scheduler.monitor.dispatched("d1", request_for("r0", phase="decode"))
+    request = request_for("r1", 100)
+
+    assert scheduler.prefill_admission_price(request, scheduler.monitor.instances["d1"]) == float(
+        "inf"
+    )
+    assert scheduler.prefill_admission_price(
+        request, scheduler.monitor.instances["d2"]
+    ) == pytest.approx(0.11)
+
+
+def test_cheapest_own_prefill_prices_the_request_alone(build, request_for):
+    scheduler = build("PPD", unprofiled=("p1",))
+    scheduler.monitor.dispatched("p0", request_for("r0", 500))
+    request = request_for("r1", 100)
+
+    assert scheduler.cheapest_own_prefill(request) == pytest.approx(0.11)
+    assert scheduler.prefill_ready_s(request, scheduler.monitor.instances["p0"]) == (
+        pytest.approx(0.62)
+    )
+    assert scheduler.prefill_ready_s(request, scheduler.monitor.instances["p1"]) == 0.0
+
+
+def test_settle_on_own_keeps_prefill_engines_that_meet_ttft_warm_and_cold(lending, request_for):
+    request = request_for("r1", 100)
+    own = lending.own_prefill(lending.live_instances())
+
+    candidates, prices = lending.settle_on_own(request, lending.live_instances(), None)
+
+    assert ([i.iid for i in candidates], list(prices)) == (["p0"], ["p0"])
+    assert lending.own_prefill_meets(request, lending.live_instances(), None) == own
+    assert lending.settle_on_own(request_for("r2", 2000), lending.live_instances(), None) is None
+
+
+@pytest.fixture
+def drifting(build, clock, request_for):
+    """Builder for a scheduler with a drifting d1."""
+
+    def make(roles: str, **kwargs):
+        scheduler = build(
+            roles,
+            **kwargs,
+            profile_fields={"tpot_slope": 0.0, "tpot_intercept": 0.25},
+            health=DriftTracker(
+                clock=clock, window_s=1.0, min_samples=1, probation_windows=1, evict_windows=1
+            ),
+        )
+        monitor = scheduler.monitor
+        monitor.dispatched("d1", request_for("r1", phase="decode"))
+        monitor.first_token("p0", "r1")
+        monitor.output_token("d1", "r1")
+        # Two passes at the profiled 0.25 s interval, then two passes at four times it.
+        for gaps in ([0.25] * 4, [0.25] * 4, [1.0], [1.0]):
+            for gap in gaps:
+                clock.advance(gap)
+                monitor.output_token("d1", "r1")
+            scheduler.health_pass()
+            monitor.roll_interval()
+        return scheduler
+
+    return make
+
+
+def test_health_pass_ejects_an_engine_whose_drift_reaches_eviction(drifting):
+    scheduler = drifting("PDD")
+
+    assert scheduler.ejected == {"d1": 1004.0}
+    assert scheduler.health.probation_set() == set()
+
+
+def test_health_pass_keeps_a_drifting_engine_that_alone_serves_its_role(drifting):
+    scheduler = drifting("PD", pinned=frozenset({"p0"}))
+
+    assert scheduler.ejected == {}
+    assert scheduler.health.probation_set() == {"d1"}
+
+
+def test_health_pass_pauses_drift_scoring_beside_prefill(build, clock, request_for):
+    scheduler = build("PD", health=DriftTracker(clock=clock))
+    scheduler.monitor.dispatched("d1", request_for("r1", 100, borrowed=True))
+
+    scheduler.health_pass()
+
+    assert scheduler.health.window_stats()["d1"]["prefill_paused"] is True
+
+
+def test_forget_drops_an_engines_scheduling_state(build, clock, request_for):
+    scheduler = build("PPD", health=DriftTracker(clock=clock))
+    scheduler.hold_for_switch("p1")
+    scheduler.health.note("p1", 1.0)
+    scheduler.eject("p1", "drift")
+
+    scheduler.forget("p1")
+
+    assert (scheduler.switch_holds, scheduler.ejected, scheduler.health.window_stats()) == (
+        {},
+        {},
+        {},
+    )
+
+
+def test_handoff_s_averages_the_decode_engines_handoff_delay(build, request_for, clock):
+    scheduler = build("PDD")
+    monitor = scheduler.monitor
+    monitor.dispatched("d1", request_for("r1", phase="decode"))
+    monitor.first_token("p0", "r1")
+    clock.advance(0.5)
+    monitor.output_token("d1", "r1")
+    monitor.roll_interval()
+
+    assert scheduler.handoff_s() == pytest.approx(0.25)
