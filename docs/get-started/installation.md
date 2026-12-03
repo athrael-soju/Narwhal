@@ -15,7 +15,7 @@ To start a first fleet, see [Get started](index.md). For the installed commands 
 | OS | Linux, or Windows with WSL2 |
 | Python | 3.11 or newer |
 
-A fleet on the same machine needs more than the package does. See [Running a local fleet](../deploy/local.md).
+A local fleet has further requirements. See [Running a local fleet](../deploy/local.md).
 
 ## Install the package
 
@@ -31,15 +31,7 @@ Activate the environment in every shell that runs a Narwhal command.
 
 ## Verify the installation
 
-Print the installed version:
-
-```bash
-narwhal --version
-```
-
-The command prints `narwhal-inference` and the version of the installed distribution.
-
-The wheel installs seven commands. List them with the help of the `narwhal` command, which names each one in its last section:
+The wheel installs seven commands. Print the help of the `narwhal` command, which names each one in its last section:
 
 ```bash
 narwhal --help
