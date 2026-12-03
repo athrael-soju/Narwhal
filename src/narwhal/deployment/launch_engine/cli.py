@@ -33,14 +33,15 @@ def main(argv: list[str] | None = None) -> int:
 
 CAPTURE_ACTIONS: dict[str, tuple[str, str, type]] = {
     "measure-cache": (
-        "Run a temporary sizing container from a checked, unused plan; write "
-        "cache-layout.json and remove the completed sizing container",
-        "container only",
+        "Run a temporary sizing container from a checked plan that has no container, write "
+        "cache-layout.json and remove the sizing container.",
+        "Applies to container plans.",
         CacheMeasurement,
     ),
     "capture-cache": (
-        "Capture cache-layout.json from the serving engine of a checked plan",
-        "container; native on TensorRT-LLM",
+        "Write cache-layout.json from the cache layout that the serving engine of a checked "
+        "plan recorded.",
+        "Applies to container plans, and to native plans of TensorRT-LLM.",
         CacheCapture,
     ),
 }
@@ -72,43 +73,47 @@ def capture_backends(capability: type) -> list[str]:
     ]
 
 
-def _main(argv: list[str]) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """Parser of narwhal-engine and its subcommands."""
     parser = argparse.ArgumentParser(
-        description="Prepare, inspect and launch pinned engines with container, Kubernetes or "
-        "native backends."
+        description="Inspect an engine host, write and check the launch directory of an engine, "
+        "and start, probe and stop engines. The launch backend of a plan is container, "
+        "kubernetes or native."
     )
     parser.add_argument("--format", choices=("text", "json"), default="text", help="output format")
     add_version_argument(parser)
     descriptions = {
-        "prepare": "Pin launch inputs from NARWHAL_ENGINE_LAUNCH_CONFIG and the deployment "
-        "environment into a fresh directory; supports container, Kubernetes and native "
-        "backends, and renders a Kubernetes plan's engine pod into kubernetes.json.",
-        "check": "Check the prepared model, tokenizer, runtime packages and connector; "
-        "write checked.json for the plan's container or native backend, or from the records "
-        "of a Kubernetes plan's engine pod.",
-        "model-dimensions": "Inspect model dimensions using a checked plan; "
-        "write model-dimensions.json (container only).",
-        "start": "Start one serving container from a checked plan and record container.id; "
-        "with --ready-seconds, wait for its health endpoint (container only).",
-        "logs": f"Print the last {FAILURE_LOG_LINES} lines of the output of the container that "
-        "start recorded, with the engine key and the routers' control token redacted "
-        "(container only).",
-        "start-shared": "Start two to eight checked plans on one declared GPU, verify each "
-        "engine's readiness and memory allowance, and record shared-start.json "
-        "(container and native).",
-        "start-native": "Start one to eight checked native plans, each on the one GPU its "
-        "CUDA_VISIBLE_DEVICES names, verify each engine's readiness and free memory, and record "
-        "native-start.json (native only).",
-        "stop-native": "Stop owned process groups after validating the recorded native "
-        "process identities in the run directory (native only).",
+        "prepare": "Write a new launch directory with the launch plan, environment file and "
+        "hooks of one engine. The inputs are the launch record that "
+        "NARWHAL_ENGINE_LAUNCH_CONFIG names and the environment. With the kubernetes backend, "
+        "also write the engine pod to kubernetes.json.",
+        "check": "Run the runtime check of a prepared plan and write checked.json. The check "
+        "covers the model, tokenizer, runtime packages and connector. For a Kubernetes plan, "
+        "check the records of the engine pod that --pod-evidence names.",
+        "model-dimensions": "Read the model dimensions of a checked plan and write "
+        "model-dimensions.json. Applies to container plans.",
+        "start": "Start the serving container of a checked plan and write its ID to "
+        "container.id. With --ready-seconds, wait for the health endpoint of the engine. "
+        "Applies to container plans.",
+        "logs": f"Print the last {FAILURE_LOG_LINES} lines of output of the container that start "
+        "recorded. The output has the engine key and the control token of the routers redacted. "
+        "Applies to container plans.",
+        "start-shared": "Start two to eight checked plans on one shared GPU and write "
+        "shared-start.json to each launch directory. Check that each engine becomes ready and "
+        "that the GPU memory in use stays within the device allowance. Stop every started "
+        "engine when one fails. Applies to container and native plans.",
+        "start-native": "Start one to eight checked native plans, each on the GPU that its "
+        "CUDA_VISIBLE_DEVICES names, and write native-start.json to each launch directory. "
+        "Check the free GPU memory before each start and wait for each engine to become ready. "
+        "Stop every started engine when one fails.",
+        "stop-native": "Stop the process group of the native engine that a launch directory "
+        "recorded and write native-stop.json. Fail when the recorded PID or start time differs "
+        "from the running process.",
         **validation.DESCRIPTIONS,
     }
-    capturing = {
-        name: capture_backends(capability) for name, (_, _, capability) in CAPTURE_ACTIONS.items()
-    }
-    for name, (text, modes, _) in CAPTURE_ACTIONS.items():
-        if capturing[name]:
-            descriptions[name] = f"{text} ({modes}; {', '.join(capturing[name])})."
+    for name, (text, plans, capability) in CAPTURE_ACTIONS.items():
+        if backends := capture_backends(capability):
+            descriptions[name] = f"{text} {plans} Engine backends: {', '.join(backends)}."
     descriptions = {name: descriptions[name] for name in ACTIONS if name in descriptions}
     sub = parser.add_subparsers(dest="command", required=True)
     public = {
@@ -117,34 +122,38 @@ def _main(argv: list[str]) -> int:
     }
     capture_actions = [name for name in CAPTURE_ACTIONS if name in public]
     preparation = public["prepare"]
-    preparation.add_argument("--out", type=Path, required=True, help="fresh launch directory")
+    preparation.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="launch directory to create. The path must not exist",
+    )
     preparation.add_argument(
         "--backend",
         choices=BACKENDS,
         default="container",
-        help="launch backend (default: %(default)s)",
+        help="launch backend of the plan (default: %(default)s)",
     )
     public["check"].add_argument(
         "--pod-evidence",
         type=Path,
-        help="directory with the engine pod's checkpoint.json and runtime-check.json; "
-        "required for a Kubernetes plan. Refused for other plans",
+        help="directory with checkpoint.json and runtime-check.json of the engine pod. Required "
+        "for a Kubernetes plan and rejected for any other plan",
     )
     for command in ("check", "model-dimensions", "start", "logs", *capture_actions):
         public[command].add_argument(
-            "--run", type=Path, required=True, help="prepared launch directory"
+            "--run", type=Path, required=True, help="launch directory that prepare wrote"
         )
     public["start"].add_argument(
         "--ready-seconds",
         type=int,
-        help="wait this many seconds, at least 1, for the engine's health endpoint",
+        help="seconds to wait for the health endpoint of the engine, at least 1 (default: no wait)",
     )
     public["start"].add_argument(
         "--replace-unrecorded",
         action="store_true",
-        help="first remove the container that an interrupted start of this launch directory "
-        "left, and set its start records aside. Refused once a later stage used the engine. "
-        "Pass it only when no deployment run recorded that container",
+        help="remove the container that an interrupted start of this launch directory left and "
+        "set its start records aside, then start. Rejected once a later stage used the engine",
     )
     shared = public["start-shared"]
     shared.add_argument(
@@ -152,20 +161,20 @@ def _main(argv: list[str]) -> int:
         type=Path,
         action="append",
         required=True,
-        help="checked launch directory. Repeat for two to eight engines on the same GPU. The sum "
-        "of the per-engine memory fractions must not exceed device_allowance",
+        help="checked launch directory. Repeat for two to eight engines on one GPU. The memory "
+        "fractions of the engines sum to at most device_allowance",
     )
     shared.add_argument(
         "--ready-seconds",
         type=int,
         default=READY_SECONDS,
-        help="readiness budget in seconds per engine, at least 1 (default: %(default)s)",
+        help="seconds to wait for each engine to become ready, at least 1 (default: %(default)s)",
     )
     shared.add_argument(
         "--backend",
         choices=("container", "native"),
         default="container",
-        help="backend shared by every selected plan (default: %(default)s)",
+        help="launch backend of every plan (default: %(default)s)",
     )
     own = public["start-native"]
     own.add_argument(
@@ -180,12 +189,20 @@ def _main(argv: list[str]) -> int:
         "--ready-seconds",
         type=int,
         default=READY_SECONDS,
-        help="readiness budget in seconds per engine, at least 1 (default: %(default)s)",
+        help="seconds to wait for each engine to become ready, at least 1 (default: %(default)s)",
     )
     public["stop-native"].add_argument(
-        "--run", type=Path, required=True, help="native launch directory with process records"
+        "--run",
+        type=Path,
+        required=True,
+        help="native launch directory that holds native-process.json",
     )
     validation.add_arguments(public)
+    return parser
+
+
+def _main(argv: list[str]) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
     if (
         args.command in ("start", "start-shared", "start-native")
@@ -271,7 +288,7 @@ def _main(argv: list[str]) -> int:
                     label = engine_backend(plan.get("engine")).label
                     raise ValueError(
                         f"{label} does not support {args.command}; it applies to "
-                        f"{', '.join(capturing[args.command])}"
+                        f"{', '.join(capture_backends(CAPTURE_ACTIONS[args.command][2]))}"
                     )
                 if args.command == "measure-cache":
                     cast(CacheMeasurement, engine).measure_cache(run, plan)
