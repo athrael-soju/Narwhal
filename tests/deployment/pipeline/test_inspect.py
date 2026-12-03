@@ -1,0 +1,110 @@
+"""Test the live checks `Runner.inspect` makes for `status`."""
+
+from __future__ import annotations
+
+import pytest
+
+from narwhal.deployment.pipeline import run_record
+from narwhal.deployment.pipeline.runner.contract import (
+    Refreshed,
+    StaticTopology,
+    Unobserved,
+)
+
+RECORDED = {"host": "h1", "generation": 1}
+LATER = {"host": "h1", "generation": 2}
+
+
+class Watcher:
+    """Collect the live checks a watcher hears about."""
+
+    def __init__(self):
+        self.planned_keys = []
+        self.checked_keys = []
+
+    def planned(self, keys):
+        self.planned_keys.extend(keys)
+
+    def checked(self, name):
+        self.checked_keys.append(name)
+
+
+@pytest.fixture
+def started(make_runner, inputs):
+    """Runner after one full passing run."""
+    runner = make_runner()
+    runner.run(inputs)
+    return runner
+
+
+def states(checks):
+    """Map each live check's fact key to its state."""
+    return {check.key: check.state for check in checks}
+
+
+def test_inspect_refuses_a_directory_without_a_run_record(make_runner):
+    with pytest.raises(ValueError, match="holds no run record"):
+        make_runner().inspect(refresh=False)
+
+
+@pytest.mark.parametrize(
+    ("current", "state"),
+    [
+        pytest.param(RECORDED, "holds", id="holds"),
+        pytest.param(None, "gone", id="gone"),
+        pytest.param(LATER, "changed", id="changed"),
+        pytest.param(Unobserved(RECORDED), "not observed", id="unobserved"),
+        pytest.param(Refreshed(LATER), "restarted and checked", id="checked"),
+        pytest.param(Refreshed(LATER, checked=False), "restarted, not checked", id="unchecked"),
+        pytest.param(OSError("unreachable"), "unreadable", id="unreadable"),
+    ],
+)
+def test_inspect_reports_the_state_of_each_live_fact(started, fleet, current, state):
+    fleet.processes["h1"] = current
+
+    _, checks = started.inspect(refresh=False)
+
+    assert states(checks) == {"process[h1]": state, "process[h2]": "holds"}
+
+
+def test_inspect_returns_the_record_with_stages_in_graph_order(started):
+    record, _ = started.inspect(refresh=False)
+
+    assert list(record["stages"])[:3] == ["fetch", "start[h1]", "start[h2]"]
+
+
+@pytest.mark.parametrize(("refresh", "recorded"), [(True, LATER), (False, RECORDED)])
+def test_inspect_records_a_checked_restart_only_with_refresh(
+    started, fleet, run_dir, refresh, recorded
+):
+    fleet.processes["h1"] = Refreshed(LATER)
+
+    started.inspect(refresh=refresh)
+
+    assert run_record.read(run_dir)["stages"]["start[h1]"]["products"]["process"] == recorded
+
+
+def test_inspect_skips_a_missing_instance_the_fleet_dropped(make_runner, started, fleet):
+    fleet.processes["h2"] = OSError("host removed")
+    smaller = make_runner(topology=StaticTopology({"H": ("h1",)}))
+
+    _, checks = smaller.inspect(refresh=False)
+
+    assert states(checks) == {"process[h1]": "holds"}
+
+
+def test_inspect_tells_a_watcher_about_each_check(started):
+    watcher = Watcher()
+
+    started.inspect(refresh=False, watcher=watcher)
+
+    assert watcher.planned_keys == ["process[h1]", "process[h2]"]
+    assert sorted(watcher.checked_keys) == ["process[h1]", "process[h2]"]
+
+
+def test_inspect_checks_concurrent_instances_at_once(make_runner, started, fleet):
+    fleet.processes["h2"] = None
+
+    _, checks = make_runner(concurrency=2).inspect(refresh=False)
+
+    assert states(checks) == {"process[h1]": "holds", "process[h2]": "gone"}
