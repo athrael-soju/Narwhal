@@ -57,11 +57,11 @@ One request can take more than one prefill attempt. These metrics count the HTTP
 | `narwhal_saturation_threshold_seconds` | gauge | | Loop lag or sizing delay at which ingress returns a saturation 429. |
 | `narwhal_admission_info` | gauge | `mode` | Admission mode set by serving.admission. |
 | `narwhal_admission_margin` | gauge | | Fraction serving.admission_margin adds to the TTFT budget. |
-| `narwhal_queued` | gauge | | Bounded request queue occupancy or capacity. |
-| `narwhal_queue_capacity` | gauge | | Bounded request queue occupancy or capacity. |
-| `narwhal_queue_high_water` | gauge | | Bounded request queue occupancy or capacity. |
-| `narwhal_waiting_prefill` | gauge | | Bounded request queue occupancy or capacity. |
-| `narwhal_waiting_decode` | gauge | | Bounded request queue occupancy or capacity. |
+| `narwhal_queued` | gauge | | Requests in the admission queue. |
+| `narwhal_queue_capacity` | gauge | | Capacity of the admission queue, serving.queue_capacity. |
+| `narwhal_queue_high_water` | gauge | | Most requests the admission queue has held. |
+| `narwhal_waiting_prefill` | gauge | | Requests that wait for a prefill seat. |
+| `narwhal_waiting_decode` | gauge | | Requests that wait for a decode seat. |
 | `narwhal_engine_seats` | gauge | `iid`, `phase` | Engine seats by phase; 0 means no seat limit. |
 | `narwhal_queue_wait_seconds` | histogram | `stage`, `slo` | Wait per original request at each stage it reached: admission, prefill or decode seat. |
 | `narwhal_seat_seconds` | histogram | `slo` | How long an admission seat was held. |

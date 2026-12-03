@@ -21,7 +21,7 @@ For the fleet itself, see [Deploying to Kubernetes](kubernetes.md). For every `g
 | Mode | You supply | The chart creates | Path of a request |
 | --- | --- | --- | --- |
 | `httpRoute` | A Gateway that accepts routes from the namespace of the fleet | The `HTTPRoute` with the Service `haproxy` on port 8000 as its backend | Gateway, HAProxy, serving router |
-| `inferencePool` | A Gateway whose implementation supports the Gateway API Inference Extension, the `InferencePool` CRD and, with `networkPolicy.enabled`, the Gateway's pods in `gateway.peers` | The `HTTPRoute` with the `InferencePool` `<release>` as its backend, the pool itself, which selects the two router pods, and the Deployment and Service `<release>-endpoint-picker` | Gateway, then the router the endpoint picker selects. The request skips HAProxy |
+| `inferencePool` | A Gateway whose implementation supports the Gateway API Inference Extension, the `InferencePool` CRD and, with `networkPolicy.enabled`, the Gateway's pods in `gateway.peers` | The `HTTPRoute` with the `InferencePool` `<release>` as its backend, the pool itself, which selects the two router pods, and the Deployment, Service, ServiceAccount, Role and RoleBinding `<release>-endpoint-picker`, with a NetworkPolicy under `networkPolicy.enabled` and a PodMonitor under `monitoring.serviceMonitors.enabled` | Gateway, then the router the endpoint picker selects. The request skips HAProxy |
 
 The `HTTPRoute` matches these routes by method and exact path, and the Gateway returns 404 for every other path, `/narwhal/*` included:
 

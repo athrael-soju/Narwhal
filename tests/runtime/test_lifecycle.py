@@ -152,7 +152,7 @@ def test_a_failed_validation_blocks_the_engine_with_the_failures(router):
 
 @pytest.mark.parametrize(
     ("identity", "match"),
-    [(None, "no recorded pre-restart"), (1500.0, "is draining")],
+    [(None, "no recorded pre-restart"), (1500.0, "d0 is draining, expected drained or blocked")],
     ids=["identity", "state"],
 )
 def test_mark_validating_refuses_an_engine_that_is_not_drained(router, identity, match):

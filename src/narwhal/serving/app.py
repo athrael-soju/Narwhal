@@ -356,7 +356,7 @@ def create_app(
 
     add_lifecycle_routes(app, router, authenticated, diagnosable)
 
-    @app.post("/v1/completions", summary="Completions, body passed to the engine unchanged")
+    @app.post("/v1/completions", summary="Serve a text completion request")
     async def completions(request: HTTPRequest) -> Response:
         if not ready(router):
             return not_ready_response(router, request.scope.get(LIFECYCLE))
@@ -365,7 +365,7 @@ def create_app(
             return body
         return await serve_connected(router, request, body, _headers(request))
 
-    @app.post("/v1/chat/completions", summary="Chat, body passed to the engine unchanged")
+    @app.post("/v1/chat/completions", summary="Serve a chat completion request")
     async def chat_completions(request: HTTPRequest) -> Response:
         if not ready(router):
             return not_ready_response(router, request.scope.get(LIFECYCLE))

@@ -127,7 +127,6 @@ def trust_options(store: Path) -> list[str]:
         "RemoteCommand": "none",
         "ForwardAgent": "no",
         "ForwardX11": "no",
-        "SetEnv": "NARWHAL_DEPLOY=1",
         "ConnectTimeout": str(CONNECT_TIMEOUT_S),
     }
     return [argument for name, value in values.items() for argument in ("-o", f"{name}={value}")]

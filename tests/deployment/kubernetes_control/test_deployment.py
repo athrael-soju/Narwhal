@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -176,6 +177,41 @@ def test_check_limit_ends_an_attempt_past_its_limit(deployment, clock, tmp_path)
     with pytest.raises(StageTimeout):
         deployment.check_limit()
     assert beats == [True, True]
+
+
+def test_engine_start_names_the_fleet_field_of_an_engine_placed_on_another_node(
+    accessed, api, tmp_path
+):
+    api.put(
+        STATEFUL_SET,
+        {"metadata": {"name": "engine", "generation": 1}, "status": {"observedGeneration": 1}},
+    )
+    container = {
+        "name": "engine",
+        "ready": True,
+        "containerID": "containerd://c1",
+        "state": {"running": {"startedAt": "2025-01-01T00:00:00Z"}},
+    }
+    pod = {"metadata": {"name": "engine-2"}, "status": {"containerStatuses": [container]}}
+    api.put(POD, {**pod, "spec": {}})
+    read = api.get
+
+    def schedule_after_the_first_read(kind, name, **options):
+        found = read(kind, name, **options)
+        if kind is POD:
+            api.put(POD, {**pod, "spec": {"nodeName": "gpu-c"}})
+        return found
+
+    api.get = schedule_after_the_first_read
+    context = SimpleNamespace(
+        instance="engine-2",
+        directory=tmp_path,
+        previous=None,
+        product=lambda *_: {"plan_sha256": "0" * 64},
+    )
+
+    with pytest.raises(jobs.GateFailed, match=r"spec\.engines\.nodes\[1\]\.node to gpu-c"):
+        accessed.engine_stages.engine_start(context)
 
 
 def test_placement_names_a_role_with_no_node(deployment):

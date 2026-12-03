@@ -50,7 +50,7 @@ A local fleet file has `local` in place of `engines`, and of the other sections 
 | --- | --- | --- |
 | `apiVersion` | `narwhal-inference.com/v1alpha1` | The resource's API version. |
 | `kind` | `NarwhalFleet` | The resource's kind. |
-| `metadata` | Object whose `name` is `fleet` | |
+| `metadata` | Object whose `name` is `fleet` | The resource's metadata. |
 | `spec` | Object | The deployment inputs of the fleet. Required. |
 | `status` | Object | What the controller observed. Per-instance detail stays in the run record. |
 
@@ -60,7 +60,7 @@ A local fleet file has `local` in place of `engines`, and of the other sections 
 | --- | --- | --- |
 | `release` | This page | The Narwhal release the fleet deploys: narwhal deploy reads its release manifest, from `--release-manifest` or the GitHub release, and refuses one whose SHA-256 differs. On Kubernetes the controller reads the narwhal chart's `releaseManifest`, refuses the fleet unless it matches and lists the chart's images, and runs its images wherever the fleet sets none. |
 | `images` | This page | The images the fleet runs besides the engine's, each in place of the release's. The routers, gate Jobs and attestation sidecars run the controller's own image on Kubernetes, which the narwhal chart's `images.narwhal` pins. |
-| `engines` | [Engines and model](engines.md) | The engines. |
+| `engines` | [Engines and model](engines.md) | The engines: their image, model, nodes, ports, fabric and launch inputs. |
 | `slo` | [SLO and role control](role-control.md) | The fleet's service-level objective, in seconds. Without `ttftS` and `tpotS`, fleet-limits derives both from the profiles and calibration and marks them derived. |
 | `firstTokenMarginS` | [Profiling, calibration and fabric](measurement.md) | Seconds the first-token deadline adds to the calibrated candidate. |
 | `controller` | [SLO and role control](role-control.md) | The role controller of the routers. A field left out keeps the router's default. |
@@ -159,6 +159,6 @@ A stage takes its limit from `timeouts.stages`, then from `timeouts.defaultSecon
 | `until` | | One of the values below | The last stage to run; every stage by default. Kubernetes only. |
 | `stopped` | `false` | `true` or `false` | Stop the routers, HAProxy, engines and Jobs, keeping the volumes. Kubernetes only. |
 | `retainRuns` | `3` | 1 to 16 | Run directories kept, the current one included. Kubernetes only. |
-| `reuseFrom` | | Kubernetes UID | The fleet UID of an earlier run directory of the namespace, from `status.previousRuns`, whose profiles and calibration a pass copies while every input they depend on matches. Pruning keeps that directory. |
+| `reuseFrom` | | Kubernetes UID | The fleet UID of an earlier run directory of the namespace, from `status.previousRuns`, whose profiles and calibration a pass copies while every input they depend on matches. Pruning keeps that directory. Kubernetes only. |
 
 - `until` is one of `access`, `model`, `discover`, `engine-prepare`, `install`, `engine-start`, `engine-check`, `cache-capture`, `transfer-measure`, `cache-groups`, `fabric-budget`, `fabric-edge`, `attest-capture`, `sidecar-start`, `sidecar-verify`, `finalize-fleet`, `profile`, `calibrate`, `fleet-limits`, `preflight` and `router-start`.

@@ -110,7 +110,7 @@ The error lists every check that failed, separated by semicolons:
 
 | Reason | Cause and action |
 | --- | --- |
-| `<engine> is <state>, expected drained` | The router readmits on request only an engine whose lifecycle state is `drained` or `blocked`. For `draining`, wait for the drain or use `narwhal fleet drain --wait`. For `active`, the engine has no drain to end; an ejected engine in this state returns by the automatic readmission. |
+| `<engine> is <state>, expected drained or blocked` | The router readmits on request only an engine whose lifecycle state is `drained` or `blocked`. For `draining`, wait for the drain or use `narwhal fleet drain --wait`. For `active`, the engine has no drain to end; an ejected engine in this state returns by the automatic readmission. |
 | `<engine> has no recorded pre-restart process identity` | The drain could not record the process that the restart replaces. Read the engine's `error` in `/narwhal/lifecycle`, repair the attestation sidecar and drain the engine again. |
 | `readmission must name exactly one engine` | The request named several engines outside a whole wave. `narwhal fleet readmit` sends one request for each engine. |
 | `an active whole wave must be validated and readmitted as one engine set` | A whole-wave restart is in progress on the router. Name every engine of the wave in one `narwhal fleet readmit` command. |

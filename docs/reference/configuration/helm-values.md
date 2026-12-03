@@ -15,7 +15,7 @@ Every install renders the controller Deployment with its ServiceAccount, Roles, 
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
-| `images` | | Object | Required. |
+| `images` | | Object | Images by registry digest, &lt;repository&gt;@sha256:&lt;hex&gt;. Required. |
 | `images.narwhal` | `""` | `<repository>@sha256:<hex>` | Narwhal image by registry digest, which the controller runs. Required. |
 | `images.host` | `""` | Empty, or `<repository>@sha256:<hex>` | narwhal-host image by registry digest, which the fabric Jobs run. |
 | `images.haproxy` | `"haproxy:3.4-alpine@sha256:8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7"` | `<repository>@sha256:<hex>` | HAProxy image by registry digest, for a fleet that sets none. Required. |
@@ -26,12 +26,12 @@ Every install renders the controller Deployment with its ServiceAccount, Roles, 
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
-| `controller` | | Object | Required. |
+| `controller` | | Object | The fleet controller's pod: its user and group, key check period, resources and placement. Required. |
 | `controller.runAsUser` | `10001` | 1 or greater | The controller's non-root user ID. Required. |
 | `controller.runAsGroup` | `10001` | 1 or greater | The controller's group ID, which owns the run directories. Required. |
 | `controller.resources` | | Object | Container resource requests and limits. |
-| `controller.resources.limits` | | Map; each Kubernetes quantity or number, 0 or greater | |
-| `controller.resources.requests` | | Map; each Kubernetes quantity or number, 0 or greater | |
+| `controller.resources.limits` | | Map; each Kubernetes quantity or number, 0 or greater | The container's resource limits. |
+| `controller.resources.requests` | | Map; each Kubernetes quantity or number, 0 or greater | The container's resource requests. |
 | `controller.nodeSelector` | `{}` | Map; each text | The node labels the controller pod needs. |
 | `controller.tolerations` | `[]` | List | The controller pod's tolerations. |
 | `controller.keyCheckPeriodSeconds` | `900` | 1 to 604800 | Seconds between the controller's checks of the engine API key, apart from those an edit or a requested-at annotation asks for. Required. |
@@ -45,7 +45,7 @@ These values set the PersistentVolumeClaim of the state volume, on which the con
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
-| `state` | | Object | Required. |
+| `state` | | Object | The ReadWriteMany claim that engine pods, routers and gate Jobs share. Required. |
 | `state.storageClassName` | | DNS subdomain name | StorageClass of the state volume; without one, the cluster's default StorageClass. |
 | `state.size` | `"200Gi"` | Kubernetes quantity, such as `200Gi` | Requested size of the state volume, such as 10Gi. Required. |
 | `state.claimName` | `"narwhal-state"` | DNS subdomain name | The state claim's name, which the controller passes to the engines and gate Jobs. Required. |
@@ -56,7 +56,7 @@ These values set the PersistentVolumeClaim of the state volume, on which the con
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
-| `haproxy` | | Object | Required. |
+| `haproxy` | | Object | The cluster domain of the HAProxy Service's DNS name, and the HAProxy disruption budget. Required. |
 | `haproxy.clusterDomain` | `"cluster.local"` | DNS subdomain name | The cluster's DNS domain. Required. |
 | `haproxy.disruptionBudget` | | Object | The PodDisruptionBudget that lets an eviction take one HAProxy pod at a time. |
 | `haproxy.disruptionBudget.enabled` | `true` | `true` or `false` | Render the HAProxy pods' PodDisruptionBudget. |
@@ -78,7 +78,7 @@ These values set the PersistentVolumeClaim of the state volume, on which the con
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
-| `networkPolicy` | | Object | |
+| `networkPolicy` | | Object | The NetworkPolicies of the chart and the extra peers that may reach the routers. |
 | `networkPolicy.enabled` | `true` | `true` or `false` | Admit connections to the routers only from HAProxy, the gate Jobs, the other router and monitoring. Required. |
 | `networkPolicy.monitoring` | `[]` | List | More NetworkPolicy peers that may reach the routers, such as a cluster Prometheus. |
 
@@ -91,11 +91,11 @@ A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also r
 | `gateway` | | Object | Serve the fleet through a Gateway API Gateway the cluster runs. |
 | `gateway.mode` | `""` | `""`, `httpRoute` or `inferencePool` | `httpRoute` sends the HTTPRoute's requests to the Service haproxy; `inferencePool` registers the routers as an InferencePool whose endpoint picker sends each request to the Lease holder. Required. |
 | `gateway.parentRefs` | `[]` | List of up to 32 | The Gateways or listeners the HTTPRoute attaches to, as HTTPRoute `parentRefs`. |
-| `gateway.parentRefs[].name` | | Text | Required. |
+| `gateway.parentRefs[].name` | | Text | Name of the Gateway. Required. |
 | `gateway.hostnames` | `[]` | List of up to 16; each text | The HTTPRoute's hostnames. |
 | `gateway.headers` | `[]` | List of up to 15 | HTTPRoute header matches every route also needs, such as the model-name header. |
-| `gateway.headers[].name` | | Text | Required. |
-| `gateway.headers[].value` | | Text | Required. |
+| `gateway.headers[].name` | | Text | Name of the header. Required. |
+| `gateway.headers[].value` | | Text | Value the header must equal. Required. |
 | `gateway.peers` | `[]` | List | NetworkPolicy peers that select the Gateway's pods; with `inferencePool` they alone reach the endpoint picker, and they reach the routers. |
 | `gateway.endpointPicker` | | Object | The endpoint picker of `inferencePool`. |
 | `gateway.endpointPicker.replicas` | `2` | 1 or greater | The picker's pods. Required. |
@@ -114,39 +114,39 @@ A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also r
 
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
-| `monitoring` | | Object | |
-| `monitoring.enabled` | `true` | `true` or `false` | Required. |
-| `monitoring.prometheus` | | Object | |
+| `monitoring` | | Object | The chart's Prometheus and Grafana, or the objects that leave either to the cluster. |
+| `monitoring.enabled` | `true` | `true` or `false` | Render the chart's Prometheus and Grafana, or what `serviceMonitors` and `dashboardConfigMap` render in their place. Required. |
+| `monitoring.prometheus` | | Object | The chart's Prometheus. |
 | `monitoring.prometheus.image` | `"prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"` | Empty, or `<repository>@sha256:<hex>` | Prometheus image by registry digest. |
-| `monitoring.prometheus.storage` | | Object | |
+| `monitoring.prometheus.storage` | | Object | A claim for the Prometheus data; without it, data lives as long as the pod. |
 | `monitoring.prometheus.storage.storageClassName` | | DNS subdomain name | StorageClass of the data claim. Required. |
 | `monitoring.prometheus.storage.size` | | Kubernetes quantity, such as `200Gi` | Requested size of the data claim, such as 20Gi. Required. |
 | `monitoring.prometheus.resources` | | Object | Container resource requests and limits. |
-| `monitoring.prometheus.resources.limits` | | Map; each Kubernetes quantity or number, 0 or greater | |
-| `monitoring.prometheus.resources.requests` | | Map; each Kubernetes quantity or number, 0 or greater | |
+| `monitoring.prometheus.resources.limits` | | Map; each Kubernetes quantity or number, 0 or greater | The container's resource limits. |
+| `monitoring.prometheus.resources.requests` | | Map; each Kubernetes quantity or number, 0 or greater | The container's resource requests. |
 | `monitoring.prometheus.nodeSelector` | `{}` | Map; each text | The node labels the Prometheus pod needs. |
 | `monitoring.prometheus.tolerations` | `[]` | List | The Prometheus pod's tolerations. |
 | `monitoring.prometheus.affinity` | `{}` | Object | The Prometheus pod's affinity, in place of the default that keeps it off the routers' nodes where it can. |
-| `monitoring.grafana` | | Object | |
+| `monitoring.grafana` | | Object | The chart's Grafana. |
 | `monitoring.grafana.image` | `"grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101"` | Empty, or `<repository>@sha256:<hex>` | Grafana image by registry digest. |
 | `monitoring.grafana.admin` | | Object | The Secret with the Grafana admin login; without one, the controller generates the Secret grafana-admin. |
-| `monitoring.grafana.admin.secretName` | | DNS subdomain name | |
-| `monitoring.grafana.admin.userKey` | | Secret key name | |
-| `monitoring.grafana.admin.passwordKey` | | Secret key name | |
-| `monitoring.grafana.storage` | | Object | |
+| `monitoring.grafana.admin.secretName` | | DNS subdomain name | Name of the Secret. |
+| `monitoring.grafana.admin.userKey` | | Secret key name | Key of the Secret that holds the admin user name. |
+| `monitoring.grafana.admin.passwordKey` | | Secret key name | Key of the Secret that holds the admin password. |
+| `monitoring.grafana.storage` | | Object | A claim for the Grafana data; without it, data lives as long as the pod. |
 | `monitoring.grafana.storage.storageClassName` | | DNS subdomain name | StorageClass of the data claim. Required. |
 | `monitoring.grafana.storage.size` | | Kubernetes quantity, such as `200Gi` | Requested size of the data claim, such as 20Gi. Required. |
 | `monitoring.grafana.resources` | | Object | Container resource requests and limits. |
-| `monitoring.grafana.resources.limits` | | Map; each Kubernetes quantity or number, 0 or greater | |
-| `monitoring.grafana.resources.requests` | | Map; each Kubernetes quantity or number, 0 or greater | |
+| `monitoring.grafana.resources.limits` | | Map; each Kubernetes quantity or number, 0 or greater | The container's resource limits. |
+| `monitoring.grafana.resources.requests` | | Map; each Kubernetes quantity or number, 0 or greater | The container's resource requests. |
 | `monitoring.grafana.anonymous` | `false` | `true` or `false` | Let anyone who reaches Grafana view the dashboards without signing in. |
 | `monitoring.fleet` | `""` | Empty, or a fleet name of 1 to 63 characters | The fleet label of every series Prometheus scrapes; empty for the release name. |
 | `monitoring.alertmanagerUrl` | `""` | Empty, or `http(s)://HOST:PORT[/PATH]` | Alertmanager that Prometheus sends alerts to; without one, alerts show only on the Prometheus alerts page. |
 | `monitoring.serviceMonitors` | | Object | Leave Prometheus to the cluster's Prometheus Operator. |
-| `monitoring.serviceMonitors.enabled` | `false` | `true` or `false` | |
+| `monitoring.serviceMonitors.enabled` | `false` | `true` or `false` | Render a ServiceMonitor, PodMonitors, a ScrapeConfig and a PrometheusRule in place of the chart's Prometheus. |
 | `monitoring.serviceMonitors.labels` | `{}` | Map; each label value | Labels the cluster's Prometheus selects the monitors and rules by. |
 | `monitoring.dashboardConfigMap` | | Object | Leave Grafana to the cluster: the dashboard as a ConfigMap for the Grafana sidecar. |
-| `monitoring.dashboardConfigMap.enabled` | `false` | `true` or `false` | |
+| `monitoring.dashboardConfigMap.enabled` | `false` | `true` or `false` | Render the dashboard ConfigMap in place of the chart's Grafana. |
 | `monitoring.dashboardConfigMap.label` | `"grafana_dashboard"` | Label key, at most 317 characters | The label the Grafana dashboard sidecar watches. |
 | `monitoring.dashboardConfigMap.labelValue` | `"1"` | Label value | The value of that label. |
 
@@ -161,20 +161,20 @@ A non-empty `directEngines` renders the engines' StatefulSet, headless Service a
 | Value | Default | Values | Meaning |
 | --- | --- | --- | --- |
 | `directEngines` | | Object | Engines that start directly from their image, with no launch plan or attestation, as `direct_values` derives them. |
-| `directEngines.schema` | | `"narwhal.direct-engine-set"` | |
-| `directEngines.schemaVersion` | | `1` | |
+| `directEngines.schema` | | `"narwhal.direct-engine-set"` | Schema name of the direct engine set. |
+| `directEngines.schemaVersion` | | `1` | Schema version of the direct engine set. |
 | `directEngines.backend` | | Backend name | Backend whose direct start rendered the command. |
 | `directEngines.count` | | 2 or greater | Engines in the fleet; a disaggregated fleet needs a prefill and a decode engine. |
 | `directEngines.image` | | `<repository>@sha256:<hex>` | Engine image by registry digest. |
 | `directEngines.command` | | List of 1 or more; each text | The engine command the backend's direct start renders. |
 | `directEngines.env` | | List | Variables the engine process needs beyond the image's environment. |
-| `directEngines.env[].name` | | Variable name | Required. |
-| `directEngines.env[].value` | | Text | Required. |
+| `directEngines.env[].name` | | Variable name | Name of the variable. Required. |
+| `directEngines.env[].value` | | Text | Value of the variable. Required. |
 | `directEngines.port` | | 1 to 65535 | Port each engine listens on in its pod. |
 | `directEngines.resources` | | Object | Each engine's CPU and memory; the command's thread count follows the CPU limit. |
-| `directEngines.resources.requests` | | Map | Required. |
-| `directEngines.resources.limits` | | Map | Required. |
-| `directEngines.modelVolume` | | Object | |
+| `directEngines.resources.requests` | | Map | Each engine container's resource requests. Required. |
+| `directEngines.resources.limits` | | Map | Each engine container's resource limits. Required. |
+| `directEngines.modelVolume` | | Object | The source of each engine pod's model volume, as a Kubernetes volume without its name. |
 | `directEngines.modelMount` | | Absolute path | Where each engine pod mounts the model volume. |
 | `directEngines.sharedMount` | | Absolute path | Where each engine pod mounts the directory every engine of the fleet shares. |
 | `directEngines.shared` | | Object | The ReadWriteMany claim every engine shares, for the backend's KV handoff files. |

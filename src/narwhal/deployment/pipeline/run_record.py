@@ -43,7 +43,6 @@ STATUSES = (RUNNING, PASSED, FAILED, CANCELLED, TIMEOUT, INVALIDATED, INTERRUPTE
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _KEYED = re.compile(re.escape(KEYED) + r"[0-9a-f]{64}")
 SALT_TEMPORARY = re.compile(r"\." + re.escape(SALT) + r"-[0-9a-f]{32}")
-_HEX = re.compile(r"[0-9a-f]{64}")
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
 _MODE = re.compile(r"0[0-7]{3}")
 INSTANCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -262,7 +261,6 @@ _OWNER = ("pid", "boot_id", "start_ticks", "hostname", "user", "argv")
 
 def validate(body: Mapping[str, Any], path: Path) -> None:
     """Check the fields and values of a run record body."""
-    keyed_digests = True
 
     def check(condition: bool, message: str) -> None:
         if not condition:
@@ -289,7 +287,7 @@ def validate(body: Mapping[str, Any], path: Path) -> None:
         check(
             isinstance(value, dict)
             and set(value) == {"digest", "source"}
-            and (_keyed(value["digest"]) if keyed_digests else _digest(value["digest"]))
+            and _keyed(value["digest"])
             and _text(value["source"]),
             f"inputs.{name} needs a digest and a source",
         )
@@ -297,12 +295,10 @@ def validate(body: Mapping[str, Any], path: Path) -> None:
     check(isinstance(body["stages"], dict), "stages must be an object")
     fields = set(_STAGE)
     for name, stage in body["stages"].items():
-        _validate_stage(name, stage, check, keyed_digests, set(body["inputs"]), fields)
+        _validate_stage(name, stage, check, set(body["inputs"]), fields)
 
 
-def _validate_stage(
-    name: str, stage: Any, check: Any, keyed_digests: bool, inputs: set[str], fields: set[str]
-) -> None:
+def _validate_stage(name: str, stage: Any, check: Any, inputs: set[str], fields: set[str]) -> None:
     where = f"stages.{name}"
     check(isinstance(stage, dict) and set(stage) == fields, f"{where} fields")
     check(_text(stage["stage"]) and _text(stage["scope"]), f"{where} needs stage and scope")
@@ -319,9 +315,7 @@ def _validate_stage(
     check(
         isinstance(digests, dict)
         and all(
-            (_keyed(value) if key in inputs else _keyed(value) or _digest(value))
-            if keyed_digests
-            else _digest(value)
+            _keyed(value) if key in inputs else _keyed(value) or _digest(value)
             for key, value in digests.items()
         ),
         f"{where}.input_digests must map names to digests",
@@ -331,18 +325,8 @@ def _validate_stage(
     for output in outputs:
         check(
             isinstance(output, dict)
-            and (
-                (
-                    set(output) == {"path", "hmac_sha256", "size", "mode"}
-                    and _keyed(output["hmac_sha256"])
-                )
-                if keyed_digests
-                else (
-                    set(output) == {"path", "sha256", "size", "mode"}
-                    and isinstance(output["sha256"], str)
-                    and bool(_HEX.fullmatch(output["sha256"]))
-                )
-            )
+            and set(output) == {"path", "hmac_sha256", "size", "mode"}
+            and _keyed(output["hmac_sha256"])
             and _relative(output["path"])
             and _count(output["size"], 0)
             and isinstance(output["mode"], str)

@@ -77,7 +77,7 @@ async def test_renewal_loop_requires_a_lease(router):
 
 @pytest.mark.anyio
 async def test_a_router_whose_lease_another_router_claimed_fences_and_exits(
-    router, lease_path, clock, wall
+    router, lease_path, clock, wall, caplog
 ):
     lost = []
     router.lease = FileLease(lease_path, "router-a:1", 5.0, wall_clock=wall, monotonic_clock=clock)
@@ -90,6 +90,7 @@ async def test_a_router_whose_lease_another_router_claimed_fences_and_exits(
     assert (router.standby, router.lease_lost, router.exit_status) == (True, True, LEASE_LOST_EXIT)
     assert router.failover_blocked == "lease renewal failed"
     assert lost == [True]
+    assert "router fenced at epoch 1: the router no longer holds the lease; exiting" in caplog.text
 
 
 def signed(doc: dict, token: str) -> httpx.Response:

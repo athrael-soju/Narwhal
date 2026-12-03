@@ -76,9 +76,11 @@ def selected_launch(document: dict, role: str, env: dict[str, str]) -> dict:
         for field in ("allocation", "devices", "transfer")
     ):
         raise ValueError(f"{role}: name the allocation, device and transfer sources")
-    engine = launcher(entry.get("runtime", {}).get("backend"))
-    if "runtime" in entry:
-        engine.validate_runtime(entry["runtime"])
+    runtime = entry.get("runtime")
+    if not isinstance(runtime, dict):
+        raise ValueError(f"{role}: the launch config requires a runtime record")
+    engine = launcher(runtime.get("backend"))
+    engine.validate_runtime(runtime)
     shared = entry.get("shared_device")
     if shared is not None:
         if not isinstance(shared, dict) or set(shared) != {
@@ -104,9 +106,7 @@ def selected_launch(document: dict, role: str, env: dict[str, str]) -> dict:
                 raise ValueError(f"{role}: shared_device.{name} must be above 0 and at most 1")
         if shared["gpu_memory_utilization"] > shared["device_allowance"]:
             raise ValueError(f"{role}: GPU memory budget exceeds device allowance")
-        check_shared_memory(
-            engine, role, entry["runtime"]["extra_args"], shared["gpu_memory_utilization"]
-        )
+        check_shared_memory(engine, role, runtime["extra_args"], shared["gpu_memory_utilization"])
     entry["transfer"] = transfer
     entry["environment"] = {visibility: ",".join(devices), "UCX_NET_DEVICES": net}
     return {"schema": "narwhal.engine-launch", "schema_version": 1, "role": role, **entry}

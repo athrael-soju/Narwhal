@@ -294,10 +294,10 @@ def add_commands(commands: Any) -> None:
                 action.add_argument(
                     "--trial",
                     type=Path,
-                    metavar="WORKLOAD",
-                    help="narwhal.capacity-trial workload file. The capacity trial of this "
-                    "workload runs against its thresholds after the monitoring stack. Applies "
-                    "on SSH hosts",
+                    metavar="TRIAL",
+                    help="narwhal.capacity-trial trial file. The capacity trial of this file "
+                    "runs against its thresholds after the monitoring stack. Applies on SSH "
+                    "hosts",
                 )
                 action.add_argument(
                     "--concurrency",

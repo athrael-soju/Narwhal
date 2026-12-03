@@ -16,7 +16,7 @@ An edit of `spec` on a deployed fleet passes through these steps:
 2. **Pass.** The worker checks `spec.stopped`, runs the deploy checks, prunes old run directories, creates the generated Secrets and starts the stage graph. See [Reconcile passes](#reconcile-passes).
 3. **Stages.** The stage graph compares the edited inputs with the run record on the state volume. A stage whose facts are unchanged keeps its result. A stage that the edit reruns runs again.
 4. **Gate Job.** A stage that runs creates a Job for each of its checks. The controller packs the inputs into a ConfigMap, the Job runs the check and prints the returned files to its log, and the controller verifies the files against the manifest in the log. See [Gate Jobs](#gate-jobs).
-5. **Status.** The controller writes the progress to `status` each time a stage announces work: `status.stage`, the counts in `status.stages` and the condition of the stage. After the pass it writes the outcome to the `Ready`, `Reconciling` and `Stalled` conditions, with `observedGeneration` set to the generation that the pass started from.
+5. **Status.** The controller writes the progress to `status` each time a stage announces work: `status.stage`, the counts in `status.stages` and the condition of the stage. After the pass it writes the outcome to the `Ready`, `Reconciling` and `Stalled` conditions, with `observedGeneration` set to the generation that the pass started from. A pass that ends in a retry before it runs the stages keeps the earlier `observedGeneration`.
 
 When every stage up to `spec.until` passed, the pass ends, and the controller does nothing more until the next event. [Controller fencing](#controller-fencing) covers a controller that loses its Lease during these steps.
 

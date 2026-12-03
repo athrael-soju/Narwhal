@@ -39,7 +39,11 @@ def test_init_writes_the_fleet_file_with_the_options_as_fields(
     assert f"narwhal deploy plan --target local --run {root}" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("option", [["--hosts", "h1"], ["--router-pair"]], ids=["hosts", "pair"])
+@pytest.mark.parametrize(
+    "option",
+    [["--hosts", "h1"], ["--router-pair"], ["--name", "fleet-a"]],
+    ids=["hosts", "pair", "name"],
+)
 def test_init_refuses_an_option_of_another_target(tmp_path, capsys, option):
     status = deploy("init", "--target", "local", "--run", str(tmp_path / "run"), *option)
 

@@ -391,8 +391,12 @@ class Publisher:
         stopped_condition = _condition(
             STOPPED,
             outcome.stopped,
-            "Stopped" if outcome.stopped else ("Stopping" if stopped else "Running"),
-            gone if outcome.stopped else "spec.stopped is false",
+            "Stopped"
+            if outcome.stopped
+            else ("Stopping" if stopped or outcome.stopping else "Running"),
+            gone
+            if outcome.stopped
+            else ("the fleet stops" if outcome.stopping else "spec.stopped is false"),
         )
         node_conditions = []
         engines_count = found.engines

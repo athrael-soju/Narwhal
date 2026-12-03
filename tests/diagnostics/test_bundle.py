@@ -150,9 +150,50 @@ async def test_a_run_directory_contributes_its_selected_files(
     assert manifest["status"] == "success"
 
 
+@pytest.mark.anyio
+async def test_a_run_directory_with_its_record_at_the_root_contributes_its_stage_files(tmp_path):
+    run = tmp_path / "run"
+    for name in (
+        "run.json",
+        "run.salt",
+        "deployment-status.json",
+        "stages/preflight/r1/attempt-1/host/preflight-evidence.json",
+        "stages/preflight/r1/attempt-1/logs/r1.log",
+        "stages/discover/attempt-2/command.log",
+        "stages/engine-prepare/engine-1/attempt-1/credential.json",
+        "stages/engine-prepare/engine-1/attempt-1/.env.engine-1",
+        "live/status/r1.log",
+    ):
+        (run / name).parent.mkdir(parents=True, exist_ok=True)
+        (run / name).write_text("{}" if name.endswith("json") else "line\n")
+
+    manifest = await collect(ROUTER, tmp_path / "b", run=run, transport=router())
+
+    found = rows(manifest, "artifact")
+    assert {name for name, row in found.items() if row["status"] == "ok"} == {
+        "run.json",
+        "deployment-status.json",
+        "preflight-evidence.json",
+        "r1.log",
+        "command.log",
+    }
+    assert {name for name, row in found.items() if row["status"] == "excluded"} == {
+        "credential.json"
+    }
+
+
 @pytest.mark.parametrize(
     "name",
-    ["fleet-secrets.yaml", ".env", ".env.prod", "site.env", "tls.pem", "id_rsa", "credentials"],
+    [
+        "fleet-secrets.yaml",
+        ".env",
+        ".env.prod",
+        "site.env",
+        "tls.pem",
+        "id_rsa",
+        "credentials",
+        "credential.json",
+    ],
 )
 @pytest.mark.anyio
 async def test_a_credential_file_is_excluded_by_policy(tmp_path, name):

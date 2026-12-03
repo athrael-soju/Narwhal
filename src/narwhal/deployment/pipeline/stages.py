@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from narwhal import processes
@@ -45,9 +45,12 @@ class StageCancelled(KeyboardInterrupt):
         super().__init__(f"{stage} cancelled; inspect {context['evidence']}")
 
 
-def seconds(name: str, default: float) -> float:
-    """Positive duration in seconds from an environment variable, or the default."""
-    value = float(os.environ.get(name, default))
+def seconds(name: str, default: float, environ: Mapping[str, str] | None = None) -> float:
+    """Positive duration in seconds from an environment variable, or the default.
+
+    The variable is read from `environ`, and from the process environment without one.
+    """
+    value = float((os.environ if environ is None else environ).get(name, default))
     if not math.isfinite(value) or value <= 0:
         raise ValueError(f"{name} must be finite and positive")
     return value
@@ -267,13 +270,22 @@ def run(
     timeout: float | None = None,
     default_timeout: float = 300,
     retain_descendants: bool = False,
+    environ: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run a stage command under a supervisor with a time budget and return its result."""
-    default = seconds("NARWHAL_STAGE_TIMEOUT_SECONDS", default_timeout)
-    override = "NARWHAL_STAGE_" + re.sub(r"[^A-Z0-9]", "_", stage.upper()) + "_TIMEOUT_SECONDS"
-    budget = timeout if timeout is not None else seconds(override, default)
-    grace = seconds("NARWHAL_STAGE_CLEANUP_GRACE_SECONDS", 10)
-    kill = seconds("NARWHAL_STAGE_KILL_GRACE_SECONDS", 5)
+    """Run a stage command under a supervisor with a time budget and return its result.
+
+    The budget is `timeout`, or else the stage time limit variables of `environ`. `environ`
+    also holds the grace periods of the stop, and defaults to the process environment. `env`
+    is the environment of the command.
+    """
+    if timeout is not None:
+        budget = timeout
+    else:
+        default = seconds("NARWHAL_STAGE_TIMEOUT_SECONDS", default_timeout, environ)
+        override = "NARWHAL_STAGE_" + re.sub(r"[^A-Z0-9]", "_", stage.upper()) + "_TIMEOUT_SECONDS"
+        budget = seconds(override, default, environ)
+    grace = seconds("NARWHAL_STAGE_CLEANUP_GRACE_SECONDS", 10, environ)
+    kill = seconds("NARWHAL_STAGE_KILL_GRACE_SECONDS", 5, environ)
     if not math.isfinite(budget) or budget <= 0:
         raise ValueError("stage timeout must be finite and positive")
     log = log.resolve()

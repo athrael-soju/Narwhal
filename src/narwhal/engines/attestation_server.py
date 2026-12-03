@@ -168,14 +168,14 @@ def build_app(
             raise changed()
         return current
 
-    @app.get("/health")
+    @app.get("/health", summary="Whether the engine is still the bound process")
     async def health() -> dict[str, str]:
         await current_identity()
         return {"status": "ok"}
 
     if process is not None:
 
-        @app.get(PROCESS_PATH)
+        @app.get(PROCESS_PATH, summary="The start time of the engine process")
         async def process_start() -> dict[str, float]:
             try:
                 return {"process_start_time_seconds": await asyncio.to_thread(process)}
@@ -216,7 +216,7 @@ def build_app(
             media = response.headers.get("content-type", CONTENT_TYPE)
             return Response(content=response.content, media_type=media)
 
-    @app.get(ATTESTATION_PATH)
+    @app.get(ATTESTATION_PATH, summary="The attestation document of the current engine identity")
     async def attestation() -> dict[str, Any]:
         identity = await current_identity()
         return make_attestation(document, identity)
@@ -224,7 +224,7 @@ def build_app(
     if evidence is not None:
         key = next((v for k, v in (headers or {}).items() if k.lower() == "authorization"), "")
 
-        @app.get(EVIDENCE_PATH)
+        @app.get(EVIDENCE_PATH, summary="The pod evidence of a Kubernetes engine pod")
         async def pod_evidence(request: Request) -> dict[str, Any]:
             sent = request.headers.get("authorization", "").encode()
             if key and not hmac.compare_digest(sent, key.encode()):
@@ -234,7 +234,7 @@ def build_app(
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=503, detail=f"evidence unreadable: {exc}") from exc
 
-    @app.get(HCA_PATH)
+    @app.get(HCA_PATH, summary="The transmit counter of the engine's HCA port")
     async def hca_counters() -> dict[str, Any]:
         await current_identity()
         if hca is None:
@@ -249,7 +249,7 @@ def build_app(
             raise HTTPException(status_code=404, detail="engine publishes no cache events")
         return residency
 
-    @app.get(RESIDENCY_PATH)
+    @app.get(RESIDENCY_PATH, summary="The prefix blocks resident in the engine cache")
     async def residency_snapshot() -> dict[str, Any]:
         identity = await current_identity()
         index = require_residency()
@@ -259,7 +259,7 @@ def build_app(
             "process_start_time_seconds": identity.process_start_time_seconds,
         }
 
-    @app.get(RESIDENCY_PATH + "/events")
+    @app.get(RESIDENCY_PATH + "/events", summary="The cache changes after a sequence number")
     async def residency_events(after: int) -> dict[str, Any]:
         await current_identity()
         index = require_residency()

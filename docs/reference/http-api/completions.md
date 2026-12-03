@@ -9,8 +9,8 @@ The router serves the OpenAI completion routes `POST /v1/completions` and `POST 
 
 | Route | Summary |
 | --- | --- |
-| `POST /v1/completions` | Completions, body passed to the engine unchanged. |
-| `POST /v1/chat/completions` | Chat, body passed to the engine unchanged. |
+| `POST /v1/completions` | Serve a text completion request. |
+| `POST /v1/chat/completions` | Serve a chat completion request. |
 
 ## `POST /v1/completions`
 

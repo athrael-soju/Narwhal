@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal-inference.com/schema-sha256": "a91fa999bc78411586c8d8f1c3c327afad818097744d649b4e1ea0954be1785a"
+    "narwhal-inference.com/schema-sha256": "76faa43589459043baf8d443377f0ee9eb5e64ec114d5857e0078de31ea40ce8"
 spec:
   group: "narwhal-inference.com"
   names:
@@ -75,7 +75,7 @@ spec:
                   default: {}
                 engines:
                   type: "object"
-                  description: "The engines"
+                  description: "The engines: their image, model, nodes, ports, fabric and launch inputs"
                   properties:
                     image:
                       type: "string"
@@ -621,12 +621,12 @@ spec:
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         cooldownS:
                           type: "string"
-                          description: "Seconds between role changes. Default \"10.0\""
+                          description: "Seconds after a move to decode before the next move to decode. Default \"10.0\""
                           maxLength: 16
                           pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                         sustainedIntervals:
                           type: "integer"
-                          description: "Ticks a pressure must last before a role changes. Default 3"
+                          description: "Evaluations in a row a pressure must last before a role changes. Default 3"
                           minimum: 0
                           maximum: 2147483647
                         dwellS:
@@ -754,7 +754,7 @@ spec:
                       maximum: 2147483647
                     queueTimeoutS:
                       type: "string"
-                      description: "Seconds a queued request waits for prefill; positive with a queue. Default \"0.0\""
+                      description: "Seconds a request waits in the admission queue and for a prefill seat; positive with a queue. Default \"0.0\""
                       maxLength: 16
                       pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                     maxAttempts:
@@ -1470,7 +1470,7 @@ spec:
                           pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
                         targetsUrl:
                           type: "string"
-                          description: "The router whose targets make observe scrapes"
+                          description: "The origin Prometheus reads the engine targets from. A router pair needs the load balancer origin that reaches the active router"
                           maxLength: 256
                           pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
                       default: {}

@@ -131,7 +131,7 @@ For a standby router and its lease, see [Router lease and failover](../concepts/
 
 ### Check the router
 
-`/ready` returns HTTP 200 with `"status": "ready"` once the router serves:
+`/ready` returns HTTP 200 with `status` set to `ready` once the router serves:
 
 ```bash
 curl -fsS http://<router-address>:8000/ready

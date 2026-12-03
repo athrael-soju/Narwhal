@@ -271,6 +271,26 @@ def test_a_stopped_fleet_deletes_its_workloads(controller, api, live_fleet, run_
     assert (status(api)["stage"], status(api)["engines"]) == ("stopped", "0/2")
 
 
+def test_a_stop_during_a_pass_ends_the_pass_as_stopping(controller, api, live_fleet):
+    controller.pump()
+    publish_deployment = controller.publisher.deployment_status
+
+    def stop_then_publish(deployment):
+        if not api.get(FLEET, "fleet")["spec"].get("stopped"):
+            store(api, live_fleet, stopped=True)
+            controller.pump()
+        publish_deployment(deployment)
+
+    controller.publisher.deployment_status = stop_then_publish
+
+    controller.work_once()
+
+    assert condition(api, "Ready") == ("False", "Stopping", "the fleet stops")
+    assert condition(api, "Reconciling") == ("True", "Stopping", "the fleet stops")
+    assert condition(api, "Stopped") == ("False", "Stopping", "the fleet stops")
+    assert status(api)["serving"] is False
+
+
 def test_a_lost_engine_node_degrades_a_ready_fleet(controller, api, live_fleet):
     reconcile_once(controller)
     api.put(

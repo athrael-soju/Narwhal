@@ -74,6 +74,7 @@ TARGET_ONLY = {
     "spec.until": "Kubernetes",
     "spec.stopped": "Kubernetes",
     "spec.retainRuns": "Kubernetes",
+    "spec.reuseFrom": "Kubernetes",
 }
 
 

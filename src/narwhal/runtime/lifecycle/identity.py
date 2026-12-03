@@ -78,7 +78,7 @@ async def live_process_start(router: NarwhalRouter, url: str) -> float:
 
 
 def exclude_refused(router: NarwhalRouter, url: str) -> None:
-    """Hold the engine at a URL out of placement after its health connection was refused."""
+    """Hold the engine at a URL out of placement after it refused a connection."""
     for spec in router.membership:
         if (
             endpoint(spec.url) != endpoint(url)
@@ -87,7 +87,7 @@ def exclude_refused(router: NarwhalRouter, url: str) -> None:
         ):
             continue
         if router.scheduler.availability.hold_unattested(spec.iid):
-            reason = "health connection refused; the engine must attest again"
+            reason = "connection refused; the engine must attest again"
             log.warning("held %s out of placement: %s", spec.iid, reason)
             router.lifecycle._emit(
                 "process_excluded",

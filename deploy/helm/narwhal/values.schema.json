@@ -6,6 +6,7 @@
   "properties": {
     "images": {
       "type": "object",
+      "description": "Images by registry digest, <repository>@sha256:<hex>",
       "additionalProperties": false,
       "properties": {
         "narwhal": {
@@ -47,6 +48,7 @@
     },
     "controller": {
       "type": "object",
+      "description": "The fleet controller's pod: its user and group, key check period, resources and placement",
       "additionalProperties": false,
       "properties": {
         "runAsUser": {
@@ -67,6 +69,7 @@
           "properties": {
             "limits": {
               "type": "object",
+              "description": "The container's resource limits",
               "additionalProperties": {
                 "anyOf": [
                   {
@@ -85,6 +88,7 @@
             },
             "requests": {
               "type": "object",
+              "description": "The container's resource requests",
               "additionalProperties": {
                 "anyOf": [
                   {
@@ -143,10 +147,12 @@
       "description": "Engines that start directly from their image, with no launch plan or attestation, as direct_values derives them",
       "properties": {
         "schema": {
-          "const": "narwhal.direct-engine-set"
+          "const": "narwhal.direct-engine-set",
+          "description": "Schema name of the direct engine set"
         },
         "schemaVersion": {
-          "const": 1
+          "const": 1,
+          "description": "Schema version of the direct engine set"
         },
         "backend": {
           "type": "string",
@@ -179,10 +185,12 @@
             "properties": {
               "name": {
                 "type": "string",
+                "description": "Name of the variable",
                 "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
               },
               "value": {
-                "type": "string"
+                "type": "string",
+                "description": "Value of the variable"
               }
             },
             "required": [
@@ -204,6 +212,7 @@
           "properties": {
             "requests": {
               "type": "object",
+              "description": "Each engine container's resource requests",
               "propertyNames": {
                 "pattern": "^(cpu|memory)$"
               },
@@ -216,6 +225,7 @@
             },
             "limits": {
               "type": "object",
+              "description": "Each engine container's resource limits",
               "propertyNames": {
                 "pattern": "^(cpu|memory)$"
               },
@@ -235,6 +245,7 @@
         },
         "modelVolume": {
           "type": "object",
+          "description": "The source of each engine pod's model volume, as a Kubernetes volume without its name",
           "minProperties": 1,
           "maxProperties": 1
         },
@@ -311,6 +322,7 @@
     },
     "state": {
       "type": "object",
+      "description": "The ReadWriteMany claim that engine pods, routers and gate Jobs share",
       "additionalProperties": false,
       "properties": {
         "storageClassName": {
@@ -336,6 +348,7 @@
     },
     "haproxy": {
       "type": "object",
+      "description": "The cluster domain of the HAProxy Service's DNS name, and the HAProxy disruption budget",
       "additionalProperties": false,
       "properties": {
         "clusterDomain": {
@@ -361,13 +374,16 @@
     },
     "monitoring": {
       "type": "object",
+      "description": "The chart's Prometheus and Grafana, or the objects that leave either to the cluster",
       "additionalProperties": false,
       "properties": {
         "enabled": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Render the chart's Prometheus and Grafana, or what serviceMonitors and dashboardConfigMap render in their place"
         },
         "prometheus": {
           "type": "object",
+          "description": "The chart's Prometheus",
           "additionalProperties": false,
           "properties": {
             "image": {
@@ -377,6 +393,7 @@
             },
             "storage": {
               "type": "object",
+              "description": "A claim for the Prometheus data; without it, data lives as long as the pod",
               "additionalProperties": false,
               "properties": {
                 "storageClassName": {
@@ -401,6 +418,7 @@
               "properties": {
                 "limits": {
                   "type": "object",
+                  "description": "The container's resource limits",
                   "additionalProperties": {
                     "anyOf": [
                       {
@@ -419,6 +437,7 @@
                 },
                 "requests": {
                   "type": "object",
+                  "description": "The container's resource requests",
                   "additionalProperties": {
                     "anyOf": [
                       {
@@ -460,6 +479,7 @@
         },
         "grafana": {
           "type": "object",
+          "description": "The chart's Grafana",
           "additionalProperties": false,
           "properties": {
             "image": {
@@ -473,14 +493,17 @@
               "properties": {
                 "secretName": {
                   "type": "string",
+                  "description": "Name of the Secret",
                   "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
                 },
                 "userKey": {
                   "type": "string",
+                  "description": "Key of the Secret that holds the admin user name",
                   "pattern": "^[-._a-zA-Z0-9]+$"
                 },
                 "passwordKey": {
                   "type": "string",
+                  "description": "Key of the Secret that holds the admin password",
                   "pattern": "^[-._a-zA-Z0-9]+$"
                 }
               },
@@ -498,6 +521,7 @@
             },
             "storage": {
               "type": "object",
+              "description": "A claim for the Grafana data; without it, data lives as long as the pod",
               "additionalProperties": false,
               "properties": {
                 "storageClassName": {
@@ -522,6 +546,7 @@
               "properties": {
                 "limits": {
                   "type": "object",
+                  "description": "The container's resource limits",
                   "additionalProperties": {
                     "anyOf": [
                       {
@@ -540,6 +565,7 @@
                 },
                 "requests": {
                   "type": "object",
+                  "description": "The container's resource requests",
                   "additionalProperties": {
                     "anyOf": [
                       {
@@ -580,7 +606,8 @@
           "additionalProperties": false,
           "properties": {
             "enabled": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Render a ServiceMonitor, PodMonitors, a ScrapeConfig and a PrometheusRule in place of the chart's Prometheus"
             },
             "labels": {
               "type": "object",
@@ -602,7 +629,8 @@
           "additionalProperties": false,
           "properties": {
             "enabled": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Render the dashboard ConfigMap in place of the chart's Grafana"
             },
             "label": {
               "type": "string",
@@ -776,6 +804,7 @@
     },
     "networkPolicy": {
       "type": "object",
+      "description": "The NetworkPolicies of the chart and the extra peers that may reach the routers",
       "additionalProperties": false,
       "properties": {
         "enabled": {
@@ -820,6 +849,7 @@
             "properties": {
               "name": {
                 "type": "string",
+                "description": "Name of the Gateway",
                 "minLength": 1
               }
             }
@@ -847,10 +877,12 @@
             "properties": {
               "name": {
                 "type": "string",
+                "description": "Name of the header",
                 "minLength": 1
               },
               "value": {
-                "type": "string"
+                "type": "string",
+                "description": "Value the header must equal"
               }
             }
           }

@@ -185,7 +185,10 @@ SSH = object_field(
                     pattern=PRINTABLE,
                 ),
                 "targetsUrl": string_field(
-                    "The router whose targets make observe scrapes", 256, pattern=PRINTABLE
+                    "The origin Prometheus reads the engine targets from. A router pair needs "
+                    "the load balancer origin that reaches the active router",
+                    256,
+                    pattern=PRINTABLE,
                 ),
             },
             default={},

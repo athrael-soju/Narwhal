@@ -50,6 +50,7 @@ def _local_init(args: argparse.Namespace, directory: Path) -> int:
         f"--{option.replace('_', '-')} does not apply to --target local"
         for option in (
             "out",
+            "name",
             "hosts",
             "known_hosts",
             "jump",

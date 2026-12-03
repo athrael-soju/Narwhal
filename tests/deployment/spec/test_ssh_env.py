@@ -375,14 +375,12 @@ def test_workstation_keeps_the_settings_of_the_workstation_alone():
     environ = {
         "HOME": "/home/u",
         "NARWHAL_KUBECTL": "kubectl",
-        "NARWHAL_TRIAL_SEED": "1",
         "NARWHAL_TTFT_S": "2",
     }
 
     assert fleet_spec.workstation(environ) == {
         "HOME": "/home/u",
         "NARWHAL_KUBECTL": "kubectl",
-        "NARWHAL_TRIAL_SEED": "1",
     }
 
 

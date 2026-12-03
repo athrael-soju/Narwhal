@@ -504,7 +504,12 @@ class Reconciler:
             with self.controller.lock:
                 self.controller.current_pass = None
         if result.stopped:
-            return passes.Outcome(stopping=bool(spec.get("stopped")))
+            edited = self.controller.informer.get(kubernetes_api.key(fleet))
+            return passes.Outcome(
+                stopping=edited is not None
+                and fleets.uid(edited) == uid
+                and bool(fleets.spec(edited).get("stopped"))
+            )
         with contextlib.suppress(FileNotFoundError):
             (directory / STALL_FILE).unlink()
         self.controller.ready[uid] = generation

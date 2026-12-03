@@ -32,11 +32,11 @@ The bundle contains these sources:
 | --- | --- |
 | The `/health`, `/ready`, `/narwhal/state`, `/narwhal/lifecycle` and `/metrics` responses of the router | `--router` |
 | The fleet file | `--fleet` |
-| The logs, stage records and engine files of one run of a local fleet, `runs/dev/run-<id>` | `--run` |
+| The logs, stage records and engine files of one run: a `runs/dev/run-<id>` directory of a local fleet, or the run directory of an SSH or Kubernetes fleet | `--run` |
 | The instance, lifecycle and fleet files of a local fleet, and the files of its current run | `--instance`, in place of `--run` |
 | Any other regular file | `--artifact`, once for each file |
 
-`--run` selects files by the layout of a local run. On the run directory of an SSH or Kubernetes fleet, it selects no file. Name each file of such a run with `--artifact`.
+From the run directory of an SSH or Kubernetes fleet, `--run` takes `run.json`, `deployment-status.json` and the `.json`, `.log`, `.stdout` and `.stderr` files under `stages/`. Name any other file of the run with `--artifact`.
 
 `collect` sends its requests as diagnostic requests, so a standby router returns its own document for `/narwhal/state` and `/narwhal/lifecycle`. To compare both routers of a pair, collect one bundle from each.
 

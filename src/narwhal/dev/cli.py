@@ -103,7 +103,7 @@ def add_commands(commands: Any) -> None:
             )
         if name == "watch":
             action.add_argument(
-                "--once", action="store_true", help="print one frame as the result and exit"
+                "--once", action="store_true", help="print one frame as JSON and exit"
             )
         if name == "ask":
             action.add_argument("prompt", nargs="?", help="one prompt to send")

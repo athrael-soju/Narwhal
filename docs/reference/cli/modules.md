@@ -113,7 +113,7 @@ python -m narwhal.observability.stack.start.cli [-h] [--ready-timeout READY_TIME
 
 Write the Prometheus discovery target files of one router or router pair.
 
-For the task, see [Setting up monitoring](../../observe/monitoring.md).
+No Narwhal command runs this module. `narwhal.observability.stack.start.cli` writes the same target files when it starts the stack. For the monitoring setup, see [Setting up monitoring](../../observe/monitoring.md).
 
 ```text
 python -m narwhal.observability.stack.make_targets [-h] --router-url ROUTER_URL

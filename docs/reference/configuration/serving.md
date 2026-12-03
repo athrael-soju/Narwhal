@@ -23,7 +23,7 @@ description: "Fields of spec.serving: admission, limits, queue, retries and time
 | NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | :---: | --- | --- |
 | `serving.queueCapacity` | `serving.queue_capacity` | `0` | 0 or greater | Requests that wait for a seat; 0 returns 429 at once. |
-| `serving.queueTimeoutS` | `serving.queue_timeout_s` | `0.0` | 0 or greater; greater than 0 with a queue | Seconds a queued request waits for prefill; positive with a queue. |
+| `serving.queueTimeoutS` | `serving.queue_timeout_s` | `0.0` | 0 or greater; greater than 0 with a queue | Seconds a request waits in the admission queue and for a prefill seat; positive with a queue. |
 
 A positive `queue_capacity` requires a positive `queue_timeout_s`.
 

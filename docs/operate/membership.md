@@ -46,7 +46,7 @@ The router reads the profiles file again and checks the attestation, the profile
 
 A refused join returns HTTP 409 with the reason in `error` and the failed checks in `join.failures`. An entry that the router cannot read returns HTTP 422. The membership stays as it was.
 
-The fleet file does not name the joined engine. `narwhal fleet status` lists it as `not in fleet file`, and `narwhal fleet reset` leaves it in the membership. The router saves the membership in its state handoff, so a standby that takes over keeps the engine. A router that starts from the fleet file serves only the engines in the file. To keep the engine, add it to the fleet file and [run the deployment again](../deploy/rerun.md).
+The fleet file does not name the joined engine. `narwhal fleet status` lists it as `not in fleet file`, and `narwhal fleet reset` leaves it in the membership. The router saves the membership in its state handoff, so a standby that takes over keeps the engine. A router that restarts with `recovery.resume` restores the membership from the handoff and keeps the engine. A router that starts from the fleet file serves only the engines in the file. To keep the engine, add it to the fleet file and [run the deployment again](../deploy/rerun.md).
 
 ## Remove an engine
 

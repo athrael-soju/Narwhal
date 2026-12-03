@@ -9,13 +9,13 @@ description: "The attestation, process, residency, HCA, evidence, metrics and he
 
 | Group | Route | Summary |
 | --- | --- | --- |
-| Process identity | `GET /health` | |
-| Process identity | `GET /v1/attestation` | |
-| Process identity | `GET /v1/process` | |
-| Process identity | `GET /v1/pod-evidence` | |
-| Cache observations | `GET /v1/residency` | |
-| Cache observations | `GET /v1/residency/events` | |
-| HCA counter | `GET /v1/hca` | |
+| Process identity | `GET /health` | Whether the engine is still the bound process. |
+| Process identity | `GET /v1/attestation` | The attestation document of the current engine identity. |
+| Process identity | `GET /v1/process` | The start time of the engine process. |
+| Process identity | `GET /v1/pod-evidence` | The pod evidence of a Kubernetes engine pod. |
+| Cache observations | `GET /v1/residency` | The prefix blocks resident in the engine cache. |
+| Cache observations | `GET /v1/residency/events` | The cache changes after a sequence number. |
+| HCA counter | `GET /v1/hca` | The transmit counter of the engine's HCA port. |
 | Metrics | `GET /metrics` | The restart counts of this sidecar and its engine pod. |
 | Metrics | `GET /v1/engine-metrics` | The engine's metrics, read with its key. |
 

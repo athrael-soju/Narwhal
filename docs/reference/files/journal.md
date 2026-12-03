@@ -16,7 +16,7 @@ For the schema versions that this build writes and reads, see [Command results a
 
 ## Find a request by its ID
 
-Every response carries the request ID that the router assigned in the `x-request-id` header. The request row records it as `rid`. Search the journal of the router that responded:
+Every response to a completion request carries the request ID that the router assigned in the `x-request-id` header, except the HTTP 500 of an unhandled error, whose row has `"reason": "internal"`. The request row records it as `rid`. Search the journal of the router that responded:
 
 ```sh
 grep -F '"rid": "<request ID>"' journal.jsonl

@@ -17,7 +17,7 @@ narwhal deploy run
 narwhal deploy status
 ```
 
-`init` writes the fleet file `narwhal-fleet.yaml`. `plan` checks the inputs and prints whether `run` would run or skip each stage. `run` runs the stages. `status` prints the state of each stage and whether each started process still runs. `down` stops what the run started. `--target` selects the target of each of these subcommands, and the default is `ssh`.
+`init` writes the fleet file `narwhal-fleet.yaml`. `plan` checks the inputs and prints whether `run` would run or skip each stage. `run` runs the stages. `status` prints the state of each stage and whether each started process still runs. `down` stops what the run started. `--target` selects the target of each of these subcommands: `ssh`, `kubernetes` or `local`, and the default is `ssh`. `init` accepts `ssh` and `local`.
 
 The remaining subcommands apply to SSH hosts only:
 
@@ -86,7 +86,7 @@ With `--target ssh`:
 
 With `--target local`:
 
-- `init` takes `--run`, `--template`, `--engine-count`, `--port-base`, `--accelerator` and `--model`, ignores `--name` and rejects every other option except `--format`.
+- `init` takes `--run`, `--template`, `--engine-count`, `--port-base`, `--accelerator` and `--model`, and rejects every other option except `--format`.
 - `--engine-count` is from 2 to 8, and `--port-base` is from 1 to 65535.
 - When the run directory already has a fleet file, `init` keeps the file if its `spec.local` equals the options, and rejects the options otherwise.
 
@@ -98,7 +98,7 @@ Check the deployment inputs and print whether run would run or skip each stage, 
 narwhal deploy plan [-h] [--format {text,json}] [--fleet FILE] [--run RUN]
                     [--target {ssh,kubernetes,local}] [--model PATH]
                     [--release VERSION | --release-manifest FILE] [--skip-signature-check]
-                    [--until STAGE] [--trial WORKLOAD] [--concurrency N] [--reuse-from RUN]
+                    [--until STAGE] [--trial TRIAL] [--concurrency N] [--reuse-from RUN]
 ```
 
 | Option | Type | Default | Description |
@@ -112,7 +112,7 @@ narwhal deploy plan [-h] [--format {text,json}] [--fleet FILE] [--run RUN]
 | `--release-manifest` | path | | Local copy of the release manifest, a narwhal-release-manifest.json. Its SHA-256 must equal spec.release.manifestSha256. On SSH hosts, cosign checks its signature with the bundle FILE.sigstore.json beside it. |
 | `--skip-signature-check` | flag | | Deploy the `--release-manifest` file without a check of its signature and print a note. Applies on SSH hosts. |
 | `--until` | string | monitoring, trial with `--trial`, or router-start with `--target kubernetes` | Last stage to run. |
-| `--trial` | path | | narwhal.capacity-trial workload file. The capacity trial of this workload runs against its thresholds after the monitoring stack. Applies on SSH hosts. |
+| `--trial` | path | | narwhal.capacity-trial trial file. The capacity trial of this file runs against its thresholds after the monitoring stack. Applies on SSH hosts. |
 | `--concurrency` | integer | 8 | Number of instances of a concurrent stage, and of their live checks, that run at once. Applies on SSH hosts. |
 | `--reuse-from` | string | | Earlier run whose profiles and calibration to copy while every input that they depend on matches: its run directory on SSH hosts, or the UID of an earlier fleet from status.previousRuns with `--target kubernetes`. The UID sets spec.reuseFrom of the NarwhalFleet. |
 
@@ -137,7 +137,7 @@ narwhal deploy run [-h] [--format {text,json}] [--fleet FILE] [--run RUN]
                    [--backend NAME] [--transport {ucx_tcp,ucx_rdma}] [--name NAME] [--router-pair]
                    [--model-token-env NAME] [--gpus-per-engine N] [--interface NAME]
                    [--timeout SECONDS] [--release VERSION | --release-manifest FILE]
-                   [--skip-signature-check] [--until STAGE] [--trial WORKLOAD] [--concurrency N]
+                   [--skip-signature-check] [--until STAGE] [--trial TRIAL] [--concurrency N]
                    [--reuse-from RUN]
 ```
 
@@ -165,7 +165,7 @@ narwhal deploy run [-h] [--format {text,json}] [--fleet FILE] [--run RUN]
 | `--release-manifest` | path | | Local copy of the release manifest, a narwhal-release-manifest.json. Its SHA-256 must equal spec.release.manifestSha256. On SSH hosts, cosign checks its signature with the bundle FILE.sigstore.json beside it. |
 | `--skip-signature-check` | flag | | Deploy the `--release-manifest` file without a check of its signature and print a note. Applies on SSH hosts. |
 | `--until` | string | monitoring, trial with `--trial`, or router-start with `--target kubernetes` | Last stage to run. |
-| `--trial` | path | | narwhal.capacity-trial workload file. The capacity trial of this workload runs against its thresholds after the monitoring stack. Applies on SSH hosts. |
+| `--trial` | path | | narwhal.capacity-trial trial file. The capacity trial of this file runs against its thresholds after the monitoring stack. Applies on SSH hosts. |
 | `--concurrency` | integer | 8 | Number of instances of a concurrent stage, and of their live checks, that run at once. Applies on SSH hosts. |
 | `--reuse-from` | string | | Earlier run whose profiles and calibration to copy while every input that they depend on matches: its run directory on SSH hosts, or the UID of an earlier fleet from status.previousRuns with `--target kubernetes`. The UID sets spec.reuseFrom of the NarwhalFleet. |
 

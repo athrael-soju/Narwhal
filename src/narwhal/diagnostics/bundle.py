@@ -123,7 +123,14 @@ def _credential_file(path: Path) -> bool:
         or path.name.startswith(".env.")
         or path.suffix.lower() in {".env", ".pem", ".key", ".p12", ".pfx"}
         or path.name
-        in {"id_rsa", "id_ed25519", "authorized_keys", "credentials", "credentials.json"}
+        in {
+            "id_rsa",
+            "id_ed25519",
+            "authorized_keys",
+            "credentials",
+            "credentials.json",
+            "credential.json",
+        }
     )
 
 
@@ -181,11 +188,18 @@ def _selected(run: Path, include_request_content: bool) -> list[Path]:
         "verify-*/*.log",
         "verify-*/*.stdout",
         "verify-*/*.stderr",
-        "launch/run.json",
-        "launch/stages/**/*.json",
-        "launch/stages/**/*.log",
-        "launch/stages/**/*.stdout",
-        "launch/stages/**/*.stderr",
+        "deployment-status.json",
+        *(
+            record + pattern
+            for record in ("", "launch/")
+            for pattern in (
+                "run.json",
+                "stages/**/*.json",
+                "stages/**/*.log",
+                "stages/**/*.stdout",
+                "stages/**/*.stderr",
+            )
+        ),
     ):
         files.extend(sorted(run.glob(pattern)))
     if include_request_content:

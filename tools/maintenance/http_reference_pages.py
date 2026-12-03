@@ -317,7 +317,7 @@ INSPECTION = Page(
             "GET",
             "/metrics",
             "Returns the router metrics in Prometheus text format 0.0.4, or in OpenMetrics 1.0.0 "
-            "when the `Accept` header lists `application/openmetrics-text` first. Both formats "
+            "when the `Accept` header lists `application/openmetrics-text`. Both formats "
             "carry the same series. Sample values are floats, and the labels of a series are in "
             "name order. The route also answers `HEAD`, and the OpenAPI schema does not list it. "
             "For the metrics, see "

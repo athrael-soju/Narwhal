@@ -77,6 +77,6 @@ The hosts in `spec.ssh.hosts` that run the shared services of the fleet.
 | `ssh.monitoring.alertmanagerUrl` | | Printable text, at most 512 characters | The Alertmanager Prometheus sends alerts to, http(s)://HOST:PORT with an optional path. Without one, alerts show only on the Prometheus alerts page. |
 | `ssh.monitoring.grafanaBindAddress` | | Printable text, at most 64 characters | The address Grafana listens on, without a port: Grafana always listens on port 3000. |
 | `ssh.monitoring.prometheusListenAddress` | | Printable text, at most 64 characters | The address and port Prometheus listens on, ADDRESS:PORT, which the capacity trial queries. |
-| `ssh.monitoring.targetsUrl` | | Printable text, at most 256 characters | The router whose targets make observe scrapes. |
+| `ssh.monitoring.targetsUrl` | | Printable text, at most 256 characters | The origin Prometheus reads the engine targets from. A router pair needs the load balancer origin that reaches the active router. |
 
 - `ssh`: a router pair needs `spec.ssh.loadBalancer`.

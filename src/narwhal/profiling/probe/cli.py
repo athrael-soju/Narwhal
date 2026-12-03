@@ -182,8 +182,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--limits",
         type=Path,
         help="profiling limits file with the max_num_seqs of every engine of the fleet. A live "
-        "sweep drops the decode concurrency points above the limit of an engine (default: no "
-        "limit)",
+        "sweep drops the decode concurrency points above the limit of an engine and adds that "
+        "limit as a point (default: no limit)",
     )
     router = ap.add_mutually_exclusive_group()
     router.add_argument(
