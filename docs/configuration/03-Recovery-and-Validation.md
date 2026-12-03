@@ -80,7 +80,7 @@ With resume off, the router starts with the role split declared in the fleet con
 
 Contracted resume and automatic takeover require:
 
-- state handoff schema version 2. A 0.13.0 router writes version 1, which this release refuses, as [Upgrading from 0.13.0](../operate/04-Upgrade-and-Validate.md#upgrading-from-0130) describes
+- state handoff schema version 2. The router refuses a handoff of another version, as [Upgrading across a handoff-version change](../operate/04-Upgrade-and-Validate.md#upgrading-across-a-handoff-version-change) describes
 - an accepted process identity for every engine that the saved state counts as available
 
 A saved state handoff with an unknown schema or version aborts startup. A schema-valid handoff that fails the contracted fleet's resume checks places a whole-wave hold that requires a managed restart of every engine.

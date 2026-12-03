@@ -74,282 +74,91 @@ WORKSTATION_NAME = re.compile(
 GENERATED = ("NARWHAL_HOSTS", "NARWHAL_FLEET", "NARWHAL_LAUNCH_CONFIG")
 
 
-@dataclass(frozen=True)
-class Row:
-    """One row of the mapping: the variables a pattern matches, and the field that replaces them."""
-
-    pattern: str
-    shown: str
-    field: str
-    target: str = "both"
-    node: bool = False
-
-
 def _node(name: str) -> str:
     return rf"NARWHAL_NODE_(?P<n>[1-9][0-9]*)_{name}"
 
 
-# Each variable the `.env` held, and the field that replaces it. The first matching row wins.
-MAPPING: tuple[Row, ...] = (
-    Row("NARWHAL_SSH_KNOWN_HOSTS", "NARWHAL_SSH_KNOWN_HOSTS", "spec.ssh.knownHosts", "ssh"),
-    Row("NARWHAL_SSH_JUMP", "NARWHAL_SSH_JUMP", "spec.ssh.jump", "ssh"),
-    Row(
-        _node("SSH_PASSWORD"),
-        "NARWHAL_NODE_<n>_SSH_PASSWORD",
-        f"{PASSWORDS}.<host> in the secrets file",
-        "ssh",
-    ),
-    Row(
+# The fleet field that sets each deployment variable, by the variable's pattern. The first
+# matching pattern wins. `<n>` is the engine's number, `<n-1>` its index and `<stage>` the stage.
+FIELDS: tuple[tuple[str, str], ...] = (
+    ("NARWHAL_SSH_KNOWN_HOSTS", "spec.ssh.knownHosts"),
+    ("NARWHAL_SSH_JUMP", "spec.ssh.jump"),
+    (_node("SSH_PASSWORD"), f"{PASSWORDS}.<host> in the secrets file"),
+    (
         r"NARWHAL_(STANDBY_ROUTER|ROUTER|LOAD_BALANCER)_SSH_PASSWORD",
-        "NARWHAL_ROUTER_SSH_PASSWORD, NARWHAL_STANDBY_ROUTER_SSH_PASSWORD, "
-        "NARWHAL_LOAD_BALANCER_SSH_PASSWORD",
         f"{PASSWORDS}.<host> in the secrets file",
-        "ssh",
     ),
-    Row(
+    (
         _node("SSH"),
-        "NARWHAL_NODE_<n>_SSH",
         "spec.ssh.hosts[].destination, of the host spec.engines.nodes[<n-1>].node names",
-        "ssh",
-        node=True,
     ),
-    Row("NARWHAL_ROUTER_SSH", "NARWHAL_ROUTER_SSH", "spec.ssh.router.host", "ssh"),
-    Row("NARWHAL_STANDBY_ROUTER_SSH", "NARWHAL_STANDBY_ROUTER_SSH", "spec.ssh.standby.host", "ssh"),
-    Row(
-        "NARWHAL_LOAD_BALANCER_SSH",
-        "NARWHAL_LOAD_BALANCER_SSH",
-        "spec.ssh.loadBalancer.host",
-        "ssh",
-    ),
-    Row("NARWHAL_ROUTER_URL", "NARWHAL_ROUTER_URL", "spec.ssh.router.url", "ssh"),
-    Row("NARWHAL_STANDBY_ROUTER_URL", "NARWHAL_STANDBY_ROUTER_URL", "spec.ssh.standby.url", "ssh"),
-    Row(
-        "NARWHAL_LOAD_BALANCER_URL",
-        "NARWHAL_LOAD_BALANCER_URL",
-        "spec.ssh.loadBalancer.url",
-        "ssh",
-    ),
-    Row("NARWHAL_WITNESS_SSH", "NARWHAL_WITNESS_SSH", "spec.ssh.lease.witnessHost", "ssh"),
-    Row("NARWHAL_SSH_HOST_NAMES", "NARWHAL_SSH_HOST_NAMES", "spec.ssh.hosts[].name", "ssh"),
-    Row(
-        "NARWHAL_WITNESS_URL",
+    ("NARWHAL_ROUTER_SSH", "spec.ssh.router.host"),
+    ("NARWHAL_STANDBY_ROUTER_SSH", "spec.ssh.standby.host"),
+    ("NARWHAL_LOAD_BALANCER_SSH", "spec.ssh.loadBalancer.host"),
+    ("NARWHAL_ROUTER_URL", "spec.ssh.router.url"),
+    ("NARWHAL_STANDBY_ROUTER_URL", "spec.ssh.standby.url"),
+    ("NARWHAL_LOAD_BALANCER_URL", "spec.ssh.loadBalancer.url"),
+    ("NARWHAL_WITNESS_SSH", "spec.ssh.lease.witnessHost"),
+    ("NARWHAL_SSH_HOST_NAMES", "spec.ssh.hosts[].name"),
+    (
         "NARWHAL_WITNESS_URL",
         "spec.ssh.lease.witnessHost, whose address the witness listens on at port 8470",
-        "ssh",
     ),
-    Row("NARWHAL_HAPROXY_IMAGE", "NARWHAL_HAPROXY_IMAGE", "spec.images.haproxy"),
-    Row("NARWHAL_RELEASE_VERSION", "NARWHAL_RELEASE_VERSION", "spec.release.version", "ssh"),
-    Row(
-        "NARWHAL_RELEASE_MANIFEST_SHA256",
-        "NARWHAL_RELEASE_MANIFEST_SHA256",
-        "spec.release.manifestSha256",
-        "ssh",
-    ),
-    Row("NARWHAL_MODEL_DIR", "NARWHAL_MODEL_DIR", "spec.ssh.modelDir", "ssh"),
-    Row(
-        _node("MODEL_DIR"),
-        "NARWHAL_NODE_<n>_MODEL_DIR",
-        "spec.ssh.engines[engine=<n>].modelDir",
-        "ssh",
-        node=True,
-    ),
-    Row("NARWHAL_RUN_DIR", "NARWHAL_RUN_DIR", "spec.ssh.runDir", "ssh"),
-    Row(
-        _node("RUN_DIR"),
-        "NARWHAL_NODE_<n>_RUN_DIR",
-        "spec.ssh.engines[engine=<n>].runDir",
-        "ssh",
-        node=True,
-    ),
-    Row(
-        _node("IP"),
-        "NARWHAL_NODE_<n>_IP",
-        "spec.ssh.engines[engine=<n>].address",
-        "ssh",
-        node=True,
-    ),
-    Row(
-        _node("URL"),
-        "NARWHAL_NODE_<n>_URL",
-        "spec.ssh.engines[engine=<n>].url",
-        "ssh",
-        node=True,
-    ),
-    Row(
-        _node("ATTESTATION_URL"),
-        "NARWHAL_NODE_<n>_ATTESTATION_URL",
-        "spec.ssh.engines[engine=<n>].attestationUrl",
-        "ssh",
-        node=True,
-    ),
-    Row("NARWHAL_FLEET_NAME", "NARWHAL_FLEET_NAME", "spec.ssh.monitoring.fleetName", "ssh"),
-    Row(
-        "NARWHAL_ALERTMANAGER_URL",
-        "NARWHAL_ALERTMANAGER_URL",
-        "spec.ssh.monitoring.alertmanagerUrl",
-        "ssh",
-    ),
-    Row(
-        "NARWHAL_GRAFANA_BIND_ADDRESS",
-        "NARWHAL_GRAFANA_BIND_ADDRESS",
-        "spec.ssh.monitoring.grafanaBindAddress",
-        "ssh",
-    ),
-    Row(
-        "NARWHAL_PROMETHEUS_LISTEN_ADDRESS",
-        "NARWHAL_PROMETHEUS_LISTEN_ADDRESS",
-        "spec.ssh.monitoring.prometheusListenAddress",
-        "ssh",
-    ),
-    Row("NARWHAL_TARGETS_URL", "NARWHAL_TARGETS_URL", "spec.ssh.monitoring.targetsUrl", "ssh"),
-    Row(
-        ROUTER_TOKEN_ENV,
-        ROUTER_TOKEN_ENV,
-        "routerToken in the secrets file. On Kubernetes, spec.controlTokenSecret",
-    ),
-    Row(
-        API_KEY_ENV,
-        API_KEY_ENV,
-        "engineKey in the secrets file. On Kubernetes, spec.engines.apiKeySecret",
-    ),
-    Row("NARWHAL_ENGINE_IMAGE", "NARWHAL_ENGINE_IMAGE", "spec.engines.image"),
-    Row("NARWHAL_ENGINE_MODEL_NAME", "NARWHAL_ENGINE_MODEL_NAME", "spec.engines.model.name"),
-    Row("NARWHAL_MODEL_TREE_SHA256", "NARWHAL_MODEL_TREE_SHA256", "spec.engines.model.treeSha256"),
-    Row(
-        "NARWHAL_MODEL_PATH",
-        "NARWHAL_MODEL_PATH",
-        "spec.engines.model.file, below spec.ssh.modelDir or the model volume",
-    ),
-    Row("NARWHAL_MODEL_SHA256", "NARWHAL_MODEL_SHA256", "spec.engines.model.fileSha256"),
+    ("NARWHAL_HAPROXY_IMAGE", "spec.images.haproxy"),
+    ("NARWHAL_RELEASE_VERSION", "spec.release.version"),
+    ("NARWHAL_RELEASE_MANIFEST_SHA256", "spec.release.manifestSha256"),
+    ("NARWHAL_MODEL_DIR", "spec.ssh.modelDir"),
+    (_node("MODEL_DIR"), "spec.ssh.engines[engine=<n>].modelDir"),
+    ("NARWHAL_RUN_DIR", "spec.ssh.runDir"),
+    (_node("RUN_DIR"), "spec.ssh.engines[engine=<n>].runDir"),
+    (_node("IP"), "spec.ssh.engines[engine=<n>].address"),
+    (_node("URL"), "spec.ssh.engines[engine=<n>].url"),
+    (_node("ATTESTATION_URL"), "spec.ssh.engines[engine=<n>].attestationUrl"),
+    ("NARWHAL_FLEET_NAME", "spec.ssh.monitoring.fleetName"),
+    ("NARWHAL_ALERTMANAGER_URL", "spec.ssh.monitoring.alertmanagerUrl"),
+    ("NARWHAL_GRAFANA_BIND_ADDRESS", "spec.ssh.monitoring.grafanaBindAddress"),
+    ("NARWHAL_PROMETHEUS_LISTEN_ADDRESS", "spec.ssh.monitoring.prometheusListenAddress"),
+    ("NARWHAL_TARGETS_URL", "spec.ssh.monitoring.targetsUrl"),
+    (ROUTER_TOKEN_ENV, "routerToken in the secrets file. On Kubernetes, spec.controlTokenSecret"),
+    (API_KEY_ENV, "engineKey in the secrets file. On Kubernetes, spec.engines.apiKeySecret"),
+    ("NARWHAL_ENGINE_IMAGE", "spec.engines.image"),
+    ("NARWHAL_ENGINE_MODEL_NAME", "spec.engines.model.name"),
+    ("NARWHAL_MODEL_TREE_SHA256", "spec.engines.model.treeSha256"),
+    ("NARWHAL_MODEL_PATH", "spec.engines.model.file, below spec.ssh.modelDir or the model volume"),
+    ("NARWHAL_MODEL_SHA256", "spec.engines.model.fileSha256"),
     *(
-        Row(name, name, f"spec.engines.model.fetch.{field}")
+        (name, f"spec.engines.model.fetch.{field}")
         for name, field in fleet_resource.FETCH_FIELDS.items()
     ),
-    Row(
-        model_fetch.TOKEN_ENV,
-        model_fetch.TOKEN_ENV,
-        f"none: put the token itself in {MODEL_TOKEN} in the secrets file. On Kubernetes, name its "
-        "Secret in spec.engines.model.fetch.tokenSecret",
-    ),
-    Row(model_fetch.CACHE_ENV, model_fetch.CACHE_ENV, "spec.ssh.modelCache", "ssh"),
+    (model_fetch.CACHE_ENV, "spec.ssh.modelCache"),
+    *((f"NARWHAL_{name}", f"spec.engines.ports.{key}") for key, name in PORT_FIELDS),
+    *((_node(name), f"spec.engines.nodes[<n-1>].ports.{key}") for key, name in PORT_FIELDS),
+    ("NARWHAL_FABRIC_INTERFACE", "spec.engines.fabricInterface"),
+    (_node("FABRIC_INTERFACE"), "spec.engines.nodes[<n-1>].fabricInterface"),
+    ("NARWHAL_RDMA_GID_INDEX", "spec.engines.rdma.gidIndex"),
+    ("NARWHAL_RDMA_ROCE_MODE", "spec.engines.rdma.roceMode"),
+    (_node("RDMA_GID_INDEX"), "spec.engines.nodes[<n-1>].rdma.gidIndex"),
+    (_node("RDMA_ROCE_MODE"), "spec.engines.nodes[<n-1>].rdma.roceMode"),
+    (_node("KUBERNETES_NODE"), "spec.engines.nodes[<n-1>].node"),
+    ("NARWHAL_KUBERNETES_NAMESPACE", "metadata.namespace"),
+    (fleet_resource.HAPROXY_IMAGE_ENV, "spec.images.haproxy"),
+    (fleet_resource.FABRIC_IMAGE_ENV, "spec.images.host"),
+    ("NARWHAL_KUBERNETES_MODEL_VOLUME", "spec.engines.modelVolume"),
+    ("NARWHAL_KUBERNETES_GPU_RESOURCE", "spec.engines.resources.gpu"),
+    ("NARWHAL_KUBERNETES_RDMA_RESOURCE", "spec.engines.resources.rdma"),
+    ("NARWHAL_KUBERNETES_RUNTIME_CLASS", "spec.engines.resources.runtimeClassName"),
+    ("NARWHAL_KUBERNETES_API_KEY_SECRET", "spec.engines.apiKeySecret"),
+    (fleet_resource.CONTROL_TOKEN_SECRET_ENV, "spec.controlTokenSecret"),
+    (fleet_resource.MODEL_TOKEN_SECRET_ENV, "spec.engines.model.fetch.tokenSecret"),
+    (fleet_resource.ROUTERS_ENV, "spec.routers"),
+    (fleet_resource.HAPROXY_ENV, "spec.haproxy"),
     *(
-        Row(f"NARWHAL_{name}", f"NARWHAL_{name}", f"spec.engines.ports.{key}")
-        for key, name in PORT_FIELDS
-    ),
-    *(
-        Row(
-            _node(name),
-            f"NARWHAL_NODE_<n>_{name}",
-            f"spec.engines.nodes[<n-1>].ports.{key}",
-            node=True,
-        )
-        for key, name in PORT_FIELDS
-    ),
-    Row("NARWHAL_FABRIC_INTERFACE", "NARWHAL_FABRIC_INTERFACE", "spec.engines.fabricInterface"),
-    Row(
-        _node("FABRIC_INTERFACE"),
-        "NARWHAL_NODE_<n>_FABRIC_INTERFACE",
-        "spec.engines.nodes[<n-1>].fabricInterface",
-        node=True,
-    ),
-    Row("NARWHAL_RDMA_GID_INDEX", "NARWHAL_RDMA_GID_INDEX", "spec.engines.rdma.gidIndex"),
-    Row("NARWHAL_RDMA_ROCE_MODE", "NARWHAL_RDMA_ROCE_MODE", "spec.engines.rdma.roceMode"),
-    Row(
-        _node("RDMA_GID_INDEX"),
-        "NARWHAL_NODE_<n>_RDMA_GID_INDEX",
-        "spec.engines.nodes[<n-1>].rdma.gidIndex",
-        node=True,
-    ),
-    Row(
-        _node("RDMA_ROCE_MODE"),
-        "NARWHAL_NODE_<n>_RDMA_ROCE_MODE",
-        "spec.engines.nodes[<n-1>].rdma.roceMode",
-        node=True,
-    ),
-    Row(
-        _node("KUBERNETES_NODE"),
-        "NARWHAL_NODE_<n>_KUBERNETES_NODE",
-        "spec.engines.nodes[<n-1>].node",
-        "kubernetes",
-        node=True,
-    ),
-    Row(
-        _node("(ENGINE_IMAGE|ENGINE_MODEL_NAME|MODEL_TREE_SHA256|MODEL_PATH|MODEL_SHA256)"),
-        "NARWHAL_NODE_<n>_ENGINE_IMAGE, _ENGINE_MODEL_NAME, _MODEL_TREE_SHA256, _MODEL_PATH, "
-        "_MODEL_SHA256",
-        "none: every engine of a fleet serves one image and model. Set spec.engines.image "
-        "and spec.engines.model",
-    ),
-    Row("NARWHAL_KUBERNETES_NAMESPACE", "NARWHAL_KUBERNETES_NAMESPACE", "metadata.namespace"),
-    Row(
-        fleet_resource.HAPROXY_IMAGE_ENV,
-        fleet_resource.HAPROXY_IMAGE_ENV,
-        "spec.images.haproxy",
-        "kubernetes",
-    ),
-    Row(
-        fleet_resource.FABRIC_IMAGE_ENV,
-        fleet_resource.FABRIC_IMAGE_ENV,
-        "spec.images.host",
-        "kubernetes",
-    ),
-    Row(
-        "NARWHAL_KUBERNETES_MODEL_VOLUME",
-        "NARWHAL_KUBERNETES_MODEL_VOLUME",
-        "spec.engines.modelVolume",
-        "kubernetes",
-    ),
-    Row(
-        "NARWHAL_KUBERNETES_GPU_RESOURCE",
-        "NARWHAL_KUBERNETES_GPU_RESOURCE",
-        "spec.engines.resources.gpu",
-        "kubernetes",
-    ),
-    Row(
-        "NARWHAL_KUBERNETES_RDMA_RESOURCE",
-        "NARWHAL_KUBERNETES_RDMA_RESOURCE",
-        "spec.engines.resources.rdma",
-        "kubernetes",
-    ),
-    Row(
-        "NARWHAL_KUBERNETES_RUNTIME_CLASS",
-        "NARWHAL_KUBERNETES_RUNTIME_CLASS",
-        "spec.engines.resources.runtimeClassName",
-        "kubernetes",
-    ),
-    Row(
-        "NARWHAL_KUBERNETES_API_KEY_SECRET",
-        "NARWHAL_KUBERNETES_API_KEY_SECRET",
-        "spec.engines.apiKeySecret",
-        "kubernetes",
-    ),
-    Row(
-        fleet_resource.CONTROL_TOKEN_SECRET_ENV,
-        fleet_resource.CONTROL_TOKEN_SECRET_ENV,
-        "spec.controlTokenSecret",
-        "kubernetes",
-    ),
-    Row(
-        fleet_resource.MODEL_TOKEN_SECRET_ENV,
-        fleet_resource.MODEL_TOKEN_SECRET_ENV,
-        "spec.engines.model.fetch.tokenSecret",
-        "kubernetes",
-    ),
-    Row(fleet_resource.ROUTERS_ENV, fleet_resource.ROUTERS_ENV, "spec.routers", "kubernetes"),
-    Row(fleet_resource.HAPROXY_ENV, fleet_resource.HAPROXY_ENV, "spec.haproxy", "kubernetes"),
-    Row(
-        "NARWHAL_KUBERNETES_SIDECAR_IMAGE",
-        "NARWHAL_KUBERNETES_SIDECAR_IMAGE",
-        "none: the sidecars run the controller's image, the narwhal chart's images.narwhal",
-        "kubernetes",
-    ),
-    *(
-        Row(name, name, f"spec.slo.{key}")
+        (name, f"spec.slo.{key}")
         for name, key in zip(SLO, ("ttftS", "tpotS", "routerOverheadS"), strict=True)
     ),
-    Row(MARGIN, MARGIN, "spec.firstTokenMarginS"),
+    (MARGIN, "spec.firstTokenMarginS"),
     *(
-        Row(name, name, f"spec.profiling.{key}")
+        (name, f"spec.profiling.{key}")
         for name, key in zip(
             PROFILE,
             ("prefillLens", "decodeInputLens", "decodeConcurrency", "warmupRequests"),
@@ -357,89 +166,50 @@ MAPPING: tuple[Row, ...] = (
         )
     ),
     *(
-        Row(name, name, f"spec.calibration.{key}")
+        (name, f"spec.calibration.{key}")
         for name, key in zip(
             CALIBRATION, ("inputTokens", "samples", "observationTimeoutS"), strict=True
         )
     ),
     *(
-        Row(name, name, f"spec.fabric.workload.{key}")
+        (name, f"spec.fabric.workload.{key}")
         for (_, name, _), key in zip(
             fabric_budget.WORKLOAD,
             ("promptTokens", "handoffsPerS", "burst", "transferBudgetS", "headroom"),
             strict=True,
         )
     ),
-    Row(fabric_budget.TEST_PORT, fabric_budget.TEST_PORT, "spec.fabric.testPort"),
-    Row(
-        fleet_resource.TIMEOUT_ENV,
-        fleet_resource.TIMEOUT_ENV,
-        "spec.timeouts.defaultSeconds",
-    ),
-    Row(
-        r"NARWHAL_STAGE_(?P<stage>[A-Z0-9_]+)_TIMEOUT_SECONDS",
-        "NARWHAL_STAGE_<STAGE>_TIMEOUT_SECONDS",
-        "spec.timeouts.stages.<stage>",
-    ),
-    Row(
-        "|".join(GENERATED),
-        ", ".join(GENERATED),
-        "none: run names the files each stage generates. The subcommands run alone read "
-        "them from --config",
-        "ssh",
-    ),
-    Row(
-        "NARWHAL_DEPLOYMENT_REVISION",
-        "NARWHAL_DEPLOYMENT_REVISION",
-        "none: images writes spec.release.manifestSha256 into each role environment",
-        "ssh",
-    ),
-    Row(
+    (fabric_budget.TEST_PORT, "spec.fabric.testPort"),
+    (fleet_resource.TIMEOUT_ENV, "spec.timeouts.defaultSeconds"),
+    (r"NARWHAL_STAGE_(?P<stage>[A-Z0-9_]+)_TIMEOUT_SECONDS", "spec.timeouts.stages.<stage>"),
+    (
         rf"NARWHAL_(NODE_(?P<n>[1-9][0-9]*)_)?({'|'.join(LAUNCH_INPUTS)})",
-        "NARWHAL_ENGINE_BACKEND, NARWHAL_GPU_IDS, NARWHAL_TRANSFER_TRANSPORT and the rest of "
-        "the launch policy, each also as NARWHAL_NODE_<n>_<name>",
-        "one spec.engines.launch entry each, with the variable's name and value",
+        "the spec.engines.launch entry <name>",
     ),
 )
-_FIELDLESS = "none: "
 
 
-def row_of(name: str) -> tuple[Row, re.Match[str]] | None:
-    """Return the mapping row of a variable, and the match that names its engine or stage."""
-    for row in MAPPING:
-        if match := re.fullmatch(row.pattern, name):
-            return row, match
+def field_of(name: str) -> str | None:
+    """Return the fleet field that sets variable `name`, or None when no field sets it."""
+    for pattern, text in FIELDS:
+        match = re.fullmatch(pattern, name)
+        if match is None:
+            continue
+        if "<n-1>" in text or "<n>" in text:
+            number = int(match["n"])
+            text = text.replace("<n-1>", str(number - 1)).replace("<n>", str(number))
+        if "<stage>" in text:
+            text = text.replace("<stage>", match["stage"].lower().replace("_", "-"))
+        return text.replace("<name>", name)
     return None
-
-
-def replacement(name: str) -> str | None:
-    """Return the field that replaces variable `name`, with its engine's index filled in.
-
-    Return None for a variable that was no deployment input.
-    """
-    found = row_of(name)
-    if found is None:
-        return None
-    row, match = found
-    text = row.field
-    if "<n-1>" in text or "<n>" in text:
-        number = int(match["n"])
-        text = text.replace("<n-1>", str(number - 1)).replace("<n>", str(number))
-    if "<stage>" in text:
-        text = text.replace("<stage>", match["stage"].lower().replace("_", "-"))
-    if text.startswith("one spec.engines.launch"):
-        text = f"the spec.engines.launch entry {name}"
-    return text
 
 
 def terms(message: str) -> str:
     """Return `message` with each deployment variable it names replaced by the fleet field."""
 
     def one(match: re.Match[str]) -> str:
-        found = replacement(match[0])
-        if found is None or found.startswith(_FIELDLESS):
-            return match[0]
-        return found.split(". ")[0].split(", ")[0]
+        found = field_of(match[0])
+        return match[0] if found is None else found.split(". ")[0].split(", ")[0]
 
     return fleet_env.VARIABLE.sub(one, message)
 
@@ -636,7 +406,7 @@ def _naming(fields: Sequence[int | str]) -> str:
 
 
 def _where(name: str) -> str:
-    return replacement(name) or name
+    return field_of(name) or name
 
 
 WITNESS_PORT = 8470
@@ -677,7 +447,7 @@ def witness_address(
 
 def _launch_owner(name: str, env: Mapping[str, str]) -> str | None:
     """Return what sets the variable that a `spec.engines.launch` entry names."""
-    field = replacement(name)
+    field = field_of(name)
     if re.fullmatch(LAUNCH_REFUSED, name):
         return f"{field or 'another field'}, or names a credential"
     if name in env:

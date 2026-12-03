@@ -272,8 +272,6 @@ When the hosts are back, run `narwhal deploy run` again. It finds each recorded 
 
 `narwhal deploy` has no rolling upgrade. A new release is a new `spec.release`: its version and the SHA-256 of its manifest. The next `run` repeats `images` and every stage after it. `engine-inspect` stops the running engines and sidecars first, so the fleet serves nothing until `router-start` passes. [Upgrade and rollback](operate/04-Upgrade-and-Validate.md) covers the router pair.
 
-To move a fleet that 0.13.0 deployed by hand onto `narwhal deploy`, follow [Upgrading from 0.13.0](operate/04-Upgrade-and-Validate.md#upgrading-from-0130).
-
 ## Where each process logs
 
 | Process | Log |

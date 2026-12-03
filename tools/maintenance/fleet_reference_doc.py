@@ -1,22 +1,17 @@
-"""Write the NarwhalFleet field tables and the `.env` mapping table in the docs.
+"""Write the NarwhalFleet field tables in docs/deploy/NarwhalFleet.md from the schema.
 
-The field tables of docs/deploy/NarwhalFleet.md come from the `NarwhalFleet` schema. The
-mapping table of docs/operate/04-Upgrade-and-Validate.md comes from `fleet_spec.MAPPING`.
-Run it after changing `SCHEMA` in `src/narwhal/deployment/spec/fleet_resource/schema.py` or the
-mapping in `src/narwhal/deployment/spec/fleet_spec.py`. With `--check` it changes nothing and exits
-1 when a page differs. The unit suite runs that check.
+Run it after changing `SCHEMA` in `src/narwhal/deployment/spec/fleet_resource/schema.py`. With
+`--check` it changes nothing and exits 1 when the page differs.
 """
 
 from __future__ import annotations
 
 import argparse
-import re
 import sys
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from narwhal.deployment.spec import fleet_spec
 from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.deployment.spec.fleet_resource import schema as fleet_resource_schema
 
@@ -28,18 +23,6 @@ BEGIN = (
     "Edit the schema, then run the tool. -->"
 )
 END = "<!-- End of the generated field tables. -->"
-MAPPING_PAGE = ROOT / "docs/operate/04-Upgrade-and-Validate.md"
-MAPPING_SOURCE = "MAPPING in src/narwhal/deployment/spec/fleet_spec.py"
-MAPPING_BEGIN = (
-    f"<!-- Generated from {MAPPING_SOURCE} by tools/maintenance/fleet_reference_doc.py. "
-    "Edit the mapping, then run the tool. -->"
-)
-MAPPING_END = "<!-- End of the generated mapping table. -->"
-OVERLAYS = (
-    "Fleet-control overlays of the router fleet file's `controller`, `serving` and "
-    "`recovery` sections",
-    "`spec.controller`, `spec.serving` and `spec.recovery`, with the same keys in camelCase",
-)
 STAGE_KEY = "<stage>"
 
 
@@ -187,70 +170,33 @@ def tables() -> str:
     )
 
 
-_FIELD = re.compile(
-    r"(?<![\w.-])((?:spec|metadata)\.[A-Za-z0-9.\[\]<>=-]*[A-Za-z0-9\]>]"
-    r"|(?:routerToken|engineKey|modelToken|sshPasswords)(?:\.<host>)?"
-    r"|--config|images\.narwhal)"
-)
-
-
-def mapping() -> str:
-    """Return the table of each `.env` variable and the field that replaces it."""
-    lines = ["| `.env` variable | Replaced by |", "| --- | --- |"]
-    for row in fleet_spec.MAPPING:
-        field = _FIELD.sub(r"`\1`", row.field.removeprefix("none: "))
-        if row.field.startswith("none: "):
-            field = f"Nothing: {field}"
-        variables = re.sub(
-            r"\b(NARWHAL_[A-Za-z0-9_<>]+)|(?<=, )(_[A-Z0-9_]+)", r"`\1\2`", row.shown
-        )
-        lines.append(f"| {_cell(variables)} | {_cell(field[:1].upper() + field[1:])} |")
-    lines.append(f"| {OVERLAYS[0]} | {OVERLAYS[1]} |")
-    return "\n".join(lines)
-
-
-def _replace(text: str, page: Path, begin: str, end: str, body: str) -> str:
-    if text.count(begin) != 1:
-        raise ValueError(f"{page} needs one block that begins {begin}")
-    head, rest = text.split(begin)
-    if end not in rest:
-        raise ValueError(f"{page}: the generated block has no end marker")
-    _, tail = rest.split(end, 1)
-    return f"{head}{begin}\n\n{body}\n\n{end}{tail}"
-
-
 def render(text: str) -> str:
-    """`text` with its generated block replaced by the schema's tables."""
-    return _replace(text, PAGE, BEGIN, END, tables())
-
-
-def render_mapping(text: str) -> str:
-    """`text` with its generated block replaced by the mapping table."""
-    return _replace(text, MAPPING_PAGE, MAPPING_BEGIN, MAPPING_END, mapping())
+    """Return `text` with its generated block replaced by the schema's tables."""
+    if text.count(BEGIN) != 1:
+        raise ValueError(f"{PAGE} needs one block that begins {BEGIN}")
+    head, rest = text.split(BEGIN)
+    if END not in rest:
+        raise ValueError(f"{PAGE}: the generated block has no end marker")
+    _, tail = rest.split(END, 1)
+    return f"{head}{BEGIN}\n\n{tables()}\n\n{END}{tail}"
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
-        "--check", action="store_true", help="exit 1 when a page differs, and change nothing"
+        "--check", action="store_true", help="exit 1 when the page differs, and change nothing"
     )
     args = parser.parse_args(argv)
-    stale = 0
-    for page, source, write in (
-        (PAGE, SOURCE, render),
-        (MAPPING_PAGE, MAPPING_SOURCE, render_mapping),
-    ):
-        text = page.read_text()
-        rendered = write(text)
-        if rendered == text:
-            continue
-        if args.check:
-            print(f"{page.relative_to(ROOT)} differs from {source}; run {__file__}")
-            stale = 1
-        else:
-            page.write_text(rendered)
-            print(f"wrote {page.relative_to(ROOT)}")
-    return stale
+    text = PAGE.read_text()
+    rendered = render(text)
+    if rendered == text:
+        return 0
+    if args.check:
+        print(f"{PAGE.relative_to(ROOT)} differs from {SOURCE}; run {__file__}")
+        return 1
+    PAGE.write_text(rendered)
+    print(f"wrote {PAGE.relative_to(ROOT)}")
+    return 0
 
 
 if __name__ == "__main__":
