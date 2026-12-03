@@ -20,7 +20,7 @@ def manifests(run):
 
 
 def containers(run):
-    """Engine pod containers, by name."""
+    """Return the engine pod containers, by name."""
     spec = manifests(run)["podSpec"]
     return {c["name"]: c for c in spec["initContainers"] + spec["containers"]}
 
