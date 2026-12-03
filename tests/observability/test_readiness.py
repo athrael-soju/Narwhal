@@ -1,0 +1,227 @@
+"""Test the stack readiness and target collection waits."""
+
+from __future__ import annotations
+
+import io
+import urllib.error
+
+import pytest
+
+from narwhal.observability.stack.make_targets import load_contract
+from narwhal.observability.stack.start.readiness import (
+    verify_dashboard_contract,
+    wait_collection,
+    wait_ready,
+)
+from narwhal.observability.stack.start.services import StartupError, configured_services
+
+PROMETHEUS, GRAFANA = configured_services({})
+P, G = PROMETHEUS.listener.url, GRAFANA.listener.url
+TARGETS, QUERY = f"{P}/api/v1/targets", f"{P}/api/v1/query"
+ENGINES = "http://10.0.0.1:8000/narwhal/targets"
+PAIR = load_contract(["http://10.0.0.1:8000,http://10.0.0.2:8000"], "http://10.0.0.9:8080")
+
+
+def target(pool: str, authority: str, health: str = "up", **labels: str) -> dict:
+    """One Prometheus active target."""
+    url = f"http://{authority}/metrics"
+    return {"scrapePool": pool, "scrapeUrl": url, "health": health, "labels": labels}
+
+
+def active(*rows: dict) -> tuple[int, dict]:
+    """Prometheus targets API answer."""
+    return 200, {"data": {"activeTargets": list(rows)}}
+
+
+def ready(*values: tuple[str, str]) -> tuple[int, dict]:
+    """Answer the `narwhal_router_ready` query by instance."""
+    result = [{"metric": {"instance": i}, "value": [0, v]} for i, v in values]
+    return 200, {"data": {"result": result}}
+
+
+def refusal(body: str) -> urllib.error.HTTPError:
+    """Build the HTTP 503 error `urlopen` raises."""
+    return urllib.error.HTTPError(ENGINES, 503, "Unavailable", {}, io.BytesIO(body.encode()))
+
+
+ROUTER_UP = target("narwhal-router", "10.0.0.1:8000")
+ENGINE_UP = target("engines", "10.0.1.1:8000", iid="e0")
+STANDBY = '{"error": {"message": "standby", "reason": "lease_held"}}'
+
+
+@pytest.fixture
+def wait(stack, clock):
+    """Run `wait_ready` for both services on the fake clock."""
+
+    def run(get, timeout_s=60.0):
+        services = (PROMETHEUS, GRAFANA)
+        return wait_ready(
+            services, stack, get=get, timeout_s=timeout_s, clock=clock, sleep=clock.sleep
+        )
+
+    return run
+
+
+@pytest.fixture
+def collect(clock):
+    """Run `wait_collection` for one second on the fake clock."""
+
+    def run(contract, get):
+        return wait_collection(
+            PROMETHEUS, contract, get=get, timeout_s=1, clock=clock, sleep=clock.sleep
+        )
+
+    return run
+
+
+def test_the_shipped_dashboard_contract_passes(dashboard_document):
+    verify_dashboard_contract(dashboard_document())
+
+
+@pytest.mark.parametrize(
+    ("change", "cause"),
+    [
+        pytest.param({"metadata": {"name": "x"}}, "UID narwhal-router", id="name"),
+        pytest.param({"spec": {"variables": []}}, "the router variable", id="no-router-variable"),
+        pytest.param({"router": {"includeAll": False}}, "default to every", id="not-all"),
+        pytest.param({"router": {"allValue": "$^"}}, "default to every", id="all-value"),
+        pytest.param({"router": {"current": {"value": "r"}}}, "default to every", id="current"),
+        pytest.param({"expr": 'up{instance="$router"}'}, "regex instance", id="exact-match"),
+        pytest.param({"expr": "up"}, "zero router-scoped", id="no-router-query"),
+    ],
+)
+def test_verify_dashboard_contract_rejects_a_dashboard_that_hides_routers(
+    dashboard_document, change, cause
+):
+    document = dashboard_document(
+        change.get("router"), change.get("expr", 'up{instance=~"$router"}')
+    )
+    document |= {key: value for key, value in change.items() if key in ("metadata", "spec")}
+
+    with pytest.raises(StartupError, match=cause):
+        verify_dashboard_contract(document)
+
+
+def test_wait_ready_returns_the_launched_containers_once_every_check_passes(
+    wait, stack, fake_get, healthy_services, clock
+):
+    launched = wait(fake_get(healthy_services))
+
+    assert set(launched) == {"prometheus", "grafana"}
+    assert (stack.protected, clock.now) == (1, 0)
+
+
+def test_wait_ready_polls_until_a_starting_container_runs(
+    wait, stack, make_container, fake_get, healthy_services, clock
+):
+    starting = [make_container(), make_container(status="created"), make_container()]
+    stack.containers["prometheus"] = starting
+
+    wait(fake_get(healthy_services))
+
+    assert (stack.protected, clock.now) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("readings", "cause"),
+    [
+        pytest.param([None], "zero containers for prometheus", id="no-container"),
+        pytest.param([{"image": "prom:latest"}], "uses 'prom:latest'", id="other-image"),
+        pytest.param([{}, None], "disappeared", id="disappeared"),
+        pytest.param([{}, {"cid": "f" * 64}], "from aaaaaaaaaaaa to ffffffffffff", id="replaced"),
+        pytest.param([{}, {"status": "exited"}], "entered exited", id="exited"),
+    ],
+)
+def test_wait_ready_fails_when_the_prometheus_container_is_not_the_one_launched(
+    wait, stack, make_container, fake_get, healthy_services, readings, cause
+):
+    stack.containers["prometheus"] = [None if r is None else make_container(**r) for r in readings]
+
+    with pytest.raises(StartupError, match=cause):
+        wait(fake_get(healthy_services))
+
+
+@pytest.mark.parametrize(
+    ("url", "answer", "cause"),
+    [
+        pytest.param(f"{P}/-/ready", (503, ""), "HTTP 503", id="prometheus-not-ready"),
+        pytest.param(f"{P}/api/v1/status/buildinfo", (200, {}), "None", id="prometheus-version"),
+        pytest.param(f"{G}/api/health", (200, {}), "database ok", id="grafana-database"),
+        pytest.param(
+            f"{G}/api/datasources/name/Prometheus",
+            (200, {"type": "prometheus", "url": "http://prom:9090"}),
+            "'http://prom:9090'",
+            id="datasource-url",
+        ),
+        pytest.param(f"{G}/apis/dashboard.grafana.app", (404, {}), "HTTP 404", id="no-dashboard"),
+        pytest.param("http://127.0.0.1:8081/healthz", (200, "busy"), "renderer", id="renderer"),
+    ],
+)
+def test_wait_ready_times_out_naming_the_failed_check(
+    wait, fake_get, healthy_services, clock, url, answer, cause
+):
+    with pytest.raises(StartupError, match=rf"exceeded 3s: .*{cause}"):
+        wait(fake_get(healthy_services | {url: answer}), timeout_s=3)
+    assert clock.now == 3
+
+
+def test_wait_collection_returns_no_warning_for_a_ready_single_router(
+    collect, single_router, fake_get, collection
+):
+    get = fake_get(collection)
+
+    assert collect(single_router, get) == []
+    assert ENGINES in get.urls
+
+
+def test_wait_collection_warns_about_a_down_router_of_a_pair_while_the_other_serves(
+    collect, fake_get, collection
+):
+    routes = collection | {
+        TARGETS: active(ROUTER_UP, target("narwhal-router", "10.0.0.2:8000", "down"), ENGINE_UP),
+        "http://10.0.0.9:8080/narwhal/targets": collection[ENGINES],
+        QUERY: ready(("10.0.0.1:8000", "1"), ("10.0.0.2:8000", "1")),
+    }
+
+    [warning] = collect(PAIR, fake_get(routes))
+
+    assert "10.0.0.2:8000 reports down" in warning
+
+
+def test_wait_collection_fails_when_every_router_of_a_pair_is_down(collect, fake_get):
+    down = [target("narwhal-router", f"10.0.0.{n}:8000", "down") for n in (1, 2)]
+
+    with pytest.raises(StartupError, match="every router target is down"):
+        collect(PAIR, fake_get({TARGETS: active(*down)}))
+
+
+@pytest.mark.parametrize(
+    ("routes", "cause"),
+    [
+        pytest.param({TARGETS: (500, "")}, "HTTP 500", id="targets-status"),
+        pytest.param(
+            {TARGETS: active(target("narwhal-router", "10.0.0.1:8000", "down"))},
+            "reports down",
+            id="router-down",
+        ),
+        pytest.param(
+            {ENGINES: refusal(STANDBY)}, r"HTTP 503: standby \(lease_held\)", id="standby"
+        ),
+        pytest.param(
+            {TARGETS: active(ROUTER_UP, target("engines", "10.0.1.1:8000", "down", iid="e0"))},
+            "engine target e0 reports down",
+            id="engine-down",
+        ),
+        pytest.param(
+            {TARGETS: active(ROUTER_UP, ENGINE_UP, ENGINE_UP)}, "more than once", id="duplicate"
+        ),
+        pytest.param({TARGETS: active(ROUTER_UP)}, "engine targets use {}", id="missing-engine"),
+        pytest.param({QUERY: ready()}, "returned 0 series", id="no-ready-series"),
+        pytest.param({QUERY: ready(("10.0.0.1:8000", "0"))}, "0 routers", id="no-ready-router"),
+    ],
+)
+def test_wait_collection_times_out_naming_the_failed_check(
+    collect, single_router, fake_get, collection, routes, cause
+):
+    with pytest.raises(StartupError, match=rf"collection exceeded 1s: .*{cause}"):
+        collect(single_router, fake_get(collection | routes))
