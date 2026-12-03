@@ -1,5 +1,3 @@
-"""Collect private benchmark telemetry and reconcile point-boundary evidence."""
-
 from __future__ import annotations
 
 import hashlib
@@ -31,7 +29,6 @@ def private_json(path: Path, value: object) -> None:
 
 
 def retain_client_file(path: Path, directory: Path, snapshot_name: str) -> tuple[str, dict]:
-    """Read one client input and keep a private copy only if it lives outside the point."""
     content = path.read_bytes()
     root = directory.resolve()
     source = path.resolve()
@@ -104,8 +101,6 @@ def anonymize_timeline(timeline: list[dict]) -> list[dict]:
 
 
 class EvidenceCollector:
-    """Sample router and engine telemetry throughout one benchmark point."""
-
     def __init__(self, config: dict, base: str, point: dict, directory: Path, headers: dict):
         self.config = config
         self.base = base
@@ -141,7 +136,6 @@ class EvidenceCollector:
                     item[name] = response.json() if json_body else response.text
                 except (httpx.HTTPError, ValueError) as error:
                     item["errors"][name] = str(error)
-        # The second state read directly follows the metrics it vouches for.
         if "state_after" in item:
             item["journal_run_after"] = item.pop("state_after").get("journal_run")
         elif "state_after" in item["errors"]:

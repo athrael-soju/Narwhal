@@ -1,5 +1,3 @@
-"""Test the router settings sections, their variable and the router check."""
-
 from __future__ import annotations
 
 import json

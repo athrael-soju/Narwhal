@@ -1,5 +1,3 @@
-"""Tests for fabric qualification and handoff measurement."""
-
 from __future__ import annotations
 
 import json
@@ -40,13 +38,11 @@ EDGE = "fabric-edge/node-1-to-node-2/engine-1-to-engine-2"
 
 
 def loaded(package):
-    """Fabric loaded from `package`."""
     return load(package.hosts, MANIFEST, package.run, package.env, package.groups)
 
 
 @pytest.fixture
 def fabric_of(make_package, shell):
-    """Builder for a loaded fabric with budget replies."""
 
     def build(placement=TWO_HOSTS, **options):
         package = make_package(placement, **options)
@@ -58,7 +54,6 @@ def fabric_of(make_package, shell):
 
 @pytest.fixture
 def rdma(shell):
-    """Fake shell for RoCE v2 hosts at 97 Gbit/s."""
     shell.answer("tools and route", lambda host: probe(host, tool="ib_write_bw 6.10", rdma={}))
     shell.answer("ib_write_bw client", perftest(97.0))
     return shell
@@ -120,14 +115,12 @@ def test_load_reads_one_sample_per_direction_for_engines_behind_one_endpoint(mak
 
 
 def unaddressed(package):
-    """Drop the fabric address from the engine-1 role environment."""
     path = package.run / "node-1" / ".env.engine-1"
     path.unlink()
     write_environment(path, {"NARWHAL_FABRIC_INTERFACE": "eth1"})
 
 
 def rewrite(package, path, **changes):
-    """Update a JSON file of the package."""
     target = package.run.parent / path
     target.write_text(json.dumps(json.loads(target.read_text()) | changes))
 
@@ -493,7 +486,6 @@ def test_measure_handoffs_refuses_a_package_it_cannot_measure(make_package, opti
 
 
 def measured(**changes):
-    """Host output of a handoff measurement."""
     named = {"before.prom": b"a 1\n", "after.prom": b"a 2\n", "transfer.json": transfer()}
     return files(named | changes)
 

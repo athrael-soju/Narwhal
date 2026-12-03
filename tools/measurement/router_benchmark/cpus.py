@@ -1,5 +1,3 @@
-"""CPU topology, process pinning and CPU-time accounting."""
-
 from __future__ import annotations
 
 import ctypes
@@ -23,7 +21,6 @@ class Allocation:
 
 
 def parse_cpu_list(text: str) -> list[int]:
-    """Parse a kernel CPU list such as "200-203,210"."""
     cpus: list[int] = []
     for part in text.strip().split(","):
         low, _, high = part.partition("-")
@@ -34,14 +31,12 @@ def parse_cpu_list(text: str) -> list[int]:
 
 
 def thread_siblings(cpu: int) -> list[int]:
-    """Return the hardware threads of `cpu`'s core, `cpu` included."""
     return parse_cpu_list(
         Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list").read_text()
     )
 
 
 def allocate(cpus: list[int], siblings: list[int], clients: int, engines: int) -> Allocation:
-    """Assign the router, idle siblings, clients, engines and the driver to CPUs."""
     router = cpus[0]
     router_siblings = [cpu for cpu in siblings if cpu != router]
     idle = set(router_siblings) & set(cpus)
@@ -71,7 +66,6 @@ def pinned(cpu: int) -> Callable[[], None]:
 
 
 def proc_cpu_seconds(stat_text: str) -> float:
-    """Return utime + stime seconds from one /proc/<pid>/stat text."""
     values = stat_text[stat_text.rindex(")") + 1 :].split()
     return (int(values[11]) + int(values[12])) / os.sysconf("SC_CLK_TCK")
 
@@ -81,7 +75,6 @@ def proc_seconds(pid: int) -> float:
 
 
 def cpu_times(proc_stat_text: str, cpu: int) -> dict[str, int]:
-    """Return busy, irq and total ticks of one CPU from /proc/stat text."""
     name = f"cpu{cpu}"
     for line in proc_stat_text.splitlines():
         values = line.split()

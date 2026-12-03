@@ -1,5 +1,3 @@
-"""Fixtures and fakes for the observability tests."""
-
 from __future__ import annotations
 
 import json
@@ -23,7 +21,6 @@ ROUTER = "http://10.0.0.1:8000"
 
 @pytest.fixture
 def router_state() -> dict[str, Any]:
-    """Minimal `/narwhal/state` snapshot for `render`."""
     admission = ("inflight", "limit", "loop_lag_s", "sizing_delay_s", "saturation_threshold_s")
     return {
         "outcome_reasons": {"expired": {}, "refused": {}, "rejected": {}, "failed": {}},
@@ -33,7 +30,6 @@ def router_state() -> dict[str, Any]:
 
 @pytest.fixture
 def make_container() -> Callable[..., Container]:
-    """Build an inspected container, running Prometheus by default."""
 
     def build(**changes: Any) -> Container:
         fields = {
@@ -50,8 +46,6 @@ def make_container() -> Callable[..., Container]:
 
 @dataclass
 class FakeStack:
-    """Answer container reads from a script per service."""
-
     containers: dict[str, list[Container | None]] = field(default_factory=dict)
     protected: int = 0
     calls: list[str] = field(default_factory=list)
@@ -75,14 +69,11 @@ class FakeStack:
 
 @pytest.fixture
 def stack(make_container) -> FakeStack:
-    """Fake Compose stack running Prometheus and Grafana on default listeners."""
     grafana = make_container(cid="b" * 64, image=GRAFANA_IMAGE, listener="127.0.0.1:3000")
     return FakeStack({"prometheus": [make_container()], "grafana": [grafana]})
 
 
 class FakeGet:
-    """Answer each GET from canned answers by URL prefix."""
-
     def __init__(self, routes: dict[str, Any]) -> None:
         self.routes = routes
         self.urls: list[str] = []
@@ -103,7 +94,6 @@ class FakeGet:
 
 @pytest.fixture
 def dashboard_document() -> Callable[..., dict[str, Any]]:
-    """Build a Grafana dashboard for the readiness check."""
 
     def build(router: dict[str, Any] | None = None, expr: str = 'up{instance=~"$router"}'):
         variable = {"name": "router", "includeAll": True, "allValue": ".*"}
@@ -121,7 +111,6 @@ def dashboard_document() -> Callable[..., dict[str, Any]]:
 
 @pytest.fixture
 def healthy_services(dashboard_document) -> dict[str, Any]:
-    """HTTP answers of ready Prometheus, Grafana and renderer services."""
     return {
         f"{PROMETHEUS}/-/ready": (200, "Prometheus Server is Ready."),
         f"{PROMETHEUS}/api/v1/status/buildinfo": (200, {"data": {"version": "3.16.0"}}),
@@ -137,7 +126,6 @@ def healthy_services(dashboard_document) -> dict[str, Any]:
 
 @pytest.fixture
 def collection() -> dict[str, Any]:
-    """HTTP answers for one collected router and engine."""
     router = {"scrapePool": "narwhal-router", "scrapeUrl": f"{ROUTER}/metrics", "health": "up"}
     engine = {"scrapePool": "engines", "scrapeUrl": "http://10.0.1.1:8000/metrics"}
     engine |= {"health": "up", "labels": {"iid": "e0"}}
@@ -154,19 +142,15 @@ def collection() -> dict[str, Any]:
 
 @pytest.fixture
 def fake_get() -> type[FakeGet]:
-    """Fake HTTP GET class."""
     return FakeGet
 
 
 @pytest.fixture
 def single_router() -> TargetContract:
-    """Target contract of a single router."""
     return load_contract([ROUTER])
 
 
 class Clock:
-    """Fake monotonic clock, advanced by its `sleep`."""
-
     def __init__(self) -> None:
         self.now = 0.0
 
@@ -179,5 +163,4 @@ class Clock:
 
 @pytest.fixture
 def clock() -> Clock:
-    """Fake clock at zero."""
     return Clock()

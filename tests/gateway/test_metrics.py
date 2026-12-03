@@ -1,5 +1,3 @@
-"""Test the endpoint picker's Prometheus metrics and their HTTP listener."""
-
 from __future__ import annotations
 
 import asyncio
@@ -11,8 +9,6 @@ from narwhal.gateway import picker as p
 
 
 class Writer:
-    """Collect the bytes a connection handler writes and record the close."""
-
     def __init__(self) -> None:
         self.data, self.closed = b"", False
 
@@ -27,7 +23,6 @@ class Writer:
 
 
 def samples(text: str) -> dict[str, str]:
-    """Map each sample line of `text` from series to value."""
     return dict(line.rsplit(" ", 1) for line in text.splitlines() if not line.startswith("#"))
 
 

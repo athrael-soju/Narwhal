@@ -40,7 +40,6 @@ async def attest_member(
     payload: Any = None,
     identify: IdentityRead | None = None,
 ) -> AttestedIdentity:
-    """Read an engine's attestation, unless `payload` holds it, then its identity in that order."""
     transport = router.lifecycle_transport if transport is None else transport
     router.attested_specs[endpoint(spec.url)] = spec
     if payload is None:
@@ -62,18 +61,10 @@ async def attest_member(
 
 
 async def live_process_start(router: NarwhalRouter, url: str) -> float:
-    """Read the process start of the engine at `url` with no credential, in one request.
-
-    Every read goes over the router's one `process_client`, built on the first read, and
-    opens its own TCP connection.
-    """
     spec = router.attested_specs.get(endpoint(url))
     if spec is None:
         raise ValueError(f"{url} is no engine the router attested")
     if router.process_client is None:
-        # Behind a forwarding address, a kept connection can stay with a replaced process
-        # while new connections reach its successor. So each read opens a new connection,
-        # as the data connection it vouches for did.
         router.process_client = httpx.AsyncClient(
             timeout=router.cfg.health_timeout_s,
             transport=router.lifecycle_transport,
@@ -83,10 +74,6 @@ async def live_process_start(router: NarwhalRouter, url: str) -> float:
 
 
 def exclude_refused(router: NarwhalRouter, url: str) -> None:
-    """Hold the member at `url` out of placement once a refused health connection revoked its trust.
-
-    The hold is no ejection: one refusal neither skips `recovery.liveness_misses` nor restarts.
-    """
     for spec in router.membership:
         if (
             endpoint(spec.url) != endpoint(url)
@@ -148,7 +135,6 @@ async def check_process_identities(
                 router.trust.grant(spec.url, start)
                 router.attested(spec.iid, payload)
                 if manager.process_starts.get(spec.iid) != start:
-                    # A new engine process starts in its launch role. A known one keeps its role.
                     switched = await router.resume_role(spec.iid)
                     if switched is not None:
                         return None, f"role switch failed: {switched}"
@@ -191,7 +177,6 @@ async def capture_process_identities(
     specs: dict[str, EngineSpec],
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[dict[str, float], dict[str, str]]:
-    """Read each engine's process start for its drain record, with no credential."""
     starts: dict[str, float] = {}
     failures: dict[str, str] = {}
     if cfg.engine_contract is None or cfg.contract_missing():

@@ -1,5 +1,3 @@
-"""Check indexed blobs without printing private content or following worktree symlinks."""
-
 from __future__ import annotations
 
 import re
@@ -33,7 +31,6 @@ def private_path(name: str) -> bool:
             and name.endswith(".json")
             and name != "config/hosts.example.json"
         )
-        # Private fleet-control configurations name hosts and hooks.
         or (name.startswith("config/fleet-control.") and name.endswith(".json"))
         or (
             name.startswith("config/fleet.")
@@ -50,7 +47,6 @@ def private_path(name: str) -> bool:
 
 
 def ignored_paths() -> set[str]:
-    """Return the tracked paths that the ignore rules match, after their `!` exceptions."""
     listed = git("ls-files", "--cached", "--ignored", "--exclude-standard", "-z", "--full-name")
     return {name.decode(errors="surrogateescape") for name in listed.split(b"\0") if name}
 

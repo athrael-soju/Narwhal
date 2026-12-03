@@ -28,7 +28,6 @@ class LlamacppDirect(DirectStart):
     def environment(
         self, binary: Path, inherited: Mapping[str, str] | None = None
     ) -> dict[str, str]:
-        # A prebuilt release keeps its shared libraries beside the server binary.
         search = (os.environ if inherited is None else inherited).get("LD_LIBRARY_PATH")
         beside = str(binary.resolve().parent)
         return {"LD_LIBRARY_PATH": os.pathsep.join(filter(None, [beside, search]))}
@@ -68,7 +67,6 @@ class LlamacppDirect(DirectStart):
             engine.host,
             "--port",
             str(engine.port),
-            # The server divides its context among its slots.
             "--ctx-size",
             str(runtime["context_tokens"] * slots),
             "--parallel",
@@ -77,7 +75,6 @@ class LlamacppDirect(DirectStart):
             str(engine.threads),
             "--n-gpu-layers",
             "all" if engine.accelerated else "0",
-            # The host prompt cache defaults to 8 GiB for each server.
             "--cache-ram",
             "0",
             "--slot-save-path",
@@ -95,7 +92,6 @@ class LlamacppDirect(DirectStart):
             "max_tokens": PROBE_OUTPUT_TOKENS,
             "temperature": 0,
             "cache_prompt": False,
-            # A reply that stops at its first token gives no token interval.
             "ignore_eos": True,
         }
         return "/v1/completions", body

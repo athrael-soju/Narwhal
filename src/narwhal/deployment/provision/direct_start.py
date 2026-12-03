@@ -1,5 +1,3 @@
-"""Start a backend's engines as plain native processes, with no launch plan or attestation."""
-
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -11,14 +9,11 @@ from typing import Any
 
 import httpx
 
-# Seconds one measuring request may take.
 PROBE_TIMEOUT_S = 120.0
 
 
 @dataclass(frozen=True)
 class DirectEngine:
-    """One engine process of a fleet that shares a host."""
-
     model: Path
     served_name: str
     host: str
@@ -41,8 +36,7 @@ class DirectStart(ABC):
     key_variable: str | None = None
 
     @abstractmethod
-    def check(self, binary: Path, runtime: dict[str, Any]) -> str:
-        """Return the binary's version; raise ValueError when the runtime section refuses it."""
+    def check(self, binary: Path, runtime: dict[str, Any]) -> str: ...
 
     @abstractmethod
     def command(self, binary: Path, engine: DirectEngine) -> list[str]: ...
@@ -50,20 +44,16 @@ class DirectStart(ABC):
     def environment(
         self, binary: Path, inherited: Mapping[str, str] | None = None
     ) -> dict[str, str]:
-        """Return the variables the engine process needs in addition to `inherited`."""
         return {}
 
     @abstractmethod
-    def probe(self, served_name: str) -> tuple[str, dict[str, Any]]:
-        """Return the endpoint and body of a short request that measures an engine."""
+    def probe(self, served_name: str) -> tuple[str, dict[str, Any]]: ...
 
     def probe_requests(self, runtime: dict[str, Any]) -> int:
-        """How many probe requests one engine serves at once when the fleet is measured."""
         return 1
 
     @abstractmethod
-    def figures(self, reply: dict[str, Any], runtime: dict[str, Any]) -> NominalFigures:
-        """Return the engine's nominal profile figures from its reply to `probe`."""
+    def figures(self, reply: dict[str, Any], runtime: dict[str, Any]) -> NominalFigures: ...
 
 
 def measure(
@@ -72,7 +62,6 @@ def measure(
     runtime: dict,
     headers: Mapping[str, str] | None = None,
 ) -> dict[str, NominalFigures]:
-    """Each engine's figures with every engine serving its full number of requests."""
     endpoint, body = start.probe(fleet["model"])
     each = start.probe_requests(runtime)
     if each < 1:

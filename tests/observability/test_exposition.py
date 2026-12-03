@@ -1,5 +1,3 @@
-"""Test Prometheus text writing, parsing and histograms."""
-
 from __future__ import annotations
 
 import pytest

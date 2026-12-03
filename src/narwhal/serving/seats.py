@@ -1,5 +1,3 @@
-"""Per-engine prefill and decode seats from engine attestation and profiles."""
-
 from __future__ import annotations
 
 import math
@@ -12,20 +10,16 @@ if TYPE_CHECKING:
 
 
 class InputLengths:
-    """Mean sized input length over a trailing window."""
-
     def __init__(self, window_s: float, clock: Callable[[], float]) -> None:
         self.window_s, self._clock = window_s, clock
         self._rows: deque[tuple[float, int]] = deque()
         self._total = 0
 
     def add(self, input_len: int) -> None:
-        """Record one sized request at the current time."""
         self._rows.append((self._clock(), input_len))
         self._total += input_len
 
     def mean(self) -> float | None:
-        """Return the mean input length inside the window, None without requests."""
         cutoff = self._clock() - self.window_s
         while self._rows and self._rows[0][0] < cutoff:
             self._total -= self._rows.popleft()[1]
@@ -33,7 +27,6 @@ class InputLengths:
 
 
 def decode_seats(router: NarwhalRouter, iid: str) -> int:
-    """Return the lower of the attested sequence limit and profiled decode capacity, else 0."""
     profile = router.profiles.get(iid)
     limits = [
         limit
@@ -47,10 +40,6 @@ def decode_seats(router: NarwhalRouter, iid: str) -> int:
 
 
 def prefill_seats(router: NarwhalRouter, iid: str) -> int:
-    """Return how many back-to-back profiled prefills at the mean input length fit `slo.ttft_s`.
-
-    Returns 0, no limit, without a profile or a sized request in the window.
-    """
     profile = router.profiles.get(iid)
     mean = router.input_lengths.mean()
     if profile is None or mean is None:
@@ -62,12 +51,10 @@ def prefill_seats(router: NarwhalRouter, iid: str) -> int:
 
 
 def decode_seat_map(router: NarwhalRouter) -> dict[str, int]:
-    """Return every engine's decode seats."""
     return {iid: decode_seats(router, iid) for iid in router.monitor.instances}
 
 
 def snapshot(router: NarwhalRouter) -> dict[str, Any]:
-    """Report each engine's seats and the inputs that set them."""
     mean = router.input_lengths.mean()
     return {
         "mean_input_len": None if mean is None else round(mean, 1),

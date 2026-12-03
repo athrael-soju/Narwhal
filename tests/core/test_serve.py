@@ -1,5 +1,3 @@
-"""Test the `narwhal-serve` exit statuses."""
-
 from __future__ import annotations
 
 import socket

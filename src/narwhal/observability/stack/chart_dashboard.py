@@ -1,5 +1,3 @@
-"""The dashboard the Helm chart's Grafana serves, rendered as `make observe` renders it."""
-
 from __future__ import annotations
 
 import json

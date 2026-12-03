@@ -1,5 +1,3 @@
-"""Run Docker Compose against the pinned observability project."""
-
 from __future__ import annotations
 
 import base64
@@ -46,7 +44,6 @@ LISTED_LABELS = (PROJECT_LABEL, WORKING_DIR_LABEL)
 
 
 def project_name(fleet: str) -> str:
-    """Return the Compose project of a fleet's monitoring stack."""
     name = re.sub(r"[^a-z0-9_-]", "-", fleet.lower())
     if name != fleet:
         name += "-" + hashlib.sha256(fleet.encode()).hexdigest()[:8]
@@ -54,20 +51,15 @@ def project_name(fleet: str) -> str:
 
 
 class Stack(Protocol):
-    def retire_others(self) -> None:
-        """Remove the containers another project started from this stack's state directory."""
+    def retire_others(self) -> None: ...
 
-    def up(self) -> None:
-        """Create or update the project services."""
+    def up(self) -> None: ...
 
-    def container(self, service: str) -> Container | None:
-        """Return the project's container for one service."""
+    def container(self, service: str) -> Container | None: ...
 
-    def protect_grafana(self) -> None:
-        """Set Grafana's admin password to the stack's private one, once Grafana is ready."""
+    def protect_grafana(self) -> None: ...
 
-    def grafana_headers(self) -> dict[str, str]:
-        """Return the headers that sign a request in to Grafana as its admin."""
+    def grafana_headers(self) -> dict[str, str]: ...
 
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
@@ -78,7 +70,6 @@ def _local(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
 
 
 def compose_problem(runner: Callable[[Sequence[str]], Any] = _local) -> str | None:
-    """Why this host cannot run the stack's Docker Compose project, or None when it can."""
     result = runner(["docker", "compose", "version"])
     if result.returncode == 0:
         return None
@@ -91,8 +82,6 @@ def compose_problem(runner: Callable[[Sequence[str]], Any] = _local) -> str | No
 
 
 class ComposeStack:
-    """Run Docker Compose against the repository's pinned project file."""
-
     def __init__(
         self,
         runner: Runner = subprocess.run,
@@ -143,7 +132,6 @@ class ComposeStack:
         )
 
     def retire_others(self) -> None:
-        """Remove the containers of other projects that run this stack. Their volumes stay."""
         directory = str(STATE.resolve())
         listed = self._runner(
             [
@@ -185,7 +173,6 @@ class ComposeStack:
             )
 
     def up(self) -> None:
-        """Create or update Prometheus, Grafana and the image renderer."""
         stage_admin_password(self._password_path, self._password_mount)
         self._compose_env["NARWHAL_PROMETHEUS_CONFIG_DIGEST"] = config_digest(
             self._prometheus_config
@@ -197,10 +184,6 @@ class ComposeStack:
             print(result.stderr, end="", file=sys.stderr)
 
     def protect_grafana(self) -> None:
-        """Reset Grafana's admin password to the private one.
-
-        Grafana reads `GF_SECURITY_ADMIN_PASSWORD__FILE` only when it creates its database.
-        """
         self._runner(
             [
                 *self._prefix,
@@ -226,7 +209,6 @@ class ComposeStack:
         return {"Authorization": "Basic " + base64.b64encode(login).decode()}
 
     def container(self, service: str) -> Container | None:
-        """Inspect a service container selected through this Compose project."""
         result = self._run("ps", "--all", "--quiet", service)
         ids = [line.strip() for line in result.stdout.splitlines() if line.strip()]
         if not ids:
@@ -257,7 +239,6 @@ class ComposeStack:
 
 
 def config_digest(paths: Sequence[Path]) -> str:
-    """Return the SHA-256 of the staged files, or an empty string before staging."""
     if not any(path.exists() for path in paths):
         return ""
     digest = hashlib.sha256()
@@ -269,7 +250,6 @@ def config_digest(paths: Sequence[Path]) -> str:
 
 
 def renderer_token(path: Path) -> str:
-    """Return the Grafana-to-renderer token, creating a private one on first use."""
     if not path.exists():
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         write_private(path, secrets.token_hex(32))
@@ -277,12 +257,10 @@ def renderer_token(path: Path) -> str:
 
 
 def admin_password(path: Path) -> str:
-    """Return Grafana's admin password, creating a private random one on first use."""
     return renderer_token(path)
 
 
 def stage_admin_password(path: Path, mount: Path) -> None:
-    """Copy the admin password into the directory the Grafana container mounts."""
     password = admin_password(path)
     mount.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if mount.is_symlink():

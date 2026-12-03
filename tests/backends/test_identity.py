@@ -1,5 +1,3 @@
-"""Test how each backend reads an engine's identity, sequence limit and KV lease."""
-
 from __future__ import annotations
 
 import json

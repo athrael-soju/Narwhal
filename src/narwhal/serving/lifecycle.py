@@ -16,7 +16,6 @@ if TYPE_CHECKING:
 
 T = TypeVar("T")
 
-# Wait stages in the order a request reaches them.
 QUEUE_STAGES = ("admission", "prefill", "decode")
 
 
@@ -38,43 +37,32 @@ class RequestLifecycle:
         self.deadline = arrived + router.cfg.request_timeout_s
         self.ingress_timer: asyncio.Timeout | None = None
         self.attempts = 0
-        # Whether the current attempt reached prefill dispatch.
         self.dispatched = False
-        # Whether a scheduled retry holds a retry credit it spends at dispatch.
         self.retry_reserved = False
-        # Engines whose prefill or decode leg failed for this request, by role.
         self.failed_engines: dict[str, set[str]] = {"prefill": set(), "decode": set()}
         self.decode_attempts = 0
         self.attempt_failures: list[dict[str, Any]] = []
         self.output_started = False
         self.phase = "admission"
-        # Seconds waited per stage, for each stage the request reached.
         self.queue_waits: dict[str, float] = {}
-        # The latest prefill admission price and its parts.
         self.admission_price: dict[str, Any] | None = None
-        # Projected seconds from arrival to the first token of a first attempt admitted to wait
-        # for a decode slot, else None.
         self.slot_wait_first_s: float | None = None
         self.owned: set[str] = set()
         self.terminal: str | None = None
         self.outcome: dict[str, Any] = {"error": None, "status": 200}
         self.prefill_iid: str | None = None
-        # The role `prefill_iid` held when placement chose it.
         self.prefill_role: str | None = None
         self.decode_iid: str | None = None
         self.prefilled_at: float | None = None
         self.first_at: float | None = None
         self.last_at: float | None = None
         self.tokens = 0
-        # The output token count the engine's stream reported, without token IDs to count.
         self.reported_tokens: int | None = None
         self.sized = False
         self.demand_pending = False
         self.demand_observation: ArrivalObservation | None = None
         self.decode_tokens_observed = 0
         self.upstream_seconds = {"prefill": 0.0, "decode": 0.0}
-        # Whether `offered` counts the request; a standby shadowing a live primary counts it
-        # at finish unless it refuses it.
         self.counted = False
 
     @classmethod
@@ -124,7 +112,6 @@ class RequestLifecycle:
         self.owned.add(instance.iid)
 
     def release(self) -> None:
-        # Each release can hand the seat to a waiter in the same pass.
         while self.owned:
             self.router.monitor.finished(self.owned.pop(), self.rid)
         self.router.monitor.waiting.pop(self.rid, None)
@@ -172,7 +159,6 @@ class RequestLifecycle:
         reason = failure_reason(exc, deadline_passed=now >= self.deadline)
         failure: dict[str, Any] = {
             "at": now,
-            # A failure before dispatch belongs to the attempt that never started.
             "attempt": self.attempts if self.dispatched else self.attempts + 1,
             "phase": self.phase,
             "reason": reason,
@@ -214,7 +200,6 @@ class RequestLifecycle:
         self.dispatched = False
         self.phase = "backoff"
         self.request.phase = Phase.PREFILL
-        # A request in backoff counts as waiting demand.
         self.router.monitor.waiting[self.rid] = self.request
         await self.wait(lambda: asyncio.sleep(delay))
         self.phase = "admission"
@@ -239,7 +224,6 @@ class RequestLifecycle:
         if self.terminal is not None:
             return
         if terminal == "cancelled" and self.router._clock() >= self.deadline:
-            # The deadline cancelled the request; repeat the body its client receives.
             terminal, error, status, reason = "expired", DEADLINE_MESSAGE, 504, "deadline"
             error_type, error_code = (
                 (self.phase, "expired") if self.output_started else ("request_expired", None)
@@ -248,15 +232,12 @@ class RequestLifecycle:
         router = self.router
         req = self.request
         self.release_retry_credit()
-        # A standby shadowing a live primary counts its refusals apart from client outcomes,
-        # because the load balancer retries them on the primary, which counts the request once.
         attempt = not self.counted and terminal == "rejected" and refusals_retried(router)
         if not self.counted and not attempt:
             self.counted = True
             router.offered += 1
         if not self.sized and not attempt:
             router.unsized_offered += 1
-        # Unread bodies other than invalid ones stay visible as unsized demand.
         self.resolve_demand(retain_unsized=terminal != "invalid")
         self.release()
         measured = self.tokens if router.engines.dialect.token_ids else self.reported_tokens
@@ -348,7 +329,6 @@ class RequestLifecycle:
             "attempts": self.attempts,
             "decode_attempts": self.decode_attempts,
             "attempt_failures": self.attempt_failures.copy(),
-            # Chunks are counted without token IDs, and a chunk can hold several tokens.
             "decode_tokens_observed": (
                 self.decode_tokens_observed
                 if measured is not None and router.engines.dialect.token_ids
@@ -363,7 +343,6 @@ class RequestLifecycle:
             "cache_placement": req.cache_placement,
             "token_accounting": router._token_accounting(),
             "error": error,
-            # Response headers carry 200 once output starts; a later error ends the stream.
             "status": 200 if self.output_started else (None if terminal == "cancelled" else status),
             "error_type": error_type,
             "error_code": error_code,

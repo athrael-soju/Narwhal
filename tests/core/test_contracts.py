@@ -1,5 +1,3 @@
-"""Test contract schema names and versions."""
-
 from __future__ import annotations
 
 import json
@@ -20,7 +18,6 @@ from narwhal.contracts import (
     versioned,
 )
 
-# The table in docs/telemetry/05-Compatibility.md.
 DOCUMENTED = [
     ("fleet", "narwhal.fleet", 2),
     ("effective_config", "narwhal.effective-config", 2),
@@ -46,7 +43,6 @@ DOCUMENTED = [
 
 @pytest.fixture
 def migrating(monkeypatch: pytest.MonkeyPatch) -> str:
-    """Register a contract with two readable older versions."""
     monkeypatch.setitem(CONTRACTS, "migrating", Contract("narwhal.migrating", 3, older=(1, 2)))
     return "migrating"
 

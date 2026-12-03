@@ -1,5 +1,3 @@
-"""Test the Markdown link checker behind `make links`."""
-
 from __future__ import annotations
 
 import pytest
@@ -13,7 +11,6 @@ CANONICAL = "https://github.com/athrael-soju/Narwhal"
 
 @pytest.fixture
 def check(tree):
-    """Check the links of `page.md` beside a target page and file."""
 
     def run(page: str) -> list[str]:
         root = tree({"page.md": page, "target.md": TARGET, "dir/file.txt": "x"})

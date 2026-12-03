@@ -17,7 +17,6 @@ TAKEN_OVER = frozenset({"drained", "deadline_exceeded", "blocked"})
 
 
 def _held_alone(router: NarwhalRouter, iid: str) -> bool:
-    """Return True when a leave takes over `iid`, the only held engine."""
     records = router.lifecycle.records
     record = records.get(iid)
     others = [i for i, rec in records.items() if i != iid and rec.state != "active"]
@@ -25,7 +24,6 @@ def _held_alone(router: NarwhalRouter, iid: str) -> bool:
 
 
 def leave_refusal(router: NarwhalRouter, iid: str) -> str:
-    """Return why `iid` cannot leave the fleet now, or ""."""
     cfg = router.cfg
     membership = router.membership
     if cfg.engine_restart_policy == "whole_wave":
@@ -57,10 +55,6 @@ async def begin_leave(
     deadline_s: float,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> DrainRecord:
-    """Start the drain that removes `iid` once it completes; raise LifecycleError on refusal.
-
-    The caller holds `router.lifecycle.lock`.
-    """
     manager = router.lifecycle
     retry = (record := manager.records.get(iid)) is not None and record.leaving
     try:
@@ -69,7 +63,6 @@ async def begin_leave(
         if retry and record is not None and record.state == "draining":
             pass
         elif _held_alone(router, iid):
-            # A blocked engine drains again under the leave's deadline.
             record = manager.records[iid]
             if record.state == "blocked":
                 record.state = "draining"
@@ -90,17 +83,12 @@ async def begin_leave(
         )
         manager.bind_drain_identities([iid], starts, failures)
     manager.refresh()
-    # A router fenced during the identity capture leaves the removal to the next owner.
     if controls_fleet(router):
         complete_leaves(router)
     return record
 
 
 def complete_leaves(router: NarwhalRouter) -> list[str]:
-    """Remove each leaving engine whose drain is complete and that no handoff still reads.
-
-    Returns the engines removed.
-    """
     manager = router.lifecycle
     manager.refresh()
     monitor = router.monitor

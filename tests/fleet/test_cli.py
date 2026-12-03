@@ -1,5 +1,3 @@
-"""Test `narwhal fleet` reports, exit codes and argument checks."""
-
 from __future__ import annotations
 
 import json

@@ -47,8 +47,6 @@ HANDOFF_COUNTERS = (
 
 @dataclass
 class HandoffReport:
-    """Result of applying a saved handoff."""
-
     applied: bool
     why: str = ""
     gap_s: float | None = None
@@ -64,7 +62,6 @@ class HandoffReport:
 
 
 def snapshot(router: NarwhalRouter) -> dict[str, Any]:
-    """Capture the router state required by a replacement process."""
     controller = router.controller
     out = {
         "at": time.time(),
@@ -97,15 +94,14 @@ SIGNATURE_HEADER = "X-Narwhal-Handoff-Signature"
 
 
 class HandoffRefused(ValueError):
-    """A handoff that did not come from a router holding the control token, or not now."""
+    pass
 
 
 class HandoffIncompatible(HandoffRefused):
-    """A handoff of a version this build does not read: the primary runs another release."""
+    pass
 
 
 def incompatibility(doc: dict[str, Any]) -> str:
-    """Why the handoff `doc` comes from a release whose handoff this build cannot read, or ""."""
     spec = CONTRACTS[HANDOFF]
     version = doc.get("schema_version")
     if (
@@ -124,13 +120,11 @@ def incompatibility(doc: dict[str, Any]) -> str:
 
 
 def _signed(doc: dict[str, Any], body: bytes) -> bytes:
-    # The epoch, holder and time bind the signature to the lease term whatever the body encoding.
     head = json.dumps([HANDOFF, doc.get("epoch"), doc.get("holder"), doc.get("at")])
     return head.encode() + b"\n" + body
 
 
 def sign(doc: dict[str, Any], body: bytes, token: str) -> str:
-    """HMAC-SHA256 of the handoff `body`, encoding `doc`, under the router control token."""
     if not token:
         raise HandoffRefused("no control token to sign the handoff with")
     digest = hmac.new(token.encode(), _signed(doc, body), hashlib.sha256).hexdigest()
@@ -138,10 +132,6 @@ def sign(doc: dict[str, Any], body: bytes, token: str) -> str:
 
 
 def verified(body: bytes, signature: str | None, token: str) -> dict[str, Any]:
-    """Return the handoff `body` once its `signature` proves the router control token signed it.
-
-    A handoff of an unreadable version is refused first with `HandoffIncompatible`.
-    """
     try:
         doc = json.loads(body)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -156,7 +146,6 @@ def verified(body: bytes, signature: str | None, token: str) -> dict[str, Any]:
 
 
 def validate(doc: Any) -> dict[str, Any]:
-    """Validate the handoff schema and saved state."""
     validate_document(doc, HANDOFF)
     epoch = doc.get("epoch", 0)
     holder = doc.get("holder", "")
@@ -228,7 +217,6 @@ def validate(doc: Any) -> dict[str, Any]:
 
 
 def _validate_membership(membership: Any) -> None:
-    # Keys a later release adds are ignored.
     if not isinstance(membership, dict) or not {"generation", "engines"} <= set(membership):
         raise ValueError("handoff membership must hold generation and engines")
     generation = membership["generation"]
@@ -246,7 +234,6 @@ def _validate_membership(membership: Any) -> None:
 
 
 def membership_of(doc: dict[str, Any]) -> Membership | None:
-    """Return the snapshot a validated handoff carries, or None for one without membership."""
     from ..serving.router.membership import Membership
 
     saved = doc.get("membership")
@@ -259,10 +246,6 @@ def membership_of(doc: dict[str, Any]) -> Membership | None:
 
 
 def _merged(router: NarwhalRouter, saved: Membership) -> Membership:
-    """Return `saved` with this router's own spec for each engine it already knows.
-
-    The saved generation and engine set win; a fleet-file engine keeps its file spec.
-    """
     from ..serving.router.membership import Membership
 
     current = router.membership
@@ -282,7 +265,6 @@ def _merged(router: NarwhalRouter, saved: Membership) -> Membership:
 
 
 def _adoption_problem(router: NarwhalRouter, saved: Membership) -> tuple[str, ProfileStore | None]:
-    """Return why `saved` cannot replace the router's snapshot, and the reloaded store."""
     current = router.membership
     if saved.generation < current.generation:
         return (
@@ -315,11 +297,6 @@ def _adoption_problem(router: NarwhalRouter, saved: Membership) -> tuple[str, Pr
 
 
 class HandoffWriter:
-    """Write one router's handoffs in the order the event loop took them.
-
-    A write never replaces a later handoff, from any thread.
-    """
-
     def __init__(self, path: Path) -> None:
         self.path = path
         self._lock = threading.Lock()
@@ -327,12 +304,10 @@ class HandoffWriter:
         self._written = 0
 
     def take(self) -> int:
-        """Return the sequence number of a handoff the event loop takes."""
         self._issued += 1
         return self._issued
 
     def write(self, sequence: int, doc: dict[str, Any]) -> None:
-        """Write `doc` unless a later handoff was written already."""
         with self._lock:
             if sequence <= self._written:
                 return
@@ -341,7 +316,6 @@ class HandoffWriter:
 
 
 def writer(router: NarwhalRouter) -> HandoffWriter:
-    """Return the router's handoff writer, made on first use."""
     found = getattr(router, "handoff_writer", None)
     if found is None or found.path != router.cfg.state_path:
         found = HandoffWriter(router.cfg.state_path)
@@ -350,17 +324,11 @@ def writer(router: NarwhalRouter) -> HandoffWriter:
 
 
 def save(router: NarwhalRouter, doc: dict[str, Any]) -> None:
-    """Write `doc` as the router's handoff now, on the calling thread."""
     handoffs = writer(router)
     handoffs.write(handoffs.take(), doc)
 
 
 async def publish(router: NarwhalRouter, doc: dict[str, Any] | None = None) -> None:
-    """Write `doc` in a worker thread, so that a slow disk never stalls the event loop.
-
-    `doc` defaults to the router's snapshot taken at the call. A cancelled call returns once the
-    write finishes, so no write outlives the task that started it.
-    """
     handoffs = writer(router)
     sequence = handoffs.take()
     written = asyncio.ensure_future(
@@ -376,7 +344,6 @@ async def publish(router: NarwhalRouter, doc: dict[str, Any] | None = None) -> N
 
 
 def persist(router: NarwhalRouter) -> None:
-    """Write the router's handoff now; log a failure, which the next monitoring pass retries."""
     try:
         save(router, snapshot(router))
     except OSError as exc:
@@ -384,7 +351,6 @@ def persist(router: NarwhalRouter) -> None:
 
 
 def write(path: Path, doc: dict[str, Any]) -> None:
-    """Validate the handoff, then replace the destination atomically through an fsynced file."""
     validate(doc)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
@@ -400,7 +366,6 @@ def write(path: Path, doc: dict[str, Any]) -> None:
 
 
 def load(path: Path) -> dict[str, Any] | None:
-    """Load a compatible handoff, or return None for a missing or torn file."""
     try:
         doc = json.loads(path.read_text())
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -409,7 +374,6 @@ def load(path: Path) -> dict[str, Any] | None:
 
 
 def _totals(router: NarwhalRouter) -> dict[str, int]:
-    """Return the request totals a handoff carries."""
     return {
         **{name: getattr(router, name) for name in HANDOFF_COUNTERS},
         "unserved": router.scheduler.unserved,
@@ -417,7 +381,6 @@ def _totals(router: NarwhalRouter) -> dict[str, int]:
 
 
 def _restore_reasons(router: NarwhalRouter, saved: Any) -> None:
-    """Restore reason counts; counts a handoff leaves unexplained stay `unclassified`."""
     for terminal, counts in router.outcome_reasons.items():
         counts.clear()
         entries = saved.get(terminal) if isinstance(saved, dict) else None
@@ -435,7 +398,6 @@ def _restore_reasons(router: NarwhalRouter, saved: Any) -> None:
 
 
 def apply(router: NarwhalRouter, doc: dict[str, Any] | None) -> HandoffReport:
-    """Restore saved router state and hold failed engines for recovery probes."""
     now_wall = time.time()
     if doc is None:
         return HandoffReport(applied=False, why="no handoff file")
@@ -482,7 +444,6 @@ def apply(router: NarwhalRouter, doc: dict[str, Any] | None) -> HandoffReport:
     pinned: frozenset[str] = router.scheduler.pinned
     for iid, name in roles.items():
         if iid in pinned:
-            # Fleet configuration owns pinned roles across restarts.
             continue
         try:
             router.monitor.instances[iid].role = Role(name)
@@ -493,16 +454,13 @@ def apply(router: NarwhalRouter, doc: dict[str, Any] | None) -> HandoffReport:
     now = router._clock()
     ejected = [iid for iid in doc.get("ejected", []) if iid in router.membership]
     for iid in ejected:
-        # A far-past ejection time makes the readmission probe due at once.
         router.scheduler.ejected[iid] = now - 1e9
     for iid, peers in doc.get("inference_sources", {}).items():
         router.scheduler.inference_suspects.add(iid)
         router.verifier.sources[iid] = set(peers)
-        # A suspect resolves through a readmission probe while another engine covers its role.
         if iid not in router.scheduler.ejected and router.scheduler.role_covered_without(iid):
             router.scheduler.ejected[iid] = now - 1e9
             ejected.append(iid)
-    # apply() bypasses the scheduler paths that normally update floor state.
     router.scheduler.refresh_floor_state()
 
     before = _totals(router)
@@ -520,7 +478,6 @@ def apply(router: NarwhalRouter, doc: dict[str, Any] | None) -> HandoffReport:
     risk = doc.get("demand_risk")
     if controller is not None and isinstance(risk, dict):
         events = {str(name): int(count) for name, count in risk.get("events", {}).items()}
-        # The carried event re-arms with its age re-anchored on this process's clock.
         if controller.safety.restore_risk(
             kind=str(risk["kind"]), age_s=float(risk.get("age_s", 0.0)), events=events
         ):

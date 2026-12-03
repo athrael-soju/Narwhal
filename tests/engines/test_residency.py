@@ -1,5 +1,3 @@
-"""Test the residency index and the cached prefix block count."""
-
 from __future__ import annotations
 
 import pytest
@@ -14,12 +12,10 @@ IDS = block_identities(NAMESPACE, TOKENS, 2)
 
 
 def store(hashes=(11, 12), tokens=TOKENS, size=2, **fields) -> StoredBlocks:
-    """Build a store event of `tokens` under `hashes`."""
     return StoredBlocks(tuple(hashes), fields.pop("parent", None), tuple(tokens), size, **fields)
 
 
 def index(*batches, **options) -> ResidencyIndex:
-    """Build an index and apply `batches` from sequence 0."""
     found = ResidencyIndex("m", "t", **options)
     for sequence, events in enumerate(batches):
         found.apply(sequence, events)
@@ -27,7 +23,6 @@ def index(*batches, **options) -> ResidencyIndex:
 
 
 def resident(found: ResidencyIndex) -> list[str]:
-    """Collect the resident identities of an index snapshot."""
     return [i for group in found.snapshot()["groups"] for i in group["identities"]]
 
 

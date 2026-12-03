@@ -1,5 +1,3 @@
-"""Tests for prefill prices, placement costs and phase loads."""
-
 from __future__ import annotations
 
 import pytest
@@ -129,7 +127,6 @@ def test_decode_share_is_infinite_without_headroom(build, request_for):
 
 @pytest.fixture
 def decoding(build, clock, request_for):
-    """Builder for a PD scheduler decoding one stream on d1."""
     scheduler = build("PD")
     monitor = scheduler.monitor
 

@@ -1,5 +1,3 @@
-"""Test engine trust and the engine key of a tool run."""
-
 from __future__ import annotations
 
 import httpx
@@ -21,8 +19,6 @@ URL = "http://e0:8000"
 
 
 class Connection:
-    """Record the close of a checked connection."""
-
     closed = False
 
     async def aclose(self) -> None:
@@ -30,7 +26,6 @@ class Connection:
 
 
 def reader(*starts: float):
-    """Read each of `starts` in turn as the engine process start."""
     pending = list(starts)
 
     async def read(url: str) -> float:

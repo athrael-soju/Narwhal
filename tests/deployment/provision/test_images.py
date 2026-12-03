@@ -1,5 +1,3 @@
-"""Tests for the images stage."""
-
 from __future__ import annotations
 
 import io
@@ -28,7 +26,6 @@ ENGINE = Host("node-2", "SSH_B", None, ("engine-2",))
 
 
 def image(reference, digit):
-    """Release manifest image for linux/amd64."""
     platform = Platform("sha256:" + "0" * 64, "sha256:" + digit * 64)
     return Image(
         f"{reference}@sha256:{digit * 64}", "sha256:" + digit * 64, {"linux/amd64": platform}
@@ -37,7 +34,6 @@ def image(reference, digit):
 
 @pytest.fixture
 def manifest():
-    """Release manifest with a tested vLLM engine."""
     images = {release_manifest.HOST: image("host", "1")}
     images |= {
         name: Image(ref, "sha256:" + "2" * 64, {})

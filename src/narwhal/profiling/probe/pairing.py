@@ -24,7 +24,6 @@ COMPLETION_PATHS = frozenset(("/v1/completions", "/v1/chat/completions"))
 class Pairing:
     role: Role
     peer: str
-    # The launch record of whichever engine produces the KV.
     producer: Mapping[str, Any]
 
 
@@ -48,19 +47,15 @@ class _Joined(httpx.AsyncByteStream):
     async def aclose(self) -> None:
         try:
             await self.inner.aclose()
-            # The peer leg finishes with its KV transfer; a lost one ends at the decode wait.
             with contextlib.suppress(TimeoutError, httpx.HTTPError):
                 async with asyncio.timeout(self.wait_s):
                     await asyncio.shield(self.peer)
         finally:
-            # A cancelled request takes its peer leg with it, so no leg outlives the request.
             if not self.peer.done():
                 await cancel_tasks([self.peer])
 
 
 class PairedTransport(httpx.AsyncBaseTransport):
-    """Send one leg of a concurrent handoff to one engine and its peer leg to the other."""
-
     def __init__(
         self, inner: httpx.AsyncBaseTransport, kv: KvHandoff, dialect: EngineDialect
     ) -> None:
@@ -70,11 +65,9 @@ class PairedTransport(httpx.AsyncBaseTransport):
         self.pairs: dict[str, Pairing] = {}
 
     def pair(self, url: str, role: Role, peer: str, producer: Mapping[str, Any] | None) -> None:
-        """Serve requests to `url` in `role`, with `peer` serving the other leg."""
         self.pairs[origin(url)] = Pairing(role, origin(peer), producer or {})
 
     def unpair(self, url: str) -> None:
-        """Send requests to `url` to that engine alone again."""
         self.pairs.pop(origin(url), None)
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -129,7 +122,6 @@ async def paired_transport(
     timeout_s: float,
 ) -> tuple[PairedTransport | None, dict[str, dict[str, Any]]]:
     if not kv.concurrent:
-        # A dialect whose engine reports no context limit reads it from the attested launch.
         if dialect.context_limit_flag is None:
             return None, {}
         return None, await attested_launches(specs, timeout_s=timeout_s)

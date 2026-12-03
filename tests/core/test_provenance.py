@@ -1,5 +1,3 @@
-"""Test the installed version and the journal build stamp."""
-
 from __future__ import annotations
 
 import re
@@ -11,8 +9,6 @@ from narwhal import contracts, provenance
 
 
 class Distribution:
-    """Serve a recorded `direct_url.json` as an installed distribution."""
-
     def __init__(self, recorded: str | None) -> None:
         self.recorded = recorded
 

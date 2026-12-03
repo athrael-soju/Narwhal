@@ -19,7 +19,6 @@ class EngineSpec:
     iid: str
     url: str
     role: Role = Role.DECODE
-    # Pinning excludes the engine from every role-change path, including resume.
     pin: bool = False
     attestation_url: str = ""
     shared_device: SharedDeviceAllocation | None = None
@@ -52,7 +51,6 @@ class EngineContract:
     kv_role: str = ""
     transfer_mode: str = ""
     speculative_config: str = ""
-    # None when the backend has no handshake compatibility check.
     enforce_handshake_compat: bool | None = True
 
     def fields(self) -> dict[str, str | int | bool | None]:
@@ -122,7 +120,6 @@ class HardwareSpec:
 
 @dataclass(frozen=True)
 class ProfileValidationPolicy:
-    # In-sample MAPE limit. It must not exceed the controller's movement margin.
     max_decode_fit_mape: float = 0.05
     max_decode_cv_mape: float = 0.13
 
@@ -140,19 +137,12 @@ class FleetConfig:
     slo: SLO
     thresholds: Thresholds = field(default_factory=Thresholds)
     monitor_interval_s: float = 1.0
-    # Consecutive failed monitoring passes before the router stops admitting
-    # new requests. Any monitor stage failure counts, even if control succeeds.
     monitor_failure_limit: int = 5
-    # Compute and expose controller decisions without changing engine roles.
     advisory: bool = False
     reactive_window_s: float = 120.0
     reactive_evidence_span_s: float = 60.0
-    # The evidence window closes when arrivals or time since the last risk
-    # event span this duration.
     reactive_evidence_max_span_s: float = 120.0
     reactive_evidence_min_arrivals: int = 10
-    # D-to-P consolidation is refused while the short-horizon decode estimate
-    # exceeds the long-horizon estimate by more than this fraction.
     reactive_demand_rise_tolerance: float = 0.25
     reactive_confirmations: int = 2
     reactive_utilization: float = 0.8
@@ -167,37 +157,28 @@ class FleetConfig:
     reactive_decode_recovery: bool = False
     eject_after: int = 3
     readmit_every: int = 10
-    # Zero disables sweeps.
     liveness_every: int = 10
     liveness_misses: int = 2
-    # "individual" or "whole_wave". whole_wave drains and readmits engines as one wave.
     engine_restart_policy: str = "individual"
     tokenize_timeout_s: float = 2.0
     max_connections: int = 768
     serving: ServingPolicy = field(default_factory=ServingPolicy)
-    # Validation resolves zero to max(4, 2 per engine).
     control_connections: int = 0
     pool_timeout_s: float = 5.0
     connect_timeout_s: float = 10.0
     health_timeout_s: float = 5.0
     flip_history: int = 1000
-    # Uvicorn drain time after SIGTERM. Zero terminates active streams immediately.
     graceful_timeout_s: float = 30.0
     profiles_path: Path = Path("runs/profiles.json")
     request_timeout_s: float = 600.0
     prefill_timeout_s: float = 120.0
-    # Fallback ratio; calibrate it against the served tokenizer.
     chars_per_token: float = 3.8
     tokenize: bool = True
     engine_api_key_env: str = ""
-    # Maximum gap between decode chunks; size it from the TPOT failure budget.
-    # 0 disables the bound.
     decode_read_timeout_s: float = 10.0
-    # Set above the measured crossed-handoff p99 for the served context range.
     first_token_timeout_s: float = 2.5
     first_token_calibration_path: Path | None = None
     failure_quarantine_s: float = 0.0
-    # Predictive admission returns 429 when every placement exceeds the TTFT budget.
     admission: str = "predictive"
     admission_margin: float = 0.0
     health_window_s: float = 30.0
@@ -207,22 +188,17 @@ class FleetConfig:
     health_evict_windows: int = 5
     health_recovery_windows: int = 3
     health_probation_penalty_s: float = 1.5
-    # Peer-relative outliers bypass the fleet-wide surge veto. Zero disables it.
     health_relative_band: float = 1.5
     state_path: Path = Path("runs/state.json")
     resume: bool = False
-    # Role changes preserve this live-prefill floor. Breaker ejections may breach it.
     min_prefill: int = 1
-    # Role changes preserve this live-decode floor. Breaker ejections may breach it.
     min_decode: int = 1
     backend: str = DEFAULT_BACKEND
-    # Empty selects the backend's dialect and default connector.
     connector: str = ""
     dialect: str = ""
     engine_contract: EngineContract | None = None
     hardware: HardwareSpec | None = None
     profile_validation: ProfileValidationPolicy = field(default_factory=ProfileValidationPolicy)
-    # SHA-256 of the fleet file's bytes. Empty for a configuration built in code; not compared.
     source_sha256: str = field(default="", compare=False, repr=False)
 
     def __post_init__(self) -> None:

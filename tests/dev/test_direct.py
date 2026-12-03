@@ -1,5 +1,3 @@
-"""Test the instances of direct-start fleets and the CPU quota."""
-
 from __future__ import annotations
 
 import copy
@@ -14,7 +12,6 @@ from narwhal.dev import direct, template
 
 @pytest.fixture
 def materialize(tmp_path, direct_template, engine_binary, model_bytes):
-    """Write an instance of `direct_template` with the given settings."""
     model = tmp_path / "m.gguf"
     model.write_bytes(model_bytes)
 
@@ -134,7 +131,6 @@ def test_template_materialize_refuses_launched_settings_for_a_direct_template(
 
 
 def write_cgroup(root, name, text):
-    """Write one cgroup file."""
     root.mkdir(parents=True, exist_ok=True)
     (root / name).write_text(text)
 

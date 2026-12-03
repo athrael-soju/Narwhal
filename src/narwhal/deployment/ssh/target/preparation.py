@@ -1,5 +1,3 @@
-"""Host preparation stages: access, model, discovery and images."""
-
 from __future__ import annotations
 
 import json
@@ -30,7 +28,6 @@ _MODEL_HOST = "python3 -c " + shlex.quote(model_fetch.HOST_SCRIPT)
 
 
 def _sends(data: bytes) -> Callable[[Any], None]:
-    """Return a `feed` that writes `data` to a host command's standard input."""
 
     def feed(output: Any) -> None:
         output.write(data)
@@ -39,13 +36,10 @@ def _sends(data: bytes) -> Callable[[Any], None]:
 
 
 class Preparation:
-    """Host preparation stages: access, model, discovery and images."""
-
     def __init__(self, deployment: Deployment) -> None:
         self.deployment = deployment
 
     def access(self, context: StageContext) -> None:
-        """Log in to the host and record its hostname: the `access` stage."""
         host = self.deployment.host(context.instance)
         name = ssh_target.SSH(self.deployment.env, context.directory / "logs").run(
             host, "access", "management access", "hostname"
@@ -53,7 +47,6 @@ class Preparation:
         write_private(context.directory / "hostname.txt", (name + "\n").encode())
 
     def model_targets(self) -> list[tuple[Host, str]]:
-        """Each engine host and model directory the `model` stage stages, once each."""
         targets: dict[tuple[str, str], Host] = {}
         for role in self.deployment.engines():
             host = self.deployment.owner(role)
@@ -64,10 +57,6 @@ class Preparation:
         return [(host, directory) for (_, directory), host in targets.items()]
 
     def model(self, context: StageContext) -> Outcome:
-        """Fetch the checkpoint once, on this workstation, and stage it on every engine host.
-
-        The token never leaves this process: the host steps get the files, not the credential.
-        """
         found = model_fetch.source(self.deployment.env)
         assert found is not None
         expected = discovery.expected_tree(
@@ -92,7 +81,6 @@ class Preparation:
             ),
         )
         for host, directory in self.model_targets():
-            # The parent must exist before the container binds it, or the staged tree is lost.
             parent = posixpath.dirname(directory.rstrip("/")) or "/"
             login.run(
                 host,
@@ -141,7 +129,6 @@ class Preparation:
         return Outcome({"staged_model": staged})
 
     def discover(self, context: StageContext) -> Outcome:
-        """Inspect the hosts and write the deployment package: the `discover` stage."""
         config = context.directory / "config"
         config.mkdir(mode=0o700)
         env = {
@@ -161,7 +148,6 @@ class Preparation:
         return Outcome({"topology": topology.product(ssh_target.read_json(out / "topology.json"))})
 
     def images(self, context: StageContext) -> Outcome:
-        """Pull and check the release images this host runs."""
         if self.deployment.release is None:
             raise ValueError(
                 "the images stage needs the release manifest spec.release pins; run with "
@@ -191,7 +177,6 @@ class Preparation:
         return Outcome({"host_images": {"host": host.id, "images": pulled}})
 
     def model_staged(self, instance: str, recorded: Any) -> Any:
-        """Return whether the staged checkpoint holds."""
         ssh = self.deployment.live_image_ssh(staging=True)
         hosts = {host.id: host for host in self.deployment.hosts()}
         for host_id, directories in recorded["hosts"].items():
@@ -214,7 +199,6 @@ class Preparation:
         return recorded
 
     def host_images_now(self, instance: str, recorded: Any) -> Any:
-        """Return whether a host's release images hold while the host has each recorded image ID."""
         ids = " ".join(shlex.quote(image) for image in recorded["images"].values())
         output = self.deployment.live_ssh(instance).run(
             self.deployment.host(recorded["host"]),

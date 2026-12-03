@@ -1,9 +1,3 @@
-"""The fleet controller, which runs the Kubernetes stage graph for the namespace's `NarwhalFleet`.
-
-Only the holder of the controller Lease acts, and every write goes through a transport that refuses
-it while the Lease is not valid.
-"""
-
 from __future__ import annotations
 
 import os
@@ -40,16 +34,12 @@ from .log import log
 from .settings import Settings
 
 STATE = Path(kubernetes_target.STATE)
-# Follows client-go's leader election: a 15 s lease, a 10 s renew deadline, a renewal every 2 s.
 LEASE_SECONDS = 15
 RENEW_DEADLINE_SECONDS = 10
 RETRY_SECONDS = 2.0
 FENCE_SECONDS = 0.5
-# Progress is a stage wait or an API answer; the longest gap is an API request with retries.
 PROGRESS_SECONDS = 600.0
 RESYNC_SECONDS = 60.0
-# Each write waits at most this long per phase (connect, pool, send, reply), so one sent while the
-# Lease is valid lands within 4.8 s, inside the 5 s between renew deadline and lease duration.
 WRITE_TIMEOUT_SECONDS = 1.2
 WORK_WAIT_SECONDS = 1.0
 HEARTBEAT_SECONDS = 600.0
@@ -63,8 +53,6 @@ ENGINES_STOPPED = "EnginesStopped"
 
 
 class Controller:
-    """The reconciler of the namespace's NarwhalFleet while it holds the controller Lease."""
-
     def __init__(
         self,
         client: ApiClient,
@@ -108,8 +96,6 @@ class Controller:
         self.notes = passes.PassNotes(0.0)
         self.export_records: dict[str, list[dict[str, Any]]] = {}
         self.fleet_answers: dict[str, list[dict[str, Any]]] = {}
-        # One status write at a time. The informer's handler takes this lock under its own, so no
-        # holder of this one takes the informer's.
         self.status_lock = threading.RLock()
         self.progress_at: float | None = None
         self.stuck_said = False
@@ -122,7 +108,6 @@ class Controller:
         self.grafana = grafana.GrafanaAdmin(self)
 
     def elect(self) -> bool:
-        """Claim or renew the Lease once and return whether this controller may act now."""
         try:
             if self.lease.owned and self.stuck():
                 return self.lease.valid()
@@ -133,7 +118,6 @@ class Controller:
         return self.lease.valid()
 
     def renew(self) -> None:
-        """Renew the Lease once, unless the running pass shows no progress."""
         if self.stuck():
             return
         try:
@@ -142,12 +126,10 @@ class Controller:
             log.warning("controller Lease renewal: %s", exc)
 
     def progress(self) -> None:
-        """Note that the running pass made progress: a wait of a stage, or an API answer."""
         if self.progress_at is not None:
             self.progress_at = self.monotonic()
 
     def stuck(self) -> bool:
-        """Return whether a pass runs and has shown no progress for `PROGRESS_SECONDS`."""
         since = self.progress_at
         if since is None or self.monotonic() - since <= PROGRESS_SECONDS:
             return False
@@ -161,13 +143,11 @@ class Controller:
         return True
 
     def fence(self) -> None:
-        """End the process once the Lease is no longer valid."""
         if not self.lease.valid():
             log.error("the controller Lease is lost; stopping without touching any Job")
             self._exit(1)
 
     def pump(self) -> None:
-        """Follow one watch of the namespace's fleets, listing again after a 410."""
         self.informer.pump()
 
     def _handle(self, event: WatchEvent) -> None:
@@ -187,7 +167,6 @@ class Controller:
         before = self._seen.get(object_key)
         self.exports.take_export(object_key, fleet, deleted=event.type == "DELETED")
         self.fleet_requests.take_fleet_request(object_key, fleet, deleted=event.type == "DELETED")
-        # A fleet gone: deleted, or made again under the name with a new uid. Its pass ends.
         gone = {before[0] if before else "", running.uid if running else ""} - {"", uid}
         if event.type == "DELETED":
             gone.add(uid)
@@ -212,15 +191,10 @@ class Controller:
             return
         if running is not None and running.uid == uid and generation != running.generation:
             self.interrupt(running, fleet)
-        # Recorded last: a handler that raises hears the event again.
         self._seen[object_key] = seen
         self.queue.add(object_key)
 
     def interrupt(self, running: passes.Pass, fleet: Mapping[str, Any]) -> None:
-        """Stop a pass an edit overtook.
-
-        Otherwise the pass stops at the next instance.
-        """
         if fleets.spec(fleet).get("stopped"):
             running.stop.cancel(*STAGES)
             return
@@ -247,7 +221,6 @@ class Controller:
             running.stop.request()
 
     def env(self, fleet: Mapping[str, Any]) -> dict[str, str]:
-        """Return the deployment environment of `fleet` under the controller settings."""
         return kubernetes_rollout.settings_env(fleet, self.settings.values)
 
     def _digests(self, fleet: Mapping[str, Any]) -> dict[str, str]:
@@ -255,7 +228,6 @@ class Controller:
         return {name: value.digest for name, value in found.items()}
 
     def work_once(self, timeout_s: float = 0.0) -> bool:
-        """Reconcile the next queued fleet and return whether one was reconciled."""
         if not self.lease.valid():
             return False
         object_key = self.queue.get(timeout_s)
@@ -271,10 +243,6 @@ class Controller:
         return True
 
     def answer(self, fleet: Mapping[str, Any], answer: dict[str, Any]) -> None:
-        """Name the export request's answer in `status.exports`, keeping the latest ones.
-
-        The Job of each answer it drops is deleted.
-        """
         uid = fleets.uid(fleet)
         with self.status_lock:
             status = fleet.get("status") if isinstance(fleet.get("status"), dict) else {}
@@ -314,12 +282,10 @@ class Controller:
         return (passes.outcome_line(outcome)[1], *self.notes.notes)
 
     def changed(self, uid: str, outcome: passes.Outcome) -> bool:
-        """Return whether this reconcile has something to say the last logged pass did not."""
         said = self._said.get(uid)
         return said is None or said.lines != self._lines(outcome)
 
     def log_pass(self, fleet: Mapping[str, Any], outcome: passes.Outcome) -> None:
-        """Log the reconcile's outcome and the routes it held, when it has news."""
         uid, now = fleets.uid(fleet), self.monotonic()
         lines = self._lines(outcome)
         said = self._said.get(uid)
@@ -344,7 +310,6 @@ class Controller:
             said.at, said.quiet = now, 0
 
     def serve(self) -> None:
-        """Run until the Lease is lost."""
         while not self.elect():
             time.sleep(RETRY_SECONDS)
         log.info("holding the controller Lease")
@@ -355,7 +320,6 @@ class Controller:
             self.fence()
 
     def threads(self, stop: threading.Event) -> list[threading.Thread]:
-        """Return the controller's daemon threads, unstarted, each ending once `stop` is set."""
         return [
             threading.Thread(target=target, args=(stop,), name=name, daemon=True)
             for name, target in (

@@ -34,7 +34,6 @@ def backend() -> EngineBackend:
         metrics=LlamacppMetrics(),
         fabric=FabricLifecycle(),
         launcher=None,
-        # One server process serves both roles, so the router alone holds each engine's role.
         role_switch=RouterRoleSwitch(),
         icon=resources.files(__name__).joinpath("icon.png").read_bytes(),
         direct=_direct,

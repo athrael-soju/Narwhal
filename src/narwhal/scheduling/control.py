@@ -12,28 +12,21 @@ log = logging.getLogger("narwhal.scheduler")
 
 @dataclass
 class Flip:
-    """Role change with the work resident at actuation time."""
-
     at: float
     iid: str
     to: Role
     by: str
     prefill_inflight: int
     decode_inflight: int
-    # Drain time ends when work from the previous role has left.
     drained_s: float | None = None
     resident_ids: frozenset[str] = field(default_factory=frozenset)
 
 
 @dataclass
 class SLO:
-    """Latency targets used by placement and control."""
-
     ttft_s: float
     tpot_s: float
-    # Time the router adds before a request reaches its prefill engine.
     router_overhead_s: float = 0.0
-    # `configured` for fleet-set targets, `derived` for those `fleet-limits` derived.
     origin: str = "configured"
 
     def __post_init__(self) -> None:
@@ -45,18 +38,12 @@ class SLO:
 
 @dataclass
 class Thresholds:
-    """Pool-load and timing thresholds for role changes."""
-
-    # Pool loads; 1.0 is at target.
     expand: float = 1.0
     shrink: float = 0.5
-    # Applies to P-to-D changes only.
     cooldown_s: float = 10.0
     sustained_intervals: int = 3
     dwell_s: float = 0.0
-    # Sustained decode pressure may bypass cooldown while prefill stays below shrink; zero disables.
     panic_ratio: float = 0.0
-    # Maximum resident decode streams on a decode-to-prefill donor. Zero disables the guard.
     flip_resident_guard: int = 0
 
     def __post_init__(self) -> None:
@@ -67,8 +54,6 @@ class Thresholds:
 
 
 class PrefillFloor:
-    """Track breach edges only after the configured prefill floor was first met."""
-
     def __init__(
         self,
         clock: Callable[[], float],
@@ -90,7 +75,6 @@ class PrefillFloor:
         self._met = live() >= minimum
 
     def refresh(self) -> None:
-        """Update prefill-floor breach accounting and emit edge events."""
         now = self._clock()
         below = self.prefill_live() < self.minimum
         if not below:
@@ -132,7 +116,6 @@ class PrefillFloor:
                 )
 
     def snapshot(self) -> dict:
-        """Return the `below_floor` state exposed by `/narwhal/state`."""
         return {
             "active": self._breach_since is not None,
             "live_prefill": self.prefill_live(),

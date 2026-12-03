@@ -1,13 +1,3 @@
-"""Write the Prometheus Operator schemas `make chart-check` checks the chart's monitors against.
-
-`python tools/maintenance/operator_schemas.py <directory>` downloads the CRDs of the pinned
-Prometheus Operator release and checks them against the SHA-256 pinned here. It writes each
-CRD version's schema as kubeconform reads it, to `<directory>/<group>/<kind>_<version>.json`.
-A download already in the directory is kept only while its SHA-256 equals the pinned one.
-
-The schemas refuse a field the CRD does not name, as the API server prunes or refuses it.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -23,6 +13,23 @@ from typing import Any
 
 import yaml
 
+DESCRIPTION = (
+    "Write the Prometheus Operator schemas `make chart-check` checks the chart's "
+    "monitors against.\n"
+    "\n"
+    "`python tools/maintenance/operator_schemas.py <directory>` downloads the CRDs of "
+    "the pinned\n"
+    "Prometheus Operator release and checks them against the SHA-256 pinned here. It "
+    "writes each\n"
+    "CRD version's schema as kubeconform reads it, to "
+    "`<directory>/<group>/<kind>_<version>.json`.\n"
+    "A download already in the directory is kept only while its SHA-256 equals the "
+    "pinned one.\n"
+    "\n"
+    "The schemas refuse a field the CRD does not name, as the API server prunes or "
+    "refuses it.\n"
+)
+
 VERSION = "v0.95.2"
 URL = (
     "https://github.com/prometheus-operator/prometheus-operator/releases/download/"
@@ -33,7 +40,7 @@ BUNDLE = f"prometheus-operator-{VERSION}-crds.yaml"
 
 
 class Loader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):  # type: ignore[misc]
-    """YAML 1.1 reads a bare `=`, an enum value of the CRDs, as its value tag. It is a string."""
+    pass
 
 
 Loader.add_constructor("tag:yaml.org,2002:value", yaml.SafeLoader.construct_yaml_str)
@@ -44,7 +51,6 @@ def sha256(data: bytes) -> str:
 
 
 def strict(schema: Any) -> Any:
-    """Return `schema` with every object that lists its properties closed to others."""
     if isinstance(schema, list):
         return [strict(item) for item in schema]
     if not isinstance(schema, dict):
@@ -60,7 +66,6 @@ def strict(schema: Any) -> Any:
 
 
 def schemas(documents: Iterable[Any]) -> dict[str, dict]:
-    """Return each served version's schema of the CRDs among `documents`."""
     found = {}
     for document in documents:
         if not isinstance(document, dict) or document.get("kind") != "CustomResourceDefinition":
@@ -76,7 +81,6 @@ def schemas(documents: Iterable[Any]) -> dict[str, dict]:
 
 
 def bundle(directory: Path) -> bytes:
-    """Return the pinned CRDs, read from the directory or downloaded."""
     path = directory / BUNDLE
     if path.is_file() and not path.is_symlink():
         data = path.read_bytes()
@@ -99,7 +103,6 @@ def write(path: Path, data: bytes) -> None:
 
 
 def install(directory: Path) -> list[Path]:
-    """Write the pinned release's schemas under `directory`, and return their paths."""
     documents = yaml.load_all(bundle(directory), Loader=Loader)
     written = []
     for name, schema in sorted(schemas(documents).items()):
@@ -110,7 +113,7 @@ def install(directory: Path) -> list[Path]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("directory", type=Path, help="directory for the schemas")
     args = parser.parse_args()
     written = install(args.directory)

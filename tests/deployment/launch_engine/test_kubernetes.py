@@ -1,5 +1,3 @@
-"""Test Kubernetes plans, engine pods and pod record checks."""
-
 from __future__ import annotations
 
 import json
@@ -15,12 +13,10 @@ from .conftest import ENGINE_IMAGE, HCA, NODE, POD_UID, container_command
 
 
 def manifests(run):
-    """Read the kubernetes.json of a launch directory."""
     return json.loads((run / MANIFESTS).read_text())
 
 
 def containers(run):
-    """Return the engine pod containers, by name."""
     spec = manifests(run)["podSpec"]
     return {c["name"]: c for c in spec["initContainers"] + spec["containers"]}
 
@@ -245,7 +241,6 @@ def test_check_accepts_the_same_records_again(prepared_kubernetes, pod_steps):
 
 
 def rewrite(path, **fields):
-    """Rewrite a pod record with changed fields."""
     record = json.loads(path.read_text())
     record.update(fields)
     record = {key: value for key, value in record.items() if value is not None}

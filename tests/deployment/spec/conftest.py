@@ -1,5 +1,3 @@
-"""Fixtures for the spec tests."""
-
 from __future__ import annotations
 
 import copy
@@ -19,19 +17,16 @@ Document = dict[str, Any]
 
 
 def digest(seed: str) -> str:
-    """Build the `sha256:<hex>` digest of `seed`."""
     return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
 
 
 def image(name: str) -> release_manifest.Image:
-    """Build a linux/amd64 manifest image entry for `name`."""
     pinned = digest(name)
     platform = release_manifest.Platform(digest(name + "-manifest"), digest(name + "-id"))
     return release_manifest.Image(f"example.org/{name}@{pinned}", pinned, {"linux/amd64": platform})
 
 
 def manifest(version: str = narwhal.__version__) -> release_manifest.Manifest:
-    """Build the release manifest of `version` with every image and two engines."""
     chart = release_manifest.Chart(f"oci://example.org/charts/narwhal:{version}", digest("chart"))
     return release_manifest.Manifest(
         version,
@@ -42,7 +37,6 @@ def manifest(version: str = narwhal.__version__) -> release_manifest.Manifest:
 
 
 def edited(document: Mapping[str, Any], settings: Mapping[str, object]) -> Document:
-    """Copy `document` with dotted keys set and None keys removed."""
     found = copy.deepcopy(dict(document))
     for dotted, value in settings.items():
         *parents, key = dotted.split(".")
@@ -61,25 +55,21 @@ def edited(document: Mapping[str, Any], settings: Mapping[str, object]) -> Docum
 
 @pytest.fixture
 def edit() -> Callable[[Mapping[str, Any], Mapping[str, object]], Document]:
-    """Copy a document with dotted key settings."""
     return edited
 
 
 @pytest.fixture
 def release() -> release_manifest.Manifest:
-    """Release manifest of the installed Narwhal."""
     return manifest()
 
 
 @pytest.fixture
 def release_of() -> Callable[[str], release_manifest.Manifest]:
-    """Build the release manifest of a version."""
     return manifest
 
 
 @pytest.fixture
 def manifest_file(tmp_path: Path, release: release_manifest.Manifest) -> Path:
-    """Release manifest file of the installed Narwhal."""
     path = tmp_path / release_manifest.FILE_NAME
     path.write_bytes(release.encode())
     return path
@@ -87,7 +77,6 @@ def manifest_file(tmp_path: Path, release: release_manifest.Manifest) -> Path:
 
 @pytest.fixture
 def known_hosts(tmp_path: Path) -> Path:
-    """Known-hosts file for the SSH runner."""
     path = tmp_path / "known_hosts"
     path.write_text("host-a ssh-ed25519 AAAA\n")
     return path
@@ -95,7 +84,6 @@ def known_hosts(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def write_secrets(tmp_path: Path) -> Callable[..., Path]:
-    """Write a secrets file at mode 0600 or the given mode."""
 
     def write(secrets: object, mode: int = 0o600, name: str = "secrets.yaml") -> Path:
         path = tmp_path / name
@@ -108,7 +96,6 @@ def write_secrets(tmp_path: Path) -> Callable[..., Path]:
 
 @pytest.fixture
 def secrets_file(write_secrets: Callable[..., Path]) -> Path:
-    """Secrets file with a router token."""
     return write_secrets({"routerToken": "r" * 64})
 
 
@@ -116,7 +103,6 @@ def secrets_file(write_secrets: Callable[..., Path]) -> Path:
 def ssh_fleet(
     release: release_manifest.Manifest, secrets_file: Path, known_hosts: Path
 ) -> Document:
-    """SSH fleet document with two engine hosts and one router."""
     return {
         "apiVersion": API_VERSION,
         "kind": KIND,
@@ -147,7 +133,6 @@ def ssh_fleet(
 
 @pytest.fixture
 def kubernetes_fleet() -> Document:
-    """Kubernetes fleet document with a model claim."""
     return {
         "apiVersion": API_VERSION,
         "kind": KIND,
@@ -163,7 +148,6 @@ def kubernetes_fleet() -> Document:
 
 @pytest.fixture
 def write_yaml(tmp_path: Path) -> Callable[[object], Path]:
-    """Write a document, text or bytes to a new fleet file."""
     count = iter(range(1_000_000))
 
     def write(document: object) -> Path:
@@ -186,7 +170,6 @@ def observed(
     fabric: str = "",
     model: dict[str, Any] | None = None,
 ) -> Document:
-    """Build a host inspection with GPUs, eth0 and an optional HCA on ib0."""
     interfaces = [{"ifname": "eth0", "addr_info": [{"local": address, "scope": "global"}]}]
     found: Document = {
         "hostname": address,
@@ -217,5 +200,4 @@ def observed(
 
 @pytest.fixture
 def observation() -> Callable[..., Document]:
-    """Build a host inspection."""
     return observed

@@ -1,5 +1,3 @@
-"""Test the workstation side of a Kubernetes deploy."""
-
 from __future__ import annotations
 
 import copy
@@ -71,7 +69,6 @@ def test_prepare_admits_the_fleets_own_model_volume_source(fleet_document, volum
 
 
 def managed(manager: str, operation: str, fields: dict, **extra) -> dict:
-    """Build a managedFields entry."""
     return {"manager": manager, "operation": operation, "fieldsV1": fields, **extra}
 
 
@@ -148,7 +145,6 @@ def test_failure_of_finds_nothing_without_a_run_record(run_dir):
 
 
 def follow_fleet(fleet_document: dict, *conditions: dict, **status) -> dict:
-    """Build the live fleet with conditions."""
     return stored(fleet_document, conditions=list(conditions), **status)
 
 
@@ -249,7 +245,6 @@ def test_check_target_refuses_a_run_directory_of_another_target(session, run_dir
 
 @pytest.fixture
 def controller_run(tmp_path):
-    """Write a controller run directory with one discover attempt."""
     root = tmp_path / "controller"
     (root / ATTEMPT).mkdir(parents=True)
     write_record(root)
@@ -258,7 +253,6 @@ def controller_run(tmp_path):
 
 
 def serve_export(kubectl, fleet_document: dict, log: str, **answer) -> None:
-    """Answer each export request with an export Job that logged `log`."""
     data = log.encode()
     kubectl.fleet = follow_fleet(fleet_document, stages={"discover": {"passed": 1}})
     owner = {"kind": "Job", "uid": "job-uid", "controller": True}
@@ -349,7 +343,6 @@ def test_export_of_a_fleet_with_no_stage_copies_nothing(session, kubectl, fleet_
 
 
 def serve_fleet_request(kubectl, fleet_document: dict, **answer) -> None:
-    """Answer each fleet request with `answer`."""
     kubectl.fleet = follow_fleet(fleet_document)
 
     def reply(annotations: dict) -> None:

@@ -1,5 +1,3 @@
-"""Test the role switchers and the restore of engine roles."""
-
 from __future__ import annotations
 
 import httpx
@@ -19,8 +17,6 @@ P, D = "http://p:8000", "http://d:8000"
 
 
 class HeldRoles(EngineHeldRoles):
-    """Hold engine roles in memory, log each switch and fail `broken` engines."""
-
     def __init__(self, roles: dict[str, Role] | None = None, broken: tuple[str, ...] = ()):
         super().__init__()
         self.roles = dict(roles or {})

@@ -44,7 +44,6 @@ from ..pipeline import stages
 
 
 def process_identity(pid: int) -> dict[str, int | str]:
-    """Return the pid, boot ID and start ticks of a live process group leader."""
     boot_id = processes.boot_id()
     found = processes.stat(pid)
     if not found.running or os.getpgid(pid) != pid:
@@ -66,7 +65,6 @@ def native_identity(run: Path, plan: dict, pid: int | str) -> EngineIdentity:
 
 
 def owns_process(identity: dict) -> bool:
-    """Return whether the leader that `identity` records is still alive as that leader."""
     try:
         return process_identity(identity["pid"]) == identity
     except (FileNotFoundError, ProcessLookupError, ValueError):
@@ -74,7 +72,6 @@ def owns_process(identity: dict) -> bool:
 
 
 def group_members(identity: dict) -> dict[int, int]:
-    """Return the live members of the recorded leader's session, by pid and start ticks."""
     if processes.boot_id() != identity["boot_id"]:
         return {}
     leader = identity["pid"]
@@ -103,7 +100,6 @@ def _signal_members(members: dict[int, int], sig: signal.Signals) -> None:
         except ProcessLookupError:
             continue
         try:
-            # A pidfd targets this process even if its numeric PID is reused later.
             if processes.stat(pid).start_ticks == started:
                 signal.pidfd_send_signal(descriptor, sig)
         except (FileNotFoundError, ProcessLookupError):
@@ -209,7 +205,6 @@ def _wait_ready(run: Path, plan: dict, identity: dict, seconds: int) -> None:
 
 
 def terminate(identity: dict, grace_seconds: float = 10.0) -> None:
-    """Stop the recorded group with SIGTERM, then SIGKILL, refusing a changed leader."""
     members = group_members(identity)
     if not owns_process(identity):
         detail = (
@@ -223,7 +218,6 @@ def terminate(identity: dict, grace_seconds: float = 10.0) -> None:
     deadline = time.monotonic() + grace_seconds
     escalated = False
     while members := group_members(identity):
-        # A surviving recorded member anchors this group through leader exit.
         if not any(members.get(pid) == started for pid, started in owned.items()):
             raise ValueError(
                 f"group ownership expired; surviving group PIDs {sorted(members)} "
@@ -256,7 +250,6 @@ STARTUP_RECORDS = ("shared-start.json", "native-start.json", "container.id", "na
 
 
 def own_gpu(run: Path, plan: dict) -> str:
-    """Return the one GPU UUID that a plan's CUDA_VISIBLE_DEVICES selects."""
     selected = read_env(run / "engine.env").get("CUDA_VISIBLE_DEVICES", "")
     if not re.fullmatch(r"GPU-[0-9A-Za-z-]+", selected):
         raise ValueError(
@@ -280,7 +273,6 @@ def _memory_fraction(plan: dict) -> Decimal:
 
 
 def validate_native_runs(runs: list[Path]) -> list[tuple[Path, dict]]:
-    """Check one to eight native plans that each start an engine on a GPU of its own."""
     if not 1 <= len(runs) <= 8 or len(set(runs)) != len(runs):
         raise ValueError("native start requires one to eight distinct launch directories")
     selected = [(run, load(run)) for run in runs]
@@ -302,7 +294,6 @@ def validate_native_runs(runs: list[Path]) -> list[tuple[Path, dict]]:
 
 
 def start_shared(runs: list[Path], ready_seconds: int = READY_SECONDS) -> None:
-    """Start two to eight checked plans on the GPU their shared_device names."""
     if ready_seconds < 1:
         raise ValueError("ready_seconds must be positive")
     selected = validate_shared_runs(runs, backend="native")
@@ -311,7 +302,6 @@ def start_shared(runs: list[Path], ready_seconds: int = READY_SECONDS) -> None:
 
 
 def start_each(runs: list[Path], ready_seconds: int = READY_SECONDS) -> None:
-    """Start one to eight checked plans, each on the GPU its CUDA_VISIBLE_DEVICES names."""
     if ready_seconds < 1:
         raise ValueError("ready_seconds must be positive")
     selected = validate_native_runs(runs)

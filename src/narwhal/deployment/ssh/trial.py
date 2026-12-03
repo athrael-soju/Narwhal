@@ -1,5 +1,3 @@
-"""The capacity trial of `narwhal deploy run --trial`: its definition and series checks."""
-
 from __future__ import annotations
 
 import hashlib
@@ -39,8 +37,6 @@ _REQUIRED = (
 
 @dataclass(frozen=True)
 class Definition:
-    """One capacity trial: the workload, its offered rates in order, and each rate's limits."""
-
     input_tokens: int
     output_tokens: int
     seed: int
@@ -68,7 +64,6 @@ def _positive(value: Any) -> bool:
 
 
 def problems(document: Any) -> list[str]:
-    """Return every problem of a trial definition, each naming its field. None for a valid one."""
     try:
         validate_document(document, TRIAL)
     except ContractVersionError as error:
@@ -106,8 +101,6 @@ def problems(document: Any) -> list[str]:
 
 @dataclass(frozen=True)
 class Snapshot:
-    """The bytes of a `--trial` file, read once."""
-
     path: Path
     data: bytes
 
@@ -117,7 +110,6 @@ class Snapshot:
 
 
 def snapshot(path: Path) -> Snapshot:
-    """Read the regular file at `path`, without following a symbolic link in its last component."""
     try:
         regular_file_digest(path)
         return Snapshot(path, path.read_bytes())
@@ -126,10 +118,6 @@ def snapshot(path: Path) -> Snapshot:
 
 
 def load(path: Path | Snapshot) -> Definition:
-    """Read and check the trial definition at `path`, or in a snapshot of it.
-
-    Raise ValueError naming every problem.
-    """
     taken = path if isinstance(path, Snapshot) else snapshot(path)
     try:
         document = json.loads(taken.data)
@@ -143,12 +131,10 @@ def load(path: Path | Snapshot) -> Definition:
 
 
 def rate_name(rate: float) -> str:
-    """Return the directory name of one offered rate, such as `rate-0.5`."""
     return f"rate-{rate:g}"
 
 
 def caching_problems(checked: Mapping[str, Mapping[str, Any]]) -> list[str]:
-    """Return the engines whose `checked.json` does not show prefix caching off."""
     found = []
     for role, record in sorted(checked.items()):
         value = record.get("prefix_caching")
@@ -162,7 +148,6 @@ def caching_problems(checked: Mapping[str, Mapping[str, Any]]) -> list[str]:
 
 
 def domain_problems(definition: Definition, rows: Sequence[Mapping[str, Any]]) -> list[str]:
-    """Where the workload leaves the measured domain of an engine's profile."""
     if not rows:
         return ["the profile store holds no profiles"]
     found = []
@@ -189,19 +174,16 @@ def domain_problems(definition: Definition, rows: Sequence[Mapping[str, Any]]) -
     return found
 
 
-# Unix sockets in a private directory, so no other workstation user can take their place.
 LOCAL_ORIGIN = "http://localhost"
 
 
 def unix_client(socket: Path, timeout: float) -> httpx.Client:
-    """Return an HTTP client whose every request goes through the Unix socket at `socket`."""
     return httpx.Client(
         transport=httpx.HTTPTransport(uds=str(socket)), timeout=timeout, trust_env=False
     )
 
 
 def router_sample(client: httpx.Client, origin: str) -> dict[str, Any]:
-    """Return one router's state, metrics and state again."""
     item: dict[str, Any] = {
         "at": datetime.now(UTC).isoformat(),
         "monotonic": time.monotonic(),
@@ -229,16 +211,11 @@ def router_sample(client: httpx.Client, origin: str) -> dict[str, Any]:
 
 
 def sample_router(socket: Path, router: str) -> dict[str, Any]:
-    """Return `router_sample` of the router forwarded to `socket`, recorded under its name."""
     with unix_client(socket, 10) as client:
         return {**router_sample(client, LOCAL_ORIGIN), "router": router}
 
 
 def control(samples: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any] | None, str]:
-    """Return the router that held the lease across one round of samples.
-
-    A router without `ha`, such as a single router without fencing, is active at epoch 0.
-    """
     held = []
     for sample in samples:
         name = str(sample.get("router"))
@@ -262,7 +239,6 @@ def control(samples: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any] | None
 
 
 def control_problem(before: Mapping[str, Any], after: Mapping[str, Any]) -> str:
-    """Return why the fleet's control moved between two rounds, or an empty string."""
     if before["router"] != after["router"]:
         return (
             f"control moved from {before['router']} at epoch {before['epoch']} to "
@@ -280,7 +256,6 @@ Query = Callable[[str], list[dict[str, Any]]]
 
 
 def prometheus(origin: str, client: httpx.Client) -> Query:
-    """Return a `Query` against the Prometheus HTTP API at `origin` through `client`."""
 
     def query(expression: str) -> list[dict[str, Any]]:
         response = client.get(origin + "/api/v1/query", params={"query": expression})
@@ -295,13 +270,11 @@ def prometheus(origin: str, client: httpx.Client) -> Query:
 
 @contextmanager
 def prometheus_at(socket: Path) -> Iterator[Query]:
-    """Yield a `Query` against the Prometheus forwarded to `socket`."""
     with unix_client(socket, 30) as client:
         yield prometheus(LOCAL_ORIGIN, client)
 
 
 def prometheus_started(socket: Path) -> float:
-    """Return the seconds since the epoch at which the Prometheus forwarded to `socket` started."""
     with unix_client(socket, 30) as client:
         response = client.get(LOCAL_ORIGIN + "/api/v1/status/runtimeinfo")
         response.raise_for_status()
@@ -314,11 +287,6 @@ def prometheus_started(socket: Path) -> float:
 
 @dataclass(frozen=True)
 class Series:
-    """One series check: a query whose every sample is 1 when the series holds.
-
-    `per` names the label whose values must each appear; without it, one fleet-wide sample.
-    """
-
     name: str
     meaning: str
     expression: str
@@ -350,7 +318,6 @@ SERIES = (
     ),
     Series("token", "the engines computed prompt tokens", "sum(<<prompt_tokens>>) > bool 0"),
     Series("token", "the engines generated output tokens", "sum(<<output_tokens>>) > bool 0"),
-    # An engine may change pool during the trial, so its scrapes count across both roles.
     Series(
         "role",
         "the controlling router reported every engine in a pool at every scrape of the trial",
@@ -359,7 +326,6 @@ SERIES = (
         "and on (instance) @controlling)",
         "iid",
     ),
-    # A pool's load reads 0 at a low rate, so the check asks only that it was reported.
     Series(
         "pool-load",
         "the controlling router reported the prefill and decode pool loads at every scrape of "
@@ -369,14 +335,12 @@ SERIES = (
         "role",
     ),
 )
-# The stack's Prometheus scrape interval, from its prometheus.yml.
 SCRAPE_INTERVAL_S = 5
 FIRST_SCRAPES_S = 2 * SCRAPE_INTERVAL_S
 POOLS = ("prefill", "decode")
 
 
 def _engine_series(name: str, selector: str, window: str, routers: str) -> str:
-    """Return every engine backend's dashboard query for `name`, joined with `or`."""
     queries = []
     for backend in backend_names():
         metrics = load_backend(backend).metrics
@@ -397,15 +361,10 @@ def _engine_series(name: str, selector: str, window: str, routers: str) -> str:
 
 
 def scrapes(window_s: int, scrape_s: int = SCRAPE_INTERVAL_S) -> int:
-    """Return the fewest samples a series scraped every `scrape_s` seconds holds in `window_s`.
-
-    That is one less than the scrapes the window spans.
-    """
     return max(1, window_s // scrape_s - 1)
 
 
 def expression(series: Series, fleet: str, window_s: int, scrape_s: int = SCRAPE_INTERVAL_S) -> str:
-    """Return the query of one check for `fleet` over the last `window_s` seconds."""
     scope = f'fleet="{fleet}"'
     window = f"{window_s}s"
     text = series.expression.replace("@controlling", _CONTROLLING)
@@ -428,7 +387,6 @@ def check_series(
     iids: Sequence[str],
     scrape_s: int = SCRAPE_INTERVAL_S,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Run every series check."""
     rows = []
     found = []
     for series in SERIES:

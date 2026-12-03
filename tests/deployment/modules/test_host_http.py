@@ -1,5 +1,3 @@
-"""Test the HTTP checks made by `host_http` on a host."""
-
 from __future__ import annotations
 
 import json
@@ -20,8 +18,6 @@ TOKEN = "ab" * 32
 
 
 class Clock:
-    """Fake monotonic clock, advanced by each sleep."""
-
     def __init__(self) -> None:
         self.now = 0.0
 
@@ -31,7 +27,6 @@ class Clock:
 
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
-    """Install a Clock as `time.monotonic` and `time.sleep`."""
     found = Clock()
     monkeypatch.setattr(time, "monotonic", lambda: found.now)
     monkeypatch.setattr(time, "sleep", found.sleep)
@@ -104,7 +99,6 @@ def test_responses_of_a_load_balancer_keep_the_serving_routes(web, capsys):
 
 
 def scrape(count: float, ttft: float, upstream: float, waits: float) -> list[exposition.Sample]:
-    """Parse router samples for `overhead_terms`."""
     return exposition.parse(
         f"narwhal_ttft_seconds_count {count}\n"
         f"narwhal_ttft_seconds_sum {ttft}\n"
@@ -127,8 +121,6 @@ def test_overhead_terms_refuse_counters_that_went_back():
 
 
 class Router:
-    """Fake router counting each completion in its metrics."""
-
     def __init__(self, ttft: float, status: int = 200, counts: bool = True) -> None:
         self.ttft, self.status, self.counts = ttft, status, counts
         self.requests = 0
@@ -171,7 +163,6 @@ def test_overhead_reports_the_median_window_against_the_limit(web, capsys, route
 
 
 def lease(body: dict, status: int = 200, signed: bool = True):
-    """Build a witness lease route, signed with TOKEN when `signed`."""
     data = json.dumps(body).encode()
 
     def answer(url: str, headers: dict) -> Answer:

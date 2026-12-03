@@ -1,8 +1,3 @@
-"""`python -m narwhal.deployment.kubernetes_controller`: the fleet controller's process.
-
-Released images and the chart start the controller by this module's path.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -35,14 +30,12 @@ POD_NAME_ENV = "NARWHAL_POD_NAME"
 
 
 def _exit_now(signum: int, _frame: object) -> None:
-    # The next Lease holder adopts every running Job, so this process touches none.
     log.info("signal %d: stopping without touching any Job", signum)
     logging.shutdown()
     os._exit(0)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the controller until a signal ends the process."""
     parser = argparse.ArgumentParser(
         prog="python -m narwhal.deployment.kubernetes_controller",
         description="Run the stage graph for the namespace's NarwhalFleet.",
@@ -51,7 +44,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--state", type=Path, default=STATE)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-    # httpx2 and httpx log each request at INFO, every poll of a running Job; warnings stay.
     for name in ("httpx", "httpx2"):
         logging.getLogger(name).setLevel(logging.WARNING)
     settings = Settings.load(args.settings).backed_by(read_state_exports(args.state))
@@ -72,7 +64,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         LEASE_SECONDS,
         safety_margin_s=LEASE_SECONDS - RENEW_DEADLINE_SECONDS,
     )
-    # Reads wait the client's default; writes wait less, so each lands inside the Lease.
     client = fenced_client(connection, lease, timeout_s=10.0, lost=lambda: os._exit(1))
     writer = fenced_client(
         connection, lease, timeout_s=WRITE_TIMEOUT_SECONDS, lost=lambda: os._exit(1)

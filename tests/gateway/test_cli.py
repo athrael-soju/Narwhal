@@ -1,5 +1,3 @@
-"""Test the arguments of the endpoint picker command."""
-
 from __future__ import annotations
 
 import pytest

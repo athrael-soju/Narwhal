@@ -1,5 +1,3 @@
-"""Test the release manifest, chart package and registry commands."""
-
 from __future__ import annotations
 
 import hashlib
@@ -30,26 +28,22 @@ INSPECT = ["docker", "buildx", "imagetools", "inspect"]
 
 
 def digest(seed: object) -> str:
-    """Build a distinct sha256 digest for `seed`."""
     return "sha256:" + hashlib.sha256(str(seed).encode()).hexdigest()
 
 
 def image(repository: str) -> Image:
-    """Build a one-platform manifest image of `repository`."""
     found = digest(repository)
     return Image(f"{repository}@{found}", found, {"linux/amd64": Platform(digest(1), digest(2))})
 
 
 @pytest.fixture
 def manifest() -> Manifest:
-    """Build a manifest at the chart version for every image and engine."""
     engines = {name: image(f"example/{name}") for name in release_manifest.tested_engines()}
     return Manifest(VERSION, {name: image(f"ghcr.io/x/{name}") for name in IMAGES}, {}, engines)
 
 
 @pytest.fixture
 def chart_package(tmp_path, manifest):
-    """Package the chart with the manifest images and `files` replaced."""
 
     def write(files: dict[str, str] | None = None) -> Path:
         staged = tmp_path / "staged" / "narwhal"
@@ -122,7 +116,6 @@ def test_verify_refuses_a_directory_without_the_package(manifest, tmp_path):
 
 
 def helm_package(process) -> None:
-    """Archive the staged chart as `helm package` does."""
     destination = process.args[process.args.index("--destination") + 1]
     with tarfile.open(f"{destination}/narwhal-{VERSION}.tgz", "w:gz") as stream:
         stream.add(process.args[2], "narwhal")
@@ -186,7 +179,6 @@ def test_image_digest_returns_the_single_digest_of_the_repository(fp, digests, e
 
 @pytest.fixture
 def registry(fp):
-    """Answer the manifest and image inspections of a tag."""
 
     def answer(manifest: str, image: object = None, returncode: int = 0, stderr: str = "") -> None:
         fp.register(
@@ -232,7 +224,6 @@ def test_published_refuses_an_unreadable_tag(registry, answer, match):
 
 
 def labelled(revision: str) -> dict:
-    """Build an image config labelled with `revision`."""
     return {"config": {"Labels": {release_artifacts.REVISION: revision}}}
 
 
@@ -276,7 +267,6 @@ def test_registry_fetch_refuses_a_document_other_than_an_object(fp):
 
 
 def single(reference: str, config: bool) -> dict:
-    """Answer each reference as a one-platform linux/arm64/v8 image."""
     if config:
         return {"os": "linux", "architecture": "arm64", "variant": "v8"}
     return {
@@ -373,7 +363,6 @@ def test_push_chart_refuses_a_bad_remote_or_output(fp, tmp_path, remote, output,
 
 @pytest.fixture
 def pushed():
-    """Build one consistent release: version, manifest, images, charts and tags."""
     built = {name: f"ghcr.io/x/{name}@{digest(name)}" for name in release_manifest.BUILT}
     charts = {"narwhal": f"ghcr.io/x/charts/narwhal@{digest('chart')}"}
     chart = f"oci://ghcr.io/x/charts/narwhal:1.2.3@{digest('chart')}"

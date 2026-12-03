@@ -1,5 +1,3 @@
-"""Test the router lease on a Kubernetes Lease."""
-
 from __future__ import annotations
 
 import copy
@@ -22,8 +20,6 @@ MARGIN = 1.0
 
 
 class Leases:
-    """Store Leases in memory and reject stale resourceVersions."""
-
     def __init__(self) -> None:
         self.objects: dict[str, dict] = {}
         self.errors: list[Exception] = []
@@ -72,20 +68,17 @@ class Leases:
         return written
 
     def touch(self, **spec) -> None:
-        """Write a new Lease version with `spec` merged in."""
         lease = self.objects[NAME]
         self._store({**lease, "spec": {**lease["spec"], **spec}})
 
 
 @pytest.fixture
 def leases() -> Leases:
-    """Empty Lease store."""
     return Leases()
 
 
 @pytest.fixture
 def make_kubernetes_lease(leases, clock, wall):
-    """Build Kubernetes leases on the manual clocks."""
 
     def make(holder="router-a:1", ttl=TTL) -> KubernetesLease:
         return KubernetesLease(

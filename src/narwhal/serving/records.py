@@ -1,5 +1,3 @@
-"""Engine request headers, overload rejections and predictive refusal responses."""
-
 from __future__ import annotations
 
 import logging
@@ -20,17 +18,14 @@ if TYPE_CHECKING:
     from .router.routing import NarwhalRouter
 
 NOT_CONTROLLING = "this router does not control the fleet"
-# The OpenAPI entry of a fleet-state read's refusal.
 CONTROLLED_READ: dict[int | str, dict[str, Any]] = {503: {"description": NOT_CONTROLLING}}
 
-# Decode admission checks in the order the router applies them.
 DECODE_CHECKS = ("slot_wait", "kv_capacity", "tpot")
 
 log = logging.getLogger("narwhal.request_records")
 
 
 def forward_headers(headers: dict[str, str]) -> dict[str, str]:
-    """Forward client correlation while engine credentials stay deployment-owned."""
     request_id = next(
         (value for name, value in headers.items() if name.lower() == "x-request-id"), None
     )
@@ -38,7 +33,6 @@ def forward_headers(headers: dict[str, str]) -> dict[str, str]:
 
 
 def overloaded_response(state: RequestLifecycle, message: str, *, reason: str) -> JSONResponse:
-    """Record a capacity rejection and return its 429 response."""
     state.finish(
         "rejected", error=message, status=429, reason=reason, error_type="server_overloaded_error"
     )
@@ -48,11 +42,6 @@ def overloaded_response(state: RequestLifecycle, message: str, *, reason: str) -
 def deadline_response(
     state: RequestLifecycle, *, headers: dict[str, str] | None = None
 ) -> JSONResponse:
-    """Record and return the 504 of an original deadline that expires before response headers.
-
-    Ingress and every router wait answer the deadline with this one body, so the journal row
-    repeats the body the client receives whichever deadline timer fires first.
-    """
     state.finish(
         "expired",
         error=DEADLINE_MESSAGE,
@@ -64,7 +53,6 @@ def deadline_response(
 
 
 def monitoring_degraded_reason(router: NarwhalRouter) -> str:
-    """Render the degraded streak's first failure as `stage class`, endpoint-free."""
     degraded = router.monitoring_degraded
     if not degraded:
         return ""
@@ -75,12 +63,6 @@ def monitoring_degraded_reason(router: NarwhalRouter) -> str:
 def not_ready_response(
     router: NarwhalRouter, state: RequestLifecycle | None, *, reason: str = ""
 ) -> JSONResponse:
-    """Record and return a retryable refusal while control or backends are unavailable.
-
-    `reason` names the hold that ended a waiting or prefilled request. The error code tells a
-    lease holder that is not ready (`not_ready`) from a standby or fenced router (`standby`),
-    and the body's `reason` names the hold, as `/ready` does.
-    """
     backend_unavailable = (
         not reason
         and control_ready(router)
@@ -117,18 +99,11 @@ def not_ready_response(
 
 
 class FleetNotControlled(Exception):
-    """A fleet-state read reached a router that does not hold the active lease."""
+    pass
 
 
 async def require_control(request: HTTPRequest) -> None:
-    """Refuse a fleet-state read unless this router controls the fleet.
-
-    A standby or fenced router holds the fleet file's state, or state from before it lost the
-    lease, so its answer would misdescribe the fleet.
-    """
     router = request.app.state.router
-    # A stopping router refuses, so the load balancer's fleet-state check takes it out of
-    # rotation before it stops listening.
     if router.stopping or not controls_fleet(router):
         raise FleetNotControlled
 
@@ -141,21 +116,11 @@ async def require_control_or_diagnostic(
         "control the fleet. Diagnostic bundles send it",
     ),
 ) -> None:
-    """Refuse a fleet-state read unless this router controls the fleet or the read is diagnostic.
-
-    A diagnostic read keeps a standby's or a fenced router's state as failure evidence.
-    """
     if not x_narwhal_diagnostic:
         await require_control(request)
 
 
 def control_lost_reason(router: NarwhalRouter) -> str:
-    """Name why the router does not control the fleet.
-
-    The failover block comes first, then `shutting down` on a router that has begun to stop,
-    then `shadowing` on a standby, then `lease expired`. `/ready`
-    can name another cause first, such as a whole-wave hold or degraded monitoring.
-    """
     return (
         router.failover_blocked
         or ("shutting down" if router.stopping else "")
@@ -164,7 +129,6 @@ def control_lost_reason(router: NarwhalRouter) -> str:
 
 
 async def not_controlling_response(request: HTTPRequest, exc: Exception) -> JSONResponse:
-    """Return the retryable 503 of a fleet-state read on a router without the lease."""
     return error_response(
         503,
         "standby",
@@ -176,7 +140,6 @@ async def not_controlling_response(request: HTTPRequest, exc: Exception) -> JSON
 
 
 def ttft_refusal_cause(router: NarwhalRouter, req: Request, priced_s: float) -> str:
-    """Name the TTFT check failure: unpriced aggregate prefill, the prompt alone, or queueing."""
     if math.isinf(priced_s):
         return "aggregate_unpriced"
     budget = router.scheduler.slo.ttft_s * (1.0 + router.cfg.admission_margin)
@@ -185,7 +148,6 @@ def ttft_refusal_cause(router: NarwhalRouter, req: Request, priced_s: float) -> 
 
 
 def refuse_request(state: RequestLifecycle, exc: PlacementRefused) -> JSONResponse:
-    """Record and explain a predictive refusal before engine dispatch."""
     router, req, rid = state.router, state.request, state.rid
     priced_s, cause = exc.predicted_s, exc.cause
     budget = router.scheduler.slo.ttft_s * (1.0 + router.cfg.admission_margin)
@@ -241,7 +203,6 @@ def refuse_request(state: RequestLifecycle, exc: PlacementRefused) -> JSONRespon
             f"cheapest placement prices TTFT at {priced_s:.2f}s against "
             f"the {budget:.2f}s budget; retry as the priced queue drains{caveat}"
         )
-        # The placement price without the time this request has already waited.
         price = state.admission_price or {}
         placement_s = (
             price["price_s"] - price["elapsed_s"]

@@ -12,7 +12,6 @@ if TYPE_CHECKING:
 
 
 def engine_row(e: EngineSpec) -> dict[str, Any]:
-    """Return one engine entry as the fleet file holds it."""
     return (
         {"iid": e.iid, "url": e.url, "role": e.role.value}
         | ({"pin": True} if e.pin else {})
@@ -22,7 +21,6 @@ def engine_row(e: EngineSpec) -> dict[str, Any]:
 
 
 def document(config: FleetConfig) -> dict[str, Any]:
-    """Return the fleet document, which holds credential references and never secret values."""
     out = {
         "model": config.model,
         "engines": [engine_row(e) for e in config.engines],

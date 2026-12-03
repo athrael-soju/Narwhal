@@ -1,5 +1,3 @@
-"""Test the checkpoint manifest and command."""
-
 from __future__ import annotations
 
 import io

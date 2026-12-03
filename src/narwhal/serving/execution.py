@@ -109,8 +109,6 @@ def _failed_leg(state: RequestLifecycle, inst: Instance, exc: Exception, *, deco
         return
     router = state.router
     reason = leg_failure_reason(exc)
-    # A retry skips an engine that did not answer, which may have lost its process.
-    # An engine that answered with an error may still serve the other leg.
     state.failed_engines["decode" if decode else "prefill"].add(inst.iid)
     if reason == "engine_dead":
         state.failed_engines["prefill"].add(inst.iid)
@@ -194,7 +192,6 @@ async def _place(
 
 
 def _seated_decode_engines(router: NarwhalRouter, request: Request, exclude: set[str]) -> set[str]:
-    """Return the decode engines that a decode leg skips."""
     pool = router.scheduler.live_instances(Role.DECODE, exclude=exclude)
     seats = {inst.iid: decode_seats(router, inst.iid) for inst in pool}
     full = {inst.iid for inst in pool if seats[inst.iid] and len(inst.decode) >= seats[inst.iid]}
@@ -246,7 +243,6 @@ def _check_ttft(state: RequestLifecycle, priced: float) -> None:
 def _decode_slot_check(
     state: RequestLifecycle, prefill: Instance, priced: float | None
 ) -> DecodeCheck:
-    """Check decode admission for a request priced at `priced` on `prefill`. Record the wait."""
     router, req = state.router, state.request
     own = (state.admission_price or {}).get("own_prefill_s")
     headroom = router.scheduler.slot_headroom.seconds(SLOT_HEADROOM_SHARE * router.cfg.slo.ttft_s)
@@ -268,7 +264,6 @@ def _decode_slot_check(
 
 
 def _note_slot_refusal(router: NarwhalRouter, req: Request) -> None:
-    """Record a slot-wait refusal and arm an early decode evaluation."""
     router.scheduler.slot_refusals.note(req)
     if router.controller.note_slot_refusal(at=router._clock()):
         router.control_wakeup.set()
@@ -355,7 +350,6 @@ async def _prepare_once(
     retry = state.attempts > 0
 
     def admit_prefill(prefill: Instance) -> None:
-        # Price before the claim, so the engine's resident queue excludes this request.
         priced = _price_admission(state, prefill)
         if router.cfg.admission == "predictive":
             if not retry:
@@ -387,7 +381,6 @@ async def _prepare_once(
         return leg
 
     if handoff.kv.concurrent:
-        # The decode leg must be listening before the prefill leg pushes its KV.
         decode = await _place(state, prefill=False, claim=state.reserve)
         state.begin_attempt()
         state.prefill_iid, state.decode_iid = prefill.iid, decode.iid
@@ -663,8 +656,6 @@ async def _decode_attempt(
                     if state.first_at is None:
                         if event.line.startswith("data:"):
                             metadata_bytes += len(frame.encode())
-                            # Prompt token IDs can exceed 64 KiB; buffered metadata counts against
-                            # max_response_bytes.
                             if (
                                 len(metadata) >= 64
                                 or metadata_bytes > router.cfg.serving.max_response_bytes
@@ -718,7 +709,6 @@ async def run_decode(
         while True:
             buffered: list[RelayBatch] = []
             size = 0
-            # A retry replaces `prepared` before this attempt's handoff is closed.
             handoff = prepared.handoff
             attempt = _decode_attempt(state, prepared, endpoint, body, headers)
             try:

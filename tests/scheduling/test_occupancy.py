@@ -1,5 +1,3 @@
-"""Tests for decode holds, slot waits and decode admission."""
-
 from __future__ import annotations
 
 import math
@@ -163,7 +161,6 @@ def test_decode_check_admits_a_request_on_an_idle_fleet(build, request_for):
 
 @pytest.fixture
 def busy(build, request_for):
-    """Builder for a PD scheduler with decode residents on d1."""
 
     def make(*residents: tuple[int, int], **profile_fields):
         scheduler = build("PD", profile_fields=profile_fields)

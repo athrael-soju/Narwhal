@@ -1,5 +1,3 @@
-"""Test engine drains, readmission, recovery, joins and leaves."""
-
 from __future__ import annotations
 
 import time
@@ -196,7 +194,6 @@ def test_check_readmission_refuses_an_engine_set_out_of_shape(router, engines, w
 
 @pytest.fixture
 def clocked_router(make_router, clock):
-    """Build a router on the manual monotonic clock."""
     return make_router(clock=clock)
 
 

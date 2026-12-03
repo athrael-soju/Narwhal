@@ -1,5 +1,3 @@
-"""Test the router view of resident prefix blocks."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -38,8 +36,6 @@ def change(sequence, stored=(), removed=(), cleared=False) -> dict:
 
 
 class Sidecar:
-    """Answer residency requests from a queue."""
-
     def __init__(self) -> None:
         self.answers: list[httpx.Response | Exception] = []
         self.paths: list[str] = []
@@ -54,25 +50,21 @@ class Sidecar:
 
 @pytest.fixture
 def sidecar() -> Sidecar:
-    """Build the fake sidecar of engine `e0`."""
     return Sidecar()
 
 
 @pytest.fixture
 def sidecar_client(sidecar):
-    """Build an HTTP client to the fake sidecar."""
     return httpx.AsyncClient(transport=httpx.MockTransport(sidecar))
 
 
 @pytest.fixture
 def spec() -> EngineSpec:
-    """Engine `e0` with an attestation sidecar."""
     return EngineSpec("e0", "http://e0:8000", attestation_url=f"{SIDECAR}/v1/attestation")
 
 
 @pytest.fixture
 def views(spec) -> ResidencySubscriptions:
-    """Build residency views of engine `e0`."""
     return ResidencySubscriptions([spec])
 
 

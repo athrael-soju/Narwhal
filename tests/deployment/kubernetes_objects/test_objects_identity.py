@@ -1,5 +1,3 @@
-"""Test the fleet owner, object metadata, generated Secrets and fleet settings."""
-
 from __future__ import annotations
 
 import base64
@@ -13,7 +11,6 @@ from .conftest import NARWHAL_IMAGE, UID
 
 
 def stored_fleet(**metadata: str) -> dict:
-    """Build a stored fleet with extra metadata."""
     return {
         "apiVersion": "narwhal-inference.com/v1alpha1",
         "kind": "NarwhalFleet",

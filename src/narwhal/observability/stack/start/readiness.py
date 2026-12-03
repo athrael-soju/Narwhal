@@ -1,5 +1,3 @@
-"""Wait for the launched services, their contracts and target collection."""
-
 from __future__ import annotations
 
 import json
@@ -21,8 +19,6 @@ DEFAULT_READY_TIMEOUT_S = 60.0
 
 
 class HttpGet(Protocol):
-    """Fetch one document and return its HTTP status and body."""
-
     def __call__(
         self, url: str, timeout_s: float, *, headers: Mapping[str, str] | None = None
     ) -> tuple[int, str]: ...
@@ -49,7 +45,6 @@ def _expressions(value: object) -> list[str]:
 
 
 def verify_dashboard_contract(document: dict[str, object]) -> None:
-    """Require a default router selection that produces populated panel queries."""
     metadata = document.get("metadata")
     spec = document.get("spec")
     if (
@@ -130,7 +125,6 @@ def _verify_grafana(
 
 
 def _verify_renderer(grafana: Service, get: HttpGet) -> None:
-    """Check that the image renderer answers its health check where Grafana sends renders."""
     url = Listener(grafana.listener.host, RENDERER_PORT).url + "/healthz"
     status, body = get(url, 2.0)
     if status != 200 or body.strip() != "OK":
@@ -142,10 +136,6 @@ def _verify_targets(
     contract: TargetContract,
     get: HttpGet,
 ) -> list[str]:
-    """Require the deployed target identities, scrape health and router readiness.
-
-    Return a warning for each router of a pair whose scrape fails while another router is ready.
-    """
     base = prometheus.listener.url
     status, body = get(f"{base}/api/v1/targets", 2.0)
     if status != 200:
@@ -221,7 +211,6 @@ def _verify_targets(
         instance = metric.get("instance") if isinstance(metric, dict) else None
         if isinstance(instance, str) and isinstance(value, list) and len(value) == 2:
             ready[instance] = value[1]
-    # Prometheus answers a target's last sample for 5 minutes, so only the answering routers count.
     ready = {instance: value for instance, value in ready.items() if instance in up}
     if sorted(ready) != sorted(up):
         raise StartupError(
@@ -238,7 +227,6 @@ def _verify_targets(
 
 
 def _refusal(body: str) -> str:
-    """Return `: <message> (<reason>)` for a router's error body, such as a standby's refusal."""
     try:
         error = json.loads(body)["error"]
         message, reason = error["message"], error.get("reason")
@@ -266,10 +254,6 @@ def wait_collection(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[str]:
-    """Wait for every configured target and the router metric contract.
-
-    Return the warning for each router of a pair that is down while the other serves.
-    """
     deadline = clock() + timeout_s
     last_error = "target collection is starting"
     while clock() < deadline:
@@ -297,7 +281,6 @@ def wait_ready(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Container]:
-    """Wait for the launched containers and their versioned HTTP contracts."""
     prometheus = next(service for service in services if service.name == "prometheus")
     prometheus_url = prometheus.listener.url
     launched: dict[str, Container] = {}

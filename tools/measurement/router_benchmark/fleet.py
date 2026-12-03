@@ -1,5 +1,3 @@
-"""Fleet configuration and profiles for simulated engines."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -30,7 +28,6 @@ class Shape:
 
 
 def engine_roles(engines: list[dict], prefill_engines: int) -> dict[str, Role]:
-    """Map each engine ID to its role; the first `prefill_engines` engines prefill."""
     return {
         line["iid"]: Role.PREFILL if index < prefill_engines else Role.DECODE
         for index, line in enumerate(engines)
@@ -38,7 +35,6 @@ def engine_roles(engines: list[dict], prefill_engines: int) -> dict[str, Role]:
 
 
 def write_fleet(out: Path, engines: list[dict], shape: Shape) -> Path:
-    """Write the fleet and profiles for simulated engines from their ready lines."""
     path = out / "fleet.json"
     roles = engine_roles(engines, shape.prefill_engines)
     FleetConfig(

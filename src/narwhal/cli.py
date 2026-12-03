@@ -1,5 +1,3 @@
-"""Process entry points."""
-
 from __future__ import annotations
 
 import argparse
@@ -33,7 +31,6 @@ from .serving.app import create_app
 
 server_log = logging.getLogger("uvicorn.error")
 
-# Seconds a stopping router serves after readiness fails, so the 0.2 s HAProxy check drops it.
 SHUTDOWN_DRAIN_S = 0.5
 STARTUP_FAILED_EXIT = 1
 
@@ -49,16 +46,11 @@ LOG_LEVELS = {
 
 
 def _first_start(lease: RouterLease, args: argparse.Namespace) -> bool:
-    """Return whether a `--first-start-primary` router starts as the primary and claims the lease.
-
-    Any other Kubernetes Lease, or one it cannot read, starts the router as the standby.
-    """
     try:
         record = lease.read()
     except (LeaseError, ValueError):
         return False
     if args.kubernetes_lease:
-        # Every claim and creation sets leaseTransitions to 1 or more, and a release keeps it.
         return record is None or (record.epoch == 0 and not record.holder)
     return (
         record is None
@@ -68,14 +60,12 @@ def _first_start(lease: RouterLease, args: argparse.Namespace) -> bool:
 
 
 def serve(argv: list[str] | None = None) -> int:
-    """Run the serving CLI."""
     ap = _parser()
     args = ap.parse_args(argv if argv is not None else sys.argv[1:])
     if not 0 <= args.port <= 65535:
         ap.error(f"--port must be between 0 and 65535, got {args.port}")
     if args.max_concurrent is not None and args.max_concurrent < 1:
         ap.error(f"--max-concurrent must be at least 1, got {args.max_concurrent}")
-    # uvicorn counts this forward from SIGTERM.
     if args.graceful_timeout is not None and args.graceful_timeout < 0:
         ap.error(f"--graceful-timeout cannot be negative, got {args.graceful_timeout}")
     if not (math.isfinite(args.shutdown_drain) and args.shutdown_drain >= 0):
@@ -103,7 +93,6 @@ def serve(argv: list[str] | None = None) -> int:
         lease = options.build(new_holder(router_id), token)
     except (OSError, ValueError) as exc:
         return failure("narwhal-serve", f"configure router from {args.fleet}", exc, 2)
-    # A first start claims the lease; if another router claims it first, this router shadows it.
     claim_first = bool(args.first_start_primary and lease and _first_start(lease, args))
     try:
         app = create_app(
@@ -267,19 +256,16 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _configure_logging(level: str) -> None:
-    """Log at `level`, keeping the per-request httpx lines below DEBUG."""
     logging.basicConfig(
         level=LOG_LEVELS[level],
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    # httpx logs one INFO line per engine leg, and httpx2 one per Kubernetes Lease request.
     if LOG_LEVELS[level] != "DEBUG":
         for name in ("httpx", "httpx2"):
             logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def _lease_options(ap: argparse.ArgumentParser, args: argparse.Namespace) -> LeaseOptions:
-    """Return the lease options, or exit on an invalid standby or lease flag."""
     for name in ("standby_probe_interval", "standby_max_handoff_age"):
         value = getattr(args, name)
         if value is not None and not math.isfinite(value):
@@ -314,7 +300,6 @@ def _lease_options(ap: argparse.ArgumentParser, args: argparse.Namespace) -> Lea
 
 
 def _run(app: FastAPI, cfg: FleetConfig, args: argparse.Namespace) -> int:
-    """Serve `app` until it stops; return the router's exit status."""
     config = uvicorn.Config(
         app,
         host=args.host,
@@ -329,8 +314,6 @@ def _run(app: FastAPI, cfg: FleetConfig, args: argparse.Namespace) -> int:
     try:
         server.run()
     except SystemExit as exc:
-        # Uvicorn exits with status 3 when the app's startup raises. For narwhal-serve, status 3
-        # means a lost lease.
         if exc.code != STARTUP_FAILURE:
             raise
         print(
@@ -343,17 +326,11 @@ def _run(app: FastAPI, cfg: FleetConfig, args: argparse.Namespace) -> int:
 
 
 class YieldingServer(uvicorn.Server):
-    """Hand router control to the standby once the router stops accepting connections."""
-
     def __init__(self, config: uvicorn.Config, *, drain_s: float = SHUTDOWN_DRAIN_S) -> None:
         super().__init__(config)
         self.drain_s = drain_s
 
     async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
-        """Run uvicorn's shutdown, releasing the lease before the open requests drain.
-
-        Closing earlier resets connections the load balancer just opened, giving clients HTTP 502.
-        """
         state = getattr(self.config.app, "state", None)
         yield_control = getattr(state, "yield_control", None)
         if yield_control is None:
@@ -389,7 +366,6 @@ class YieldingServer(uvicorn.Server):
 
 
 def _port_in_use(port: int, host: str = "127.0.0.1") -> str | None:
-    """Return the configured listener's bind failure, or None when it binds."""
     try:
         check_http_bind(host, port)
     except OSError as error:

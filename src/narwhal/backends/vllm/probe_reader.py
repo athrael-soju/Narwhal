@@ -1,19 +1,12 @@
-"""Read the vLLM runtime probe's output.
-
-The engine image's Python runs this module, so it imports only the standard library.
-"""
-
 from __future__ import annotations
 
 import json
 
 VERSION_LABEL = "API"
-# First UCX release that unmaps CUDA IPC rkeys when the transfer library removes a remote agent.
 UCX_PEER_RELEASE = (1, 22)
 
 
 def releases_peers(ucx_version: str | None, evicts: bool) -> bool:
-    """Return whether peers unmap a stopped engine's KV memory once the engine evicts them."""
     try:
         version = tuple(int(part) for part in (ucx_version or "").split(".")[:2])
     except ValueError:
@@ -28,10 +21,6 @@ def tagged(output: str, prefix: str) -> list:
 
 
 def probe_result(plan: dict, environment: dict[str, str], output: str) -> dict:
-    """Return the probe's version, cache settings, fields and notes.
-
-    Raise an error for a failed probe.
-    """
     records = tagged(output, "NARWHAL_IMAGE_RUNTIME=")
     if len(records) != 1:
         raise ValueError("runtime check requires one runtime version record")
@@ -48,7 +37,6 @@ def probe_result(plan: dict, environment: dict[str, str], output: str) -> dict:
     if len(settings) != 1:
         raise ValueError("runtime check requires one resolved cache setting")
     ipc_cache = environment.get("UCX_CUDA_IPC_CACHE")
-    # Peers evict a stopped engine for CUDA IPC with UCX_CUDA_IPC_CACHE off, so the plan sets a TTL.
     evicts = "engine_ttl" in plan["connector"]["kv_connector_extra_config"]
     ipc_peers = plan.get("cuda_ipc_peers", evicts)
     peer_release = not ipc_peers or releases_peers(ucx, evicts)

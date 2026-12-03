@@ -1,5 +1,3 @@
-"""Restart counts of supervised processes, as the supervisor reports them."""
-
 from __future__ import annotations
 
 import os
@@ -12,9 +10,8 @@ CACHE_S = 15.0
 
 
 def docker_restarts(container: str) -> int | None:
-    """Return the container's `RestartCount`, or None when Docker does not report it."""
     try:
-        output = subprocess.run(  # noqa: S603 - fixed argv, the container name is an argument
+        output = subprocess.run(  # noqa: S603
             ["docker", "inspect", "--format", "{{.RestartCount}}", container],  # noqa: S607
             capture_output=True,
             text=True,
@@ -27,7 +24,6 @@ def docker_restarts(container: str) -> int | None:
 
 
 def pod_restarts(pod: dict) -> dict[str, int]:
-    """Each container's `restartCount` from a pod object."""
     return {
         str(status["name"]): int(status.get("restartCount", 0))
         for status in pod.get("status", {}).get("containerStatuses") or []
@@ -36,8 +32,6 @@ def pod_restarts(pod: dict) -> dict[str, int]:
 
 
 class Cached:
-    """A reading that refreshes at most once every `CACHE_S` seconds."""
-
     def __init__(
         self,
         read: Callable[[], dict[str, int]],
@@ -60,7 +54,6 @@ class Cached:
 
 
 def supervisor(process: str) -> Cached | None:
-    """Return the restart count of this process's container, when its supervisor names it."""
     container = os.environ.get(CONTAINER_ENV)
     if not container:
         return None
@@ -73,7 +66,6 @@ def supervisor(process: str) -> Cached | None:
 
 
 def render_restarts(supervised: dict[str, int], kubelet: dict[str, int] | None = None) -> list[str]:
-    """`narwhal_supervisor_restarts` by process and `narwhal_kubelet_restarts` by container."""
     from .metrics.exposition import metric_lines
 
     out = metric_lines(

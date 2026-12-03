@@ -44,7 +44,7 @@ def _read_template(filename: str) -> dict:
 def _gpu_rows() -> list[dict[str, str]]:
     executable = shutil.which("nvidia-smi") or "/usr/lib/wsl/lib/nvidia-smi"
     try:
-        result = subprocess.run(  # noqa: S603 - fixed executable and argv, no shell
+        result = subprocess.run(  # noqa: S603
             [executable, "--query-gpu=name,uuid", "--format=csv,noheader"],
             capture_output=True,
             text=True,
@@ -82,8 +82,6 @@ _Ifaddrs._fields_ = [
 
 
 def _ipv4_addresses(interface: str) -> list[str]:
-    # getifaddrs(3) lists every address of every interface, as `ip address show` does. It names
-    # a labelled alias such as eth0:1 by its label, which `ip address show dev eth0` includes.
     libc = ctypes.CDLL(None, use_errno=True)
     name = os.fsencode(interface)
     head = ctypes.POINTER(_Ifaddrs)()
@@ -170,7 +168,6 @@ def _sized_in_mib(spec: dict) -> bool:
 
 
 def _fraction(mib: int, total_mib: int) -> float:
-    """Return the smallest fraction of the GPU, to four places, that holds `mib`."""
     share = (Decimal(mib) / Decimal(total_mib)).quantize(Decimal("0.0001"), rounding=ROUND_CEILING)
     return float(min(share, Decimal(1)))
 
@@ -188,14 +185,12 @@ def _check_budgets(allocation: dict, count: int) -> None:
 
 
 def instance_gpus(value: dict) -> list[str]:
-    """Return the GPU UUIDs of an instance's engines: one shared GPU, or one GPU per engine."""
     return list(value["gpu_uuids"]) if "gpu_uuids" in value else [value["gpu_uuid"]]
 
 
 def _select_gpus(
     rows: list[dict[str, str]], gpu_uuid: str | None, gpu_uuids: list[str] | None, count: int
 ) -> list[dict[str, str]]:
-    """Return the discovered GPU of a shared instance, or the GPU of each engine in engine order."""
     if gpu_uuids is None:
         selected = [row for row in rows if gpu_uuid is None or row["uuid"] == gpu_uuid]
         if len(selected) != 1:
@@ -222,7 +217,6 @@ def _check_gpu_list(gpu_uuids: list[str], count: int) -> None:
 
 
 def starts_directly(value: dict) -> bool:
-    """Whether a template or instance starts its engines as plain processes."""
     return value.get("start") == "direct"
 
 
@@ -255,7 +249,6 @@ def materialize(
     engine_memory_mib: int | None = None,
     device_memory_mib: int | None = None,
 ) -> Path:
-    """Check the host against the template and the settings, then write a fresh instance's files."""
     output = output.expanduser().resolve()
     if (output / "instance.json").exists():
         raise ValueError(f"{output} already holds an instance")
@@ -368,7 +361,6 @@ def _materialize_direct(
     refused: tuple[tuple[str, object], ...],
     **settings: Any,
 ) -> Path:
-    """Write an instance whose engines start directly; refuse the launched-engine settings."""
     from . import direct
 
     refused_names = [field for field, value in refused if value is not None]
@@ -380,7 +372,6 @@ def _materialize_direct(
 
 
 def _apply_settings(spec: dict, allocation: dict[str, Any], port_base: int | None) -> None:
-    """Write the given engine sizes and port base over the template's own."""
     given = {
         kind: [name for name in names if allocation[name] is not None]
         for kind, names in (("fractions", _FRACTIONS), ("mib", _MIB))
@@ -407,7 +398,6 @@ def _apply_settings(spec: dict, allocation: dict[str, Any], port_base: int | Non
 def _check_model(
     model: dict, model_dir: Path | None, model_path: Path | None
 ) -> tuple[Path, Path, Path]:
-    """Return the tokenizer directory, model path and model config, checked against the pins."""
     hub = Path.home() / ".cache/huggingface/hub"
     snapshot = hub / ("models--" + model["repository"].replace("/", "--")) / "snapshots"
     model_path = model_path or snapshot / model["revision"] / model.get("filename", "")
@@ -419,7 +409,6 @@ def _check_model(
         / model["tokenizer_revision"]
     )
     model_dir = model_dir.expanduser().resolve(strict=True)
-    # Hugging Face snapshot files are often symlinks to blobs.
     model_path = model_path.expanduser().absolute()
     if "filename" not in model:
         if not model_path.is_dir():
@@ -445,7 +434,6 @@ def _check_model(
 def _allocate_gpus(
     spec: dict, gpu_uuid: str | None, gpu_uuids: list[str] | None, count: int
 ) -> list[dict[str, str]]:
-    """Return the GPUs the engines use, with the allocation sized and checked against them."""
     if gpu_uuids is not None:
         _check_gpu_list(gpu_uuids, count)
     per_gpu = count if gpu_uuids is None else 1
@@ -478,8 +466,6 @@ def _allocate_gpus(
                 f"GPU VRAM of {total_mib} MiB is below the "
                 f"{needs['device_memory_mib']} MiB the engines are allowed"
             )
-        # The launch records carry each budget as a fraction of this GPU's memory. Each
-        # fraction rounds up, so the allowance also covers the engines' rounded fractions.
         share = _fraction(needs["engine_memory_mib"], total_mib)
         covering = float((Decimal(str(share)) * per_gpu).quantize(Decimal("0.0001")))
         needs.update(
@@ -511,7 +497,6 @@ def _documents(
     count: int,
     fabric_interface: str,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Return the engine launch record and fleet file of the instance."""
     launch: dict[str, Any] = {
         "schema": "narwhal.engine-launch",
         "schema_version": 1,
@@ -592,7 +577,6 @@ def _documents(
 def _write_instance(
     output: Path, spec: dict, fleet: dict, launch: dict, instance: dict[str, Any]
 ) -> None:
-    """Write the instance files, removing those already written when one fails."""
     written: list[Path] = []
     try:
         for name, document in (

@@ -1,5 +1,3 @@
-"""Tests for role changes, their guards and the decode floor."""
-
 from __future__ import annotations
 
 import pytest
@@ -10,13 +8,11 @@ from narwhal.types import Role
 
 @pytest.fixture
 def events():
-    """Control journal events."""
     return []
 
 
 @pytest.fixture
 def fleet(build, events, clock):
-    """Scheduler builder with control events and the cooldown passed."""
 
     def make(roles: str = "PPDD", **kwargs):
         kwargs.setdefault("thresholds", Thresholds(cooldown_s=10.0))
@@ -199,7 +195,6 @@ def test_sustained_decode_panic_bypasses_the_cooldown(build, request_for, clock)
 
 @pytest.fixture
 def switching(fleet, request_for):
-    """Scheduler with engine-side role switches and busy prefill engines."""
     scheduler = fleet()
     scheduler.switch_requires_idle = True
     scheduler.monitor.dispatched("p0", request_for("r0", 500))

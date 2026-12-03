@@ -1,8 +1,3 @@
-"""The stage graph of `narwhal deploy --target kubernetes`.
-
-`engine-check` follows `engine-start` because the kubelet starts the engine pod first.
-"""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -123,7 +118,6 @@ def _reruns(*names: str) -> tuple[Rerun, ...]:
 
 
 def _shared_fact(name: str, scope: str | None = None) -> Fact:
-    """Return a deployment fact whose rules name only this graph's stages."""
     fact = _DEPLOY_FACTS[name]
     return replace(
         fact,
@@ -180,7 +174,6 @@ FACTS = (
         "The SHA-256 of the installed package's Python files, which build every object",
         (Rerun("discover", onward=True),),
     ),
-    # Rotate by pointing this at a new, immutable Secret; the key-check HMAC catches in-place edits.
     Fact(
         "credential",
         INPUT,
@@ -190,7 +183,6 @@ FACTS = (
         "Job, never the key itself",
         _reruns("engine-prepare", "router-start"),
     ),
-    # A new Secret, or an edit in place the key-check HMAC catches, restarts the routers.
     Fact(
         "control_credential",
         INPUT,

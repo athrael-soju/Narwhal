@@ -1,5 +1,3 @@
-"""The result rows and refusals that every target's deploy commands report."""
-
 from __future__ import annotations
 
 import argparse
@@ -21,7 +19,6 @@ def access_logs() -> Path:
 
 
 def invalid(action: str, problems: Sequence[str]) -> None:
-    """Report each problem of the inputs of `action` as invalid input."""
     for problem in problems:
         results.record_error("invalid_input", problem, stage="inputs")
         print(f"narwhal: deploy {action}: {problem}", file=sys.stderr)
@@ -29,7 +26,6 @@ def invalid(action: str, problems: Sequence[str]) -> None:
 
 
 def reuse_row(check: Any) -> tuple[dict[str, Any], str]:
-    """Return a stage's comparison with the earlier run, as a result row field and a plan line."""
     row = {
         "run_id": check.run_id,
         "reused": check.reusable,
@@ -44,7 +40,6 @@ def reuse_row(check: Any) -> tuple[dict[str, Any], str]:
 
 
 def decision_rows(decisions: Any, console: Any = None) -> list[dict[str, Any]]:
-    """Return the result rows of what `plan` decided."""
     rows = []
     shown = []
     for decision in decisions:
@@ -77,10 +72,6 @@ def decision_rows(decisions: Any, console: Any = None) -> list[dict[str, Any]]:
 def stage_rows(
     record: Mapping[str, Any], directory: Path, quiet: bool = False
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Print each stage of the run record, unless `quiet`.
-
-    Return every row and those of stopped stages.
-    """
     rows = []
     stopped = []
     for name, entry in record["stages"].items():
@@ -110,7 +101,6 @@ def stage_rows(
 
 
 def slo_row(record: Mapping[str, Any], directory: Path) -> dict[str, Any] | None:
-    """Print the SLO targets the routers' fleet holds, and return them for the result data."""
     targets = deployment_status.slo(record, directory)
     if targets is not None:
         print(f"slo: ttft {targets['ttft_s']}s, tpot {targets['tpot_s']}s, {targets['origin']}")
@@ -125,7 +115,6 @@ def live_rows(checks: Any, quiet: bool = False) -> list[dict[str, Any]]:
 
 
 def stopped_stages(stopped: list[dict[str, Any]]) -> None:
-    """Record each stage the run stopped at, which left the fleet incomplete."""
     for row in stopped:
         results.record_error(
             "failed_gate",
@@ -137,10 +126,6 @@ def stopped_stages(stopped: list[dict[str, Any]]) -> None:
 
 
 def until(args: argparse.Namespace, last_stage: str) -> str:
-    """Return the stage a run stops after.
-
-    It is `--until`, else the trial with `--trial`, else the target's `last_stage`.
-    """
     if args.until:
         return str(args.until)
     if args.trial:
@@ -149,10 +134,6 @@ def until(args: argparse.Namespace, last_stage: str) -> str:
 
 
 def degraded(checks: Any, *, unobserved: bool = False) -> bool:
-    """Return whether a recorded process or route does not hold.
-
-    With `unobserved`, a route that the workstation could not observe does not count.
-    """
     fine = ("holds", "restarted and checked", *(("not observed",) if unobserved else ()))
     return any(check.state not in fine for check in checks)
 
@@ -161,10 +142,6 @@ RUNS = Path(".narwhal/runs")
 
 
 def default_run(args: argparse.Namespace) -> Path:
-    """Return `RUNS/<name>`, the run directory by default.
-
-    On SSH hosts the name is the fleet's `spec.ssh.monitoring.fleetName`, else its namespace.
-    """
     if args.fleet is None:
         raise ValueError("--run: name the run directory that holds the run record")
     try:

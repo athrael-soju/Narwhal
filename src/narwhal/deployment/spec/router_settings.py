@@ -1,5 +1,3 @@
-"""The router settings of a `NarwhalFleet`: three sections of the fleet file."""
-
 from __future__ import annotations
 
 import json
@@ -17,8 +15,6 @@ _DECIMAL = r"^(0|[1-9][0-9]{0,6})(\.[0-9]{1,6})?$"
 
 @dataclass(frozen=True)
 class Setting:
-    """One field of the router settings."""
-
     path: tuple[str, ...]
     kind: str
     default: Any
@@ -27,7 +23,6 @@ class Setting:
 
     @property
     def field(self) -> str:
-        """The field's path under spec, in the spec's camelCase."""
         return ".".join(camel(part) for part in self.path)
 
 
@@ -264,7 +259,6 @@ def _leaf(setting: Setting, max_length: int = 16) -> dict[str, Any]:
 
 
 def schema(section: str, description: str) -> dict[str, Any]:
-    """Return the schema of one section, from `SETTINGS`."""
     root: dict[str, Any] = {"type": "object", "description": description, "properties": {}}
     for setting in SETTINGS:
         if setting.path[0] != section:
@@ -286,7 +280,6 @@ def _value(setting: Setting, value: Any) -> Any:
 
 
 def sections(spec: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the fleet-file sections a fleet's spec sets, with fleet-file keys and values."""
     found: dict[str, Any] = {}
     for setting in SETTINGS:
         node: Any = spec
@@ -302,7 +295,6 @@ def sections(spec: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def env(spec: Mapping[str, Any]) -> dict[str, str]:
-    """Return the variable that carries the sections, when the spec sets any."""
     found = sections(spec)
     if not found:
         return {}
@@ -310,7 +302,6 @@ def env(spec: Mapping[str, Any]) -> dict[str, str]:
 
 
 def merge(fleet: dict[str, Any], settings: Mapping[str, Any]) -> None:
-    """Write `settings`, sections as `sections()` gives them, over the fleet file's own."""
 
     def into(target: dict[str, Any], source: Mapping[str, Any]) -> None:
         for key, value in source.items():
@@ -323,7 +314,6 @@ def merge(fleet: dict[str, Any], settings: Mapping[str, Any]) -> None:
 
 
 def read(env: Mapping[str, str]) -> dict[str, Any]:
-    """Return the sections the variable carries, or none."""
     text = env.get(ENV)
     if not text:
         return {}
@@ -334,7 +324,6 @@ def read(env: Mapping[str, str]) -> dict[str, Any]:
 
 
 def _option(args: Sequence[str], name: str) -> str | None:
-    """Return the last value `args` give the narwhal-serve option `name`, as argparse takes it."""
     found = None
     for index, argument in enumerate(args):
         if argument == name and index + 1 < len(args):
@@ -345,10 +334,6 @@ def _option(args: Sequence[str], name: str) -> str | None:
 
 
 def drain_seconds(fleet: Mapping[str, Any], args: Sequence[str] = ()) -> float:
-    """Return the seconds a stopping router may spend on its requests in flight.
-
-    A supervisor gives the router this long, and its stop grace on top, before SIGKILL.
-    """
     from ...config.model import FleetConfig
 
     serving = fleet.get("serving")
@@ -369,7 +354,6 @@ def drain_seconds(fleet: Mapping[str, Any], args: Sequence[str] = ()) -> float:
 
 
 def lease_safety_margin(args: Sequence[str] = ()) -> float:
-    """Return the seconds a router fences before its lease expires."""
     from ...runtime.lease import DEFAULT_SAFETY_MARGIN_S
 
     value = _option(args, "--lease-safety-margin")
@@ -379,13 +363,10 @@ def lease_safety_margin(args: Sequence[str] = ()) -> float:
         raise ValueError(f"the router's --lease-safety-margin {value!r} is no number") from None
 
 
-# The check fleet has no engine_contract. A run writes the attested one before a router reads
-# the fleet file.
 _CONTRACT_SUPPLIED = "recovery.engine_restart_policy whole_wave requires a complete engine_contract"
 
 
 def problems(env: Mapping[str, str]) -> list[str]:
-    """Return what the router's own fleet-file check refuses in the sections, by spec field."""
     try:
         found = read(env)
     except ValueError as error:

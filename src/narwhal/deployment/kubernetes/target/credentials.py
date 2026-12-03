@@ -1,5 +1,3 @@
-"""The engine key and router token: their HMACs, the key check and the recorded credential."""
-
 from __future__ import annotations
 
 import json
@@ -70,19 +68,16 @@ _RECORDED = {"hmac_sha256": "hmac", "control_hmac_sha256": "control_hmac"}
 
 
 class KeyRefused(InputError):
-    """The Secret that spec.engines.apiKeySecret names holds an engine API key too weak to use."""
+    pass
 
 
 class Credentials:
-    """The engine key and router token: their HMACs, the key check and the recorded credential."""
-
     def __init__(self, deployment: KubernetesDeployment) -> None:
         self.deployment = deployment
         self._credential: dict[str, str] | None = None
         self.key_checked_at: float | None = None
 
     def keyed(self, inputs: Mapping[str, Input], *, observe: bool) -> dict[str, Input]:
-        """Return `inputs` with each credential's HMAC added to its fact."""
         found = dict(inputs)
         if not any(fact in found for fact in KEYED_FACTS.values()):
             return found
@@ -99,7 +94,6 @@ class Credentials:
         return found
 
     def located(self, inputs: Mapping[str, Input]) -> dict[str, Input]:
-        """Return `inputs` with the stale node inventory `discover` recorded added to `cluster`."""
         found = dict(inputs)
         stale = placement.stale_inventory(self.deployment.directory)
         if stale is not None and "cluster" in found:
@@ -110,12 +104,10 @@ class Credentials:
         return found
 
     def _fleet_holds(self) -> bool:
-        """Whether the namespace holds the fleet of this run's uid."""
         live = self.deployment.cluster().get(kubernetes_target.FLEET, fleet_resource.NAME)
         return live is not None and live["metadata"].get("uid") == self.deployment.env[FLEET_UID]
 
     def recorded_credential(self) -> dict[str, str] | None:
-        """Return the salt and the HMACs the last key check left in the run directory, or None."""
         path = self.deployment.directory / CREDENTIAL_FILE
         if not path.is_file():
             return None
@@ -133,10 +125,6 @@ class Credentials:
         return {field: found[field] for field in ("salt", *fields)}
 
     def key_hmacs(self, *, observe: bool) -> dict[str, str]:
-        """Return the HMAC-SHA256 of each credential under the fleet's salt, by `KEYED_FACTS` field.
-
-        The salt is drawn once per run directory and kept there.
-        """
         recorded = self.recorded_credential()
         if not observe:
             return {
@@ -155,7 +143,6 @@ class Credentials:
         return digests
 
     def save_credential(self) -> None:
-        """Keep the key check's salt and HMAC once the run directory holds its record."""
         if (
             self._credential is None
             or not (self.deployment.directory / run_record.RECORD).is_file()
@@ -169,9 +156,7 @@ class Credentials:
         os.replace(pending, path)
 
     def _key_check(self, salt: str) -> dict[str, str]:
-        """Run a key-check Job and return the credentials' HMACs by `KEYED_FACTS` field."""
         cluster = self.deployment.cluster()
-        # Delete a key check an earlier process left: its HMAC may be of an earlier key.
         name = kubernetes_objects.job_name(
             KEY_CHECK, self.deployment.env[FLEET_UID], KEY_CHECK, "", 0, 0
         )

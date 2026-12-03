@@ -1,5 +1,3 @@
-"""Test the live checks made by `Runner.inspect` for `status`."""
-
 from __future__ import annotations
 
 import pytest
@@ -16,8 +14,6 @@ LATER = {"host": "h1", "generation": 2}
 
 
 class Watcher:
-    """Collect the live checks reported to a watcher."""
-
     def __init__(self):
         self.planned_keys = []
         self.checked_keys = []
@@ -31,14 +27,12 @@ class Watcher:
 
 @pytest.fixture
 def started(make_runner, inputs):
-    """Runner after one full passing run."""
     runner = make_runner()
     runner.run(inputs)
     return runner
 
 
 def states(checks):
-    """Return the state of each live check, by fact key."""
     return {check.key: check.state for check in checks}
 
 

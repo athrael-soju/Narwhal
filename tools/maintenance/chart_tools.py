@@ -1,13 +1,3 @@
-"""Install the pinned helm and kubeconform that `make chart-check` runs.
-
-`python tools/maintenance/chart_tools.py <directory>` downloads each tool's release archive for
-this machine, checks it against the SHA-256 pinned here, and writes the binary into the
-directory. A binary already there is kept only while its own SHA-256 equals the pinned one.
-With `--e2e` it also installs the kind, kubectl and istioctl that `make chart-e2e` runs. With
-`--release` it also installs the cosign and syft that `make release-dry-run` and the release
-workflow run.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -20,6 +10,22 @@ import tarfile
 import tempfile
 import urllib.request
 from pathlib import Path
+
+DESCRIPTION = (
+    "Install the pinned helm and kubeconform that `make chart-check` runs.\n"
+    "\n"
+    "`python tools/maintenance/chart_tools.py <directory>` downloads each tool's release "
+    "archive for\n"
+    "this machine, checks it against the SHA-256 pinned here, and writes the binary into "
+    "the\n"
+    "directory. A binary already there is kept only while its own SHA-256 equals the "
+    "pinned one.\n"
+    "With `--e2e` it also installs the kind, kubectl and istioctl that `make chart-e2e` "
+    "runs. With\n"
+    "`--release` it also installs the cosign and syft that `make release-dry-run` and "
+    "the release\n"
+    "workflow run.\n"
+)
 
 TOOLS = {
     "helm": {
@@ -118,7 +124,6 @@ def sha256(data: bytes) -> str:
 
 
 def installed(path: Path, pinned: str) -> bool:
-    """Whether `path` is a regular file whose content is the pinned binary."""
     return path.is_file() and not path.is_symlink() and sha256(path.read_bytes()) == pinned
 
 
@@ -165,7 +170,7 @@ def install(directory: Path, e2e: bool = False, release: bool = False) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "directory", type=Path, help="directory for the helm and kubeconform binaries"
     )

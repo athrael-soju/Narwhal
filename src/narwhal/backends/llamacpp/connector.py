@@ -21,12 +21,6 @@ PROPS_TIMEOUT_S = 2.0
 
 
 class SlotFileConnector(KvConnector):
-    """Hand KV state over as a slot file: the producer saves its slot and the consumer restores it.
-
-    Every engine of a fleet starts with the same --slot-save-path directory. A producer keeps
-    as many files there as it has had handoffs in flight at once.
-    """
-
     name = "slot-file"
     contract_name = "slot-file"
     param_key: ClassVar[str] = SEAT_FIELD
@@ -34,17 +28,10 @@ class SlotFileConnector(KvConnector):
     staged: ClassVar[bool] = True
 
     def __init__(self) -> None:
-        # Free slots per engine, most recently freed last, so a decode on the producer
-        # usually takes the slot its prefill left warm.
         self._free: dict[str, list[int]] = {}
-        # Legs waiting for a slot on each engine, first come first served.
         self._waiting: dict[str, list[asyncio.Future[int]]] = {}
-        # File numbers each producer's handoffs hold from `export` until `discard`, so a
-        # consumer never restores a file its producer is rewriting.
         self._held: dict[str, set[int]] = {}
-        # Engines that left the fleet while legs still waited or held files on them.
         self._departed: set[str] = set()
-        # Routers that share a slot directory write separate files.
         self._router = secrets.token_hex(4)
 
     def handoff_bound(self, lease_s: int) -> float:
@@ -63,7 +50,6 @@ class SlotFileConnector(KvConnector):
     def prefill_result(
         self, payload: dict[str, Any], *, url: str, endpoint: str, request_id: str | None
     ) -> PrefillResult:
-        # `export` names the saved file once the producer has written it.
         return PrefillResult(self.name, url, endpoint, request_id, json.dumps({"filename": ""}))
 
     def decode_body(
@@ -90,7 +76,6 @@ class SlotFileConnector(KvConnector):
             free = self._free.setdefault(url, list(range(slots - 1, -1, -1)))
         if free:
             return {SEAT_FIELD: free.pop()}
-        # The caller's deadline cancels the wait.
         turn: asyncio.Future[int] = asyncio.get_running_loop().create_future()
         waiting = self._waiting.setdefault(url, [])
         waiting.append(turn)
@@ -112,7 +97,6 @@ class SlotFileConnector(KvConnector):
         return None
 
     def forget(self, url: str) -> None:
-        # Legs still waiting or holding files keep the engine's slots until the last one ends.
         self._departed.add(url)
         self._drop_departed(url)
 
@@ -126,12 +110,10 @@ class SlotFileConnector(KvConnector):
     def _hand_on(self, url: str, slot: int) -> None:
         waiting = self._waiting.get(url, [])
         while waiting:
-            # A cancelled wait stays listed until its task next runs.
             turn = waiting.pop(0)
             if not turn.done():
                 turn.set_result(slot)
                 return
-        # A departed engine's tables may be gone once its last leg ended.
         free = self._free.get(url)
         if free is not None:
             free.append(slot)
@@ -190,7 +172,6 @@ class SlotFileConnector(KvConnector):
         return None
 
     def discard(self, result: PrefillResult) -> None:
-        # The file stays on disk and the producer's next handoff overwrites it.
         number = result.parameters().get("file")
         if type(number) is int:
             self._held.get(result.producer_url, set()).discard(number)

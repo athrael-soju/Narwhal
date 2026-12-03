@@ -1,5 +1,3 @@
-"""Test the reconciliation of client rows, router journal and router counters."""
-
 from __future__ import annotations
 
 import pytest
@@ -19,7 +17,6 @@ ZERO = {
 
 
 def sample(at, counters, *, run="r1", state=None, errors=None, monotonic=None):
-    """Build one router sample with `counters` in its metrics."""
     text = "".join(f'{name}{{fleet="f"}} {value}\n' for name, value in counters.items())
     return {
         "at": at,
@@ -44,7 +41,6 @@ def kinds(result):
 
 @pytest.fixture
 def samples():
-    """Two router samples around two offered and served requests."""
     after = {**ZERO, "narwhal_offered_total": 2, "narwhal_served_total": 2}
     return [sample(0, ZERO), sample(1, after)]
 

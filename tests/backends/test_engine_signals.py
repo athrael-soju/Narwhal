@@ -1,5 +1,3 @@
-"""Test how each backend decodes cache events and reads engine metrics."""
-
 from __future__ import annotations
 
 import msgpack

@@ -1,5 +1,3 @@
-"""Versioned outcomes for finite operator commands."""
-
 from __future__ import annotations
 
 import argparse
@@ -47,35 +45,29 @@ _active: ContextVar[_Result | None] = ContextVar("command_result", default=None)
 
 
 def json_mode() -> bool:
-    """Return whether the current invocation requested the result contract."""
     return _active.get() is not None
 
 
 def add_format(parser: argparse.ArgumentParser) -> None:
-    """Advertise the shared output selector in command help."""
     parser.add_argument("--format", choices=("text", "json"), default="text", help="output format")
 
 
 def protect_environment(name: str) -> None:
-    """Redact the value of environment variable `name` from command output."""
     if (result := _active.get()) is not None and name and (value := os.environ.get(name)):
         result.secrets.add(value)
 
 
 def set_operation(operation: str) -> None:
-    """Name the selected finite operation."""
     if (result := _active.get()) is not None:
         result.operation = operation
 
 
 def set_data(data: Mapping[str, Any]) -> None:
-    """Merge `data` into the result's structured operation data."""
     if (result := _active.get()) is not None:
         result.data.update(data)
 
 
 def set_status(status: str) -> None:
-    """Select a documented outcome and its process exit code."""
     if status not in EXIT_CODES:
         raise ValueError(f"unknown command status {status!r}")
     if (result := _active.get()) is not None:
@@ -91,7 +83,6 @@ def _signature(path: Path) -> tuple[int, int] | None:
 
 
 def add_artifact(kind: str, path: str | Path) -> None:
-    """Track an artifact path with its signature before the command changes it."""
     if (result := _active.get()) is not None:
         resolved = Path(path).expanduser().absolute()
         result.artifacts.setdefault(resolved, (kind, _signature(resolved)))
@@ -106,7 +97,6 @@ def record_error(
     field: str | None = None,
     context: Mapping[str, Any] | None = None,
 ) -> None:
-    """Append a stable error code and the applicable operation context."""
     if (result := _active.get()) is not None:
         row: dict[str, Any] = {"code": code, "message": message, "command": result.command}
         row.update(
@@ -145,13 +135,11 @@ class _RedactedStream:
         self.stream.flush()
 
     def isatty(self) -> bool:
-        """Return False: the JSON result owns standard output, so nothing draws a terminal view."""
         return False
 
 
 @contextmanager
 def _child_stdout(diagnostics: _RedactedStream) -> Iterator[None]:
-    # Python stream replacement leaves inherited descriptors 1 and 2 unchanged.
     with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as capture:
         saved_stdout, saved_stderr = os.dup(1), os.dup(2)
         original_stream = diagnostics.stream
@@ -182,7 +170,6 @@ def _child_stdout(diagnostics: _RedactedStream) -> Iterator[None]:
 
 
 def output_arguments(argv: list[str]) -> tuple[list[str], bool]:
-    """Strip `--format` from `argv`. Return the rest and whether JSON was requested."""
     stripped: list[str] = []
     requested = False
     index = 0
@@ -230,7 +217,6 @@ def invoke(
     operation: str = "run",
     capture_child_stdout: bool = True,
 ) -> int:
-    """Run one finite command, emitting exactly one requested JSON result."""
     arguments, requested = output_arguments(list(sys.argv[1:] if argv is None else argv))
     if not requested:
         return callback(arguments)

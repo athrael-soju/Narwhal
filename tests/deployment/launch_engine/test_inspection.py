@@ -1,5 +1,3 @@
-"""Test the host inspection inputs and device permission rules."""
-
 from __future__ import annotations
 
 import json
@@ -66,7 +64,6 @@ def test_attestation_address_returns_the_sidecar_host_and_port():
 
 
 def stat_of(mode, uid=1000, gid=100):
-    """File status with a given mode and owner."""
     return os.stat_result((stat.S_IFCHR | mode, 0, 0, 1, uid, gid, 0, 0, 0, 0))
 
 

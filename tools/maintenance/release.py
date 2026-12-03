@@ -1,5 +1,3 @@
-"""Validate release identity and publish verified distributions without overwriting assets."""
-
 from __future__ import annotations
 
 import argparse
@@ -14,6 +12,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+DESCRIPTION = (
+    "Validate release identity and publish verified distributions without overwriting assets."
+)
 
 REPOSITORY = "athrael-soju/Narwhal"
 RELEASE_BRANCH = "release-please--branches--main"
@@ -104,7 +106,6 @@ def candidate(root: Path) -> tuple[str, int | None] | None:
     value = version(root)
     prs = [pr for pr in api(f"commits/{sha}/pulls") if release_pr(pr, sha, value)]
     if not prs:
-        # A history-clean first release has no PR-associated root commit.
         if (
             value == "0.1.0"
             and command("git", "rev-parse", "origin/main") == sha
@@ -118,7 +119,6 @@ def candidate(root: Path) -> tuple[str, int | None] | None:
 
 
 def candidate_ref(sha: str) -> tuple[str, int | None] | None:
-    """Validate a merged release commit as data before a workflow checks it out."""
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("Release candidate must be a full commit SHA")
     if command("git", "cat-file", "-t", sha) != "commit":
@@ -178,7 +178,6 @@ def verify_assets(assets: list[dict], files: dict[str, Path]) -> set[str]:
 
 
 def pypi_status(root: Path, dist: Path) -> str:
-    """Return whether PyPI has the exact wheel and source archive for this release."""
     value = validate(root)
     files = {path.name: path for path in dist.iterdir() if path.is_file()}
     expected = {f"narwhal_inference-{value}-py3-none-any.whl", f"narwhal_inference-{value}.tar.gz"}
@@ -291,7 +290,7 @@ def check_title(title: str) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("action", choices=["check", "candidate", "publish", "pypi-status", "title"])
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--tag")

@@ -11,20 +11,11 @@ from .prefix import non_negative_ints
 class EngineDialect(ABC):
     name: ClassVar[str]
     health_path: ClassVar[str] = "/health"
-    # None selects character-ratio estimates in callers.
     tokenize_path: ClassVar[str | None] = "/tokenize"
-    # A route that renders chat messages to prompt text, for an engine whose tokenize route
-    # takes text only. None sends the messages to the tokenize route.
     render_path: ClassVar[str | None] = None
-    # False when the tokenize route counts prompt text only. With no render route, callers then
-    # estimate chat requests instead of counting them.
     tokenize_messages: ClassVar[bool] = True
-    # None reads the context limit from the tokenize response.
     context_limit_path: ClassVar[str | None] = None
-    # The launch flag that sets the context limit, for an engine that reports none. Callers
-    # then read the limit from the engine's attested launch.
     context_limit_flag: ClassVar[str | None] = None
-    # None means the engine exposes no HTTP cache-reset capability.
     cache_reset_path: ClassVar[str | None] = None
     prefill_incompatible: ClassVar[tuple[str, ...]] = (
         "stream_options",
@@ -33,31 +24,18 @@ class EngineDialect(ABC):
         "best_of",
         "max_completion_tokens",
     )
-    # True when each streamed decode chunk carries its token IDs.
     token_ids: ClassVar[bool] = True
-    # True when, without token IDs, each streamed choice chunk carries one token and the usage
-    # frame that stream_options.include_usage adds counts them.
     one_token_chunks: ClassVar[bool] = False
-    # True when `stream_output_tokens` reads a reply's output token count from its stream.
     reports_output_tokens: ClassVar[bool] = False
-    # True when the stream reports that count only in the usage frame that
-    # stream_options.include_usage adds. The router asks for that frame on each decode leg and
-    # drops it from a streamed reply whose client did not ask for it.
     usage_frame_counts: ClassVar[bool] = False
-    # Below the engine server's own idle close, so a reused connection is never closing.
     keepalive_expiry_s: ClassVar[float] = 4.0
     engine_output_fields: ClassVar[tuple[str, ...]] = ("token_ids", "prompt_token_ids")
     choice_fields: ClassVar[tuple[str, ...]] = ()
     reserved_fields: ClassVar[tuple[str, ...]] = ()
     tokenize_passthrough: ClassVar[tuple[str, ...]] = ()
-    # KV tokens the engine holds free for each running decode request beyond its prompt, when
-    # that exceeds the request's output length.
     decode_reserved_tokens: ClassVar[int] = 0
-    # Cache blocks the engine's reported KV capacity includes but never gives to a request.
     kv_reserved_blocks: ClassVar[int] = 0
     render_passthrough: ClassVar[tuple[str, ...]] = ()
-    # Request headers that make an engine without a KV transfer counter report a decode leg's
-    # transfer in the leg's own reply, after its [DONE] terminator.
     transfer_report_headers: ClassVar[Mapping[str, str]] = {}
 
     @abstractmethod
@@ -67,11 +45,9 @@ class EngineDialect(ABC):
     def token_id_fields(self) -> dict[str, Any]: ...
 
     def leg_transfer_seconds(self, payloads: list[dict[str, Any]]) -> float | None:
-        """Return the seconds a decode leg spent receiving its KV cache, or None."""
         return None
 
     def stream_refused_fields(self, endpoint: str) -> tuple[str, ...]:
-        """Client fields the engine refuses on a streamed request to `endpoint`."""
         return ()
 
     def streams_token_ids(self, endpoint: str) -> bool:
@@ -104,7 +80,6 @@ class EngineDialect(ABC):
     def rendered_tokenize_request(
         self, model: str | None, prompt: str, body: dict[str, Any]
     ) -> dict[str, Any]:
-        """Return the tokenize request that counts `prompt` as the engine counts `body`."""
         return {"model": model, "prompt": prompt, "add_special_tokens": False}
 
     def tokenize_response(self, payload: dict[str, Any]) -> int | None:
@@ -128,20 +103,16 @@ class EngineDialect(ABC):
         return tokens
 
     def stream_output_tokens(self, payload: dict[str, Any]) -> int | None:
-        """Return the reply's output token count that a stream chunk reports, or None."""
         return None
 
     def decode_probe_extras(self, tokens: int) -> dict[str, Any]:
         return {"min_tokens": tokens, "ignore_eos": True}
 
     def peerless_fields(self) -> dict[str, Any] | None:
-        """Fields that let a disaggregated engine serve a request in its role without a KV peer."""
         return None
 
     def cache_reset_params(self, wait_s: float) -> dict[str, Any]:
-        """Query parameters that make a cache reset wait up to `wait_s` for the engine to idle."""
         return {}
 
     def cold_probe_extras(self) -> dict[str, Any]:
-        # The engine keys its prefix cache by cache_salt, so a fresh salt shares no prefix.
         return {"cache_salt": secrets.token_urlsafe(32)}

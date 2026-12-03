@@ -1,5 +1,3 @@
-"""Check a first-token calibration document against the fleet and its running engines."""
-
 from __future__ import annotations
 
 import json
@@ -17,7 +15,6 @@ from ..engines.engine_key import EngineKey
 from ..engines.validation import validation_pairs
 from .generation import read_generation
 
-# An SGLang decode leg that asks for one output token near the context limit gets none.
 MIN_OUTPUT_TOKENS = 2
 MIN_SAMPLES_PER_GROUP = 100
 
@@ -27,7 +24,6 @@ EngineLabel = Literal["measured", "reused"]
 
 
 def group_key(row: Any) -> tuple[str, str, int] | None:
-    """Return a group or attempt row's producer, consumer and target input tokens."""
     if not isinstance(row, dict):
         return None
     source = row.get("producer")
@@ -39,7 +35,6 @@ def group_key(row: Any) -> tuple[str, str, int] | None:
 
 
 def is_finite(value: Any) -> TypeGuard[float]:
-    """Return whether `value` is a finite number and not a boolean."""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -62,7 +57,6 @@ def evidence_problems(
     *,
     engines: Sequence[EngineSpec] | None = None,
 ) -> list[str]:
-    """Return why `document` does not calibrate `engines`, the configured fleet by default."""
     engines = cfg.engines if engines is None else engines
     problems: list[str] = []
     if document.get("schema") != SCHEMA or document.get("schema_version") != 1:
@@ -277,7 +271,6 @@ async def verify_calibration(
     transport: httpx.AsyncBaseTransport | None = None,
     key: EngineKey | None = None,
 ) -> CalibrationCheck:
-    """Check the calibration file against `engines`, the configured fleet by default."""
     engines = cfg.engines if engines is None else engines
     path = cfg.first_token_calibration_path
     if path is None:

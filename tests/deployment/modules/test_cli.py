@@ -1,5 +1,3 @@
-"""Test how `narwhal deploy` checks its options before it reaches a host or cluster."""
-
 from __future__ import annotations
 
 import json
@@ -12,7 +10,6 @@ from narwhal.deployment import kubernetes_controller
 
 @pytest.fixture(autouse=True)
 def empty_directory(tmp_path, monkeypatch):
-    """Run each command in an empty working directory."""
     monkeypatch.chdir(tmp_path)
 
 

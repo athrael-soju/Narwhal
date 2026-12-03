@@ -1,5 +1,3 @@
-"""Test the engine probes of a live sweep."""
-
 from __future__ import annotations
 
 import json
@@ -40,13 +38,11 @@ URL = "http://e0:8000"
 
 @pytest.fixture
 async def client(engines):
-    """HTTP client wired to the fake engines."""
     async with httpx.AsyncClient(transport=engines.transport) as opened:
         yield opened
 
 
 def answer(status: int = 200, **body):
-    """Build a client for an engine with one fixed answer."""
     response = (
         httpx.Response(status, content=body["raw"])
         if "raw" in body
@@ -238,13 +234,11 @@ async def test_decode_probe_rejects_a_kv_cache_with_room_for_one_length(client):
 
 
 def sse(*events) -> bytes:
-    """Build an SSE body from JSON objects or raw data text."""
     lines = [f"data: {e if isinstance(e, str) else json.dumps(e)}\n\n" for e in events]
     return "".join(lines).encode()
 
 
 def token(index, finish=None, **extra):
-    """Stream chunk carrying one token."""
     return {"choices": [{"text": "x", "token_ids": [index], "finish_reason": finish, **extra}]}
 
 

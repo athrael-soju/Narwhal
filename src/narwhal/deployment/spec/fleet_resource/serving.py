@@ -1,5 +1,3 @@
-"""The schema's images, release, SLO, profiling, calibration, fabric, router and timeout fields."""
-
 from __future__ import annotations
 
 from ....profiling.calibration import MIN_SAMPLES_PER_GROUP

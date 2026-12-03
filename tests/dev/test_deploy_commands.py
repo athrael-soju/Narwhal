@@ -1,5 +1,3 @@
-"""Test the `narwhal deploy` commands with `--target local`."""
-
 from __future__ import annotations
 
 import json
@@ -14,7 +12,6 @@ from .conftest import DEAD, write_json
 
 
 def deploy(*argv: str) -> int:
-    """Run `narwhal deploy` with `argv`."""
     return main(["deploy", *argv])
 
 

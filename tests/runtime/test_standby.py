@@ -1,5 +1,3 @@
-"""Test lease roles, lease renewal and standby takeover."""
-
 from __future__ import annotations
 
 import json
@@ -100,8 +98,6 @@ def signed(doc: dict, token: str) -> httpx.Response:
 
 
 class Primary:
-    """Answer standby probes in order, then refuse connections."""
-
     def __init__(self, *answers: httpx.Response) -> None:
         self.answers = list(answers)
         self.paths: list[str] = []
@@ -115,7 +111,6 @@ class Primary:
 
 @pytest.fixture
 def standby(make_router, write_profiles):
-    """Build a standby router with profiles for the fleet."""
     write_profiles(["p0", "d0", "d1"])
     router = make_router()
     router.standby = True
@@ -124,7 +119,6 @@ def standby(make_router, write_profiles):
 
 @pytest.fixture
 def handoff(make_router, lease_path, token) -> httpx.Response:
-    """Sign the handoff of a primary at epoch 1 with 12 served."""
     primary = make_router()
     primary.lease = FileLease(lease_path, "router-a:1", 5.0)
     primary.lease.claim()

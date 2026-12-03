@@ -1,5 +1,3 @@
-"""Test the control token, start-up lease, standby role and bind check."""
-
 from __future__ import annotations
 
 import asyncio
@@ -71,7 +69,6 @@ def test_standby_claiming_first_needs_a_peer():
 
 @pytest.fixture
 def file_lease(tmp_path, clock):
-    """Build a file lease for `router-a:1`."""
     return FileLease(tmp_path / "router.lease", "router-a:1", 5.0, monotonic_clock=clock)
 
 

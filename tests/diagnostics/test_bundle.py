@@ -1,5 +1,3 @@
-"""Test the bundles written by `narwhal diagnostics collect`."""
-
 from __future__ import annotations
 
 import hashlib
@@ -16,7 +14,6 @@ ROUTER = "http://router:8000"
 
 
 def router(answers: dict[str, object] | None = None, seen: list | None = None):
-    """Serve the router snapshot routes, with HTTP 200 by default."""
     answers = answers or {}
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -31,14 +28,12 @@ def router(answers: dict[str, object] | None = None, seen: list | None = None):
 
 
 def rows(manifest: dict, kind: str) -> dict[str, dict]:
-    """Index the manifest source rows of one kind by file name."""
     return {
         row["source"].rsplit("/", 1)[-1]: row for row in manifest["sources"] if row["kind"] == kind
     }
 
 
 def exported(bundle, row: dict) -> str:
-    """Read the bundle text of a source row."""
     return (bundle / row["file"]).read_text()
 
 
@@ -112,7 +107,6 @@ async def test_collect_rejects_invalid_options_before_creating_the_bundle(
 
 @pytest.fixture
 def run_dir(tmp_path):
-    """Write a run directory with selected and unselected files."""
     run = tmp_path / "run"
     for name in (
         "fleet.json",
@@ -266,7 +260,6 @@ async def test_a_secret_named_by_an_env_reference_is_redacted_from_every_source(
 
 @pytest.fixture
 def instance(tmp_path):
-    """Write the run directory of a local fleet with its instance files."""
     directory = tmp_path / "dev"
     directory.mkdir()
     for name in ("instance.json", "fleet.json"):

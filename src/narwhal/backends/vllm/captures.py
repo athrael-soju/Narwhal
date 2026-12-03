@@ -67,19 +67,16 @@ def model_dimensions(run: Path, plan: dict) -> None:
 
 
 def inspection_log(run: Path, out: Path, name: str) -> str:
-    """Return the path of an inspection log in `out`, relative to the launch directory."""
     return str((out / name).relative_to(run))
 
 
 def layout_record(run: Path, plan: dict, out: Path) -> Path:
-    """Return the live KV cache layout record that a capture reads."""
     if plan.get("backend") == "kubernetes":
         return out / "cache-layout.json"
     return run / "cache-layout.json"
 
 
 def resolved_layout(source: Path) -> str:
-    """Return the one KV cache layout that the record `source` holds across all TP ranks."""
     if not source.is_file():
         raise ValueError(f"the engine has captured no live KV cache layout in {source.name}")
     names = {rank.get("kv_cache_layout") for rank in json.loads(source.read_bytes())["ranks"]}
@@ -89,10 +86,6 @@ def resolved_layout(source: Path) -> str:
 
 
 def inspected(run: Path, plan: dict, out: Path, name: str, image_arguments: list[str]) -> str:
-    """Return an inspection's output from the engine's image.
-
-    A pod's engine container ran the script before the engine resolved `image_arguments`.
-    """
     log = out / f"{name}.log"
     if plan.get("backend") == "kubernetes":
         engine = live_pod(read_checked(run))
@@ -106,7 +99,6 @@ def inspected(run: Path, plan: dict, out: Path, name: str, image_arguments: list
 
 
 def registration_layout(run: Path, plan: dict, out: Path) -> None:
-    """Write cache-registration.json into `out` from the live cache layout."""
     require_checked(run, plan)
     destination = out / "cache-registration.json"
     if destination.exists():
@@ -150,7 +142,6 @@ def registration_layout(run: Path, plan: dict, out: Path) -> None:
 
 
 def handshake_policy(run: Path, plan: dict, out: Path) -> None:
-    """Write handshake-policy.json into `out` from the installed connector of `run`."""
     require_checked(run, plan)
     destination = out / "handshake-policy.json"
     if destination.exists():
@@ -240,7 +231,6 @@ def capture_cache(run: Path, plan: dict) -> None:
 
 
 def require_live_layout(record: dict, run: Path, plan: dict) -> None:
-    """Require a cache layout that the serving engine's hook wrote to belong to the plan."""
     require_cache_binding(record, run, plan)
     tp = int(plan["args"][plan["args"].index("--tensor-parallel-size") + 1])
     ranks = record["ranks"]
@@ -249,10 +239,6 @@ def require_live_layout(record: dict, run: Path, plan: dict) -> None:
 
 
 def cache_layout_capture(run: Path, plan: dict, out: Path) -> Path:
-    """Copy into `out` the cache layout that a pod's cache capture hook wrote for the live engine.
-
-    The copy is checked as capture-cache checks a container's.
-    """
     require_checked(run, plan)
     source = engine_record(live_pod(read_checked(run)), pod_steps.CACHE_LAYOUT)
     text = source.read_text()

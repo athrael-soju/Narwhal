@@ -1,5 +1,3 @@
-"""Fixtures and fakes for the provision tests."""
-
 from __future__ import annotations
 
 import copy
@@ -24,7 +22,6 @@ RUNTIME = {
 
 
 def launch_entry(gpu_ids: list[str] | None = None, **changes: Any) -> dict[str, Any]:
-    """CUDA ucx_tcp launch record entry."""
     entry = {
         "accelerator": "gpu-a",
         "gpu_ids": gpu_ids or ["0"],
@@ -40,13 +37,10 @@ def launch_entry(gpu_ids: list[str] | None = None, **changes: Any) -> dict[str, 
 
 
 def launch_document(**engines: dict[str, Any]) -> dict[str, Any]:
-    """Engine launch document for `engines`."""
     return {"schema": "narwhal.engine-launch", "schema_version": 1, "engines": engines}
 
 
 class FakeShell:
-    """Recording fake shell for host operations and payloads."""
-
     def __init__(self, replies: dict[str, str] | None = None) -> None:
         self.replies = replies or {}
         self.calls: list[tuple[str, str, bytes | None]] = []
@@ -67,5 +61,4 @@ class FakeShell:
 
 @pytest.fixture
 def shell() -> FakeShell:
-    """Fake shell with empty replies."""
     return FakeShell()

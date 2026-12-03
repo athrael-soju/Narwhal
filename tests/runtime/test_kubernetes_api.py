@@ -1,5 +1,3 @@
-"""Test the Kubernetes API client, informer and workqueue."""
-
 from __future__ import annotations
 
 import json
@@ -31,25 +29,21 @@ def status(code: int, reason: str) -> httpx2.Response:
 
 @pytest.fixture
 def requests() -> list[httpx2.Request]:
-    """Request log of the fake API server."""
     return []
 
 
 @pytest.fixture
 def delays() -> list[float]:
-    """Backoff delays of the client."""
     return []
 
 
 @pytest.fixture
 def answers() -> list:
-    """Queued API server responses, oldest first."""
     return []
 
 
 @pytest.fixture
 def make_client(requests, delays, answers):
-    """Build clients of the fake API server."""
 
     def make(token=None) -> k.ApiClient:
         def answer(request: httpx2.Request) -> httpx2.Response:
@@ -72,7 +66,6 @@ def make_client(requests, delays, answers):
 
 @pytest.fixture
 def client(make_client) -> k.ApiClient:
-    """Build a Kubernetes client for namespace `ns`."""
     return make_client()
 
 
@@ -150,7 +143,6 @@ def test_service_account_token_reports_a_missing_file(tmp_path):
 
 @pytest.fixture
 def account(tmp_path):
-    """Write a mounted ServiceAccount directory."""
     (tmp_path / "namespace").write_text("narwhal\n")
     (tmp_path / "token").write_text("abc.def.ghi")
     shutil.copy(certifi.where(), tmp_path / "ca.crt")
@@ -230,7 +222,6 @@ def test_get_refuses_a_name_that_would_change_the_request_path(client):
 
 @pytest.fixture
 def token_file(tmp_path):
-    """Write a ServiceAccount token file holding `old`."""
     path = tmp_path / "token"
     path.write_text("old")
     return path
@@ -238,7 +229,6 @@ def token_file(tmp_path):
 
 @pytest.fixture
 def token_client(make_client, token_file) -> k.ApiClient:
-    """Build a Kubernetes client that sends the token file."""
     return make_client(k.ServiceAccountToken(token_file))
 
 
@@ -467,8 +457,6 @@ def test_apply_sends_a_server_side_apply_as_the_field_manager(client, answers, r
 
 
 class Source:
-    """Serve queued lists and watches to an informer."""
-
     def __init__(self, listings, watches) -> None:
         self.listings = list(listings)
         self.watches = list(watches)

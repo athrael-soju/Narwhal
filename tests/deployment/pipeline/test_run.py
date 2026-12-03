@@ -1,5 +1,3 @@
-"""Test `Runner.run` stage execution, records and failure handling."""
-
 from __future__ import annotations
 
 import os
@@ -36,13 +34,10 @@ ALL = ("fetch", "start[h1]", "start[h2]", "check[h1]", "check[h2]", "report")
 
 
 def ran(result):
-    """Return the reasons for each decision that ran."""
     return {decision.key: decision.reasons for decision in result.decisions if decision.ran}
 
 
 class Exited(RuntimeError):
-    """Stage failure carrying a failure context."""
-
     def __init__(self, context):
         super().__init__("host command failed")
         self.context = context
@@ -568,12 +563,10 @@ def test_run_refuses_a_recorded_owner_that_still_runs(make_runner, inputs, edit_
 
 
 def stale_owner():
-    """Identity of a runner on another host."""
     return {**run_record.owner(), "hostname": "elsewhere"}
 
 
 def interrupt(stage, **fields):
-    """Build a record change leaving `stage` running under a stale lock."""
 
     def change(record):
         record["stages"][stage].update(status="running", ended_at=None, **fields)

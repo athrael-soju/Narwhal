@@ -18,7 +18,6 @@ log = logging.getLogger("narwhal.scheduler")
 class RoleChanges:
     def __init__(self, scheduler: GlobalScheduler, flip_history: int) -> None:
         self.scheduler = scheduler
-        # The opening P-to-D change also waits out the cooldown.
         self._last_p2d_flip = scheduler._clock()
         self.panic_bypasses = 0
         self._panic_sustained = 0
@@ -37,16 +36,13 @@ class RoleChanges:
         self.held_donor: str | None = None
 
     def joined(self, iid: str) -> None:
-        """Start a joined engine's role-change dwell at its join time."""
         self._last_flip[iid] = self.scheduler._clock()
 
     def membership_changed(self) -> None:
-        """Drop the sustained-panic count and the held donor that the previous engine set built."""
         self._panic_sustained = 0
         self.held_donor = None
 
     def forget(self, iid: str) -> None:
-        """Drop the dwell, role and history entries of an engine that left the fleet."""
         self._last_flip.pop(iid, None)
         self._last_flip_role.pop(iid, None)
         self.flips[:] = [flip for flip in self.flips if flip.iid != iid]
@@ -132,10 +128,6 @@ class RoleChanges:
         return False
 
     def flip_cost(self, inst: Instance) -> Cost:
-        """Return `(indicator, resident work)`.
-
-        The indicator is 0 while the other phase's work is still resident.
-        """
         profile = self.scheduler.profiles.get(inst.iid)
         if inst.role is Role.PREFILL:
             indicator = 0.0 if inst.decode else 1.0
@@ -187,7 +179,6 @@ class RoleChanges:
         if self.scheduler.switch_requires_idle:
             idle = [inst for inst in pool if not inst.prefill and not inst.decode]
             if not idle:
-                # A busy donor stops taking new work, and a later pass switches it once idle.
                 held = [inst for inst in pool if inst.iid in self.scheduler.held_for_switch()]
                 donor = held[0] if held else min(pool, key=self.flip_cost)
                 if not hold:
@@ -211,7 +202,6 @@ class RoleChanges:
         bypass_dwell: bool = False,
         decision_details: dict[str, object] | None = None,
     ) -> Instance | None:
-        """Pins, availability and role floors apply even with the bypass flags."""
         take_from = Role.DECODE if target is Role.PREFILL else Role.PREFILL
         now = self.scheduler._clock()
         self.held_donor = None
@@ -302,7 +292,6 @@ class RoleChanges:
         self._flip_inflight[Phase.PREFILL.value] += len(chosen.prefill)
         self._flip_inflight[Phase.DECODE.value] += len(chosen.decode)
         chosen.role = target
-        # A held donor returns once any engine changes roles.
         self.scheduler.switch_holds.clear()
         self._last_flip[chosen.iid] = now
         if target is Role.DECODE:
@@ -376,7 +365,6 @@ class RoleChanges:
         self._panic_sustained = self._panic_sustained + 1 if armed else 0
 
     def decode_move_waits(self) -> bool:
-        """Return whether a cooldown or a dwell blocks a move to decode now."""
         now = self.scheduler._clock()
         if now - self._last_p2d_flip < self.scheduler.th.cooldown_s and not self._panic_now():
             return True

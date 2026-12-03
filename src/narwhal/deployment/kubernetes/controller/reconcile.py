@@ -1,5 +1,3 @@
-"""One reconcile pass: nodes, policy, secrets, the stage run and the stop."""
-
 from __future__ import annotations
 
 import contextlib
@@ -98,11 +96,6 @@ NAME_REFUSED = "NameRefused"
 
 
 def _stage_failed(message: str) -> passes.Outcome:
-    """Return a failed stage's stall.
-
-    A stall whose failure stopped the engines reports it as Ready's reason, since the fleet then
-    serves nothing.
-    """
     down = kubernetes_placement.ENGINES_STOPPED in message
     return passes.Outcome(
         stalled=(STAGE_FAILED, message),
@@ -111,8 +104,6 @@ def _stage_failed(message: str) -> passes.Outcome:
 
 
 class Reconciler:
-    """One reconcile pass: nodes, policy, secrets, the stage run and the stop."""
-
     def __init__(
         self, controller: Controller, cluster: Callable[[Mapping[str, str], Path], Cluster]
     ) -> None:
@@ -121,14 +112,11 @@ class Reconciler:
         self._key_refused: dict[str, tuple[int, str, str]] = {}
 
     def forget(self, uid: str) -> None:
-        """Drop the key refusal this controller remembers of fleet `uid`."""
         self._key_refused.pop(uid, None)
 
     def reconcile(self, object_key: str) -> None:
-        """Reconcile the fleet stored under `object_key`."""
         fleet = self.controller.informer.get(object_key)
         if fleet is None:
-            # Owner references take every derived object with it, so there is no finalizer to hold.
             return
         uid, generation = fleets.uid(fleet), fleets.generation(fleet)
         status = fleet.get("status")
@@ -167,7 +155,6 @@ class Reconciler:
             self.controller.progress_at = None
 
     def _read_nodes(self, fleet: Mapping[str, Any]) -> None:
-        """Read whether each engine's node is Ready, for the EngineNodesReady condition."""
         uid = fleets.uid(fleet)
         try:
             env = self.controller.env(fleet)
@@ -217,7 +204,6 @@ class Reconciler:
             self.controller.held[uid] = held
 
     def _blocked(self, fleet: Mapping[str, Any]) -> tuple[str, str] | None:
-        """Why no pass may run for the fleet as it stands, or None."""
         if (fleet.get("metadata") or {}).get("name") != NAME:
             return NAME_REFUSED, f"a namespace holds one {KIND}, and it is named {NAME}"
         crd = self.controller.client.get(CUSTOM_RESOURCE_DEFINITION, fleet_resource.CRD_NAME)
@@ -257,10 +243,6 @@ class Reconciler:
         return None
 
     def _policy_missing(self, name: str) -> str | None:
-        """Return why the admission policy `name` does not hold.
-
-        Return None when the policy and its binding exist and deny.
-        """
         policy = self.controller.client.get(VALIDATING_ADMISSION_POLICY, name)
         binding = self.controller.client.get(VALIDATING_ADMISSION_POLICY_BINDING, name)
         bound = (binding or {}).get("spec") or {}
@@ -278,10 +260,6 @@ class Reconciler:
     def _generate_secrets(
         self, fleet: Mapping[str, Any], env: Mapping[str, str]
     ) -> passes.Outcome | None:
-        """Create each Secret the controller generates for the fleet that is missing.
-
-        Return the outcome that holds the pass, or None once every Secret is the fleet's own.
-        """
         wanted = kubernetes_rollout.generated_secrets(env)
         if not wanted:
             return None
@@ -383,7 +361,6 @@ class Reconciler:
         return self._run(fleet, directory, env)
 
     def _reuse_source(self, spec: Mapping[str, Any], uid: str) -> Path | None:
-        """Return the earlier run directory `spec.reuseFrom` names, or None."""
         source = spec.get("reuseFrom")
         if not source or source == uid:
             return None
@@ -396,7 +373,6 @@ class Reconciler:
         return directory
 
     def deployment(self, directory: Path, env: Mapping[str, str]) -> KubernetesDeployment:
-        """Return the fleet's deployment in `directory`, announcing to the controller log."""
         deployment = KubernetesDeployment(
             directory, env, cluster=self._cluster, max_age=MAX_AGE, state_root=self.controller.state
         )
@@ -404,7 +380,6 @@ class Reconciler:
         return deployment
 
     def _key_check_due(self, directory: Path, fleet: Mapping[str, Any]) -> bool:
-        """Return whether this pass reads the engine API key's HMAC through a key-check Job."""
         if not directory.exists():
             return True
         check_directory(directory)
@@ -420,7 +395,6 @@ class Reconciler:
         return self.controller.clock() - at >= self.controller.settings.key_check_period
 
     def _stop(self, directory: Path, uid: str) -> None:
-        """Delete the routers, HAProxy, the engines and the Jobs, keeping volumes and record."""
         runs.private_dirs(directory)
         env = {
             cluster_client.NAMESPACE: self.controller.namespace,

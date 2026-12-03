@@ -1,5 +1,3 @@
-"""Engine and attestation sidecar stages on SSH hosts: prepare, start, check and live checks."""
-
 from __future__ import annotations
 
 import contextlib
@@ -34,13 +32,10 @@ START_MARGIN_SECONDS = 60
 
 
 class Engines:
-    """Engine and attestation sidecar stages on SSH hosts: prepare, start, check and live checks."""
-
     def __init__(self, deployment: Deployment) -> None:
         self.deployment = deployment
 
     def roles(self, context: StageContext) -> None:
-        """Write every host's role files from discovery's configuration, then copy this host's."""
         env = self.deployment.stage_env(context.outputs("discover"))
         hosts = ssh_target.load_hosts(Path(env["NARWHAL_HOSTS"]), env)
         host = next(h for h in hosts if h.id == context.instance)
@@ -55,7 +50,6 @@ class Engines:
         )
 
     def engine_inspect(self, context: StageContext) -> None:
-        """Inspect the engine host: the `engine-inspect` stage."""
         role = context.instance
         work = self.deployment.remote(context)
         self._release_role(context, role)
@@ -70,7 +64,6 @@ class Engines:
         )
 
     def _accelerators(self, context: StageContext, role: str) -> str:
-        """Return the accelerators `role`'s inspection sees."""
         _, _, roles = self.deployment.package_of(context)
         launch = ssh_target.read_json(
             roles / self.deployment.owner(role).id / f"engine-launch.{role}.json"
@@ -78,12 +71,10 @@ class Engines:
         return "rocm" if launch.get("gpu_visibility_env") == "ROCR_VISIBLE_DEVICES" else "cuda"
 
     def _release_role(self, context: StageContext, role: str) -> None:
-        """Stop this run's sidecar and engine of `role`, which hold the ports inspection checks."""
         from ...pipeline import run_record
 
         stages = run_record.read(self.deployment.directory)["stages"]
         ssh = self.deployment.ssh(context)
-        # Each process stops on the host its record names, which a moved engine has left.
         known = {host.id: host for host in self.deployment.hosts()}
 
         def recorded_host(process: Mapping[str, Any]) -> Host:
@@ -105,7 +96,6 @@ class Engines:
                 )
 
     def engine_prepare(self, context: StageContext) -> Outcome:
-        """Write the engine's launch plan on its host: the `engine-prepare` stage."""
         role = context.instance
         launch = f"{self.deployment.remote(context)}/launch"
         self.deployment.step(
@@ -127,7 +117,6 @@ class Engines:
         )
 
     def engine_check(self, context: StageContext) -> None:
-        """Check the engine image against the launch plan: the `engine-check` stage."""
         role = context.instance
         launch = self.deployment.launch(context, role)
         self.deployment.step(
@@ -143,7 +132,6 @@ class Engines:
         )
 
     def engine_start(self, context: StageContext) -> Outcome:
-        """Start the engine container and wait for it to be ready: the `engine-start` stage."""
         role = context.instance
         host = self.deployment.owner(role)
         launch = shlex.quote(self.deployment.launch(context, role))
@@ -189,7 +177,6 @@ class Engines:
         return Outcome({"engine_identity": identity}, ({"name": role, **identity},))
 
     def _spent_launch(self, context: StageContext, host: Host, launch: str) -> None:
-        """Refuse a launch directory that already started a recorded engine, before stopping any."""
         names = " ".join(USED_RECORDS)
         output = self.deployment.ssh(context).run(
             host,
@@ -217,7 +204,6 @@ class Engines:
         raise Spent("launch", context.instance, f"it holds {used[0]} from an earlier engine")
 
     def _stop_previous_engine(self, context: StageContext, host: Host) -> None:
-        """Remove the engine container that an earlier attempt of this stage started."""
         previous = (context.previous or {}).get("products", {}).get("engine_identity")
         if not previous:
             return
@@ -233,10 +219,6 @@ class Engines:
     def remove_container(
         ssh: SSH, host: Host, stage: str, identity: Mapping[str, Any], name: str
     ) -> str | None:
-        """Remove this run's recorded container while it exists.
-
-        Return the state it was in, `running` or `stopped`, or None when it is gone.
-        """
         cid = shlex.quote(identity["container_id"])
         output = ssh.run(
             host,
@@ -250,7 +232,6 @@ class Engines:
 
     @staticmethod
     def container_state(ssh: SSH, host: Host, stage: str, identity: Mapping[str, Any]) -> Any:
-        """Return the recorded container identity while that container runs from the same start."""
         output = ssh.run(
             host,
             stage,
@@ -261,7 +242,6 @@ class Engines:
         return identity if output == f"true {identity['started_at']}" else None
 
     def engine_probe(self, context: StageContext) -> None:
-        """Probe the live engine: the `engine-probe` stage."""
         role = context.instance
         launch = shlex.quote(self.deployment.launch(context, role))
         work = self.deployment.remote(context)
@@ -275,7 +255,6 @@ class Engines:
         )
 
     def launch_usable(self, instance: str, recorded: Any) -> Any:
-        """Return whether a launch directory holds."""
         from ...pipeline import run_record
 
         launch = shlex.quote(recorded["directory"])
@@ -318,7 +297,6 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         return recorded if output[2:3] == [f"true {start.get('started_at')}"] else None
 
     def engine_running(self, instance: str, recorded: Any) -> Any:
-        """Return the recorded engine container while it still runs, else None."""
         return self.container_state(
             self.deployment.live_ssh(instance),
             self.deployment.host(recorded["host"]),
@@ -327,7 +305,6 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         )
 
     def sidecar_start(self, context: StageContext) -> Outcome:
-        """Start the engine's attestation sidecar under supervision: the `sidecar-start` stage."""
         role = context.instance
         host = self.deployment.owner(role)
         _, _, package = self.deployment.package_of(context)
@@ -357,7 +334,6 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         )
 
     def sidecar_verify(self, context: StageContext) -> None:
-        """Verify the sidecar against the live engine: the `sidecar-verify` stage."""
         role = context.instance
         launch = shlex.quote(self.deployment.launch(context, role))
         work = shlex.quote(self.deployment.remote(context))
@@ -377,7 +353,6 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         )
 
     def sidecar_running(self, instance: str, recorded: Any) -> Any:
-        """Return the sidecar's container, after `verify` passes again for one Docker restarted."""
         _, remote_dir, _ = self.deployment.recorded_package()
         entry = self.deployment.status.recorded_entry("engine-prepare", instance)
         launch = shlex.quote(entry["products"]["launch"]["directory"])

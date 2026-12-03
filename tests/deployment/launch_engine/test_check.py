@@ -1,5 +1,3 @@
-"""Test the runtime check verdict and inputs."""
-
 from __future__ import annotations
 
 import json
@@ -60,13 +58,11 @@ def test_verdict_refuses_a_probe_output_that_differs_from_the_plan(old, new, pla
 
 @pytest.fixture
 def capture_plan(prepared):
-    """Prepare a container launch and load its plan."""
     run = prepared()
     return run, load(run)
 
 
 def capture_record(run, plan):
-    """Build a live cache layout record bound to the plan."""
     return {
         "image": plan["image"],
         "expected_packages": plan["expected_packages"],

@@ -1,5 +1,3 @@
-"""Stage readable monitoring mounts inside a private deployment directory."""
-
 from __future__ import annotations
 
 import base64
@@ -46,7 +44,6 @@ def _directory(path: Path, mode: int) -> None:
 
 
 def tool_target(env: Mapping[str, str]) -> str | None:
-    """Return the tool metrics origin named by `TOOL_METRICS_URL_ENV`, or None when it is unset."""
     url = env.get(TOOL_METRICS_URL_ENV, "")
     if not url:
         return None
@@ -119,14 +116,12 @@ def render_dashboard(source: Mapping[str, Any]) -> dict[str, Any]:
     return cast(dict[str, Any], rendered)
 
 
-# The opening brace of a selector, not of a Grafana `${...}` variable or a `{{...}}` legend.
 _SELECTOR = re.compile(r"(?<![$\{])\{(?!\{)(\}?)")
 FLEET_MATCHER = 'fleet=~"$fleet"'
 FLEET_VARIABLE = {
     "kind": "QueryVariable",
     "spec": {
         "name": "fleet",
-        # One fleet at a time: the panels that follow the active router expect one pair.
         "current": {},
         "label": "Fleet",
         "hide": "dontHide",
@@ -148,7 +143,6 @@ FLEET_VARIABLE = {
 
 
 def scope_to_fleet(dashboard: Any) -> Any:
-    """Return the dashboard with a fleet variable."""
 
     def scoped(value: Any, key: str = "") -> Any:
         if isinstance(value, str) and key in ("expr", "query"):
@@ -168,7 +162,6 @@ def scope_to_fleet(dashboard: Any) -> Any:
 
 
 def narwhal_dashboard(source: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the shipped dashboard for the installed backends, scoped to a fleet."""
     return cast(dict[str, Any], scope_to_fleet(render_dashboard(source)))
 
 
@@ -191,7 +184,6 @@ def _write_targets(target: Path, authority: str | None) -> None:
 
 
 def render_prometheus(text: str, contract: TargetContract) -> str:
-    """Return the shipped Prometheus configuration with the deployment's origins and fleet label."""
     scheme, authority, path = contract.alertmanager or ("http", "", "/")
     for placeholder, value in (
         ("<<targets>>", contract.targets),
@@ -212,7 +204,6 @@ def stage_artifacts(
     root: Path = MOUNTS,
     source: Path = BASE,
 ) -> None:
-    """Copy the configs and discovery targets with container permissions."""
     _directory(root, 0o700)
     for relative in (
         "prometheus",

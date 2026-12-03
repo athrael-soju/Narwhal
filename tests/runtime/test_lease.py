@@ -1,5 +1,3 @@
-"""Test the file lease and the router lease options."""
-
 from __future__ import annotations
 
 import fcntl
@@ -26,7 +24,6 @@ MARGIN = 1.0
 
 @pytest.fixture
 def make_file_lease(lease_path, clock, wall):
-    """Build file leases on the manual clocks."""
 
     def make(holder: str = "router-a:1", **options) -> FileLease:
         return FileLease(
@@ -360,7 +357,6 @@ def test_options_build_a_file_lease_even_when_its_directory_is_missing(tmp_path,
 
 @pytest.fixture
 def url_lease(token):
-    """Build the lease for `--lease-url http://witness:8470/`."""
     lease = LeaseOptions(url="http://witness:8470/").build("router-a:1", token)
     yield lease
     lease.close()

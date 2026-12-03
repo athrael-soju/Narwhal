@@ -1,5 +1,3 @@
-"""Test the attestation captures and evidence of each launched backend."""
-
 from __future__ import annotations
 
 import json
@@ -60,7 +58,6 @@ def vllm_records():
 
 @pytest.fixture
 def vllm_attempt(tmp_path):
-    """Build a native vLLM attestation attempt with changed captures."""
 
     def write(changes=None, args=()):
         records = vllm_records()
@@ -312,7 +309,6 @@ def container_context(tmp_path, server, plan):
 
 @pytest.fixture
 def sglang_context(tmp_path):
-    """Build an SGLang container attestation attempt."""
 
     def write(server=SGLANG_INFO, log="max_running_requests=8\n"):
         transfer = {

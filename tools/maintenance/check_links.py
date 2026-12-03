@@ -1,5 +1,3 @@
-"""Check source Markdown links locally."""
-
 from __future__ import annotations
 
 import argparse
@@ -11,8 +9,9 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+DESCRIPTION = "Check source Markdown links locally."
+
 LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
-# A link whose text is an image, such as a badge.
 IMAGE_LINK = re.compile(r"\[!\[[^\]]*\]\([^)\s]+\)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 HTML_LINK = re.compile(r"<(?:a|img)\b[^>]*?\b(?:href|src)\s*=\s*[\"']([^\"']+)[\"']", re.I)
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,7 +29,6 @@ def tracked_markdown() -> list[Path]:
 
 
 def prose(text: str) -> str:
-    """Return the text without fenced code blocks."""
     lines = []
     fence = ""
     for line in text.splitlines():
@@ -48,7 +46,6 @@ def prose(text: str) -> str:
 
 
 def anchors(text: str) -> set[str]:
-    """Collect GitHub-style headings and explicit HTML anchors."""
     result = set(re.findall(r'<[^>]+(?:id|name)=["\']([^"\']+)["\']', text))
     used: set[str] = set()
     previous = ""
@@ -75,7 +72,6 @@ def anchors(text: str) -> set[str]:
 
 
 def local_target(md: Path, target: str, root: Path) -> tuple[Path, str] | None:
-    """Resolve local and canonical repository links without network access."""
     url = urlsplit(target)
     path = unquote(url.path)
     if url.scheme or url.netloc:
@@ -115,7 +111,7 @@ def dangling(files: list[Path], root: Path = ROOT) -> list[str]:
 
 
 def main() -> int:
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    argparse.ArgumentParser(description=DESCRIPTION).parse_args()
     bad = dangling(tracked_markdown())
     for line in bad:
         print(line)

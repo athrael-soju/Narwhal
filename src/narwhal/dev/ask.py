@@ -1,5 +1,3 @@
-"""Send prompts through a launched instance's router and report what the client observed."""
-
 from __future__ import annotations
 
 import asyncio
@@ -15,7 +13,6 @@ import httpx
 from . import lifecycle
 
 REQUEST_TIMEOUT_S = 300.0
-# The journal row of a request is written when its stream ends.
 JOURNAL_WAIT_S = 2.0
 JOURNAL_TAIL_BYTES = 1 << 20
 PHASES = ("launched", "ready", "degraded")
@@ -42,7 +39,6 @@ class Answer:
     error: str = ""
     request_id: str | None = None
     ttft_s: float | None = None
-    # Seconds per output token after the first chunk of output, which counts as one token.
     tpot_s: float | None = None
     output_tokens: int | None = None
     seconds: float = 0.0
@@ -60,7 +56,6 @@ def _body(model: str, prompt: str, max_tokens: int, extra: dict[str, Any]) -> di
 
 
 def _piece(chunk: dict[str, Any]) -> tuple[str, bool]:
-    """Return a stream chunk's reply text and whether it carries output of any kind."""
     text, output = "", False
     choices = chunk.get("choices")
     for choice in choices if isinstance(choices, list) else []:
@@ -121,7 +116,6 @@ async def ask(
 
 
 def percentile(values: list[float], fraction: float) -> float | None:
-    """Return the nearest-rank percentile, or None without values."""
     if not values:
         return None
     ordered = sorted(values)
@@ -137,7 +131,6 @@ def _spread(values: list[float]) -> dict[str, float | None]:
 
 
 def _rows(journal: Path) -> list[dict]:
-    """Return the journal's last rows, newest first, skipping a line still being written."""
     try:
         with journal.open("rb") as stream:
             stream.seek(0, 2)
@@ -157,7 +150,6 @@ def _rows(journal: Path) -> list[dict]:
 
 
 def _legs(journal: Path, request_id: str | None) -> dict[str, Any]:
-    """Return the engines that served a request, read from its journal row."""
     deadline = time.monotonic() + JOURNAL_WAIT_S
     while request_id is not None:
         for row in _rows(journal):
@@ -177,7 +169,6 @@ async def _many(
         timeout=REQUEST_TIMEOUT_S,
         trust_env=False,
         transport=transport,
-        # A request waiting for a pooled connection would count that wait in its first token.
         limits=httpx.Limits(max_connections=concurrency),
     ) as client:
 
@@ -218,7 +209,6 @@ def run(
     else:
         prompts = [prompt or PROMPTS[i % len(PROMPTS)] for i in range(repeat)]
     if repeat is None:
-        # Decode greedily so the same prompt gets the same reply, unless the template samples.
         extra = {"temperature": 0, **extra}
     bodies = [_body(model, text, max_tokens, extra) for text in prompts]
     answers, seconds = asyncio.run(_many(url, bodies, concurrency, transport))

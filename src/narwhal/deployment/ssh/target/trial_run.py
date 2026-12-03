@@ -1,5 +1,3 @@
-"""The capacity trial on SSH hosts: offered rates, reconciled with the routers' journals."""
-
 from __future__ import annotations
 
 import contextlib
@@ -29,7 +27,6 @@ from ..inputs import pair, paired
 from ..reconcile import reconcile
 from . import deployment as ssh_target
 
-# Three Prometheus scrape intervals, in seconds, that the series window also covers.
 SERIES_MARGIN_S = 15
 _LOAD_CLIENT = (sys.executable, "-m", "narwhal.deployment.load_trial")
 _SUMMARY = (
@@ -44,25 +41,20 @@ _SUMMARY = (
 
 
 def _load_client(argv: Sequence[str], log: Path, limit: float) -> int:
-    """Run the load client in its attempt directory and return its exit code."""
     return stages.run(list(argv), stage="trial", log=log, cwd=log.parent, timeout=limit).returncode
 
 
 def _reachable(address: str | None) -> str:
-    """Return the address a host reaches a listener on: loopback for one bound to every address."""
     if address in (None, "", "0.0.0.0"):
         return "127.0.0.1"
     return "::1" if address == "::" else str(address)
 
 
 class TrialRun:
-    """One capacity trial of a deployment: offer each rate, reconcile it, check the series."""
-
     def __init__(self, deployment: ssh_target.Deployment) -> None:
         self.deployment = deployment
 
     def trial(self, context: StageContext) -> None:
-        """Run the capacity trial through the router pair, from the workstation."""
         if self.deployment.trial_snapshot is None:
             raise ValueError("the trial stage runs only with --trial")
         definition = capacity.load(self.deployment.trial_snapshot)
@@ -131,14 +123,12 @@ class TrialRun:
             sockets = {name: path for item in held for name, path in item.sockets.items()}
 
             def alive() -> None:
-                """Fail the stage once any forward's `ssh` has exited."""
                 for item in held:
                     item.check()
 
             client = sockets[
                 "load-balancer" if paired(self.deployment.env) else self.deployment.primary()
             ]
-            # The series window must not start before Prometheus has scraped every target once.
             scraping = capacity.prometheus_started(sockets["prometheus"]) + capacity.FIRST_SCRAPES_S
             if (wait := scraping - time.time()) > 0:
                 self.deployment.announce(
@@ -199,10 +189,6 @@ class TrialRun:
         result: dict,
         alive: Callable[[], None],
     ) -> None:
-        """Prepare the workload, then offer each rate and reconcile it.
-
-        Stop at the first rate that misses its thresholds, sees control move, or does not reconcile.
-        """
         limit = stage_limit(self.deployment.env, context.stage)
         workload = context.directory / "workload"
         common = [
@@ -238,7 +224,6 @@ class TrialRun:
             )
 
         def sample() -> tuple[list[dict[str, Any]], dict[str, Any] | None, str]:
-            """Sample every router, and read which router controls the fleet."""
             taken = [capacity.sample_router(path, router) for router, path in routers.items()]
             return taken, *capacity.control(taken)
 
@@ -247,7 +232,6 @@ class TrialRun:
             out = context.directory / name
             log = context.directory / f"{name}.log"
             samples, before, unknown_before = sample()
-            # The load balancer forwards only serving routes: read the drain state from the router.
             state: list[str] = []
             if client not in routers.values():
                 if before is None:
@@ -345,7 +329,6 @@ class TrialRun:
     def _reconcile(
         self, context: StageContext, name: str, out: Path, samples: list[dict[str, Any]]
     ) -> dict[str, Any]:
-        """Join one rate's offers to the routers' journals and counter samples."""
         run_id = str(ssh_target.read_json(out / "manifest.json")["run_id"])
         journal = self._journal(context, run_id)
         ssh_target.write_json(out / "journal-rows.json", journal)
@@ -360,7 +343,6 @@ class TrialRun:
         return joined
 
     def _journal(self, context: StageContext, run_id: str) -> list[dict[str, Any]]:
-        """Return the journal rows of every router whose client request ID carries `run_id`."""
         env, remote_dir, _ = self.deployment.package_of(context)
         ssh = self.deployment.ssh(context, env)
         rows = []

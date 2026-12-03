@@ -15,9 +15,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("narwhal.peer_release")
 
-# Outcomes a retry within the round leaves unchanged.
 SETTLED = ("sent", "no producer", "no model")
-# Lifecycle states that hold an engine out of placement after its drain.
 RELEASED_STATES = ("drained", "deadline_exceeded", "validating", "blocked")
 
 
@@ -29,10 +27,7 @@ class PeerRelease:
         self.tasks: set[asyncio.Task[dict[str, str]]] = set()
         self.missed: set[str] = set()
         self.retry_at = 0.0
-        # Engines that left the fleet while a round ran.
         self._departed: set[str] = set()
-        # Engines that left the fleet and keep their remaining rounds, so peers that mapped
-        # their memory release it on an idle fleet.
         self._left: set[str] = set()
 
     def track(self, released: Mapping[str, str]) -> None:
@@ -42,7 +37,6 @@ class PeerRelease:
             if iid in released or self._rounds.get(iid, ("", 0.0, len(schedule)))[2] >= len(
                 schedule
             ):
-                # An engine that rejoined and is released again starts a fresh schedule.
                 self._left.discard(iid)
                 self._rounds.pop(iid, None)
         for iid in set(self._rounds) - set(released) - self._left:
@@ -55,7 +49,6 @@ class PeerRelease:
             self.missed.clear()
 
     def forget(self, iid: str) -> None:
-        """Keep the remaining release rounds of an engine that left the fleet."""
         reason, since, done = self._rounds.get(iid, ("left", self._clock(), 0))
         self._rounds[iid] = (reason, since, done)
         self._left.add(iid)
@@ -107,7 +100,6 @@ class PeerRelease:
         }
 
     def departed(self) -> list[str]:
-        """Return the engines that left the fleet and still have release rounds."""
         return sorted(self._left)
 
 
@@ -149,7 +141,6 @@ async def release_round(
     producers = [inst for inst in live if can_produce(specs[inst.iid])]
     consumers = [inst for inst in live if can_consume(specs[inst.iid])]
     deadline = router.cfg.probe_deadline_s()
-    # A retry takes the next producer in each consumer's rotation.
     shift = 0 if only is None else 1
 
     async def probe(index: int, consumer_iid: str, url: str) -> str:

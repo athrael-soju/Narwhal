@@ -1,5 +1,3 @@
-"""Test the paced neighbour load of a colocated sweep."""
-
 from __future__ import annotations
 
 import asyncio
@@ -12,13 +10,10 @@ from narwhal.profiling.probe.neighbours import ColocatedWorkload, NeighbourLoad
 from narwhal.types import Role
 
 PEERS = [("e1", "http://e1:8000", Role.PREFILL), ("e2", "http://e2:8000", Role.DECODE)]
-# 500 requests per second gives a 2 ms pacing period.
 WORKLOAD = ColocatedWorkload(500.0, 500.0, 5, 5, 2)
 
 
 class Served:
-    """Count completions served by the fake engines and wake a waiter at a target."""
-
     def __init__(self, engines) -> None:
         self.engines = engines
         self.count = 0
@@ -40,13 +35,11 @@ class Served:
 
 @pytest.fixture
 async def served(engines):
-    """Completion counter in front of the fake engines."""
     return Served(engines)
 
 
 @pytest.fixture
 async def load(served):
-    """Neighbour load on e1 and e2 through the counted fake engines."""
     async with httpx.AsyncClient(transport=httpx.MockTransport(served.handle)) as client:
         yield NeighbourLoad(client, PEERS, "m", load_backend("vllm").dialect, 3.8, WORKLOAD, 1.0)
 

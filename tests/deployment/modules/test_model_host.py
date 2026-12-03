@@ -1,5 +1,3 @@
-"""Test how `model_host` stages a checkpoint tree in a model directory."""
-
 from __future__ import annotations
 
 import io
@@ -16,7 +14,6 @@ from .conftest import FILES
 
 
 def tar_of(files: dict[str, bytes], link: str | None = None) -> io.BytesIO:
-    """Build a tar stream of `files`, with a symbolic link `link` when given."""
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w") as tar:
         for name, data in files.items():
@@ -179,7 +176,6 @@ def test_staged_rehashes_a_tree_without_a_marker_and_refuses_another_digest(make
 
 
 def run_main(monkeypatch, capsys, request: bytes, payload: bytes = b"") -> tuple[int, str, str]:
-    """Run the host script with `request` and `payload` on standard input."""
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(request + payload)))
     status = model_host.main()
     out, err = capsys.readouterr()

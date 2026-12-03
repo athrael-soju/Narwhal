@@ -21,7 +21,6 @@ async def probe_prefill(
     max_model_len: int | None = None,
     observation_timeout_s: float | None = None,
 ) -> list[tuple[float, float]]:
-    """Time one-token completions of each length, in `repeats` passes over every length."""
     prompts: list[tuple[str, int]] = []
     for target in lens:
         prompt, n = await make_prompt(

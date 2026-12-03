@@ -1,5 +1,3 @@
-"""Derive per-engine load from scheduler events."""
-
 from __future__ import annotations
 
 import time
@@ -14,11 +12,6 @@ from .prefill import prefill_seconds
 
 @dataclass
 class _Window:
-    """Accumulate inter-token gaps for one monitoring interval.
-
-    `published` remains fixed until the next completed interval.
-    """
-
     total_s: float = 0.0
     count: int = 0
     published: float = 0.0
@@ -60,8 +53,6 @@ class _Window:
 
 @dataclass
 class _LentWindow:
-    """The span a borrowed prefill leg's placement priced on its engine."""
-
     rid: str | None
     start: float
     end: float
@@ -69,8 +60,6 @@ class _LentWindow:
 
 @dataclass
 class _PriceWindow:
-    """Integrate resident prefill cost over one monitoring interval."""
-
     integral: float = 0.0
     current: float = 0.0
     anchor: float = 0.0
@@ -91,11 +80,6 @@ class _PriceWindow:
 
 
 class InstanceMonitor:
-    """Track resident work and interval load for each engine.
-
-    When profiles are unavailable, prefill interval prices remain zero.
-    """
-
     def __init__(
         self,
         clock: Callable[[], float] = time.monotonic,
@@ -113,37 +97,24 @@ class InstanceMonitor:
         self.decode_correction_alpha = decode_correction_alpha
         self.decode_correction_min_samples = decode_correction_min_samples
         self.instances: dict[str, Instance] = {}
-        # Accepted work without an engine reservation remains controller demand.
         self.waiting: dict[str, Request] = {}
         self.on_capacity_change: Callable[[], None] = lambda: None
-        # Returns an engine's attested sequence limit, 0 when unknown. The router sets it.
         self.sequence_limit: Callable[[str], int] = lambda iid: 0
         self._windows: dict[str, _Window] = {}
         self._handoffs: dict[str, _Window] = {}
-        # Resident decode tokens per engine.
         self._decode_tokens: dict[str, int] = {}
-        # Requests and tokens of each engine's decode legs past their first decode token,
-        # read by `output_token`.
         self._decoding: dict[str, list[int]] = {}
-        # The engine each such leg decodes on, by request ID.
         self._decoding_on: dict[str, str] = {}
         self._prices: dict[str, _PriceWindow] = {}
         self._last_token: dict[str, float] = {}
-        # Prefill completion time by request ID.
         self._prefilled_at: dict[str, float] = {}
-        # Requests past their first decode gap, which includes transfer and queue time.
         self._decode_started: set[str] = set()
-        # Decode streams whose engine output has ended and await release.
         self._decode_ended: set[str] = set()
         self._last_prefill_activity: dict[str, float] = {}
-        # Priced spans of the borrowed prefill legs on each engine, in dispatch order. A span
-        # stays while a decode gap on the engine can still overlap it.
         self._lent: dict[str, list[_LentWindow]] = {}
-        # Requests the router has sent to each engine: placed legs and its own probes.
         self.requests_sent: dict[str, int] = {}
 
     def add(self, instance: Instance) -> None:
-        """Register an engine and initialize its interval state."""
         now = self._clock()
         self.instances[instance.iid] = instance
         self._windows[instance.iid] = _Window()
@@ -154,11 +125,6 @@ class InstanceMonitor:
         self.requests_sent.setdefault(instance.iid, 0)
 
     def remove(self, iid: str) -> None:
-        """Drop an engine and its interval state.
-
-        Requests still resident on it lose their engine-side accounting. Their completion calls
-        clear what each request holds and change no engine.
-        """
         instance = self.instances.pop(iid, None)
         for table in (
             self._windows,
@@ -177,11 +143,6 @@ class InstanceMonitor:
             self.on_capacity_change()
 
     def pending_handoffs(self, producer: str) -> int:
-        """Return the decode legs placed elsewhere that may still pull KV from `producer`.
-
-        A leg pulls its prefill's KV until its first decode token. A decode leg still waiting
-        for a seat counts too.
-        """
         placed = sum(
             1
             for iid, inst in self.instances.items()
@@ -197,27 +158,19 @@ class InstanceMonitor:
         return placed + queued
 
     def sent(self, *iids: str) -> None:
-        """Count one request the router sends to each member among `iids`."""
         for iid in iids:
             if iid in self.instances:
                 self.requests_sent[iid] = self.requests_sent.get(iid, 0) + 1
 
     def pool(self, role: Role) -> list[Instance]:
-        """Return engines assigned to a role."""
         return [i for i in self.instances.values() if i.role == role]
 
     def _reprice(self, iid: str) -> None:
-        """Update the engine's resident prefill price at the current time."""
         w = self._prices[iid]
         w.touch(self._clock())
         w.current = self.running_prefill_seconds(iid)
 
     def seat_legs(self, iid: str) -> tuple[list[Request], list[Request]]:
-        """Split the engine's decode legs into those it seats and those waiting for a seat.
-
-        An engine seats its legs in placement order, up to its attested sequence limit. Without
-        a limit every leg is seated.
-        """
         legs = list(self.instances[iid].decode.values())
         limit = self.sequence_limit(iid)
         if limit <= 0 or len(legs) <= limit:
@@ -225,7 +178,6 @@ class InstanceMonitor:
         return legs[:limit], legs[limit:]
 
     def seat_waiting(self) -> set[str]:
-        """Return the requests whose decode leg waits for a seat inside its engine."""
         return {
             leg.rid
             for iid, inst in self.instances.items()
@@ -234,17 +186,11 @@ class InstanceMonitor:
         }
 
     def running_prefill_seconds(self, iid: str, waiting: set[str] | None = None) -> float:
-        """Price the prefill work resident on the engine that is free to run.
-
-        A request whose decode leg waits for a seat starts its prefill when the leg is seated,
-        so it adds no prefill work. `waiting` is `seat_waiting()`, read when None.
-        """
         profile = self.profiles.get(iid) if self.profiles is not None else None
         prefill = self.instances[iid].prefill
         if profile is None or not prefill:
             return 0.0
         waiting = self.seat_waiting() if waiting is None else waiting
-        # Resident requests keep their placement-time price.
         return sum(prefill_seconds(profile, r) for r in prefill.values() if r.rid not in waiting)
 
     def _reprice_prefill(self, request: Request) -> None:
@@ -253,7 +199,6 @@ class InstanceMonitor:
             self._reprice(iid)
 
     def dispatched(self, iid: str, request: Request) -> None:
-        """Add `request` to the engine's resident prefill or decode set."""
         inst = self.instances[iid]
         self.waiting.pop(request.rid, None)
         self.sent(iid)
@@ -273,11 +218,9 @@ class InstanceMonitor:
             self._decode_tokens[iid] += request.length
             self._decode_ended.discard(request.rid)
             if 0 < self.sequence_limit(iid) < len(inst.decode):
-                # Placed past the engine's seats, the leg holds its request's prefill.
                 self._reprice_prefill(request)
 
     def first_token(self, iid: str, rid: str) -> None:
-        """Move a request out of prefill and start its token clock."""
         if iid not in self.instances:
             self._prefilled_at[rid] = self._last_token[rid] = self._clock()
             return
@@ -289,7 +232,6 @@ class InstanceMonitor:
         self.on_capacity_change()
 
     def output_token(self, iid: str, rid: str) -> None:
-        """Record one decode token and its inter-token gap against the engine that served it."""
         now = self._clock()
         if iid not in self.instances:
             self._decode_started.add(rid)
@@ -300,12 +242,8 @@ class InstanceMonitor:
             inst = self.instances[iid]
             window = self._windows[iid]
             if inst.prefill or prev < self._last_prefill_activity.get(iid, float("-inf")):
-                # A gap spanning prefill remains mixed even if that prefill
-                # completed before this token or the current monitoring pass.
                 window.prefill_overlap = True
             profile = self.profiles.get(iid) if self.profiles is not None else None
-            # The engine batches the legs that decode. A leg placed past the engine's seats
-            # waits inside the engine and adds nothing to the interval.
             requests, tokens = self._decoding[iid]
             expected = (
                 profile.token_interval(tokens, requests)
@@ -330,14 +268,11 @@ class InstanceMonitor:
                 decoding[1] += req.length
 
     def output_ended(self, rid: str) -> None:
-        """Record that a decode stream's engine output has ended before its release."""
         self._decode_ended.add(rid)
 
     def finished(self, iid: str, rid: str) -> None:
-        """Remove all tracking state for a completed request."""
         inst = self.instances.get(iid)
         if inst is None:
-            # The engine left the fleet with the request resident.
             self._last_token.pop(rid, None)
             self._prefilled_at.pop(rid, None)
             self._decode_started.discard(rid)
@@ -351,7 +286,6 @@ class InstanceMonitor:
             self._stop_decoding(iid, decoding)
             limit = self.sequence_limit(iid)
             if 0 < limit <= len(inst.decode):
-                # The freed seat goes to the first waiting leg, whose request then prefills.
                 self._reprice_prefill(next(islice(inst.decode.values(), limit - 1, None)))
         had_prefill = inst.prefill.pop(rid, None)
         self._last_token.pop(rid, None)
@@ -366,12 +300,6 @@ class InstanceMonitor:
         self.on_capacity_change()
 
     def _lend(self, iid: str, request: Request) -> None:
-        """Open the span the borrow envelope priced for a borrowed leg.
-
-        The engine prefills its borrowed legs one after another, so a span starts at dispatch
-        or at the end of the last span whose leg is still in prefill, and lasts the leg's
-        profiled prefill time.
-        """
         profile = self.profiles.get(iid) if self.profiles is not None else None
         if profile is None:
             return
@@ -380,12 +308,6 @@ class InstanceMonitor:
         windows.append(_LentWindow(request.rid, start, start + prefill_seconds(profile, request)))
 
     def _unlend(self, iid: str, rid: str) -> None:
-        """End a borrowed leg's span when the leg leaves prefill.
-
-        A span that has not started is dropped. The queued spans after it start again from
-        now, or from the end of the spans before it whose legs are still in prefill, each
-        keeping its length.
-        """
         now = self._clock()
         windows = self._lent.get(iid)
         if not windows:
@@ -430,11 +352,6 @@ class InstanceMonitor:
             del self._lent[iid]
 
     def _unpriced_gap(self, iid: str, since: float, until: float) -> float:
-        """Return a decode gap less the stall the borrow envelope priced inside it.
-
-        The envelope prices `decode_prefill_slowdown` seconds of stall per second of a
-        borrowed leg's span.
-        """
         gap = until - since
         windows = self._lent.get(iid)
         profile = self.profiles.get(iid) if self.profiles is not None else None
@@ -451,12 +368,10 @@ class InstanceMonitor:
             decoding[1] -= leg.length
 
     def decode_elapsed(self, rid: str) -> float:
-        """Return the seconds since the request's prefill completed, 0 before it completes."""
         prefilled = self._prefilled_at.get(rid)
         return 0.0 if prefilled is None else self._clock() - prefilled
 
     def decoding(self, iid: str) -> tuple[int, int]:
-        """Return the requests and tokens of the engine's legs past their first decode token."""
         requests, tokens = self._decoding[iid]
         return requests, tokens
 
@@ -465,10 +380,6 @@ class InstanceMonitor:
         self._last_prefill_activity[iid] = self._clock()
 
     def decode_profile_eligible(self, iid: str) -> bool:
-        """Return whether the engine's decode gaps are free of local prefill overlap.
-
-        An open gap becomes eligible once a token arrives after the last prefill boundary.
-        """
         instance = self.instances[iid]
         if instance.prefill or self._windows[iid].prefill_overlap:
             return False
@@ -480,28 +391,19 @@ class InstanceMonitor:
         )
 
     def mean_token_interval(self, iid: str) -> float:
-        """Return mean inter-token latency from the latest completed window."""
         return self._windows[iid].mean()
 
     def current_token_interval(self, iid: str) -> float:
-        """Return this interval's measured token gap, zero without fresh output."""
         window = self._windows[iid]
         return window.total_s / window.count if window.count else 0.0
 
     def decode_correction(self, iid: str) -> float:
-        """Return the bounded live/profile decode ratio for one engine."""
         return self._windows[iid].correction
 
     def handoff_delay(self, iid: str) -> float:
-        """Return the latest interval's mean wait from prefill completion to first decode token."""
         return self._handoffs[iid].published
 
     def stalled_gap(self, iid: str) -> float:
-        """Return the longest open inter-token gap on an engine.
-
-        Requests awaiting their first decode token and streams whose output has ended are
-        excluded. A gap leaves out the stall the borrow envelope priced inside it.
-        """
         now = self._clock()
         gaps = [
             self._unpriced_gap(iid, self._last_token[rid], now)
@@ -513,11 +415,9 @@ class InstanceMonitor:
         return max(gaps, default=0.0)
 
     def mean_prefill_price(self, iid: str) -> float:
-        """Return mean resident prefill cost for the previous interval."""
         return self._prices[iid].published
 
     def roll_interval(self) -> None:
-        """Publish the current monitoring interval and open the next one."""
         now = self._clock()
         for w in self._windows.values():
             w.reset(

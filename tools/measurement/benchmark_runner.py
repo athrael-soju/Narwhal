@@ -1,5 +1,3 @@
-"""Run ordered external benchmark clients against a qualified Narwhal router."""
-
 from __future__ import annotations
 
 import argparse
@@ -18,6 +16,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+
+DESCRIPTION = "Run ordered external benchmark clients against a qualified Narwhal router."
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from narwhal.deployment.load_trial import poll_drain
@@ -248,7 +248,6 @@ def run_client(command: list[str], directory: Path, timeout: float) -> dict:
 
 
 def trace_rates(plan: dict) -> dict[str, dict]:
-    """Return each traced point's request count and offered rate, read from its trace file."""
     rates = {}
     for point in plan["points"]:
         if "trace" in point:
@@ -302,10 +301,6 @@ def run(
     rates: dict[str, dict] | None = None,
     state_base: str | None = None,
 ) -> int:
-    """Run each point: offer load at `base`.
-
-    Drain state and evidence are read at `state_base`, which defaults to `base`.
-    """
     rates = trace_rates(plan) if rates is None else rates
     state_base = state_base or base
     scored: list[dict] = []
@@ -377,7 +372,7 @@ def run(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "--base", required=True, help="private router URL, or the router pair's load balancer"
     )

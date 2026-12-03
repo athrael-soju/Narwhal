@@ -1,5 +1,3 @@
-"""Tests for reactive role control and its urgent recoveries."""
-
 from __future__ import annotations
 
 import pytest
@@ -11,7 +9,6 @@ from narwhal.types import Role
 
 @pytest.fixture
 def fleet(build, controller_for, clock):
-    """Builder for a controller, 10 s after its scheduler starts."""
 
     def make(roles: str, *, controller: dict | None = None, **kwargs):
         kwargs.setdefault("thresholds", Thresholds(cooldown_s=0.0, sustained_intervals=1))
@@ -25,7 +22,6 @@ def fleet(build, controller_for, clock):
 
 @pytest.fixture
 def offer(clock):
-    """Arrival recorder over the last 10 s."""
 
     def record(controller, count: int, input_len: int, wanted_len: int) -> None:
         for n in range(count):
@@ -37,13 +33,11 @@ def offer(clock):
 
 
 def last_decision(controller):
-    """Latest decision of a controller."""
     return controller.scheduler.roles.control_snapshot()["last_decision"]
 
 
 @pytest.fixture
 def prefill_heavy(fleet, offer):
-    """Reactive controller under heavy prefill demand."""
     controller = fleet("PDDD")
     offer(controller, 30, 1000, 10)
     return controller
@@ -51,7 +45,6 @@ def prefill_heavy(fleet, offer):
 
 @pytest.fixture
 def decode_heavy(fleet, offer):
-    """Builder for a controller with heavy decode demand."""
 
     def make(**kwargs):
         controller = fleet("PPPD", **kwargs)
@@ -161,7 +154,6 @@ def test_an_evaluation_restores_the_prefill_floor_first(fleet):
 
 @pytest.fixture
 def queued(fleet, offer, request_for, clock):
-    """Reactive controller with three prompts queued past TTFT."""
     controller = fleet("PDDD")
     offer(controller, 10, 100, 10)
     for n in range(3):
@@ -217,7 +209,6 @@ def test_projected_ttft_recovery_holds_without_fleet_profiles(
 
 @pytest.fixture
 def refused(decode_heavy, request_for):
-    """Builder for a decode-heavy controller with one slot-wait refusal."""
 
     def make(**kwargs):
         controller = decode_heavy(controller={"decode_recovery": True}, **kwargs)

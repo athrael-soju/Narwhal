@@ -1,5 +1,3 @@
-"""Derive private deployment records from the workstation environment and host inspection."""
-
 from __future__ import annotations
 
 import inspect
@@ -98,7 +96,6 @@ def value(env: Mapping[str, str], node: int, field: str, default: str = "") -> s
 
 
 def rdma_ports(env: Mapping[str, str], node: int) -> list[str]:
-    """Return the `<hca>:<port>` entries a ucx_rdma engine sends KV through, or none for ucx_tcp."""
     if value(env, node, "TRANSFER_TRANSPORT", "ucx_tcp") != "ucx_rdma":
         return []
     net = value(env, node, "TRANSFER_NET_DEVICES", value(env, node, "FABRIC_INTERFACE"))
@@ -108,11 +105,6 @@ def rdma_ports(env: Mapping[str, str], node: int) -> list[str]:
 def check_hca_counters(
     hosts: Sequence[Host], env: Mapping[str, str], observations: dict
 ) -> list[str]:
-    """Refuse ucx_rdma engines that share a host whose HCA counters it cannot read.
-
-    A port without the counter file skips the check, and the function returns a line that names the
-    engine and its host for each such port. An observation without counter readings passes.
-    """
     skipped = []
     for host in hosts:
         roles = [r for r in host.roles if r.startswith("engine-")]
@@ -209,7 +201,6 @@ def service_url(env: Mapping[str, str], node: int, field: str) -> str:
 
 
 def model_file(env: Mapping[str, str], node: int, model_dir: str) -> str | None:
-    """Return the path of NARWHAL_MODEL_PATH relative to NARWHAL_MODEL_DIR, when it is set."""
     path = value(env, node, "MODEL_PATH")
     if not path:
         return None
@@ -271,7 +262,6 @@ SPREAD_ROLES = ("prefill", "decode")
 
 
 def start_roles(placement: Sequence[Sequence[str]]) -> dict[str, str]:
-    """Each engine's role in the fleet file, from the engine roles each node holds, in order."""
     nodes = [list(engines) for engines in placement if engines]
     ordered = [engine for engines in nodes for engine in engines]
     roles = dict.fromkeys(ordered, "decode")
@@ -286,10 +276,6 @@ def start_roles(placement: Sequence[Sequence[str]]) -> dict[str, str]:
 
 
 def nvlink_peers(gpus: list[dict], selected: list[dict]) -> dict[str, list[str]]:
-    """Return `nvlink_peers`: the host GPUs, by index and UUID, that all of `selected` reach.
-
-    Returns nothing when the inspection recorded no NVLink matrix.
-    """
     if any("nvlink" not in gpu for gpu in selected):
         return {}
     reached = set.intersection(*(set(gpu["nvlink"]) for gpu in selected))
@@ -372,7 +358,6 @@ def build_records(
                 "inspection": str(out / f"{role}.json"),
                 "policy": "workstation .env and documented discovery defaults",
             }
-            # Relative to the discovery output's parent: a run's path would change the digest.
             inspected = f"{out.name}/{role}.json"
             launches[role] = {
                 "accelerator": product,
@@ -473,7 +458,6 @@ def build_records(
 
 
 def expected_tree(env: Mapping[str, str], node: int) -> str:
-    """Return the checkpoint tree digest that engine `node` must serve."""
     expected = value(env, node, "MODEL_TREE_SHA256")
     if not re.fullmatch(r"[0-9a-f]{64}", expected):
         raise ValueError(
@@ -484,7 +468,6 @@ def expected_tree(env: Mapping[str, str], node: int) -> str:
 
 
 def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: Shell) -> topology.Derived:
-    """Return the topology of the engine hosts, from a read-only inspection of each."""
     engine_hosts = [host for host in hosts if any(r.startswith("engine-") for r in host.roles)]
     script = "python3 -c " + shlex.quote(TOPOLOGY_PROBE) + " " + shlex.quote('{"model_dir": ""}')
 
@@ -515,7 +498,6 @@ def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: Shell) -
 
 
 def _one_product(found: topology.Derived, observed: Mapping[str, Mapping[str, Any]]) -> None:
-    """Raise ValueError when the engines' GPUs are of more than one product."""
     products: dict[str, tuple[str, str]] = {}
     for engine in found.engines:
         role, host = engine["role"], engine["machine"]
@@ -549,7 +531,6 @@ def _one_product(found: topology.Derived, observed: Mapping[str, Mapping[str, An
 
 
 def discover(env: Mapping[str, str], out: Path, shell: Callable[[SSH], Any] | None = None) -> Path:
-    """Inspect every host, write the generated configuration and return deployment.env."""
     hosts = derive_hosts(env)
     engine = engine_backend(env.get("NARWHAL_ENGINE_BACKEND")).engine_launcher()
     paths = {

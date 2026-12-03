@@ -1,5 +1,3 @@
-"""`narwhal deploy init`: write a complete, commented NarwhalFleet file for SSH hosts."""
-
 from __future__ import annotations
 
 import ipaddress
@@ -56,8 +54,6 @@ RUNS, MODELS = "runs", "models"
 
 @dataclass(frozen=True)
 class Value:
-    """One field init writes, its value, and where the value came from."""
-
     name: str
     value: Any
     source: str
@@ -68,8 +64,6 @@ class Value:
 
 @dataclass
 class Written:
-    """What init wrote, for the command's output."""
-
     target: str
     out: Path
     secrets: Path
@@ -94,8 +88,6 @@ class Written:
 
 @dataclass(frozen=True)
 class Model:
-    """The `--model` argument: a checkpoint directory or a source to fetch."""
-
     directory: str | None
     fetch: str | None = None
 
@@ -126,7 +118,6 @@ class Model:
 
     @property
     def name(self) -> str:
-        """Return the served model name."""
         if self.fetch is not None:
             return self.fetch.split("://", 1)[1].rstrip("/").rsplit("/", 1)[-1]
         return PurePosixPath(str(self.directory)).name
@@ -135,7 +126,6 @@ class Model:
 def context_length(
     config: Mapping[str, Any] | None, source: str, transport: str
 ) -> tuple[int, str]:
-    """Return the engines' context and where it came from."""
     if config is not None:
         declared = model_context_length(dict(config))
         context = min(declared, MAX_DISCOVERED_CONTEXT)
@@ -155,21 +145,17 @@ def context_length(
 
 
 def calibration_lengths(context: int, shortfall: int = 0) -> list[int]:
-    """Return the short, middle and longest calibration inputs."""
     live = context - shortfall
     longest = live - MIN_OUTPUT_TOKENS
     return sorted({length for length in (SHORT_CALIBRATION, context // 2, longest) if length > 0})
 
 
 def fitting(lengths: Sequence[int], context: int) -> list[int]:
-    """Return the lengths below `context`, or half of it where none is."""
     return [length for length in lengths if length < context] or [max(1, context // 2)]
 
 
 @dataclass(frozen=True)
 class Release:
-    """The release manifest init pins: the installed Narwhal's, and its SHA-256."""
-
     manifest: release_manifest.Manifest
     sha256: str
     source: str
@@ -183,7 +169,6 @@ def resolve_release(
     signed: bool = False,
     bundle_fetcher: Callable[[str], bytes] = release_manifest.fetch_bundle,
 ) -> Release:
-    """Return the manifest of release `version`, from its GitHub release or from `path`."""
     installed = narwhal.__version__
     if path is not None:
         data, source = path.read_bytes(), f"--release-manifest {path}"
@@ -206,8 +191,6 @@ def resolve_release(
 
 @dataclass(frozen=True)
 class Inspected:
-    """What init found on one host."""
-
     observed: dict[str, Any]
     home: str
     checkpoint: dict[str, Any] | None
@@ -217,7 +200,6 @@ _HOME = "narwhal-home "
 
 
 def prepare_script(release: Release) -> str:
-    """Return the host script that prepares a host for inspection."""
     wanted = {release_manifest.HOST: release.manifest.images[release_manifest.HOST]}
     runs = shlex.quote(f"{HOST_ROOT}/{RUNS}")
     return (
@@ -234,7 +216,6 @@ def inspect_hosts(
     release: Release,
     step: Callable[[str], None] = lambda _: None,
 ) -> dict[str, Inspected]:
-    """Inspect each host from the release's host image, and return the findings by host ID."""
     ssh = SSH(env, logs)
     names = ", ".join(host.id for host in hosts)
     wanted = {release_manifest.HOST: release.manifest.images[release_manifest.HOST]}
@@ -288,8 +269,6 @@ def inspect_hosts(
 
 @dataclass
 class Derivation:
-    """Every value init derives for a fleet, with its source, before any emitter writes it."""
-
     machines: list[Machine]
     engines: list[Engine]
     layout: str
@@ -340,7 +319,6 @@ def _derive(
     lacking: Callable[[Machine], str] = topology.no_hca,
     gpus_per_engine: int | None = None,
 ) -> Derivation:
-    """Return the layout `discover` derives from `machines`, and the context it allows."""
     if gpus_per_engine is None:
         engines, why = layout(machines, node_loss=False)
     else:
@@ -380,10 +358,6 @@ def _derive(
 
 
 def _same_tree(inventory: Sequence[Host], found: Mapping[str, Inspected], directory: str) -> str:
-    """Return the tree digest every host's checkpoint at `directory` shares.
-
-    When the hosts differ, return the first file that differs from the first host's.
-    """
     first = inventory[0]
     baseline = found[first.id].checkpoint
     assert baseline is not None
@@ -413,11 +387,6 @@ def fetch_model(
     revision: str | None = None,
     announce: Callable[[str], None] = print,
 ) -> tuple[str, str | None, dict[str, Any] | None]:
-    """Fetch `model`'s source into the workstation cache that the model stage reads.
-
-    Return the tree digest, the commit of a hf:// source, and the tree's config.json when it holds
-    one.
-    """
     assert model.fetch is not None
     location = model.fetch.split("://", 1)[1].rstrip("/")
     env = {model_fetch.SOURCE_ENV: model.fetch}
@@ -452,7 +421,6 @@ def derive_ssh(
     interface: str | None = None,
     step: Callable[[str], None] = lambda _: None,
 ) -> Derivation:
-    """Derive a fleet from the SSH hosts."""
     destinations = _split(hosts)
     if not destinations:
         raise ValueError("--hosts: name each engine host's SSH destination, such as deploy@host-a")
@@ -543,7 +511,6 @@ def derive_ssh(
 
 
 def _serve_on(derived: Derivation, interface: str) -> None:
-    """Give each host of `derived` the address of `interface` to serve on, from --interface."""
     problems = []
     for machine, _, engines in derived.hosts:
         names = {found.get("ifname") for found in machine.observed.get("interfaces") or []}
@@ -565,7 +532,6 @@ def _serve_on(derived: Derivation, interface: str) -> None:
     if problems:
         raise ValueError(f"--interface {interface}: " + "; ".join(problems))
     derived.interface = interface
-    # UCX's TCP transport skips a bridge device unless UCX_TCP_BRIDGE_ENABLE is set.
     if not derived.rdma:
         derived.bridged = [
             machine.label
@@ -577,7 +543,6 @@ def _serve_on(derived: Derivation, interface: str) -> None:
 
 
 def _bridged(derived: Derivation) -> str:
-    """Return why init writes no fabric interface for the bridge that --interface names."""
     return (
         f"--interface {derived.interface}: {derived.interface} is a bridge on "
         f"{', '.join(derived.bridged)}, which UCX does not list as a {TCP} device, so init "
@@ -587,7 +552,6 @@ def _bridged(derived: Derivation) -> str:
 
 
 def _address_source(derived: Derivation, machine: Machine, port: int) -> str:
-    """Return the source of the URL at port `port` on `machine` that init writes."""
     if derived.interface:
         return f"--interface: the address of {derived.interface} on {machine.label}, port {port}"
     return f"discovery: the default route's address on {machine.label}, port {port}"
@@ -601,8 +565,6 @@ def _split(hosts: Sequence[str]) -> list[str]:
 
 
 class _Tree:
-    """A fleet spec under construction, with a comment and a `Value` for each field set."""
-
     def __init__(self, prefix: tuple[Any, ...] = ()) -> None:
         self.root: dict[str, Any] = {}
         self.comments: dict[tuple[Any, ...], list[str]] = {}
@@ -633,7 +595,6 @@ class _Tree:
         self.values.append(Value(_dotted((*self.prefix, *path)), value, source))
 
     def launch(self, name: str, value: Any, source: str) -> None:
-        """Return an `engines.launch` entry, with its value's comment."""
         entries = self.root.setdefault("engines", {}).setdefault("launch", [])
         path = ("engines", "launch", len(entries))
         self._place(path, {"name": name, "value": str(value)})
@@ -660,7 +621,6 @@ def _flat(value: Any) -> bool:
 def yaml_lines(
     node: Mapping[str, Any], comments: Mapping[tuple[Any, ...], list[str]], path: tuple = ()
 ) -> list[str]:
-    """Return `node` as block YAML, with the comment lines of each path above it."""
     lines: list[str] = []
     for key, value in node.items():
         here = (*path, key)
@@ -690,7 +650,6 @@ STARTING = "documented starting value"
 
 
 def fleet_spec(derived: Derivation) -> _Tree:
-    """Return the fleet spec of `derived`."""
     tree = _Tree(("spec",))
     release = derived.release
     assert release is not None
@@ -758,7 +717,6 @@ def fleet_spec(derived: Derivation) -> _Tree:
 
 
 def backend_launch_defaults(name: str) -> tuple[tuple[str, str], ...]:
-    """Return the launch entries `name`'s discovery requires that no host gives."""
     from ...backends import load
 
     return load(name).launch_defaults
@@ -772,7 +730,6 @@ def ssh_section(
     jump: str | None,
     secrets_file: Path,
 ) -> None:
-    """Return `spec.ssh`, the section that describes the SSH deployment."""
     machines = derived.machines
     here = ("ssh",)
     tree.put((*here, "knownHosts"), known_hosts, "--known-hosts, which init checked keys against")
@@ -810,8 +767,6 @@ def ssh_section(
     if derived.router_pair:
         held = Counter(derived.nodes().values())
         serving |= _router_pair(tree, derived, router, listed, held)
-    # A host that runs no engine must run a router, HAProxy or the witness: `plan` refuses a
-    # host of the fleet file that runs nothing.
     idle = [
         machine.label
         for machine, _, engines in listed
@@ -843,7 +798,6 @@ def ssh_section(
 
 
 def _pair_hosts(count: int) -> None:
-    """Refuse `--router-pair` on fewer than PAIR_HOSTS hosts."""
     if count < PAIR_HOSTS:
         raise ValueError(
             f"--router-pair needs {PAIR_HOSTS} hosts or more, not {count}: the standby router "
@@ -861,7 +815,6 @@ def _router_pair(
     hosts: Sequence[tuple[Machine, str, bool]],
     engines: Mapping[str, int],
 ) -> set[str]:
-    """Place the router pair, with `--router-pair`, and return the two hosts' names."""
     _pair_hosts(len(hosts))
     others = [machine for machine, _, _ in hosts if machine.name != router.name]
     spare = [machine for machine, _, engines in hosts if not engines]
@@ -908,7 +861,6 @@ def _router_pair(
 
 
 def _survival(hosts: Sequence[Machine], balancer: Machine, engines: Mapping[str, int]) -> str:
-    """Return which single host losses a router pair's fleet survives."""
     total = sum(engines.values())
     short = [
         machine.label
@@ -927,7 +879,6 @@ def _survival(hosts: Sequence[Machine], balancer: Machine, engines: Mapping[str,
 
 
 def _host_directories(tree: _Tree, derived: Derivation) -> None:
-    """Return the model and run directories."""
     model = derived.model
 
     def paths(home: str) -> dict[str, str]:
@@ -961,7 +912,6 @@ def _url_host(address: str) -> str:
 
 
 def _run_settings(tree: _Tree, derived: Derivation) -> None:
-    """Return the SLO, profiling, calibration and fabric settings."""
     context = derived.context
     tree.note(
         ("slo",),
@@ -1003,7 +953,6 @@ def _run_settings(tree: _Tree, derived: Derivation) -> None:
 
 
 def fleet_text(tree: _Tree, namespace: str, header: Sequence[str]) -> str:
-    """Return the fleet file: `header` as comments, then the NarwhalFleet."""
     metadata: dict[str, Any] = {"name": fleet_resource.NAME}
     if namespace:
         metadata["namespace"] = namespace
@@ -1018,7 +967,6 @@ def fleet_text(tree: _Tree, namespace: str, header: Sequence[str]) -> str:
 
 
 def next_plan(out: Path, release_file: Path | None = None, unsigned: bool = False) -> str:
-    """Return the plan command that checks the file init wrote."""
     command = "narwhal deploy plan"
     if out != Path(FLEET_FILE):
         command += f" --fleet {shlex.quote(str(out))}"
@@ -1030,7 +978,6 @@ def next_plan(out: Path, release_file: Path | None = None, unsigned: bool = Fals
 
 
 def secrets_path(out: Path) -> Path:
-    """Where init writes the Secrets of the fleet at `out`."""
     return out.with_name(f"{out.stem}-secrets{out.suffix or '.yaml'}")
 
 
@@ -1046,7 +993,6 @@ ROUTER_TOKEN_KEY, ENGINE_KEY_KEY, MODEL_TOKEN_KEY = "routerToken", "engineKey", 
 
 
 def ssh_secrets_text(secrets: Mapping[str, str]) -> str:
-    """Return the secrets file `spec.ssh.secretsFile` names, holding each generated secret."""
     lines = [
         "# The secrets of the fleet narwhal deploy init wrote. Keep this file at mode 0600.",
         "# routerToken is the routers' control token; engineKey, when present, the engine API",
@@ -1079,7 +1025,6 @@ def ssh_init(
     signed: bool = False,
     step: Callable[[str], None] = lambda _: None,
 ) -> Written:
-    """Derive a fleet from the SSH hosts and write it at `out`, with the secrets file beside it."""
     secrets_file = secrets_path(out)
     _check_out(out, secrets_file)
     if name is not None and not FLEET_LABEL.fullmatch(name):
@@ -1146,12 +1091,10 @@ def ssh_init(
 
 
 def _valued(written: Written, name: str) -> str:
-    """Return the value `written` holds for the field `name`, or nothing."""
     return next((str(value.value) for value in written.values if value.name == name), "")
 
 
 def _facts(derived: Derivation, written: Written) -> list[tuple[str, str]]:
-    """Return the fleet `written` holds in a few labelled lines."""
     hosts = ", ".join(
         f"{machine.name} ({len(machine.gpus)} {'GPU' if len(machine.gpus) == 1 else 'GPUs'})"
         if engines
@@ -1176,7 +1119,6 @@ def _facts(derived: Derivation, written: Written) -> list[tuple[str, str]]:
 
 
 def _exposure(derived: Derivation, written: Written) -> list[str]:
-    """Return a warning when the router's address is a public one."""
     url = _valued(written, "spec.ssh.router.url")
     try:
         address = ipaddress.ip_address(urlsplit(url).hostname or "")

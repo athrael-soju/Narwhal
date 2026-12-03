@@ -51,7 +51,6 @@ class CheckContext:
 
 
 def require_cache_binding(record: dict, run: Path, plan: dict) -> None:
-    """Raise unless a live cache layout `record` carries the plan's identifying fields unchanged."""
     expected = {
         "image": plan["image"],
         "expected_packages": plan["expected_packages"],
@@ -67,9 +66,7 @@ def require_cache_binding(record: dict, run: Path, plan: dict) -> None:
 
 
 def launcher_probe(context: CheckContext) -> list[str]:
-    """Return the probe that runs the launcher's `_check` on the plan's pins and arguments."""
     plan = context.plan
-    # The wrapper's own "-m launch_engine serve" precedes the server arguments.
     arguments = list(plan["args"][3:])
     return [
         context.launcher_path,
@@ -82,7 +79,6 @@ def launcher_probe(context: CheckContext) -> list[str]:
 def check_context(
     run: Path, plan: dict, log: str, environment: dict[str, str], *, model_metadata: bool = True
 ) -> CheckContext:
-    """Return the runtime check's inputs. With `model_metadata`, check the model's custom code."""
     mapping = plan_launcher(plan).launch_settings
     default_tokenizer = plan["model_dir"] if plan.get("backend") == "native" else MODEL_MOUNT
     flag = mapping.settings["tokenizer"].flag
@@ -100,7 +96,6 @@ def check_context(
 
 
 def check(run: Path, plan: dict) -> None:
-    """Run the runtime probe on this host, in the plan's image or its native runtime."""
     engine = plan_launcher(plan)
     native = plan.get("backend") == "native"
     if plan.get("backend") == "kubernetes":
@@ -145,7 +140,6 @@ def check(run: Path, plan: dict) -> None:
 
 
 def judge(context: CheckContext, output: str) -> dict:
-    """Return the verdict on the probe output, the evidence and notes of a passing probe."""
     try:
         return verdict(
             plan_launcher(context.plan).probe_reader, context.plan, context.environment, output
@@ -155,7 +149,6 @@ def judge(context: CheckContext, output: str) -> dict:
 
 
 def finish_check(context: CheckContext, judged: dict, identity: dict) -> None:
-    """Write checked.json from a passing verdict and the identity of what ran the probe."""
     run, plan = context.run, context.plan
     engine = plan_launcher(plan)
     write_checked(run, judged["evidence"], identity)
@@ -237,7 +230,6 @@ def run_native_check(
 
 
 def write_checked(run: Path, fields: dict, identity: dict) -> None:
-    # write_once compares bytes, so the key order stays fixed: plan hash, probe fields, identity.
     evidence = {"plan_sha256": digest(run / "launch.json"), **fields, **identity}
     write_once(
         run / "checked.json",

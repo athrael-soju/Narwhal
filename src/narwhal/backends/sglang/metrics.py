@@ -7,7 +7,6 @@ from ...engines.metrics import EngineMetrics, Series
 from ...observability.metrics.exposition import Sample, parse
 
 TRANSFER_SERIES = "sglang:per_stage_req_latency_seconds"
-# The consumer records a completed KV receive under this stage.
 TRANSFER_STAGE = "decode_transferred"
 _CACHED_TOKENS = Series("sglang:cached_tokens_total")
 _RUNNING = Series("sglang:num_running_reqs")
@@ -26,7 +25,6 @@ class SglangMetrics(EngineMetrics):
             "(sum by(iid) (rate(sglang:cached_tokens_total{@sel}[$__rate_interval])) / "
             "sum by(iid) (rate(sglang:prompt_tokens_total{@sel}[$__rate_interval])))"
         ),
-        # A decode engine also counts the prompt of each request it decodes.
         "prompt_tokens": (
             "(sum by(iid) (rate(sglang:prompt_tokens_total{@sel}[$__rate_interval])) unless "
             'on(iid) (max by(iid) (narwhal_instance_role{job="narwhal-router",'
@@ -35,7 +33,6 @@ class SglangMetrics(EngineMetrics):
         "output_tokens": (
             "sum by(iid) (rate(sglang:generation_tokens_total{@sel}[$__rate_interval]))"
         ),
-        # A counter that moves whenever the engine computes prompt tokens or generates output.
         "processed_tokens": (
             'sum by(iid) ({__name__=~"sglang:prompt_tokens_total|sglang:generation_tokens_total",'
             "@sel})"
@@ -43,11 +40,9 @@ class SglangMetrics(EngineMetrics):
     }
 
     def prefix_cache_hits(self, metrics: str) -> int | None:
-        # One series per cache source: device, host and storage hits all skip prefill.
         hits = super().prefix_cache_hits(metrics)
         if hits is not None:
             return hits
-        # SGLang creates the hit series at the engine's first cache hit.
         return 0 if _RUNNING.values(parse(metrics)) else None
 
     def transfer_samples(self, samples: list[Sample]) -> list[Sample]:

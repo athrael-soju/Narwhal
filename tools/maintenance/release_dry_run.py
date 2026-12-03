@@ -1,17 +1,3 @@
-"""Rehearse the release's image, chart and manifest publishing against a loopback registry.
-
-`make release-dry-run` runs this. It builds the narwhal and narwhal-host images, writes the
-manifest and packages the chart as the release workflow does, and pushes them to a
-`registry:3` container on a loopback port. It checks each tag against the build as the sign
-job does, then signs them with a throwaway cosign key and
-checks that each signature verifies only with that key. It then pulls the chart back and
-checks that it renders with no values file and that every image default names the manifest's
-image. `--registry localhost:<port>` uses a registry that already listens on a loopback port,
-and `--keep DIR` copies the manifest and its bundle there. Nothing reaches a public registry
-or the Sigstore services: cosign, syft and helm run with a closed proxy. The run prints one
-JSON line per check and fails on the first one that does not hold.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -30,6 +16,10 @@ import uuid
 from collections.abc import Sequence
 from pathlib import Path
 
+DESCRIPTION = (
+    "Rehearse the release's image, chart and manifest publishing against a loopback registry."
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
@@ -41,7 +31,6 @@ REGISTRY_IMAGE = (
     "registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c"
 )
 SOURCE = "https://github.com/athrael-soju/Narwhal"
-# A closed loopback port: a proxied request fails at once. Go programs never proxy loopback.
 DEAD_PROXY = "http://127.0.0.1:9"
 OFFLINE_SIGN = (
     "--yes", "--tlog-upload=false", "--use-signing-config=false", "--new-bundle-format=true"
@@ -54,7 +43,6 @@ def report(check: str, **fields: object) -> None:
 
 
 def offline_environment(scratch: Path) -> dict[str, str]:
-    """Return the environment of cosign, syft and helm: a private home and a closed proxy."""
     home = scratch / "home"
     home.mkdir(exist_ok=True)
     return {
@@ -142,7 +130,6 @@ def verify_blob_command(cosign: str, key: Path, bundle: Path, blob: Path) -> lis
 
 
 def loopback(address: str) -> str:
-    """`address`, `localhost:<port>` or `127.0.0.1:<port>`, or SystemExit for any other."""
     host, _, port = address.rpartition(":")
     if host not in ("localhost", "127.0.0.1") or not port.isdigit() or not 0 < int(port) < 65536:
         raise SystemExit(f"--registry {address}: name a loopback registry, localhost:<port>")
@@ -289,7 +276,6 @@ def dry_run(
             )  # fmt: skip
         release_artifacts.verify(pulled, manifest)
         report("stamp", chart="narwhal", version=version, images=sorted(release_artifacts.STAMPS))
-        # The released chart installs with no values file: its defaults and stamps render it.
         rendered = run(
             [helm, "template", "narwhal", str(pulled / f"narwhal-{version}.tgz"),
              "--namespace", "narwhal", "--include-crds"],
@@ -322,7 +308,7 @@ def dry_run(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("--tools", type=Path, required=True, help="directory of cosign, syft, helm")
     parser.add_argument("--version", default=None, help="chart version (pyproject.toml's)")
     parser.add_argument("--docker", default="docker")

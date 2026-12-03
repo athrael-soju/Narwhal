@@ -1,5 +1,3 @@
-"""Test the router read routes."""
-
 from __future__ import annotations
 
 import pytest

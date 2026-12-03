@@ -24,13 +24,11 @@ def _scheduler(info: Any) -> dict[str, Any]:
 
 
 def current_role(info: Any) -> str | None:
-    # The scheduler reports its live role; the server arguments keep the launch role.
     mode = _scheduler(info).get("disaggregation_mode")
     return mode if mode in (Role.PREFILL.value, Role.DECODE.value) else None
 
 
 def graph_memory(info: Any, launch: Mapping[str, Any] | None) -> float | None:
-    # A decode switch without resident decode graphs needs their memory budget.
     value = _scheduler(info).get("decode_cuda_graph_memory_gb")
     if not (isinstance(value, int | float) and value > 0) and launch is not None:
         value = launch.get("decode_cuda_graph_memory_gb")
@@ -38,7 +36,6 @@ def graph_memory(info: Any, launch: Mapping[str, Any] | None) -> float | None:
 
 
 class SglangRoleSwitch(EngineHeldRoles):
-    # SGLang refuses a switch while the instance holds requests.
     requires_idle = True
     connectors = frozenset(ROLE_SWITCH_CONNECTORS)
 
@@ -59,7 +56,6 @@ class SglangRoleSwitch(EngineHeldRoles):
         body: dict[str, Any] = {"new_role": role.value}
         if role is Role.DECODE and (memory := graph_memory(state, launch)) is not None:
             body["decode_cuda_graph_memory_gb"] = memory
-        # The engine replies when the switch ends, which can outlast the caller's read timeout.
         limits = client.timeout
         timeout = httpx.Timeout(
             connect=limits.connect,

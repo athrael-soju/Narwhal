@@ -1,5 +1,3 @@
-"""Test reading a fleet file and a secrets file."""
-
 from __future__ import annotations
 
 import pytest

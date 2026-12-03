@@ -1,5 +1,3 @@
-"""Test the SGLang role switch over `/server_info` and `/pd_role_switch`."""
-
 from __future__ import annotations
 
 import json

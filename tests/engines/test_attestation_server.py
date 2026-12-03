@@ -1,5 +1,3 @@
-"""Test the `narwhal-attest` sidecar app and its command."""
-
 from __future__ import annotations
 
 import json
@@ -22,13 +20,11 @@ pytestmark = pytest.mark.anyio
 
 @pytest.fixture(scope="module", autouse=True)
 def _warm_sidecar_app():
-    """Build one sidecar app before the timed tests of this module."""
     build_app(AttestationDocument(EngineContract(), {}), "http://e0", EngineIdentity("1", 1.0))
 
 
 @pytest.fixture
 def sidecar(document, identity):
-    """Build a client of the sidecar app for an engine with the given routes."""
 
     def make(engine: dict | None = None, **options) -> httpx.AsyncClient:
         app = build_app(
@@ -130,7 +126,6 @@ async def test_unreadable_pod_evidence_answers_503(sidecar):
 
 @pytest.fixture
 def hca_host(tmp_path, monkeypatch):
-    """Write a fake sysfs port `mlx5_0:1` and a host boot ID."""
     monkeypatch.setattr(attestation_server, "INFINIBAND", tmp_path / "infiniband")
     monkeypatch.setattr(attestation_server, "BOOT_ID", tmp_path / "boot_id")
     (tmp_path / "boot_id").write_text("boot-1\n")

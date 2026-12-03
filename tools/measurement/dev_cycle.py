@@ -1,5 +1,3 @@
-"""Replay the template's workloads through a verified four-engine development fleet."""
-
 from __future__ import annotations
 
 import argparse
@@ -21,6 +19,8 @@ from narwhal.deployment import load_trial as trial
 from narwhal.dev import lifecycle
 from narwhal.files import digest as file_digest
 from narwhal.provenance import stamp
+
+DESCRIPTION = "Replay the template's workloads through a verified four-engine development fleet."
 
 
 def plan(root: Path) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -84,7 +84,6 @@ def assess(
 def phase_report(directory: Path, phase: dict[str, Any]) -> dict[str, Any]:
     report = lifecycle.read(directory / "summary.json")
     rows = [json.loads(line) for line in (directory / "requests.jsonl").read_text().splitlines()]
-    # HTTP 429 TTFT admission rejections count as valid outcomes.
     valid = (
         report["client_schedule_valid"]
         and report["completed"] > 0
@@ -113,7 +112,6 @@ async def replay(
     timeout = recipe["timeout_s"]
     base = instance["router_url"]
     await trial.drain(client, base, timeout)
-    # Earlier requests leave the rolling demand window after window_s + step_s.
     delay = template["controller"]["reactive"]["window_s"]
     delay += template["controller"]["reactive"]["step_s"]
     print(f"Clearing demand history for {delay:g} seconds.", flush=True)
@@ -168,7 +166,7 @@ async def replay(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "--run", type=Path, default=Path("runs/dev"), help="the fleet's run directory"
     )

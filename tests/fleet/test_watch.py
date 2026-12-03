@@ -1,5 +1,3 @@
-"""Test that `Reader` reads the state and metrics of the lease holder."""
-
 from __future__ import annotations
 
 import pytest

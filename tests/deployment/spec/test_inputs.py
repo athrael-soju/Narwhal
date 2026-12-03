@@ -1,5 +1,3 @@
-"""Test the stage settings, the input fact of each variable and the role environments."""
-
 from __future__ import annotations
 
 import stat

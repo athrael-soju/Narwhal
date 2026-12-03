@@ -6,7 +6,6 @@ import time
 from pathlib import Path
 from typing import Any
 
-# Covers the router's first two peer release rounds after an ejection.
 PEER_RELEASE_WAIT_S = 180.0
 PEER_RELEASE_POLL_S = 5.0
 
@@ -80,7 +79,6 @@ if os.environ.get("NARWHAL_CAPTURE_CACHE") == "1":
                 "cache_capture_sha256": plan["cache_capture_sha256"],
                 "ranks": ranks,
             }
-            # A Kubernetes pod's attestation sidecar, another user, reads the record.
             write_once(
                 Path(os.environ["NARWHAL_CACHE_OUTPUT"]),
                 json.dumps(value, indent=2) + "\n",

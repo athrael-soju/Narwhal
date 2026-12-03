@@ -1,5 +1,3 @@
-"""The first-token estimate that plan prints, from the model's config.json."""
-
 from __future__ import annotations
 
 import argparse
@@ -20,27 +18,22 @@ ESTIMATE_FIELDS = {
 
 
 def estimate_field(name: str) -> str:
-    """Return the fleet field of a variable the first-token estimate names."""
     return ESTIMATE_FIELDS.get(name, name)
 
 
 @dataclasses.dataclass
 class Estimated:
-    """The first-token estimate's result data, notes, and exit code when it failed."""
-
     data: dict[str, Any] | None
     notes: list[str]
     code: int | None = None
 
 
 def config_path(argument: str) -> Path:
-    """Return the file `--model` names: a directory's config.json, or the file itself."""
     path = Path(argument)
     return path if path.suffix == ".json" else path / "config.json"
 
 
 def workstation_config(argument: str) -> dict[str, Any]:
-    """Return the model configuration `--model` names on this workstation."""
     path = config_path(argument)
     try:
         config = json.loads(path.read_text())
@@ -63,10 +56,6 @@ def estimate(
     action: str = "plan",
     source: str = "the model's config.json",
 ) -> Estimated:
-    """Estimate the first-token budget from the model's configuration and the variables `env`.
-
-    Report a budget that cannot fit as a failed gate and a close budget as a warning.
-    """
     if config is None:
         return Estimated(None, [missing])
     try:
@@ -95,7 +84,6 @@ UNDERIVED = (
 
 
 def priced(env: Mapping[str, str], source: str) -> str:
-    """Return the note that names the topology the estimate prices from `env`, and its source."""
     found = feasibility.settings(env)
     gpus = f"{found.gpus} {'GPU' if found.gpus == 1 else 'GPUs'}"
     return (

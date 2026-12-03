@@ -16,17 +16,12 @@ if TYPE_CHECKING:
     from .placement import GlobalScheduler
 
 
-# A request's decode hold: start, projected last token and KV tokens.
 DecodeSpan = tuple[float, float, int]
 
 
 def decode_span(
     request: Request, start: float, token_s: float, estimate: Callable[[Request], int]
 ) -> DecodeSpan:
-    """Return `request`'s decode hold from `start` at `token_s` seconds per remaining token.
-
-    Unknown remaining output holds decode indefinitely.
-    """
     held = request.input_len + request.output_len
     left = remaining_output(request, estimate)
     if left is None:
@@ -35,7 +30,6 @@ def decode_span(
 
 
 def remaining_output(request: Request, estimate: Callable[[Request], int]) -> int | None:
-    """Return `request`'s remaining output tokens, None when unknown."""
     expected = estimate(request)
     if expected > request.output_len:
         return expected - request.output_len
@@ -47,10 +41,6 @@ def remaining_output(request: Request, estimate: Callable[[Request], int]) -> in
 def peak_holds(
     spans: Iterable[DecodeSpan], start: float, end: float, *, held: int = 0, held_kv: float = 0.0
 ) -> tuple[int, float]:
-    """Return peak holds and KV tokens from `start` to `end` above `held` and `held_kv`.
-
-    A hold covers `[first, last)`.
-    """
     events = sorted(
         (t, order, kv)
         for first, last, kv in spans
@@ -68,19 +58,13 @@ def peak_holds(
 
 @dataclass(frozen=True)
 class DecodeOccupancy:
-    """Decode holds projected from now across the live decode engines."""
-
     engines: tuple[Instance, ...]
     slots: int
     tokens: float
-    # Fleet mean full-slot token interval.
     step: float
     residents: tuple[DecodeSpan, ...]
-    # Holds in handoff order: waiting decode legs, waiting requests, then requests in prefill.
     queued: tuple[DecodeSpan, ...]
-    # Seconds from now to each queued request's TTFT deadline.
     deadlines: tuple[float, ...]
-    # Projected last token of each decode leg on its engine, by engine and request ID.
     ends: dict[tuple[str, str], float]
     held: dict[str, int]
 
@@ -91,12 +75,7 @@ class DecodeOccupancy:
     def schedule(
         self, slots: int, joins: tuple[DecodeSpan, ...] = ()
     ) -> tuple[tuple[DecodeSpan, ...], tuple[DecodeSpan, ...]]:
-        """Start the queued holds and `joins` on `slots` slots as residents leave.
-
-        `joins` are in handoff order.
-        """
         if slots > 0:
-            # Idle slots free now, then the latest `slots` resident ends; one slot per hold.
             holds = len(self.queued) + len(joins)
             idle = max(0, slots - len(self.residents))
             if idle >= holds:
@@ -126,8 +105,6 @@ class DecodeOccupancy:
 
 
 class SlotWaitHeadroom:
-    """Size the TTFT budget a request waiting for a decode slot keeps free."""
-
     def __init__(
         self,
         clock: Callable[[], float] = time.monotonic,
@@ -145,12 +122,10 @@ class SlotWaitHeadroom:
         self._seconds: float | None = 0.0
 
     def note(self, late_s: float) -> None:
-        """Record first token minus its projection, in seconds, for one request."""
         self._samples.append((self._clock(), late_s))
         self._seconds = None
 
     def seconds(self, limit_s: float = math.inf) -> float:
-        """Return the headroom, at most `limit_s` and 0 with too few recent samples."""
         cutoff = self._clock() - self.window_s
         if self._samples and self._samples[0][0] < cutoff:
             while self._samples and self._samples[0][0] < cutoff:
@@ -166,8 +141,6 @@ class SlotWaitHeadroom:
 
 
 class SlotRefusals:
-    """Remember the requests admission refused for their decode slot wait."""
-
     def __init__(
         self, clock: Callable[[], float] = time.monotonic, retained_s: float = 60.0
     ) -> None:
@@ -176,23 +149,19 @@ class SlotRefusals:
         self._rows: deque[tuple[float, Request]] = deque()
 
     def note(self, request: Request) -> None:
-        """Record one request refused now."""
         now = self._clock()
         while self._rows and self._rows[0][0] < now - self.retained_s:
             self._rows.popleft()
         self._rows.append((now, replace(request, phase=Phase.DECODE, output_len=0)))
 
     def since(self, seconds: float) -> list[Request]:
-        """Return the requests refused within the last `seconds`, oldest first."""
         cutoff = self._clock() - seconds
         return [request for at, request in self._rows if at >= cutoff]
 
     def latest_at(self) -> float | None:
-        """Return the time of the latest retained refusal."""
         return self._rows[-1][0] if self._rows else None
 
     def busiest(self, step_s: float, span_s: float) -> list[Request]:
-        """Return the refusals of the `step_s` interval with the most within the last `span_s`."""
         now = self._clock()
         steps: dict[int, list[Request]] = {}
         for at, request in self._rows:
@@ -204,11 +173,7 @@ class SlotRefusals:
 
 @dataclass(frozen=True)
 class DecodeCheck:
-    """The outcome of a request's decode admission check."""
-
-    # The check the request fails, `slot_wait`, `kv_capacity` or `tpot`, else None.
     refusal: str | None
-    # Projected seconds the request's first token waits for a decode slot.
     slot_wait_s: float = 0.0
 
 
@@ -219,10 +184,6 @@ def decode_occupancy(
     seats: Mapping[str, int] | None = None,
     expected_output: Callable[[Request], int] | None = None,
 ) -> DecodeOccupancy | None:
-    """Project decode holds from now for a joining request of `input_len` prompt tokens.
-
-    Returns None without live decode engines or with an engine lacking `decode_max_requests`.
-    """
     engines = tuple(scheduler.live_instances(Role.DECODE))
     if not engines:
         return None
@@ -241,7 +202,6 @@ def decode_occupancy(
         slots += limit
         tokens += float("inf") if token_limit is None else token_limit
         held[inst.iid] = inst.decode_tokens()
-        # The engine batches its seated legs. A leg past its sequence limit waits inside it.
         seated[inst.iid], unseated[inst.iid] = scheduler.monitor.seat_legs(inst.iid)
         running = held[inst.iid] - sum(r.length for r in unseated[inst.iid])
         context = (running + input_len) / (len(seated[inst.iid]) + 1)
@@ -250,7 +210,6 @@ def decode_occupancy(
             batch, limit
         ) * scheduler.monitor.decode_correction(inst.iid)
     step = sum(steps.values()) / len(steps)
-    # A request whose decode leg waits for a seat starts its prefill when seated, so it delays none.
     gated = {r.rid for legs in unseated.values() for r in legs}
     prefilled: dict[str, float] = {}
     prefilling: list[tuple[float, Request]] = []
@@ -268,7 +227,6 @@ def decode_occupancy(
             prefilling.append((done, r))
 
     def leg(r: Request, token_s: float) -> DecodeSpan:
-        # A leg whose request is in prefill holds its slot through that prefill.
         _, last, kv = decode_span(r, prefilled.get(r.rid, 0.0), token_s, estimate)
         return 0.0, last, kv
 
@@ -329,7 +287,6 @@ def decode_admits(
     post_seat_s: float = 0.0,
     slot_headroom_s: float = 0.0,
 ) -> bool:
-    """Return whether `request` starts decode within its TTFT budget and fits decode."""
     return (
         decode_refusal(
             scheduler,
@@ -358,7 +315,6 @@ def decode_refusal(
     post_seat_s: float = 0.0,
     slot_headroom_s: float = 0.0,
 ) -> str | None:
-    """Return the decode check `request` fails, `slot_wait`, `kv_capacity` or `tpot`, else None."""
     return decode_check(
         scheduler,
         request,
@@ -384,10 +340,6 @@ def decode_check(
     post_seat_s: float = 0.0,
     slot_headroom_s: float = 0.0,
 ) -> DecodeCheck:
-    """Check `request` against decode capacity and project its wait for a decode slot.
-
-    `post_seat_s` is the part of `ready_s` that runs once the request holds its slot.
-    """
     estimate = expected_output or (lambda r: r.wanted_len)
     occupancy = decode_occupancy(
         scheduler,
@@ -429,7 +381,6 @@ def decode_check(
         price = scheduler.decode_price(decode, iid, requests, tokens, probation=probation)
         return scheduler.meets_slo(decode, (0.0, price))
 
-    # Fewer residents never raise the price, so a fit for all residents is a fit at `start`.
     if any(
         fits(inst.iid, len(inst.decode), occupancy.held[inst.iid]) for inst in occupancy.engines
     ):

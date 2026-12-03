@@ -1,5 +1,3 @@
-"""Resolve management hosts and run time-limited SSH commands against pinned host keys."""
-
 from __future__ import annotations
 
 import json
@@ -43,20 +41,14 @@ INTERRUPT_POLL_S = 0.1
 TUNNEL_STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 TUNNEL_STOP_S = 5.0
 COMMANDS_DIRECTORY = ".cache/narwhal-commands"
-# Exit statuses of coreutils `timeout` when it stopped the command with SIGTERM or SIGKILL.
 TIMEOUT_STATUSES = (124, 137)
 HOST_CAUSE = "narwhal-host: "
-# SendEnv in ssh_config adds to the command line's, so the client environment holds only these.
 CLIENT_KEYS = frozenset({"PATH", "HOME", "TERM", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR"})
 HOST_KEY_FAILURES = ("Host key verification failed", "REMOTE HOST IDENTIFICATION HAS CHANGED")
 START_REPORT = "narwhal-started-"
-# OpenSSH exits with this status when the connection failed, and otherwise with the command's.
 SSH_FAILED = 255
-# OpenSSH's default MaxStartups, 10:30:100, drops new connections past 10 unauthenticated.
 SSH_STARTUPS = 10
-# Leaves room for the connection that stops an interrupted command and for another client.
 STARTUPS = SSH_STARTUPS - 2
-# No retry starts later than CONNECT_TIMEOUT_S after the first attempt.
 CONNECT_RETRY_S = (1.0, 2.0, 4.0, 8.0)
 REFUSALS = (*HOST_KEY_FAILURES, "Permission denied")
 
@@ -70,14 +62,12 @@ class Host:
 
 
 def destination(value: str, name: str) -> str:
-    """Return an SSH destination after checking that OpenSSH cannot read it as options."""
     if not value or value.startswith("-") or any(c.isspace() for c in value):
         raise ValueError(f"{name} must be an SSH alias or user@host")
     return value
 
 
 def load_hosts(path: Path, env: Mapping[str, str]) -> list[Host]:
-    """Resolve each role to one host and reject duplicate destination entries."""
     hosts: list[Host] = []
     ids: set[str] = set()
     destinations: set[str] = set()
@@ -111,7 +101,6 @@ def load_hosts(path: Path, env: Mapping[str, str]) -> list[Host]:
 
 
 def trust_options(store: Path) -> list[str]:
-    """Return the OpenSSH options that hold a connection to the host keys in `store`."""
     values = {
         "StrictHostKeyChecking": "yes",
         "UpdateHostKeys": "no",
@@ -128,14 +117,12 @@ def trust_options(store: Path) -> list[str]:
         "RemoteCommand": "none",
         "ForwardAgent": "no",
         "ForwardX11": "no",
-        # OpenSSH keeps the first SetEnv it reads, so this value displaces any that ssh_config sets.
         "SetEnv": "NARWHAL_DEPLOY=1",
         "ConnectTimeout": str(CONNECT_TIMEOUT_S),
     }
     return [argument for name, value in values.items() for argument in ("-o", f"{name}={value}")]
 
 
-# No leading zero: dash reads `kill -- -01` as `kill -- -1`, a signal to every process of the user.
 PID_PATTERN = '"" | *[!0-9]* | 0* | 1'
 
 
@@ -144,10 +131,6 @@ def _marker(token: str) -> str:
 
 
 def bounded(script: str, limit: float, token: str) -> str:
-    """Return a host command that runs `script` under coreutils `timeout` at `limit`.
-
-    The record directory must belong to the SSH user and be writable by no one else.
-    """
     marker = _marker(token)
     directory = f'"$HOME"/{COMMANDS_DIRECTORY}'
     shown = f"$HOME/{COMMANDS_DIRECTORY}"
@@ -198,7 +181,6 @@ def bounded(script: str, limit: float, token: str) -> str:
 
 
 def stop_script(token: str) -> str:
-    """Return a host command that stops the command `bounded` started under `token`."""
     marker = _marker(token)
     return (
         f"test -f {marker} || {{ echo 'no command is running'; exit 0; }}\n"
@@ -218,8 +200,6 @@ def stop_script(token: str) -> str:
 
 
 class SignalStop(KeyboardInterrupt):
-    """SIGTERM or SIGHUP stopped an interactive command, as Ctrl+C would."""
-
     def __init__(self, signum: int) -> None:
         self.signum = signum
         super().__init__(f"signal {signum}")
@@ -227,7 +207,6 @@ class SignalStop(KeyboardInterrupt):
 
 @contextmanager
 def _signal_stops() -> Iterator[None]:
-    """Raise SignalStop for SIGTERM and SIGHUP while the block runs in the main thread."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
@@ -244,17 +223,11 @@ def _signal_stops() -> Iterator[None]:
 
 
 def _kill_group(process: subprocess.Popen[bytes]) -> None:
-    """Kill the process group of a local `ssh`, which may already have exited."""
     with suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGKILL)
 
 
 class _Output:
-    """Reads a host command's output as it arrives, and notes the report of its start.
-
-    `started` is set once standard output holds the start report of `token`, which `stdout` omits.
-    """
-
     def __init__(
         self, process: subprocess.Popen[bytes], token: str, on_start: Callable[[], None]
     ) -> None:
@@ -288,7 +261,6 @@ class _Output:
                     self._on_start()
 
     def join(self, timeout: float | None = None) -> bool:
-        """Wait for both streams to end, and return whether they did within `timeout`."""
         deadline = None if timeout is None else time.monotonic() + timeout
         for thread in self._threads:
             thread.join(None if deadline is None else max(0.0, deadline - time.monotonic()))
@@ -311,10 +283,6 @@ def _await(
     token: str,
     reached: str,
 ) -> None:
-    """Wait up to `timeout` for the output of `process` to end and for it to exit.
-
-    It raises `subprocess.TimeoutExpired` at the timeout.
-    """
     deadline = time.monotonic() + timeout
     while True:
         left = deadline - time.monotonic()
@@ -330,7 +298,6 @@ def _await(
 
 
 def _end(process: subprocess.Popen[bytes]) -> None:
-    """Stop `process` with SIGTERM, and with SIGKILL if it outlives TUNNEL_STOP_S."""
     try:
         if process.poll() is None:
             process.terminate()
@@ -347,7 +314,6 @@ def _end(process: subprocess.Popen[bytes]) -> None:
 def _input(
     payload: Path | None, feed: Callable[[IO[bytes]], None] | None
 ) -> Iterator[tuple[IO[bytes], IO[bytes] | None]]:
-    """Return the standard input of a host command, and the pipe end `feed` writes, if any."""
     if feed is None:
         with payload.open("rb") if payload else open(os.devnull, "rb") as stream:
             yield stream, None
@@ -364,7 +330,6 @@ def _feed(
     settled: threading.Event,
     started: threading.Event,
 ) -> None:
-    """Write the command's input once it started, so a connection that ran nothing read none."""
     settled.wait()
     if not started.is_set():
         with suppress(OSError):
@@ -380,15 +345,12 @@ def _feed(
 
 
 class _Startups:
-    """Counts the connections of this process that sshd may still hold unauthenticated."""
-
     def __init__(self, slots: int) -> None:
         self.slots = slots
         self._free = slots
         self._changed = threading.Condition()
 
     def acquire(self, count: int, timeout: float | None) -> bool:
-        """Take `count` slots, and return False when they did not free within `timeout`."""
         with self._changed:
             if not self._changed.wait_for(lambda: self._free >= count, timeout):
                 return False
@@ -405,14 +367,11 @@ _startups: _Startups | None = _Startups(STARTUPS)
 
 
 def limit_startups(slots: int | None) -> None:
-    """Let at most `slots` connections be unauthenticated at once; None lifts the limit."""
     global _startups
     _startups = None if slots is None else _Startups(slots)
 
 
 class _Startup:
-    """The slots one connection holds until its command starts. `release` may run twice."""
-
     def __init__(self, limit: _Startups | None, count: int) -> None:
         self._limit = limit
         self._count = 0 if limit is None else min(count, limit.slots)
@@ -420,10 +379,6 @@ class _Startup:
         self._held = False
 
     def acquire(self, interruption: Interruption | None, token: str, message: str) -> None:
-        """Wait for the slots.
-
-        An interruption of the command `token` names raises `CommandCancelled` with `message`.
-        """
         if self._limit is None:
             return
         poll = None if interruption is None else INTERRUPT_POLL_S
@@ -445,8 +400,6 @@ class _Startup:
 
 @dataclass
 class _Attempt:
-    """What one connection of a host command came to."""
-
     returncode: int
     stdout: bytes
     stderr: bytes
@@ -456,19 +409,15 @@ class _Attempt:
     fed: list[BaseException]
 
 
-# Hears each host command as it starts, by host ID and log heading; None while nothing watches.
 _watcher: Callable[[str, str], None] | None = None
 
 
 def watch(watcher: Callable[[str, str], None] | None) -> None:
-    """Have `watcher` hear each host command as it starts; None stops it."""
     global _watcher
     _watcher = watcher
 
 
 class SSH:
-    """OpenSSH access that accepts only host keys from the supplied known-hosts file."""
-
     def __init__(self, env: Mapping[str, str], logs: Path):
         self.env = env
         self.client_env = {name: value for name, value in os.environ.items() if name in CLIENT_KEYS}
@@ -476,7 +425,6 @@ class SSH:
         if not store or not Path(store).is_file():
             raise ValueError("NARWHAL_SSH_KNOWN_HOSTS must name the supplied known-hosts file")
         trusted = Path(store).resolve()
-        # OpenSSH splits these option values at whitespace and expands % tokens in them.
         if any(c.isspace() or c == "%" for c in str(trusted)):
             raise ValueError(
                 f"NARWHAL_SSH_KNOWN_HOSTS path {trusted} contains whitespace or %; "
@@ -488,10 +436,8 @@ class SSH:
         self._pausing: dict[str, threading.Event] = {}
         self._lock = threading.Lock()
         self.options = trust_options(trusted)
-        # Two through a jump host: the hop's connection and the host's reach one sshd.
         self._startups = 2 if env.get("NARWHAL_SSH_JUMP") else 1
         if jump := env.get("NARWHAL_SSH_JUMP"):
-            # Key authentication only: the jump host has no password input.
             hop = [
                 "ssh",
                 *self.options,
@@ -525,14 +471,12 @@ class SSH:
 
     @contextmanager
     def _client(self, host: Host) -> Iterator[dict[str, str]]:
-        """Yield the client environment, with a private askpass helper for a password host."""
         if not host.password_env:
             yield dict(self.client_env)
             return
         with tempfile.TemporaryDirectory(dir=self.logs, prefix=".askpass-") as folder:
             channel = Path(folder) / "password"
             os.mkfifo(channel, 0o600)
-            # Opening read-write never blocks, and keeps the contents until the helper reads them.
             pipe = os.open(channel, os.O_RDWR)
             try:
                 os.write(pipe, self.env[host.password_env].encode() + b"\n")
@@ -569,10 +513,6 @@ class SSH:
         reason: str | None = None,
         feed: Callable[[IO[bytes]], None] | None = None,
     ) -> str:
-        """Run `script` on `host` within its stage's time limit and return its output.
-
-        A failure quotes the last error line that starts with `HOST_CAUSE` or with `reason`.
-        """
         limit = stage_limit(self.env, stage)
         log_path = self.log(host)
         token = uuid.uuid4().hex
@@ -651,7 +591,6 @@ class SSH:
                 causes.append(f"the SSH connection failed before the command started{times}{last}")
             cause = f": {causes[-1]}" if causes else ""
             raise RemoteError(host.id, stage, operation, log_path, cause)
-        # The script may stop reading early, so a BrokenPipeError of `feed` is no failure.
         failures = [error for error in attempt.fed if not isinstance(error, BrokenPipeError)]
         if failures:
             raise RemoteError(host.id, stage, operation, log_path, f": {failures[0]}")
@@ -669,7 +608,6 @@ class SSH:
         feed: Callable[[IO[bytes]], None] | None,
         before: str,
     ) -> _Attempt:
-        """Open one connection to `host` for `command` and wait for it to end."""
         interruption = current_interruption()
         startup = _Startup(_startups, self._startups)
         settled = threading.Event()
@@ -703,7 +641,6 @@ class SSH:
                 with self._lock:
                     self._running[token] = (host, stage, operation, process)
                 unanswered = False
-                # sshd signals no command without a terminal, so a second connection stops it first.
                 try:
                     _await(
                         process,
@@ -746,10 +683,6 @@ class SSH:
     def _pause(
         self, token: str, delay: float, interruption: Interruption | None, before: str
     ) -> bool:
-        """Wait `delay` seconds before a retry, and return False when `cancel` ended the wait.
-
-        An interruption of the command `token` names raises `CommandCancelled` with `before`.
-        """
         cancelled = threading.Event()
         with self._lock:
             self._pausing[token] = cancelled
@@ -766,10 +699,6 @@ class SSH:
                 self._pausing.pop(token, None)
 
     def stop(self, host: Host, stage: str, operation: str, token: str) -> None:
-        """Stop the host command started under `token`, within `STOP_LIMIT_S`.
-
-        A failure to reach the host is logged, not raised.
-        """
         with self._record(host, f"{stage}: stop {operation}") as log:
             try:
                 with self._client(host) as client:
@@ -795,10 +724,6 @@ class SSH:
                 log.write(f"the command may still run until its time limit: {error}\n")
 
     def cancel(self) -> None:
-        """Stop every host command in flight, locally and on its host, and end every wait to retry.
-
-        Call this from the thread that received an interruption.
-        """
         with self._lock:
             running = dict(self._running)
             for pausing in self._pausing.values():
@@ -816,7 +741,6 @@ class SSH:
             stop.join()
 
     def shell(self, host: Host, script: str) -> None:
-        """Run an interactive `script` on `host` in this terminal, with no time limit."""
         with self._record(host, "role shell") as log, self._client(host) as client:
             log.write(script + "\n")
             log.flush()
@@ -827,7 +751,6 @@ class SSH:
             raise RemoteError(host.id, "shell", "role shell", self.log(host))
 
     def tunnel(self, host: Host, forwards: list[str]) -> None:
-        """Hold local port forwards to `host` until SSH exits or the operator interrupts."""
         options = [
             "-N",
             "-T",
@@ -864,10 +787,6 @@ class SSH:
     def forward(
         self, host: Host, stage: str, forwards: Mapping[str, tuple[str, int]]
     ) -> Iterator[Forwards]:
-        """Hold workstation Unix sockets forwarded to `host` while the block runs.
-
-        It raises RemoteError if SSH fails first or no socket accepts a connection in time.
-        """
         directory = Path(tempfile.mkdtemp(prefix="narwhal-forward-"))
         sockets = {name: directory / f"{name}.sock" for name in forwards}
         options = [
@@ -940,8 +859,6 @@ class SSH:
 
 @dataclass(frozen=True)
 class Forwards:
-    """The Unix sockets of one held `SSH.forward`, by name, and the `ssh` process behind them."""
-
     sockets: Mapping[str, Path]
     process: subprocess.Popen[bytes]
     host: str
@@ -950,7 +867,6 @@ class Forwards:
     log: Path
 
     def check(self) -> None:
-        """Raise RemoteError once the forwards' `ssh` has exited."""
         if self.process.poll() is not None:
             raise RemoteError(
                 self.host,
@@ -968,10 +884,6 @@ Result = TypeVar("Result")
 def parallel(
     ssh: object, function: Callable[[Item], Result], items: Iterable[Item], workers: int
 ) -> Iterator[tuple[Item, Result]]:
-    """Run `function` over `items` in up to `workers` threads, yielding results in order.
-
-    On an interrupt or a failed call, the host commands in flight stop through `ssh.cancel`.
-    """
     jobs = list(items)
     pool = ThreadPoolExecutor(max_workers=max(1, min(workers, len(jobs))))
     interruption = current_interruption()

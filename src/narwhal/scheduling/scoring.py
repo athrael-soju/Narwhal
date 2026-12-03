@@ -10,14 +10,11 @@ from .demand import Demand, DemandModel, OutputEstimates, rounded
 from .prefill import prefill_seconds, resident_prefill_seconds
 from .scheduler.occupancy import decode_occupancy, decode_span
 
-# Projections reuse a waiting request's cache evidence checked within this many seconds.
 CACHE_RECHECK_S = 0.25
 
 
 @dataclass(frozen=True)
 class SplitScore:
-    """Predicted SLO pressure after assigning a complete live fleet."""
-
     prefill: int
     decode: int
     ttft_ratio: float
@@ -37,8 +34,6 @@ class SplitScore:
 
 @dataclass(frozen=True)
 class PrefillProjection:
-    """Profile-backed completion estimate for one queued prefill request."""
-
     rid: str
     at: float
     projected_ttft_s: float
@@ -49,16 +44,13 @@ class PrefillProjection:
 
     @property
     def ratio(self) -> float:
-        """Return projected TTFT as a ratio of the configured SLO."""
         return self.projected_ttft_s / self.ttft_slo_s
 
     @property
     def breached(self) -> bool:
-        """Return whether the projection exceeds the configured TTFT SLO."""
         return self.projected_ttft_s > self.ttft_slo_s
 
     def details(self) -> dict[str, object]:
-        """Render decision fields for the projected-TTFT recovery path."""
         return {
             "trigger_rid": self.rid,
             "projected_ttft_s": rounded(self.projected_ttft_s),
@@ -72,8 +64,6 @@ class PrefillProjection:
 
 @dataclass(frozen=True)
 class SplitSnapshot:
-    """Immutable work and profile inputs shared by every candidate in one decision."""
-
     at: float
     demand: Demand
     current_prefill: int
@@ -98,12 +88,10 @@ class SplitSnapshot:
     profile_options: tuple[tuple[int, tuple[Profile, ...]], ...] = ()
     demand_options: tuple[tuple[int, Demand], ...] = ()
     offered_outputs: tuple[int, ...] = ()
-    # Decode-slot wait over the remaining TTFT budget, by decode engine count.
     decode_wait_ratios: tuple[tuple[int, float], ...] = ()
 
     @property
     def prefill_recovery_ratio(self) -> float:
-        """Return prefill pressure, raised by resident prefill work while requests queue."""
         if self.queued_prefill_s <= 0 or self.current_prefill <= 0:
             return self.prefill_pressure
         return max(
@@ -114,7 +102,6 @@ class SplitSnapshot:
     def score(
         self, prefill: int, demand: Demand | None = None, *, include_resident: bool = True
     ) -> SplitScore:
-        """Price a candidate without consulting live state or the clock."""
         decode = self.current_prefill + self.current_decode - prefill
         priced = next(
             (row for candidate_prefill, row in self.demand_options if candidate_prefill == prefill),
@@ -123,7 +110,6 @@ class SplitSnapshot:
         if demand is None:
             demand = priced or self.demand
         elif priced is not None and prefill != self.current_prefill:
-            # An explicit decode envelope remains a floor; the role mix supplies phase costs.
             demand = replace(
                 demand,
                 prefill_engines=priced.prefill_engines,
@@ -140,7 +126,6 @@ class SplitSnapshot:
                 self.resident_prefill_s / (prefill * self.ttft_slo),
             )
         tpot_ratio = demand.decode_engines / (decode * self.utilization)
-        # Resident decode requests stay on their engine after a role change.
         resident_engines = max(decode, self.active_decode_instances or self.current_decode)
         tokens = self.resident_decode_tokens / resident_engines
         requests = self.resident_decode_requests / resident_engines
@@ -249,22 +234,18 @@ class SplitSnapshot:
 
 
 class SplitScorer:
-    """Capture fleet work once before evaluating adjacent splits."""
-
     def __init__(self, demand: DemandModel) -> None:
         self.demand = demand
         self.monitor = demand.monitor
         self.scheduler = demand.scheduler
 
     def recheck(self, waiting: Iterable[Request]) -> None:
-        """Refresh the cache evidence of requests waiting for prefill placement."""
         for row in waiting:
             self.scheduler.recheck_evidence(row, CACHE_RECHECK_S)
 
     def decode_wait_ratios(
         self, decodes: Iterable[int], refused_s: float = 0.0, refused_span_s: float = 0.0
     ) -> tuple[tuple[int, float], ...]:
-        """Return each decode engine count's largest slot wait over the remaining TTFT budget."""
         current = len(self.monitor.pool(Role.DECODE))
         handoff = self.scheduler.handoff_s() * current / self.scheduler.slo.ttft_s
         queued = [r for inst in self.monitor.instances.values() for r in inst.prefill.values()]
@@ -311,10 +292,6 @@ class SplitScorer:
         *,
         additional_prefill: tuple[Instance, ...] = (),
     ) -> PrefillProjection | None:
-        """Project FIFO prefill completion across the current live prefill pool.
-
-        A supplied `request` joins the projection when absent from `monitor.waiting`.
-        """
         pool = [*self.scheduler.live_instances(Role.PREFILL), *additional_prefill]
         if not pool:
             return None
@@ -333,7 +310,6 @@ class SplitScorer:
         self.recheck(waiting)
         if not waiting:
             return None
-        # A stable sort keeps queue publication order for offers that share a clock tick.
         waiting.sort(key=lambda row: row.arrived_at if row.arrived_at is not None else now)
 
         health = self.scheduler.health
@@ -394,7 +370,6 @@ class SplitScorer:
         prefills: Collection[int] | None = None,
         refused_span_s: float = 0.0,
     ) -> SplitSnapshot:
-        """Resolve live request and profile inputs into immutable values."""
         instances = tuple(self.scheduler.live_instances())
         profiles = tuple(
             profile
@@ -409,7 +384,6 @@ class SplitScorer:
         waiting = tuple(self.monitor.waiting.values())
         resident_prefill = 0.0
         resident_covered = True
-        # A leg past the engine's sequence limit waits inside it; its prefill starts once seated.
         seat_waiting = self.monitor.seat_waiting()
         seated_requests, seated_tokens = 0, 0
         for inst in instances:
@@ -533,7 +507,6 @@ def decision_details(
     candidate: SplitScore,
     demand: Demand,
 ) -> dict[str, object]:
-    """Serialize the current and candidate split projections."""
     return {
         "current_prefill": current.prefill,
         "current_decode": current.decode,

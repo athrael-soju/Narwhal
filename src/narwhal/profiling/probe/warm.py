@@ -16,7 +16,6 @@ from ..model import Profile
 from .engine import completion_body, count_tokens, make_prompt, prefix_cache_hits
 from .sweep import Sweep
 
-# Words a primer may add to end past its prefix's last full block.
 PRIMER_PAD_WORDS = 8
 
 
@@ -68,13 +67,11 @@ async def probe_cached_prefill(
     samples: list[dict[str, Any]] = []
     for prefix_target in sweep.cached_prefix_lens:
         prefix, _ = await make_prompt(client, url, model, prefix_target, dialect, timeout_s=timeout)
-        # Boundary state exists only for a prompt that runs past a block boundary.
         primer = prefix + " context"
         if exact and block_tokens is not None:
             boundary = prefix_target // block_tokens * block_tokens
             for _ in range(PRIMER_PAD_WORDS):
                 count = await count_tokens(client, url, model, primer, dialect, timeout)
-                # With one-token blocks, every prompt past the prefix ends on a boundary.
                 if count > boundary and (block_tokens == 1 or count % block_tokens):
                     break
                 primer += " context"

@@ -60,7 +60,6 @@ ACTIONS = (
 
 
 def capture_backends(capability: type) -> list[str]:
-    """Labels of the backends whose launcher has the capability."""
     backends = [load_backend(name) for name in names()]
     return [
         backend.label

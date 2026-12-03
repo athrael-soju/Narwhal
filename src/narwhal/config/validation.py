@@ -13,7 +13,6 @@ if TYPE_CHECKING:
 
 
 def validate(config: FleetConfig, source: str = "config") -> None:
-    """Raise ValueError naming every problem in `config`; fill a zero control_connections."""
     problems: list[str] = []
     _check_limits(config, problems)
     _check_reactive(config, problems)
@@ -29,7 +28,6 @@ def validate(config: FleetConfig, source: str = "config") -> None:
 
 
 def _check_limits(config: FleetConfig, problems: list[str]) -> None:
-    """Check the timeouts, counts and policy names that bound the controller and server."""
     try:
         config.serving.validate()
     except ValueError as exc:
@@ -68,7 +66,6 @@ def _check_limits(config: FleetConfig, problems: list[str]) -> None:
         ("controller.reactive.movement_margin", config.reactive_movement_margin),
         ("serving.graceful_timeout_s", config.graceful_timeout_s),
         ("engine.decode_read_timeout_s", config.decode_read_timeout_s),
-        # 0 disables the guard. A positive value caps donor residency on flips.
         ("controller.thresholds.flip_resident_guard", config.thresholds.flip_resident_guard),
     ]
     for name, value in not_negative:
@@ -118,7 +115,6 @@ def _check_limits(config: FleetConfig, problems: list[str]) -> None:
 
 
 def _check_reactive(config: FleetConfig, problems: list[str]) -> None:
-    """Check the reactive controller's settings and the thresholds band."""
     for name, value in (
         ("controller.reactive.window_s", config.reactive_window_s),
         ("controller.reactive.utilization", config.reactive_utilization),
@@ -192,8 +188,6 @@ def _check_reactive(config: FleetConfig, problems: list[str]) -> None:
 
 
 def _check_health(config: FleetConfig, problems: list[str]) -> None:
-    """Check the engine health classifier's settings."""
-    # A drift band of 1.0 classifies the profiled baseline as degraded.
     if config.health_drift_band <= 1.0:
         problems.append(
             f"recovery.health.drift_band must exceed 1.0, got {config.health_drift_band}"
@@ -207,7 +201,6 @@ def _check_health(config: FleetConfig, problems: list[str]) -> None:
     ):
         if value < 1:
             problems.append(f"{name} must be at least 1, got {value}")
-    # Nominal count is one residual per engine per monitor pass; slow passes leave fewer.
     if config.monitor_interval_s > 0 and config.health_window_s >= 1:
         nominal_samples = math.floor(config.health_window_s / config.monitor_interval_s)
         if nominal_samples < config.health_min_samples:
@@ -236,7 +229,6 @@ def _check_health(config: FleetConfig, problems: list[str]) -> None:
 
 
 def _check_backend(config: FleetConfig, problems: list[str]) -> None:
-    """Check that the backend, connector and dialect exist and fit the engines."""
     try:
         backend = load_backend(config.backend)
     except ValueError as exc:
@@ -267,7 +259,6 @@ def _check_backend(config: FleetConfig, problems: list[str]) -> None:
 
 
 def _check_pool_minimums(config: FleetConfig, problems: list[str]) -> None:
-    """Check the role pool minimums against each other and the fleet size."""
     if not isinstance(config.advisory, bool):
         problems.append("controller.advisory must be a boolean")
     if not isinstance(config.reactive_decode_recovery, bool):
@@ -305,7 +296,6 @@ def _check_pool_minimums(config: FleetConfig, problems: list[str]) -> None:
 
 
 def _check_contract(config: FleetConfig, problems: list[str]) -> None:
-    """Check the engine contract and the whole-wave restart policy it enables."""
     if config.engine_restart_policy not in ("individual", "whole_wave"):
         problems.append("recovery.engine_restart_policy must be 'individual' or 'whole_wave'")
     if config.engine_restart_policy == "whole_wave":
@@ -350,7 +340,6 @@ def _check_contract(config: FleetConfig, problems: list[str]) -> None:
 
 
 def _check_hardware(config: FleetConfig, problems: list[str]) -> None:
-    """Check the declared accelerator layout."""
     if config.hardware is not None:
         if not config.hardware.accelerator:
             problems.append("hardware.accelerator is required")
@@ -365,7 +354,6 @@ def _check_hardware(config: FleetConfig, problems: list[str]) -> None:
 
 
 def _check_shared_devices(config: FleetConfig, problems: list[str]) -> None:
-    """Check each engine's shared-device allocation and the groups they form."""
     shared_groups: dict[str, list[tuple[str, SharedDeviceAllocation]]] = {}
     for engine in config.engines:
         allocation = engine.shared_device
@@ -392,7 +380,6 @@ def _check_shared_devices(config: FleetConfig, problems: list[str]) -> None:
 
 
 def _check_profiles(config: FleetConfig, problems: list[str]) -> None:
-    """Check the profile fit limits."""
     for name, value in (
         (
             "profiles.max_decode_fit_mape",
@@ -405,7 +392,6 @@ def _check_profiles(config: FleetConfig, problems: list[str]) -> None:
     ):
         if value <= 0:
             problems.append(f"{name} must be positive, got {value}")
-    # Fit error above the movement margin can pass as a projected improvement.
     if config.profile_validation.max_decode_fit_mape > config.reactive_movement_margin:
         problems.append(
             "profiles.max_decode_fit_mape "

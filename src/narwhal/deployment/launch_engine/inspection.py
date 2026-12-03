@@ -1,5 +1,3 @@
-"""`narwhal-engine inspect-host`: check an engine host against its launch record before launch."""
-
 from __future__ import annotations
 
 import errno
@@ -26,7 +24,6 @@ from .plan import build, verify_model
 SCHEMA = "narwhal.host-inspection"
 EVIDENCE = "host-inspection.json"
 LOG = "inspection.log"
-# Label of the containers the inspection runs, to remove one after a timeout.
 OWNER = "docker-owner.json"
 ALLOCATION = (
     "role",
@@ -38,7 +35,6 @@ ALLOCATION = (
     "transfer",
     "environment",
 )
-# Prints the credentials of a process the engine image starts, and its user namespace mappings.
 CREDENTIALS = (
     "import json, os; print(json.dumps({'uid': os.getuid(), 'gid': os.getgid(), "
     "'groups': sorted(set(os.getgroups())), "
@@ -47,13 +43,10 @@ CREDENTIALS = (
 )
 ACL = "system.posix_acl_access"
 NETWORK_DEVICES = Path("/sys/class/net")
-# The values UCX reads as yes for a boolean setting such as UCX_TCP_BRIDGE_ENABLE.
 UCX_YES = {"y", "yes", "on", "1"}
 
 
 class Inputs(NamedTuple):
-    """The launch inputs an inspection checks, as `prepare` will read them."""
-
     source: Path
     record: dict
     plan: dict
@@ -67,17 +60,12 @@ class Inputs(NamedTuple):
 
 
 def load_inputs(env: Mapping[str, str], backend: str, out: Path) -> Inputs:
-    """Read the launch record and build the plan that `prepare` would, without writing it.
-
-    `out` stands in for the launch directory, which does not exist yet.
-    """
     source = Path(env["NARWHAL_ENGINE_LAUNCH_CONFIG"])
     record = json.loads(source.read_text())
     if not isinstance(record, dict):
         raise ValueError(f"{source}: expected a JSON object")
     plan, values = build(record, dict(env), out, backend=backend)
     inputs = Inputs(source, record, plan, values, env, backend)
-    # A missing or malformed input stops the inspection as an input error, not a failed check.
     for name in ("NARWHAL_FABRIC_INTERFACE", f"NARWHAL_NODE_{inputs.node}_IP", "NARWHAL_RUN_DIR"):
         if not env.get(name):
             raise KeyError(name)
@@ -87,7 +75,6 @@ def load_inputs(env: Mapping[str, str], backend: str, out: Path) -> Inputs:
 
 
 def attestation_address(env: Mapping[str, str], node: str) -> tuple[str, int]:
-    """Return the host and port of the engine's attestation URL."""
     name = f"NARWHAL_NODE_{node}_ATTESTATION_URL"
     url = env.get(name)
     if not url:
@@ -100,10 +87,6 @@ def attestation_address(env: Mapping[str, str], node: str) -> tuple[str, int]:
 
 
 def can_read_write(info: os.stat_result, uid: int, gid: int, groups: list[int]) -> bool:
-    """Whether a process with these credentials may open the file for reading and writing.
-
-    The IDs must be those of the inspection's user namespace, and the file must have no ACL.
-    """
     if uid == 0:
         return True
     mode = info.st_mode
@@ -115,7 +98,6 @@ def can_read_write(info: os.stat_result, uid: int, gid: int, groups: list[int]) 
 
 
 def has_acl(path: str) -> bool:
-    """Whether the file carries an access control list beyond its mode bits."""
     try:
         os.getxattr(path, ACL)
     except OSError as error:
@@ -130,7 +112,6 @@ def _mapping(text: str) -> list[list[str]]:
 
 
 def same_ids(credentials: Mapping[str, object]) -> list[str]:
-    """Why the engine user's IDs differ from those this inspection reads device owners in."""
     problems = []
     for name in ("uid_map", "gid_map"):
         mapping = credentials.get(name)
@@ -147,7 +128,6 @@ def same_ids(credentials: Mapping[str, object]) -> list[str]:
 
 
 def inspect(out: Path, inputs: Inputs) -> dict:
-    """Run every check into the evidence directory `out`, and return the inspection record."""
     return _Inspection(out, inputs).run()
 
 
@@ -309,7 +289,6 @@ class _Inspection:
         self.user = user
 
     def model(self, observed: dict) -> None:
-        # The same function as prepare, so both follow the same links and refuse the same entries.
         config = Path(self.inputs.env["NARWHAL_MODEL_DIR"]) / "config.json"
         observed["config_sha256"] = digest(config)
         files = verify_model(self.inputs.plan, self.inputs.env, self.inputs.backend)
@@ -352,11 +331,6 @@ class _Inspection:
             raise CheckFailed("; ".join(problems))
 
     def ucx_tcp_devices(self, observed: dict, interfaces: list[dict]) -> list[str]:
-        """Refuse a bridge in UCX_NET_DEVICES, which UCX's TCP transport does not list.
-
-        UCX lists a bridge only with UCX_TCP_BRIDGE_ENABLE set. The devices it offers are the
-        interfaces that are up, running and addressed, and no bridge.
-        """
         values = self.inputs.values
         if values.get("UCX_TCP_BRIDGE_ENABLE", "n").lower() in UCX_YES:
             return []
@@ -384,7 +358,6 @@ class _Inspection:
         host, port = endpoint.hostname, endpoint.port
         if host is None or port is None:
             raise CheckFailed(f"the engine URL {plan['endpoint']} names no host and port")
-        # A native engine binds the endpoint's host; a host-network container binds its family.
         if self.inputs.backend != "native":
             host = "::" if ":" in host else "0.0.0.0"
         engine = plan_launcher(plan)
@@ -424,10 +397,6 @@ class _Inspection:
             raise CheckFailed("; ".join(problems))
 
     def ucx_ports(self, observed: dict) -> list[str]:
-        """UCX over TCP listens on a free port of NARWHAL_UCX_TCP_PORT_RANGE at the fabric address.
-
-        Each TP rank opens one listener on each transfer device, so the range needs that many ports.
-        """
         value = self.inputs.values["UCX_TCP_PORT_RANGE"]
         source = self.inputs.env[f"NARWHAL_NODE_{self.inputs.node}_IP"]
         bounds = re.fullmatch(r"([0-9]{1,5})-([0-9]{1,5})", value)

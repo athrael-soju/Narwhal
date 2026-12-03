@@ -1,5 +1,3 @@
-"""Test the evidence that binds an attestation to its live engine."""
-
 from __future__ import annotations
 
 import json

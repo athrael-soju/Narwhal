@@ -1,5 +1,3 @@
-"""Test the local fleet file, instance and downloads of `--target local`."""
-
 from __future__ import annotations
 
 import copy

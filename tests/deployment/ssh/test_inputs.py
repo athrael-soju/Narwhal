@@ -1,5 +1,3 @@
-"""Test the SSH deploy inputs, their digests and the router pair settings."""
-
 from __future__ import annotations
 
 import pytest

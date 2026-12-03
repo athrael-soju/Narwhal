@@ -1,5 +1,3 @@
-"""Test monitoring passes, the failure ledger, liveness and readmission."""
-
 from __future__ import annotations
 
 import httpx
@@ -11,13 +9,11 @@ from narwhal.runtime.monitoring import MonitoringLedger, monitor_once, readmit, 
 
 @pytest.fixture
 def events() -> list[dict]:
-    """Journal rows written by the ledger."""
     return []
 
 
 @pytest.fixture
 def ledger(events, clock) -> MonitoringLedger:
-    """Build a monitoring ledger on the manual clock."""
     return MonitoringLedger(clock, on_event=events.append)
 
 
@@ -94,8 +90,6 @@ def test_event_loop_lag_keeps_its_high_water_mark(ledger):
 
 
 class Engines:
-    """Answer engine health probes and refuse silent engines."""
-
     def __init__(self) -> None:
         self.silent: set[str] = set()
 
@@ -107,13 +101,11 @@ class Engines:
 
 @pytest.fixture
 def engines() -> Engines:
-    """Build the fake engine fleet."""
     return Engines()
 
 
 @pytest.fixture
 def probed_router(make_router, write_profiles, engines, clock):
-    """Build a router on the manual clock and the fake engines."""
     write_profiles(["p0", "d0", "d1"])
     return make_router(httpx.MockTransport(engines), clock=clock)
 

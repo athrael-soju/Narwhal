@@ -1,5 +1,3 @@
-"""Download the files that a dev template pins, each checked against its SHA-256."""
-
 from __future__ import annotations
 
 import http.client
@@ -26,10 +24,6 @@ Fetch = Callable[[str, Path], None]
 
 
 def templates() -> dict[str, dict]:
-    """Return the installed direct templates by the lowercase name of the model each serves.
-
-    The default template comes first.
-    """
     found = {}
     for entry in resources.files("narwhal.dev").iterdir():
         if entry.name.endswith(".json"):
@@ -44,16 +38,15 @@ def templates() -> dict[str, dict]:
 
 
 def fetch(url: str, path: Path) -> None:
-    """Download `url` to `path`, reporting progress on stderr."""
     if not url.startswith("https://"):
         raise ValueError(f"narwhal downloads pinned files over https only: {url}")
-    request = urllib.request.Request(  # noqa: S310 - https only, checked above
+    request = urllib.request.Request(  # noqa: S310
         url, headers={"User-Agent": "narwhal-dev-download"}
     )
     partial = path.with_name(path.name + ".part")
     try:
         with (
-            urllib.request.urlopen(  # noqa: S310 - https only, checked above
+            urllib.request.urlopen(  # noqa: S310
                 request, timeout=FETCH_TIMEOUT_S
             ) as response,
             partial.open("wb") as output,
@@ -72,7 +65,6 @@ def fetch(url: str, path: Path) -> None:
 
 
 def _asset(url: str, path: Path, sha256: str, get: Fetch) -> bool:
-    """Leave the pinned file at `path`. Return whether it was downloaded."""
     if path.is_file() and digest(path) == sha256:
         return False
     print(f"downloading {path.name}", file=sys.stderr)
@@ -151,7 +143,6 @@ def _engine(engine: dict, name: str, assets: Path, get: Fetch) -> tuple[Path, li
 
 
 def hub_snapshot(repository: str, revision: str) -> Path:
-    """Return the Hugging Face cache's snapshot directory of `repository` at `revision`."""
     hub = Path.home() / ".cache/huggingface/hub"
     return hub / ("models--" + repository.replace("/", "--")) / "snapshots" / revision
 
@@ -159,7 +150,6 @@ def hub_snapshot(repository: str, revision: str) -> Path:
 def pinned_tree(
     repository: str, revision: str, files: dict[str, str], assets: Path, get: Fetch
 ) -> tuple[Path, list[str]]:
-    """Return a directory that holds `files`, each matching its SHA-256, and what was downloaded."""
     cached = hub_snapshot(repository, revision)
     if all(
         (cached / name).is_file() and digest(cached / name) == sha for name, sha in files.items()
@@ -178,7 +168,6 @@ def pinned_tree(
 def direct_engine(
     spec: dict, accelerator: str | None, assets: Path, get: Fetch = fetch
 ) -> tuple[str, Path, list[str]]:
-    """Return the engine build `accelerator` selects, its server binary, and what was downloaded."""
     if not sys.platform.startswith("linux"):
         raise ValueError("the local target runs on Linux, and on Windows under WSL2")
     if not hasattr(tarfile, "data_filter"):
@@ -189,7 +178,6 @@ def direct_engine(
 
 
 def direct_model(spec: dict, assets: Path, get: Fetch = fetch) -> tuple[Path, list[str]]:
-    """Return the pinned GGUF file, under `assets`, of a template that starts engines directly."""
     pinned = spec["model"]
     path = assets / pinned["filename"]
     return path, [pinned["filename"]] if _asset(

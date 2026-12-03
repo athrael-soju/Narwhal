@@ -1,5 +1,3 @@
-"""Test completions served across a prefill and a decode engine."""
-
 from __future__ import annotations
 
 import json
@@ -385,7 +383,6 @@ def _serving(**fields):
 
 @pytest.fixture
 def router_two_prefills(make_config):
-    """Build a fleet config with two prefill engines and one decode engine."""
     return make_config(
         engines=[("p0", Role.PREFILL), ("p1", Role.PREFILL), ("d0", Role.DECODE)],
         serving=_serving(),

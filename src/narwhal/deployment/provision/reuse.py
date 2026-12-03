@@ -1,5 +1,3 @@
-"""The evidence of an earlier run directory, which a new run copies for a reusable stage."""
-
 from __future__ import annotations
 
 import hashlib
@@ -13,17 +11,11 @@ from typing import Any
 from ..pipeline import run_record
 from ..pipeline.run_record import PASSED
 
-# `read(stage_key, path)` raises `Unverified` for a file that differs from its record, and
-# `Undecided` in a plan for a stage that would run first.
 Read = Callable[[str, str], bytes]
 Fingerprint = Callable[[Read], Mapping[str, Any]]
 
 
 def host_fingerprint(observed: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the fingerprint of an engine host from its discovery record.
-
-    A record written before discovery read the drivers holds none, which differs from any version.
-    """
     drivers = observed.get("drivers") or {}
     return {
         "hostname": observed.get("hostname"),
@@ -50,17 +42,15 @@ def host_fingerprint(observed: Mapping[str, Any]) -> dict[str, Any]:
 
 
 class Unverified(ValueError):
-    """A recorded file is missing, or differs from the digest, size or mode its record keeps."""
+    pass
 
 
 class Undecided(LookupError):
-    """A plan reads a fingerprint from a stage that has not passed, or would run again."""
+    pass
 
 
 @dataclass(frozen=True)
 class Evidence:
-    """One verified file of a source attempt."""
-
     path: str
     data: bytes
     mode: int
@@ -68,8 +58,6 @@ class Evidence:
 
 @dataclass(frozen=True)
 class Check:
-    """How one stage instance compares with the source run's record of it."""
-
     run_id: str
     run: str
     mismatches: tuple[str, ...] = ()
@@ -82,7 +70,6 @@ class Check:
 
 
 def verified(directory: Path, salt: bytes, output: Mapping[str, Any]) -> Evidence:
-    """Read one output a run record lists, from that run's directory, and check it."""
     relative = PurePosixPath(output["path"])
     path = directory / relative
     root = directory.resolve()
@@ -107,10 +94,6 @@ def verified(directory: Path, salt: bytes, output: Mapping[str, Any]) -> Evidenc
 
 
 def write(directory: Path, files: Sequence[Evidence]) -> None:
-    """Write each of `files` into the new `directory`, from its verified bytes, at its mode.
-
-    `directory` must not exist yet, and a copy that ends part way is never resumed.
-    """
     for item in files:
         relative = PurePosixPath(item.path)
         if relative.is_absolute() or ".." in relative.parts:
@@ -127,7 +110,6 @@ def write(directory: Path, files: Sequence[Evidence]) -> None:
 
 
 def read_output(directory: Path, salt: bytes, entry: Mapping[str, Any], path: str) -> bytes:
-    """Return the verified bytes of `path`, relative to the attempt directory of `entry`."""
     wanted = str(PurePosixPath(entry["directory"], path))
     output = next((output for output in entry["outputs"] if output["path"] == wanted), None)
     if output is None:
@@ -136,8 +118,6 @@ def read_output(directory: Path, salt: bytes, entry: Mapping[str, Any], path: st
 
 
 class Source:
-    """An earlier run directory whose record and evidence a reusable stage may copy."""
-
     def __init__(self, directory: Path, target: str) -> None:
         self.directory = directory.resolve()
         if not (self.directory / run_record.RECORD).is_file():
@@ -149,24 +129,20 @@ class Source:
         if salt is None:
             raise ValueError(f"{directory} holds no {run_record.SALT} to check its digests with")
         self.salt = salt
-        # A digest an earlier runner left unkeyed is keyed here, in memory only.
         run_record.key_digests(self.record, salt, set(self.record["inputs"]))
         self.run_id: str = self.record["run_id"]
 
     def entry(self, name: str) -> Mapping[str, Any] | None:
-        """Return the source's record of a stage instance."""
         found: Mapping[str, Any] | None = self.record["stages"].get(name)
         return found
 
     def read(self, name: str, path: str) -> bytes:
-        """Return a verified file of a passed stage instance of the source. See `Read`."""
         entry = self.entry(name)
         if entry is None or entry["status"] != PASSED:
             raise Unverified(f"{name} has not passed in run {self.run_id}")
         return read_output(self.directory, self.salt, entry, path)
 
     def evidence(self, entry: Mapping[str, Any]) -> tuple[Evidence, ...]:
-        """Return every verified file a passed source attempt wrote, with paths in its directory."""
         attempt = PurePosixPath(entry["directory"])
         files = []
         for output in entry["outputs"]:

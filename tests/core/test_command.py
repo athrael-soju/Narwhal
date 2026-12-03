@@ -1,5 +1,3 @@
-"""Test the `narwhal` root command."""
-
 from __future__ import annotations
 
 import importlib
@@ -12,7 +10,6 @@ from narwhal import command, provenance
 
 @pytest.fixture(scope="module", autouse=True)
 def subcommand_packages() -> None:
-    """Import the `narwhal` subcommand packages."""
     for name in ("config.cli", "deployment.cli", "dev.cli", "diagnostics.bundle", "fleet.cli"):
         importlib.import_module(f"narwhal.{name}")
 

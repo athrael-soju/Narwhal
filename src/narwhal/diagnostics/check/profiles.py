@@ -41,19 +41,12 @@ def _bind_configured_mix(store: ProfileStore, cfg: FleetConfig) -> ProfileStore:
 
 @dataclass(frozen=True)
 class _Recorded:
-    """What the evidence that measured a profile records about its decode sweep.
-
-    `limit` is the sequence limit, `limits_path` the limits file it came from, and `kv_bound`
-    whether the sweep skipped cohorts that exceed the engine's KV cache.
-    """
-
     limit: int | None
     limits_path: str | None
     kv_bound: bool
 
 
 def _recorded(entries: list[dict[str, object]], row: Profile) -> _Recorded | None:
-    """Return what the evidence that measured `row` records, or None when none matches it."""
     for evidence in entries:
         if evidence_matches(evidence.get("profile"), row):
             value = evidence.get("max_num_seqs")
@@ -70,7 +63,6 @@ def _recorded(entries: list[dict[str, object]], row: Profile) -> _Recorded | Non
 def _below_limit(
     iid: str, row: Profile, limit: int, source: str, recorded: _Recorded | None
 ) -> str | None:
-    """Describe a profile whose decode coverage stops below `limit`, with the fix that applies."""
     measured = row.decode_max_requests
     if measured is None or measured >= limit:
         return None
@@ -233,7 +225,6 @@ def gate_slo(
     rep: Report,
     calibration: CalibrationCheck | None = None,
 ) -> None:
-    """Check each engine's profile against the SLO targets, then the first-token budget."""
     print("slo")
     for spec in cfg.engines:
         p = store.get(spec.iid)

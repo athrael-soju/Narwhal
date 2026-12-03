@@ -1,5 +1,3 @@
-"""Refit saved TTFT samples, merge measured profile stores, and copy a member's profile."""
-
 from __future__ import annotations
 
 import json
@@ -35,7 +33,6 @@ from .warm import apply_cached_fit
 
 
 def _valid_cached_samples(samples: Any) -> bool:
-    """Return whether saved warm samples have the shape the profiler writes."""
     return isinstance(samples, list) and all(
         isinstance(sample, dict)
         and sample.get("state") in ("warm", "cold")
@@ -48,7 +45,6 @@ def _valid_cached_samples(samples: Any) -> bool:
 
 
 def refit_saved_prefill(samples_path: Path, output_path: Path, engine_ids: set[str]) -> int:
-    """Rebuild TTFT coefficients from retained repeats while keeping measured decode fits."""
     sidecar_path = output_path.with_suffix(".samples.json")
     for path in (output_path, sidecar_path):
         if path.exists() or path.is_symlink():
@@ -130,7 +126,6 @@ def refit_saved_prefill(samples_path: Path, output_path: Path, engine_ids: set[s
 
 
 def merge_profiles(sources: list[Path], output_path: Path, engine_ids: set[str]) -> int:
-    """Combine measured profile stores; a later store's variant replaces an earlier one."""
     sidecar_path = output_path.with_suffix(".samples.json")
     for path in (output_path, sidecar_path):
         if path.exists() or path.is_symlink():
@@ -208,10 +203,6 @@ async def copy_profile(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> int:
-    """Write `source`'s measured profile under `target` after checking the live target engine.
-
-    The output store holds only `target`'s rows; merge it into the fleet's store as after a sweep.
-    """
     sidecar_path = _fresh_outputs(output_path)
     specs = {spec.iid: spec for spec in cfg.engines}
     if target not in specs:
@@ -306,10 +297,6 @@ async def copy_profile(
 
 
 def shared_generation(payload: dict[str, Any]) -> str | None:
-    """Digest an attestation's contract and launch evidence without its engine's own launch file.
-
-    Without launch evidence, return None.
-    """
     contract, launch = payload.get("contract"), payload.get("launch")
     if not isinstance(contract, dict) or not isinstance(launch, dict):
         return None

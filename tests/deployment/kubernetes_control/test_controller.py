@@ -1,5 +1,3 @@
-"""Test the controller's Lease handling, fleet events, work queue and pass log."""
-
 from __future__ import annotations
 
 import copy
@@ -21,7 +19,6 @@ KEY = "narwhal/fleet"
 
 
 def stuck(controller, clock):
-    """Start a pass and move `clock` past the progress limit."""
     controller.progress_at = clock()
     clock.now += controller_module.PROGRESS_SECONDS + 1
 
@@ -124,14 +121,12 @@ def test_a_deleted_fleet_drops_what_the_controller_holds_of_it(controller, api, 
 
 
 def running_pass(controller, stage_inputs):
-    """Start a pass of generation 1 in `controller`."""
     digests = {name: value.digest for name, value in stage_inputs.items()}
     controller.current_pass = Pass(KEY, FLEET_UID, 1, digests)
     return controller.current_pass
 
 
 def edit(api, controller, fleet, **spec):
-    """Store generation 2 of `fleet` with `spec` and pump the informer."""
     edited = copy.deepcopy(fleet)
     edited["metadata"]["generation"] = 2
     edited["spec"].update(spec)
@@ -188,7 +183,6 @@ def test_a_fleet_made_again_under_its_name_cancels_the_running_pass(
 
 
 def export_answer(nonce, **fields):
-    """Build an export answer for `nonce`."""
     return {"nonce": nonce, **fields}
 
 

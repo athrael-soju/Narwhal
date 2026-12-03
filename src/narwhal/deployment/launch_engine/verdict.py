@@ -1,15 +1,9 @@
-"""Judge a runtime probe's output against its launch plan.
-
-Imports only the standard library: a Kubernetes engine pod runs it with the engine image's Python.
-"""
-
 from __future__ import annotations
 
 from types import ModuleType
 
 
 def verdict(reader: ModuleType, plan: dict, environment: dict[str, str], output: str) -> dict:
-    """Return a passing probe's checked evidence and notes. Raise ValueError for a failed one."""
     result = reader.probe_result(plan, environment, output)
     version = result["version"]
     if not isinstance(version, str) or not version.strip():

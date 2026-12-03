@@ -1,5 +1,3 @@
-"""Bounded reason labels, client error types and error responses for request outcomes."""
-
 from __future__ import annotations
 
 from typing import Any
@@ -13,26 +11,21 @@ from .admission import PlacementRefused, QueueExpired
 
 
 class RequestExpired(Exception):
-    """The original request exhausted its end-to-end deadline."""
+    pass
 
 
 class NoEngine(Exception):
-    """No eligible engine can receive this phase in queue-free serving."""
+    pass
 
 
 class RouterHeld(Exception):
-    """A lifecycle hold or a router readiness fence ends a waiting or prefilled request.
-
-    The message is the readiness reason the 503 response carries.
-    """
+    pass
 
 
 class ResponseLimitExceeded(ValueError):
-    """A response exceeds local retention policy, without backend failure evidence."""
+    pass
 
 
-# Every value appears on `/metrics` from process start, so each counter's series stay fixed.
-# An `unclassified` series of any counter appears once the router counts one.
 FAILED_REASONS = (
     "no_engine",
     "engine_unreachable",
@@ -47,9 +40,7 @@ FAILED_REASONS = (
     "internal",
 )
 REJECTED_REASONS = ("inflight_limit", "saturated", "not_ready")
-# The one message of every 429 at the router in-flight limit.
 INFLIGHT_LIMIT_MESSAGE = "router in-flight limit reached"
-# The one message of every expiry at the original request deadline.
 DEADLINE_MESSAGE = "original request deadline expired"
 EXPIRED_REASONS = ("deadline", "queue_timeout", "handoff")
 REFUSED_CAUSES = ("queue", "prompt", "aggregate_unpriced", "slot_wait", "kv_capacity", "tpot")
@@ -59,10 +50,7 @@ OUTCOME_REASONS = {
     "expired": EXPIRED_REASONS,
     "refused": REFUSED_CAUSES,
 }
-# Request phases whose name is the error type of an engine fault before output starts.
 FAULT_PHASES = ("admission", "prefill", "decode")
-# Every HTTP status and error `type` a completion route answers before output starts.
-# The HTTP API error tables list exactly these pairs.
 ERROR_RESPONSES = frozenset(
     {
         (400, "invalid_request_error"),
@@ -90,11 +78,6 @@ def error_response(
     headers: dict[str, str] | None = None,
     **fields: Any,
 ) -> JSONResponse:
-    """Return a completion route's error body for a registered status and error type.
-
-    `fields` adds body fields such as `code` and `param`. An unregistered pair raises
-    ValueError, so the request ends as an internal router error.
-    """
     if (status, error_type) not in ERROR_RESPONSES:
         raise ValueError(f"unregistered error response: HTTP {status} {error_type}")
     return JSONResponse(
@@ -105,7 +88,6 @@ def error_response(
 
 
 def failure_reason(exc: BaseException, *, deadline_passed: bool) -> str:
-    """Classify an exception that ends an attempt or a request."""
     if isinstance(exc, RequestExpired):
         return "deadline"
     if isinstance(exc, QueueExpired):
@@ -122,7 +104,6 @@ def failure_reason(exc: BaseException, *, deadline_passed: bool) -> str:
         return "response_limit"
     if isinstance(exc, EngineError):
         cause = exc.__cause__
-        # A wrapped transport failure keeps its own classification.
         if isinstance(cause, httpx.HTTPError | TimeoutError):
             return failure_reason(cause, deadline_passed=deadline_passed)
         if exc.status in (408, 429):

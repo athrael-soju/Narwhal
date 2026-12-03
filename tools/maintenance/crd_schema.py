@@ -1,11 +1,3 @@
-"""Write the narwhal chart's generated files: the NarwhalFleet CRD, templates and dashboard.
-
-Run it after changing the schema in `src/narwhal/deployment/spec/fleet_resource/`, the gate kinds
-or model volume name in `kubernetes_objects.py`, or the dashboard in
-`src/narwhal/observability/stack/grafana-narwhal.json`. With `--check` it changes nothing and
-exits 1 when a chart file differs from what it renders. The unit suite runs that check.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -23,6 +15,10 @@ from narwhal.deployment.spec.fleet_resource import identity as fleet_resource
 from narwhal.deployment.spec.fleet_resource import patterns as fleet_resource_patterns
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 
+DESCRIPTION = (
+    "Write the narwhal chart's generated files: the NarwhalFleet CRD, templates and dashboard."
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / "deploy/helm/narwhal"
 SOURCE = "src/narwhal/deployment/spec/fleet_resource/schema.py"
@@ -35,7 +31,6 @@ CRD_HEADER = (
     "the tool."
 )
 _PLAIN_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*")
-# Plain keys YAML 1.1 reads as booleans or null.
 _RESERVED = {"y", "n", "yes", "no", "on", "off", "true", "false", "null"}
 
 
@@ -62,7 +57,6 @@ def _scalar(value: Any) -> str:
 
 
 def yaml_lines(value: Any, indent: int = 0) -> list[str]:
-    """Block-style YAML for a document of mappings, lists, strings, integers and booleans."""
     pad = " " * indent
     lines: list[str] = []
     if isinstance(value, dict) and value:
@@ -86,12 +80,10 @@ def yaml_lines(value: Any, indent: int = 0) -> list[str]:
 
 
 def crd_template() -> str:
-    """Return the chart's `crds/` file: `fleet_resource.crd()` as plain YAML."""
     return "\n".join([CRD_HEADER, *yaml_lines(fleet_resource_crd.crd())]) + "\n"
 
 
 def group_template() -> str:
-    """Return the `narwhal.group` template, which gives a chart `fleet_resource.GROUP`."""
     return (
         f"{HEADER}\n"
         "{{/* The API group of the NarwhalFleet resource, and of every label and annotation "
@@ -105,7 +97,6 @@ def _define(name: str, value: str) -> str:
 
 
 def fleet_template() -> str:
-    """Return the `narwhal.fleet.*` templates that the chart's RBAC, monitoring and policy share."""
     patterns = {
         "narwhal.fleet.hostPathRefused": fleet_resource_patterns.HOST_PATH_REFUSED,
         "narwhal.fleet.normalisedPath": fleet_resource_patterns.NORMALISED,
@@ -151,14 +142,13 @@ FILES: dict[Path, Callable[[], str]] = {
 
 
 def stale() -> list[Path]:
-    """Return the generated files that differ from what the schema renders."""
     return [
         path for path, render in FILES.items() if not path.is_file() or path.read_text() != render()
     ]
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "--check", action="store_true", help="exit 1 when a file differs, and change nothing"
     )

@@ -17,7 +17,6 @@ if TYPE_CHECKING:
 
 
 class SglangFabric(FabricLifecycle):
-    # A consumer holds a producer's KV only for one rendezvous, so no peer needs a release.
     release_after_s = ()
     release_retry_s = 0.0
 
@@ -47,6 +46,5 @@ def backend() -> EngineBackend:
             "lmsysorg/sglang:v0.5.23"
             "@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f"
         ),
-        # A starting value; raise it for a larger model.
         launch_defaults=(("NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB", "2"),),
     )

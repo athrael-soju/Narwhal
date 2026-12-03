@@ -1,5 +1,3 @@
-"""Alternating base and branch runs and their comparison document."""
-
 from __future__ import annotations
 
 import argparse
@@ -20,7 +18,6 @@ COMPARISON_KIND = "narwhal-router-benchmark-comparison"
 
 
 def comparison(runs: list[dict], base_label: str, branch_label: str) -> dict:
-    """Summarize alternating runs per version as medians and the branch/base ratio."""
     versions = {}
     for label in (base_label, branch_label):
         mine = [run for run in runs if run["label"] == label]
@@ -53,7 +50,6 @@ def comparison(runs: list[dict], base_label: str, branch_label: str) -> dict:
 
 
 def compare(args: argparse.Namespace, allocation: Allocation) -> int:
-    """Alternate base and branch runs for `--runs` rounds and write the comparison."""
     args.out.mkdir(mode=0o700, parents=True)
     sources = {args.base_label: args.base_src, args.branch_label: args.branch_src}
     runs = []

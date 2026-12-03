@@ -5,7 +5,6 @@ from pathlib import Path
 
 from ...deployment.launch_engine.backend import run_import_check
 
-# The same connector API check as narwhal-engine.
 IMPORT_CHECK = """from vllm.config import KVTransferConfig
 from vllm.distributed.kv_transfer.kv_connector.factory import KVConnectorFactory
 config = KVTransferConfig(
@@ -44,11 +43,6 @@ def check_imports() -> None:
 
 
 def gguf_plugin_digests(package: Path) -> dict[str, str]:
-    """Digest the GGUF plugin's Python sources and CUDA extension.
-
-    The runtime check runs this function's source in the engine image, so it stays
-    self-contained.
-    """
     import hashlib
 
     sources = hashlib.sha256()

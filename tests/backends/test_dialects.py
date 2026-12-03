@@ -1,5 +1,3 @@
-"""Test how each backend dialect shapes engine requests and reads engine replies."""
-
 from __future__ import annotations
 
 import pytest

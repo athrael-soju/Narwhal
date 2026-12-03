@@ -7,7 +7,6 @@ if TYPE_CHECKING:
 
 
 def handoff_bound(router: NarwhalRouter, iid: str) -> float | None:
-    # Without an attested lease the request deadline bounds the handoff.
     lease = router.kv_leases.get(iid)
     return None if lease is None else router.engines.kv.handoff_bound(lease)
 

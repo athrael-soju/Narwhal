@@ -1,5 +1,3 @@
-"""Test the `narwhal dev watch` frames from router state and metrics."""
-
 from __future__ import annotations
 
 import io
@@ -24,7 +22,6 @@ DECISION = {
 
 
 def readings(*answers):
-    """Answer each router fetch with the next answer, and raise an exception answer."""
     queue = iter(answers)
 
     def fetch(url):

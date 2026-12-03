@@ -1,5 +1,3 @@
-"""Several router processes against one set of simulated engines."""
-
 from __future__ import annotations
 
 import argparse
@@ -50,7 +48,6 @@ class ScaleAllocation:
 def allocate_scale(
     cpus: list[int], siblings: dict[int, list[int]], routers: int, clients: int, engines: int
 ) -> ScaleAllocation:
-    """Assign routers, their idle siblings, clients, engines and the driver to CPUs."""
     chosen = cpus[:routers]
     router_siblings = sorted(
         {cpu for router in chosen for cpu in siblings.get(router, []) if cpu not in chosen}
@@ -73,7 +70,6 @@ def allocate_scale(
 
 
 def engine_active(text: str) -> dict[str, float]:
-    """Prefill and decode requests in progress from simulated-engine /metrics text."""
     return {
         sample.labels["phase"]: sample.value
         for sample in exposition.parse(text)
@@ -82,7 +78,6 @@ def engine_active(text: str) -> dict[str, float]:
 
 
 def disagreement_seconds(samples: list[dict]) -> int:
-    """Count samples in which the routers' prefill and decode pools differ."""
     return sum(
         len({json.dumps(router["pools"], sort_keys=True) for router in sample["routers"]}) > 1
         for sample in samples
@@ -90,7 +85,6 @@ def disagreement_seconds(samples: list[dict]) -> int:
 
 
 def resident_gap(samples: list[dict]) -> dict:
-    """Compare the routers' summed decode residents with the engines' active decode streams."""
     routers, engines, gaps = [], [], []
     for sample in samples:
         counted: Counter[str] = Counter()
@@ -117,7 +111,6 @@ def scale_row(
     edges: dict,
     window_s: float,
 ) -> dict:
-    """One rate: aggregate relay, per-router CPU and busy share, residents and role agreement."""
     routers = []
     edge_rows = zip(edges["start"], edges["before"], edges["after"], edges["drained"], strict=True)
     for index, (start, first, last, drained) in enumerate(edge_rows):
@@ -149,7 +142,6 @@ def scale_row(
 
 
 def select_scale_point(rows: list[dict]) -> dict | None:
-    """Return the highest offered rate without saturation rejections."""
     return highest_clean(
         rows, ("offered_rps", "relayed_frames_per_s", "requests_per_s", "role_disagreement_s")
     )
@@ -183,11 +175,8 @@ def scale_text(doc: dict) -> str:
 
 
 class ScaleRun:
-    """Simulated engines, `--routers` router processes without a lease, and a rate sweep."""
-
     def __init__(self, args: argparse.Namespace, out: Path, allocation: ScaleAllocation) -> None:
         self.args, self.out, self.allocation = args, out, allocation
-        # The single-router run supplies engine startup and child bookkeeping.
         self.engines_run = Run(
             args,
             args.router_src,
@@ -270,7 +259,6 @@ class ScaleRun:
         return 1 if stopped_by == "client_failed" else 0
 
     async def start_routers(self, http: httpx.AsyncClient, fleet: Path) -> str:
-        """Start one router per router CPU with its own fleet state file, port and journal."""
         sources = []
         document = json.loads(fleet.read_text())
         for index, cpu in enumerate(self.allocation.routers):
@@ -314,7 +302,6 @@ class ScaleRun:
         return sources[0]
 
     async def router_edge(self, http: httpx.AsyncClient) -> list[dict]:
-        """Each router's CPU seconds, metrics and admission counters."""
         rows = []
         for base, process in zip(self.bases, self.routers, strict=True):
             cpu_s = proc_seconds(process.pid)

@@ -1,5 +1,3 @@
-"""Tests for native engine start and signal guards."""
-
 from __future__ import annotations
 
 import pytest
@@ -13,7 +11,6 @@ from narwhal.deployment.provision.native_engine import (
     validate_native_runs,
 )
 
-# Linux never assigns a PID above 4194304, so no process holds this one.
 ABSENT = {"pid": 4194305, "boot_id": "other-boot", "start_ticks": 1}
 
 

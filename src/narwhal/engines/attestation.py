@@ -1,5 +1,3 @@
-"""Engine identity and attestation documents: build, verify and read them from a sidecar."""
-
 from __future__ import annotations
 
 import asyncio
@@ -42,13 +40,9 @@ class EngineIdentity:
 
 
 class EngineIdentityReader(ABC):
-    # False when the engine publishes no process start. Its sidecar measures it on the host.
     reports_process_start: ClassVar[bool] = True
-    # The contract fields that the backend attests. None means every field.
     contract_fields: ClassVar[frozenset[str] | None] = None
-    # The launch flag that carries the sequence limit. None means the backend attests none.
     sequence_flag: ClassVar[str | None] = None
-    # True when the engine serves its version only to a caller holding the engine credential.
     identity_needs_key: ClassVar[bool] = False
 
     @abstractmethod
@@ -67,7 +61,6 @@ class EngineIdentityReader(ABC):
     ) -> EngineIdentity: ...
 
     async def process_start(self, client: httpx.AsyncClient, base: str) -> float:
-        """Return the process start that the engine at `base` publishes, with no credential."""
         return (await self.read(client, base)).process_start_time_seconds
 
     def sequence_limit(self, attestation: Any) -> int | None:
@@ -83,8 +76,6 @@ class EngineIdentityReader(ABC):
 
 
 class HostStartReader(EngineIdentityReader):
-    """An identity reader for an engine that publishes no process start; the caller reads it."""
-
     reports_process_start: ClassVar[bool] = False
     engine_name: ClassVar[str]
 
@@ -104,7 +95,6 @@ class HostStartReader(EngineIdentityReader):
 
 
 def string_field(payload: Any, key: str, path: str) -> str:
-    """Return the non-empty string `key` of an engine's JSON object from `path`, stripped."""
     value = payload.get(key) if isinstance(payload, dict) else None
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{path} returned no {key}")
@@ -118,7 +108,6 @@ async def read_string(
     key: str,
     headers: Mapping[str, str] | None = None,
 ) -> str:
-    """Return the non-empty string `key` of the JSON object that `base` serves at `path`."""
     response = await client.get(f"{base.rstrip('/')}{path}", headers=headers)
     response.raise_for_status()
     return string_field(response.json(), key, path)
@@ -244,7 +233,6 @@ async def fetch_engine_identity(
     start = None
     if not reader.reports_process_start:
         if process is not None:
-            # A host process read can run docker, so it stays off the event loop.
             start = await asyncio.to_thread(process)
         elif attestation_url:
             start = await read_process_start(
@@ -267,7 +255,6 @@ async def fetch_spec_identity(
     headers: dict[str, str] | None = None,
     event_hooks: Mapping[str, list[Callable[[httpx.Request], Awaitable[None]]]] | None = None,
 ) -> EngineIdentity:
-    # None takes the health timeout and engine key headers of the fleet. {} sends no headers.
     return await fetch_engine_identity(
         spec.url,
         timeout_s=cfg.health_timeout_s if timeout_s is None else timeout_s,
@@ -281,8 +268,6 @@ async def fetch_spec_identity(
 
 @dataclass(frozen=True)
 class AttestedIdentity:
-    """A live engine's identity and attestation, and why the attestation does not verify."""
-
     identity: EngineIdentity
     payload: Any
     failures: tuple[str, ...]
@@ -297,7 +282,6 @@ async def read_attestation(
     timeout_s: float,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> Any:
-    """Read the attestation that the sidecar of `spec` serves, with no credential."""
     if not spec.attestation_url:
         raise ValueError(f"{spec.iid}: attestation_url is not configured")
     async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
@@ -317,10 +301,6 @@ async def attest_identity(
     trusted_start: float | None = None,
     identify: IdentityRead | None = None,
 ) -> AttestedIdentity:
-    """Read the live identity of `spec` and verify its attestation, `payload`, against it.
-
-    Unreadable evidence raises `httpx.HTTPError` or `ValueError`.
-    """
     contract = cfg.engine_contract
     if contract is None:
         raise ValueError("attestation requires an engine contract")
@@ -362,7 +342,6 @@ async def attest_spec(
     trusted_start: float | None = None,
     identify: IdentityRead | None = None,
 ) -> AttestedIdentity:
-    """Read `spec`'s attestation with no credential, then its identity as `attest_identity`."""
     timeout = cfg.health_timeout_s if timeout_s is None else timeout_s
     payload = await read_attestation(spec, timeout_s=timeout, transport=transport)
     return await attest_identity(
@@ -385,7 +364,6 @@ async def read_process_start_of(
     transport: httpx.AsyncBaseTransport | None = None,
     identify: IdentityRead | None = None,
 ) -> float:
-    """Read the engine's live process start with no credential, from the engine or its sidecar."""
     timeout = cfg.health_timeout_s if timeout_s is None else timeout_s
     if not load_backend(cfg.backend).identity.reports_process_start:
         if not spec.attestation_url:
@@ -401,10 +379,6 @@ async def read_process_start_of(
 async def process_start_over(
     client: httpx.AsyncClient, cfg: FleetConfig, spec: EngineSpec
 ) -> float:
-    """Read the engine's live process start over `client`, from the engine or its sidecar.
-
-    The read is one request with no credential. `client` stays open across reads.
-    """
     reader = load_backend(cfg.backend).identity
     if reader.reports_process_start:
         return await reader.process_start(client, spec.url)
@@ -439,10 +413,6 @@ async def read_hca_counters(
     timeout_s: float = 5.0,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any] | None:
-    """Read the engine's HCA port counters from its sidecar, or None without a port.
-
-    A port without the counter file sets `counter_missing`.
-    """
     url = httpx.URL(attestation_url).copy_with(path=HCA_PATH, query=None)
     async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
         response = await client.get(url)
@@ -492,7 +462,6 @@ def model_identity(launch: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def model_disagreement(models: Mapping[str, Mapping[str, Any]]) -> str:
-    """Name the first model identity field that differs across `models`, by engine, or ""."""
     for name in MODEL_IDENTITY_FIELDS:
         values: dict[Any, list[str]] = {}
         for iid, model in sorted(models.items()):

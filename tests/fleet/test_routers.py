@@ -1,5 +1,3 @@
-"""Test that `RouterClient` finds the lease holder and sends each action to it."""
-
 from __future__ import annotations
 
 import time

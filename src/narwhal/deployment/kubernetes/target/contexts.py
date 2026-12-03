@@ -1,5 +1,3 @@
-"""The parts of a stage context that Jobs outside a stage attempt use."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -12,8 +10,6 @@ KEY_CHECK = "key-check"
 
 @dataclass
 class LiveContext:
-    """The parts of a stage context a live probe's Job uses."""
-
     run_directory: Path
     stage: str = "live"
     instance: str = ""
@@ -27,8 +23,6 @@ class LiveContext:
 
 @dataclass
 class FleetContext(LiveContext):
-    """The parts of a stage context a fleet request's Job uses."""
-
     stage: str = "fleet"
 
     def __post_init__(self) -> None:
@@ -38,8 +32,6 @@ class FleetContext(LiveContext):
 
 @dataclass
 class KeyContext:
-    """The parts of a stage context the key check's Job uses: where its log goes."""
-
     directory: Path
     stage: str = KEY_CHECK
     instance: str = ""

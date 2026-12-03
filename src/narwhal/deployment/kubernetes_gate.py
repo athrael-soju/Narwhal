@@ -1,8 +1,3 @@
-"""The command a gate Job of `narwhal deploy --target kubernetes` runs.
-
-Standard library only: a discovery Job runs it in the engine image, where Narwhal is not installed.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -26,7 +21,6 @@ KEEP_ENV = "NARWHAL_GATE_KEEP"
 
 
 def unpack(archive: Path, into: Path) -> None:
-    """Unpack the runner's inputs into a fresh directory, refusing links and unsafe names."""
     into.mkdir(mode=0o700, parents=True)
     with tarfile.open(archive, "r:gz") as tar:
         for member in tar.getmembers():
@@ -49,10 +43,6 @@ def unpack(archive: Path, into: Path) -> None:
 
 
 def pack(files: dict[str, bytes], modes: dict[str, int] | None = None) -> bytes:
-    """Return a gzip tar of `files`, by their relative paths, for a gate's inputs ConfigMap.
-
-    Equal files give equal bytes, so a Job built again has the digest of the one it adopts.
-    """
     buffer = io.BytesIO()
     with (
         gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as zipped,
@@ -68,7 +58,6 @@ def pack(files: dict[str, bytes], modes: dict[str, int] | None = None) -> bytes:
 
 
 def returned(names: list[str]) -> dict[str, Path]:
-    """Return the files each `NAME=PATH` names; a NAME ending in `/` takes those beneath PATH."""
     found: dict[str, Path] = {}
     for item in names:
         name, _, path = item.partition("=")
@@ -83,7 +72,6 @@ def returned(names: list[str]) -> dict[str, Path]:
 
 
 def emit(files: dict[str, bytes]) -> None:
-    """Print each file, then the manifest the runner checks them against."""
     manifest = {}
     for name, data in sorted(files.items()):
         packed = gzip.compress(data, compresslevel=6, mtime=0)

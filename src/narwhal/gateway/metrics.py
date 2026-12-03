@@ -1,5 +1,3 @@
-"""The endpoint picker's Prometheus metrics, and the plain HTTP listener that serves them."""
-
 from __future__ import annotations
 
 import asyncio
@@ -18,7 +16,6 @@ REQUEST_LIMIT = 8192
 
 
 def render(picker: Picker) -> str:
-    """Return the metrics in the Prometheus text format, every router and reason from zero."""
     picks, refusals, changes, held = picker.counts()
     lines = [
         *metric_lines(
@@ -58,7 +55,6 @@ def render(picker: Picker) -> str:
 def handler(
     body: Callable[[], str],
 ) -> Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]:
-    """Return a connection handler that answers `GET /metrics` with `body()` and 404 otherwise."""
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:

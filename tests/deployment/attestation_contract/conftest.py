@@ -1,5 +1,3 @@
-"""Launch directories, Docker answers and pod engines for attestation tests."""
-
 from __future__ import annotations
 
 import json
@@ -7,8 +5,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 import certifi
-
-# httpx imports httpcore for its first network client. Under coverage the import takes over 1 s.
 import httpcore  # noqa: F401
 import pytest
 
@@ -20,7 +16,6 @@ from narwhal.files import digest
 CID = "c" * 64
 IMAGE_ID = "sha256:" + "d" * 64
 STARTED = "2026-01-02T03:04:05.500000Z"
-# The epoch seconds of STARTED.
 STARTED_S = 1767323045.5
 ENV = "VLLM_API_KEY=engine-key\nUCX_TLS=tcp\n"
 POD_UID = "0f0e0d0c-0b0a-0908-0706-050403020100"
@@ -35,8 +30,6 @@ CONFIG = {
 
 @pytest.fixture(autouse=True)
 def one_trusted_certificate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Trust one CA certificate in each TLS context built by the code."""
-    # Loading the whole CA bundle takes most of a second on a loaded machine.
     bundle = Path(certifi.where()).read_text()
     end = "-----END CERTIFICATE-----\n"
     (tmp_path / "ca.pem").write_text(bundle[: bundle.index(end) + len(end)])
@@ -45,7 +38,6 @@ def one_trusted_certificate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
 
 @pytest.fixture
 def launch(tmp_path: Path) -> Callable[..., Path]:
-    """Build checked container launch directories."""
 
     def write(
         name: str = "run", checked: dict | None = None, env: str = ENV, **plan: object
@@ -80,7 +72,6 @@ def launch(tmp_path: Path) -> Callable[..., Path]:
 
 @pytest.fixture
 def docker(fp) -> Callable[..., None]:
-    """Answer `docker inspect` for the serving container."""
 
     def answer(running: bool = True, image: str = IMAGE_ID, started: str = STARTED) -> None:
         state = {"Running": running, "StartedAt": started}
@@ -95,7 +86,6 @@ def docker(fp) -> Callable[..., None]:
 
 @pytest.fixture
 def engine() -> PodEngine:
-    """Pod engine container with one allocated HCA."""
     identity = PodIdentity(
         namespace="serving",
         pod="engine-1-0",
@@ -118,7 +108,6 @@ def engine() -> PodEngine:
 
 @pytest.fixture
 def pod_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Stand-in root of the pod's file system."""
     root = tmp_path / "pod"
     root.mkdir()
     monkeypatch.setattr(pod_engine, "POD_ROOT", root)

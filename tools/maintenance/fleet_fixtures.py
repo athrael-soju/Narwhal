@@ -1,5 +1,3 @@
-"""A `NarwhalFleet` for tests and the chart end-to-end run, and the fleets the CRD refuses."""
-
 from __future__ import annotations
 
 import copy
@@ -139,7 +137,6 @@ FETCHES = (
 
 
 def ssh_section(*, full: bool = False) -> dict:
-    """Return the `spec.ssh` of a router pair on two hosts."""
     section: dict = {
         "knownHosts": "config/ssh.known_hosts",
         "secretsFile": "config/fleet-secrets.yaml",
@@ -203,8 +200,6 @@ def _volume(document: dict) -> dict:
 
 @dataclass(frozen=True)
 class Refusal:
-    """A change the API server refuses at `field`."""
-
     change: Callable[[dict], object]
     field: str
     check: str
@@ -392,7 +387,6 @@ _WORDING = {"pattern": "should match", "enum": "Unsupported value"}
 
 
 def refusals(kubectl: Sequence[str], namespace: str = NAMESPACE) -> list[str]:
-    """Apply each refused fleet to a live API server as a server-side dry run."""
     failed = []
     for case, refusal in REFUSED.items():
         document = changed(refusal.change)

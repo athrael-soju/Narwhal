@@ -1,5 +1,3 @@
-"""Test the controller settings and the state volume's NFS exports."""
-
 from __future__ import annotations
 
 import json

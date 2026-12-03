@@ -1,5 +1,3 @@
-"""Pick the router that holds the router Lease, and only that router."""
-
 from __future__ import annotations
 
 import threading
@@ -12,7 +10,6 @@ from typing import Any
 from ..runtime.lease import DEFAULT_SAFETY_MARGIN_S, holder_router
 
 ROUTER_CONTAINER = "router"
-# A renewal's travel time from holder to picker. The picker allows for it before the holder fences.
 EVENT_DELAY_S = 0.5
 
 NO_LEASE = "no_lease"
@@ -37,8 +34,6 @@ REASONS = (
 
 @dataclass(frozen=True)
 class LeaseView:
-    """One version of the Lease, and when the picker saw it written, or None if it only read it."""
-
     uid: str
     version: str
     holder: str
@@ -57,8 +52,6 @@ class LeaseView:
 
 @dataclass(frozen=True)
 class PodView:
-    """What the picker needs of one router pod."""
-
     endpoint: str
     ready: bool
     container: str
@@ -66,20 +59,16 @@ class PodView:
 
 @dataclass(frozen=True)
 class Pick:
-    """The picked router and its `ip:port`, or the reason no router was picked."""
-
     router: str
     endpoint: str = ""
     reason: str = ""
 
 
 def endpoint(address: str, port: int) -> str:
-    """`ip:port`, with an IPv6 address in brackets."""
     return f"[{address}]:{port}" if ":" in address else f"{address}:{port}"
 
 
 def pod_view(pod: Mapping[str, Any], port: int) -> PodView:
-    """Return a router pod as the picker sees it."""
     metadata = pod.get("metadata") or {}
     status = pod.get("status") or {}
     address = str(status.get("podIP") or "")
@@ -126,8 +115,6 @@ def lease_view(lease: Mapping[str, Any], written_at: float | None) -> LeaseView:
 
 
 class Picker:
-    """The router pair's Lease and pods as last observed, and the picks made from them."""
-
     def __init__(
         self,
         pods: Sequence[str],
@@ -157,20 +144,14 @@ class Picker:
         self.held = 0
 
     def stale_after(self, duration_s: float) -> float:
-        """Return the seconds after a renewal of a `duration_s` Lease that picking stops."""
         return duration_s - self.safety_margin_s - EVENT_DELAY_S
 
     @property
     def synced(self) -> bool:
-        """Whether the picker has read the Lease and every router pod at least once."""
         with self._lock:
             return self._lease_read and all(name in self._pods for name in self.pods)
 
     def observe_lease(self, lease: Mapping[str, Any] | None, *, written: bool) -> None:
-        """Take the Lease as read (`written` False) or as a watch saw it written.
-
-        None means the Lease does not exist.
-        """
         with self._lock:
             now = self._clock()
             old = self._lease
@@ -188,7 +169,6 @@ class Picker:
             self._bind()
 
     def observe_pod(self, name: str, pod: Mapping[str, Any] | None) -> None:
-        """Take a router pod as read or watched, or None when it does not exist."""
         if name not in self.pods:
             raise ValueError(f"{name} is not a router pod the picker follows")
         with self._lock:
@@ -196,7 +176,6 @@ class Picker:
             self._bind()
 
     def _bind(self) -> None:
-        """Record the holder's router container the first time it is ready in its term."""
         lease = self._lease
         if lease is None or not lease.holder:
             return
@@ -207,10 +186,6 @@ class Picker:
             self._bound = (lease.term, pod.container)
 
     def pick(self, subset: Collection[str] | None = None, *, count: bool = True) -> Pick:
-        """Return the holder's endpoint, or why there is none.
-
-        `subset` limits the pick to those `ip:port` endpoints. `count` False looks without counting.
-        """
         with self._lock:
             found = self._choose(subset)
             if count:
@@ -218,7 +193,6 @@ class Picker:
             return found
 
     def record(self, found: Pick, *, held: bool = False) -> None:
-        """Count a pick made with `count` False, and whether its request was held."""
         with self._lock:
             self._count(found)
             if held:
@@ -254,6 +228,5 @@ class Picker:
         return Pick(holder, pod.endpoint)
 
     def counts(self) -> tuple[dict[str, int], dict[str, int], int, int]:
-        """Return the pick, refusal, Lease change and held request counts for the metrics."""
         with self._lock:
             return dict(self.picks), dict(self.refusals), self.lease_changes, self.held

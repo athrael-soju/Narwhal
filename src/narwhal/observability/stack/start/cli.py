@@ -1,5 +1,3 @@
-"""Start the shipped observability stack after proving listener and container identity."""
-
 from __future__ import annotations
 
 import argparse
@@ -28,6 +26,8 @@ from .readiness import DEFAULT_READY_TIMEOUT_S, HttpGet, http_get, wait_collecti
 from .services import Container, StartupError, configured_services
 from .stack import ComposeStack, Stack, compose_problem
 
+DESCRIPTION = "Start the shipped observability stack after proving listener and container identity."
+
 
 def start(
     env: Mapping[str, str],
@@ -38,7 +38,6 @@ def start(
     timeout_s: float = DEFAULT_READY_TIMEOUT_S,
     target_writer: Callable[[TargetContract, str | None], None] = stage_artifacts,
 ) -> dict[str, Container]:
-    """Check listeners, launch Compose and verify the resulting services."""
     services = configured_services(env)
     tools = tool_target(env)
     stack.retire_others()
@@ -59,7 +58,7 @@ def start(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "--ready-timeout",
         type=float,

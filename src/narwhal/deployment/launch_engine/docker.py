@@ -19,10 +19,6 @@ DOCKER_LOGS_SECONDS = 120
 
 
 def container_output(run: Path, plan: dict, cid: str, *options: str) -> str:
-    """Return the output and error output that `docker logs` prints for container `cid`.
-
-    The output and any raised error have the launch's credentials redacted.
-    """
     result = subprocess.run(
         ["docker", "logs", *options, cid],
         stdout=subprocess.PIPE,
@@ -98,7 +94,6 @@ def reconcile_docker(
         listed = invoke(["ps", "-aq", "--no-trunc", "--filter", f"label=io.narwhal.launch={owner}"])
         ids = recorded | {cid for cid in listed.splitlines() if re.fullmatch(r"[0-9a-f]{64}", cid)}
         report["candidates"] = sorted(ids)
-        # The all-container listing permits an absent recorded ID after an earlier cleanup.
         present = set(invoke(["ps", "-aq", "--no-trunc"]).splitlines()) & ids
         owned = []
         cleanup = []
@@ -189,7 +184,6 @@ def docker(command: list[str], run: Path, log: str, *, include_stderr: bool = Fa
 
 
 def serving_container(run: Path, log: str) -> str:
-    """Return the recorded serving container's ID; raise unless that container is running."""
     cid = (run / "container.id").read_text().strip()
     if not re.fullmatch(r"[0-9a-f]{64}", cid):
         raise ValueError("container.id must contain the recorded serving container")

@@ -1,5 +1,3 @@
-"""Tests for engine launch records."""
-
 from __future__ import annotations
 
 import json
@@ -125,7 +123,6 @@ def test_load_launches_refuses_a_missing_launch_file(tmp_path):
 
 
 def selected(**entries):
-    """Launch records selected for each role."""
     document = launch_document(**entries)
     return {role: selected_launch(document, role, {}) for role in entries}
 
@@ -146,7 +143,6 @@ def test_expose_colocated_gpus_lists_each_peers_gpus_after_the_engines_own():
 
 
 def nvlinked(peers):
-    """Two SGLang launch records on one host."""
     runtime = {"backend": "sglang", "environment": {}}
     return {
         role: {

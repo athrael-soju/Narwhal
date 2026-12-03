@@ -18,7 +18,6 @@ def probe(context: CheckContext) -> list[str]:
     ds_required = model_conv_state_layers(Path(plan["model_dir"]))
     if ds_required and context.environment.get("VLLM_SSM_CONV_STATE_LAYOUT") != "DS":
         raise ValueError("Convolutional SSM transfer requires VLLM_SSM_CONV_STATE_LAYOUT=DS")
-    # Tokenizer metadata resolves in the serving namespace, including image-local paths.
     script = (
         "from pathlib import Path\n"
         + inspect.getsource(requires_remote_code)

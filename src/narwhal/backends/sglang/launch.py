@@ -34,7 +34,6 @@ class SglangLauncher(EngineLauncher, TransferMeasurement):
     probe_reader: ClassVar[ModuleType] = probe_reader
     attestation: ClassVar[ModuleType] = attestation
     dev: ClassVar[ModuleType] = dev
-    # SGLang publishes no process start over HTTP and serves a completion only with a peer engine.
     live_probe = LiveProbe(None, completion=False)
 
     def validate_runtime(self, runtime: dict) -> None:
@@ -55,7 +54,6 @@ class SglangLauncher(EngineLauncher, TransferMeasurement):
         return {
             BOOTSTRAP_HOST_ENV: bootstrap,
             BOOTSTRAP_PORT_ENV: str(side_channel_port),
-            # SGLang advertises this address to decode peers.
             "SGLANG_HOST_IP": host,
             "SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT": str(policy.BOOTSTRAP_TIMEOUT_S),
             **({self.api_key_env: api_key} if api_key else {}),

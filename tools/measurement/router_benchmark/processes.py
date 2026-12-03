@@ -1,5 +1,3 @@
-"""Child processes of the benchmark driver."""
-
 from __future__ import annotations
 
 import asyncio
@@ -21,7 +19,6 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def child_env(pythonpath: str | None) -> dict[str, str]:
-    """Return the explicit environment of one child process."""
     env = {key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ}
     env["LANG"] = "C.UTF-8"
     if pythonpath:
@@ -29,17 +26,14 @@ def child_env(pythonpath: str | None) -> dict[str, str]:
     return env
 
 
-# The control token every router this run starts takes. The measurements send none.
 ROUTER_TOKEN = secrets.token_hex(32)
 
 
 def router_env(pythonpath: str | None) -> dict[str, str]:
-    """Return the explicit environment of one router child: `child_env` and its control token."""
     return {**child_env(pythonpath), "NARWHAL_ROUTER_TOKEN": ROUTER_TOKEN}
 
 
 async def ready_line(process: subprocess.Popen, deadline: float) -> dict:
-    """Read one JSON line from a child's stdout before `deadline`."""
     assert process.stdout is not None, "the child runs with stdout=PIPE"
     fd = process.stdout.fileno()
     os.set_blocking(fd, False)
@@ -61,8 +55,6 @@ async def ready_line(process: subprocess.Popen, deadline: float) -> dict:
 
 
 class Children:
-    """Child processes started by the driver and recorded in pids.json."""
-
     def __init__(self, path: Path) -> None:
         self.path = path
         self.router: subprocess.Popen | None = None
@@ -112,7 +104,6 @@ def free_port() -> int:
 
 
 async def clients_ready(clients: Mapping[str, subprocess.Popen]) -> None:
-    """Wait up to 60 seconds for each client's ready line."""
     deadline = time.monotonic() + 60.0
     for process in clients.values():
         if await ready_line(process, deadline) != {"ready": True}:
@@ -120,7 +111,6 @@ async def clients_ready(clients: Mapping[str, subprocess.Popen]) -> None:
 
 
 def release_clients(clients: Mapping[str, subprocess.Popen]) -> float:
-    """Tell every client to start offering one second from now, and return that start time."""
     start_at = time.monotonic() + 1.0
     for process in clients.values():
         assert process.stdin is not None, "clients run with stdin=PIPE"
@@ -130,7 +120,6 @@ def release_clients(clients: Mapping[str, subprocess.Popen]) -> float:
 
 
 def router_argv(python: str, fleet: Path, port: int, journal: Path) -> list[str]:
-    """Return the command line of one router on 127.0.0.1:`port`."""
     return [
         python,
         "-m",

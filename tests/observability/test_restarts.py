@@ -1,5 +1,3 @@
-"""Test the supervisor and kubelet restart counts."""
-
 from __future__ import annotations
 
 import pytest

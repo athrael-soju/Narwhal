@@ -1,5 +1,3 @@
-"""Tests for per-engine resident work, token gaps and seats."""
-
 from __future__ import annotations
 
 import pytest
@@ -10,7 +8,6 @@ from narwhal.types import Instance, Role
 
 @pytest.fixture
 def monitor(clock, store, make_profile):
-    """Monitor over p0, d1 and d2 with flat decode profiles."""
     monitor = InstanceMonitor(
         clock,
         store,
@@ -27,8 +24,6 @@ def monitor(clock, store, make_profile):
 
 @pytest.fixture
 def stream(monitor, clock, request_for):
-    """Stream driver from prefill on p0 to decode tokens."""
-    # The first gap is the handoff from the first token to the first decode token.
 
     def run(rid: str, gaps: list[float], on: str = "d1", input_len: int = 100):
         monitor.dispatched("p0", request_for(rid, input_len))
@@ -254,7 +249,6 @@ def test_running_prefill_is_free_without_a_profile(clock, request_for):
 
 @pytest.fixture
 def lending(monitor, store, make_profile, stream, request_for, clock):
-    """Monitor with d1 able to lend prefill."""
     store.put(
         make_profile(
             "d1",

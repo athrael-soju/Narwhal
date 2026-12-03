@@ -46,7 +46,6 @@ class VllmIdentity(EngineIdentityReader):
         return EngineIdentity(version, await self._metrics_start(client, base, headers))
 
     async def process_start(self, client: httpx.AsyncClient, base: str) -> float:
-        """Return the process start from the engine's `/metrics`, with no credential."""
         return await self._metrics_start(client, base, None)
 
     async def _metrics_start(

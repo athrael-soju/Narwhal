@@ -1,5 +1,3 @@
-"""Engine nodes: where each role runs, the risk of losing a node, and node inspection scripts."""
-
 from __future__ import annotations
 
 import json
@@ -25,10 +23,7 @@ from .inputs import engine_nodes
 
 
 class NodeLost(Interrupted):
-    """Work pinned to a node that is not Ready, which cannot run or report there.
-
-    The attempt is recorded interrupted, so the fleet retries instead of stalling.
-    """
+    pass
 
 
 ENGINES_STOPPED = "engines stopped for discovery; the fleet is not serving"
@@ -38,10 +33,6 @@ TOPOLOGY_ENV = "topology.env"
 
 
 def engines_stopped_at(directory: Path) -> float | None:
-    """Return when a `discover` attempt last stopped the fleet's engines, or None.
-
-    The time is in seconds since the epoch, as the run record counts them.
-    """
     found = []
     for marker in (directory / "stages" / "discover").glob(f"attempt-*/{ENGINES_STOPPED_FILE}"):
         try:
@@ -53,7 +44,6 @@ def engines_stopped_at(directory: Path) -> float | None:
 
 
 def stale_inventory(directory: Path) -> dict[str, Any] | None:
-    """Return what `discover` last recorded of a stale node inventory, or None."""
     try:
         found = read_json(directory / STALE_INVENTORY_FILE)
     except (OSError, ValueError):
@@ -62,11 +52,6 @@ def stale_inventory(directory: Path) -> dict[str, Any] | None:
 
 
 class EnginesStopped(remote.StepFailed):
-    """`discover` failed after it stopped the fleet's engines.
-
-    They stay stopped until a pass gets past `discover`.
-    """
-
     def __init__(self, error: BaseException) -> None:
         if isinstance(error, remote.StepFailed):
             self.host, self.context = error.host, dict(error.context)
@@ -75,7 +60,6 @@ class EnginesStopped(remote.StepFailed):
         RuntimeError.__init__(self, f"{error}; {ENGINES_STOPPED}")
 
 
-# Each listening TCP port in hex, as /proc/net/tcp shows it, then a line that ends the list.
 LISTENING = "narwhal-port-in-use"
 LISTENING_DONE = "narwhal-ports-read"
 LISTENING_SCRIPT = (
@@ -90,11 +74,6 @@ PROBE_TOOLS = (("ip", "iproute2"), ("tr", "coreutils"), ("cat", "coreutils"))
 
 
 def interface_script(image: str, hca_ports: Sequence[str] = ()) -> str:
-    """Return the interface probe's script.
-
-    Each `narwhal-hca <hca>:<port> <reading>` line holds the counter, `HCA_COUNTERS_MISSING` for a
-    port without the counter file, or the reason `cat` could not read it.
-    """
     checks = ""
     for tool, package in PROBE_TOOLS:
         missing = shlex.quote(
@@ -118,10 +97,6 @@ def interface_script(image: str, hca_ports: Sequence[str] = ()) -> str:
 
 
 def hca_readings(output: str) -> dict[str, str | None]:
-    """Return each HCA port the interface probe read.
-
-    The value is None for a counter that read as a number, otherwise what the probe printed.
-    """
     found: dict[str, str | None] = {}
     for line in output.splitlines():
         if not line.startswith("narwhal-hca "):
@@ -140,10 +115,6 @@ shutil.copytree(published_attempt(Path(sys.argv[1])), sys.argv[2])
 
 
 def node_loss_risks(nodes: Mapping[str, str]) -> list[str]:
-    """Return, for each node whose loss leaves fewer than SERVING_ENGINES engines, what it leaves.
-
-    The engines are the engine roles in `nodes`, counted on the other nodes.
-    """
     held: dict[str, list[str]] = {}
     for role, node in nodes.items():
         held.setdefault(node, []).append(role)
@@ -157,7 +128,6 @@ def node_loss_risks(nodes: Mapping[str, str]) -> list[str]:
 
 
 def placement_roles(nodes: Mapping[str, str]) -> dict[str, str]:
-    """Return the role discovery starts each engine role of `nodes` in."""
     grouped: dict[str, list[str]] = {}
     for role, node in nodes.items():
         grouped.setdefault(node, []).append(f"n{node_number(role)}")
@@ -166,10 +136,6 @@ def placement_roles(nodes: Mapping[str, str]) -> dict[str, str]:
 
 
 def role_loss_risks(nodes: Mapping[str, str], roles: Mapping[str, str] | None = None) -> list[str]:
-    """Return, for each node that holds every engine starting in some role, what losing it leaves.
-
-    The other nodes must keep SERVING_ENGINES engines.
-    """
     started = dict(roles) if roles else placement_roles(nodes)
     held: dict[str, list[str]] = {}
     for role, node in nodes.items():
@@ -192,10 +158,6 @@ def role_loss_risks(nodes: Mapping[str, str], roles: Mapping[str, str] | None = 
 
 
 def node_loss_note(nodes: Mapping[str, str], roles: Mapping[str, str] | None = None) -> str:
-    """Return how a node loss can stop the fleet with its engines on `nodes`, or "" when it cannot.
-
-    `roles` gives the roles the fleet file starts the engines in, or None.
-    """
     notes = []
     if risks := node_loss_risks(nodes):
         notes.append(
@@ -213,12 +175,10 @@ def node_loss_note(nodes: Mapping[str, str], roles: Mapping[str, str] | None = N
 
 
 def pointer(key: str) -> str:
-    """`key` as one JSON Pointer reference token."""
     return key.replace("~", "~0").replace("/", "~1")
 
 
 def recorded_topology(directory: Path) -> dict[str, str]:
-    """Return the variables the last passed `discover` of the run directory derived, or none."""
     try:
         entry = run_record.read(directory)["stages"].get(key("discover", ""))
         if entry is None or entry["status"] != PASSED:
@@ -229,14 +189,11 @@ def recorded_topology(directory: Path) -> dict[str, str]:
 
 
 def recorded_engine_nodes(directory: Path) -> dict[str, str]:
-    """Return each engine role and its node, as the last passed `discover` derived them, or none."""
     return engine_nodes(recorded_topology(directory))
 
 
 @dataclass(frozen=True)
 class EngineNodes:
-    """Each engine role's node, and why each of those nodes that is not Ready is not."""
-
     nodes: dict[str, str]
     lost: dict[str, str]
     roles: dict[str, str] = field(default_factory=dict)
@@ -248,7 +205,6 @@ class EngineNodes:
         env: Mapping[str, str],
         roles: Mapping[str, str] | None = None,
     ) -> EngineNodes:
-        """Return the engine nodes of `env`, each read once with `get`."""
         nodes = engine_nodes(env)
         lost = {}
         for name in sorted(set(nodes.values())):
@@ -257,14 +213,12 @@ class EngineNodes:
         return cls(nodes, lost, dict(roles or {}))
 
     def rows(self) -> list[dict[str, Any]]:
-        """One entry per engine for the deployment status: its iid, node and readiness."""
         return [
             {"iid": f"n{node_number(role)}", "node": node, "ready": node not in self.lost}
             for role, node in self.nodes.items()
         ]
 
     def condition(self) -> tuple[bool, str, str]:
-        """Return the fleet's EngineNodesReady condition: its status, reason and message."""
         if not self.lost:
             message = "every engine node is Ready"
             if note := node_loss_note(self.nodes, self.roles or None):
@@ -301,15 +255,10 @@ class EngineNodes:
 
 
 def read_json(path: Path) -> Any:
-    """Return the JSON document at `path`."""
     return json.loads(path.read_text())
 
 
 def held_hca(rdma: fabric.Rdma | None, roles: Sequence[str]) -> str:
-    """Return the lines a fabric sample's Job runs first, on RDMA.
-
-    The HCA the RDMA device plugin allocated to the Job must be the one `ib_write_bw -d` names.
-    """
     if rdma is None:
         return ""
     return (

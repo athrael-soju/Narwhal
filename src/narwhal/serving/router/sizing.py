@@ -1,5 +1,3 @@
-"""Size offered requests and match their prompts against engine residency."""
-
 from __future__ import annotations
 
 import asyncio
@@ -18,9 +16,7 @@ if TYPE_CHECKING:
     from ...config.model import EngineContract
     from .routing import NarwhalRouter
 
-# Prompts longer than this hash their block identities in a worker thread.
 HASH_THREAD_TOKENS = 8192
-# First and longest skip of an engine after a failed exact count; each failure doubles it.
 TOKENIZE_BACKOFF_S = 1.0
 TOKENIZE_BACKOFF_MAX_S = 30.0
 
@@ -28,10 +24,6 @@ TOKENIZE_BACKOFF_MAX_S = 30.0
 def _hash_prompt(
     namespace: CacheNamespace | None, token_ids: Sequence[int], sizes: set[int]
 ) -> dict[int, list[bytes]]:
-    """Return the block identities of the prompt minus its final token per block size.
-
-    Invalid token IDs give an empty result.
-    """
     if namespace is None:
         return {}
     try:
@@ -41,25 +33,16 @@ def _hash_prompt(
 
 
 class RequestSizer:
-    """Count offered input tokens and read their prefix-cache evidence."""
-
     def __init__(self, router: NarwhalRouter) -> None:
         self.router = router
         self._turn = 0
-        # Engine ID to consecutive failed exact counts and the time it may count again.
         self.backoff: dict[str, tuple[int, float]] = {}
-        # The engine contract last fingerprinted and its fingerprint.
         self._contract: EngineContract | None = None
         self._fingerprint = ""
 
     async def size(
         self, body: dict[str, Any]
     ) -> tuple[int, dict[str, int], dict[str, int], dict[int, list[bytes]]]:
-        """Return the input token count and the prefix-cache evidence for the prompt.
-
-        A transient exact-count failure backs off its engine and moves the count to another
-        live engine; the last or a non-transient failure raises EngineError.
-        """
         prompt = body.get("prompt")
         if (
             "messages" not in body
@@ -72,9 +55,7 @@ class RequestSizer:
             live = self.router.scheduler.live_instances()
             attempts = min(len(live), self.router.cfg.serving.max_attempts)
             tried: set[str] = set()
-            # Each failed count moves to another live engine, up to `serving.max_attempts`.
             for attempt in range(1, attempts + 1):
-                # An engine that left the fleet during an earlier count is not tried.
                 live = [inst for inst in live if inst.iid in self.router.membership]
                 engine = self._tokenize_engine(live, tried)
                 tried.add(engine.iid)
@@ -89,7 +70,6 @@ class RequestSizer:
                         for inst in live
                         if inst.iid in self.router.membership and inst.iid not in tried
                     ]
-                    # An engine rejecting the prompt itself fails the count everywhere.
                     if attempt == attempts or not transient(exc) or not untried:
                         raise
                     continue
@@ -102,22 +82,16 @@ class RequestSizer:
         return self.estimate_length(body), {}, {}, {}
 
     def _count_failed(self, engine: Instance, exc: EngineError) -> None:
-        """Back off `engine` and record breaker evidence for its failed count."""
         if engine.iid not in self.router.membership:
             return
         failures = self.backoff.get(engine.iid, (0, 0.0))[0] + 1
         delay = min(TOKENIZE_BACKOFF_S * 2 ** min(failures - 1, 16), TOKENIZE_BACKOFF_MAX_S)
         self.backoff[engine.iid] = (failures, self.router._clock() + delay)
-        # A wrapped transport failure is the evidence; an engine status stands for itself.
         cause = exc.__cause__
         evidence = cause if isinstance(cause, httpx.HTTPError | TimeoutError) else exc
         self.router.verifier.leg_failed(engine.iid, evidence)
 
     def _tokenize_engine(self, live: list[Instance], tried: set[str]) -> Instance:
-        """Pick the least-occupied untried live engine outside its count backoff.
-
-        Ties rotate between requests.
-        """
         now = self.router._clock()
         live = [i for i in live if i.iid not in tried]
         candidates = [i for i in live if self.backoff.get(i.iid, (0, 0.0))[1] <= now] or live
@@ -129,16 +103,11 @@ class RequestSizer:
     def prefix_cache_evidence(
         self, body: dict[str, Any], token_ids: Sequence[int]
     ) -> tuple[dict[str, int], dict[str, int], dict[int, list[bytes]]]:
-        """Return cached tokens and residency sequence per engine, and the matched block identities.
-
-        Identities cover the prompt minus its final token.
-        """
         return self.router.residency.match(_hash_prompt(*self._evidence_inputs(body, token_ids)))
 
     async def _cache_evidence(
         self, body: dict[str, Any], token_ids: Sequence[int]
     ) -> tuple[dict[str, int], dict[str, int], dict[int, list[bytes]]]:
-        """`prefix_cache_evidence`, hashing a long prompt in a worker thread."""
         inputs = self._evidence_inputs(body, token_ids)
         if len(inputs[1]) > HASH_THREAD_TOKENS:
             by_size = await asyncio.to_thread(_hash_prompt, *inputs)
@@ -156,7 +125,6 @@ class RequestSizer:
             or not sizes
             or len(token_ids) < 2
             or not cacheable_render(body)
-            # Speculative decoding shortens vLLM's prefix hits by a block.
             or contract.speculative_config not in ("", "disabled")
         ):
             return None, (), set()
@@ -172,10 +140,6 @@ class RequestSizer:
         return namespace, token_ids, sizes
 
     def recheck_cache_evidence(self, request: Request, fresh_s: float = 0.0) -> None:
-        """Refresh the request's cache evidence from current residency.
-
-        Evidence checked within `fresh_s` stays while every engine behind it keeps a known view.
-        """
         now = self.router._clock()
         checked = request.cache_checked_at
         if (
@@ -204,7 +168,6 @@ class RequestSizer:
             self.router.controller.demand.reprice_arrival(request)
 
     def estimate_length(self, body: dict[str, Any]) -> int:
-        """Estimate offered input length locally."""
         raw = body.get("prompt")
         if raw is None:
             raw = "".join(str(m.get("content", "")) for m in body.get("messages", []) or [])

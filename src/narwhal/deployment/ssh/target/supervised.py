@@ -1,5 +1,3 @@
-"""Supervised router and witness processes: their supervisor, homes and replacement."""
-
 from __future__ import annotations
 
 import contextlib
@@ -25,7 +23,6 @@ if TYPE_CHECKING:
 
 
 def _container_of(process: Mapping[str, Any], run_id: str) -> str:
-    """Return the name or ID by which `docker` reaches a recorded process's container."""
     if process.get("container"):
         return str(process["container"])
     if process.get("name") == "load-balancer":
@@ -34,7 +31,6 @@ def _container_of(process: Mapping[str, Any], run_id: str) -> str:
 
 
 def stranded_note(process: Mapping[str, Any], run_id: str) -> str:
-    """Return what to run to stop a recorded process on a host the fleet file no longer names."""
     name = str(process["name"]).replace("-", " ")
     container = shlex.quote(_container_of(process, run_id))
     return (
@@ -45,18 +41,14 @@ def stranded_note(process: Mapping[str, Any], run_id: str) -> str:
 
 
 class Supervised:
-    """Supervised router and witness processes: their supervisor, homes and replacement."""
-
     def __init__(self, deployment: Deployment) -> None:
         self.deployment = deployment
 
     def supervisor(self, ssh: SSH, host: Host, stage: str, run_id: str) -> supervision.Containers:
-        """Return the supervised containers of run `run_id` on `host`."""
         return supervision.Containers(run_id, remote.SSHRunner(ssh, host, stage))
 
     @staticmethod
     def home(ssh: SSH, host: Host, stage: str) -> str:
-        """Return the SSH user's home directory on `host`."""
         return ssh.run(host, stage, "home directory", "cd && pwd")
 
     def supervise(
@@ -69,7 +61,6 @@ class Supervised:
         checks: Sequence[tuple[str, int]],
         stop_timeout_s: int = supervision.STOP_GRACE_SECONDS,
     ) -> supervision.DockerContainer:
-        """Start `name` as a supervised container in place of the earlier attempt's."""
         env, remote_dir, _ = self.deployment.package_of(context)
         ssh = self.deployment.ssh(context, env)
         units = self.supervisor(ssh, host, context.stage, context.run_id)
@@ -98,7 +89,6 @@ class Supervised:
             dict(environment),
             stop_timeout_s,
         )
-        # The container name carries the run ID, so the container this replaces is this run's.
         started = units.start(spec, environment_file=environment_file)
         try:
             shell = self.deployment.image_ssh(context, env)
@@ -112,7 +102,6 @@ class Supervised:
         return started
 
     def stop_moved(self, context: StageContext, ssh: SSH, owner: Host) -> None:
-        """Stop what an earlier attempt of this stage started on another host than `owner`."""
         hosts = {host.id: host for host in self.deployment.hosts()}
         for record in (context.previous or {}).get("processes", []):
             earlier = hosts.get(str(record.get("host", "")))
@@ -130,7 +119,6 @@ class Supervised:
     def _stop_recorded(
         self, context: StageContext, ssh: SSH, host: Host, record: Mapping[str, Any], why: str
     ) -> None:
-        """Stop the process `record` names on `host`."""
         name = str(record["name"])
         if "kind" in record:
             units = self.supervisor(ssh, host, context.stage, context.run_id)
@@ -149,7 +137,6 @@ class Supervised:
             self.deployment.announce(f"{context.stage}: stopped the {name} on {host.id}, {why}")
 
     def stop_former_routers(self, context: StageContext, ssh: SSH) -> None:
-        """Stop the router an earlier pass started on a host that is no longer a router host."""
         from ...pipeline import run_record
 
         routers = {
@@ -171,7 +158,6 @@ class Supervised:
             if entry["stage"] in (context.stage, "load-balancer", "witness-start"):
                 processes.setdefault(group, []).extend(entry.get("processes", []))
         hosts = {host.id: host for host in self.deployment.hosts()}
-        # The load balancer first, so it sends nothing to a router that stops.
         for group in sorted(left, key=lambda name: name != "load-balancer"):
             reached = True
             for record in processes.get(group, []):
@@ -191,10 +177,6 @@ class Supervised:
 
     @staticmethod
     def stop_earlier(context: StageContext, units: supervision.Containers, name: str) -> bool:
-        """Stop the container `name` that an earlier attempt of this stage started.
-
-        Return whether one ran.
-        """
         stopped = False
         for record in (context.previous or {}).get("processes", []):
             if record.get("name") == name:
@@ -204,14 +186,12 @@ class Supervised:
 
     @staticmethod
     def holds(lease: Mapping[str, Any], host: Host) -> bool:
-        """Whether the lease names this host's router, whose router ID is the host ID."""
         return holder_router(str(lease.get("holder") or "")) == host.id
 
     @staticmethod
     def wait(
         shell: ImageShell, host: Host, stage: str, url: str, seconds: int, remote_dir: str
     ) -> None:
-        """Wait on `host` for `url` to answer HTTP 200."""
         shell.run(
             host,
             stage,

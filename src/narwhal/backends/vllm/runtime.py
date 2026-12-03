@@ -16,7 +16,6 @@ def digest(path: Path) -> str:
 
 def write_private(path: Path, data: str, mode: int = 0o600) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-    # The mode holds whatever the process's umask.
     os.fchmod(fd, mode)
     with os.fdopen(fd, "w") as stream:
         stream.write(data)
@@ -62,7 +61,6 @@ def cache_groups(groups: list) -> list[dict]:
 
 
 def engine_arguments(plan: dict) -> list[str]:
-    # HTTP listener options belong to the API server.
     arguments = list(plan["args"][2:])
     for option in ("--host", "--port"):
         index = arguments.index(option)
@@ -132,7 +130,6 @@ def runtime_cache_probe(plan_path: Path) -> None:
                         "kv_cache_layout": allocation.kv_cache_layout,
                     }
                 )
-            # EngineCore has loaded/profiled the model and resolved padding at this point.
             raise SizingComplete
 
     try:

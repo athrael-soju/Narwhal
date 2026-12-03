@@ -1,5 +1,3 @@
-"""`down` and the removal of unrecorded and stray resources."""
-
 from __future__ import annotations
 
 import shlex
@@ -29,10 +27,6 @@ _RUNNING_STATES = frozenset({"running", "restarting", "paused"})
 def _at_once(
     ssh: SSH, function: Callable[[Item], Result], items: Sequence[Item], limit: int
 ) -> list[Result]:
-    """Return `function` of each item, made in up to `limit` threads, in item order.
-
-    Once a call fails, no other call starts and the first failure in item order is raised.
-    """
     failed = threading.Event()
 
     def call(item: Item) -> tuple[bool, Any]:
@@ -40,7 +34,7 @@ def _at_once(
             return False, None
         try:
             return True, function(item)
-        except Exception as error:  # raised below, in item order, once every call has ended
+        except Exception as error:
             failed.set()
             return False, error
 
@@ -52,16 +46,10 @@ def _at_once(
 
 
 class Teardown:
-    """`down` and the removal of unrecorded and stray resources."""
-
     def __init__(self, deployment: Deployment) -> None:
         self.deployment = deployment
 
     def down(self) -> list[dict[str, Any]]:
-        """Stop the monitoring stack, the load balancer, the routers, the sidecars and the engines.
-
-        Only what this run started stops, newest first, while its recorded identity still matches.
-        """
         from ...pipeline import run_record
 
         check_directory(self.deployment.directory)
@@ -133,7 +121,6 @@ class Teardown:
         return stopped
 
     def _down_monitoring(self, ssh: SSH, monitored: Mapping[str, Any]) -> dict[str, Any]:
-        """Remove each recorded monitoring container that still exists, running or not."""
         names = {cid: name for name, cid in monitored["containers"].items()}
         containers = " ".join(map(shlex.quote, names))
         removed: list[list[str]] = []
@@ -158,7 +145,6 @@ class Teardown:
         return process
 
     def _down_balancer(self, ssh: SSH, process: Mapping[str, Any]) -> dict[str, Any]:
-        """Remove the recorded HAProxy container by its ID, whatever its state."""
         found = self._process(process["name"], process["host"])
         for host in self._homes(process["host"]):
             state = self.deployment.engine_stages.remove_container(
@@ -173,7 +159,6 @@ class Teardown:
     def _down_supervised(
         self, ssh: SSH, stage: str, run_id: str, process: Mapping[str, Any]
     ) -> dict[str, Any]:
-        """Stop a recorded router, witness or sidecar while its identity still matches."""
         identity = supervision.identity_from_record(process)
         found = self._process(process["name"], process["host"])
         for host in self._homes(process["host"]):
@@ -189,7 +174,6 @@ class Teardown:
         return found
 
     def _down_engine(self, ssh: SSH, process: Mapping[str, Any]) -> dict[str, Any]:
-        """Remove a recorded engine container, running or not."""
         found = self._process(process["name"], process["host"])
         for host in self._homes(process["host"]):
             state = self.deployment.engine_stages.remove_container(
@@ -202,13 +186,11 @@ class Teardown:
         return found
 
     def _homes(self, identifier: str) -> list[Host]:
-        """Return the hosts that a process recorded on the host `identifier` may run on."""
         hosts = self.deployment.hosts()
         named = [host for host in hosts if host.id == identifier]
         return named or hosts
 
     def _process(self, name: str, identifier: str) -> dict[str, Any]:
-        """Return a recorded process that `down` found nowhere."""
         process: dict[str, Any] = {"name": name, "host": identifier, "stopped": False}
         if all(host.id != identifier for host in self.deployment.hosts()):
             process["host_left"] = True
@@ -217,10 +199,6 @@ class Teardown:
     def unrecorded(
         self, ssh: SSH, host: Host, run_id: str, *, stack: bool
     ) -> list[tuple[str, str, bool, str]]:
-        """Return the containers on `host` that carry this run's ID.
-
-        Each is described by its kind (`run` or `stack`), its name, whether it runs, and its ID.
-        """
         from ....observability.stack.artifacts import STATE
         from ....observability.stack.start.stack import WORKING_DIR_LABEL
 
@@ -258,7 +236,6 @@ class Teardown:
 
     @staticmethod
     def _stage_of(name: str) -> str:
-        """Return the stage that starts the supervised container `name`."""
         if name.startswith("sidecar-"):
             return "sidecar-start"
         return {"router": "router-start", "witness": "witness-start"}.get(name, "load-balancer")
@@ -266,7 +243,6 @@ class Teardown:
     def _down_unrecorded(
         self, ssh: SSH, record: Mapping[str, Any], stopped: list[dict[str, Any]]
     ) -> None:
-        """Remove each container of this run that the steps before left, and add it to `stopped`."""
         run_id = record["run_id"]
         watched = any(entry["stage"] == "monitoring" for entry in record["stages"].values())
 
@@ -323,10 +299,6 @@ class Teardown:
         *,
         remove: bool = True,
     ) -> list[tuple[bool, str]]:
-        """Remove every container that a launch directory of this run's `role` started.
-
-        Without `remove`, each is listed and left as it is.
-        """
         launches = images.launches(record["run_id"], role)
         removal = 'docker rm --force "$cid" > /dev/null && ' if remove else ""
         output = ssh.run(
@@ -352,10 +324,6 @@ class Teardown:
         return list(dict.fromkeys(found))
 
     def strays(self) -> list[dict[str, Any]]:
-        """Return each container of this run on the fleet's hosts that the run record names nowhere.
-
-        Each is the host, the process's name, the container, and whether it runs.
-        """
         from ...pipeline import run_record
 
         record = run_record.read(self.deployment.directory)

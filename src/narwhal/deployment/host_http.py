@@ -1,17 +1,3 @@
-"""Run the HTTP checks that `narwhal deploy run` makes on a host, from the host image.
-
-The commands are `wait` (wait for a route to answer HTTP 200), `status` (print a route's
-HTTP status), `control` (wait until exactly one router of a pair controls the fleet, and print
-its base URL), `responses` (retain the router's health, readiness, state, metrics and
-lifecycle answers), `readmit` (wait until a running router serves each restarted engine's new
-process), `overhead` (measure the time the router adds before the first token), `fleet` (run
-one `narwhal fleet` request at the controlling router) and `witness` (read the lease that
-`narwhal-witness` holds).
-
-Each command prints the files it returns as `narwhal-file <name> <base64>` lines. It prints
-the cause of a failure on standard error after `narwhal-host: `.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -37,6 +23,28 @@ from narwhal.runtime.control_token import (
 )
 from narwhal.runtime.witness import NONCE_HEADER, SIGNATURE_HEADER, answer_signature, signed_headers
 
+DESCRIPTION = (
+    "Run the HTTP checks that `narwhal deploy run` makes on a host, from the host image.\n"
+    "\n"
+    "The commands are `wait` (wait for a route to answer HTTP 200), `status` (print a "
+    "route's\n"
+    "HTTP status), `control` (wait until exactly one router of a pair controls the "
+    "fleet, and print\n"
+    "its base URL), `responses` (retain the router's health, readiness, state, metrics "
+    "and\n"
+    "lifecycle answers), `readmit` (wait until a running router serves each restarted "
+    "engine's new\n"
+    "process), `overhead` (measure the time the router adds before the first token), "
+    "`fleet` (run\n"
+    "one `narwhal fleet` request at the controlling router) and `witness` (read the "
+    "lease that\n"
+    "`narwhal-witness` holds).\n"
+    "\n"
+    "Each command prints the files it returns as `narwhal-file <name> <base64>` lines. "
+    "It prints\n"
+    "the cause of a failure on standard error after `narwhal-host: `.\n"
+)
+
 CAUSE = "narwhal-host: "
 ROUTES = (
     ("health.json", "/health"),
@@ -45,10 +53,8 @@ ROUTES = (
     ("metrics.txt", "/metrics"),
     ("lifecycle.json", "/narwhal/lifecycle"),
 )
-# What the load balancer forwards of `ROUTES`; it answers 404 on every other route.
 SERVING = ("/health", "/ready")
 
-# Seconds one readmission request may take, its checks included.
 READMIT_SECONDS = 30.0
 
 
@@ -86,20 +92,14 @@ def wait(url: str, seconds: float) -> int:
 
 
 def status(url: str) -> int:
-    """Print the HTTP status `url` answers, or 0 when nothing answers."""
     print(_answer(url))
     return 0
 
 
-# What a router answers on this route while it holds the Lease, and HTTP 503 while it does not.
 CONTROLLED = "/narwhal/targets"
 
 
 def witness(base: str) -> int:
-    """Print the witness's lease: holder, epoch, and expiry and `now` on this host's clock.
-
-    The holder is null for a lease never held.
-    """
     token = read_token()
     sent = signed_headers(token, "GET", "/lease", b"")
     request = urllib.request.Request(base + "/lease", headers=sent)
@@ -134,7 +134,6 @@ def witness(base: str) -> int:
 
 
 def _answer(url: str) -> int:
-    """Return the HTTP status `url` answers, or 0 when nothing answers."""
     try:
         return _request(url, timeout=5)[0]
     except OSError:
@@ -142,10 +141,6 @@ def _answer(url: str) -> int:
 
 
 def control(seconds: float, bases: list[str]) -> int:
-    """Print the one router of `bases` whose `CONTROLLED` route answers 200.
-
-    It fails at once when two routers answer 200.
-    """
     deadline = time.monotonic() + seconds
     while True:
         answers = {base: _answer(base + CONTROLLED) for base in bases}
@@ -171,7 +166,6 @@ def control(seconds: float, bases: list[str]) -> int:
 
 
 def _metrics(base: str) -> list[exposition.Sample]:
-    """Return the router's samples."""
     code, content = _request(base + "/metrics")
     if code != 200:
         raise OSError(f"GET /metrics answered HTTP {code}")
@@ -181,7 +175,6 @@ def _metrics(base: str) -> list[exposition.Sample]:
 def overhead_terms(
     before: list[exposition.Sample], after: list[exposition.Sample]
 ) -> dict[str, float]:
-    """Return the router's own first-token time over a window, from two `/metrics` scrapes."""
 
     def delta(name: str, **labels: str) -> float:
         return sum(exposition.values(after, name, labels)) - sum(
@@ -209,7 +202,7 @@ def overhead_terms(
 
 
 class CounterReset(ValueError):
-    """The router's counters restarted between the two scrapes of a measurement window."""
+    pass
 
 
 OVERHEAD_RESETS = 3
@@ -225,10 +218,6 @@ def overhead(
     rounds: int,
     warmup: int,
 ) -> int:
-    """Measure the router overhead in `rounds` windows and compare the median window to `limit`.
-
-    A failed completion ends the measurement.
-    """
     body = completion.encode()
 
     def send(_: int) -> int:
@@ -304,13 +293,11 @@ def overhead(
                 f"NARWHAL_ROUTER_OVERHEAD_S {limit:g}s (rounds: {each})"
             )
     result["problem"] = problem
-    # The verdict is in the file. The command fails only when it cannot measure.
     _emit("overhead.json", json.dumps(result, indent=2).encode())
     return 0
 
 
 def responses(base: str, completion: str | None, *, serving: bool = False) -> int:
-    """Keep the router's answers at `base`."""
     routes: list[tuple[str, str, bytes | None]] = [
         (n, p, None) for n, p in ROUTES if not serving or p in SERVING
     ]
@@ -326,12 +313,6 @@ def responses(base: str, completion: str | None, *, serving: bool = False) -> in
 
 
 def readmit(base: str, engines: list[str], seconds: float) -> int:
-    """Wait until the router serves each restarted engine's new process, readmitting it.
-
-    Each of `engines` is `IID=START`, or a bare `IID` when the router retained no process start.
-    Readmissions go through `narwhal fleet`'s client and rules, so a held whole-wave restart
-    returns as one set.
-    """
     from narwhal.fleet import actions
     from narwhal.fleet.routers import RouterClient
 
@@ -385,7 +366,6 @@ def readmit(base: str, engines: list[str], seconds: float) -> int:
                     if document["outcome"] != actions.OK:
                         return failed(document["error"])
                     wave_sent = wave_sent or bool(members)
-                    # An engine that fails again after its readmission is held again.
                     if time.monotonic() > deadline:
                         break
                     if not members:
@@ -425,7 +405,6 @@ def readmit(base: str, engines: list[str], seconds: float) -> int:
 
 
 def fleet(request: dict[str, Any], bases: list[str]) -> int:
-    """Run one fleet request at the controlling router of `bases` and return its result document."""
     from narwhal.fleet import actions
     from narwhal.fleet.routers import RouterClient
 
@@ -454,7 +433,7 @@ def fleet(request: dict[str, Any], bases: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     commands = parser.add_subparsers(dest="command", required=True)
     waiting = commands.add_parser("wait")
     waiting.add_argument("url")

@@ -1,5 +1,3 @@
-"""Test the downloads of the files pinned by a dev template."""
-
 from __future__ import annotations
 
 import http.client

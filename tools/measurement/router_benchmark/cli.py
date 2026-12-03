@@ -1,5 +1,3 @@
-"""Measure router relay throughput per router CPU-second against simulated engines."""
-
 from __future__ import annotations
 
 import argparse
@@ -17,6 +15,8 @@ from pathlib import Path
 import httpx
 
 from .processes import ROOT
+
+DESCRIPTION = "Measure router relay throughput per router CPU-second against simulated engines."
 
 sys.path.insert(0, str(ROOT / "src"))
 from narwhal.config import FleetConfig
@@ -55,7 +55,7 @@ def parser_for() -> argparse.ArgumentParser:
     shared.add_argument("--tpot-slo", type=float, default=0.1)
     shared.add_argument("--timeout", type=float, default=120.0)
     shared.add_argument("--drain-timeout", type=float, default=300.0)
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", parents=[shared], help="sweep one router source")
     run.add_argument("--router-src", required=True, type=Path)
@@ -86,7 +86,6 @@ def parser_for() -> argparse.ArgumentParser:
 
 
 def check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    """Reject invalid run or compare options with exit status 2."""
     rates = args.rates
     if any(not math.isfinite(rate) or rate <= 0 for rate in rates) or any(
         later <= earlier for earlier, later in pairwise(rates)

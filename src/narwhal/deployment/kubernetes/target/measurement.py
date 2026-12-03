@@ -1,5 +1,3 @@
-"""Measurement stages: cache, transfer, fabric, attestation, profile, calibration and limits."""
-
 from __future__ import annotations
 
 import hashlib
@@ -42,14 +40,11 @@ ROUTER_HOME = "/narwhal-router"
 
 
 class Measurement:
-    """Measurement stages: cache, transfer, fabric, attestation, profile, calibration and limits."""
-
     def __init__(self, deployment: KubernetesDeployment) -> None:
         self.deployment = deployment
         self._fabric: tuple[str, fabric.Fabric] | None = None
 
     def cache_capture(self, context: StageContext) -> Outcome:
-        """Copy the published cache layout and record its geometry: the `cache-capture` stage."""
         role = context.instance
         self.deployment.engine_stages.published(context, role, "published")
         source = context.directory / "published" / "cache-layout.json"
@@ -60,7 +55,6 @@ class Measurement:
         return Outcome({"cache_geometry": cache_groups.geometry_digest(layout)})
 
     def transfer_measure(self, context: StageContext) -> Outcome:
-        """Measure one engine's KV handoffs to its decode peer, as the SSH target does."""
         env = self.deployment.stage_env()
         package = self.deployment.package()
         engines, peers, prompt = fabric.measure_handoffs(
@@ -92,7 +86,6 @@ class Measurement:
         return Outcome({"handoff_geometry": digest})
 
     def cache_groups(self, context: StageContext) -> None:
-        """Group the engines by captured cache layouts and transfers: the `cache-groups` stage."""
         layouts, transfers = cache_groups.captured(
             context, self.deployment.env.get("NARWHAL_ENGINE_BACKEND"), self.deployment.engines()
         )
@@ -105,7 +98,6 @@ class Measurement:
         )
 
     def fabric_plan(self) -> fabric.Fabric:
-        """Return the fabric plan for the recorded cache groups, loaded once per groups file."""
         groups = self.deployment.recorded("cache-groups") / cache_groups.EVIDENCE
         cache = file_digest(groups)
         if self._fabric is None or self._fabric[0] != cache:
@@ -121,10 +113,6 @@ class Measurement:
         return self._fabric[1]
 
     def fabric_budget(self, context: StageContext) -> None:
-        """Size one cache group's source budget from its representative's configuration and layout.
-
-        The inputs are the representative's model configuration, launch record and cache layout.
-        """
         plan = self.fabric_plan()
         group = next(group for group in plan.groups if group.name == context.instance)
         launch = plan.engines[group.name].launch.read_bytes()
@@ -132,7 +120,6 @@ class Measurement:
         fabric.write_budget(plan, group, model, launch, context.directory / "budget")
 
     def fabric_edge(self, context: StageContext) -> Outcome:
-        """Measure one fabric edge in gate Jobs: the `fabric-edge` stage."""
         plan = self.fabric_plan()
         return Outcome(
             fabric.edge_stage(
@@ -144,7 +131,6 @@ class Measurement:
         )
 
     def attest_capture(self, context: StageContext) -> Outcome:
-        """Copy the engine's published attestation and check it: the `attest-capture` stage."""
         role = context.instance
         self.deployment.engine_stages.published(context, role, "attestation")
         self._representative_check(context, role)
@@ -153,7 +139,6 @@ class Measurement:
         )
 
     def _representative_check(self, context: StageContext, role: str) -> None:
-        """Refuse an attestation whose live cache layout differs from its group's."""
         expected = cache_groups.representative_layout(context, role)
         if expected is None:
             return
@@ -178,7 +163,6 @@ class Measurement:
             )
 
     def finalize_fleet(self, context: StageContext) -> None:
-        """Finalize the fleet contract in a gate Job: the `finalize-fleet` stage."""
         work = self.deployment.state_dir(context)
         fleet = (self.deployment.package() / "fleet.json").read_bytes()
         self.deployment.gates.narwhal_gate(
@@ -193,7 +177,6 @@ class Measurement:
         )
 
     def profile(self, context: StageContext) -> None:
-        """Profile the fleet's engines in a gate Job: the `profile` stage."""
         values = settings(self.deployment.env)
         work = self.deployment.state_dir(context)
         fleet = target_stages.profile_fleet(
@@ -222,12 +205,10 @@ class Measurement:
         )
 
     def calibrate(self, context: StageContext) -> None:
-        """Calibrate the first-token deadline in a gate Job: the `calibrate` stage."""
         values = settings(self.deployment.env)
         work = self.deployment.state_dir(context)
         source = context.outputs("profile") / "host" / "fleet.json"
         earlier = target_stages.calibration_base(context, values, source)
-        # The calibration grows with the engine count squared: read the base on the state volume.
         args = target_stages.calibrate_args(
             values,
             f"{work}/fleet.json",
@@ -247,7 +228,6 @@ class Measurement:
         )
 
     def fleet_limits(self, context: StageContext) -> None:
-        """Write the SLO targets, deadline and calibration into the routers' fleet file."""
         values = settings(self.deployment.env)
         profiled = context.outputs("profile") / "host"
         calibrated = context.outputs("calibrate") / "host"
@@ -262,7 +242,6 @@ class Measurement:
         for name in target_stages.LIMITS_FILES[1:]:
             files[name] = (folders.get(name, profiled) / name).read_bytes()
             write_private(context.directory / name, files[name])
-        # The calibration grows with the engine count squared: copy it from the state volume.
         sources = {
             name: f"{self._state_of(context, folders.get(name, profiled).parent)}/{name}"
             for name in target_stages.LIMITS_FILES[1:]
@@ -271,7 +250,6 @@ class Measurement:
             f"{hashlib.sha256(files[name]).hexdigest()}  {work}/{name}\n" for name in sorted(files)
         )
         copies = " ".join(f"{work}/{name}" for name in sorted(files))
-        # jobs/ in the work directory is root's: change the mode of the gate's own files alone.
         script = (
             f"mkdir -p {work}\ncp /tmp/narwhal-in/fleet.json {work}/\n"
             + "".join(f"cp {source} {work}/{name}\n" for name, source in sources.items())
@@ -294,11 +272,9 @@ class Measurement:
         )
 
     def _state_of(self, context: StageContext, directory: Path) -> str:
-        """Return the state volume's counterpart of an earlier attempt's directory of this run."""
         relative = directory.relative_to(context.run_directory).as_posix()
         return f"{STATE}/deploy/{context.run_id}/{relative}"
 
     def limits_file(self, context: StageContext) -> str:
-        """Return the fleet file fleet-limits wrote, as a path of the state volume."""
         relative = context.outputs("fleet-limits").relative_to(context.run_directory).as_posix()
         return f"deploy/{context.run_id}/{relative}/fleet.json"

@@ -20,8 +20,6 @@ MAX_RESIDENT_BLOCKS = 1_000_000
 MAX_TRACKED_PAGES = 4_000_000
 MAX_RETAINED_CHANGES = 10_000
 MAX_RETAINED_CHANGE_BLOCKS = 1_000_000
-# KV cache group kinds by what a prefix hit needs from the group:
-# every leading block, the trailing attention window, or boundary state only.
 FULL_KINDS = frozenset({None, "full_attention", "mla_attention", "sink_full_attention"})
 WINDOW_KINDS = frozenset({"sliding_window", "sliding_window_mla"})
 BOUNDARY_KINDS = frozenset({"mamba"})
@@ -31,9 +29,7 @@ BOUNDARY_KINDS = frozenset({"mamba"})
 class _Group:
     kind: str | None
     window: int | None = None
-    # Backend hash to [Narwhal identity or None, resident copies]; each store event adds a copy.
     blocks: dict[Hashable, list[Any]] = field(default_factory=dict)
-    # Resident copies per named identity.
     names: Counter[bytes] = field(default_factory=Counter)
 
     def add(self, block_hash: Hashable, identity: bytes | None) -> None:
@@ -62,22 +58,13 @@ class _Group:
 class _Page:
     parent: Hashable | None
     tokens: tuple[int, ...]
-    # Pages from the start of this page's run through this page; a full run ends here.
     offset: int
-    # The page that ends the previous run, or None in a prompt's first run.
     run_parent: Hashable | None
     extras: tuple[object, ...] | None
     copies: int = 1
 
 
 class PageRuns:
-    """Republish engine pages shorter than `min_tokens` as blocks of consecutive pages.
-
-    A block stands for the shortest run of pages that holds `min_tokens` tokens, and takes
-    the hash of the run's last page. The engine stores and evicts pages along a prefix tree,
-    so a run's last page is resident while the run is.
-    """
-
     def __init__(self, min_tokens: int) -> None:
         self.min_tokens = min_tokens
         self._pages: dict[Hashable, _Page] = {}
@@ -111,7 +98,6 @@ class PageRuns:
             offset = parent.offset % pages
             run_parent = event.parent_hash if parent.offset == pages else parent.run_parent
         else:
-            # Pages under an unknown parent stay unpublished, as do their descendants.
             return []
         out: list[CacheEvent] = []
         previous = event.parent_hash
@@ -150,7 +136,6 @@ class PageRuns:
     def _run(
         self, last: Hashable, pages: int
     ) -> tuple[tuple[int, ...], tuple[object, ...] | None] | None:
-        """Return the tokens of the run ending at `last` and its first page's extra keys."""
         chunks: list[tuple[int, ...]] = []
         current: Hashable | None = last
         extras: tuple[object, ...] | None = None
@@ -210,13 +195,11 @@ class ResidencyIndex:
         self.max_changes = max_changes
         self.max_change_blocks = max_change_blocks
         self._change_blocks = 0
-        # Presence before the current batch of each identity it touched, per group.
         self._touched: dict[int | None, dict[bytes, bool]] = {}
         self.known = False
         self.reason = "no cache events observed"
         self.sequence: int | None = None
         self.block_size: int | None = None
-        # A feed replaying history holds a consistent but stale state until it reaches the stream.
         self.current = True
 
     def set_current(self, current: bool) -> None:
@@ -247,8 +230,6 @@ class ResidencyIndex:
                     return
             cleared = False
             self._touched = {}
-            # A partial group's blocks take names from complete groups stored in the same run,
-            # which the engine can list after it.
             deferred: list[StoredBlocks] = []
             for event in events:
                 if isinstance(event, StoredBlocks) and not event.complete:
@@ -470,7 +451,6 @@ def cached_prefix_blocks(
         if kind in WINDOW_KINDS and window and block_size
     ]
     boundary = [blocks for kind, _, blocks in groups if kind in BOUNDARY_KINDS]
-    # Leading blocks every full-attention group holds.
     limit = len(identities)
     for blocks in full:
         count = 0
@@ -482,7 +462,6 @@ def cached_prefix_blocks(
             if all(identities[count - 1] in blocks for blocks in boundary):
                 return count
         return 0
-    # Consecutive resident blocks ending at the current block, per window group.
     runs = [0] * len(windows)
     best = 0
     for count, identity in enumerate(identities[:limit], start=1):

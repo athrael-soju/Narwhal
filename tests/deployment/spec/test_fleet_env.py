@@ -1,5 +1,3 @@
-"""Test the Kubernetes variables of a fleet and the model volume policy."""
-
 from __future__ import annotations
 
 import json
@@ -15,7 +13,6 @@ DEFAULT_POLICY = VolumePolicy()
 
 @pytest.fixture
 def spec_env(kubernetes_fleet, edit):
-    """Derive the Kubernetes variables of the fleet with dotted keys set."""
 
     def derive(settings=(), policy=DEFAULT_POLICY, **options):
         fleet = edit(kubernetes_fleet, {"metadata.uid": "uid-1", **dict(settings)})

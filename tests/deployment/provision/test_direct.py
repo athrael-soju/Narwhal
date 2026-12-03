@@ -1,5 +1,3 @@
-"""Tests for direct engine chart values and measurement."""
-
 from __future__ import annotations
 
 import functools
@@ -19,7 +17,6 @@ FLEET = {
 
 
 def values(count=4, cpu="4"):
-    """llama.cpp direct engine chart values."""
     return direct_values(
         backend="llamacpp",
         runtime=RUNTIME,
@@ -68,7 +65,6 @@ def test_fleet_engines_make_the_first_half_prefill():
 
 @pytest.fixture
 def engines(monkeypatch):
-    """Engine prompt timings in ms, one per request."""
     timings = {"n1": [2.0, 4.0], "n2": [10.0, 10.0]}
 
     def reply(request):

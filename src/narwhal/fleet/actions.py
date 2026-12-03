@@ -1,5 +1,3 @@
-"""What `narwhal fleet` does at the router that controls a fleet."""
-
 from __future__ import annotations
 
 import asyncio
@@ -20,13 +18,10 @@ READMIT_PATH = "/narwhal/lifecycle/readmit"
 MEMBERSHIP_PATH = "/narwhal/engines"
 READY_PATH = "/ready"
 STANDING_BY = "shadowing"
-# Seconds each group of reads may take, within the command's timeout.
 READ_SECONDS = 10.0
-# Seconds between lifecycle reads while a drain is waited for.
 POLL_SECONDS = 1.0
 READMITTABLE = ("drained", "blocked")
 DRAINED = ("drained", "deadline_exceeded")
-# Outcomes, from best to worst: every change made, a difference left, a refusal, a failure.
 OK = "ok"
 DEGRADED = "degraded"
 REFUSED = "refused"
@@ -35,7 +30,7 @@ REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
 class FleetError(Exception):
-    """A read that did not return the state of the fleet."""
+    pass
 
 
 def _document(response: httpx.Response) -> dict[str, Any]:
@@ -47,7 +42,6 @@ def _document(response: httpx.Response) -> dict[str, Any]:
 
 
 def router_error(response: httpx.Response, iid: str | None = None) -> str:
-    """Return the router's own reason for refusing a request."""
     document = _document(response)
     error = document.get("error")
     if isinstance(error, dict):
@@ -70,7 +64,6 @@ def router_error(response: httpx.Response, iid: str | None = None) -> str:
 
 
 async def _read(client: RouterClient, path: str, deadline: float) -> dict[str, Any]:
-    """GET `path` from the router that controls the fleet, or raise `FleetError`."""
     try:
         response = await client.read(path, deadline)
     except httpx.HTTPError as error:
@@ -86,7 +79,6 @@ async def _read(client: RouterClient, path: str, deadline: float) -> dict[str, A
 
 
 async def view(client: RouterClient, deadline: float) -> dict[str, Any]:
-    """Return the fleet as the router that controls it reports it."""
     state = await _read(client, STATE_PATH, deadline)
     lifecycle = await _read(client, LIFECYCLE_PATH, deadline)
     membership = await _read(client, MEMBERSHIP_PATH, deadline)
@@ -94,7 +86,6 @@ async def view(client: RouterClient, deadline: float) -> dict[str, Any]:
 
 
 def engine_rows(found: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Return each member engine with its role, lifecycle state and placement."""
     state, lifecycle = found["state"], found["lifecycle"]
     membership = found["membership"]
     pools = state.get("pools") or {}
@@ -126,7 +117,6 @@ def engine_rows(found: Mapping[str, Any]) -> list[dict[str, Any]]:
 def differences(
     found: Mapping[str, Any], fleet_engines: Sequence[Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Return each engine that differs from the fleet file."""
     rows = {row["engine"]: row for row in engine_rows(found)}
     configured = [str(entry.get("iid")) for entry in fleet_engines]
     found_rows: list[dict[str, Any]] = []
@@ -164,7 +154,6 @@ async def status(
     *,
     timeout_s: float,
 ) -> dict[str, Any]:
-    """Return the fleet's membership, the lease holder and the readiness of each router."""
     deadline = time.monotonic() + min(timeout_s, READ_SECONDS)
     routers = []
     for url, response in await client.each(READY_PATH, min(timeout_s, READ_SECONDS)):
@@ -209,7 +198,6 @@ async def status(
 
 
 def _standing_by(router: Mapping[str, Any]) -> bool:
-    """Return whether a router that does not hold the lease shadows the holder and can take over."""
     return bool(router["answered"]) and not router["ready"] and router["reason"] == STANDING_BY
 
 
@@ -236,11 +224,6 @@ async def _send(
     iid: str,
     members: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Send one action to the router that controls the fleet. Return the record of the change.
-
-    A refusal names the router's reason for `iid`, or for each of `members` when given. A
-    refusal that gives each member's reason also maps them under `reasons`.
-    """
     change: dict[str, Any] = {"engine": iid, "path": path, "body": dict(body)}
     deadline = time.monotonic() + min(timeout_s, READ_SECONDS)
     try:
@@ -272,7 +255,6 @@ async def _send(
 
 
 def _name_members(change: dict[str, Any], found: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Return a refused change for an engine that the fleet does not hold, naming the members."""
     if change["outcome"] != REFUSED or found is None:
         return change
     members = [row["engine"] for row in engine_rows(found)]
@@ -294,7 +276,6 @@ async def drain(
     wait: bool,
     timeout_s: float,
 ) -> dict[str, Any]:
-    """Drain each engine with one request of its own, stopping at the first that is not done."""
     read = time.monotonic() + min(timeout_s, READ_SECONDS)
     before = await _try_view(client, read)
     body: dict[str, Any] = {"restart": False}
@@ -339,7 +320,6 @@ async def drain(
 async def _wait_drained(
     client: RouterClient, engines: Sequence[str], timeout_s: float
 ) -> dict[str, dict[str, Any]]:
-    """Read the lifecycle until each engine is drained or past its deadline, or `timeout_s` ends."""
     started = time.monotonic()
     end = started + timeout_s
     last: dict[str, dict[str, Any]] = {}
@@ -364,7 +344,6 @@ async def _wait_drained(
 
 
 def wave_members(lifecycle: Mapping[str, Any]) -> list[str]:
-    """Return the members of the whole-wave restart a lifecycle document holds, if one is active."""
     wave = lifecycle.get("wave") or {}
     if not wave.get("active"):
         return []
@@ -376,7 +355,6 @@ def wave_members(lifecycle: Mapping[str, Any]) -> list[str]:
 
 
 async def lifecycle(client: RouterClient, deadline: float) -> dict[str, Any]:
-    """Return the lifecycle document of the router that controls the fleet, or raise FleetError."""
     return await _read(client, LIFECYCLE_PATH, deadline)
 
 
@@ -386,7 +364,6 @@ async def _readmit_wave(
     before: Mapping[str, Any] | None,
     timeout_s: float,
 ) -> list[dict[str, Any]]:
-    """Readmit a held whole-wave restart with one request. Return one change per member."""
     change = await _send(
         client,
         "POST",
@@ -412,18 +389,11 @@ async def _readmit_wave(
 async def readmit(
     client: RouterClient, engines: Sequence[str], *, timeout_s: float
 ) -> dict[str, Any]:
-    """Readmit `engines`, stopping at the first refusal.
-
-    A whole-wave restart the router holds returns as one set. When `engines` names every member,
-    one wave readmission returns them; otherwise nothing is sent and the outcome is `refused`.
-    The engines outside the wave then get one readmission each.
-    """
     read = time.monotonic() + min(timeout_s, READ_SECONDS)
     before = await _try_view(client, read)
     if before is not None:
         members = wave_members(before["lifecycle"])
     else:
-        # A wave member readmitted alone is refused, so the wave is read even without a view.
         try:
             members = wave_members(
                 await lifecycle(client, time.monotonic() + min(timeout_s, READ_SECONDS))
@@ -475,7 +445,6 @@ async def readmit(
 
 
 def resolve(entry: Mapping[str, Any], env: Mapping[str, str]) -> dict[str, Any]:
-    """Return a fleet-file engine entry with its `${VARIABLE}` endpoints resolved from `env`."""
     resolved = dict(entry)
     for name in ("url", "attestation_url"):
         value = resolved.get(name)
@@ -496,11 +465,6 @@ async def reset(
     timeout_s: float,
     env: Mapping[str, str],
 ) -> dict[str, Any]:
-    """Return the fleet to its fleet file, reporting each change.
-
-    A whole-wave restart that the router holds returns as one set, as `readmit` returns it, once
-    every member is drained or blocked.
-    """
     read = time.monotonic() + min(timeout_s, READ_SECONDS)
     found = await view(client, read)
     rows = {row["engine"]: row for row in engine_rows(found)}
@@ -591,7 +555,6 @@ async def _finish(
     changes: list[dict[str, Any]],
     timeout_s: float,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """Return the action's result document, with each engine's state read after it."""
     read = time.monotonic() + min(timeout_s, READ_SECONDS)
     after = await _try_view(client, read)
     for change in changes:
@@ -621,10 +584,6 @@ async def perform(
     timeout_s: float,
     env: Mapping[str, str],
 ) -> dict[str, Any]:
-    """Run one verb and return its result document.
-
-    A read the action needs that fails makes the outcome `failed`, with its reason in `error`.
-    """
     try:
         if verb == "status":
             return await status(client, fleet_engines, timeout_s=timeout_s)

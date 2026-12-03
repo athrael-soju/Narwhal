@@ -1,5 +1,3 @@
-"""Select an eligible engine using its current role and resident request count."""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -17,11 +15,6 @@ if TYPE_CHECKING:
 
 
 def placement_hold(router: NarwhalRouter, phase: Phase) -> str:
-    """Return why the router holds `phase` placement, or an empty string.
-
-    A lifecycle hold stops both phases. A lost lease, standby or degraded monitoring
-    fences prefill only, so a prefilled request still decodes.
-    """
     if router.lifecycle_blocked:
         return router.lifecycle_blocked
     if phase is Phase.PREFILL and (router.failover_blocked or not control_ready(router)):
@@ -34,8 +27,6 @@ def placement_hold(router: NarwhalRouter, phase: Phase) -> str:
 
 
 class Dispatcher:
-    """Hold phase waiters until an engine has a free seat, then select by current capacity."""
-
     def __init__(self, router: NarwhalRouter) -> None:
         self.router = router
         self.queues = {
@@ -46,12 +37,10 @@ class Dispatcher:
         }
 
     def notify(self) -> None:
-        """Hand freed seats in both phase queues to waiters after a release or controller pass."""
         for queue in self.queues.values():
             queue.notify()
 
     def wake_all(self) -> None:
-        """Wake every phase waiter to recheck its hold."""
         for queue in self.queues.values():
             queue.wake_all()
 
@@ -65,12 +54,6 @@ class Dispatcher:
         wait_s: float | None = None,
         check: Callable[[], float | None] | None = None,
     ) -> Instance:
-        """Select after waiting, never from `exclude`, and claim the engine in the same pass.
-
-        `claim` runs before the engine is returned, and may raise to refuse it. A waiting
-        request ends with `RouterHeld` when a hold of its phase begins. `check` adds the
-        caller's recheck to that hold check.
-        """
         router = self.router
         phase = request.phase
         role = Role.PREFILL if phase is Phase.PREFILL else Role.DECODE
@@ -97,7 +80,6 @@ class Dispatcher:
             else:
                 candidates = set()
                 if router.scheduler.prefill_on_decode:
-                    # Placement keeps to seated prefill-role engines when one meets the budget.
                     router.scheduler.recheck_evidence(request, 0.0)
                     own = seated(router.scheduler.own_prefill(live))
                     health = router.scheduler.health

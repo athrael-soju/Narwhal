@@ -1,5 +1,3 @@
-"""Test the `make generate` tools and their committed output."""
-
 from __future__ import annotations
 
 import dataclasses
@@ -52,7 +50,6 @@ def test_yaml_lines_rejects_a_value_without_a_yaml_form(value):
 
 @pytest.fixture
 def group_file(monkeypatch, tmp_path):
-    """Point `crd_schema` at one `_group.tpl` under `tmp_path`."""
     path = tmp_path / "templates" / "_group.tpl"
     monkeypatch.setattr(crd_schema, "ROOT", tmp_path)
     monkeypatch.setattr(crd_schema, "FILES", {path: crd_schema.group_template})

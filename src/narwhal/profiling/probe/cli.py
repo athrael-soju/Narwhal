@@ -1,5 +1,3 @@
-"""The narwhal-profile command."""
-
 from __future__ import annotations
 
 import argparse
@@ -37,7 +35,6 @@ from .sweep import (
 
 
 def _int_list(text: str) -> tuple[int, ...]:
-    """Parse comma-separated integers, skipping blank items."""
     return tuple(int(item) for item in text.split(",") if item.strip())
 
 
@@ -300,7 +297,6 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _record_request(args: argparse.Namespace, cfg: FleetConfig) -> None:
-    """Record the operation, outputs and engines of a JSON-mode run."""
     results.protect_environment(cfg.engine_api_key_env)
     results.set_operation(
         "merge"
@@ -324,7 +320,6 @@ def _record_request(args: argparse.Namespace, cfg: FleetConfig) -> None:
 
 
 def _sweep(ap: argparse.ArgumentParser, args: argparse.Namespace) -> Sweep:
-    """Return the live sweep the options describe, or exit with the first bad option."""
     try:
         sweep = Sweep(
             prefill_lens=_int_list(args.prefill_lens),
@@ -372,7 +367,6 @@ def _sweep(ap: argparse.ArgumentParser, args: argparse.Namespace) -> Sweep:
 def _colocated_workload(
     ap: argparse.ArgumentParser, args: argparse.Namespace
 ) -> ColocatedWorkload | None:
-    """Return the neighbour load of a --colocated sweep, or None without --colocated."""
     neighbour_values = (
         args.neighbour_prefill_rps,
         args.neighbour_decode_rps,

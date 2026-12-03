@@ -1,5 +1,3 @@
-"""The stage graph of a fleet deployment, from host access to the capacity trial."""
-
 from __future__ import annotations
 
 from .graph import INPUT, LIVE, PRODUCT, Fact, Relation, Rerun, Scope, Stage, StageGraph
@@ -137,7 +135,6 @@ STAGES = (
         capability=CACHE_CAPTURE,
         concurrent=True,
     ),
-    # The handoffs load the next engine role, so the measurements run one at a time.
     _stage(
         "transfer-measure",
         ENGINE,
@@ -154,7 +151,6 @@ STAGES = (
         "Deriving cache-equivalence groups",
         ("discover", "cache-capture", "transfer-measure"),
     ),
-    # An edge's bandwidth sample shares links with the other edges, so edges run one at a time.
     _stage("fabric-budget", GROUP, _FABRIC, "Building the source budget", ("cache-groups",)),
     _stage(
         "fabric-edge",
@@ -206,7 +202,6 @@ STAGES = (
         ("sidecar-verify",),
         concurrent=True,
     ),
-    # They measure the engines and do not prove them, so a new run directory may reuse them.
     _stage(
         "profile",
         WORKSTATION,
@@ -230,7 +225,6 @@ STAGES = (
         "Reusing or repeating the calibration",
         ("calibrate",),
     ),
-    # Preflight sends KV handoffs between the engines, so router hosts run one at a time.
     _stage("preflight", ROUTER, _PROFILE, "Running preflight", ("fleet-limits",)),
     _stage(
         "witness-start",
@@ -464,7 +458,6 @@ FACTS = (
         "The SHA-256 of the `--trial` file",
         (Rerun("trial", note="from a drained router"),),
     ),
-    # `engine-start` takes back a launch directory that an interrupted start left.
     Fact(
         "launch",
         LIVE,

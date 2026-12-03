@@ -1,5 +1,3 @@
-"""Render the deployment status document and this process's restart count on `/metrics`."""
-
 from __future__ import annotations
 
 import json
@@ -14,7 +12,6 @@ STATES = ("passed", "failed", "running", "cancelled", "timeout", "invalidated", 
 
 
 def read_status(path: Path) -> dict[str, Any] | None:
-    """Read the document at `path`, or None when there is none or it is unreadable."""
     try:
         document = json.loads(path.read_text())
         validate_document(document, DEPLOYMENT_STATUS)
@@ -28,7 +25,6 @@ def _time(value: Any) -> TypeGuard[int | float]:
 
 
 def render_deployment(status: dict[str, Any] | None) -> list[str]:
-    """Render the run's stage states, evidence origins, times, fabric edges and attested engines."""
     if status is None:
         return []
     out = metric_lines(

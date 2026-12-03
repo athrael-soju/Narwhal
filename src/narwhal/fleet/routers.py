@@ -1,5 +1,3 @@
-"""Send requests to the router that controls a fleet."""
-
 from __future__ import annotations
 
 import asyncio
@@ -15,12 +13,10 @@ STATE_PATH = "/narwhal/state"
 
 
 class NoController(httpx.HTTPError):
-    """No router of the pair answered a fleet-state read before an action's read deadline."""
+    pass
 
 
 class RouterClient:
-    """An HTTP client for the router, or the routers of a pair, of one fleet."""
-
     def __init__(
         self,
         urls: Sequence[str],
@@ -39,8 +35,6 @@ class RouterClient:
             raise ValueError(f"a socket reaches no router of the client: {', '.join(unknown)}")
         self._retry_s = retry_s
         self._current = 0
-        # httpx sends a request whose URL starts with the key of a mount through the transport
-        # of that mount. A router with a socket therefore never has its own address connected to.
         mounts: dict[str, httpx.AsyncBaseTransport | None] = {
             _origin(url): httpx.AsyncHTTPTransport(uds=path) for url, path in reached.items()
         }
@@ -49,7 +43,6 @@ class RouterClient:
             transport=transport,
             headers=headers or {},
             mounts=mounts or None,
-            # The workstation's proxy settings do not apply to a fleet's routers.
             trust_env=not mounts,
         )
 
@@ -67,14 +60,9 @@ class RouterClient:
 
     @property
     def url(self) -> str:
-        """Return the router that answered the last read, or the first router before any."""
         return self.urls[self._current]
 
     async def read(self, path: str, deadline: float) -> httpx.Response:
-        """GET `path` from the router that controls the fleet, until `deadline` passes.
-
-        Return the last 503 at the deadline, and raise the last error when every router fails.
-        """
         while True:
             refused: httpx.Response | None = None
             failure: httpx.HTTPError | None = None
@@ -97,11 +85,9 @@ class RouterClient:
             await asyncio.sleep(min(self._retry_s, remaining))
 
     async def get(self, path: str, timeout_s: float) -> httpx.Response:
-        """GET `path` from the router that answered the last read, and from no other router."""
         return await self._client.get(self.url + path, timeout=timeout_s)
 
     async def each(self, path: str, timeout_s: float) -> list[tuple[str, httpx.Response | None]]:
-        """GET `path` from every router, each within `timeout_s`."""
 
         async def one(url: str) -> tuple[str, httpx.Response | None]:
             try:
@@ -112,10 +98,6 @@ class RouterClient:
         return list(await asyncio.gather(*(one(url) for url in self.urls)))
 
     async def act(self, method: str, path: str, deadline: float, **kwargs: Any) -> httpx.Response:
-        """Send one action to the router that controls the fleet, and to no other router.
-
-        Raise `NoController` when no router answers the state read by `deadline`.
-        """
         if len(self.urls) > 1:
             response = await self.read(STATE_PATH, deadline)
             if response.status_code == 503:
@@ -132,7 +114,6 @@ class RouterClient:
 
 
 def _origin(url: str) -> str:
-    """Return the scheme, host and port of `url`, as the key httpx matches a request's URL by."""
     parsed = httpx.URL(url)
     port = f":{parsed.port}" if parsed.port is not None else ""
     host = f"[{parsed.host}]" if ":" in parsed.host else parsed.host
@@ -140,7 +121,6 @@ def _origin(url: str) -> str:
 
 
 def refusal(response: httpx.Response) -> str:
-    """Describe a fleet-state refusal with the message and reason the router gives."""
     try:
         error = response.json()["error"]
         message, reason = error["message"], error.get("reason")

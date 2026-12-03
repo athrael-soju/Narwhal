@@ -1,5 +1,3 @@
-"""Test the release images, chart settings and rollout states of workloads."""
-
 from __future__ import annotations
 
 import copy
@@ -17,12 +15,10 @@ NAMES = ("narwhal", "narwhal-host", "haproxy", "prometheus", "grafana", "grafana
 
 
 def digest_of(name: str) -> str:
-    """Build a fake image digest from `name`."""
     return "sha256:" + hashlib.sha256(name.encode()).hexdigest()
 
 
 def image_entry(name: str) -> dict:
-    """Build a release manifest entry for image `name`."""
     platform = {"manifest": digest_of(name + "m"), "image_id": digest_of(name + "i")}
     found = digest_of(name)
     return {
@@ -33,7 +29,6 @@ def image_entry(name: str) -> dict:
 
 
 def manifest() -> bytes:
-    """Build the release manifest of release 1.2.3."""
     return json.dumps(
         {
             "schema": "narwhal.release-manifest",
@@ -49,7 +44,6 @@ def manifest() -> bytes:
 
 
 def pinned(fleet_document: dict, data: bytes) -> dict:
-    """Pin the stored fleet to the release manifest `data`."""
     found = copy.deepcopy(fleet_document)
     found["metadata"]["uid"] = UID
     sha = hashlib.sha256(data).hexdigest()
@@ -134,7 +128,6 @@ def test_controller_defaults_keep_the_fleets_own_engine_image():
 
 
 def running(name: str = "engine", started: str = "2026-01-01T00:00:00Z") -> dict:
-    """Build the status of a running container."""
     return {
         "name": name,
         "containerID": "containerd://abc",
@@ -155,7 +148,6 @@ def test_container_identity_reads_a_running_container():
 
 
 def statefulset(generation: int = 2, seen: int = 2, **status) -> dict:
-    """Build a StatefulSet with its observed generation and status."""
     return {
         "metadata": {"generation": generation},
         "status": {"observedGeneration": seen, **status},
@@ -163,7 +155,6 @@ def statefulset(generation: int = 2, seen: int = 2, **status) -> dict:
 
 
 def router_pod(revision: str = "r2", ready: str = "True", **metadata) -> dict:
-    """Build a router pod at controller revision `revision`."""
     meta = {"labels": {"controller-revision-hash": revision}, **metadata}
     return {"metadata": meta, "status": {"conditions": [{"type": "Ready", "status": ready}]}}
 
@@ -192,7 +183,6 @@ def test_statefulset_rolled_says_what_the_rollout_waits_for(found, pods, cause):
 
 
 def deployment(**status) -> dict:
-    """Build a Deployment of two replicas with `status`."""
     return {
         "metadata": {"generation": 1},
         "spec": {"replicas": 2},
@@ -224,7 +214,6 @@ def test_deployment_stuck_returns_the_progress_deadline_message():
 
 
 def lease(holder: str, acquired: str = "2026-01-01T00:01:00Z") -> dict:
-    """Build a router Lease held by `holder` since `acquired`."""
     return {"spec": {"holderIdentity": holder, "acquireTime": acquired}}
 
 

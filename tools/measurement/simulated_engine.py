@@ -1,5 +1,3 @@
-"""Serve one simulated engine for router-only benchmarks."""
-
 from __future__ import annotations
 
 import argparse
@@ -18,6 +16,8 @@ from pathlib import Path
 from typing import Any, NamedTuple, Protocol, cast
 
 import httptools
+
+DESCRIPTION = "Serve one simulated engine for router-only benchmarks."
 
 SIMULATED_VERSION = "simulated"
 LATE_TICKS_METRIC = "simulated_engine_late_ticks_total"
@@ -42,7 +42,6 @@ def chunk(frame: bytes) -> bytes:
 
 
 def tokenize(body: Mapping[str, Any]) -> list[int]:
-    """Return one token per prompt character, or the prompt's token IDs."""
     if "messages" in body:
         text = "".join(
             message["content"]
@@ -76,8 +75,6 @@ def _ignore() -> None:
 
 
 class DecodeStream:
-    """Token frames and tail of one decode reply in vLLM completion stream format."""
-
     def __init__(
         self,
         *,
@@ -281,8 +278,6 @@ class SglangWire:
 
 
 class Rooms:
-    """Pair SGLang prefill and decode legs by bootstrap room across in-process engines."""
-
     def __init__(self, bootstrap_timeout_s: float = 30.0) -> None:
         self.bootstrap_timeout_s = bootstrap_timeout_s
         self.waiting: dict[int, asyncio.Future[None]] = {}
@@ -296,7 +291,6 @@ class Rooms:
         arrived = asyncio.get_running_loop().create_future()
         self.waiting[room] = arrived
         try:
-            # Prefill gives up on an absent decode leg; decode waits for its prefill.
             async with asyncio.timeout(self.bootstrap_timeout_s if bounded else None):
                 await arrived
             return True
@@ -308,12 +302,9 @@ class Rooms:
 
 
 class LlamacppWire:
-    """llama-server's routes: text-only tokenize, a chat render, and slot save and restore."""
-
     SLOTS = 4
 
     def __init__(self) -> None:
-        # Slot files live in one directory that every engine shares.
         self.saved: set[str] = set()
         self.directory: Path | None = None
 
@@ -385,8 +376,6 @@ class LlamacppWire:
 
 
 class TrtllmWire:
-    """trtllm-serve's routes."""
-
     REFUSED = ("return_token_ids", "stream_interval", "kv_transfer_params", "min_tokens")
 
     def route(
@@ -482,8 +471,6 @@ class TrtllmWire:
 
 
 class Wire(Protocol):
-    """What one backend's HTTP API adds to the engine every backend simulates."""
-
     def route(
         self, engine: SimulatedEngine, method: str, path: str, body: bytes, query: str = ""
     ) -> Reply | None: ...
@@ -510,8 +497,6 @@ PROTOCOLS: dict[str, Wire] = {
 
 
 class SimulatedEngine:
-    """Answer engine routes and pace decode frames over the active streams."""
-
     def __init__(
         self,
         iid: str,
@@ -734,12 +719,9 @@ class Request(NamedTuple):
 
 
 class EngineProtocol(asyncio.Protocol):
-    """Serve HTTP/1.1 requests on one connection, one at a time."""
-
     def __init__(self, engine: SimulatedEngine) -> None:
         self.engine = engine
         self.parser = httptools.HttpRequestParser(self)
-        # Set by `connection_made`, which asyncio calls before any other callback.
         self.transport: asyncio.Transport = None  # type: ignore[assignment]
         self.requests: deque[Request] = deque()
         self.busy = False
@@ -752,7 +734,6 @@ class EngineProtocol(asyncio.Protocol):
         self._keep_alive = True
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
-        # A stream server hands over a full transport; uvloop's does not subclass asyncio's.
         self.transport = cast(asyncio.Transport, transport)
         self.engine.connections.add(transport)
 
@@ -837,7 +818,7 @@ class EngineProtocol(asyncio.Protocol):
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    options = argparse.ArgumentParser(description=__doc__)
+    options = argparse.ArgumentParser(description=DESCRIPTION)
     options.add_argument("--iid", required=True)
     options.add_argument("--backend", choices=sorted(PROTOCOLS), default="vllm")
     options.add_argument("--host", default="127.0.0.1")

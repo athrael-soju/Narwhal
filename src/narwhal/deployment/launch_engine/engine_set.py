@@ -1,5 +1,3 @@
-"""Turn the Kubernetes launch plans of a fleet's engines into the values of their StatefulSet."""
-
 from __future__ import annotations
 
 import copy
@@ -25,7 +23,6 @@ MODEL_VOLUME = "model"
 SCHEMA = "narwhal.engine-set"
 SCHEMA_VERSION = 1
 ROLE = re.compile(r"engine-([1-9][0-9]*)")
-# Kubelet expansion: `$$` becomes `$`; `$(NAME)` becomes the variable's value, or stays as written.
 LAUNCHER_DEFINITIONS = r"""import hashlib, json, os, re, sys
 EXPANSION = re.compile(r"\$\$|\$\(([A-Za-z_][A-Za-z0-9_]*)\)")
 def expand(value, defined):
@@ -51,7 +48,6 @@ LAUNCHER = (
 
 
 def escape(value: str) -> str:
-    """Keep the kubelet from expanding anything in a value of the template's own."""
     return value.replace("$", "$$")
 
 
@@ -71,7 +67,6 @@ def _load(run: Path) -> tuple[str, dict, dict]:
 
 
 def _service(role: str, plan: dict) -> tuple[str, str]:
-    """Return the headless Service and namespace of the plan's engine URL, <role>.<svc>.<ns>.svc."""
     host = plan["endpoint"].split("://", 1)[-1].split("/", 1)[0].rsplit(":", 1)[0]
     labels = host.split(".")
     if len(labels) < 4 or labels[0] != role or labels[3] != "svc":
@@ -83,7 +78,6 @@ def _service(role: str, plan: dict) -> tuple[str, str]:
 
 
 def _neutral(role: str, spec: dict, configs: dict[str, dict]) -> tuple[dict, dict, dict]:
-    """Split one role's pod spec into the role-neutral template, its spec files and its values."""
     spec = copy.deepcopy(spec)
     files: dict[str, dict] = {}
     extracted: dict[str, Any] = {}
@@ -100,7 +94,6 @@ def _neutral(role: str, spec: dict, configs: dict[str, dict]) -> tuple[dict, dic
             }
             container["env"] = [*linked, role_env()]
             container["command"] = None
-            # `kubernetes_objects.engine_pod` sets the image and the limits where these stand.
             extracted.setdefault("image", set()).add(container["image"])
             container["image"] = None
             if "resources" in container:
@@ -149,7 +142,6 @@ def _one(values: set[str], what: str) -> str:
 
 
 def _projected(sources: list[tuple[str, str, list[str]]]) -> dict:
-    """Return a projected volume that places each ConfigMap's keys under its role's directory."""
     return {
         "defaultMode": 0o444,
         "sources": [
@@ -165,7 +157,6 @@ def _projected(sources: list[tuple[str, str, list[str]]]) -> dict:
 
 
 def spec_map(role: str, data: dict[str, str]) -> str:
-    """Return the name of a role's spec ConfigMap, which follows its content."""
     return f"narwhal-spec-{role}-{json_digest(data)[:12]}"
 
 
@@ -176,10 +167,6 @@ def check(
     narwhal_image: str,
     api_key_secret: Mapping[str, str] | None,
 ) -> None:
-    """Refuse engine values that cannot run in the fleet they are for.
-
-    `api_key_secret` is the fleet's `{"name", "key"}` reference, or None without an engine API key.
-    """
     if values["namespace"] != namespace:
         raise ValueError(
             f"the engine URLs name namespace {values['namespace']}; run the fleet there, "
@@ -208,7 +195,6 @@ def check(
 
 
 def statefulset_values(runs: Sequence[Path]) -> dict:
-    """Return the engine StatefulSet's values for the launch directories of every engine role."""
     loaded = sorted((_load(run) for run in runs), key=lambda item: int(item[0].split("-")[1]))
     roles = [role for role, _, _ in loaded]
     if roles != [f"engine-{n}" for n in range(1, len(roles) + 1)]:
@@ -275,7 +261,6 @@ def statefulset_values(runs: Sequence[Path]) -> dict:
     plan = loaded[0][1]
     gpu_resource = plan["kubernetes"]["gpu_resource"]
     rdma_resource = plan["kubernetes"]["rdma_resource"]
-    # A ucx_tcp engine holds no HCA, and so no RDMA resource.
     limits = {gpu_resource: str(plan["kubernetes"]["gpus"])}
     if rdma_resource is not None:
         limits[rdma_resource] = "1"

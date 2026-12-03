@@ -1,5 +1,3 @@
-"""Fixtures for the serving tests."""
-
 from __future__ import annotations
 
 import asyncio
@@ -24,39 +22,29 @@ from narwhal.types import Role
 MODEL = "test-model"
 TOKEN = "ab" * 32
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
-# The KV handoff descriptor of a vLLM NIXL prefill reply.
 DESCRIPTOR = {"remote_engine_id": "p0-engine", "remote_block_ids": [0, 1]}
 PREFILLED = {"choices": [{"index": 0, "text": "", "kv_transfer_params": DESCRIPTOR}]}
-# A reply that never comes.
 HANG = "hang"
 
-# A reply is `(status, body)`, `None` to close the connection, `HANG`, or an event to await
-# before the default reply. A body list stops sending at a `HANG` part. The default reply is
-# the prefill descriptor for a prefill leg and two tokens for a decode leg.
 Reply = tuple[int, Any] | asyncio.Event | str | None
 
 
 def chunk(text: str, token_id: int, *, chat: bool = False, **fields: Any) -> dict[str, Any]:
-    """Build one streamed chunk that carries a token."""
     choice: dict[str, Any] = {"index": 0, "token_ids": [token_id], **fields}
     choice["delta" if chat else "text"] = {"content": text} if chat else text
     return {"id": "cmpl-1", "choices": [choice]}
 
 
 def sse(*events: Any, done: bool = True) -> bytes:
-    """Build an engine event stream that ends with `[DONE]`."""
     lines = [f"data: {e if isinstance(e, str) else json.dumps(e)}\n\n" for e in events]
     return "".join([*lines, "data: [DONE]\n\n" if done else ""]).encode()
 
 
 def decoded(*texts: str, chat: bool = False) -> tuple[int, bytes]:
-    """Build a decode reply with one token per text."""
     return 200, sse(*(chunk(t, i, chat=chat) for i, t in enumerate(texts)))
 
 
 class Engines:
-    """Answer engine requests with the replies queued for each host."""
-
     def __init__(self) -> None:
         self.queued: dict[str, list[Reply]] = {}
         self.requests: list[tuple[str, str, dict[str, Any]]] = []
@@ -68,11 +56,9 @@ class Engines:
         self.queued.setdefault(host, []).extend(replies)
 
     def legs(self, host: str) -> list[dict[str, Any]]:
-        """Collect the request bodies `host` received."""
         return [body for seen, _, body in self.requests if seen == host]
 
     async def arrived(self, count: int) -> None:
-        """Wait for the engines to receive `count` requests."""
         while len(self.requests) < count:
             self._arrival.clear()
             await self._arrival.wait()
@@ -91,7 +77,6 @@ class Engines:
         return 200, PREFILLED
 
     async def http(self, request: httpx.Request) -> httpx.Response:
-        """Answer an engine control call from the mock transport."""
         host, path = request.url.host, request.url.path
         body = json.loads(request.content) if request.content else {}
         self.requests.append((host, path, body))
@@ -150,8 +135,6 @@ class Engines:
 
 
 class FakeLease:
-    """Hold a router lease that is valid or expired."""
-
     def __init__(self, *, valid: bool) -> None:
         self.holder = "router-a"
         self.epoch = 4
@@ -180,7 +163,6 @@ class FakeLease:
 
 
 def hold(router: Any, state: str) -> None:
-    """Put `router` in the named readiness state."""
     if state == "standby":
         router.standby = True
     elif state == "fenced":
@@ -201,7 +183,6 @@ def hold(router: Any, state: str) -> None:
 
 
 def profile(iid: str) -> Profile:
-    """Build a nominal engine profile with a 10 ms prefill."""
     return Profile(
         iid,
         ttft_a=0.0,
@@ -221,7 +202,6 @@ def profile(iid: str) -> Profile:
 
 @pytest.fixture
 def make_config(tmp_path: Path) -> Callable[..., FleetConfig]:
-    """Build fleet configs and store a profile for each engine."""
 
     def make(
         engines: Iterable[tuple[str, Role]] = (("p0", Role.PREFILL), ("d0", Role.DECODE)),
@@ -247,8 +227,6 @@ def make_config(tmp_path: Path) -> Callable[..., FleetConfig]:
 
 @pytest.fixture(scope="session", autouse=True)
 def warm_router(tmp_path_factory: pytest.TempPathFactory) -> None:
-    """Build one router app before the tests run."""
-    # The first build in a process compiles the route models and takes seconds under load.
     tmp = tmp_path_factory.mktemp("warm")
     cfg = FleetConfig(model=MODEL, engines=[EngineSpec("e0", "http://e0:8000")], slo=SLO(2.0, 0.1))
     create_app(cfg, journal_path=tmp / "journal.jsonl", control_token=TOKEN)
@@ -256,7 +234,6 @@ def warm_router(tmp_path_factory: pytest.TempPathFactory) -> None:
 
 @pytest.fixture
 def engines() -> Engines:
-    """Fake engines for the routers that `build` makes."""
     return Engines()
 
 
@@ -267,8 +244,6 @@ def build(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Callable[..., FastAPI]:
-    """Build router apps that dial the fake engines."""
-    # Loading the CA bundle takes most of an app build. The fake engines use no TLS.
     monkeypatch.delenv("SSL_CERT_FILE", raising=False)
     monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
 
@@ -294,7 +269,6 @@ def build(
 async def connect(
     build: Callable[..., FastAPI], engines: Engines
 ) -> AsyncIterator[Callable[..., Any]]:
-    """Open HTTP clients on router apps and close them after the test."""
     async with contextlib.AsyncExitStack() as stack:
 
         async def connect(app: FastAPI | None = None) -> httpx.AsyncClient:
@@ -312,25 +286,21 @@ async def connect(
 
 @pytest.fixture
 def app(build: Callable[..., FastAPI]) -> FastAPI:
-    """Default router app."""
     return build()
 
 
 @pytest.fixture
 def router(app: FastAPI) -> Any:
-    """Router of the default app."""
     return app.state.router
 
 
 @pytest.fixture
 async def client(connect: Callable[..., Any], app: FastAPI) -> httpx.AsyncClient:
-    """HTTP client on the default app."""
     return await connect(app)
 
 
 @pytest.fixture
 def journal(tmp_path: Path) -> Callable[[], list[dict[str, Any]]]:
-    """Read the request rows of the journal."""
 
     def read() -> list[dict[str, Any]]:
         path = tmp_path / "journal.jsonl"

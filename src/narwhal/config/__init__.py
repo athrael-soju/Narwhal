@@ -1,5 +1,3 @@
-"""Fleet configuration models and their loading, validation, and persistence API."""
-
 from ..scheduling.control import SLO, Thresholds
 from .model import (
     EngineContract,

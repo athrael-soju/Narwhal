@@ -1,9 +1,3 @@
-"""Redraw a fleet's roles, load and latency from its router's state and metrics.
-
-`narwhal dev watch` reads the router of a launched instance. `narwhal fleet watch` reads the
-router that controls a deployed fleet through `follow`.
-"""
-
 from __future__ import annotations
 
 import dataclasses
@@ -73,11 +67,6 @@ def parse(at: float, state: dict[str, Any], metrics: str, router: str = "") -> S
 
 
 def quantile(counts: dict[float, float], fraction: float) -> float | None:
-    """Return the quantile of a cumulative histogram, interpolated inside its bucket.
-
-    Return None when the histogram is empty. A quantile in the unbounded last bucket reports the
-    highest finite bound.
-    """
     bounds = sorted(counts)
     total = counts[bounds[-1]] if bounds else 0.0
     if total <= 0:
@@ -95,10 +84,6 @@ def quantile(counts: dict[float, float], fraction: float) -> float | None:
 
 
 def restarted(old: Sample, new: Sample) -> bool:
-    """Whether another router answered, or the router's counters began again, between samples.
-
-    Each router of a pair counts only what it served, so a takeover starts the figures again.
-    """
     return (
         old.router != new.router
         or any(new.counters.get(name, 0.0) < count for name, count in old.counters.items())
@@ -125,7 +110,6 @@ def _rate(old: Sample | None, new: Sample, name: str) -> float | None:
 
 
 def view(old: Sample | None, new: Sample) -> dict[str, Any]:
-    """Return what one frame shows: `new` against `old`, the oldest sample in the window."""
     state = new.state
     pools = state.get("pools") or {}
     roles = {iid: role for role, members in pools.items() for iid in members}
@@ -170,7 +154,6 @@ def view(old: Sample | None, new: Sample) -> dict[str, Any]:
 
 
 def _decision(state: dict[str, Any]) -> dict[str, Any] | None:
-    """Return the role controller's last decision: its result, the split it weighed and why."""
     decision = (state.get("control") or {}).get("last_decision")
     if not isinstance(decision, dict):
         return None
@@ -185,7 +168,6 @@ def _split(prefill: Any, decode: Any) -> str:
 
 
 def decision_text(decision: dict[str, Any] | None) -> str | None:
-    """One line for the controller's last decision, or None when it has made none."""
     if not decision or not decision.get("result"):
         return None
     target = _split(decision.get("prefill"), decision.get("decode"))
@@ -256,7 +238,6 @@ def render(shown: dict[str, Any], router: str, title: str = "narwhal dev watch")
 
 
 def trend(values: list[float | None]) -> str:
-    """Return one tick per frame between the lowest and highest value shown."""
     read = [value for value in values if value is not None]
     low, high = (min(read), max(read)) if read else (0.0, 0.0)
     middle = TICKS[len(TICKS) // 2 - 1]
@@ -272,8 +253,6 @@ def trend(values: list[float | None]) -> str:
 
 @dataclass(frozen=True)
 class Context:
-    """What the terminal view shows beside a frame."""
-
     instance: Path | None
     router: str
     model: str | None
@@ -282,8 +261,6 @@ class Context:
 
 
 class Tail:
-    """A strip as wide as the layout gives it."""
-
     def __init__(self, cells: list[tuple[str, str]], empty: tuple[str, str]) -> None:
         self.cells = cells
         self.empty = empty
@@ -299,8 +276,6 @@ class Tail:
 
 
 class HistoryHeading:
-    """The role history's heading, naming the seconds its width shows."""
-
     def __init__(self, interval: float) -> None:
         self.interval = interval
 
@@ -317,7 +292,6 @@ def logo() -> Text:
 
 
 def history_cells(roles: list[str | None]) -> list[tuple[str, str]]:
-    """Return one cell per frame in the role colour of the engine."""
     cells = []
     for at, role in enumerate(roles):
         before = roles[at - 1] if at else None
@@ -348,7 +322,6 @@ def panel(
     note: str | None = None,
     title: str = "narwhal dev watch",
 ) -> Panel:
-    """Render the terminal view of one frame."""
     switched = switched or set()
     counts = {role: sum(e["role"] == role for e in shown["engines"]) for role in ROLE_STYLES}
     window = shown.get("window_s")
@@ -493,7 +466,6 @@ def run(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
-    """Return the last frame, redrawing the view along the way."""
     if not (math.isfinite(interval) and interval > 0):
         raise ValueError("--interval must be a positive number")
     config = lifecycle.instance(root)
@@ -527,11 +499,6 @@ def follow(
     title: str = "narwhal dev watch",
     source: Callable[[], str] | None = None,
 ) -> dict:
-    """Return the last frame of the router at `url`, redrawing the view every interval.
-
-    `source` names the router that answered the last fetch, for a fetch that follows the router
-    that controls a pair. With `once`, take two readings one interval apart and draw nothing.
-    """
     interval = context.interval
 
     def read() -> Sample:
@@ -590,7 +557,6 @@ def _live(
     title: str | None = None,
     source: Callable[[], str] | None = None,
 ) -> dict:
-    """Redraw until `frames` are drawn, `stop` returns true or the user interrupts."""
     name = title or "narwhal dev watch"
     title = title or ("narwhal dev demo" if note else "narwhal dev watch")
     window: deque[Sample] = deque()
