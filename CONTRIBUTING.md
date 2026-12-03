@@ -155,6 +155,47 @@ make docs-build
 
 Any documentation warning fails the build.
 
+## Qualification
+
+A change runs the tiers its scope needs.
+
+| Tier | Runs | Tool |
+| --- | --- | --- |
+| Unit and contracts | Every PR | `make check` |
+| Local end to end | PRs that touch `narwhal.deployment` or `narwhal.serving` | A script that drives `narwhal deploy --target local` on the default llama.cpp template |
+| Kubernetes end to end | Nightly and before a milestone PR | `make chart-e2e` |
+| Router performance | Before a milestone PR | `tools/measurement/router_benchmark compare`, with a threshold on its `ratio` |
+| Fleet qualification | Before a milestone PR, and on demand | A tool that runs `narwhal deploy run --trial`, then reads `narwhal deploy status`, `narwhal fleet status`, Prometheus and Grafana |
+
+### Tool choices
+
+The tools were chosen on 2026-12-03 for [#735](https://github.com/athrael-soju/Narwhal/issues/735). A tool needs a release in the 12 months before its adoption.
+
+| Tier | Option | Decision | Reason |
+| --- | --- | --- | --- |
+| Unit and contracts | pytest 9.2.0 | Adopted through [#688](https://github.com/athrael-soju/Narwhal/issues/688) | #688 writes the new suite for pytest and changes `make unit`. This milestone adds no second runner. |
+| | pytest-xdist 3.8.0 | Rejected | Released on 2025-07-01. Its released classifiers stop at Python 3.13, and CI runs 3.11 to 3.15. |
+| Local end to end | A script over `narwhal deploy --target local` | Adopted | `init`, `plan`, `run`, `status`, a request through the router and `down` took 36 s with two CPU engines, 28 s of it downloads. |
+| | A `git diff --name-only` step in `ci.yml` | Adopted | It selects the tier by changed path. The `checks` job already fetches the full history, and a job skipped by `if:` reports success. |
+| | `on.pull_request.paths` | Rejected | It filters the whole `ci` workflow, and a workflow it skips leaves a required check pending. |
+| | dorny/paths-filter 4.0.3 | Rejected | A third-party action to pin and update, in place of one `git diff`. |
+| Kubernetes end to end | `tools/maintenance/chart_e2e.py` | Kept | Its 28 checks cover controller restarts, router failover, forged objects and chart drift on kind. A `schedule` workflow on a GitHub-hosted runner runs it nightly. |
+| | Chainsaw 0.2.15 | Rejected | Released on 2026-05-06, with no commit on its `main` since 2026-09-03. The checks above would stay as script steps. |
+| | kuttl 0.29.0 | Rejected | Its assertions compare object state. The checks above would stay as script steps, behind a second binary. |
+| Router performance | `router_benchmark compare` with a `ratio` threshold | Adopted | It alternates the base and the branch on one host, so the verdict needs no stored baseline. A CI run keeps `comparison.json` as a workflow artifact named by commit. |
+| | github-action-benchmark 1.22.2 | Rejected | It compares with the previous stored result only, its README reports 10 to 20% noise on hosted runners, and its default store needs `contents: write`. |
+| | Bencher 0.6.19 | Rejected | It needs a self-hosted API server or a cloud account, and an API key in CI. Parts of its source carry a subscription licence. |
+| Fleet qualification, load | The capacity trial, `narwhal deploy run --trial` | Adopted | The `trial` stage already fails on a rate that misses its thresholds, reconciles each offer with the router journals and counters, and checks the Prometheus series. |
+| | GuideLLM 0.8.1 | Rejected | It reports SLO attainment in `benchmarks.json`, so a wrapper would compute the verdict. It installs torch and transformers. |
+| | k6 2.4.0 | Rejected | AGPL-3.0. Its core has no SSE support, so time to first token needs a community extension. |
+| | AIPerf 0.14.0 | Rejected | `--goodput` writes `good_request_fraction` to its export and the run still exits 0. It needs a Python below 3.14. |
+| Fleet qualification, assertions | Narwhal's command results, and the Prometheus and Grafana HTTP APIs through `narwhal deploy tunnel` | Adopted | `narwhal deploy status --format json` and `narwhal fleet status --format json` report stage states, live checks, unrecorded containers and membership. |
+| | pytest-testinfra 10.2.2 | Rejected | Released on 2025-03-30. Its README says the project is not actively maintained. |
+| | Goss 0.4.10 | Rejected | It needs its binary on every host and has no SSH transport. |
+| Fleet qualification, runner | One command on a maintainer's workstation | Adopted | The workstation already holds the fleet's SSH access. |
+| | A self-hosted runner behind `workflow_dispatch` | Rejected | The repository is public, and the runner would hold SSH access to the GPU hosts. GitHub's [hardening guide](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners) says self-hosted runners should almost never be used for public repositories. |
+| | Actions Runner Controller 0.15.1 | Rejected | It adds a Kubernetes cluster and a GitHub App, with the same exposure. |
+
 ## Behaviour changes
 
 Add focused tests for serving and recovery changes, and validate process replacement and router failover on a deployed fleet with the [release drills](docs/operate/05-Release-Drills.md).
