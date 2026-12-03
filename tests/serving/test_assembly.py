@@ -1,4 +1,4 @@
-"""Test the assembly of non-streaming responses."""
+"""Test non-streaming response assembly."""
 
 from __future__ import annotations
 

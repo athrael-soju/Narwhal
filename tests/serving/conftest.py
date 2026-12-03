@@ -1,4 +1,4 @@
-"""Build router apps in process and serve them from fake engines."""
+"""Fixtures for the serving tests."""
 
 from __future__ import annotations
 

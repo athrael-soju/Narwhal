@@ -1,4 +1,4 @@
-"""Test the completion refusals before engine dispatch."""
+"""Test completion refusals before engine dispatch."""
 
 from __future__ import annotations
 
