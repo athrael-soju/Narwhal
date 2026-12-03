@@ -49,7 +49,7 @@ Discovery reads these inputs. A name in the form `NARWHAL_<input>` applies to ev
 | `LANGUAGE_MODEL_ONLY` | Unset | vLLM | `true` or `false`. For a multimodal GGUF model, discovery adds `--language-model-only` unless the value is `false`. Fleet-wide only. |
 | `ENGINE_ARGS` | `["--gpu-memory-utilization", "0.9", "--enforce-eager"]` for vLLM, `[]` for the others | All | JSON array that becomes `runtime.extra_args`. |
 | `ENGINE_ENV` | `{}` | All | JSON object of variables that override the environment carried over from the engine image. |
-| `DECODE_CUDA_GRAPH_MEMORY_GB` | None. Required | SGLang | Value of `runtime.decode_cuda_graph_memory_gb`. |
+| `DECODE_CUDA_GRAPH_MEMORY_GB` | None. Required. `narwhal deploy init` writes `2` for SGLang | SGLang | Value of `runtime.decode_cuda_graph_memory_gb`. |
 | `GGUF_PLUGIN_PYTHON_SHA256`, `GGUF_PLUGIN_EXTENSION_SHA256` | None. Required for a GGUF model | vLLM | SHA-256 digests of the GGUF plugin, as 64 hexadecimal digits. |
 | `TRANSFER_TRANSPORT` | `ucx_rdma` when the engines span machines that each have an active HCA port, `ucx_tcp` otherwise | All | KV transfer transport: `ucx_tcp` or `ucx_rdma`. |
 | `TRANSFER_NET_DEVICES` | The fabric interface of the engine for `ucx_tcp`. The HCA and port that discovery finds for `ucx_rdma` | All | Value of `transfer.net_devices`. |
@@ -58,7 +58,7 @@ Discovery reads these inputs. A name in the form `NARWHAL_<input>` applies to ev
 
 The number of IDs in a `GPU_IDS` entry must equal `spec.engines.gpusPerEngine` when the fleet sets that field. The GPUs of one engine must be the same product, and the engines of a host must not share a GPU.
 
-Discovery adds some engine arguments by itself. It adds the flag that trusts remote code when the model or tokenizer configuration names custom code. For a GGUF model on vLLM it adds `--load-format gguf` and `--hf-config-path /model`. For SGLang 0.5.23 and later it adds `--decode-attention-backend flashinfer`.
+Discovery adds some engine arguments by itself. It adds the flag that trusts remote code when the model or tokenizer configuration names custom code. For a GGUF model on vLLM it adds `--load-format gguf` and `--hf-config-path /model`. For SGLang 0.5.23 and later it adds `--decode-attention-backend flashinfer`. For a model with convolution or state-space layers, vLLM gets `VLLM_SSM_CONV_STATE_LAYOUT=DS` in `runtime.environment`. On SGLang before 0.5.23, the same model gets `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule` unless prefix caching is off.
 
 The fleet refuses an entry in these cases:
 
@@ -144,7 +144,7 @@ These fields are common to the three backends:
 | `environment` | Object of names and string values | Environment variables of the engine process. |
 | `extra_args` | Array of strings | More engine arguments, from the allowed options of the backend. |
 
-`extra_args` must not hold a flag that one of the settings above sets. A name in `environment` must start with one of the prefixes of the backend or be `LD_LIBRARY_PATH` or `PYTHONPATH`. It must not be a variable that the launcher owns, and it must not contain `PASSWORD`, `TOKEN`, `SECRET`, `API_KEY` or `SSH`.
+`extra_args` must not hold a flag that one of the settings above sets. A name in `environment` consists of upper-case letters, digits and underscores, and each value fits on one line. The name must start with one of the prefixes of the backend or be `LD_LIBRARY_PATH` or `PYTHONPATH`. It must not be a variable that the launcher owns, and it must not contain `PASSWORD`, `TOKEN`, `SECRET`, `API_KEY` or `SSH`.
 
 The launcher owns these variables for every backend and refuses them in `environment`: `CUDA_VISIBLE_DEVICES`, `UCX_NET_DEVICES`, `UCX_TLS`, `UCX_SHM_DEVICES` and `UCX_TCP_PORT_RANGE`. The vLLM launcher also owns `ROCR_VISIBLE_DEVICES`.
 
@@ -233,5 +233,7 @@ A TensorRT-LLM engine takes a model directory. A model file is refused.
 | `environment` | The variable that `gpu_visibility_env` names, set to the `gpu_ids` joined by commas, and `UCX_NET_DEVICES`. |
 
 On SSH hosts, CUDA engines of one host whose `gpu_tls` is `cuda` each see the GPUs of the others in `CUDA_VISIBLE_DEVICES`, after their own. An engine with `shared_device` is the exception.
+
+When every engine of an SSH fleet runs on one host with `gpu_tls` `cuda`, without `shared_device`, and lists the GPUs of the others in `nvlink_peers`, SGLang engines also get `MOONCAKE_PROTOCOL=nvlink_intra`, `SGLANG_MOONCAKE_CUSTOM_MEM_POOL=INTRA_NODE_NVLINK` and `MC_INTRANODE_NVLINK=1` in `environment`. The engines get none of these variables when `runtime.environment` of an engine sets one of them.
 
 For the other variables that `narwhal-engine` reads, see [Environment variables](environment.md#engine-role-environment).

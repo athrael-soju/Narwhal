@@ -28,7 +28,7 @@ This page lists the environment variables that the Narwhal commands and processe
 
 Each duration is a finite number above zero.
 
-For the SSH and Kubernetes targets, `narwhal deploy` drops every other `NARWHAL_` variable of the shell from the environment of its stages and takes the values from the fleet file. It keeps `NARWHAL_KUBECTL`, `NARWHAL_KUBERNETES_CONTEXT`, `NARWHAL_KUBERNETES_STATE_CLAIM`, `NARWHAL_STAGE_CLEANUP_GRACE_SECONDS` and `NARWHAL_STAGE_KILL_GRACE_SECONDS`.
+For the SSH and Kubernetes targets, `narwhal deploy` drops every other `NARWHAL_` variable of the shell from the environment of its stages and takes the values from the fleet file. It keeps `NARWHAL_KUBECTL`, `NARWHAL_KUBERNETES_CONTEXT`, `NARWHAL_KUBERNETES_STATE_CLAIM`, `NARWHAL_STAGE_CLEANUP_GRACE_SECONDS`, `NARWHAL_STAGE_KILL_GRACE_SECONDS` and every variable whose name starts with `NARWHAL_TRIAL_`.
 
 ### Variables that a setting names
 
@@ -74,7 +74,7 @@ The command sets `NARWHAL_PROMETHEUS_URL`, `NARWHAL_GRAFANA_URL`, `NARWHAL_GRAFA
 | `NARWHAL_KV_SIDE_CHANNEL_PORT` | Yes | TCP port of the KV side channel. The three ports are distinct. |
 | `NARWHAL_UCX_TCP_PORT_RANGE` | Yes | Value of `UCX_TCP_PORT_RANGE` of the engine. |
 | `NARWHAL_NODE_<n>_URL` | Yes | Engine URL. It is an `http` URL whose port is `NARWHAL_ENGINE_PORT`. |
-| `NARWHAL_NODE_<n>_IP` | Container and native plans | Address of the engine on the transfer fabric. |
+| `NARWHAL_NODE_<n>_IP` | `inspect-host`, container and native plans | Address of the engine on the transfer fabric. `inspect-host` requires an IP address. |
 | `NARWHAL_NODE_<n>_ATTESTATION_URL` | `inspect-host` and Kubernetes plans | URL of the attestation route of the sidecar. A Kubernetes plan requires the path `/v1/attestation` and the port `NARWHAL_ATTEST_PORT`. |
 | `NARWHAL_MODEL_DIR` | Yes | Model directory. |
 | `NARWHAL_MODEL_CONFIG_SHA256` | Yes | SHA-256 of `config.json` in the model directory. |
@@ -86,6 +86,8 @@ The command sets `NARWHAL_PROMETHEUS_URL`, `NARWHAL_GRAFANA_URL`, `NARWHAL_GRAFA
 | `NARWHAL_ENGINE_API_KEY` | No | Engine API key. A Kubernetes plan refuses it and takes the key from the Secret that `NARWHAL_KUBERNETES_API_KEY_SECRET` names. |
 | `NARWHAL_CACHE_CAPTURE_HOOK`, `NARWHAL_CACHE_CAPTURE_HOOK_SHA256` | vLLM and TensorRT-LLM | Path and SHA-256 of the cache capture hook. |
 | `NARWHAL_FABRIC_INTERFACE`, `NARWHAL_RUN_DIR` | `inspect-host` | Fabric interface and run directory that the inspection checks. |
+
+For an SGLang engine, `narwhal deploy` also sets `NARWHAL_TRANSFER_MEASURE_TOOL` and `NARWHAL_TRANSFER_MEASURE_SHA256`, the path and SHA-256 of the transfer measurement tool. The `transfer-measure` stage checks the digest before it runs the tool, and the tool reads the engine API key from `NARWHAL_ENGINE_API_KEY`.
 
 `narwhal-engine prepare --backend kubernetes` also reads these variables:
 
@@ -148,7 +150,7 @@ The command sets `NARWHAL_PROMETHEUS_URL`, `NARWHAL_GRAFANA_URL`, `NARWHAL_GRAFA
 | `NARWHAL_STAGE_<STAGE>_TIMEOUT_SECONDS` | `spec.timeouts.stages.<stage>` |
 | A launch input, such as `NARWHAL_ENGINE_BACKEND` or `NARWHAL_NODE_<n>_GPU_IDS` | The `spec.engines.launch` entry of that name |
 
-When the fleet sets no port for an engine, the SSH target gives engine `<n>` the engine port `8000 + n`, the attestation port `9000 + n`, the side channel port `5600 + n` and a UCX TCP port range of 100 ports that starts at `20000 + 100 × (n - 1)`.
+When the fleet sets no port for an engine, `narwhal deploy` gives engine `<n>` the engine port `8000 + n`, the attestation port `9000 + n`, the side channel port `5600 + n` and a UCX TCP port range of 100 ports that starts at `20000 + 100 × (n - 1)`.
 
 ### SSH target
 
@@ -165,6 +167,8 @@ When the fleet sets no port for an engine, the SSH target gives engine `<n>` the
 | `NARWHAL_WITNESS_URL` | The address of `spec.ssh.lease.witnessHost`, at port 8470 |
 | `NARWHAL_NODE_<n>_SSH_PASSWORD`, `NARWHAL_ROUTER_SSH_PASSWORD`, `NARWHAL_STANDBY_ROUTER_SSH_PASSWORD`, `NARWHAL_LOAD_BALANCER_SSH_PASSWORD` | `sshPasswords.<host>` in the secrets file |
 | `NARWHAL_MODEL_DIR`, `NARWHAL_NODE_<n>_MODEL_DIR` | `spec.ssh.modelDir`, `spec.ssh.engines[engine=<n>].modelDir` |
+| `NARWHAL_NODE_<n>_MODEL_PATH` | `spec.engines.model.file`, below `spec.ssh.engines[engine=<n>].modelDir` when that differs from `spec.ssh.modelDir` |
+| `NARWHAL_MODEL_SOURCE_TOKEN_ENV`, `FLEET_MODEL_TOKEN` | `modelToken` in the secrets file. `NARWHAL_MODEL_SOURCE_TOKEN_ENV` holds the name `FLEET_MODEL_TOKEN`, and `FLEET_MODEL_TOKEN` holds the token |
 | `NARWHAL_RUN_DIR`, `NARWHAL_NODE_<n>_RUN_DIR` | `spec.ssh.runDir`, `spec.ssh.engines[engine=<n>].runDir` |
 | `NARWHAL_NODE_<n>_IP` | `spec.ssh.engines[engine=<n>].address` |
 | `NARWHAL_NODE_<n>_URL` | `spec.ssh.engines[engine=<n>].url` |
@@ -188,6 +192,7 @@ When the fleet sets no port for an engine, the SSH target gives engine `<n>` the
 | --- | --- |
 | `NARWHAL_KUBERNETES_NAMESPACE` | `metadata.namespace` |
 | `NARWHAL_KUBERNETES_FLEET_UID` | `metadata.uid` |
+| `NARWHAL_KUBERNETES_STATE_CLAIM` | No fleet field. The workstation variable of the same name, or `narwhal-state` |
 | `NARWHAL_NODE_<n>_KUBERNETES_NODE` | `spec.engines.nodes[<n-1>].node` |
 | `NARWHAL_KUBERNETES_NODE_COUNT` | `spec.engines.nodeCount` |
 | `NARWHAL_KUBERNETES_NODE_SELECTOR` | `spec.engines.nodeSelector` |
@@ -216,6 +221,8 @@ Narwhal sets these variables in the containers, pods and engine processes that i
 | `NARWHAL_POD_NAME` | Sidecar, router and controller pods | Pod name, from `metadata.name`. |
 | `NARWHAL_POD_UID`, `NARWHAL_NODE_NAME` | Engine and sidecar pods | Pod UID and node name, from `metadata.uid` and `spec.nodeName`. |
 | `NARWHAL_ROUTERS_DOMAIN` | Router pods | DNS domain under which a router finds its peer. |
+| `NARWHAL_ROLE` | Engine pod containers | Engine role, from `metadata.name`. The container launcher checks its launch file against the SHA-256 pinned for this role. |
+| `NARWHAL_EXPORT_ATTEMPTS`, `NARWHAL_EXPORT_AFTER`, `NARWHAL_EXPORT_CAPPED`, `NARWHAL_EXPORT_BYTES` | The Job that exports run files from the state volume | Attempts to export, the cursor to continue after, whether the export is capped (`1`) and the byte budget of the export log. |
 | `NARWHAL_ENGINE_KEY` | Sidecar pods | Engine API key, from the Secret that `spec.engines.apiKeySecret` names. |
 | `NARWHAL_MODEL_TOKEN` | The Job that stages the checkpoint in the model volume | Token of the checkpoint source. |
 | `NARWHAL_GATE_KEEP` | Gate Jobs | Directory in which the gate keeps the files that it returns. |
@@ -231,3 +238,4 @@ Narwhal sets these variables in the containers, pods and engine processes that i
 | `KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT` | Narwhal processes in a pod | Address of the Kubernetes API server. |
 | `LD_LIBRARY_PATH` | `narwhal deploy --target local` with a llama.cpp template | Library search path. The command puts the directory of the server binary in front of it. |
 | `PATH`, `HOME`, `TERM`, `SSH_AUTH_SOCK`, `XDG_RUNTIME_DIR` | `narwhal deploy` on SSH hosts | The only variables of the shell that the SSH client receives. |
+| Every variable whose name contains `KEY`, `TOKEN`, `PASSWORD`, `PASSWD`, `SECRET`, `CREDENTIAL` or `AUTHORIZATION`, in any case | `narwhal diagnostics collect` and every command with `--format json` | Value that the command redacts from the diagnostic bundle or the command result. |

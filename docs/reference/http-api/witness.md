@@ -6,7 +6,7 @@ description: The lease, health and metrics routes of narwhal-witness, with the s
 
 `narwhal-witness` serves six routes: `GET /lease`, `POST /lease/acquire`, `POST /lease/renew`, `POST /lease/release`, `GET /health` and `GET /metrics`. The routers of a pair call the four lease routes to elect the primary. For how the routers use the lease, see [Router lease and failover](../../concepts/router-failover.md). For the options of the command, see [`narwhal-witness`](../cli/narwhal-witness.md).
 
-The witness listens on `127.0.0.1` and port `8470` unless `--host` and `--port` say otherwise. It answers over plain HTTP/1.1 and closes a connection that stays idle for 5 seconds. Every answer carries `Cache-Control: no-store`. A request for any other route or method returns HTTP 404 with `{"error": "no such route"}`.
+The witness listens on `127.0.0.1` and port `8470` unless `--host` and `--port` say otherwise. It answers over plain HTTP/1.1 and closes a connection that stays idle for 5 seconds. Every answer to a `GET` or `POST` request carries `Cache-Control: no-store`. A `GET` or `POST` request for any other path returns HTTP 404 with `{"error": "no such route"}`. The witness answers any other method with HTTP 501.
 
 ## Request signature
 
@@ -44,7 +44,7 @@ The witness refuses a request with HTTP 401 and an `error` field in each of thes
 | The nonce was used before | `the request repeats a nonce: a replay` |
 | The witness holds 65,536 nonces that have not expired | `the witness holds too many recent nonces` |
 
-The refusal of a request signed before the witness started also carries `started_at`, the Unix time at which the witness started. The router signs the request again with that time and sends it once more.
+The refusal of a request signed before the witness started also carries `started_at`, the Unix time at which the witness started. The router signs the request again with a time no earlier than `started_at` and sends it once more. It gives up when `started_at` is more than 30 seconds ahead of its own clock.
 
 The witness keeps each nonce for 30 seconds after the time of its request.
 
@@ -69,7 +69,7 @@ The lease routes answer HTTP 200 and HTTP 409 with these fields. An HTTP 409 ans
 | --- | --- | --- |
 | `epoch` | integer | Epoch of the lease, its fencing token. `0` before the first grant. |
 | `holder` | string | Holder name of the latest grant. Empty before the first grant. |
-| `router` | string | Router ID in the holder name: the text before its last colon. |
+| `router` | string | Router ID in the holder name: the text before its last colon, or the whole name when it holds no colon. |
 | `ttl_s` | number | TTL of the lease in seconds. |
 | `remaining_s` | number | Seconds until the lease expires. Zero or negative for an expired or released lease, and `0.0` before the first grant. |
 | `hold_s` | number | Seconds for which the witness still grants no lease after a start without its state file. |
@@ -81,12 +81,12 @@ A witness that starts without its state file grants no lease for `--max-ttl` sec
 | Status | Routes | Meaning |
 | :---: | --- | --- |
 | 200 | All | The witness granted the operation or answered the read. |
-| 400 | `acquire`, `renew`, `release` | The body is not a JSON object, or a field is missing or invalid. The answer holds only `error`. |
+| 400 | `acquire`, `renew`, `release` | The body is not a JSON object, or a field is missing or invalid. The answer holds only `error`, which is `send a JSON object` for a body that is not a JSON object. |
 | 401 | Lease routes | The request failed authentication. |
 | 404 | Any other route | `{"error": "no such route"}` |
 | 409 | `acquire`, `renew`, `release` | The witness refused the operation. The answer holds the lease fields and `error`. |
 | 413 | Lease routes | The `Content-Length` is not a number from 0 to 4096. The answer is `{"error": "body too long"}`, it carries no signature, and the witness closes the connection. |
-| 503 | `acquire`, `release` | The witness could not write its state file. The answer holds only `error`. |
+| 503 | `acquire`, `release` | The witness could not write its state file. The answer holds only `error`: `cannot write witness state <path>: <reason>`. |
 
 ## `GET /lease`
 
@@ -121,7 +121,7 @@ Grants the lease to a holder when the lease is free, released or expired, or whe
 }
 ```
 
-A new grant takes the epoch that is one above the larger of the stored epoch and `after_epoch`. The witness writes the grant to its state file before it answers. A holder whose lease is unexpired keeps its epoch, and the lease expires `ttl_s` seconds after the request.
+A new grant takes the epoch that is one above the larger of the stored epoch and `after_epoch`. A holder whose lease is unexpired keeps its epoch, and the lease expires `ttl_s` seconds after the request. The witness writes the grant to its state file before it answers, except when the holder of an unexpired lease acquires it again with the same `ttl_s`.
 
 | Outcome | Status | `error` |
 | --- | :---: | --- |
@@ -149,7 +149,7 @@ The refusal of a second holder has this body:
 
 ## `POST /lease/renew`
 
-Extends the unexpired lease of its holder to `ttl_s` seconds after the request. The epoch stays the same.
+Extends the unexpired lease of its holder to `ttl_s` seconds after the request. The epoch stays the same. The witness does not write a renewal to its state file.
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
