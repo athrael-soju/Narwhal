@@ -18,15 +18,16 @@ from .plan import load
 from .probe import RECORD, probe, responses, summary
 
 DESCRIPTIONS = {
-    "inspect-host": "Check this engine host against the launch record that "
-    "NARWHAL_ENGINE_LAUNCH_CONFIG names and write host-inspection.json. The checks cover the "
-    "GPUs, engine user, model files, run directory, fabric interface, planned ports and device "
-    "permissions, and the engine image with the container backend. Run it before prepare.",
+    "inspect-host": "Check this engine host against the launch record in "
+    "NARWHAL_ENGINE_LAUNCH_CONFIG and write host-inspection.json. The checks "
+    "cover the GPUs, engine user, model files, run directory, fabric interface, "
+    "planned ports and device permissions, and the engine image with the "
+    "container backend. Run it before prepare.",
     "probe": "Check the live engine of a checked plan over HTTP and write the responses and "
     "probe.json. The checks cover health, version and served model, and for some engine "
     "backends the process start time and one completion. Applies to container and native plans.",
 }
-OUT_HELP = "directory for the evidence files, created when absent. It must not hold them already"
+OUT_HELP = "directory for the evidence files, created when absent. It must not contain them already"
 
 
 def add_arguments(public: dict[str, argparse.ArgumentParser]) -> None:

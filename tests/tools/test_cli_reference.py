@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from tools.maintenance import cli_reference
+from tools.maintenance.check_links import anchors, prose
 from tools.maintenance.cli_reference import Command, Page, Row, load, render, sections
 from tools.maintenance.cli_reference_pages import command_page
 
@@ -387,6 +389,12 @@ def test_root_help_lists_each_installed_command_with_its_first_sentence():
     assert list(purposes) == list(INSTALLED)
     for name, purpose in purposes.items():
         assert (parsers[name].description or "").startswith(purpose + "."), name
+
+
+@pytest.mark.parametrize("page", cli_reference.PAGES, ids=lambda page: Path(page.path).stem)
+def test_every_link_within_a_page_names_one_of_its_headings(page):
+    text = prose(render(page, load(page)))
+    assert set(re.findall(r"\]\(#([^)]+)\)", text)) <= anchors(text)
 
 
 @pytest.mark.parametrize("page", cli_reference.PAGES, ids=lambda page: page.path)

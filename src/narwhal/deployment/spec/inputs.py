@@ -248,4 +248,6 @@ def node_number(role: str) -> int:
 def recovery_url(page: str) -> str:
     """Documentation URL of a recovery page."""
     path, _, anchor = page.partition("#")
-    return DOCS + path.removesuffix(".md") + "/" + (f"#{anchor}" if anchor else "")
+    directory, _, name = path.removesuffix(".md").rpartition("/")
+    served = directory if name == "index" else f"{directory}/{name}".lstrip("/")
+    return DOCS + (f"{served}/" if served else "") + (f"#{anchor}" if anchor else "")

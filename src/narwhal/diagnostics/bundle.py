@@ -418,9 +418,9 @@ def add_commands(commands: Any) -> None:
     selection.add_argument(
         "--instance",
         type=Path,
-        help="run directory of a local fleet, such as runs/dev. The bundle takes its "
-        "instance.json, lifecycle.json and fleet.json, and the files of the run that "
-        "lifecycle.json names",
+        help="run directory of a local fleet, such as runs/dev. The bundle includes its "
+        "instance.json, lifecycle.json and fleet.json, and the files of the run in "
+        "lifecycle.json",
     )
     selection.add_argument(
         "--run",

@@ -5,7 +5,33 @@ description: "Every subcommand and option of narwhal deploy, with types, default
 
 # `narwhal deploy`
 
-`narwhal deploy` deploys a fleet to SSH hosts, a Kubernetes cluster or this workstation, with 12 subcommands: `init`, `plan`, `run`, `status`, `down`, `discover`, `access`, `transfer-measure`, `cache-groups`, `fabric`, `shell` and `tunnel`. This page is the option reference. For the tasks, see [Deploying to SSH hosts](../../deploy/ssh.md), [Deploying to Kubernetes](../../deploy/kubernetes.md) and [Running a local fleet](../../deploy/local.md).
+`narwhal deploy` deploys a fleet to SSH hosts, a Kubernetes cluster or this workstation. A deployment to SSH hosts runs four subcommands in order:
+
+```bash
+narwhal deploy init \
+  --hosts deploy@host-a,deploy@host-b \
+  --known-hosts ssh.known_hosts \
+  --model /srv/models/served-model
+narwhal deploy plan
+narwhal deploy run
+narwhal deploy status
+```
+
+`init` writes the fleet file `narwhal-fleet.yaml`. `plan` checks the inputs and prints whether `run` would run or skip each stage. `run` runs the stages. `status` prints the state of each stage and whether each started process still runs. `down` stops what the run started. `--target` selects the target of each of these subcommands, and the default is `ssh`.
+
+The remaining subcommands apply to SSH hosts only:
+
+| Subcommand | Purpose |
+| --- | --- |
+| [`access`](#narwhal-deploy-access) | Log in once to each host with its pinned host key. |
+| [`cache-groups`](#narwhal-deploy-cache-groups) | Group the engine roles into cache-equivalence groups. |
+| [`discover`](#narwhal-deploy-discover) | Inspect the GPUs, the engine image and the checkpoint of every host. |
+| [`fabric`](#narwhal-deploy-fabric) | Size the KV budget of each cache group and qualify the edges between engine hosts. |
+| [`shell`](#narwhal-deploy-shell) | Open an interactive shell on the host of a role. |
+| [`transfer-measure`](#narwhal-deploy-transfer-measure) | Measure the KV handoffs of the engines whose backend sizes its fabric budget from them. |
+| [`tunnel`](#narwhal-deploy-tunnel) | Forward loopback ports of the workstation to the host of a role. |
+
+For the tasks, see [Deploying to SSH hosts](../../deploy/ssh.md), [Deploying to Kubernetes](../../deploy/kubernetes.md) and [Running a local fleet](../../deploy/local.md).
 
 ## `narwhal deploy init`
 
@@ -32,16 +58,16 @@ narwhal deploy init [-h] [--format {text,json}] [--target {ssh,local}] [--out OU
 | `--skip-signature-check` | flag | | Write the fleet file from the `--release-manifest` file without a check of its signature and print a note. Applies with `--target ssh`. |
 | `--name` | string | first-fleet | Name of the fleet, written as spec.ssh.monitoring.fleetName. It is the fleet label of the metric series and the name of the run directory. Applies with `--target ssh`. |
 | `--router-pair` | flag | | Run a standby router on the second host, and HAProxy and the witness that grants the lease of the pair on the third. Needs three or more hosts. Applies with `--target ssh`. |
-| `--model-token-env` | string | | Environment variable on this workstation that holds the token of a private hf:// or s3:// source. init fetches with the token and writes it to the secrets file as modelToken. Applies with `--target ssh`. |
-| `--gpus-per-engine` | integer | discover derives two engines on one host, or one engine on each of several hosts | Number of GPUs of each engine. Each host runs as many engines as its GPUs hold, and N must divide the GPU count of each host. init names each engine in spec.engines.nodes. Applies with `--target ssh`. |
-| `--interface` | string | the interface of the default route | Network interface that every host serves on, written as spec.engines.fabricInterface. The routers, HAProxy, the engines and their sidecars take its address on their host. Each host must hold one address on it. Over ucx_tcp, init writes no fabricInterface for a bridge. Applies with `--target ssh`. |
+| `--model-token-env` | string | | Environment variable on this workstation that contains the token of a private hf:// or s3:// source. init fetches with the token and writes it to the secrets file as modelToken. Applies with `--target ssh`. |
+| `--gpus-per-engine` | integer | discover derives two engines on one host, or one engine on each of several hosts | Number of GPUs of each engine. Each host runs as many engines as its GPUs allow, and N must divide the GPU count of each host. init lists each engine in spec.engines.nodes. Applies with `--target ssh`. |
+| `--interface` | string | the interface of the default route | Network interface that every host serves on, written as spec.engines.fabricInterface. The routers, HAProxy, the engines and their sidecars take its address on their host. Each host must have one address on it. Over ucx_tcp, init writes no fabricInterface for a bridge. Applies with `--target ssh`. |
 | `--run` | path | runs/dev | Run directory that receives fleet.yaml and the downloads. Applies with `--target local`. |
 | `--template` | string | direct-ernie45-03b-v1.json | File name of an installed dev template, or the path of a template file. Applies with `--target local`. |
 | `--engine-count` | integer | the template's count | Number of engines, from 2 to 8, written as spec.local.engineCount. Applies with `--target local`. |
 | `--port-base` | integer | the template's port, 18000 in the installed templates | TCP port of the router, written as spec.local.portBase. Applies with `--target local`. |
 | `--accelerator` | string | auto | Engine build to download: auto, none for the CPU, or a build that the template pins. Applies with `--target local` and a template whose engines start directly. |
 | `--hosts` | string, repeatable | | SSH destination of each engine host, such as deploy@host-a. Repeat the option or separate the hosts with commas. Applies with `--target ssh`. |
-| `--known-hosts` | string | | Known-hosts file that holds the key of each host, written as spec.ssh.knownHosts. Applies with `--target ssh`. |
+| `--known-hosts` | string | | Known-hosts file with the key of each host, written as spec.ssh.knownHosts. Applies with `--target ssh`. |
 | `--jump` | string | | Jump host through which to reach the hosts, written as spec.ssh.jump. Applies with `--target ssh`. |
 | `--model` | string | | Checkpoint directory at one absolute path on every engine host, or the hf://OWNER/NAME or s3://BUCKET/PREFIX source to fetch. With `--target local`, the GGUF file or checkpoint directory that matches the checksums of the template, written as spec.local.model. |
 | `--engine-key` | flag | | Generate an engine API key in the secrets file. Applies with `--target ssh`. |
@@ -51,19 +77,19 @@ narwhal deploy init [-h] [--format {text,json}] [--target {ssh,local}] [--out OU
 With `--target ssh`:
 
 - `init` needs `--hosts`, `--known-hosts` and `--model`, and rejects `--run`, `--template`, `--engine-count`, `--port-base` and `--accelerator`.
-- `--known-hosts` names an existing file.
+- `--known-hosts` is an existing file.
 - `--out` and its secrets file must not exist, and their directory must exist.
-- `--name` holds lowercase letters, digits, `.`, `_` or `-`, starts with a letter or digit and has at most 63 characters.
+- `--name` contains lowercase letters, digits, `.`, `_` or `-`, starts with a letter or digit and has at most 63 characters.
 - `--router-pair` needs three or more hosts.
 - `--skip-signature-check` needs `--release-manifest`.
-- The variable that `--model-token-env` names is set and not empty.
+- The variable in `--model-token-env` is set and not empty.
 - `--gpus-per-engine` is at least 1.
 
 With `--target local`:
 
 - `init` takes `--run`, `--template`, `--engine-count`, `--port-base`, `--accelerator` and `--model`, ignores `--name` and rejects every other option except `--format`.
 - `--engine-count` is from 2 to 8, and `--port-base` is from 1 to 65535.
-- When the run directory already holds a fleet file, `init` keeps the file if its `spec.local` equals the options, and rejects the options otherwise.
+- When the run directory already has a fleet file, `init` keeps the file if its `spec.local` equals the options, and rejects the options otherwise.
 
 ## `narwhal deploy plan`
 
@@ -80,7 +106,7 @@ narwhal deploy plan [-h] [--format {text,json}] [--fleet FILE] [--run RUN]
 | --- | --- | --- | --- |
 | `--format` | `text` or `json` | `text` | Output format. json prints one command result document on stdout and all other output on stderr. |
 | `--fleet` | path | narwhal-fleet.yaml, or fleet.yaml in the run directory with `--target local` | Fleet file, a NarwhalFleet manifest in YAML. |
-| `--run` | path | .narwhal/runs/NAME, where NAME is spec.ssh.monitoring.fleetName on SSH hosts or metadata.namespace with `--target kubernetes`, and runs/dev with `--target local` | Run directory that holds the run record. run creates it. |
+| `--run` | path | .narwhal/runs/NAME, where NAME is spec.ssh.monitoring.fleetName on SSH hosts or metadata.namespace with `--target kubernetes`, and runs/dev with `--target local` | Run directory for the run record. run creates it. |
 | `--target` | `ssh`, `kubernetes` or `local` | `ssh` | Target of the fleet: ssh for SSH hosts, kubernetes for a Kubernetes cluster, local for this workstation with a dev template. |
 | `--model` | string | on SSH hosts, the config.json of the fetched checkpoint or the one on the first engine host | Model directory, or its config.json, on the workstation. plan estimates from it whether the first-token budget fits slo.ttft_s. |
 | `--release` | string | spec.release.version | Narwhal release whose manifest to read from its GitHub release over HTTPS. It must equal spec.release.version. |
@@ -98,12 +124,12 @@ narwhal deploy plan [-h] [--format {text,json}] [--fleet FILE] [--run RUN]
 - `--skip-signature-check` needs `--release-manifest`.
 - `--until trial` needs `--trial`.
 - `--concurrency` is at least 1.
-- With `--target ssh`, `--reuse-from` names a directory other than the run directory, owned by the user, with no access for other users.
+- With `--target ssh`, `--reuse-from` is a directory other than the run directory, owned by the user, with no access for other users.
 - With `--target local`, `plan` rejects `--model`, `--release`, `--release-manifest`, `--skip-signature-check`, `--until`, `--trial`, `--concurrency` and `--reuse-from`.
 
 ## `narwhal deploy run`
 
-Deploy the fleet of a fleet file by running each stage whose recorded result no longer holds.
+Deploy the fleet of a fleet file by running each stage whose recorded result is no longer current.
 
 ```text
 narwhal deploy run [-h] [--format {text,json}] [--fleet FILE] [--run RUN]
@@ -120,11 +146,11 @@ narwhal deploy run [-h] [--format {text,json}] [--fleet FILE] [--run RUN]
 | --- | --- | --- | --- |
 | `--format` | `text` or `json` | `text` | Output format. json prints one command result document on stdout and all other output on stderr. |
 | `--fleet` | path | narwhal-fleet.yaml, or fleet.yaml in the run directory with `--target local` | Fleet file, a NarwhalFleet manifest in YAML. |
-| `--run` | path | .narwhal/runs/NAME, where NAME is spec.ssh.monitoring.fleetName on SSH hosts or metadata.namespace with `--target kubernetes`, and runs/dev with `--target local` | Run directory that holds the run record. run creates it. |
+| `--run` | path | .narwhal/runs/NAME, where NAME is spec.ssh.monitoring.fleetName on SSH hosts or metadata.namespace with `--target kubernetes`, and runs/dev with `--target local` | Run directory for the run record. run creates it. |
 | `--target` | `ssh`, `kubernetes` or `local` | `ssh` | Target of the fleet: ssh for SSH hosts, kubernetes for a Kubernetes cluster, local for this workstation with a dev template. |
 | `--alongside` | flag | | Start this fleet while another local fleet is up. Applies with `--target local`. |
 | `--hosts` | string, repeatable | | SSH destination of each engine host, such as deploy@host-a. Repeat the option or separate the hosts with commas. |
-| `--known-hosts` | string | | Known-hosts file that holds the key of each host. |
+| `--known-hosts` | string | | Known-hosts file with the key of each host. |
 | `--jump` | string | | Jump host through which to reach the hosts. |
 | `--model` | string | | Checkpoint directory at one absolute path on every engine host, or the hf://OWNER/NAME or s3://BUCKET/PREFIX source to fetch. |
 | `--engine-key` | flag | | Generate an engine API key in the secrets file. |
@@ -132,9 +158,9 @@ narwhal deploy run [-h] [--format {text,json}] [--fleet FILE] [--run RUN]
 | `--transport` | `ucx_tcp` or `ucx_rdma` | discover derives it from the hosts | Transport of the KV handoff. |
 | `--name` | string | first-fleet | Name of the fleet and of its run directory. |
 | `--router-pair` | flag | | Run a standby router on the second host, and HAProxy and the witness that grants the lease of the pair on the third. Needs three or more hosts. |
-| `--model-token-env` | string | | Environment variable on this workstation that holds the token of a private hf:// or s3:// source. |
-| `--gpus-per-engine` | integer | discover derives two engines on one host, or one engine on each of several hosts | Number of GPUs of each engine. Each host runs as many engines as its GPUs hold, and N must divide the GPU count of each host. |
-| `--interface` | string | the interface of the default route | Network interface that every host serves on. The routers, HAProxy, the engines and their sidecars take its address on their host. Each host must hold one address on it. |
+| `--model-token-env` | string | | Environment variable on this workstation that contains the token of a private hf:// or s3:// source. |
+| `--gpus-per-engine` | integer | discover derives two engines on one host, or one engine on each of several hosts | Number of GPUs of each engine. Each host runs as many engines as its GPUs allow, and N must divide the GPU count of each host. |
+| `--interface` | string | the interface of the default route | Network interface that every host serves on. The routers, HAProxy, the engines and their sidecars take its address on their host. Each host must have one address on it. |
 | `--timeout` | float | 86400 | Seconds that run follows the fleet until it is ready. Applies with `--target kubernetes`. |
 | `--release` | string | spec.release.version | Narwhal release whose manifest to read from its GitHub release over HTTPS. It must equal spec.release.version. |
 | `--release-manifest` | path | | Local copy of the release manifest, a narwhal-release-manifest.json. Its SHA-256 must equal spec.release.manifestSha256. On SSH hosts, cosign checks its signature with the bundle FILE.sigstore.json beside it. |
@@ -166,7 +192,7 @@ narwhal deploy status [-h] [--format {text,json}] [--fleet FILE] [--namespace NA
 | `--format` | `text` or `json` | `text` | Output format. json prints one command result document on stdout and all other output on stderr. |
 | `--fleet` | path | narwhal-fleet.yaml on SSH hosts, the fleet of `--namespace` with `--target kubernetes` | Fleet file, a NarwhalFleet manifest in YAML. Applies on SSH hosts and with `--target kubernetes`. |
 | `--namespace` | string | the namespace that the run directory follows | Namespace of the fleet to follow. Applies with `--target kubernetes`. |
-| `--run` | path | .narwhal/runs/NAME, where NAME is spec.ssh.monitoring.fleetName on SSH hosts or metadata.namespace with `--target kubernetes`, and runs/dev with `--target local` | Run directory that holds the run record. run creates it. |
+| `--run` | path | .narwhal/runs/NAME, where NAME is spec.ssh.monitoring.fleetName on SSH hosts or metadata.namespace with `--target kubernetes`, and runs/dev with `--target local` | Run directory for the run record. run creates it. |
 | `--target` | `ssh`, `kubernetes` or `local` | `ssh` | Target of the fleet: ssh for SSH hosts, kubernetes for a Kubernetes cluster, local for this workstation with a dev template. |
 
 - With `--target ssh`, the fleet file must exist, and `--namespace` is rejected.
@@ -189,7 +215,7 @@ narwhal deploy down [-h] [--format {text,json}] [--fleet FILE] [--namespace NAME
 | `--format` | `text` or `json` | `text` | Output format. json prints one command result document on stdout and all other output on stderr. |
 | `--fleet` | path | narwhal-fleet.yaml on SSH hosts, the fleet of `--namespace` with `--target kubernetes` | Fleet file, a NarwhalFleet manifest in YAML. Applies on SSH hosts and with `--target kubernetes`. |
 | `--namespace` | string | the namespace that the run directory follows | Namespace of the fleet to follow. Applies with `--target kubernetes`. |
-| `--run` | path | .narwhal/runs/NAME, where NAME is spec.ssh.monitoring.fleetName on SSH hosts or metadata.namespace with `--target kubernetes`, and runs/dev with `--target local` | Run directory that holds the run record. run creates it. |
+| `--run` | path | .narwhal/runs/NAME, where NAME is spec.ssh.monitoring.fleetName on SSH hosts or metadata.namespace with `--target kubernetes`, and runs/dev with `--target local` | Run directory for the run record. run creates it. |
 | `--target` | `ssh`, `kubernetes` or `local` | `ssh` | Target of the fleet: ssh for SSH hosts, kubernetes for a Kubernetes cluster, local for this workstation with a dev template. |
 | `--timeout` | float | 900 | Seconds that down waits for the fleet to stop. Applies with `--target kubernetes`. |
 | `--concurrency` | integer | 8 | Number of processes of one kind that down stops at once. Applies on SSH hosts. |
@@ -199,7 +225,7 @@ narwhal deploy down [-h] [--format {text,json}] [--fleet FILE] [--namespace NAME
 - `--concurrency` applies with `--target ssh` only and is at least 1.
 - `--timeout` applies with `--target kubernetes` only and is positive.
 - `--delete` applies with `--target kubernetes` and `--target local`.
-- With `--target local`, `--delete` refuses a run directory whose fleet file is not a local fleet. It also refuses a run directory with no started fleet that holds a file that `init` did not write.
+- With `--target local`, `--delete` refuses a run directory whose fleet file is not a local fleet. It also refuses a run directory with no started fleet that contains a file `init` did not write.
 
 ## `narwhal deploy discover`
 
@@ -216,7 +242,7 @@ narwhal deploy discover [-h] [--format {text,json}] [--fleet FILE] [--config DIR
 | `--config` | path | `config` | Directory of the files that discover generates: hosts.local.json, fleet.json, engine-launch.local.json and deployment.env. |
 | `--out` | path | | New private output directory. The command creates it. Required. |
 
-`discover` applies to SSH hosts only. `--out` must not exist, and `--config` must not hold the generated files.
+`discover` applies to SSH hosts only. `--out` must not exist, and `--config` must not contain the generated files.
 
 ## `narwhal deploy access`
 
@@ -270,7 +296,7 @@ narwhal deploy cache-groups [-h] [--format {text,json}] [--config DIR] --out OUT
 | `--format` | `text` or `json` | `text` | Output format. json prints one command result document on stdout and all other output on stderr. |
 | `--config` | path | `config` | Directory of the files that discover generates: hosts.local.json, fleet.json, engine-launch.local.json and deployment.env. |
 | `--out` | path | | Evidence directory for cache-groups.json. The command creates it when absent. Required. |
-| `--run` | path | | Run directory whose roles stage wrote the launch records. Required. |
+| `--run` | path | | Run directory where the roles stage wrote the launch records. Required. |
 | `--cache-layout` | `ROLE=PATH`, repeatable | | Captured cache-layout.json of an engine role. Repeat for every engine that captures its cache layout. |
 | `--transfer-record` | `ROLE=PATH`, repeatable | | Measured transfer.json of an engine role. Repeat for every engine whose KV handoffs are measured. |
 
@@ -295,9 +321,9 @@ narwhal deploy fabric [-h] [--format {text,json}] [--fleet FILE] [--config DIR]
 | `--out` | path | | New private output directory. The command creates it. Required. |
 | `--run` | path | .narwhal/runs/NAME, where NAME is spec.ssh.monitoring.fleetName | Run directory whose roles stage passed on every host. |
 | `--groups` | path | | cache-groups.json that cache-groups derived from the launch records of this run. Required. |
-| `--retained` | path | | Earlier fabric output directory whose samples to reuse while their links hold. |
+| `--retained` | path | | Earlier fabric output directory whose samples to reuse while their links are unchanged. |
 
-`fabric` applies to SSH hosts only. `--out` must not exist. `--retained` names a directory that holds `fabric.json`.
+`fabric` applies to SSH hosts only. `--out` must not exist. `--retained` is a directory that contains `fabric.json`.
 
 ## `narwhal deploy shell`
 
@@ -314,9 +340,9 @@ narwhal deploy shell [-h] [--fleet FILE] [--config DIR] [--hosts HOSTS] --role R
 | `--config` | path | `config` | Directory of the files that discover generates: hosts.local.json, fleet.json, engine-launch.local.json and deployment.env. |
 | `--hosts` | path | hosts.local.json in `--config` | Host inventory file. |
 | `--role` | string | | Role whose host to open, such as router or engine-1. Required. |
-| `--run` | path | the run directory of the fleet under .narwhal/runs when it holds a run record | Run directory whose roles stage passed. The shell then opens in the host image with the role environment loaded. |
+| `--run` | path | the run directory of the fleet under .narwhal/runs when it has a run record | Run directory whose roles stage passed. The shell then opens in the host image with the role environment loaded. |
 
-`shell` applies to SSH hosts only. `--role` names a role of the host inventory. `shell` rejects `--format json`.
+`shell` applies to SSH hosts only. `--role` is a role of the host inventory. `shell` rejects `--format json`.
 
 ## `narwhal deploy tunnel`
 
@@ -334,8 +360,8 @@ narwhal deploy tunnel [-h] [--fleet FILE] [--config DIR] [--hosts HOSTS] [--role
 | `--config` | path | `config` | Directory of the files that discover generates: hosts.local.json, fleet.json, engine-launch.local.json and deployment.env. |
 | `--hosts` | path | hosts.local.json in `--config` | Host inventory file. |
 | `--role` | string | `router` | Role whose host to forward to. |
-| `--run` | path | .narwhal/runs/NAME, where NAME is spec.ssh.monitoring.fleetName | Run directory whose record names the host of the role. Applies without `--hosts`. |
+| `--run` | path | .narwhal/runs/NAME, where NAME is spec.ssh.monitoring.fleetName | Run directory whose record has the host of the role. Applies without `--hosts`. |
 | `--forward` | `LOCAL_PORT:REMOTE_PORT`, repeatable | | Workstation port on 127.0.0.1 and the host port that it forwards to. Repeat for each forward. Required. |
 | `--remote-address` | IP address | `127.0.0.1` | Address that the forwards connect to from the host. |
 
-`tunnel` applies to SSH hosts only. `--role` names a role of the host inventory. Each port of `--forward` is from 1 to 65535, and each `--forward` takes a distinct local port. `tunnel` rejects `--format json`.
+`tunnel` applies to SSH hosts only. `--role` is a role of the host inventory. Each port of `--forward` is from 1 to 65535, and each `--forward` takes a distinct local port. `tunnel` rejects `--format json`.

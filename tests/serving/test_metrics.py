@@ -119,6 +119,17 @@ async def test_metrics_export_no_created_series(scrape, accept):
     assert "_created" not in response.text
 
 
+async def test_metrics_answer_head_without_a_length_and_stay_out_of_the_openapi_schema(
+    build, connect
+):
+    app = build()
+    client = await connect(app)
+
+    assert (await client.head("/metrics")).status_code == 200
+    assert "content-length" not in (await client.get("/metrics")).headers
+    assert "/metrics" not in app.openapi()["paths"]
+
+
 def promtool() -> list[str] | None:
     """Promtool command from the pinned Prometheus image, or from PATH without the image."""
     docker = shutil.which("docker")

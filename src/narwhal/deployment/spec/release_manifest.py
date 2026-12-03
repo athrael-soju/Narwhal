@@ -29,10 +29,10 @@ CERTIFICATE_IDENTITY_REGEXP = (
     r"^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$"
 )
 CERTIFICATE_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
-SIGNATURE_PAGE = (
-    "https://athrael-soju.github.io/Narwhal/deploy/getting-started/SSH/"
-    "#verifying-the-release-manifest"
-)
+RELEASE_PAGE = "https://athrael-soju.github.io/Narwhal/deploy/release/"
+PREREQUISITES = RELEASE_PAGE + "#prerequisites"
+SIGNATURE_PAGE = RELEASE_PAGE + "#verify-the-manifest"
+DOWNLOAD_PAGE = RELEASE_PAGE + "#download-the-manifest-and-its-bundle"
 COSIGN_TIMEOUT = 120.0
 
 NARWHAL = "narwhal"
@@ -292,7 +292,7 @@ def verify(data: bytes, bundle: bytes, version: str) -> None:
     if cosign is None:
         raise ManifestError(
             "cosign is not on PATH, and it checks the release manifest's signature. Install "
-            f"cosign v3 as {SIGNATURE_PAGE} shows"
+            f"cosign v3; see {PREREQUISITES}"
         )
     if len(bundle) > MAX_BYTES:
         raise ManifestError(f"a release manifest's bundle is at most {MAX_BYTES} bytes")
@@ -326,7 +326,7 @@ def verify(data: bytes, bundle: bytes, version: str) -> None:
         cause = lines[-1][:300] if lines else f"exit status {result.returncode}"
         raise ManifestError(
             f"cosign refused the release manifest's signature: {cause}. Download the manifest "
-            f"and its bundle from the release with {_download(version)}, as {SIGNATURE_PAGE} "
+            f"and its bundle from the release with {_download(version)}, as {DOWNLOAD_PAGE} "
             "shows"
         )
 

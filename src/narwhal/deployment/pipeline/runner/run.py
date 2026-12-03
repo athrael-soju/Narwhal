@@ -58,7 +58,7 @@ if TYPE_CHECKING:
 _TEMPORARY = re.compile(r"\." + re.escape(run_record.RECORD) + r"-[0-9a-f]{32}")
 
 
-_GRAPH_CHANGES = "Deploy.md#rerunning-after-a-change"
+GRAPH_CHANGES = "deploy/rerun.md#rerun-after-a-change"
 
 
 SIGNAL = "signal"
@@ -451,7 +451,7 @@ class Run:
                 ended_at=time.time(),
                 failure={
                     "message": message,
-                    "recovery": spec.page if spec else _GRAPH_CHANGES,
+                    "recovery": spec.page if spec else GRAPH_CHANGES,
                     "context": {"owner": dict(stale) if stale else None, "helpers": cleanups},
                 },
             )

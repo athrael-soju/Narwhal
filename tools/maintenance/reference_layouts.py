@@ -32,7 +32,7 @@ from tools.maintenance import fake_cluster, fake_release
 
 ROOT = Path(__file__).resolve().parents[2]
 DIRECTORY = ROOT / "deploy" / "layouts"
-PAGES = deploy_init.DOCS + "deploy/getting-started/"
+PAGES = deploy_init.DOCS + "get-started/"
 FLEET = "fleet.yaml"
 VERSION = "1.0.0"
 ENGINE = "ghcr.io/example/engine@sha256:" + "3" * 64
@@ -141,7 +141,7 @@ CLAIM = Example(
 LAYOUTS = (
     Layout(
         name="ssh",
-        page="SSH",
+        page="ssh-quick-start",
         target="ssh",
         title="SSH hosts",
         machines_text="two hosts with two GPUs and an ACTIVE HCA port each",
@@ -153,7 +153,7 @@ LAYOUTS = (
     ),
     Layout(
         name="kubernetes",
-        page="Kubernetes",
+        page="kubernetes-quick-start",
         target="kubernetes",
         title="a Kubernetes cluster",
         machines_text="a cluster of GPU nodes, written for two nodes with two GPUs each",

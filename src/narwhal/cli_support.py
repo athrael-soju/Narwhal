@@ -14,6 +14,13 @@ import httpx
 from . import provenance
 from .observability.tools import METRICS_URL_ENV, listen_address
 
+SITE = "https://athrael-soju.github.io/Narwhal/"
+
+
+def documentation(page: str) -> str:
+    """Epilog line with the site URL of a command's reference page under docs/."""
+    return f"Documentation: {SITE}{page.removesuffix('.md')}/"
+
 
 def add_version_argument(parser: argparse.ArgumentParser) -> None:
     """Add the `--version` option that prints the installed distribution version."""

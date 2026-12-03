@@ -15,7 +15,7 @@
       "type": "counter"
     },
     "narwhal_endpoint_picker_no_router": {
-      "help": "Requests the endpoint picker answered with 503, by reason.",
+      "help": "Requests the endpoint picker returned 503 for, by reason.",
       "series": {
         "narwhal_endpoint_picker_no_router_total": [
           "reason"
@@ -42,7 +42,7 @@
   },
   "router": {
     "narwhal_admission_inflight": {
-      "help": "Requests holding an admission seat",
+      "help": "Requests with an admission seat",
       "series": {
         "narwhal_admission_inflight": []
       },
@@ -72,7 +72,7 @@
       "type": "gauge"
     },
     "narwhal_attainment_evidence_buckets": {
-      "help": "Time buckets currently holding SLO outcome diagnostics",
+      "help": "Time buckets that currently have SLO outcome diagnostics",
       "series": {
         "narwhal_attainment_evidence_buckets": []
       },
@@ -442,7 +442,7 @@
       "type": "gauge"
     },
     "narwhal_ejected_instances": {
-      "help": "Instances the breaker currently holds out of scheduling and both loads",
+      "help": "Instances the breaker currently keeps out of scheduling and both loads",
       "series": {
         "narwhal_ejected_instances": []
       },
@@ -768,7 +768,7 @@
       "type": "counter"
     },
     "narwhal_http_retained": {
-      "help": "Completion requests holding body, queue or response capacity",
+      "help": "Completion requests that use body, queue or response capacity",
       "series": {
         "narwhal_http_retained": []
       },
@@ -1063,7 +1063,7 @@
       "type": "gauge"
     },
     "narwhal_saturation_threshold_seconds": {
-      "help": "Loop lag or sizing delay at which ingress answers a saturation 429",
+      "help": "Loop lag or sizing delay at which ingress returns a saturation 429",
       "series": {
         "narwhal_saturation_threshold_seconds": []
       },

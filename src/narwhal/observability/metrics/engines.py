@@ -65,7 +65,7 @@ def render_availability(state: dict) -> Iterator[Metric]:
     """Metric families for ejections, quarantine, holds, the breaker and the prefill floor."""
     yield gauge(
         "narwhal_ejected_instances",
-        "Instances the breaker currently holds out of scheduling and both loads",
+        "Instances the breaker currently keeps out of scheduling and both loads",
         [({}, len(state.get("ejected", [])))],
     )
     yield gauge(

@@ -5,7 +5,14 @@ description: "Every option of the narwhal-attest sidecar, with types and default
 
 # `narwhal-attest`
 
-`narwhal-attest` serves the attestation of one engine process, with its process start, cache residency, HCA counter and metrics routes. This page is the option reference. To start a sidecar by hand, see [Running a router over existing engines](../../deploy/manual.md).
+`narwhal-attest` is the sidecar of one engine process. It serves the attestation of that process to the router, so a fleet runs one sidecar for each engine. A sidecar starts from these inputs:
+
+- `--document` is the attestation document of the engine.
+- `--engine-base` is the engine's HTTP API, and `--engine-key-env` is the variable with its API key when the engine requires one.
+- `--engine-container`, `--engine-pid` or `--engine-pod-container` identifies the engine process. A backend whose engine does not report its process start requires one of them.
+- `--kv-events` with `--model` turns on the residency routes, and `--hca` turns on the HCA counter route.
+
+For the routes and their responses, see [Attestation sidecar routes](../http-api/sidecar.md). To start a sidecar by hand, see [Running a router over existing engines](../../deploy/manual.md).
 
 ## Options
 
@@ -27,10 +34,10 @@ narwhal-attest [-h] [--version] --document DOCUMENT --engine-base ENGINE_BASE
 | `--host` | string | `127.0.0.1` | Bind address. |
 | `--port` | integer | `8010` | TCP port. |
 | `--timeout-s` | float | `5.0` | Timeout in seconds of each HTTP read from the engine. |
-| `--engine-key-env` | string | | Environment variable that holds the engine API key. The sidecar sends the key as a bearer token when it reads the identity and the metrics of an engine that requires it. |
-| `--kv-events` | path | | Directory of the engine's cache-event sockets, events.sock and replay.sock. The residency routes answer only when it is set. |
+| `--engine-key-env` | string | | Environment variable that contains the engine API key. The sidecar sends the key as a bearer token when it reads the identity and the metrics of an engine that requires it. |
+| `--kv-events` | path | | Directory of the engine's cache-event sockets, events.sock and replay.sock. The residency routes respond only when it is set. |
 | `--model` | string | | Served model name of the residency routes. Required with `--kv-events`. |
-| `--hca` | string | | HCA port that the engine sends KV through, such as mlx5_0:1. The HCA counter route answers only when it is set. |
+| `--hca` | string | | HCA port that the engine sends KV through, such as mlx5_0:1. The HCA counter route responds only when it is set. |
 | `--hca-host` | string | | Name of the engine's host, such as its Kubernetes node. The HCA counter route reports it. |
 | `--engine-container` | string | | Engine container whose start time identifies the engine process. |
 | `--engine-pid` | integer | | ID of the engine process whose start time identifies it. |
@@ -44,4 +51,4 @@ narwhal-attest [-h] [--version] --document DOCUMENT --engine-base ENGINE_BASE
 - `--hca` is `DEVICE:PORT`, with a port from 1 to 999.
 - `--hca-host` requires `--hca` and is not blank.
 - `--pod` is `NAMESPACE/NAME`.
-- The variable that `--engine-key-env` names is set and not empty.
+- The variable in `--engine-key-env` is set and not empty.

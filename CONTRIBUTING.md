@@ -169,7 +169,7 @@ To count client errors through `deploy/ha/haproxy.cfg` across router takeovers, 
 
 The check writes `report.json`, the per-request rows and the HAProxy log to the `--out` directory. It exits 1 when a client request fails, apart from a request in flight on a killed router. It also exits 1 when both routers report ready at once.
 
-Fleet acceptance on GPU hosts follows Deploying a fleet. Run the monitoring stack with `make observe` until the fleet stops, check the behaviour under test in the **Narwhal Orchestrator** dashboard, and keep screenshots of those panels with the private records.
+Fleet acceptance on GPU hosts follows [Deploying to SSH hosts](docs/deploy/ssh.md). Run the monitoring stack with `make observe` until the fleet stops, check the behaviour under test in the **Narwhal Orchestrator** dashboard, and keep screenshots of those panels with the private records.
 
 ### Documentation preview
 
@@ -221,7 +221,7 @@ To contribute a Narwhal dev template for a new small CUDA GPU, follow the checks
 | `docs/`        | Repository documentation and GitHub Pages source |
 | `deploy/`      | Optional deployment infrastructure               |
 | `tests/`       | Unit tests and shared fixtures                   |
-| `overrides/`   | MkDocs theme template and build hooks            |
+| `overrides/`   | Theme template of the documentation site         |
 
 ### Source responsibilities
 
@@ -767,7 +767,7 @@ Edit the Markdown under `docs/` through a pull request. Add each public page to 
 Some chart files and layouts come from source files. After you change a source, run `make generate`, which regenerates all of them:
 
 - The chart's CRD, templates and dashboard come from `SCHEMA` in `src/narwhal/deployment/spec/fleet_resource/schema.py`, through `tools/maintenance/crd_schema.py`.
-- The reference layouts in `deploy/layouts` are the fleet that `narwhal deploy init` writes for the SSH getting-started page's faked hosts. For each Kubernetes page, they hold the inputs the controller cannot default, with example values. `tools/maintenance/reference_layouts.py` defines and writes them.
+- The reference layouts in `deploy/layouts` are the fleet that `narwhal deploy init` writes for the faked hosts of the SSH quick start. For the Kubernetes quick start, they hold the inputs the controller cannot default, with example values. `tools/maintenance/reference_layouts.py` defines and writes them.
 
 The unit suite fails while a page, chart or layout differs from its source.
 

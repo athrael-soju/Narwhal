@@ -18,7 +18,7 @@
   },
   "customizations": {
     "codespaces": {
-      "openFiles": ["docs/dev/Quick-Start.md"]
+      "openFiles": ["docs/get-started/local-quick-start.md"]
     },
     "vscode": {
       "extensions": ["ms-python.python", "charliermarsh.ruff"]

@@ -30,7 +30,7 @@ def render(picker: Picker) -> Iterator[Metric]:
     )
     yield counter(
         NO_ROUTER,
-        "Requests the endpoint picker answered with 503, by reason.",
+        "Requests the endpoint picker returned 503 for, by reason.",
         [({"reason": reason}, refusals.get(reason, 0)) for reason in REASONS],
     )
     yield counter(

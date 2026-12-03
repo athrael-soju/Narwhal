@@ -329,14 +329,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--engine-key-env",
         metavar="NAME",
-        help="environment variable that holds the engine API key. The sidecar sends the key as "
-        "a bearer token when it reads the identity and the metrics of an engine that requires it",
+        help="environment variable that contains the engine API key. The sidecar sends the key "
+        "as a bearer token when it reads the identity and the metrics of an engine that "
+        "requires it",
     )
     parser.add_argument(
         "--kv-events",
         type=Path,
         help="directory of the engine's cache-event sockets, events.sock and replay.sock. The "
-        "residency routes answer only when it is set",
+        "residency routes respond only when it is set",
     )
     parser.add_argument(
         "--model",
@@ -345,8 +346,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--hca",
         metavar="DEVICE:PORT",
-        help="HCA port that the engine sends KV through, such as mlx5_0:1. The HCA counter "
-        "route answers only when it is set",
+        help="HCA port that the engine sends KV through, such as mlx5_0:1. The HCA counter route "
+        "responds only when it is set",
     )
     parser.add_argument(
         "--hca-host",

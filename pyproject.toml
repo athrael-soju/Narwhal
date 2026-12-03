@@ -68,8 +68,7 @@ dev = [
   "narwhal-inference[gateway]",
 ]
 docs = [
-  "mkdocs-material==9.7.7",
-  "mkdocs-glightbox==0.5.2",
+  "zensical==0.1.5",
 ]
 # Envoy ext_proc protos come from envoyproxy/data-plane-api as xds-protos.
 gateway = [

@@ -6,7 +6,7 @@ import argparse
 import sys
 
 from . import command_results as results
-from .cli_support import add_version_argument
+from .cli_support import add_version_argument, documentation
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -31,6 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
         "collect diagnostics.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
+            documentation("reference/cli/narwhal.md") + "\n\n"
             "Installed commands:\n"
             "  narwhal          Deploy a fleet to SSH hosts, a Kubernetes cluster or this "
             "workstation\n"

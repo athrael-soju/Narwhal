@@ -42,6 +42,9 @@ if TYPE_CHECKING:
 WITNESS_STATE = "witness/lease.json"
 
 
+WITNESS_PORT = "deploy/ssh-hosts.md#open-the-firewall"
+
+
 READMIT_SECONDS = 120
 
 
@@ -159,7 +162,7 @@ class Routers:
                 raise CheckFailed(
                     f"{reader.id} cannot read the lease at {routers.witness_url}: {error}; let "
                     f"both router hosts reach the witness port on {host.id}, as in "
-                    + recovery_url("deploy/07-Serve-and-Measure.md#starting-the-lease-witness")
+                    + recovery_url(WITNESS_PORT)
                 ) from error
             evidence["reads"][reader.id] = json.loads(read)
         ssh_target.write_json(context.directory / "witness.json", evidence)

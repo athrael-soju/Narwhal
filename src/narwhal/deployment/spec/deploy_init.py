@@ -38,7 +38,7 @@ from .hosts import SSH, Host, parallel
 from .topology import PROBE, RDMA, SERVING_ENGINES, TCP, Engine, Machine, host_machine, layout
 
 DOCS = "https://athrael-soju.github.io/Narwhal/"
-FLEET_PAGE = DOCS + "deploy/NarwhalFleet/"
+FLEET_PAGE = DOCS + "reference/configuration/narwhalfleet/"
 FETCHED = ("hf://", "s3://")
 PREFILL_LENS = (1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300)
 DECODE_INPUT_LENS = (512, 4096, 8192)

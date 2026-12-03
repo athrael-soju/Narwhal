@@ -135,7 +135,7 @@ def render_admission(state: dict) -> Iterator[Metric]:
         ],
     )
     for field_name, help_text in (
-        ("http_retained", "Completion requests holding body, queue or response capacity"),
+        ("http_retained", "Completion requests that use body, queue or response capacity"),
         ("http_retained_limit", "Maximum retained completion HTTP requests"),
         ("http_retained_high_water", "Largest number of retained completion HTTP requests"),
         ("retry_credits", "Retry credits currently available"),
@@ -143,7 +143,7 @@ def render_admission(state: dict) -> Iterator[Metric]:
         yield gauge(f"narwhal_{field_name}", help_text, [({}, serving.get(field_name, 0))])
     admission = state.get("admission") or {}
     for name, field_name, help_text in (
-        ("admission_inflight", "inflight", "Requests holding an admission seat"),
+        ("admission_inflight", "inflight", "Requests with an admission seat"),
         (
             "admission_inflight_limit",
             "limit",
@@ -158,7 +158,7 @@ def render_admission(state: dict) -> Iterator[Metric]:
         (
             "saturation_threshold_seconds",
             "saturation_threshold_s",
-            "Loop lag or sizing delay at which ingress answers a saturation 429",
+            "Loop lag or sizing delay at which ingress returns a saturation 429",
         ),
     ):
         yield gauge(f"narwhal_{name}", help_text, [({}, admission[field_name])])
@@ -279,7 +279,7 @@ def render_outcomes(state: dict) -> Iterator[Metric]:
     )
     yield gauge(
         "narwhal_attainment_evidence_buckets",
-        "Time buckets currently holding SLO outcome diagnostics",
+        "Time buckets that currently have SLO outcome diagnostics",
         [({}, attainment.get("buckets", 0))],
     )
     if attainment.get("pruned_buckets", 0) or attainment.get("pruned_outcomes", 0):

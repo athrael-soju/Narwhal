@@ -157,7 +157,7 @@ SETTINGS: tuple[Setting, ...] = (
         "Fraction of the TTFT target added to the admission budget",
     ),
     _s("serving.max_connections", "int", 768, "Requests in flight at once, the in-flight limit"),
-    _s("serving.queue_capacity", "int", 0, "Requests that wait for a seat; 0 answers 429 at once"),
+    _s("serving.queue_capacity", "int", 0, "Requests that wait for a seat; 0 returns 429 at once"),
     _s(
         "serving.queue_timeout_s",
         "decimal",

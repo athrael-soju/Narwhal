@@ -529,7 +529,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--state",
         required=True,
-        help="lease state file on local disk. The witness writes it before it answers each "
+        help="lease state file on local disk. The witness writes it before it responds to each "
         "grant and release",
     )
     parser.add_argument("--host", default="127.0.0.1", help="bind address (default: %(default)s)")

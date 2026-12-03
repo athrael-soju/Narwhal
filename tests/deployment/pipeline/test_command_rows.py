@@ -102,7 +102,10 @@ def stage_record():
                 "status": "failed",
                 "attempt": 2,
                 "directory": "stages/preflight/r1/attempt-2",
-                "failure": {"message": "budget exceeded", "recovery": "deploy/06-P.md#running"},
+                "failure": {
+                    "message": "budget exceeded",
+                    "recovery": "measure/preflight.md#run-preflight",
+                },
             },
         }
     }
@@ -114,7 +117,7 @@ def test_stage_rows_return_every_stage_and_the_stopped_ones(tmp_path, capsys):
     assert [row["stage"] for row in rows] == ["access[h1]", "profile", "preflight[r1]"]
     assert rows[1]["reused_from"] == RUN
     assert stopped == [rows[2]]
-    assert stopped[0]["recovery"].endswith("deploy/06-P/#running")
+    assert stopped[0]["recovery"].endswith("measure/preflight/#run-preflight")
     assert "preflight[r1]: failed, attempt 2" in capsys.readouterr().out
 
 

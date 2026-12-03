@@ -5,7 +5,18 @@ description: "Every command and option of the python -m entry points, with types
 
 # Module commands
 
-Narwhal runs eleven commands as `python -m <module>`: the capacity trial, the endpoint picker, two monitoring stack commands, the attestation commands, the Kubernetes controller and its gate runner, the host HTTP checks and three engine launchers. `narwhal deploy` and the Helm chart call most of them. This page is the option reference.
+Eleven commands run as `python -m <module>` and have no installed name. An operator runs four of them:
+
+- `narwhal.deployment.load_trial` prepares and runs the capacity trial.
+- `narwhal.observability.stack.start.cli` starts the monitoring stack, and `narwhal.observability.stack.make_targets` writes its Prometheus target files.
+- `narwhal.deployment.attestation_contract.cli` captures, serves and verifies the attestation of an engine.
+
+`narwhal deploy run` also runs `narwhal.deployment.load_trial`, `narwhal.observability.stack.start.cli` and `narwhal.deployment.attestation_contract.cli`. Narwhal invokes the other seven, and their sections follow the four above:
+
+- `narwhal.gateway.cli` is the endpoint picker that the Helm chart runs.
+- `narwhal.deployment.kubernetes_controller` is the fleet controller that the Helm chart runs, and `narwhal.deployment.kubernetes_gate` wraps the command of each gate Job of the controller that returns files.
+- `narwhal.deployment.host_http` has the HTTP checks that `narwhal deploy run` runs from the host image.
+- `narwhal.backends.vllm.runtime`, `narwhal.backends.sglang.runtime` and `narwhal.backends.trtllm.runtime` run inside the engine images. Each subcommand whose name starts with `_` is an image check or capture that Narwhal invokes.
 
 ## `python -m narwhal.deployment.load_trial`
 
@@ -34,18 +45,18 @@ python -m narwhal.deployment.load_trial [-h] --base BASE [--unix-socket UNIX_SOC
 | --- | --- | --- | --- |
 | `command` | `prepare` or `run` | | Action to take: prepare writes a workload file, run offers a workload to the router. |
 | `--base` | string | | HTTP origin of the router, with an optional path prefix. Required. |
-| `--unix-socket` | path | | Unix socket that carries every request, such as the socket of an SSH forward. `--base` then gives the scheme, the Host header and the path. |
+| `--unix-socket` | path | | Unix socket that carries every request, such as the socket of an SSH forward. `--base` then sets the scheme, the Host header and the path. |
 | `--state-socket` | path | the connection that carries the requests | Unix socket that carries the reads of the router's /narwhal/state. Applies when `--unix-socket` reaches a load balancer that forwards only the serving routes. |
 | `--state-base` | string | `--base` | HTTP origin that serves the router's /narwhal/state. Applies when `--base` is a load balancer that forwards only the serving routes. |
 | `--out` | path | | Directory to create for the output files. It must not exist. Required. |
-| `--api-key-env` | string | | Name of the environment variable that holds the bearer token of the requests. |
-| `--workload` | path | | Workload file that prepare wrote. run requires it. |
-| `--expected-model` | string | | Served model name that the workload must hold. Applies to run. |
+| `--api-key-env` | string | | Name of the environment variable that contains the bearer token of the requests. |
+| `--workload` | path | | Workload file from prepare. run requires it. |
+| `--expected-model` | string | | Served model name the workload must contain. Applies to run. |
 | `--input-tokens` | integer | `8192` | Prompt tokens of each request. Applies to prepare. |
 | `--output-tokens` | integer | `128` | Output tokens of each request. Applies to prepare. |
 | `--seed` | integer | `1729` | Seed of the workload's prompts. Applies to prepare. |
 | `--prefix-tokens` | integer | | Tokens of the prefix that the prompts of a shared-prefix workload start with. Applies to prepare, with `--families`. |
-| `--families` | integer | | Number of distinct prefixes of a shared-prefix workload. 0 gives every prompt its own prefix. Applies to prepare, with `--prefix-tokens`. |
+| `--families` | integer | | Number of distinct prefixes of a shared-prefix workload. With 0, every prompt has its own prefix. Applies to prepare, with `--prefix-tokens`. |
 | `--run-seed` | integer | `0` | Seed that varies the prompts between runs of one shared-prefix workload. Applies to run. |
 | `--rate` | float | `0.5` | Requests offered per second. Applies to run. |
 | `--requests` | integer | `200` | Number of requests to offer. Applies to run. |
@@ -63,37 +74,9 @@ python -m narwhal.deployment.load_trial [-h] --base BASE [--unix-socket UNIX_SOC
 - `--prefix-tokens` and `--families` are given together. `--prefix-tokens` is at least 1 and less than `--input-tokens`.
 - `--base` and `--state-base` are `http` or `https` URLs without credentials, a query or a fragment.
 - `--state-base` and `--state-socket` exclude each other.
-- The variable that `--api-key-env` names is set and not empty.
+- The variable in `--api-key-env` is set and not empty.
 - `--out` must not exist.
 - `run` rejects a `--run-seed` other than 0 for a workload that is not shared-prefix, and a workload whose model differs from `--expected-model`.
-
-## `python -m narwhal.gateway.cli`
-
-Serve the endpoint picker that sends each request of a Gateway API Inference Extension pool to the router that holds the router Lease.
-
-For the task, see [Serving through a gateway](../../deploy/gateway.md).
-
-```text
-python -m narwhal.gateway.cli [-h] [--lease LEASE] --pod POD [--router-port ROUTER_PORT]
-                              [--grpc-port GRPC_PORT] [--metrics-port METRICS_PORT]
-                              [--lease-safety-margin LEASE_SAFETY_MARGIN]
-                              [--hold-seconds HOLD_SECONDS] [--grace GRACE]
-                              [--log-level {debug,info,warning}]
-```
-
-| Option | Type | Default | Description |
-| --- | --- | --- | --- |
-| `--lease` | string | `narwhal-router` | Name of the router Lease. |
-| `--pod` | string, repeatable | | Name of a router pod, which is its `--router-id` and the start of its holderIdentity in the Lease. Repeat the option for each router. Required. |
-| `--router-port` | integer | `8000` | TCP port of the routers. |
-| `--grpc-port` | integer | `9002` | TCP port of the ext_proc service. |
-| `--metrics-port` | integer | `9090` | TCP port of the metrics server. |
-| `--lease-safety-margin` | float | `1.0` | `--lease-safety-margin` of the routers, in seconds. The picker stops picking a holder this long, plus half a second, before its Lease expires unrenewed. |
-| `--hold-seconds` | float | `10.0` | Seconds that a request waits for a ready Lease holder before it receives HTTP 503. |
-| `--grace` | float | `30.0` | Seconds that open streams get to finish after SIGTERM or SIGINT. |
-| `--log-level` | `debug`, `info` or `warning` | `info` | Log level. |
-
-`--router-port`, `--grpc-port` and `--metrics-port` are from 1 to 65535. `--lease-safety-margin`, `--hold-seconds` and `--grace` are finite and zero or greater. The `--pod` names are distinct.
 
 ## `python -m narwhal.observability.stack.start.cli`
 
@@ -125,7 +108,7 @@ python -m narwhal.observability.stack.start.cli [-h] [--ready-timeout READY_TIME
 - The command needs `--router-url` or `NARWHAL_ROUTER_URL`.
 - Router origins are distinct. A router pair requires `--targets-url`, and `--targets-url` must not name a router.
 - `--router-url`, `--targets-url`, `--sidecar-url` and `--witness-url` are `http` origins with an explicit host and port and without credentials, a path, a query or a fragment.
-- `--fleet-name` holds lowercase letters, digits, `.`, `_` or `-`, starts with a letter or digit and has at most 63 characters.
+- `--fleet-name` contains lowercase letters, digits, `.`, `_` or `-`, starts with a letter or digit and has at most 63 characters.
 - `--alertmanager-url` is `http(s)://HOST:PORT` with an optional path and without credentials or a query.
 - `NARWHAL_TARGETS_URL`, `NARWHAL_WITNESS_URL`, `NARWHAL_FLEET_NAME` and `NARWHAL_ALERTMANAGER_URL` set the defaults of `--targets-url`, `--witness-url`, `--fleet-name` and `--alertmanager-url`. The table shows the defaults with those variables unset.
 
@@ -169,7 +152,7 @@ python -m narwhal.deployment.attestation_contract.cli capture [-h] --run RUN
 | --- | --- | --- | --- |
 | `--run` | path | | Launch directory of the engine. Required. |
 | `--representative-layout` | string | | Cache layout of the representative engine. capture fails when this engine resolves another layout. |
-| `--pod-evidence` | path | | Directory of the engine pod that holds its records and attestation, or a copy that fetch wrote. A Kubernetes plan requires it, and other plans reject it. |
+| `--pod-evidence` | path | | Directory of the engine pod with its records and attestation, or a copy from fetch. A Kubernetes plan requires it, and other plans reject it. |
 
 A Kubernetes plan requires `--pod-evidence`, and every other plan rejects it. `capture` rejects `--representative-layout` for a backend that registers no cache layout.
 
@@ -185,13 +168,13 @@ python -m narwhal.deployment.attestation_contract.cli serve [-h] --run RUN
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--run` | path | | Launch directory of the engine. Required. |
-| `--pod-evidence` | path | | Directory of the engine pod that holds its records and attestation, or a copy that fetch wrote. A Kubernetes plan requires it, and other plans reject it. |
+| `--pod-evidence` | path | | Directory of the engine pod with its records and attestation, or a copy from fetch. A Kubernetes plan requires it, and other plans reject it. |
 
 A Kubernetes plan requires `--pod-evidence`, and every other plan rejects it.
 
 ### `python -m narwhal.deployment.attestation_contract.cli verify`
 
-Check the running sidecar against the live engine and its contract, and keep the answers.
+Check the running sidecar against the live engine and its contract, and keep the responses.
 
 ```text
 python -m narwhal.deployment.attestation_contract.cli verify [-h] --run RUN [--into INTO]
@@ -201,8 +184,8 @@ python -m narwhal.deployment.attestation_contract.cli verify [-h] --run RUN [--i
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--run` | path | | Launch directory of the engine. Required. |
-| `--into` | path | the directory that holds the attestation | Directory to create the check directory in. |
-| `--pod-evidence` | path | | Directory of the engine pod that holds its records and attestation, or a copy that fetch wrote. A Kubernetes plan requires it, and other plans reject it. |
+| `--into` | path | the directory that contains the attestation | Directory to create the check directory in. |
+| `--pod-evidence` | path | | Directory of the engine pod with its records and attestation, or a copy from fetch. A Kubernetes plan requires it, and other plans reject it. |
 
 A Kubernetes plan requires `--pod-evidence`, and every other plan rejects it.
 
@@ -218,7 +201,7 @@ python -m narwhal.deployment.attestation_contract.cli fetch [-h] --run RUN --int
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--run` | path | | Launch directory whose plan names the sidecar. Required. |
+| `--run` | path | | Launch directory whose plan defines the sidecar. Required. |
 | `--into` | path | | Directory to write the evidence of the pod to. Required. |
 | `--published` | string | wait for the checkpoint and runtime-check records of the pod | ID of the engine container whose published attestation fetch waits for. |
 | `--seconds` | float | `900.0` | Seconds to wait for the evidence. |
@@ -237,11 +220,39 @@ python -m narwhal.deployment.attestation_contract.cli finalize-fleet [-h] --flee
 
 `--fleet` must not be a symbolic link.
 
+## `python -m narwhal.gateway.cli`
+
+Serve the endpoint picker that sends each request of a Gateway API Inference Extension pool to the router that holds the router Lease.
+
+The Helm chart runs this command in the endpoint picker Deployment. For the task, see [Serving through a gateway](../../deploy/gateway.md).
+
+```text
+python -m narwhal.gateway.cli [-h] [--lease LEASE] --pod POD [--router-port ROUTER_PORT]
+                              [--grpc-port GRPC_PORT] [--metrics-port METRICS_PORT]
+                              [--lease-safety-margin LEASE_SAFETY_MARGIN]
+                              [--hold-seconds HOLD_SECONDS] [--grace GRACE]
+                              [--log-level {debug,info,warning}]
+```
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--lease` | string | `narwhal-router` | Name of the router Lease. |
+| `--pod` | string, repeatable | | Name of a router pod, which is its `--router-id` and the start of its holderIdentity in the Lease. Repeat the option for each router. Required. |
+| `--router-port` | integer | `8000` | TCP port of the routers. |
+| `--grpc-port` | integer | `9002` | TCP port of the ext_proc service. |
+| `--metrics-port` | integer | `9090` | TCP port of the metrics server. |
+| `--lease-safety-margin` | float | `1.0` | `--lease-safety-margin` of the routers, in seconds. The picker stops picking a holder this long, plus half a second, before its Lease expires unrenewed. |
+| `--hold-seconds` | float | `10.0` | Seconds that a request waits for a ready Lease holder before it receives HTTP 503. |
+| `--grace` | float | `30.0` | Seconds that open streams get to finish after SIGTERM or SIGINT. |
+| `--log-level` | `debug`, `info` or `warning` | `info` | Log level. |
+
+`--router-port`, `--grpc-port` and `--metrics-port` are from 1 to 65535. `--lease-safety-margin`, `--hold-seconds` and `--grace` are finite and zero or greater. The `--pod` names are distinct.
+
 ## `python -m narwhal.deployment.kubernetes_controller`
 
 Reconcile the NarwhalFleet of the namespace by running its stage graph while this pod holds the controller Lease.
 
-For the mechanism, see [Kubernetes controller](../../concepts/kubernetes-controller.md). For the installation, see [Helm chart installation](../../deploy/helm-chart.md).
+The Helm chart runs this command in the controller Deployment. For the mechanism, see [Kubernetes controller](../../concepts/kubernetes-controller.md). For the installation, see [Helm chart installation](../../deploy/helm-chart.md).
 
 ```text
 python -m narwhal.deployment.kubernetes_controller [-h] [--settings SETTINGS]
@@ -253,13 +264,13 @@ python -m narwhal.deployment.kubernetes_controller [-h] [--settings SETTINGS]
 | `--settings` | path | `/etc/narwhal/controller.json` | Controller settings file, as JSON. |
 | `--state` | path | `/narwhal-state` | Directory of the state volume. |
 
-`NARWHAL_POD_NAME` must hold the name of the pod.
+`NARWHAL_POD_NAME` must be set to the name of the pod.
 
 ## `python -m narwhal.deployment.kubernetes_gate`
 
 Run one gate command in a cluster Job and print the files it returns.
 
-For the mechanism, see [Kubernetes controller](../../concepts/kubernetes-controller.md).
+The controller runs this command in each gate Job that returns files. For the mechanism, see [Kubernetes controller](../../concepts/kubernetes-controller.md).
 
 ### `python -m narwhal.deployment.kubernetes_gate run`
 
@@ -288,7 +299,7 @@ Run one HTTP check of narwhal deploy run against a router or the witness, from t
 
 ### `python -m narwhal.deployment.host_http wait`
 
-Wait for a URL to answer HTTP 200.
+Wait for a URL to return HTTP 200.
 
 ```text
 python -m narwhal.deployment.host_http wait [-h] url seconds
@@ -301,7 +312,7 @@ python -m narwhal.deployment.host_http wait [-h] url seconds
 
 ### `python -m narwhal.deployment.host_http responses`
 
-Return the health, readiness, state, metrics and lifecycle answers of a router.
+Return the health, readiness, state, metrics and lifecycle responses of a router.
 
 ```text
 python -m narwhal.deployment.host_http responses [-h] [--completion COMPLETION] [--serving]
@@ -312,11 +323,11 @@ python -m narwhal.deployment.host_http responses [-h] [--completion COMPLETION] 
 | --- | --- | --- | --- |
 | `base` | string | | Base URL of the router. |
 | `--completion` | string | | JSON body of one completion request to send and return as completion.json. |
-| `--serving` | flag | | Return only the /health and /ready answers. |
+| `--serving` | flag | | Return only the /health and /ready responses. |
 
 ### `python -m narwhal.deployment.host_http status`
 
-Print the HTTP status of a URL, or 0 when it gives no answer.
+Print the HTTP status of a URL, or 0 when it does not respond.
 
 ```text
 python -m narwhal.deployment.host_http status [-h] url
@@ -328,7 +339,7 @@ python -m narwhal.deployment.host_http status [-h] url
 
 ### `python -m narwhal.deployment.host_http control`
 
-Wait until exactly one router answers /narwhal/targets with HTTP 200, and print its base URL.
+Wait until exactly one router returns HTTP 200 for /narwhal/targets, and print its base URL.
 
 ```text
 python -m narwhal.deployment.host_http control [-h] seconds BASE [BASE ...]
@@ -362,7 +373,7 @@ python -m narwhal.deployment.host_http overhead [-h] --completion COMPLETION --r
 
 ### `python -m narwhal.deployment.host_http witness`
 
-Print the lease that narwhal-witness holds.
+Print the lease in narwhal-witness.
 
 ```text
 python -m narwhal.deployment.host_http witness [-h] base
@@ -403,7 +414,7 @@ python -m narwhal.deployment.host_http fleet [-h] --request REQUEST BASE [BASE .
 
 Record the KV cache layout or print the model dimensions that vLLM resolves for a launch plan.
 
-Narwhal runs the file inside the vLLM engine image. For the backends, see [Engine backends](../backends.md).
+Narwhal runs the file inside the vLLM engine image and invokes both subcommands there. For the backends, see [Engine backends](../backends.md).
 
 Every `python -m narwhal.backends.vllm.runtime` subcommand takes these options:
 
@@ -445,10 +456,10 @@ python -m narwhal.backends.sglang.runtime _check [-h] expected arguments
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `expected` | string | | JSON object of the package versions that the image must hold. |
+| `expected` | string | | JSON object of the package versions the image must have. |
 | `arguments` | string | | JSON list of the server arguments of the launch. |
 
-Both positional arguments are JSON.
+`narwhal-engine check` invokes `_check` inside the engine image. Both positional arguments are JSON.
 
 ## `python -m narwhal.backends.trtllm.runtime`
 
@@ -468,7 +479,7 @@ python -m narwhal.backends.trtllm.runtime _check [-h] expected arguments
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `expected` | string | | JSON object of the package versions that the image must hold. |
+| `expected` | string | | JSON object of the package versions the image must have. |
 | `arguments` | string | | JSON list of the server arguments of the launch. |
 
-Both positional arguments are JSON.
+`narwhal-engine check` invokes `_check` inside the engine image. Both positional arguments are JSON.
