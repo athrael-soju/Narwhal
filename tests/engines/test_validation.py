@@ -1,4 +1,4 @@
-"""Test KV transfer pair selection under role pins."""
+"""Test the selection of KV transfer pairs under role pins."""
 
 from __future__ import annotations
 

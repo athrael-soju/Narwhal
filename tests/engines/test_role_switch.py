@@ -1,4 +1,4 @@
-"""Test the role switchers and engine role restore."""
+"""Test the role switchers and the restore of engine roles."""
 
 from __future__ import annotations
 

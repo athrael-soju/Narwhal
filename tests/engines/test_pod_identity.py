@@ -1,4 +1,4 @@
-"""Test binding an engine pod to a container and process."""
+"""Test the binding of an engine pod to its container and process."""
 
 from __future__ import annotations
 

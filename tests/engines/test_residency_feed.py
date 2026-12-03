@@ -1,4 +1,4 @@
-"""Test residency feed replay of buffered cache events."""
+"""Test the residency feed replay of buffered cache events."""
 
 from __future__ import annotations
 

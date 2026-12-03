@@ -1,4 +1,4 @@
-"""Test the KV connectors and handoff legs."""
+"""Test the KV connectors and the legs of a handoff."""
 
 from __future__ import annotations
 

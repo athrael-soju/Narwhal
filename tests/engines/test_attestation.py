@@ -1,4 +1,4 @@
-"""Test attestation documents, verification and engine identity reads."""
+"""Test attestation documents, their verification and engine identity reads."""
 
 from __future__ import annotations
 
