@@ -169,12 +169,34 @@ def runtime_cache_probe(plan_path: Path) -> None:
     )
 
 
+def build_parser() -> argparse.ArgumentParser:
+    """Argument parser of the vLLM launcher commands."""
+    parser = argparse.ArgumentParser(
+        description="Record the KV cache layout or print the model dimensions that vLLM resolves "
+        "for a launch plan."
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name, description in (
+        (
+            "_cache-probe",
+            "Record the KV cache layout that vLLM allocates for a launch plan in "
+            "cache-layout.pending.json beside the plan, without loading the model.",
+        ),
+        (
+            "_model-dimensions",
+            "Print the model dimensions that vLLM resolves for a launch plan, as JSON after "
+            "NARWHAL_MODEL_DIMENSIONS=.",
+        ),
+    ):
+        sub.add_parser(name, help=description, description=description).add_argument(
+            "--plan", type=Path, required=True, help="launch plan file"
+        )
+    return parser
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the cache probe or the model dimension command."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("_cache-probe", "_model-dimensions"):
-        sub.add_parser(name).add_argument("--plan", type=Path, required=True)
+    parser = build_parser()
     args = parser.parse_args(argv)
     os.umask(0o077)
     context = f"narwhal-engine: {args.command}"

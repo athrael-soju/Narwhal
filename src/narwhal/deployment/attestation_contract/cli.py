@@ -15,46 +15,55 @@ from .evidence import read_json
 from .fleet import finalize_fleet
 from .sidecar import serve, verify
 
+DESCRIPTIONS = {
+    "capture": "Run every attestation capture of a started engine and publish its attestation "
+    "document.",
+    "serve": "Start the attestation sidecar of an engine once its attestation document matches "
+    "the current evidence.",
+    "verify": "Check the running sidecar against the live engine and its contract, and keep the "
+    "answers.",
+    "fetch": "Copy the evidence of a Kubernetes engine pod from its attestation sidecar once the "
+    "evidence is ready.",
+    "finalize-fleet": "Verify the sidecar attestation of every engine and write the engine "
+    "contract to the router fleet file. When the file already holds a contract, check it against "
+    "the sidecars.",
+}
 
-def main(argv: list[str] | None = None) -> int:
-    """Run the attestation command line and return its exit status."""
+
+def build_parser() -> argparse.ArgumentParser:
+    """Argument parser of the attestation command line."""
     parser = argparse.ArgumentParser(
-        description="Capture engine attestation evidence, serve and verify the attestation, and "
-        "derive the router contract."
+        description="Capture the attestation of a started engine, serve and verify it, and write "
+        "the engine contract of the fleet."
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    captured = commands.add_parser(
-        "capture",
-        help="run every attestation capture of a started engine and write its document",
-    )
-    captured.add_argument("--run", required=True, type=Path, help="engine launch directory")
+    added = {
+        name: commands.add_parser(name, help=description, description=description)
+        for name, description in DESCRIPTIONS.items()
+    }
+    captured, served, verified = added["capture"], added["serve"], added["verify"]
+    fetched, fleet = added["fetch"], added["finalize-fleet"]
+    captured.add_argument("--run", required=True, type=Path, help="launch directory of the engine")
     captured.add_argument(
         "--representative-layout",
-        help="cache layout of the engine whose fabric budget this engine inherits",
+        help="cache layout of the representative engine. capture fails when this engine resolves "
+        "another layout",
     )
-    served = commands.add_parser("serve", help="serve the engine's attestation document")
-    served.add_argument("--run", required=True, type=Path, help="engine launch directory")
-    verified = commands.add_parser(
-        "verify", help="check the running sidecar against the live engine"
-    )
-    verified.add_argument("--run", required=True, type=Path, help="engine launch directory")
+    served.add_argument("--run", required=True, type=Path, help="launch directory of the engine")
+    verified.add_argument("--run", required=True, type=Path, help="launch directory of the engine")
     verified.add_argument(
         "--into",
         type=Path,
-        help="the directory to keep the check in, in place of the attestation's own directory",
+        help="directory to create the check directory in (default: the directory that holds the "
+        "attestation)",
     )
     for command in (captured, served, verified):
         command.add_argument(
             "--pod-evidence",
             type=Path,
-            help="the engine pod's own directory, which holds its records and attestation, or a "
-            "copy that fetch made. Required for a Kubernetes plan. Refused for other plans",
+            help="directory of the engine pod that holds its records and attestation, or a copy "
+            "that fetch wrote. A Kubernetes plan requires it, and other plans reject it",
         )
-    fetched = commands.add_parser(
-        "fetch",
-        help="copy a Kubernetes engine pod's evidence from its attestation sidecar, once it "
-        "holds what this waits for",
-    )
     fetched.add_argument(
         "--run",
         required=True,
@@ -62,17 +71,27 @@ def main(argv: list[str] | None = None) -> int:
         help="launch directory whose plan names the sidecar",
     )
     fetched.add_argument(
-        "--into", required=True, type=Path, help="the directory to write the pod's evidence to"
+        "--into", required=True, type=Path, help="directory to write the evidence of the pod to"
     )
     fetched.add_argument(
         "--published",
         metavar="CONTAINER_ID",
-        help="wait for this engine container's published attestation. Without this option, wait "
-        "for the pod's checkpoint and runtime-check records",
+        help="ID of the engine container whose published attestation fetch waits for (default: "
+        "wait for the checkpoint and runtime-check records of the pod)",
     )
-    fetched.add_argument("--seconds", type=float, default=900.0, help="how long to wait")
-    fleet = commands.add_parser("finalize-fleet", help="write or check the fleet's engine contract")
+    fetched.add_argument(
+        "--seconds",
+        type=float,
+        default=900.0,
+        help="seconds to wait for the evidence (default: %(default)s)",
+    )
     fleet.add_argument("--fleet", required=True, type=Path, help="router fleet file")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the attestation command line and return its exit status."""
+    parser = build_parser()
     args = parser.parse_args(argv)
     try:
         if args.command == "capture":

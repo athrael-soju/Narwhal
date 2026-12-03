@@ -26,26 +26,25 @@ from narwhal.runtime.control_token import (
 from narwhal.runtime.witness import NONCE_HEADER, SIGNATURE_HEADER, answer_signature, signed_headers
 
 DESCRIPTION = (
-    "Run the HTTP checks that `narwhal deploy run` makes on a host, from the host image.\n"
-    "\n"
-    "The commands are `wait` (wait for a route to answer HTTP 200), `status` (print a "
-    "route's\n"
-    "HTTP status), `control` (wait until exactly one router of a pair controls the "
-    "fleet, and print\n"
-    "its base URL), `responses` (retain the router's health, readiness, state, metrics "
-    "and\n"
-    "lifecycle answers), `readmit` (wait until a running router serves each restarted "
-    "engine's new\n"
-    "process), `overhead` (measure the time the router adds before the first token), "
-    "`fleet` (run\n"
-    "one `narwhal fleet` request at the controlling router) and `witness` (read the "
-    "lease that\n"
-    "`narwhal-witness` holds).\n"
-    "\n"
-    "Each command prints the files it returns as `narwhal-file <name> <base64>` lines. "
-    "It prints\n"
-    "the cause of a failure on standard error after `narwhal-host: `.\n"
+    "Run one HTTP check of narwhal deploy run against a router or the witness, from the host "
+    "image. A command that returns files prints each one as a narwhal-file line with its name "
+    "and its base64 content. A failure prints its cause on standard error after narwhal-host:."
 )
+DESCRIPTIONS = {
+    "wait": "Wait for a URL to answer HTTP 200.",
+    "responses": "Return the health, readiness, state, metrics and lifecycle answers of a router. "
+    "Fail when a route answers a status other than HTTP 200.",
+    "status": "Print the HTTP status of a URL, or 0 when it gives no answer.",
+    "control": "Wait until exactly one router answers /narwhal/targets with HTTP 200, and print "
+    "its base URL. Fail when more than one router answers.",
+    "overhead": "Measure the time that the router adds before the first token and return "
+    "overhead.json. The result is the median of the rounds, and overhead.json names the problem "
+    "when the median exceeds --limit.",
+    "witness": "Print the lease that narwhal-witness holds.",
+    "readmit": "Request the readmission of restarted engines at a router and wait until the "
+    "router serves the new process of each engine. Return readmission.json.",
+    "fleet": "Run one narwhal fleet request at the routers and return result.json.",
+}
 
 CAUSE = "narwhal-host: "
 ROUTES = (
@@ -445,39 +444,68 @@ def fleet(request: dict[str, Any], bases: list[str]) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Run the host HTTP check named on the command line."""
+def build_parser() -> argparse.ArgumentParser:
+    """Argument parser of the host HTTP checks."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     commands = parser.add_subparsers(dest="command", required=True)
-    waiting = commands.add_parser("wait")
-    waiting.add_argument("url")
-    waiting.add_argument("seconds", type=float)
-    kept = commands.add_parser("responses")
-    kept.add_argument("base")
-    kept.add_argument("--completion")
-    kept.add_argument("--serving", action="store_true")
-    answered = commands.add_parser("status")
-    answered.add_argument("url")
-    controlling = commands.add_parser("control")
-    controlling.add_argument("seconds", type=float)
-    controlling.add_argument("bases", nargs="+", metavar="BASE")
-    measured = commands.add_parser("overhead")
-    measured.add_argument("base")
-    measured.add_argument("--completion", required=True)
-    measured.add_argument("--requests", type=int, required=True)
-    measured.add_argument("--concurrency", type=int, required=True)
-    measured.add_argument("--limit", type=float, required=True)
-    measured.add_argument("--rounds", type=int, required=True)
-    measured.add_argument("--warmup", type=int, required=True)
-    witnessed = commands.add_parser("witness")
-    witnessed.add_argument("base")
-    readmitted = commands.add_parser("readmit")
-    readmitted.add_argument("base")
-    readmitted.add_argument("seconds", type=float)
-    readmitted.add_argument("engines", nargs="*", metavar="IID[=START]")
-    requested = commands.add_parser("fleet")
-    requested.add_argument("--request", required=True, help="the fleet request, as JSON")
-    requested.add_argument("bases", nargs="+", metavar="BASE")
+
+    def add(name: str) -> argparse.ArgumentParser:
+        return commands.add_parser(name, help=DESCRIPTIONS[name], description=DESCRIPTIONS[name])
+
+    waiting = add("wait")
+    waiting.add_argument("url", help="URL to request")
+    waiting.add_argument("seconds", type=float, help="seconds to wait")
+    kept = add("responses")
+    kept.add_argument("base", help="base URL of the router")
+    kept.add_argument(
+        "--completion",
+        help="JSON body of one completion request to send and return as completion.json",
+    )
+    kept.add_argument(
+        "--serving", action="store_true", help="return only the /health and /ready answers"
+    )
+    answered = add("status")
+    answered.add_argument("url", help="URL to request")
+    controlling = add("control")
+    controlling.add_argument("seconds", type=float, help="seconds to wait")
+    controlling.add_argument("bases", nargs="+", metavar="BASE", help="base URL of each router")
+    measured = add("overhead")
+    measured.add_argument("base", help="base URL of the router")
+    measured.add_argument(
+        "--completion", required=True, help="JSON body of the completion request to send"
+    )
+    measured.add_argument("--requests", type=int, required=True, help="requests in each round")
+    measured.add_argument(
+        "--concurrency", type=int, required=True, help="requests in flight at once"
+    )
+    measured.add_argument(
+        "--limit", type=float, required=True, help="limit of the median overhead, in seconds"
+    )
+    measured.add_argument("--rounds", type=int, required=True, help="number of measured rounds")
+    measured.add_argument(
+        "--warmup", type=int, required=True, help="requests to send before the first round"
+    )
+    witnessed = add("witness")
+    witnessed.add_argument("base", help="base URL of the witness")
+    readmitted = add("readmit")
+    readmitted.add_argument("base", help="base URL of the router that controls the fleet")
+    readmitted.add_argument("seconds", type=float, help="seconds to wait")
+    readmitted.add_argument(
+        "engines",
+        nargs="*",
+        metavar="IID[=START]",
+        help="ID of a restarted engine, with the process start that the engine had before its "
+        "restart when one is known",
+    )
+    requested = add("fleet")
+    requested.add_argument("--request", required=True, help="fleet request, as JSON")
+    requested.add_argument("bases", nargs="+", metavar="BASE", help="base URL of each router")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the host HTTP check named on the command line."""
+    parser = build_parser()
     args = parser.parse_args(argv)
     try:
         if args.command == "wait":

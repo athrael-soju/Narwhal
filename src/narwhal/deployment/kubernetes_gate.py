@@ -103,15 +103,46 @@ def run(inputs: Path | None, into: Path | None, names: list[str], command: list[
     return status
 
 
+def build_parser() -> argparse.ArgumentParser:
+    """Argument parser of the gate runner."""
+    parser = argparse.ArgumentParser(
+        prog="python -m narwhal.deployment.kubernetes_gate",
+        description="Run one gate command in a cluster Job and print the files it returns.",
+    )
+    actions = parser.add_subparsers(dest="action", required=True)
+    description = (
+        "Unpack the inputs archive, run one gate command and print the files it returns. Each "
+        "file is one narwhal-file-gz line, and a narwhal-manifest line with the digest and size "
+        "of each file follows. The exit status is the status of the gate command."
+    )
+    action = actions.add_parser("run", help=description, description=description)
+    action.add_argument(
+        "--inputs", type=Path, help="inputs archive, a gzip tar file. Applies with --into"
+    )
+    action.add_argument(
+        "--into",
+        type=Path,
+        help="directory to create and unpack the inputs into. It must not exist. Applies with "
+        "--inputs",
+    )
+    action.add_argument(
+        "--return",
+        dest="names",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help="name and path of a file to return. A name that ends with / returns every file "
+        "under the directory at the path. A path that does not exist returns nothing",
+    )
+    action.add_argument(
+        "command", nargs=argparse.REMAINDER, help="gate command and its arguments, after --"
+    )
+    return parser
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the gate command named on the command line."""
-    parser = argparse.ArgumentParser(prog="python -m narwhal.deployment.kubernetes_gate")
-    actions = parser.add_subparsers(dest="action", required=True)
-    action = actions.add_parser("run", help="run one gate command and return its files")
-    action.add_argument("--inputs", type=Path, help="the inputs archive the runner sent")
-    action.add_argument("--into", type=Path, help="fresh directory to unpack the inputs into")
-    action.add_argument("--return", dest="names", action="append", default=[], metavar="NAME=PATH")
-    action.add_argument("command", nargs=argparse.REMAINDER)
+    parser = build_parser()
     args = parser.parse_args(argv)
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:

@@ -37,14 +37,31 @@ def _exit_now(signum: int, _frame: object) -> None:
     os._exit(0)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Run the stage graph for the NarwhalFleet of the namespace under the controller lease."""
+def build_parser() -> argparse.ArgumentParser:
+    """Argument parser of the controller."""
     parser = argparse.ArgumentParser(
         prog="python -m narwhal.deployment.kubernetes_controller",
-        description="Run the stage graph for the namespace's NarwhalFleet.",
+        description="Reconcile the NarwhalFleet of the namespace by running its stage graph while "
+        "this pod holds the controller Lease.",
     )
-    parser.add_argument("--settings", type=Path, default=SETTINGS)
-    parser.add_argument("--state", type=Path, default=STATE)
+    parser.add_argument(
+        "--settings",
+        type=Path,
+        default=SETTINGS,
+        help="controller settings file, as JSON (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--state",
+        type=Path,
+        default=STATE,
+        help="directory of the state volume (default: %(default)s)",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the stage graph for the NarwhalFleet of the namespace under the controller lease."""
+    parser = build_parser()
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     for name in ("httpx", "httpx2"):
