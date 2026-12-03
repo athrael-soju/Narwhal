@@ -4,17 +4,17 @@ description: Run transfer-measure, cache-groups and fabric alone against the run
 
 # Qualifying the transfer fabric
 
-After a network change, qualify the KV transfers between the engine hosts of an SSH fleet again, without a new deployment. Each direction counts on its own: a passing transfer from host A to host B establishes only that direction, and the transfer from B to A needs its own sample. This guide calls one direction between two hosts a directed edge.
+After a network change, qualify the KV transfers between the engine hosts of an SSH fleet again, without a new deployment. Each direction counts on its own: a passing transfer from host A to host B establishes only that direction, and the transfer from B to A needs its own sample. One direction between two hosts is a directed edge.
 
 `narwhal deploy run` runs the same checks as its `transfer-measure`, `cache-groups`, `fabric-budget` and `fabric-edge` stages. For how the groups and budgets are derived, see [Fabric qualification](../concepts/fabric-qualification.md). For every option, see [`narwhal deploy`](../reference/cli/deploy.md).
 
 ## Prerequisites
 
 - A run directory of an SSH fleet whose `roles` stage passed on every host, as in [Deploying to SSH hosts](ssh.md), with its engines still running.
-- The fleet file and the secrets file of that run. Run every command on this page from the directory that holds them, or pass `--fleet`.
+- The fleet file and the secrets file of that run. Run every command on this page from the directory that contains them, or pass `--fleet`.
 - The fabric test port, `spec.fabric.testPort`, open between the fabric addresses of the engine hosts. See [SSH host preparation](ssh-hosts.md).
 
-Run the three commands in this order. Each writes only to the directory that `--out` names and leaves the run record as it is:
+Run the three commands in this order. Each writes only to the `--out` directory and leaves the run record as it is:
 
 | Command | Measures or derives | Writes in `--out` |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ Run the three commands in this order. Each writes only to the directory that `--
 
 ### Find the generated configuration
 
-The `discover` stage wrote the host inventory and the launch records into the `config` directory of its attempt. `status` prints the attempt directory of each stage:
+The `discover` stage writes the host inventory and the launch records to the `config` directory of its attempt. `status` prints the attempt directory of each stage:
 
 ```bash
 narwhal deploy status
@@ -36,16 +36,16 @@ Read the directory on the `discover` line, which has the form `<run directory>/s
 
 ### Choose the source of the cache geometry
 
-Each engine backend gives the size of a KV handoff in one of two ways. For the way of each backend, see [Engine backends](../reference/backends.md).
+Each engine backend reports the size of a KV handoff in one of two ways. For the way of each backend, see [Engine backends](../reference/backends.md).
 
-- **Captured cache layout**: The `cache-capture` stage wrote `cache-layout.json` for each engine. The file of `engine-1` is `stages/cache-capture/engine-1/attempt-<n>/cache-layout.json` in the run directory. Skip the next step.
+- **Captured cache layout**: The `cache-capture` stage writes `cache-layout.json` for each engine. The file of `engine-1` is `stages/cache-capture/engine-1/attempt-<n>/cache-layout.json` in the run directory. Skip the next step.
 - **Measured handoff**: `transfer-measure` writes `transfer.json` for each engine. Run the next step.
 
 ## Measure the KV handoffs
 
 `transfer-measure` sends handoffs from each engine to the next idle engine with the same launch inputs and records the payload size. Each engine needs one other engine with the same image, model configuration, accelerator, tensor parallel size, GPU visibility, runtime and transport.
 
-`--out` names a directory that does not exist yet:
+`--out` must be a directory that does not exist yet:
 
 ```bash
 narwhal deploy transfer-measure --config <config directory> --out runs/handoffs
@@ -53,11 +53,11 @@ narwhal deploy transfer-measure --config <config directory> --out runs/handoffs
 
 For each engine, `transfer-measure` prints `transfer-measure <role>: <bytes> bytes per handoff to <peer>` and writes `<role>/transfer.json` with the two metric snapshots that it was computed from. It writes the summary to `transfer-measure.json`.
 
-When no engine of the fleet measures its handoffs, the command stops with an error that names `narwhal-engine capture-cache`. Use the captured cache layouts.
+When no engine of the fleet measures its handoffs, the command stops with an error that points to `narwhal-engine capture-cache`. Use the captured cache layouts.
 
 ## Derive the cache groups
 
-`cache-groups` reads the launch records and the geometry evidence of every engine and writes `cache-groups.json`. Give `--cache-layout` once for each engine that captures its layout, or `--transfer-record` once for each engine whose handoffs are measured. The command refuses an engine that has the wrong kind of evidence or none. `cache-groups` requires `--run`, the run directory whose `roles` stage wrote the launch records.
+`cache-groups` reads the launch records and the geometry evidence of every engine and writes `cache-groups.json`. Give `--cache-layout` once for each engine that captures its layout, or `--transfer-record` once for each engine whose handoffs are measured. The command refuses an engine that has the wrong kind of evidence or none. `cache-groups` requires `--run`, the run directory where the `roles` stage wrote the launch records.
 
 This command groups two engines from their captured layouts:
 
@@ -81,7 +81,7 @@ narwhal deploy cache-groups --config <config directory> --run .narwhal/runs/firs
 
 `fabric` sizes the KV budget of each cache group from `spec.fabric.workload`, then measures every directed edge between two engine hosts and compares the rate with the budget of each source engine. Two engine hosts A and B have two edges, A to B and B to A, and each passes or fails on its own. It measures with `iperf3` over `ucx_tcp` and with `ib_write_bw` over `ucx_rdma`. For the workload fields, see [Profiling, calibration and fabric](../reference/configuration/measurement.md).
 
-`--out` names a directory that does not exist yet:
+`--out` must be a directory that does not exist yet:
 
 ```bash
 narwhal deploy fabric --config <config directory> --groups runs/groups/cache-groups.json --out runs/fabric
@@ -100,10 +100,10 @@ When a sample is below a budget, `fabric` stops at that edge, prints `measured <
 
 ## Reuse earlier samples
 
-`--retained` names the `--out` directory of an earlier `fabric` run. `fabric` reuses a sample from it while the link record of the sample is unchanged and the sample meets the current budgets, and measures the other samples again.
+`--retained` is the `--out` directory of an earlier `fabric` run. `fabric` reuses a sample from it while the link record of the sample is unchanged and the sample meets the current budgets, and measures the other samples again.
 
 ```bash
 narwhal deploy fabric --config <config directory> --groups runs/groups/cache-groups.json --out runs/fabric-2 --retained runs/fabric
 ```
 
-The line of a reused sample reads `retained sample` in place of `measured`. `fabric` refuses a `--retained` directory that holds no `fabric.json`.
+The line of a reused sample reads `retained sample` in place of `measured`. `fabric` refuses a `--retained` directory without a `fabric.json`.

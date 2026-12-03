@@ -22,7 +22,7 @@ Read the full message of each condition with `kubectl`:
 kubectl get narwhalfleet fleet --namespace <namespace> -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
 ```
 
-Each stage has its own condition of type `stage.narwhal-inference.com/<stage>`. Its message holds the failure of the stage and the reasons why the stage ran.
+Each stage has its own condition of type `stage.narwhal-inference.com/<stage>`. Its message has the failure of the stage and the reasons why the stage ran.
 
 Follow the section for what the conditions show:
 
@@ -34,12 +34,12 @@ Follow the section for what the conditions show:
 | `Stalled` is `True` with the reason `StageFailed` | [`Stalled` is `True` with `StageFailed`](#stalled-is-true-with-stagefailed), then [A gate Job fails](#a-gate-job-fails) or [An engine pod does not start](#an-engine-pod-does-not-start) by the failure |
 | `Reconciling` has the reason `Retrying` | [`Reconciling` has the reason `Retrying`](#reconciling-has-the-reason-retrying) |
 | `Ready` is `False` with the reason `EngineNodeNotReady` | [An engine node is not Ready](#an-engine-node-is-not-ready) |
-| `Ready` is `False` with the reason `EnginesHeld` | [The routers hold engines out of placement](#the-routers-hold-engines-out-of-placement) |
+| `Ready` is `False` with the reason `EnginesHeld` | [The routers keep engines out of placement](#the-routers-keep-engines-out-of-placement) |
 | `run` prints `the fleet was neither ready nor stalled` | [`run` stops following the fleet](#run-stops-following-the-fleet) |
 
 ## The API server refuses the fleet
 
-`run` prints `narwhal: deploy run: the API server refused the fleet: <message>` and exits with status 2. The message names the field that the CRD schema or an admission policy rejects. Correct the field and run again. See [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+`run` prints `narwhal: deploy run: the API server refused the fleet: <message>` and exits with status 2. The message identifies the field the CRD schema or an admission policy rejects. Correct the field and run again. See [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
 `run` exits with status 4 and prints `other field managers own fields this apply sets: <field> (<manager>), ...` when another client set a field of the fleet's spec. Change those fields through that client, or remove them from the fleet there.
 
@@ -74,15 +74,15 @@ The controller creates nothing and waits for an edit. `run` prints `the fleet is
 | `AdmissionPolicyMissing` | `the admission policy <name> or its binding is missing or does not deny` | Install or upgrade the chart so that it creates the policy and its binding. |
 | `InputRefused` | The field that the controller refuses | Correct the field in the fleet. |
 | `RouterStorageImmutable` | The `spec.routers` storage field that changed | Put the earlier `spec.routers` block back, or delete the StatefulSet `router`. |
-| `SecretNotOwned` | `the Secret <name> exists and the fleet does not own it` or `the Secret <name> is not Opaque or holds no key <key>` | Delete the Secret so that the controller generates it, or name your own Secret in the spec field that the message gives. |
+| `SecretNotOwned` | `the Secret <name> exists and the fleet does not own it` or `the Secret <name> is not Opaque or holds no key <key>` | Delete the Secret so that the controller generates it, or set your own Secret in the spec field shown in the message. |
 
-An `InputRefused` message that reads `engines.resources.runtimeClassName: the cluster admin allows only <names> in runtimeClassNames` means that the chart value `runtimeClassNames` does not list the RuntimeClass of the fleet. See [Helm chart values](../reference/configuration/helm-values.md).
+An `InputRefused` message that reads `engines.resources.runtimeClassName: the cluster admin allows only <names> in runtimeClassNames` means that the chart value `runtimeClassNames` does not list the fleet's RuntimeClass. See [Helm chart values](../reference/configuration/helm-values.md).
 
 `run` exits with status 2 for `InputRefused`, `NameRefused` and `RouterStorageImmutable`.
 
 ## `Stalled` is `True` with `StageFailed`
 
-A stage failed or exceeded its time limit, and the controller stopped the pass. The message is `<stage>[<instance>] <status>: <failure>`, and the stage's own condition has the reason `Failed` or `Timeout`. `run` prints the failed stage with a `Recovery` link and the `Evidence` directory, which holds the files that `run` copied from the state volume.
+A stage failed or exceeded its time limit, and the controller stopped the pass. The message is `<stage>[<instance>] <status>: <failure>`, and the stage's own condition has the reason `Failed` or `Timeout`. `run` prints the failed stage with a `Recovery` link and the `Evidence` directory, which contains the files `run` copied from the state volume.
 
 1. Read the failure and the files in the `Evidence` directory.
 2. Repair the cause. The next sections cover the failures of gate Jobs and engine pods.
@@ -96,8 +96,8 @@ The failure of the stage reads `<node>: Job <name> exited <status>: <cause>; ins
 
 | Cause | Action |
 | --- | --- |
-| `the kubelet on <node> refused the pod: <reason>: <message>` | Repair what the kubelet names, such as a missing device or volume on the node. |
-| `container <name>: CreateContainerConfigError: <message>` or `container <name>: InvalidImageName: <message>` | Correct the Secret, ConfigMap or image reference that the message names. |
+| `the kubelet on <node> refused the pod: <reason>: <message>` | Repair what the kubelet reports, such as a missing device or volume on the node. |
+| `container <name>: CreateContainerConfigError: <message>` or `container <name>: InvalidImageName: <message>` | Correct the Secret, ConfigMap or image reference in the message. |
 | `did not finish within its time limit` | Raise the limit of the stage in `spec.timeouts.stages`. |
 | `the Job is gone before it finished` | Run again. |
 | The last line that the check printed | Read the Job's log in the `Evidence` directory for the lines before it. |
@@ -108,13 +108,13 @@ A message of the form `Job <name>: the cluster ended pod <pod> on <node>: <reaso
 
 ## An engine pod does not start
 
-The `engine-start` stage fails with `<node>: <role> start exited <status>: <cause>; inspect <log>`. The engine pods are named `engine-1`, `engine-2` and so on, and each holds the containers `engine` and `attestation`.
+The `engine-start` stage fails with `<node>: <role> start exited <status>: <cause>; inspect <log>`. The engine pods are named `engine-1`, `engine-2` and so on, and each has the containers `engine` and `attestation`.
 
 | Cause | Action |
 | --- | --- |
 | The image pull message of the container | Correct `spec.engines.image` or the pull credentials of the namespace. |
-| `the engine pod's runtime check refused: <line>` | Correct the launch setting that the line names. See [Engine launch settings](../reference/configuration/engine-launch.md). |
-| `no node can schedule the pod: <message>` | Free the GPU or RDMA resource that the scheduler names on the node. |
+| `the engine pod's runtime check refused: <line>` | Correct the launch setting in the line. See [Engine launch settings](../reference/configuration/engine-launch.md). |
+| `no node can schedule the pod: <message>` | Free the GPU or RDMA resource the scheduler reports on the node. |
 | `the engine container did not become ready within <seconds>s` | Read the engine log, then raise the `engine-start` limit in `spec.timeouts.stages` when the model needs longer to load. |
 
 Read the log of an engine that did not become ready:
@@ -127,7 +127,7 @@ The stage fails with `<node>: <role> placement exited 1: the scheduler placed <r
 
 ## `Reconciling` has the reason `Retrying`
 
-The pass ended on an error that the controller tries again without an edit. The message holds the error, such as `<error type>: <text>` for a failed API call or `<run directory>: another runner holds this run: ...` while an earlier pass still holds the run directory.
+The pass ended on an error that the controller tries again without an edit. The message has the error, such as `<error type>: <text>` for a failed API call or `<run directory>: another runner holds this run: ...` while an earlier pass still owns the run directory.
 
 1. Wait for the next pass.
 2. When the message stays the same, read the controller log for the full error:
@@ -140,7 +140,7 @@ The controller logs `the pass has shown no progress for 600s; the controller sto
 
 ## An engine node is not Ready
 
-`Ready` is `False` with the reason `EngineNodeNotReady`, and `EngineNodesReady` is `False` with the reason `NodeNotReady`. The message names each lost node with its engines and counts the engines on Ready nodes. The routers keep serving while one prefill and one decode engine remain. The controller runs a pass every 60 seconds until the node returns.
+`Ready` is `False` with the reason `EngineNodeNotReady`, and `EngineNodesReady` is `False` with the reason `NodeNotReady`. The message lists each lost node with its engines and counts the engines on Ready nodes. The routers keep serving while one prefill and one decode engine remain. The controller runs a pass every 60 seconds until the node returns.
 
 1. Bring the node back. Each engine pod stays on its node and serves again when the node returns.
 2. When the node does not return, confirm that it is powered off, then delete its Node object or taint it:
@@ -153,11 +153,13 @@ The controller logs `the pass has shown no progress for 600s; the controller sto
 
 A stage that needs the lost node reports `Job <name> cannot run: node <node> <reason>; the controller tries again once the node is Ready` or `<role> cannot start: node <node> <reason>; ...`.
 
-## The routers hold engines out of placement
+<a id="the-routers-hold-engines-out-of-placement"></a>
+
+## The routers keep engines out of placement
 
 Every stage passed, and `Ready` is `False` with the reason `EnginesHeld`. The message is `the routers hold <engines> out of placement: <engine> <reason>; ...`. The `engines` column of the fleet counts only the engines in placement.
 
-Follow [Engines](engines.md) for the reason that the message gives for each engine.
+Follow [Engines](engines.md) for the reason the message gives for each engine.
 
 ## `run` stops following the fleet
 

@@ -116,7 +116,7 @@ def _inputs(files: str) -> tuple[Fact, ...]:
             INPUT,
             RUN,
             "Engine API key",
-            "The key that the fleet's `engine.engine_api_key_env` names, or "
+            "The key in the fleet's `engine.engine_api_key_env` variable, or "
             "`NARWHAL_ENGINE_API_KEY`, as an HMAC under the run directory's `run.salt`",
             (Rerun("package", onward=True),),
         ),

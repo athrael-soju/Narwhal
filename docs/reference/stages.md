@@ -14,7 +14,7 @@ Each deployment target has its own stage graph. Find the target in the table bel
 | Local fleet whose template sets `"start": "direct"` | `narwhal deploy run --target local` | [Engines that start directly](#engines-that-start-directly) |
 | Any other local fleet | `narwhal deploy run --target local` | [Engines that the launcher starts](#engines-that-the-launcher-starts) |
 
-In each stage table, After names the stages that a stage runs after directly, and Produces names the facts that it records. The rerun table below each stage table names what reruns a stage. A reusable stage copies its result from the run that `--reuse-from` or `spec.reuseFrom` names while every fact it depends on matches. In each rerun table, a change of the fact in the first column reruns the stages in the last column. An input comes from the fleet file, the secrets file or the command line, a product from a stage, and a live fact is a product that the runner checks again on every run.
+In each stage table, After lists the stages a stage runs after directly, and Produces lists the facts it records. The rerun table below each stage table shows what reruns a stage. A reusable stage copies its result from the `--reuse-from` or `spec.reuseFrom` run while every fact it depends on matches. In each rerun table, a change of the fact in the first column reruns the stages in the last column. An input comes from the fleet file, the secrets file or the command line, a product from a stage, and a live fact is a product that the runner checks again on every run.
 
 ## SSH hosts
 
@@ -52,7 +52,7 @@ In each stage table, After names the stages that a stage runs after directly, an
 | `monitoring` | Once per run, on the management workstation. | `load-balancer` | `monitoring_identity` | No | No | 600 |
 | `trial` | Once per run, on the management workstation. | `monitoring` | | No | No | 3600 |
 
-The default limit applies to each command that a stage runs, on a host or on the workstation. A stage with no default limit runs no command under one. `spec.timeouts.stages.<stage>` sets the limit of one stage, and `spec.timeouts.defaultSeconds` the limit of every stage without its own. `down` (300 s) and `deployment-status` (60 s) have limits of their own.
+The default limit applies to each command a stage runs, on a host or on the workstation. A stage with no default limit runs no command under one. `spec.timeouts.stages.<stage>` sets the limit of one stage, and `spec.timeouts.defaultSeconds` the limit of every stage without its own. `down` (300 s) and `deployment-status` (60 s) have limits of their own.
 
 | Fact | Kind | Change | Recorded as | Reruns |
 | --- | --- | --- | --- | --- |
@@ -73,11 +73,11 @@ The default limit applies to each command that a stage runs, on a host or on the
 | `fabric_test` | input | Fabric test settings | The test port, and each engine's RDMA GID index and RoCE mode. | `fabric-edge` |
 | `router` | input | Router pair settings | Both routers' origins, the load balancer's origin, the witness's origin, and the HAProxy image. | `witness-start`, `router-start`, `load-balancer`, `monitoring` and `trial` |
 | `monitoring` | input | Monitoring settings | The Prometheus and Grafana listen addresses, the fleet name and the Alertmanager URL. | `monitoring` |
-| `role_settings` | input | Router or monitoring setting that the router role files hold | The primary router's origin, `spec.ssh.monitoring.targetsUrl`, the fleet name, the Alertmanager URL and the Prometheus and Grafana listen addresses. | `roles` |
+| `role_settings` | input | Router or monitoring setting in the router role files | The primary router's origin, `spec.ssh.monitoring.targetsUrl`, the fleet name, the Alertmanager URL and the Prometheus and Grafana listen addresses. | `roles` |
 | `trial` | input | Trial workload, rates, request count or thresholds | The SHA-256 of the `--trial` file. | `trial` from a drained router |
 | `launch` | live | Launch directory whose recorded engine has stopped | The launch directory and the SHA-256 of its `launch.json`. | `engine-check` and `engine-start` for that engine |
 | `engine_identity` | live | Engine process restarted | The container ID and start time, or the PID, boot ID and start ticks. | `engine-probe`, `cache-capture`, `transfer-measure`, `attest-capture`, `sidecar-start` and `sidecar-verify` for that engine; `finalize-fleet` and `preflight`; `router-start` to readmit the engine to a router that still runs |
-| `cache_geometry` | product | Engine cache geometry | The SHA-256 of `cache-layout.json` without `plan_sha256`, which names its launch directory's plan. | `cache-groups`; `fabric-budget` for the engine's cache group; `fabric-edge` for every edge leaving a host of the engine's group |
+| `cache_geometry` | product | Engine cache geometry | The SHA-256 of `cache-layout.json` without `plan_sha256`, which identifies its launch directory's plan. | `cache-groups`; `fabric-budget` for the engine's cache group; `fabric-edge` for every edge leaving a host of the engine's group |
 | `handoff_geometry` | product | Measured KV handoff size of an engine | The SHA-256 of the engine's `transfer.json` handoff measurement. | `cache-groups`; `fabric-budget` for the engine's cache group; `fabric-edge` for every edge leaving a host of the engine's group |
 | `link` | live | Fabric route of a directed edge | The link fingerprint: roles, addresses, interfaces, both live routes, transport, tool version and test parameters. | `fabric-edge` for that edge; `calibrate`, `fleet-limits`, `preflight`, `router-start` and `trial` |
 | `binding` | product | Attested binding digest of an engine | The `launch_digest`, or the `attestation_digest` when the attestation has no launch evidence. | `profile`, `calibrate`, `fleet-limits`, `preflight`, `router-start` and `trial` |
@@ -118,7 +118,7 @@ The fleet controller runs these stages for each NarwhalFleet. A stage has no tim
 
 | Fact | Kind | Change | Recorded as | Reruns |
 | --- | --- | --- | --- | --- |
-| `cluster` | input | Namespace or fleet, such as a fleet deleted and made again, the nodes it may run on, or a node of the inventory that left the cluster | The fleet's namespace and uid, its `engines.nodeCount`, `engines.nodeSelector` and `engines.tolerations`, and the `access` attempt whose inventory `discover` found a node gone from. It names the run, so reuse from an earlier run leaves it out. | `access` and every stage after it |
+| `cluster` | input | Namespace or fleet, such as a fleet deleted and made again, the nodes it may run on, or a node of the inventory that left the cluster | The fleet's namespace and uid, its `engines.nodeCount`, `engines.nodeSelector` and `engines.tolerations`, and the `access` attempt whose inventory `discover` found a node gone from. It identifies the run, so reuse from an earlier run leaves it out. | `access` and every stage after it |
 | `discovery` | input | Engine node, model volume, image, checkpoint, launch policy or transport | The fleet's `images` other than `haproxy`, and its `engines` fields other than `apiKeySecret` and each node's `rdma`. | `discover` and every stage after it |
 | `model` | input | Model source, revision or endpoint, or the checkpoint's digest | The fleet's `engines.model.fetch` fields other than `tokenSecret`, and `engines.model.treeSha256`. | `model` and every stage after it |
 | `topology` | product | Topology discover derived | Each engine's node, GPU IDs, ports, fabric interface, transport, HCA port, GID index and RoCE mode, and the source of each derived value. | `engine-prepare` and every stage after it |
@@ -134,7 +134,7 @@ The fleet controller runs these stages for each NarwhalFleet. A stage has no tim
 | `router` | input | Router settings | The fleet's `routers`, `haproxy` and `images.haproxy`. | `router-start` |
 | `launch` | product | Prepared engine pod | The SHA-256 of the launch directory's `launch.json` and `kubernetes.json`. | `install`; `engine-start` and `engine-check` for that engine |
 | `engine_identity` | live | Engine pod replaced or its engine container restarted | The pod UID and node, and the engine container's ID, image ID and start. | `engine-check`, `cache-capture`, `transfer-measure`, `attest-capture`, `sidecar-start` and `sidecar-verify` for that engine; `finalize-fleet` and `preflight`; `router-start` to readmit the engine to a router pair that still runs |
-| `cache_geometry` | product | Engine cache geometry | The SHA-256 of `cache-layout.json` without `plan_sha256`, which names its launch directory's plan. | `cache-groups`; `fabric-budget` for the engine's cache group; `fabric-edge` for every edge leaving a node of the engine's group |
+| `cache_geometry` | product | Engine cache geometry | The SHA-256 of `cache-layout.json` without `plan_sha256`, which identifies its launch directory's plan. | `cache-groups`; `fabric-budget` for the engine's cache group; `fabric-edge` for every edge leaving a node of the engine's group |
 | `handoff_geometry` | product | Measured KV handoff size of an engine | The SHA-256 of the engine's `transfer.json` handoff measurement. | `cache-groups`; `fabric-budget` for the engine's cache group; `fabric-edge` for every edge leaving a node of the engine's group |
 | `link` | live | Fabric route of a directed node edge | The link fingerprint: roles, addresses, interfaces, both live routes, transport, tool version and test parameters. | `fabric-edge` for that edge; `calibrate`, `fleet-limits`, `preflight` and `router-start` |
 | `binding` | product | Attested binding digest of an engine | The `launch_digest`, or the `attestation_digest` when the attestation has no launch evidence. | `profile`, `calibrate`, `fleet-limits`, `preflight` and `router-start` |
@@ -165,7 +165,7 @@ The fleet controller runs these stages for each NarwhalFleet. A stage has no tim
 | --- | --- | --- | --- | --- |
 | `instance` | input | Instance settings | The SHA-256 of `instance.json`, `template.json`, `fleet.json` and `engine-launch.json`. | `package` and every stage after it |
 | `release` | input | Narwhal source | The SHA-256 of the installed package's Python files. | `package` and every stage after it |
-| `engine_key` | input | Engine API key | The key that the fleet's `engine.engine_api_key_env` names, or `NARWHAL_ENGINE_API_KEY`, as an HMAC under the run directory's `run.salt`. | `package` and every stage after it |
+| `engine_key` | input | Engine API key | The key in the fleet's `engine.engine_api_key_env` variable, or `NARWHAL_ENGINE_API_KEY`, as an HMAC under the run directory's `run.salt`. | `package` and every stage after it |
 | `launch` | live | Launch directory used by a start whose engines no longer all run | The launch directory and the SHA-256 of its `launch.json`. | `engine-check` for that engine; `engine-start` |
 | `engine_identity` | live | An engine process restarted | Each engine's PID, boot ID and start ticks. | `attest-capture`, `sidecar-start` and `finalize-fleet` |
 | `binding` | product | Attested binding digest of an engine | The `launch_digest`, or the `attestation_digest` when the attestation has no launch evidence. | `profile` and `router-start` |
@@ -188,7 +188,7 @@ The fleet controller runs these stages for each NarwhalFleet. A stage has no tim
 | --- | --- | --- | --- | --- |
 | `instance` | input | Instance settings | The SHA-256 of `instance.json`, `template.json` and `fleet.json`. | `package` and every stage after it |
 | `release` | input | Narwhal source | The SHA-256 of the installed package's Python files. | `package` and every stage after it |
-| `engine_key` | input | Engine API key | The key that the fleet's `engine.engine_api_key_env` names, or `NARWHAL_ENGINE_API_KEY`, as an HMAC under the run directory's `run.salt`. | `package` and every stage after it |
+| `engine_key` | input | Engine API key | The key in the fleet's `engine.engine_api_key_env` variable, or `NARWHAL_ENGINE_API_KEY`, as an HMAC under the run directory's `run.salt`. | `package` and every stage after it |
 | `engine_identity` | live | An engine process restarted | Each engine's PID, boot ID and start ticks. | `profile` and `router-start` |
 | `router_identity` | live | Router restarted | The router's recorded process identity. | `router-start` and `verify` |
 | `verification` | live | Verified router restarted or no longer ready | The router's process identity at verification, and its evidence: one routed completion that returned text. | `verify` |

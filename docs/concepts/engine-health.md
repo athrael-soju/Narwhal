@@ -18,7 +18,7 @@ The scheduler places requests only on available engines. An engine is unavailabl
 | Changing role | An engine-side role change or transfer refresh is in progress. | |
 | Unattested | The engine must attest again. | |
 
-An engine on probation stays available at a higher placement price. This page covers ejection, holds and probation. For draining and readmission checks, see [Engine lifecycle and membership](engine-lifecycle.md). For attestation, see [Engine attestation](attestation.md).
+An engine on probation stays available at a higher placement price. For draining and readmission checks, see [Engine lifecycle and membership](engine-lifecycle.md). For attestation, see [Engine attestation](attestation.md).
 
 The requests on an engine keep running when the engine becomes unavailable. Only new placements stop.
 
@@ -29,9 +29,9 @@ Each failed leg of a request counts against its engine in one failure class. The
 | Class | Failures | Action | New placements on the engine |
 | --- | --- | --- | --- |
 | `connection` | The connection was refused or timed out while connecting. | Eject | Stop until a readmission check passes. |
-| `timeout` | A call timed out. | [Health verification](#health-verification) | Continue when the engine answers its health route. Stop when it does not, because the router ejects it. |
-| `overload` | The engine answered 408 or 429, or a decode leg returned no first token in time. | [Health verification](#health-verification) | The same as `timeout`. |
-| `inference_status` | The engine answered 401 or a 5xx status. | [Inference verification](#inference-verification) | Stop at once, on a hold, until the inference probe passes. A failed probe ejects the engine. |
+| `timeout` | A call timed out. | [Health verification](#health-verification) | Continue when the engine responds on its health route. Stop when it does not, because the router ejects it. |
+| `overload` | The engine returned 408 or 429, or a decode leg returned no first token in time. | [Health verification](#health-verification) | The same as `timeout`. |
+| `inference_status` | The engine returned 401 or a 5xx status. | [Inference verification](#inference-verification) | Stop at once, on a hold, until the inference probe passes. A failed probe ejects the engine. |
 | `kv_handoff` | A prefill response held no handoff parameters. | [Inference verification](#inference-verification) | The same as `inference_status`. |
 | `stream` | A decode stream went silent or ended without its terminator. | [Inference verification](#inference-verification) | The same as `inference_status`. |
 
@@ -41,13 +41,13 @@ Each failed leg of a request counts against its engine in one failure class. The
 
 A timeout of the router's own connection pool counts against no engine. An engine status in the 4xx range other than 401, 408 and 429 is a client error and counts against no engine.
 
-Each success clears the streaks that it disproves. A prefill leg clears `connection`, `inference_status` and `kv_handoff`. A decode leg clears `connection`, `inference_status` and `stream`. A health answer clears `connection`, `timeout`, `overload` and the liveness misses.
+Each success clears the streaks that it disproves. A prefill leg clears `connection`, `inference_status` and `kv_handoff`. A decode leg clears `connection`, `inference_status` and `stream`. A health response clears `connection`, `timeout`, `overload` and the liveness misses.
 
 ## Verification
 
 ### Health verification
 
-The router calls the health route of the engine once. When the engine answers, the router clears the streaks. When it does not, the router ejects the engine with the cause `health_probe`.
+The router calls the health route of the engine once. When the engine responds, the router clears the streaks. When it does not, the router ejects the engine with the cause `health_probe`.
 
 ### Inference verification
 
@@ -67,17 +67,17 @@ A hold keeps an engine out of placement without an ejection. It has two kinds:
 - **`inference`**: The hold of an inference suspect. It lasts until the inference probe passes.
 - **`timed`**: A hold of `recovery.failure_quarantine_s` after a failed leg that points at the engine. The default of zero turns timed holds off.
 
-A timed hold ends when its time passes or when the engine answers a liveness sweep. A hold also ends when the engine is ejected or drained.
+A timed hold ends when its time passes or when the engine responds to a liveness sweep. A hold also ends when the engine is ejected or drained.
 
 ## Liveness sweep
 
-The liveness sweep finds a dead engine without traffic. Every `controller.monitor_interval_s * recovery.liveness_every`, the router calls the health route of every engine that is neither ejected nor draining. An engine that fails `recovery.liveness_misses` sweeps in a row is ejected with the cause `liveness`. A probe that could not get a connection from the router's own pool counts as neither an answer nor a miss.
+The liveness sweep finds a dead engine without traffic. Every `controller.monitor_interval_s * recovery.liveness_every`, the router calls the health route of every engine that is neither ejected nor draining. An engine that fails `recovery.liveness_misses` sweeps in a row is ejected with the cause `liveness`. A probe that could not get a connection from the router's own pool counts as neither a response nor a miss.
 
 With `recovery.liveness_every` set to zero, the sweep ejects no engine for silence. A fleet with an engine contract still sweeps every 10 intervals to check the process identity of each engine. See [Engine attestation](attestation.md).
 
 ## Decode drift
 
-An engine can answer every request and still decode slower than its profile. The drift tracker finds that engine.
+An engine can serve every request and still decode slower than its profile. The drift tracker finds that engine.
 
 In each monitoring pass, the tracker records one residual for each engine that is decoding:
 
@@ -115,10 +115,10 @@ Ejection for connection failures and for liveness has no such exception.
 
 Every `controller.monitor_interval_s * recovery.readmit_every`, the router probes the health route of each ejected engine.
 
-- In a fleet without an engine contract, a health answer readmits the engine. An inference suspect must also pass the inference probe.
-- In a fleet with an engine contract, a health answer and an answer from the attestation sidecar start the readmission validation. See [Engine lifecycle and membership](engine-lifecycle.md).
+- In a fleet without an engine contract, a health response readmits the engine. An inference suspect must also pass the inference probe.
+- In a fleet with an engine contract, a health response and a response from the attestation sidecar start the readmission validation. See [Engine lifecycle and membership](engine-lifecycle.md).
 
-With `recovery.engine_restart_policy` set to `whole_wave`, an ejection holds the whole fleet until every engine restarts. See [Restarting engines](../operate/restart-engines.md).
+With `recovery.engine_restart_policy` set to `whole_wave`, an ejection blocks the whole fleet until every engine restarts. See [Restarting engines](../operate/restart-engines.md).
 
 ## What the operator observes
 

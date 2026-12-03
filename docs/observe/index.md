@@ -12,7 +12,7 @@ Choose by whether the question is about the fleet now or about a time range:
 
 | Question | View | Needs |
 | --- | --- | --- |
-| What does the fleet do right now? Which role does each engine hold, how loaded is it, and did a role just change? | [Live view](live-view.md) | The workstation and a local fleet or a fleet on SSH hosts. No monitoring stack. The view keeps nothing after it exits |
+| What does the fleet do right now? Which role does each engine have, how loaded is it, and did a role just change? | [Live view](live-view.md) | The workstation and a local fleet or a fleet on SSH hosts. No monitoring stack. The view keeps nothing after it exits |
 | How did latency move over a time range? Did the fleet stay within the SLO, which alerts fired, and what do the engines' own metrics show? | [Dashboard](dashboard.md) | The monitoring stack. It is also the view for a Kubernetes fleet, which the live view does not reach |
 
 To reach Grafana, send alerts to an Alertmanager, or run the stack for a local fleet or a fleet that you run by hand, see [Setting up monitoring](monitoring.md). To check the state of a fleet with a command, see [Checking fleet state](../operate/state.md). To collect logs and state for a report, see [Collecting diagnostics](../operate/diagnostics.md).
@@ -35,13 +35,13 @@ To reach Grafana, send alerts to an Alertmanager, or run the stack for a local f
 
     ---
 
-    Find the row and the panel of the Grafana dashboard that answers a question about the fleet.
+    Find the row and the panel of the Grafana dashboard for a question about the fleet.
 
 -   [Request journal](../reference/files/journal.md)
 
     ---
 
-    Look up the fields of the row that the router writes for each request.
+    Look up the fields of the row the router writes for each request.
 
 -   [Traffic metrics](../reference/telemetry/traffic-metrics.md)
 

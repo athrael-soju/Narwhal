@@ -4,11 +4,11 @@ description: Layout of a run directory on SSH hosts, Kubernetes and the local ta
 
 # Run directory
 
-A run directory holds the run record of one fleet and the evidence that each deployment stage wrote. Find the directory of your target under [Location](#location), then follow the record to the files of a stage as in [From a failed stage to its files](#from-a-failed-stage-to-its-files). The rest of the page lists the layout on each target and the files of each stage. For the fields of the record, see [Run record and deployment status](run-record.md). For the stages, see [Deployment stages](../stages.md).
+A run directory contains one fleet's run record and each deployment stage's evidence. Find the directory of your target under [Location](#location), then follow the record to the files of a stage as in [From a failed stage to its files](#from-a-failed-stage-to-its-files). The rest of the page lists the layout on each target and the files of each stage. For the fields of the record, see [Run record and deployment status](run-record.md). For the stages, see [Deployment stages](../stages.md).
 
 ## Location
 
-`--run` names the run directory. `narwhal deploy run` creates it with mode `0700`.
+`--run` sets the run directory. `narwhal deploy run` creates it with mode `0700`.
 
 | Target | Default |
 | --- | --- |
@@ -18,7 +18,7 @@ A run directory holds the run record of one fleet and the evidence that each dep
 
 When the fleet file sets no valid fleet name or namespace, the default on SSH hosts and Kubernetes is `.narwhal/runs/first-fleet`.
 
-A run directory serves one target. The runner refuses a directory that holds files but no run record, and a record of another target.
+A run directory serves one target. The runner refuses a directory that contains files but no run record, and a record of another target.
 
 ## From a failed stage to its files
 
@@ -45,7 +45,7 @@ The line comes from this entry of `stages` in `run.json`, shown here with only t
 }
 ```
 
-`directory` is relative to the run directory. Open it and look for the files that the stage table of your target names for `preflight`: `host/preflight-evidence.json`, and on SSH hosts `logs/<host>.log` with the output of every command of the attempt. The `outputs` list of the entry names every file that the attempt wrote, so a file missing from it was never written. Attempt 1 keeps its files in `stages/preflight/r1/attempt-1`.
+`directory` is relative to the run directory. Open it and look for the `preflight` files listed in your target's stage table: `host/preflight-evidence.json`, and on SSH hosts `logs/<host>.log` with the output of every command of the attempt. The `outputs` list of a failed entry is empty, so list the directory to see what the attempt wrote. The evidence file is there when `narwhal-check` ran to the end and reported failed gates, with `status` `failed`. Attempt 1 keeps its files in `stages/preflight/r1/attempt-1`.
 
 ## Common layout
 
@@ -54,14 +54,14 @@ These entries are the same on every target. On the local target they are under `
 | Entry | Content |
 | --- | --- |
 | `run.json` | The run record. |
-| `run.lock` | Lock file that the runner holds while it runs. |
+| `run.lock` | Lock file the runner locks while it runs. |
 | `run.salt` | Secret salt that keys the digests of the record. |
 | `stages/<stage>/attempt-<n>/` | Attempt directory of a stage that runs once. |
 | `stages/<stage>/<instance>/attempt-<n>/` | Attempt directory of a stage that runs once for each host, engine, cache group, edge or router host. |
 
 Each attempt has its own directory, created with mode `0700`, and an earlier attempt keeps its files. The run record lists every file of the latest attempt with its keyed digest, size and mode.
 
-An attempt directory can hold these files beside the evidence of its stage:
+An attempt directory can contain these files beside the evidence of its stage:
 
 | File | Content |
 | --- | --- |
@@ -80,7 +80,7 @@ The run directory is on the workstation.
 | `logs/<host>.log` | SSH log of `narwhal deploy shell --run`. |
 | `stages/.../attempt-<n>/logs/<host>.log` | SSH log of every command that the attempt ran on a host. |
 
-Each host holds the files of the run under `Narwhal-deploy/<run id>/` in the home directory of the SSH user:
+Each host keeps the files of the run under `Narwhal-deploy/<run id>/` in the home directory of the SSH user:
 
 | Entry on the host | Content |
 | --- | --- |
@@ -97,7 +97,7 @@ The launch directory of an engine is `runs/deploy/<run id>/stages/engine-prepare
 
 ### Files of each stage
 
-`<role>` is an engine role such as `engine-1`. Every attempt directory also holds `logs/`.
+`<role>` is an engine role such as `engine-1`. Every attempt directory also contains `logs/`.
 
 | Stage | Instance | Files in the attempt directory |
 | --- | --- | --- |
@@ -148,7 +148,7 @@ The run directory on the workstation follows one fleet. The `narwhal deploy` com
 
 `run.lock`, `run.salt`, `credential.json` and `controller-key-check.json` never leave the state volume.
 
-The run directory on the state volume also holds `deployment-status.json`, `model-tree.json` with the checkpoint tree digest that the first `discover` pinned, and `stale-inventory.json`.
+The run directory on the state volume also contains `deployment-status.json`, `model-tree.json` with the checkpoint tree digest the first `discover` pinned, and `stale-inventory.json`.
 
 ### Files of each stage
 
@@ -177,7 +177,7 @@ A stage that runs a gate Job keeps the Job's log in `logs/<job>.log`.
 
 ## Local target
 
-`--run` names the directory of the fleet, `runs/dev` by default. Each start of the fleet from a stopped state creates a new `run-<id>` directory in it, where `<id>` is 12 hexadecimal digits. For the commands, see [Running a local fleet](../../deploy/local.md).
+`--run` sets the fleet's directory, `runs/dev` by default. Each start of the fleet from a stopped state creates a new `run-<id>` directory in it, where `<id>` is 12 hexadecimal digits. For the commands, see [Running a local fleet](../../deploy/local.md).
 
 | Entry | Written by | Content |
 | --- | --- | --- |
@@ -189,7 +189,7 @@ A stage that runs a gate Job keeps the Job's log in `logs/<job>.log`.
 | `router-token` | `deploy run` | Router control token, written when `NARWHAL_ROUTER_TOKEN` is unset. |
 | `run-<id>/` | `deploy run` | Files of one start. |
 
-A `run-<id>` directory holds these entries:
+A `run-<id>` directory contains these entries:
 
 | Entry | Content |
 | --- | --- |

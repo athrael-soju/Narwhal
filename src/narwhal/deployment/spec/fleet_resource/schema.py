@@ -106,7 +106,7 @@ _SPEC = object_field(
         "fabric": FABRIC,
         "routers": ROUTERS,
         "controlTokenSecret": object_field(
-            "The Secret that holds the routers' control token, which the routes that change "
+            "The Secret with the routers' control token, which the routes that change "
             "membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits "
             "or 43 base64url characters. Name a new Secret to rotate the token. Without it, "
             f"the controller generates the Secret {ROUTER_TOKEN_SECRET['name']}, key "
@@ -211,7 +211,7 @@ _STATUS = object_field(
             63,
         ),
         "engines": string_field(
-            "Engines checked, of those the fleet names", 16, pattern=r"^[0-9]+/[0-9]+$"
+            "Engines checked, of those in the fleet", 16, pattern=r"^[0-9]+/[0-9]+$"
         ),
         "stages": object_field(
             "Each stage's instances",
@@ -257,7 +257,7 @@ _STATUS = object_field(
             map_keys=["nonce"],
         ),
         "fleetRequests": array_field(
-            f"The controller's answers to the latest {FLEET_REQUEST} values",
+            f"The controller's responses to the latest {FLEET_REQUEST} values",
             object_field(
                 "One fleet request's answer: the router-check Job that runs it, then the "
                 "outcome and the result document; or why the request failed",

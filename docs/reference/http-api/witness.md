@@ -6,11 +6,11 @@ description: The lease, health and metrics routes of narwhal-witness, with the s
 
 `narwhal-witness` serves six routes: `GET /lease`, `POST /lease/acquire`, `POST /lease/renew`, `POST /lease/release`, `GET /health` and `GET /metrics`. The routers of a pair call the four lease routes to elect the primary. For how the routers use the lease, see [Router lease and failover](../../concepts/router-failover.md). For the options of the command, see [`narwhal-witness`](../cli/narwhal-witness.md).
 
-The witness listens on `127.0.0.1` and port `8470` unless `--host` and `--port` say otherwise. It answers over plain HTTP/1.1 and closes a connection that stays idle for 5 seconds. Every answer to a `GET` or `POST` request carries `Cache-Control: no-store`. A `GET` or `POST` request for any other path returns HTTP 404 with `{"error": "no such route"}`. The witness answers any other method with HTTP 501.
+The witness listens on `127.0.0.1` and port `8470` unless `--host` and `--port` say otherwise. It serves plain HTTP/1.1 and closes a connection that stays idle for 5 seconds. Every answer to a `GET` or `POST` request carries `Cache-Control: no-store`. A `GET` or `POST` request for any other path returns HTTP 404 with `{"error": "no such route"}`. The witness answers any other method with HTTP 501.
 
 ## Request signature
 
-The four lease routes accept only requests that are signed with the router control token. The witness reads the token from `NARWHAL_ROUTER_TOKEN` when it starts, and both routers must hold the same value. `/health` and `/metrics` need no signature.
+The four lease routes accept only requests that are signed with the router control token. The witness reads the token from `NARWHAL_ROUTER_TOKEN` when it starts, and both routers must use the same value. `/health` and `/metrics` need no signature.
 
 A signed request carries three headers:
 
@@ -42,9 +42,9 @@ The witness refuses a request with HTTP 401 and an `error` field in each of thes
 | The request time is more than 30 seconds from the clock of the witness | The offset in seconds, and `synchronise the hosts' clocks` |
 | A `POST` request was signed before the witness started | `the request was signed before the witness started: a possible replay` |
 | The nonce was used before | `the request repeats a nonce: a replay` |
-| The witness holds 65,536 nonces that have not expired | `the witness holds too many recent nonces` |
+| The witness has 65,536 nonces that have not expired | `the witness holds too many recent nonces` |
 
-The refusal of a request signed before the witness started also carries `started_at`, the Unix time at which the witness started. The router signs the request again with a time no earlier than `started_at` and sends it once more. It gives up when `started_at` is more than 30 seconds ahead of its own clock.
+The refusal of a request signed before the witness started also carries `started_at`, the Unix time at which the witness started. The router signs the request again with a time no earlier than `started_at` and sends it once more. It stops retrying when `started_at` is more than 30 seconds ahead of its own clock.
 
 The witness keeps each nonce for 30 seconds after the time of its request.
 
@@ -69,7 +69,7 @@ The lease routes answer HTTP 200 and HTTP 409 with these fields. An HTTP 409 ans
 | --- | --- | --- |
 | `epoch` | integer | Epoch of the lease, its fencing token. `0` before the first grant. |
 | `holder` | string | Holder name of the latest grant. Empty before the first grant. |
-| `router` | string | Router ID in the holder name: the text before its last colon, or the whole name when it holds no colon. |
+| `router` | string | Router ID in the holder name: the text before its last colon, or the whole name when it has no colon. |
 | `ttl_s` | number | TTL of the lease in seconds. |
 | `remaining_s` | number | Seconds until the lease expires. Zero or negative for an expired or released lease, and `0.0` before the first grant. |
 | `hold_s` | number | Seconds for which the witness still grants no lease after a start without its state file. |

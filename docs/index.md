@@ -32,10 +32,10 @@ A fixed split of prefill and decode engines fits one traffic mix. When prompts g
 `narwhal deploy run` takes SSH hosts from nothing to a serving fleet from a management workstation. It inspects the hosts, starts the engines, measures them, starts the router and reports the addresses of the router, Prometheus and Grafana. The recording ends with `narwhal fleet watch` showing engines change roles under load.
 
 <div class="narwhal-figure">
-  <img src="assets/demo/narwhal-deploy.gif" alt="A terminal session in fast forward. pip installs Narwhal, then narwhal deploy run takes a fleet of eight engines on one SSH host through every stage from Discover to Serve and measure, and its summary gives the router, Prometheus and Grafana addresses. narwhal fleet watch then shows the controller switching three engines from prefill to decode under load.">
+  <img src="assets/demo/narwhal-deploy.gif" alt="A terminal session in fast forward. pip installs Narwhal, then narwhal deploy run takes a fleet of eight engines on one SSH host through every stage from Discover to Serve and measure, and its summary shows the router, Prometheus and Grafana addresses. narwhal fleet watch then shows the controller switching three engines from prefill to decode under load.">
 </div>
 
-To run it on your own hosts, see the [SSH quick start](get-started/ssh-quick-start.md). On Kubernetes, the chart's controller runs the same stages from one NarwhalFleet resource: see the [Kubernetes quick start](get-started/kubernetes-quick-start.md).
+To run it on your own hosts, see the [SSH quick start](get-started/ssh-quick-start.md). On Kubernetes, the chart's controller deploys the fleet from one NarwhalFleet resource: see the [Kubernetes quick start](get-started/kubernetes-quick-start.md).
 
 ## Try it on one machine
 

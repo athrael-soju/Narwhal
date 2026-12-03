@@ -4,7 +4,7 @@ description: Read the routers, the lease, the membership, the deployment stages 
 
 # Checking fleet state
 
-Each view answers one question:
+Each view covers one question:
 
 | Question | View |
 | --- | --- |
@@ -16,7 +16,7 @@ For the options of each command, see [`narwhal fleet`](../reference/cli/fleet.md
 
 ## Prerequisites
 
-- Run the commands from the directory that holds the fleet file, `narwhal-fleet.yaml`. For another file, add `--fleet FILE`.
+- Run the commands from the directory that contains the fleet file, `narwhal-fleet.yaml`. For another file, add `--fleet FILE`.
 - On Kubernetes, add `--target kubernetes` to every command on this page.
 
 ## Check the routers and the engines
@@ -44,11 +44,11 @@ An engine differs from the fleet file in one of these ways:
 
 | Difference | Meaning |
 | --- | --- |
-| `not a member` | The fleet file names the engine and the membership lacks it. |
+| `not a member` | The engine is in the fleet file and missing from the membership. |
 | `not in fleet file` | The engine is a member and the fleet file does not name it. |
 | `draining`, `drained`, `deadline exceeded`, `validating`, `blocked` | The lifecycle state of an engine that is out of service. See [Draining and readmitting engines](drain.md). |
 | `ejected` | The router took the engine out of placement after a failed check. |
-| `quarantined` | The router holds the engine out of placement after a failed request. |
+| `quarantined` | The router keeps the engine out of placement after a failed request. |
 
 For why a router ejects or quarantines an engine, see [Engine health](../concepts/engine-health.md).
 
@@ -58,7 +58,7 @@ The exit status of `status` reports the result:
 | :---: | --- |
 | 0 | Every engine matches the fleet file, the lease holder is ready and the other router of a pair shadows it. |
 | 3 | An engine differs from the fleet file, the lease holder is not ready, or no router stands by to take over. |
-| 4 | No router controls the fleet, no router answered, or the SSH forward to a router failed. |
+| 4 | No router controls the fleet, no router responded, or the SSH forward to a router failed. |
 
 To return every engine to the fleet file, see [Adding and removing engines](membership.md#return-the-fleet-to-its-fleet-file).
 
@@ -88,10 +88,10 @@ On SSH hosts, `status` prints one line for each stage with its state, its attemp
 
 | Live check state | Meaning |
 | --- | --- |
-| `holds` | The recorded fact still holds. |
+| `holds` | The recorded fact is still current. |
 | `restarted and checked` | The process restarted and passed its check. `status` records the new process in the run record. |
-| `restarted, not checked` | The process restarted. Another command holds the run directory, so `status` did not check or record it. |
-| `changed` | The recorded fact no longer holds. |
+| `restarted, not checked` | The process restarted. Another command has locked the run directory, so `status` did not check or record it. |
+| `changed` | The recorded fact is no longer current. |
 | `gone` | The recorded process or fact no longer exists. |
 | `unreadable` | `status` could not read the fact from the host. |
 | `not observed` | `status` cannot observe this fact. |
@@ -114,7 +114,7 @@ Each router reports its own state on `/health` and `/ready`. On SSH hosts, call 
 | --- | --- |
 | `ok` | The router controls the fleet and has a verified engine to serve with. |
 | `fenced` | The router lost its lease, or a problem blocks its takeover. |
-| `maintenance` | A whole-wave drain, recovery or restart holds the fleet. |
+| `maintenance` | A whole-wave drain, recovery or restart blocks the fleet. |
 | `standby` | The router is the standby. |
 | `degraded` | The router controls the fleet and cannot serve. |
 
@@ -128,13 +128,13 @@ A load balancer sends traffic to a router while `/ready` returns HTTP 200. Any o
 | --- | --- |
 | `lease renewal failed`, `no fresh handoff`, `lease unavailable: ...` and other takeover problems | The router is fenced, or the standby cannot take over. See [Recovering a router](routers.md). |
 | `shutting down` | The router is stopping. |
-| `whole-wave drain <id>`, `whole-wave recovery <id>`, `whole-wave restart required: ...` | A whole wave holds the fleet. See [Restarting engines](restart-engines.md#restart-every-engine-as-one-wave). |
+| `whole-wave drain <id>`, `whole-wave recovery <id>`, `whole-wave restart required: ...` | A whole wave blocks the fleet. See [Restarting engines](restart-engines.md#restart-every-engine-as-one-wave). |
 | A monitoring reason | The monitoring loop of the router is degraded. |
 | `shadowing` | The router is the standby and follows the lease holder. |
-| `lease expired` | The router does not hold a valid lease. |
+| `lease expired` | The router does not have a valid lease. |
 | `engine identity validation pending` | The router has not yet verified the process of each engine. |
 | `no available engines` | No engine is eligible for placement. |
 
 `control_ready` is true while the router controls the fleet and its monitoring loop is healthy, also when no engine is available. `epoch` and `holder` name the lease that the router last held.
 
-While a router is not ready, it answers completion requests with HTTP 503. For the error codes, see [Completion routes](../reference/http-api/completions.md).
+While a router is not ready, it returns HTTP 503 for completion requests. For the error codes, see [Completion routes](../reference/http-api/completions.md).

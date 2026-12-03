@@ -493,7 +493,7 @@ FACTS = (
         "role_settings",
         INPUT,
         WORKSTATION,
-        "Router or monitoring setting that the router role files hold",
+        "Router or monitoring setting in the router role files",
         "The primary router's origin, `spec.ssh.monitoring.targetsUrl`, the fleet name, the "
         "Alertmanager URL and the Prometheus and Grafana listen addresses",
         _reruns("roles"),
@@ -539,7 +539,7 @@ FACTS = (
         PRODUCT,
         ENGINE,
         "Engine cache geometry",
-        "The SHA-256 of `cache-layout.json` without `plan_sha256`, which names its launch "
+        "The SHA-256 of `cache-layout.json` without `plan_sha256`, which identifies its launch "
         "directory's plan",
         _GEOMETRY_RERUNS,
     ),

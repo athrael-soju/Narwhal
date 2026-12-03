@@ -30,7 +30,7 @@ The first-token calibration.
 | `calibration.samples` | `100` | 100 to 100000 | Samples per group, at least the 100 that preflight accepts. |
 | `calibration.observationTimeoutS` | `"20"` | Decimal, greater than 0 | Seconds calibration waits for one observation. |
 
-The input lengths are the groups whose first token the `calibrate` stage times, and `samples` the requests in each group. The calibration file's candidate deadline, `candidate_deadline_s`, is the largest candidate of the groups.
+The `calibrate` stage times the first token of one group of requests for each directed pair of engines and input length, and `samples` is the requests in each group. The calibration file's candidate deadline, `candidate_deadline_s`, is the largest candidate of the groups.
 
 ## `spec.firstTokenMarginS`
 

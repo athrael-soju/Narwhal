@@ -52,8 +52,8 @@ _MODEL_VOLUME = object_field(
         ),
         "hostPath": object_field(
             "A directory on every engine node. The controller refuses it unless the cluster "
-            "admin lists hostPath in the narwhal chart's modelVolumeSources and a prefix that "
-            "holds it in modelHostPathPrefixes, which is empty by default.",
+            "admin lists hostPath in the narwhal chart's modelVolumeSources and a prefix of its "
+            "path in modelHostPathPrefixes, which is empty by default.",
             {
                 "path": absolute_path_field(
                     "The directory's normalised absolute path on the node", host=True
@@ -68,10 +68,10 @@ _MODEL_VOLUME = object_field(
             required=["path"],
         ),
         "nfs": object_field(
-            "An NFS export. The controller refuses it unless the cluster admin lists nfs in "
-            "the narwhal chart's modelVolumeSources, its server in modelNfsServers and a "
-            "directory that holds its path in modelNfsPathPrefixes, and refuses one that is, "
-            "holds or lies in the export behind the state volume.",
+            "An NFS export. The controller refuses it unless the cluster admin lists nfs in the "
+            "narwhal chart's modelVolumeSources, its server in modelNfsServers and a directory "
+            "above its path in modelNfsPathPrefixes, and refuses one that is, contains or lies "
+            "in the export behind the state volume.",
             {
                 "server": string_field(
                     "The NFS server's host name or address", 253, pattern=r"^[A-Za-z0-9.:\[\]-]+$"
@@ -122,8 +122,8 @@ _MODEL_VOLUME = object_field(
 
 _LAUNCH = array_field(
     "More launch inputs of the engine backend, as the variables discovery reads, such as "
-    "NARWHAL_ENGINE_BACKEND or NARWHAL_TRANSFER_NET_DEVICES. A name another field of the "
-    "fleet sets, or that names a credential, is refused.",
+    "NARWHAL_ENGINE_BACKEND or NARWHAL_TRANSFER_NET_DEVICES. A name that another field of the "
+    "fleet sets, or that looks like a credential, is refused.",
     object_field(
         "One launch input",
         {
@@ -255,9 +255,8 @@ _FETCH = object_field(
             pattern=r"^[a-z0-9-]+$",
         ),
         "tokenSecret": object_field(
-            "The Secret that holds the access token: a Hub token, or <access key "
-            "ID>:<secret access key>[:<session token>] for object storage. Only the model Job "
-            "reads it",
+            "The Secret with the access token: a Hub token, or <access key ID>:<secret access "
+            "key>[:<session token>] for object storage. Only the model Job reads it",
             {
                 "name": string_field("The Secret's name", 253, pattern=DNS_SUBDOMAIN),
                 "key": string_field("The key in the Secret", 253, pattern=_SECRET_KEY),
@@ -379,8 +378,8 @@ ENGINES = object_field(
         "image": string_field(
             "The engine image: on SSH hosts its image ID, sha256:<hex>, or a registry digest, "
             "and required there; on Kubernetes a registry digest, <repository>@sha256:<hex>, by "
-            "default the image the manifest of spec.release names for the engines' backend, "
-            "else the narwhal chart's",
+            "default the image in the spec.release manifest for the engines' backend, else the "
+            "narwhal chart's",
             512,
             pattern=ENGINE_IMAGE,
         ),
@@ -390,9 +389,9 @@ ENGINES = object_field(
                 "name": string_field("The served model name", 256, min_length=1, pattern=PRINTABLE),
                 "treeSha256": string_field(
                     "The checkpoint's model_tree_sha256, required on SSH hosts and with fetch. "
-                    "Without it on Kubernetes, the first discover that passes pins the tree "
-                    "every engine node holds, reports it in status.model.treeSha256, and every "
-                    "later discover of the fleet refuses another tree",
+                    "Without it on Kubernetes, the first discover that passes pins the tree on "
+                    "every engine node, reports it in status.model.treeSha256, and every later "
+                    "discover of the fleet refuses another tree",
                     64,
                     pattern=SHA256,
                 ),
@@ -432,9 +431,8 @@ ENGINES = object_field(
                 ),
                 "rdma": string_field(
                     "The RDMA device plugin's extended resource name, which ucx_rdma engines "
-                    "need. On each engine node it holds only the HCA the engine's "
-                    "NARWHAL_TRANSFER_NET_DEVICES names, shared by the engine pods and the "
-                    "fabric Jobs",
+                    "need. On each engine node it exposes only the HCA in the engine's "
+                    "NARWHAL_TRANSFER_NET_DEVICES, shared by the engine pods and the fabric Jobs",
                     316,
                     pattern=RESOURCE,
                     rules=[UNRESERVED],
@@ -471,10 +469,10 @@ ENGINES = object_field(
         "nodes": array_field(
             "The engines, one entry each, in place of the engines discover derives from the "
             "hosts or nodes. Without it, every host in ssh.hosts, or on Kubernetes the nodes "
-            "nodeCount and nodeSelector choose, runs the fewest engines each that give the "
-            "fleet two, and on Kubernetes keep two through the loss of any one node where "
-            "their GPUs allow, each engine with an equal share of the GPUs. With gpusPerEngine "
-            "on Kubernetes, each node runs as many engines as its GPUs hold",
+            "nodeCount and nodeSelector choose, runs the fewest engines each that give the fleet "
+            "two, and on Kubernetes keep two through the loss of any one node where their GPUs "
+            "allow, each engine with an equal share of the GPUs. With gpusPerEngine on "
+            "Kubernetes, each node runs as many engines as its GPUs allow",
             _NODE,
             MAX_ENGINES,
             min_items=2,
@@ -483,8 +481,8 @@ ENGINES = object_field(
             "How many GPUs each engine takes, which sets each engine pod's GPU request on "
             "Kubernetes. Without it, each engine takes an equal share of its host's or node's "
             "GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node "
-            "runs as many engines as its GPUs hold. On SSH hosts it needs nodes, and each "
-            "host needs that many GPUs for each engine nodes places there",
+            "runs as many engines as its GPUs allow. On SSH hosts it needs nodes, and each host "
+            "needs that many GPUs for each engine nodes places there",
             1,
             MAX_GPUS_PER_ENGINE,
         ),
@@ -518,7 +516,7 @@ ENGINES = object_field(
             MAX_TOLERATIONS,
         ),
         "apiKeySecret": object_field(
-            "The Secret that holds the engines' API key. The key check refuses a key under 32 "
+            "The Secret with the engines' API key. The key check refuses a key under 32 "
             "random bytes before any engine starts. Name a new Secret to rotate the key. "
             f"Without it, the controller generates the Secret {ENGINE_KEY_SECRET['name']}, "
             f"key {ENGINE_KEY_SECRET['key']}, which the fleet owns",

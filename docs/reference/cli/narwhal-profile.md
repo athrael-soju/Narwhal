@@ -9,7 +9,7 @@ description: "Every option of narwhal-profile, with types, defaults and exclusio
 
 | Operation | Select with | Input | Output |
 | --- | --- | --- | --- |
-| Live sweep | None of `--refit-samples`, `--merge` and `--copy-from`. | The running engines of the fleet file, or the engines that `--only` names. | The profile store at `profiles.path` of the fleet file, or at `--out`. |
+| Live sweep | None of `--refit-samples`, `--merge` and `--copy-from`. | The running engines of the fleet file, or the engines selected with `--only`. | The profile store at `profiles.path` of the fleet file, or at `--out`. |
 | Refit | `--refit-samples` and `--out`. | A sample sidecar that covers every engine of the fleet. The command sends no requests to the engines. | The store at `--out`, with new prefill curves and the same decode fits. |
 | Merge | `--merge`, repeated for each store, and `--out`. | Measured profile stores, each with its sample sidecar. Together they cover every engine of the fleet. | The store at `--out`, without the rows of engines outside the fleet. |
 | Copy | `--copy-from`, one `--only` and `--out`. | The measured profile of the `--copy-from` engine at `profiles.path`. | The store at `--out`, with the copy for the `--only` engine. |
@@ -52,7 +52,7 @@ narwhal-profile [-h] [--version] [--metrics-url METRICS_URL] [--format {text,jso
 | `--router-url` | string | | URL of the active router. The sweep fails unless /narwhal/engines and /narwhal/lifecycle of the router show every engine that the sweep uses as drained or outside the fleet. A sweep with `--only` that switches engine roles requires this option or `--no-router`. |
 | `--no-router` | flag | | Declare that no router serves the engines of the fleet. Applies to a sweep with `--only` that switches engine roles. |
 | `--observation-timeout-s` | float | the built-in limit of each request | HTTP timeout in seconds of the health, tokenization, prefill, decode, metrics and generation requests of a live sweep. |
-| `--overwrite` | flag | | Replace the profile store and the sample sidecar of a live sweep. With `--only`, the new store holds the profiles of the selected engines only. |
+| `--overwrite` | flag | | Replace the profile store and the sample sidecar of a live sweep. With `--only`, the new store has the profiles of the selected engines only. |
 | `--prefill-lens` | string | `256,700,1024,1300,2300,4096,4300,8300,12300,16300` | Comma-separated input token counts of the prefill sweep. The sweep needs at least three distinct counts below the live max_model_len of each engine. |
 | `--decode-concurrency` | string | `1,4,16,48` | Comma-separated counts of simultaneous decode streams. The sweep needs at least two distinct counts within the `--limits` value of each engine. |
 | `--decode-input-lens` | string | `512,4096,8192` | Comma-separated input token counts of the decode sweep. The sweep needs at least two distinct counts that leave room for `--decode-tokens` below the live max_model_len of each engine. |
@@ -78,8 +78,8 @@ narwhal-profile [-h] [--version] [--metrics-url METRICS_URL] [--format {text,jso
 - `--merge` requires `--out` and rejects `--refit-samples`, `--only` and `--overwrite`.
 - `--refit-samples` requires `--out` and rejects `--only`.
 - The profile store and its sidecar must be other files than the fleet file.
-- `--prefill-lens`, `--decode-input-lens`, `--decode-concurrency`, `--cached-prefix-lens` and `--cached-suffix-lens` hold positive integers.
-- `--prefill-lens` holds at least three distinct values. `--decode-input-lens` and `--decode-concurrency` hold at least two distinct values each.
-- `--cached-prefix-lens` and `--cached-suffix-lens` hold at least two distinct values each and give at least five prefix and suffix cases.
+- `--prefill-lens`, `--decode-input-lens`, `--decode-concurrency`, `--cached-prefix-lens` and `--cached-suffix-lens` are lists of positive integers.
+- `--prefill-lens` has at least three distinct values. `--decode-input-lens` and `--decode-concurrency` have at least two distinct values each.
+- `--cached-prefix-lens` and `--cached-suffix-lens` have at least two distinct values each and produce at least five prefix and suffix cases.
 - `--decode-tokens` and `--prefill-repeats` are at least 3. `--decode-repeats` is at least 1. `--warmup-requests` is zero or greater.
 - `--colocated` requires the five `--neighbour-*` options, each finite and positive. The `--neighbour-*` options require `--colocated`.

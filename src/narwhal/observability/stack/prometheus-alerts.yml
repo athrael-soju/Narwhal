@@ -28,7 +28,7 @@ groups:
           severity: page
         annotations:
           summary: "The engine host of sidecar {{ $labels.instance }} stopped reporting"
-          description: "The attestation sidecar does not answer its scrape: the host, its engine or the sidecar is down. After a reboot, run narwhal deploy run to start them again."
+          description: "The attestation sidecar does not respond to its scrape: the host, its engine or the sidecar is down. After a reboot, run narwhal deploy run to start them again."
 
       # A router that missed the last status keeps reporting Ready, so take the lowest value.
       - alert: NarwhalEngineNodeNotReady
@@ -38,7 +38,7 @@ groups:
           severity: page
         annotations:
           summary: "Engine {{ $labels.iid }} is on Kubernetes node {{ $labels.node }}, which is not Ready"
-          description: "The engine serves nothing until the node returns: Kubernetes makes no other pod for it while the node may still run it. The fleet's EngineNodesReady condition names the engines left on Ready nodes."
+          description: "The engine serves nothing until the node returns: Kubernetes makes no other pod for it while the node may still run it. The fleet's EngineNodesReady condition lists the engines left on Ready nodes."
 
       - alert: NarwhalEngineEjected
         expr: narwhal_ejected_instances > 0 and on (fleet, instance) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30)) == on (fleet) group_left max by (fleet) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30))))
@@ -46,7 +46,7 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "The breaker is holding {{ $value }} engine(s) out of scheduling"
+          summary: "The breaker is keeping {{ $value }} engine(s) out of scheduling"
           description: "narwhal_ejected{iid=...} identifies the engines. Inspect /narwhal/lifecycle and breaker evidence. Contracted fleets require inference and identity validation; whole_wave fleets require an operator-managed restart wave."
 
       - alert: NarwhalRouterDown
@@ -74,7 +74,7 @@ groups:
           severity: page
         annotations:
           summary: "No router of the fleet admits traffic"
-          description: "Every router of the fleet that answers its scrape answers /ready with HTTP 503: the fleet's only router, both routers of a pair, or the router a stopped one left active. Read the reason in each router's /ready."
+          description: "Every router of the fleet that responds to its scrape returns HTTP 503 for /ready: the fleet's only router, both routers of a pair, or the router a stopped one left active. Read the reason in each router's /ready."
 
       - alert: NarwhalMultipleRoutersReady
         expr: count by (fleet) (timestamp(narwhal_router_ready{job="narwhal-router"}) > time() - 30 and narwhal_router_ready{job="narwhal-router"} == 1) > 1

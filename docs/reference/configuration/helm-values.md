@@ -9,7 +9,7 @@ The narwhal chart installs the NarwhalFleet CRD, the controller and the objects 
 
 ## Objects
 
-Every install renders the controller Deployment with its ServiceAccount, Roles, ClusterRoles, bindings and ConfigMap; the engine and router ServiceAccounts, Roles and bindings, a fleet editor Role and the router Lease; the admission policies of the namespace and of its Secrets, with their bindings; and the PersistentVolumeClaim of the [state volume](#state-volume). Each section below names the objects that its values add.
+Every install renders the controller Deployment with its ServiceAccount, Roles, ClusterRoles, bindings and ConfigMap; the engine and router ServiceAccounts, Roles and bindings, a fleet editor Role and the router Lease; the admission policies of the namespace and of its Secrets, with their bindings; and the PersistentVolumeClaim of the [state volume](#state-volume). Each section below lists the objects its values add.
 
 ## Images
 
@@ -18,8 +18,8 @@ Every install renders the controller Deployment with its ServiceAccount, Roles, 
 | `images` | | Object | Required. |
 | `images.narwhal` | `""` | `<repository>@sha256:<hex>` | Narwhal image by registry digest, which the controller runs. Required. |
 | `images.host` | `""` | Empty, or `<repository>@sha256:<hex>` | narwhal-host image by registry digest, which the fabric Jobs run. |
-| `images.haproxy` | `"haproxy:3.4-alpine@sha256:8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7"` | `<repository>@sha256:<hex>` | HAProxy image by registry digest, for a fleet that names none. Required. |
-| `images.engines` | `{"vllm": "vllm/vllm-openai:v0.30.0@sha256:8a69ffad015f138d7170c4ddc429e230a3bc1c1719f67e14324749df200a4b90", "sglang": "lmsysorg/sglang:v0.5.23@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f", "trtllm": "nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc3@sha256:aa9c10c5f547dc5924682c89c87fe2b7ce52503e259844f717b54ac8299347e0"}` | Map; each `<repository>@sha256:<hex>` | Each backend's tested engine image by registry digest, for a fleet that names no `spec.engines.image`. |
+| `images.haproxy` | `"haproxy:3.4-alpine@sha256:8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7"` | `<repository>@sha256:<hex>` | HAProxy image by registry digest, for a fleet that sets none. Required. |
+| `images.engines` | `{"vllm": "vllm/vllm-openai:v0.30.0@sha256:8a69ffad015f138d7170c4ddc429e230a3bc1c1719f67e14324749df200a4b90", "sglang": "lmsysorg/sglang:v0.5.23@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f", "trtllm": "nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc3@sha256:aa9c10c5f547dc5924682c89c87fe2b7ce52503e259844f717b54ac8299347e0"}` | Map; each `<repository>@sha256:<hex>` | Each backend's tested engine image by registry digest, for a fleet that sets no `spec.engines.image`. |
 | `releaseManifest` | `""` | Text, at most 1048576 characters | The release manifest a fleet's `spec.release` pins, as `--set-file` reads it. |
 
 ## Controller
@@ -48,7 +48,7 @@ These values set the PersistentVolumeClaim of the state volume, on which the con
 | `state` | | Object | Required. |
 | `state.storageClassName` | | DNS subdomain name | StorageClass of the state volume; without one, the cluster's default StorageClass. |
 | `state.size` | `"200Gi"` | Kubernetes quantity, such as `200Gi` | Requested size of the state volume, such as 10Gi. Required. |
-| `state.claimName` | `"narwhal-state"` | DNS subdomain name | The state claim's name, which the controller gives the engines and gate Jobs. Required. |
+| `state.claimName` | `"narwhal-state"` | DNS subdomain name | The state claim's name, which the controller passes to the engines and gate Jobs. Required. |
 
 ## HAProxy
 
@@ -68,7 +68,7 @@ These values set the PersistentVolumeClaim of the state volume, on which the con
 | `modelVolumeSources` | `["persistentVolumeClaim"]` | List of up to 4; each `persistentVolumeClaim`, `hostPath`, `nfs` or `csi` | The model volume sources a fleet may use. |
 | `modelHostPathPrefixes` | `[]` | List of up to 16; each absolute path, at most 4096 characters | Host directories a fleet's `hostPath` model volume may be or lie in; empty turns `hostPath` off. |
 | `modelNfsServers` | `[]` | List of up to 16; each host name or address, at most 253 characters | The NFS servers a fleet's nfs model volume may name; empty turns nfs off. |
-| `modelNfsPathPrefixes` | `[]` | List of up to 16; each absolute path, at most 4096 characters | Exported directories a fleet's nfs model volume may be or lie in; empty turns nfs off. None may be, hold or lie in the state volume's storage. |
+| `modelNfsPathPrefixes` | `[]` | List of up to 16; each absolute path, at most 4096 characters | Exported directories a fleet's nfs model volume may be or lie in; empty turns nfs off. None may be, contain or lie in the state volume's storage. |
 | `modelCsiDrivers` | `[]` | List of up to 16; each DNS subdomain name, at most 63 characters | The CSI drivers a fleet's csi model volume may use; empty turns csi off. |
 | `runtimeClassNames` | `[]` | List of up to 16; each DNS subdomain name, at most 253 characters | The RuntimeClasses a pod in the namespace may name; empty allows only the default runtime. |
 
@@ -100,7 +100,7 @@ A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also r
 | `gateway.endpointPicker` | | Object | The endpoint picker of `inferencePool`. |
 | `gateway.endpointPicker.replicas` | `2` | 1 or greater | The picker's pods. Required. |
 | `gateway.endpointPicker.leaseSafetyMargin` | `1` | Number, 0 or greater | Seconds before a seen Lease would expire that the picker stops picking its holder, besides half a second for the renewal to reach it; no smaller than the routers' `--lease-safety-margin`. Required. |
-| `gateway.endpointPicker.holdSeconds` | `10` | Number, 0 to 60 | Seconds the picker holds a request while no ready router holds the Lease. Required. |
+| `gateway.endpointPicker.holdSeconds` | `10` | Number, 0 to 60 | Seconds the picker waits with a request while no ready router holds the Lease. Required. |
 | `gateway.endpointPicker.resources` | `{}` | Object | The picker container's resources. |
 | `gateway.endpointPicker.nodeSelector` | `{}` | Object | The picker pods' node selector. |
 | `gateway.endpointPicker.tolerations` | `[]` | List | The picker pods' tolerations. |
@@ -129,7 +129,7 @@ A non-empty `gateway.mode` renders an HTTPRoute. With `inferencePool`, it also r
 | `monitoring.prometheus.affinity` | `{}` | Object | The Prometheus pod's affinity, in place of the default that keeps it off the routers' nodes where it can. |
 | `monitoring.grafana` | | Object | |
 | `monitoring.grafana.image` | `"grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101"` | Empty, or `<repository>@sha256:<hex>` | Grafana image by registry digest. |
-| `monitoring.grafana.admin` | | Object | The Secret that holds the Grafana admin login; without one, the controller generates the Secret grafana-admin. |
+| `monitoring.grafana.admin` | | Object | The Secret with the Grafana admin login; without one, the controller generates the Secret grafana-admin. |
 | `monitoring.grafana.admin.secretName` | | DNS subdomain name | |
 | `monitoring.grafana.admin.userKey` | | Secret key name | |
 | `monitoring.grafana.admin.passwordKey` | | Secret key name | |

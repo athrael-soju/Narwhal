@@ -6,9 +6,9 @@ description: Cache-equivalence groups, the KV budget of each group and the direc
 
 Take two engine hosts, `h1` and `h2`. A handoff from a prefill engine on `h1` to a decode engine on `h2` crosses the fabric in one direction, and a handoff from `h2` to `h1` crosses it in the other. A deployment measures and qualifies the two directions separately, as two edges. For the steps and the verdicts, see [Qualifying the transfer fabric](../deploy/fabric.md). For the workload fields, see [Profiling, calibration and fabric](../reference/configuration/measurement.md).
 
-A prefill engine hands the KV cache of a prompt to a decode engine. When the two engines run on different hosts, the cache crosses the fabric between them, and a fabric that is too slow delays the first token of every such request. See [KV handoff](kv-handoff.md). Fabric qualification answers one question for each ordered pair of engine hosts: does the measured bitrate from the first host to the second reach the bitrate that the workload needs?
+A prefill engine hands the KV cache of a prompt to a decode engine. When the two engines run on different hosts, the cache crosses the fabric between them, and a fabric that is too slow delays the first token of every such request. See [KV handoff](kv-handoff.md). Fabric qualification checks, for each ordered pair of engine hosts, whether the measured bitrate from the first host to the second reaches the bitrate the workload needs.
 
-Four stages answer it in order:
+Four stages check it in order:
 
 1. `cache-capture` or `transfer-measure` finds the size of one handoff for each engine.
 2. `cache-groups` groups the engines that have the same static inputs and cache geometry.
@@ -17,7 +17,7 @@ Four stages answer it in order:
 
 ## One decision
 
-The verdict for one direction follows from three values: the size of one handoff, the bitrate that the workload needs and the bitrate that the sample measured. This example uses a handoff of 1 GB from the engines on `h1` and the workload that `narwhal deploy init` writes as a starting point, with `handoffsPerS` 1, `burst` 1, `transferBudgetS` 1 and `headroom` 1.25:
+The verdict for one direction follows from three values: the size of one handoff, the bitrate that the workload needs and the bitrate that the sample measured. This example uses a handoff of 1 GB from the engines on `h1` and the starting workload from `narwhal deploy init`, with `handoffsPerS` 1, `burst` 1, `transferBudgetS` 1 and `headroom` 1.25:
 
 ```text
 rate          = max(1, 1 / 1) = 1 handoff per second
@@ -45,7 +45,7 @@ payload = sum((ceil(prompt_tokens / block_tokens) + extra_blocks) * page_bytes)
 
 Two engines belong to one cache-equivalence group when they have the same static inputs and the same cache geometry. The static inputs are the image ID, the digest of the model configuration, the accelerator, the tensor-parallel size, the GPU visibility setting, the runtime settings and the transfer transport. The geometry is the captured layout of every rank, or the series, prompt length and payload of the transfer record.
 
-Engines of one group move handoffs of the same size, so they share one budget. `cache-groups` writes the groups to `cache-groups.json` and names the first engine of each group as its representative. For the file, see [Attestation and fabric evidence](../reference/files/evidence.md).
+Engines of one group move handoffs of the same size, so they share one budget. `cache-groups` writes the groups to `cache-groups.json` and makes the first engine of each group its representative. For the file, see [Attestation and fabric evidence](../reference/files/evidence.md).
 
 ## KV budget
 
@@ -58,13 +58,13 @@ required_gbps = 8 * payload * rate * headroom / 1e9
 
 `handoffsPerS` is the peak rate of remote handoffs on one directed edge for one source group. `burst / transferBudgetS` is the rate that moves a burst of handoffs within the transfer budget. The larger of the two sets the budget, and `headroom` multiplies it.
 
-The budget applies to one directed host edge and covers every tensor-parallel rank of the source engine. It holds for the declared workload only. Set the workload to the prompt length and the handoff rate that the fleet serves.
+The budget applies to one directed host edge and covers every tensor-parallel rank of the source engine. It applies to the declared workload only. Set the workload to the prompt length and the handoff rate that the fleet serves.
 
 ## Directed edges and samples
 
 An edge is an ordered pair of engine hosts. The two directions of a link are separate edges, because each direction is measured and qualified on its own. A fleet whose engines all run on one host has no edge, and `fabric-edge` measures nothing. Preflight checks the transfers between engines of one host. See [Running preflight and calibration](../measure/preflight.md).
 
-Each edge holds one sample for every pair of a source endpoint and a destination endpoint. An endpoint is the fabric address, the interface and the transport of an engine, with the RDMA device, port, GID index and RoCE mode for `ucx_rdma`. Engines of one host that share an endpoint share its samples. Both endpoints of a sample must use the same transport, and the TCP engines behind one endpoint must have one tensor-parallel size.
+Each edge has one sample for every pair of a source endpoint and a destination endpoint. An endpoint is the fabric address, the interface and the transport of an engine, with the RDMA device, port, GID index and RoCE mode for `ucx_rdma`. Engines of one host that share an endpoint share its samples. Both endpoints of a sample must use the same transport, and the TCP engines behind one endpoint must have one tensor-parallel size.
 
 The sample tool depends on the transport:
 
@@ -87,7 +87,7 @@ The stage compares the measured rate of a sample with the budget of each source 
 passed = measured_gbps >= required_gbps
 ```
 
-When a sample is below the budget of any source role, `fabric-edge` fails and names the edge, the sample, the measured rate, the required rate and the role. The stage writes one evidence file for each measured sample and source role, and `edge-results.json` with the result of each sample of the edge. `narwhal deploy fabric` writes the summary `fabric.json` with the budget of each group and the result of each sample. For the files, see [Attestation and fabric evidence](../reference/files/evidence.md).
+When a sample is below the budget of any source role, `fabric-edge` fails and reports the edge, the sample, the measured rate, the required rate and the role. The stage writes one evidence file for each measured sample and source role, and `edge-results.json` with the result of each sample of the edge. `narwhal deploy fabric` writes the summary `fabric.json` with the budget of each group and the result of each sample. For the files, see [Attestation and fabric evidence](../reference/files/evidence.md).
 
 ## Retained samples
 

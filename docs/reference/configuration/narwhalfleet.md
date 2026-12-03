@@ -5,11 +5,11 @@ description: "Top-level fields of a NarwhalFleet, the page of each spec section,
 
 # NarwhalFleet
 
-A NarwhalFleet holds the inputs of one fleet: its engines, its routers and the stages that deploy them. `narwhal deploy` reads it from a file for SSH hosts and the local target, and the Kubernetes controller reads it from the cluster. This page lists the top-level fields, the page of each `spec` section and the sections too small for a page of their own. For a deployment, see [Deploying to Kubernetes](../../deploy/kubernetes.md) or [Deploying to SSH hosts](../../deploy/ssh.md).
+A NarwhalFleet defines one fleet: its engines, its routers and the stages that deploy them. `narwhal deploy` reads it from a file for SSH hosts and the local target, and the Kubernetes controller reads it from the cluster. The tables below list the top-level fields, the page of each `spec` section and the sections too small for a page of their own. For a deployment, see [Deploying to Kubernetes](../../deploy/kubernetes.md) or [Deploying to SSH hosts](../../deploy/ssh.md).
 
 ## Resource
 
-A fleet holds these fields. Each comment starts the sections of the targets it names:
+A fleet has these fields. Each comment starts the sections of the targets it lists:
 
 ```yaml
 apiVersion: narwhal-inference.com/v1alpha1
@@ -18,7 +18,7 @@ metadata:
   name: fleet
 spec:
   # Kubernetes and SSH hosts
-  release:
+  release:  # required on SSH hosts
   images:
   engines:  # required
   slo:
@@ -30,7 +30,6 @@ spec:
   calibration:
   fabric:
   timeouts:
-  reuseFrom:
   # Kubernetes only
   routers:
   controlTokenSecret:
@@ -38,13 +37,14 @@ spec:
   until:
   stopped:
   retainRuns:
+  reuseFrom:
   # SSH hosts only
-  ssh:
+  ssh:  # required
   # Local target only
-  local:
+  local:  # required
 ```
 
-A local fleet file holds `local` in place of `engines`, and of the other sections only those that [Local target and dev templates](local.md#other-sections) lists.
+A local fleet file has `local` in place of `engines`, and of the other sections only those in [Local target and dev templates](local.md#other-sections).
 
 | Field | Values | Meaning |
 | --- | --- | --- |
@@ -58,7 +58,7 @@ A local fleet file holds `local` in place of `engines`, and of the other section
 
 | Section | Page | Meaning |
 | --- | --- | --- |
-| `release` | This page | The Narwhal release the fleet deploys: narwhal deploy reads its release manifest, from `--release-manifest` or the GitHub release, and refuses one whose SHA-256 differs. On Kubernetes the controller reads the narwhal chart's `releaseManifest`, refuses the fleet unless it matches and names the chart's images, and runs its images wherever the fleet names none. |
+| `release` | This page | The Narwhal release the fleet deploys: narwhal deploy reads its release manifest, from `--release-manifest` or the GitHub release, and refuses one whose SHA-256 differs. On Kubernetes the controller reads the narwhal chart's `releaseManifest`, refuses the fleet unless it matches and lists the chart's images, and runs its images wherever the fleet sets none. |
 | `images` | This page | The images the fleet runs besides the engine's, each in place of the release's. The routers, gate Jobs and attestation sidecars run the controller's own image on Kubernetes, which the narwhal chart's `images.narwhal` pins. |
 | `engines` | [Engines and model](engines.md) | The engines. |
 | `slo` | [SLO and role control](role-control.md) | The fleet's service-level objective, in seconds. Without `ttftS` and `tpotS`, fleet-limits derives both from the profiles and calibration and marks them derived. |
@@ -70,7 +70,7 @@ A local fleet file holds `local` in place of `engines`, and of the other section
 | `calibration` | [Profiling, calibration and fabric](measurement.md) | The first-token calibration. |
 | `fabric` | [Profiling, calibration and fabric](measurement.md) | Fabric qualification. The default workload sizes each edge for one handoff of 1024 prompt tokens a second; set the workload you serve. |
 | `routers` | This page | The router pair on Kubernetes. |
-| `controlTokenSecret` | This page | The Secret that holds the routers' control token, which the routes that change membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits or 43 base64url characters. Name a new Secret to rotate the token. Without it, the controller generates the Secret narwhal-router-token, key token, which the fleet owns. |
+| `controlTokenSecret` | This page | The Secret with the routers' control token, which the routes that change membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits or 43 base64url characters. Name a new Secret to rotate the token. Without it, the controller generates the Secret narwhal-router-token, key token, which the fleet owns. |
 | `haproxy` | This page | The HAProxy load balancer in front of the routers on Kubernetes. |
 | `timeouts` | This page | Seconds a stage may run. On Kubernetes the limit covers a whole stage attempt, with its Jobs and waits. On SSH hosts it covers each command a stage runs, on a host or on the workstation. |
 | `ssh` | [SSH target](ssh.md) | SSH hosts only: the hosts, how the workstation reaches them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths are relative to the directory narwhal deploy runs in. |
@@ -82,7 +82,7 @@ A local fleet file holds `local` in place of `engines`, and of the other section
 
 ## Cross-field rules
 
-The NarwhalFleet CRD holds these rules, so the API server refuses a fleet that breaks one:
+The NarwhalFleet CRD enforces these rules, so the API server refuses a fleet that breaks one:
 
 - A namespace holds one NarwhalFleet, and it is named fleet.
 - `spec.engines.modelVolume` is required on Kubernetes.
@@ -92,7 +92,7 @@ The NarwhalFleet CRD holds these rules, so the API server refuses a fleet that b
 
 ## `spec.release`
 
-The Narwhal release the fleet deploys: narwhal deploy reads its release manifest, from `--release-manifest` or the GitHub release, and refuses one whose SHA-256 differs. On Kubernetes the controller reads the narwhal chart's `releaseManifest`, refuses the fleet unless it matches and names the chart's images, and runs its images wherever the fleet names none.
+The Narwhal release the fleet deploys: narwhal deploy reads its release manifest, from `--release-manifest` or the GitHub release, and refuses one whose SHA-256 differs. On Kubernetes the controller reads the narwhal chart's `releaseManifest`, refuses the fleet unless it matches and lists the chart's images, and runs its images wherever the fleet sets none.
 
 | Field | Default | Values | Meaning |
 | --- | --- | --- | --- |
@@ -105,8 +105,8 @@ The images the fleet runs besides the engine's, each in place of the release's. 
 
 | Field | Default | Values | Meaning |
 | --- | --- | --- | --- |
-| `images.haproxy` | | `sha256:<hex>` or `<repository>@sha256:<hex>` | The HAProxy image of a router pair, by registry digest. SSH hosts run the release manifest's, which this field may only repeat. On Kubernetes, by default the manifest of `spec.release` names it, and without `spec.release` the narwhal chart's `images.haproxy`. |
-| `images.host` | | `<repository>@sha256:<hex>` | The narwhal-host image, by registry digest, which the fabric Jobs run iperf3 and `ib_write_bw` from. By default the manifest of `spec.release` names it; without `spec.release`, the narwhal chart's `images.host`. Kubernetes only. |
+| `images.haproxy` | | `sha256:<hex>` or `<repository>@sha256:<hex>` | The HAProxy image of a router pair, by registry digest. SSH hosts run the release manifest's, which this field may only repeat. On Kubernetes, the default is the image in the `spec.release` manifest, and without `spec.release` the narwhal chart's `images.haproxy`. |
+| `images.host` | | `<repository>@sha256:<hex>` | The narwhal-host image, by registry digest, which the fabric Jobs run iperf3 and `ib_write_bw` from. The default is the image in the `spec.release` manifest; without `spec.release`, the narwhal chart's `images.host`. Kubernetes only. |
 
 ## `spec.routers`
 
@@ -122,7 +122,7 @@ The router pair on Kubernetes.
 
 ## `spec.controlTokenSecret`
 
-The Secret that holds the routers' control token, which the routes that change membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits or 43 base64url characters. Name a new Secret to rotate the token. Without it, the controller generates the Secret narwhal-router-token, key token, which the fleet owns.
+The Secret with the routers' control token, which the routes that change membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits or 43 base64url characters. Name a new Secret to rotate the token. Without it, the controller generates the Secret narwhal-router-token, key token, which the fleet owns.
 
 | Field | Default | Values | Meaning |
 | --- | --- | --- | --- |

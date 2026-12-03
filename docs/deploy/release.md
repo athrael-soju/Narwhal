@@ -4,7 +4,7 @@ description: Check the signatures of a release's manifest, images and chart, pin
 
 # Verifying a release
 
-Before a deployment, verify the release manifest against its signature bundle, then verify the images and the chart by the digests that the manifest names. The SHA-256 of the verified manifest is the value that the fleet file pins. To deploy images that you build yourself, see [Deploy images that you build](#deploy-images-that-you-build).
+Before a deployment, verify the release manifest against its signature bundle, then verify the images and the chart by their digests in the manifest. The SHA-256 of the verified manifest is the value that the fleet file pins. To deploy images that you build yourself, see [Deploy images that you build](#deploy-images-that-you-build).
 
 For the fields of the manifest, see [Release manifest](../reference/files/release-manifest.md). For the options named here, see [`narwhal deploy`](../reference/cli/deploy.md). To move a serving fleet to a new release, see [Upgrading a fleet](../operate/upgrade.md).
 
@@ -16,14 +16,14 @@ For the fields of the manifest, see [Release manifest](../reference/files/releas
 
 ## What a release publishes
 
-Each release attaches two files to its GitHub release: the manifest `narwhal-release-manifest.json` and its signature bundle `narwhal-release-manifest.json.sigstore.json`. The manifest names every image of the release by digest:
+Each release attaches two files to its GitHub release: the manifest `narwhal-release-manifest.json` and its signature bundle `narwhal-release-manifest.json.sigstore.json`. The manifest lists every image of the release by digest:
 
 | Entry | Image |
 | --- | --- |
 | `images.narwhal` | The Narwhal image, `ghcr.io/athrael-soju/narwhal` |
 | `images.narwhal-host` | The host image, `ghcr.io/athrael-soju/narwhal-host` |
-| `images.haproxy`, `images.prometheus`, `images.grafana`, `images.grafana-image-renderer` | The upstream images that the release runs |
-| `engines.<backend>` | The tested engine image of each backend that names one |
+| `images.haproxy`, `images.prometheus`, `images.grafana`, `images.grafana-image-renderer` | The upstream images the release runs |
+| `engines.<backend>` | The tested engine image of each backend that has one |
 | `charts.narwhal` | The Helm chart, `oci://ghcr.io/athrael-soju/charts/narwhal` at the release's version |
 
 The release workflow signs the two Narwhal images, the chart and the manifest with keyless `cosign`, and attaches an SPDX SBOM and a build provenance attestation to each Narwhal image.
@@ -66,7 +66,7 @@ spec:
     manifestSha256: <sha256 of the manifest>
 ```
 
-On SSH hosts, `narwhal deploy init` writes both fields from the manifest that it reads. See [Pin the release in a fleet](#pin-the-release-in-a-fleet).
+On SSH hosts, `narwhal deploy init` writes both fields from the manifest. See [Pin the release in a fleet](#pin-the-release-in-a-fleet).
 
 ### Verify the images and the chart
 
@@ -116,9 +116,9 @@ narwhal deploy init --hosts deploy@host-a,deploy@host-b --known-hosts ssh.known_
 narwhal deploy plan --release-manifest narwhal-release-manifest.json
 ```
 
-On each host, the deployment pulls each release image that the roles of the host need, by the reference in the manifest. It compares the image ID that Docker reports with the IDs that the manifest records for the platform of the host. A host that holds another image under that reference fails the check. Remove that image from the host and run again.
+On each host, the deployment pulls each release image that the roles of the host need, by the reference in the manifest. It compares the image ID Docker reports with the manifest's IDs for the host's platform. A host with another image under that reference fails the check. Remove that image from the host and run again.
 
-When `spec.images.haproxy` names an image other than the manifest's HAProxy image, `plan` and `run` report the difference and stop.
+When `spec.images.haproxy` is an image other than the manifest's HAProxy image, `plan` and `run` report the difference and stop.
 
 ### On Kubernetes
 
@@ -128,7 +128,7 @@ The controller reads the manifest from the chart value `releaseManifest`. Add th
 --set-file releaseManifest=narwhal-release-manifest.json
 ```
 
-The controller refuses a fleet that sets `spec.release` until the SHA-256 of `releaseManifest` equals `spec.release.manifestSha256`. It also refuses the fleet when the chart's Narwhal, Prometheus or Grafana image has a digest other than the one in the manifest. Where the fleet names no image, the controller runs the HAProxy, host and engine images of the manifest.
+The controller refuses a fleet that sets `spec.release` until the SHA-256 of `releaseManifest` equals `spec.release.manifestSha256`. It also refuses the fleet when the chart's Narwhal, Prometheus or Grafana image has a digest other than the one in the manifest. Where the fleet sets no image, the controller runs the HAProxy, host and engine images of the manifest.
 
 `plan` and `run` check no manifest signature on this target, so verify the manifest by hand before you install it.
 
@@ -138,11 +138,11 @@ A manifest that you write has no signature of the release workflow. `--skip-sign
 
 !!! warning
 
-    `--skip-signature-check` turns off the only check that ties the manifest to the release workflow. Use it only with a manifest that you wrote from images that you built.
+    `--skip-signature-check` turns off the only check that ties the manifest to the release workflow. Use it only with a manifest you wrote from images you built.
 
 ### Build and push the images
 
-Build both images from a checkout of the repository at the version that the workstation runs. The default target of the `Dockerfile` is the Narwhal image, and the `host` target is the host image:
+Build both images from a checkout of the repository at the workstation's version. The default target of the `Dockerfile` is the Narwhal image, and the `host` target is the host image:
 
 ```bash
 docker build --target narwhal --tag <registry>/narwhal:<version> .
@@ -155,7 +155,7 @@ Every engine host and every cluster node must reach `<registry>`.
 
 ### Write the manifest
 
-Start from the published manifest of the version that the workstation runs, downloaded as in [Download the manifest and its bundle](#download-the-manifest-and-its-bundle). It keeps the upstream images, the tested engine images and the chart of that release. Replace its `images.narwhal` and `images.narwhal-host` entries with your two images. For the fields of an entry, see [Release manifest](../reference/files/release-manifest.md).
+Start from the published manifest of the workstation's version, downloaded as in [Download the manifest and its bundle](#download-the-manifest-and-its-bundle). It keeps the upstream images, the tested engine images and the chart of that release. Replace its `images.narwhal` and `images.narwhal-host` entries with your two images. For the fields of an entry, see [Release manifest](../reference/files/release-manifest.md).
 
 Print the registry manifest of a pushed image, with the digest that `docker push` printed:
 
@@ -163,7 +163,7 @@ Print the registry manifest of a pushed image, with the digest that `docker push
 docker buildx imagetools inspect <registry>/narwhal@sha256:<digest> --raw
 ```
 
-When the output is an image index, each entry of `manifests` gives a platform and the digest of its manifest. Run the command again with that digest, and the `config.digest` of the output is the image ID of the platform. When the output is a single manifest, the pushed digest is the manifest of its one platform, `<os>/<architecture>` of the image, and its `config.digest` is the image ID.
+When the output is an image index, each entry of `manifests` has a platform and the digest of its manifest. Run the command again with that digest, and the `config.digest` of the output is the image ID of the platform. When the output is a single manifest, the pushed digest is the manifest of its one platform, `<os>/<architecture>` of the image, and its `config.digest` is the image ID.
 
 Print the SHA-256 of the edited manifest, which is the value of `spec.release.manifestSha256`:
 
@@ -179,7 +179,7 @@ Pass the manifest and `--skip-signature-check` to `init`, `plan` and `run`:
 narwhal deploy run --release-manifest narwhal-release-manifest.json --skip-signature-check
 ```
 
-Each command prints a note that the manifest deploys without a check of its signature. When `init` wrote the fleet file from such a manifest, the header of the fleet file gives the `plan` command with both options.
+Each command prints a note that the manifest deploys without a check of its signature. When `init` wrote the fleet file from such a manifest, the header of the fleet file shows the `plan` command with both options.
 
 On Kubernetes, set the chart's `images.narwhal` and `images.host` to your images by registry digest, and install the manifest with `--set-file releaseManifest=`. For these values, see [Helm chart values](../reference/configuration/helm-values.md).
 

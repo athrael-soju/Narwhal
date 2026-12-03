@@ -226,7 +226,7 @@ _LAUNCH_SET = (
     "engines.apiKeySecret or controlTokenSecret"
 )
 _SYSTEM = "must not be or lie in a node's system, kubelet or container runtime directory"
-_DOTS = "must not hold a . or .. segment"
+_DOTS = "must not contain a . or .. segment"
 _HOST_PATH = "spec.engines.modelVolume.hostPath.path"
 
 REFUSED: dict[str, Refusal] = {
@@ -243,7 +243,7 @@ REFUSED: dict[str, Refusal] = {
     "another fleet name": _rule(
         lambda d: d["metadata"].update(name="second"),
         "",
-        "a namespace holds one NarwhalFleet, and it is named fleet",
+        "a namespace has one NarwhalFleet, and it is named fleet",
     ),
     "two model volume sources": _rule(
         lambda d: _volume(d).update(hostPath={"path": "/models", "type": "Directory"}),

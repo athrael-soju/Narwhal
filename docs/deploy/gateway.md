@@ -21,9 +21,9 @@ For the fleet itself, see [Deploying to Kubernetes](kubernetes.md). For every `g
 | Mode | You supply | The chart creates | Path of a request |
 | --- | --- | --- | --- |
 | `httpRoute` | A Gateway that accepts routes from the namespace of the fleet | The `HTTPRoute` with the Service `haproxy` on port 8000 as its backend | Gateway, HAProxy, serving router |
-| `inferencePool` | A Gateway whose implementation supports the Gateway API Inference Extension, the `InferencePool` CRD and, with `networkPolicy.enabled`, the Gateway's pods in `gateway.peers` | The `HTTPRoute` with the `InferencePool` `<release>` as its backend, the pool itself, which selects the two router pods, and the Deployment and Service `<release>-endpoint-picker` | Gateway, then the router that the endpoint picker names. The request skips HAProxy |
+| `inferencePool` | A Gateway whose implementation supports the Gateway API Inference Extension, the `InferencePool` CRD and, with `networkPolicy.enabled`, the Gateway's pods in `gateway.peers` | The `HTTPRoute` with the `InferencePool` `<release>` as its backend, the pool itself, which selects the two router pods, and the Deployment and Service `<release>-endpoint-picker` | Gateway, then the router the endpoint picker selects. The request skips HAProxy |
 
-The `HTTPRoute` matches these routes by method and exact path, and the Gateway answers 404 to every other path, `/narwhal/*` included:
+The `HTTPRoute` matches these routes by method and exact path, and the Gateway returns 404 for every other path, `/narwhal/*` included:
 
 | Method | Path |
 | --- | --- |
@@ -87,7 +87,7 @@ Istio creates a Service of type `LoadBalancer` for the Gateway. On a cluster wit
 
 ### Route to HAProxy
 
-`gateway.parentRefs` names the Gateways, or their listeners, that the route attaches to. This command upgrades the release `narwhal` with the `httpRoute` mode and keeps its other values:
+`gateway.parentRefs` lists the Gateways, or their listeners, that the route attaches to. This command upgrades the release `narwhal` with the `httpRoute` mode and keeps its other values:
 
 ```bash
 helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
@@ -118,7 +118,7 @@ The chart renders the `InferencePool` `<release>`, which selects the router pods
 
 The picker watches the Lease `narwhal-router` and the pods `router-0` and `router-1`. It sends each request to the router that holds the Lease while that router's pod is Ready.
 
-While no ready router holds the Lease, the picker holds the request for up to `gateway.endpointPicker.holdSeconds`, 10 by default, and then answers HTTP 503. The pool's `failureMode` is `FailClose`, so the Gateway refuses requests while the picker is unreachable.
+While no ready router holds the Lease, the picker waits with the request for up to `gateway.endpointPicker.holdSeconds`, 10 by default, and then returns HTTP 503. The pool's `failureMode` is `FailClose`, so the Gateway refuses requests while the picker is unreachable.
 
 The picker stops picking a holder once it has seen no renewal of the Lease for the Lease's duration less `gateway.endpointPicker.leaseSafetyMargin` and half a second. The controller refuses a fleet whose routers run with a larger `--lease-safety-margin` than that value. Both default to 1 second, so change `gateway.endpointPicker.leaseSafetyMargin` together with a `--lease-safety-margin` in `spec.routers.args`.
 

@@ -159,8 +159,13 @@ PAGES = (
                 "traffic",
                 "narwhal_(http_retained.*|admission_.*|router_loop_lag_seconds|"
                 "request_sizing_delay_seconds|saturation_threshold_seconds|queued|queue_.*|"
-                "waiting_.*|engine_seats|kv_lease_seconds|handoff_bound_seconds|unserved_total|"
-                "seat_seconds)",
+                "waiting_.*|engine_seats|seat_seconds)",
+            ),
+            Section(
+                "Placement and KV handoff",
+                "",
+                "traffic",
+                "narwhal_(unserved_total|kv_lease_seconds|handoff_bound_seconds)",
             ),
             Section("SLO, latency and contract version", "", "traffic"),
         ),
@@ -310,8 +315,8 @@ PAGES = (
             Section(
                 "Restart counts",
                 "The router and the attestation sidecar report `narwhal_supervisor_restarts` at "
-                "`/metrics` when `NARWHAL_SUPERVISOR_CONTAINER` names their container. A sidecar "
-                "that runs with `--pod` also reports `narwhal_kubelet_restarts`.",
+                "`/metrics` when `NARWHAL_SUPERVISOR_CONTAINER` is set to their container. A "
+                "sidecar that runs with `--pod` also reports `narwhal_kubelet_restarts`.",
                 "restarts",
             ),
             Section(
@@ -346,11 +351,10 @@ ALERTS = AlertPage(
         "`NarwhalWatchdog` fires all the time by design. Route it to a dead man's switch: when "
         "the receiver stops getting it, Prometheus or its host is down, and no other Narwhal "
         "alert can fire. Check that the watchdog arrives before reading silence from the other "
-        "rules as a healthy fleet. Every other rule fires on a fault.\n\n"
-        "The monitoring stack and the Helm chart load the same rules. The table groups them by "
-        "what failed, and a section for each rule gives its meaning and its expression. For "
-        "sending the alerts to an Alertmanager, see [Setting up "
-        "monitoring](../../observe/monitoring.md)."
+        "rules as a healthy fleet. Every other rule fires on a fault.\n\nThe monitoring stack and "
+        "the Helm chart load the same rules. The table groups them by what failed, and a section "
+        "for each rule explains its meaning and its expression. For sending the alerts to an "
+        "Alertmanager, see [Setting up monitoring](../../observe/monitoring.md)."
     ),
     after="A rule without a duration fires on the first evaluation that matches.",
     groups=(

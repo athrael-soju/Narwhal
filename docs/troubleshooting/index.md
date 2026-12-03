@@ -6,7 +6,7 @@ hide:
 
 # Troubleshooting
 
-This section covers a fleet that does not deploy or does not serve as expected. To save the logs, state and configuration of a fleet before a repair, see [Collecting diagnostics](../operate/diagnostics.md).
+Use these pages when a fleet does not deploy or does not serve as expected. To save the logs, state and configuration of a fleet before a repair, see [Collecting diagnostics](../operate/diagnostics.md).
 
 Find the first thing that you see, and follow its link. A deployment that stopped at a stage and a deployment that finished with a router that is not ready have different causes, so the table lists them apart.
 
@@ -18,10 +18,10 @@ Find the first thing that you see, and follow its link. A deployment that stoppe
 | [`Stalled` is `True`, or the fleet has no status](kubernetes.md#read-the-fleets-conditions) | The conditions of the NarwhalFleet |
 | [`<stage> failed:`](local.md) | `narwhal deploy run` with `--target local` |
 | **The deployment finished, and the fleet does not serve** | |
-| [HTTP 503 with `"status": "not_ready"` and a `reason`](routers.md#ready-answers-http-503) | `/ready` of a router |
+| [HTTP 503 with `"status": "not_ready"` and a `reason`](routers.md#ready-returns-http-503) | `/ready` of a router |
 | [`"status": "fenced"`](routers.md#the-router-is-fenced) | `/health` of a router |
 | [`Ready` is `False` with the reason `EngineNodeNotReady`](kubernetes.md#an-engine-node-is-not-ready) | The conditions of the NarwhalFleet |
-| [`Ready` is `False` with the reason `EnginesHeld`](kubernetes.md#the-routers-hold-engines-out-of-placement) | The conditions of the NarwhalFleet |
+| [`Ready` is `False` with the reason `EnginesHeld`](kubernetes.md#the-routers-keep-engines-out-of-placement) | The conditions of the NarwhalFleet |
 | [A live check is `changed`, `gone`, `restarted, not checked` or `unreadable`, and `status` exits with status 3](deploy.md#status-reports-a-degraded-fleet) | `narwhal deploy status` on SSH hosts |
 | [`<run directory>: degraded`](local.md#status-reports-degraded) | `narwhal deploy status` with `--target local` |
 | **A router** | |

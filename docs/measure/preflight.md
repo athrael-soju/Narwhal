@@ -14,7 +14,7 @@ description: Run the preflight gates with narwhal-check, save and verify directe
 
 The `calibrate` and `preflight` stages of `narwhal deploy run` run the same command, so use this guide to check engines again, to recalibrate after an engine restarts, or to qualify a fleet that you run by hand.
 
-For every option and every gate, see [`narwhal-check`](../reference/cli/narwhal-check.md). For the files that the command writes, see [Profile and calibration files](../reference/files/profiles.md) and [Attestation and fabric evidence](../reference/files/evidence.md).
+For every option and every gate, see [`narwhal-check`](../reference/cli/narwhal-check.md). For the files the command writes, see [Profile and calibration files](../reference/files/profiles.md) and [Attestation and fabric evidence](../reference/files/evidence.md).
 
 ## Prerequisites
 
@@ -22,7 +22,7 @@ For every option and every gate, see [`narwhal-check`](../reference/cli/narwhal-
 - Every engine of the fleet file runs.
 - A profile store at `profiles.path`, from [Profiling engines](profiling.md).
 - For directed KV evidence, an `engine_contract` in the fleet file and an attestation sidecar for each engine.
-- The engines carry no client traffic. The gates and the calibration send their own requests and, where each engine holds its own role, switch engine roles. The command restores the roles when it ends.
+- The engines carry no client traffic. The gates and the calibration send their own requests and, where each engine stores its own role, switch engine roles. The command restores the roles when it ends.
 
 ## Run preflight
 
@@ -34,12 +34,12 @@ The command prints the fleet size, the model and the SLO targets, then one headi
 
 | Gate | Checks |
 | --- | --- |
-| `reach` | The health route of each engine answers HTTP 200. |
-| `calibration` | The first-token calibration file that `engine.first_token_calibration_path` names covers the fleet and the engine processes that run now. The gate warns when the fleet file names no file. |
+| `reach` | The health route of each engine returns HTTP 200. |
+| `calibration` | The first-token calibration file in `engine.first_token_calibration_path` covers the fleet and the engine processes that run now. The gate warns when the fleet file sets no file. |
 | `contract` | The version and the attestation of each engine match `engine_contract`. Without an `engine_contract`, the gate compares the engine versions only. |
 | `profile` | Each engine has a valid profile, measured on the engine process that runs now. |
 | `model` | Each engine serves the model of the fleet file. |
-| `pace` | The faster of two timed prefills on each engine stays within 1.5 times the fleet median when three or more engines answer, and within 1.5 times the prediction of its own profile. |
+| `pace` | The faster of two timed prefills on each engine stays within 1.5 times the fleet median when three or more engines respond, and within 1.5 times the prediction of its own profile. |
 | `tokenize` | Each engine returns an exact token count. |
 | `hca` | Each engine whose sidecar publishes HCA port counters has readable counters when it shares a host with a KV peer. |
 | `produce` | A prefill probe on each engine returns handoff parameters. |
@@ -84,7 +84,7 @@ The file records each probe with the attested identity of both engine processes 
 narwhal-check --fleet fleet.json --verify-evidence preflight-evidence.json
 ```
 
-The command reports a problem when the fleet file, the profile store, the engine contract or the set of eligible pairs changed since the evidence was written, and when an engine process or its attestation changed. It prints each problem on a `FAIL` line and exits with status 1. When the evidence still holds, it prints `directed KV evidence matches the current fleet, profiles, and processes`.
+The command reports a problem when the fleet file, the profile store, the engine contract or the set of eligible pairs changed since the evidence was written, and when an engine process or its attestation changed. It prints each problem on a `FAIL` line and exits with status 1. When the evidence is still valid, it prints `directed KV evidence matches the current fleet, profiles, and processes`.
 
 ## Calibrate the first-token deadline
 
@@ -114,7 +114,7 @@ Set `engine.first_token_timeout_s` above the candidate and set `engine.first_tok
 
 ### Extend an earlier calibration
 
-`--calibration-base` names the calibration file of an earlier run. The command reuses each complete group whose two engines have the same address and the same process generation as in that file, and measures the rest. The model, the engine contract, `--input-tokens` and `--samples` must equal those of the base.
+`--calibration-base` is the calibration file of an earlier run. The command reuses each complete group whose two engines have the same address and the same process generation as in that file, and measures the rest. The model, the engine contract, `--input-tokens` and `--samples` must equal those of the base.
 
 This command measures again only the groups of the engines that restarted since `first-token-calibration.json` was written:
 

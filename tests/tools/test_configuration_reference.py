@@ -141,7 +141,13 @@ def test_skeleton_groups_the_spec_sections_by_target():
 
     assert lines.index("  engines:  # required") < lines.index("  # Kubernetes only")
     assert lines.index("  # Kubernetes only") < lines.index("  routers:")
-    assert lines[-5:-1] == ["  # SSH hosts only", "  ssh:", "  # Local target only", "  local:"]
+    assert "  release:  # required on SSH hosts" in lines
+    assert lines[-5:-1] == [
+        "  # SSH hosts only",
+        "  ssh:  # required",
+        "  # Local target only",
+        "  local:  # required",
+    ]
 
 
 def test_printer_column_row_holds_one_value_for_each_column():

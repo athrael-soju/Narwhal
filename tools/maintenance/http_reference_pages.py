@@ -68,7 +68,7 @@ NOT_CONTROLLING = (
     "`standby`",
 )
 LIFECYCLE_DOCUMENT = "[lifecycle document](../files/router-state.md#lifecycle-document)"
-MEMBERSHIP_ERRORS = "Every answer carries the membership document. A refusal sets `error`."
+MEMBERSHIP_ERRORS = "Every response carries the membership document. A refusal sets `error`."
 
 COMPLETIONS = Page(
     path="reference/http-api/completions.md",
@@ -78,12 +78,12 @@ COMPLETIONS = Page(
         "status codes and error types."
     ),
     intro=(
-        "The router serves the OpenAI completion routes `POST /v1/completions` and "
-        "`POST /v1/chat/completions`. Each request runs a prefill leg on a prefill engine and a "
-        "decode leg on a decode engine. The two routes share the body checks, the streaming "
-        "behaviour and the [errors](#errors) below. They differ in the prompt field and in "
-        "the response without `stream`. For the admission checks behind the 429 and 503 "
-        "answers, see [Admission and retries](../../concepts/admission.md)."
+        "The router serves the OpenAI completion routes `POST /v1/completions` and `POST "
+        "/v1/chat/completions`. Each request runs a prefill leg on a prefill engine and a decode "
+        "leg on a decode engine. The two routes share the body checks, the streaming behaviour "
+        "and the [errors](#errors) below. They differ in the prompt field and in the response "
+        "without `stream`. For the admission checks behind the 429 and 503 responses, see "
+        "[Admission and retries](../../concepts/admission.md)."
     ),
     application="router",
     routes=(
@@ -107,8 +107,8 @@ COMPLETIONS = Page(
     sections=(
         (
             "Request body",
-            "The router checks these rules before it places a request, and answers HTTP 400 "
-            "with `invalid_request_error` for the first rule that fails. `param` names the "
+            "The router checks these rules before it places a request, and returns HTTP 400 with "
+            "`invalid_request_error` for the first rule that fails. `param` identifies the "
             "field.\n\n"
             + "\n".join(
                 f"- {rule}"
@@ -142,25 +142,24 @@ COMPLETIONS = Page(
             "With `stream: true`, the router relays the server-sent events of the decode engine "
             "as `text/event-stream`. When the request deadline, `serving.request_timeout_s`, "
             "expires after the stream has started, the stream ends with one `data:` event whose "
-            "`error` object has the phase as `type` and `expired` as `code`.\n\n"
-            "Without `stream`, the router reads the decode stream and answers one JSON object "
-            "with one choice, in the form of the route. A decode "
-            "stream with more than one output sequence fails the request with HTTP 502.\n\n"
-            "Every answer carries `x-request-id`, the request ID that the router assigns. The "
-            "router forwards an `x-request-id` header of the client to the engines and records "
-            "it in the journal as `client_rid`.",
+            "`error` object has the phase as `type` and `expired` as `code`.\n\nWithout `stream`, "
+            "the router reads the decode stream and returns one JSON object with one choice, in "
+            "the form of the route. A decode stream with more than one output sequence fails the "
+            "request with HTTP 502.\n\nEvery response carries `x-request-id`, the request ID the "
+            "router assigns. The router forwards an `x-request-id` header of the client to the "
+            "engines and records it in the journal as `client_rid`.",
         ),
         (
             "Errors",
-            'An error answer has the body `{"error": {"message": ..., "type": ...}}`. A 503 '
-            "answer for an unready router adds `code` and `reason`, and a 400 answer adds "
-            "`param`. Answers marked with `Retry-After` carry `Retry-After: 1`, except a "
-            "queue refusal of predictive admission, which carries the seconds until the priced "
-            "queue fits the TTFT budget.\n\n"
+            'An error response has the body `{"error": {"message": ..., "type": ...}}`. A 503 '
+            "response for an unready router adds `code` and `reason`, and a 400 response adds "
+            "`param`. Answers marked with `Retry-After` carry `Retry-After: 1`, except a queue "
+            "refusal of predictive admission, which carries the seconds until the priced queue "
+            "fits the TTFT budget.\n\n"
             + table(
                 ("Outcome", "Status", "Error type", "Retry-After"),
                 ("A body check failed", "400", "`invalid_request_error`", ""),
-                ("`model` names another model", "404", "`invalid_request_error`", ""),
+                ("`model` is another model", "404", "`invalid_request_error`", ""),
                 ("Body larger than `serving.max_request_bytes`", "413", "`request_too_large`", ""),
                 (
                     "Router in-flight limit and `serving.queue_capacity` are full",
@@ -219,13 +218,13 @@ COMPLETIONS = Page(
                     "",
                 ),
                 (
-                    "An engine timed out, or answered HTTP 408 or 504",
+                    "An engine timed out, or returned HTTP 408 or 504",
                     "504",
                     "`admission`, `prefill` or `decode`",
                     "",
                 ),
                 (
-                    "Any other engine failure or invalid engine answer",
+                    "Any other engine failure or invalid engine response",
                     "502",
                     "`admission`, `prefill` or `decode`",
                     "",
@@ -248,14 +247,14 @@ INSPECTION = Page(
     lead=(
         (
             "Health and readiness",
-            "`/health` and `/ready` answer different questions about one router:\n\n"
+            "`/health` and `/ready` report different things about one router:\n\n"
             + table(
                 ("Route", "Question", "HTTP 200", "HTTP 503"),
                 (
                     "`GET /health`",
                     "What state is this router in, and how many engines can it place on?",
                     "Every router that has not lost its lease, with the state in `status`. A "
-                    "standby and a router in maintenance answer HTTP 200 too.",
+                    "standby and a router in maintenance return HTTP 200 too.",
                     "The router lost its lease and is about to exit.",
                 ),
                 (
@@ -278,7 +277,7 @@ INSPECTION = Page(
                 ("`status`", "Router"),
                 ("`ok`", "Ready to serve."),
                 ("`fenced`", "Its lease is fenced."),
-                ("`maintenance`", "A whole-wave drain, recovery or restart holds placement."),
+                ("`maintenance`", "A whole-wave drain, recovery or restart blocks placement."),
                 ("`standby`", "Shadows the primary router."),
                 ("`degraded`", "Not ready for another reason."),
             ),
@@ -286,9 +285,9 @@ INSPECTION = Page(
         Route(
             "GET",
             "/ready",
-            "Returns HTTP 200 while the router admits traffic, and HTTP 503 with "
-            "`Retry-After: 1` otherwise. A load balancer in front of a router pair sends "
-            "traffic to the router that answers HTTP 200.",
+            "Returns HTTP 200 while the router admits traffic, and HTTP 503 with `Retry-After: "
+            "1` otherwise. A load balancer in front of a router pair sends traffic to the router "
+            "that returns HTTP 200.",
             table(
                 ("Field", "Type", "Description"),
                 ("`status`", "`ready` or `not_ready`", "Whether the router admits traffic."),
@@ -310,7 +309,7 @@ INSPECTION = Page(
             "GET",
             "/v1/models",
             "Returns the one model that the router serves, `model` of the fleet file, with "
-            "`owned_by` set to `narwhal`. The answer is always HTTP 200.",
+            "`owned_by` set to `narwhal`. The response is always HTTP 200.",
         ),
         Route(
             "GET",
@@ -321,8 +320,8 @@ INSPECTION = Page(
             "metrics](../telemetry/engine-metrics.md) and [Deployment and process "
             "metrics](../telemetry/process-metrics.md).",
             "The deployment status metrics appear when `narwhal-serve` runs with "
-            "`--deployment-status`, and the restart count when `NARWHAL_SUPERVISOR_CONTAINER` "
-            "names the container of the router.",
+            "`--deployment-status`, and the restart count when `NARWHAL_SUPERVISOR_CONTAINER` is "
+            "set to the router's container.",
         ),
     ),
 )
@@ -333,7 +332,7 @@ STATE = Page(
     description="Every field of the narwhal.state document that GET /narwhal/state returns.",
     intro=(
         "`GET /narwhal/state` returns the live state of the router and its scheduler as the "
-        "`narwhal.state` document. This page lists every field. For how to read the state "
+        "`narwhal.state` document. For how to read the state "
         "during operation, see [Checking fleet state](../../operate/state.md)."
     ),
     application="router",
@@ -344,7 +343,7 @@ STATE = Page(
                 ("Question", "Fields"),
                 (
                     "Does this router hold the lease, and at which epoch?",
-                    "[`ha`](#ha): `role`, `epoch` and `holder`. `blocked` holds the lease or "
+                    "[`ha`](#ha): `role`, `epoch` and `holder`. `blocked` has the lease or "
                     "takeover problem of the router, and is empty without one.",
                 ),
                 (
@@ -353,10 +352,9 @@ STATE = Page(
                 ),
                 (
                     "Why is an engine out of placement?",
-                    "`ejected`, `quarantined` and `draining` list the engines. "
-                    "[`holds`](#holds) and [`breaker`](#breaker) hold the detail of a "
-                    "quarantine or an ejection, and `state` in "
-                    "[`lifecycle.engines.*`](#lifecycleengines) that of a drain.",
+                    "`ejected`, `quarantined` and `draining` list the engines. [`holds`](#holds) "
+                    "and [`breaker`](#breaker) have the detail of a quarantine or an ejection, "
+                    "and `state` in [`lifecycle.engines.*`](#lifecycleengines) that of a drain.",
                 ),
                 (
                     "Which role does each engine have?",
@@ -396,11 +394,11 @@ CONTROL = Page(
         "The control routes drain and readmit engines, add and remove engines, and publish the "
         "scrape targets and the state handoff of the router. For the tasks, see [Draining and "
         "readmitting engines](../../operate/drain.md) and [Adding and removing "
-        "engines](../../operate/membership.md).\n\n"
-        "The `POST` and `DELETE` routes change the fleet and need the control token: see "
-        "[Authentication](#authentication). The `GET` routes need no token. They answer HTTP "
-        "503 with an `error` object of type and code `standby`, a `reason` and `Retry-After: 1` "
-        "when the router does not control the fleet or is stopping."
+        "engines](../../operate/membership.md).\n\nThe `POST` and `DELETE` routes change the fleet "
+        "and need the control token: see [Authentication](#authentication). The `GET` routes "
+        "need no token. They return HTTP 503 with an `error` object of type and code `standby`, "
+        "a `reason` and `Retry-After: 1` when the router does not control the fleet or is "
+        "stopping."
     ),
     application="router",
     routes=(
@@ -423,10 +421,10 @@ CONTROL = Page(
             "Removes engines from new placement until they finish their resident work, and "
             "records the process identity of each engine for its readmission. Every answer "
             f"carries the {LIFECYCLE_DOCUMENT}, with `error` set on a refusal.",
-            "A drain of one engine names exactly one engine. A whole-wave drain sets `wave` and "
-            "names every engine of the membership, or none. `engine_restart_policy: "
-            "whole_wave` allows only whole-wave drains, and a whole-wave drain needs `restart: "
-            "true`. `deadline_s` is positive. A drain of the last schedulable engine must be a "
+            "A drain of one engine lists exactly one engine. A whole-wave drain sets `wave` and "
+            "lists every engine of the membership, or none. `engine_restart_policy: whole_wave` "
+            "allows only whole-wave drains, and a whole-wave drain needs `restart: true`. "
+            "`deadline_s` is positive. A drain of the last schedulable engine must be a "
             "whole-wave drain, and only one lifecycle action runs at a time.\n\n"
             + table(
                 STATUS,
@@ -450,7 +448,7 @@ CONTROL = Page(
                     "Every request with a method other than `GET`, `HEAD` and `OPTIONS` to a "
                     "path other than the two completion routes needs the router control token, "
                     "the value of `NARWHAL_ROUTER_TOKEN` on the router, as `Authorization: "
-                    "Bearer <token>`. Without it the router answers HTTP 401 with "
+                    "Bearer <token>`. Without it the router returns HTTP 401 with "
                     "`WWW-Authenticate: Bearer` and an `error` object of type `unauthenticated` "
                     "and code `router_token_required`. The body of such a request is at most "
                     "64 KiB; a larger body gets HTTP 413. For the token, see [Security "
@@ -468,12 +466,12 @@ CONTROL = Page(
         Route(
             "POST",
             "/narwhal/lifecycle/readmit",
-            "Validates drained engines and returns them to placement. Every answer carries the "
+            "Validates drained engines and returns them to placement. Every response carries the "
             f"{LIFECYCLE_DOCUMENT}, with `error` set on a refusal.",
-            "A readmission of one engine names exactly one engine and is refused while a "
-            "whole-wave drain is active. A whole-wave readmission sets `wave` and names every "
-            "engine of the active wave, or none. Each engine must be `drained` or `blocked`, "
-            "and an engine drained for a restart must have a recorded process identity.\n\n"
+            "A readmission of one engine lists exactly one engine and is refused while a "
+            "whole-wave drain is active. A whole-wave readmission sets `wave` and lists every "
+            "engine of the active wave, or none. Each engine must be `drained` or `blocked`, and "
+            "an engine drained for a restart must have a recorded process identity.\n\n"
             + table(
                 STATUS,
                 ("Every engine passed validation and returned to placement", "200"),
@@ -544,9 +542,9 @@ CONTROL = Page(
             "/narwhal/targets",
             "Returns one Prometheus HTTP service discovery target group for each engine, with "
             "the labels `iid`, `backend`, `__scheme__` and `__metrics_path__`. When the fleet "
-            "names an engine API key and the backend needs it to read the engine, the target is "
-            "the `/v1/engine-metrics` route of the attestation sidecar of the engine. For the "
-            "scrape setup, see [Setting up monitoring](../../observe/monitoring.md).",
+            "sets an engine API key and the backend needs it to read the engine, the target is "
+            "the `/v1/engine-metrics` route of the engine's attestation sidecar. For the scrape "
+            "setup, see [Setting up monitoring](../../observe/monitoring.md).",
             table(
                 CONTROL_STATUS,
                 ("The router controls the fleet", "200", ""),
@@ -592,11 +590,11 @@ SIDECAR = Page(
     lead=(
         (
             "Engine identity",
-            "The sidecar binds to the engine process that it reads when it starts. `/health`, "
+            "The sidecar binds to the engine process it reads when it starts. `/health`, "
             "`/v1/attestation`, `/v1/hca`, `/v1/residency` and `/v1/residency/events` read the "
-            "engine identity again on each request and answer HTTP 503 when it changed or "
-            "cannot be read. A changed process needs a new sidecar. An error answer has the "
-            'body `{"detail": "<message>"}`.',
+            "engine identity again on each request and return HTTP 503 when it changed or cannot "
+            "be read. A changed process needs a new sidecar. An error response has the body "
+            '`{"detail": "<message>"}`.',
         ),
     ),
     routes=(
@@ -652,7 +650,7 @@ SIDECAR = Page(
             "residency](../../concepts/prefix-residency.md).",
             table(
                 ("Field", "Type", "Description"),
-                ("`known`", "boolean", "Whether the sidecar holds the full cache state."),
+                ("`known`", "boolean", "Whether the sidecar has the full cache state."),
                 ("`reason`", "string", "Why the cache state is not known."),
                 ("`sequence`", "integer or null", "Sequence number of the latest cache event."),
                 ("`block_size`", "integer or null", "Tokens in one cache block."),
@@ -690,8 +688,8 @@ SIDECAR = Page(
                 ("The changes were read", "200"),
                 ("The sidecar runs without `--kv-events`", "404"),
                 (
-                    "The sidecar no longer holds the changes after `after`: read "
-                    "`/v1/residency` again",
+                    "The sidecar no longer has the changes after `after`: read `/v1/residency` "
+                    "again",
                     "410",
                 ),
                 ("`after` is missing or not an integer", "422"),
@@ -748,8 +746,8 @@ SIDECAR = Page(
             "`/narwhal/targets`.",
             table(
                 STATUS,
-                ("The engine answered its metrics", "200"),
-                ("The engine is unreachable or answered another status", "503"),
+                ("The engine returned its metrics", "200"),
+                ("The engine is unreachable or returned another status", "503"),
             ),
             group="Metrics",
         ),

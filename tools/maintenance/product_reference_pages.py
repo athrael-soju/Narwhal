@@ -38,13 +38,13 @@ LOCAL_DIRECT_TARGET = 'Local fleet whose template sets `"start": "direct"`'
 LOCAL_LAUNCHED_TARGET = "Any other local fleet"
 
 STAGE_COLUMNS = (
-    "In each stage table, After names the stages that a stage runs after directly, and Produces "
-    "names the facts that it records. The rerun table below each stage table names what reruns "
-    "a stage. A reusable stage copies its result from the run that "
-    "`--reuse-from` or `spec.reuseFrom` names while every fact it depends on matches. In each "
-    "rerun table, a change of the fact in the first column reruns the stages in the last column. "
-    "An input comes from the fleet file, the secrets file or the command line, a product from a "
-    "stage, and a live fact is a product that the runner checks again on every run."
+    "In each stage table, After lists the stages a stage runs after directly, and Produces lists "
+    "the facts it records. The rerun table below each stage table shows what reruns a stage. A "
+    "reusable stage copies its result from the `--reuse-from` or `spec.reuseFrom` run while "
+    "every fact it depends on matches. In each rerun table, a change of the fact in the first "
+    "column reruns the stages in the last column. An input comes from the fleet file, the "
+    "secrets file or the command line, a product from a stage, and a live fact is a product that "
+    "the runner checks again on every run."
 )
 
 SSH_TARGET = (
@@ -53,10 +53,10 @@ SSH_TARGET = (
 )
 
 SSH_LIMITS = (
-    "The default limit applies to each command that a stage runs, on a host or on the "
-    "workstation. A stage with no default limit runs no command under one. "
-    "`spec.timeouts.stages.<stage>` sets the limit of one stage, and "
-    "`spec.timeouts.defaultSeconds` the limit of every stage without its own."
+    "The default limit applies to each command a stage runs, on a host or on the workstation. A "
+    "stage with no default limit runs no command under one. `spec.timeouts.stages.<stage>` sets "
+    "the limit of one stage, and `spec.timeouts.defaultSeconds` the limit of every stage without "
+    "its own."
 )
 
 KUBERNETES_TARGET = (
@@ -85,7 +85,7 @@ BACKENDS = Page(
 )
 
 BACKEND_CHOICES = (
-    "A fleet sets two things in the router fleet file: `engine.backend` names the backend, and "
+    "A fleet sets two things in the router fleet file: `engine.backend` sets the backend, and "
     "`engine.connector` its KV connector, which defaults to the backend's default connector. The "
     "role model is not a setting. It follows from the backend and the connector, as the Role "
     "change column of [Connectors](#connectors) shows."
@@ -127,7 +127,7 @@ ROLE_MODELS = (
 )
 
 BACKEND_RELEASE = (
-    "The release manifest names the tested image of each backend. On Kubernetes it is the "
+    "The release manifest lists the tested image of each backend. On Kubernetes it is the "
     "default of `spec.engines.image`. `deploy init` writes each launch default into "
     "`spec.engines.launch`. It also keeps the longest first-token calibration input the context "
     "shortfall below the model context, less the output tokens."
@@ -139,9 +139,9 @@ COMMAND_RESULTS = Page(
     "The narwhal.command-result document of --format json, its statuses and exit codes, the "
     "narwhal fleet action log, and the schema versions this build writes and reads.",
     "A command run with `--format json` prints one `narwhal.command-result` document on stdout "
-    "and all other output on stderr. This page lists its fields, the status and exit code of "
-    "each outcome, the action log of `narwhal fleet` and the schema version of every document "
-    "that Narwhal reads and writes. For the commands that take `--format`, see the "
+    "and all other output on stderr. The sections below list its fields, the status and exit "
+    "code of each outcome, the action log of `narwhal fleet` and the schema version of every "
+    "document Narwhal reads and writes. For the commands that take `--format`, see the "
     "[CLI reference](../index.md).",
 )
 
@@ -150,7 +150,7 @@ EXAMPLE_COMMAND = "narwhal-check"
 EXAMPLE_ARGUMENTS = ("--format", "json", "--fleet", "no-such-fleet.json")
 
 EXAMPLE_INTRO = (
-    "This command names a fleet file that does not exist. It prints the document below on one "
+    "This command passes a fleet file that does not exist. It prints the document below on one "
     "line, shown here indented, and exits with status {exit_code}:"
 )
 
@@ -227,12 +227,12 @@ A command records its own error codes. An exception that ends a command records 
 | Other OS, attribute, runtime or subprocess error | `error` | `operation_failed` |"""
 
 ACTION_LOG = (
-    "Each `narwhal fleet` action other than `status` and `watch` that names `--run` appends one "
-    "line to `fleet/actions.jsonl` of the run directory. The line is the document that the "
-    "command reports in `data`: the action document of the router or the fleet controller, with "
-    "`target`, `run`, `at` and `finished_at` added, and `nonce` and `namespace` on Kubernetes. "
-    "The file has mode 0600 in a directory that the user owns. For the action fields, see "
-    "[Control routes](../http-api/control.md)."
+    "Each `narwhal fleet` action other than `status` and `watch` that is run with `--run` "
+    "appends one line to `fleet/actions.jsonl` of the run directory. The line is the document "
+    "that the command reports in `data`: the action document of the router or the fleet "
+    "controller, with `target`, `run`, `at` and `finished_at` added, and `nonce` and `namespace` "
+    "on Kubernetes. The file has mode 0600 in a directory that the user owns. For the action "
+    "fields, see [Control routes](../http-api/control.md)."
 )
 
 CONTRACT_RULES = (

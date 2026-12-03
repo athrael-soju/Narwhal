@@ -12,11 +12,11 @@ The router appends one JSON object per line to its request journal. A line is on
 | [Request](#request-row) | `terminal` | When a client request ends, whatever its outcome. |
 | [Event](#event-rows) | `event` | For each fleet event, such as an ejection, a drain or a controller decision. |
 
-This page lists every field of each row. For the schema versions that this build writes and reads, see [Command results and contract versions](command-results.md).
+For the schema versions that this build writes and reads, see [Command results and contract versions](command-results.md).
 
 ## Find a request by its ID
 
-Every response carries the request ID that the router assigned in the `x-request-id` header. The request row records it as `rid`. Search the journal of the router that answered:
+Every response carries the request ID that the router assigned in the `x-request-id` header. The request row records it as `rid`. Search the journal of the router that responded:
 
 ```sh
 grep -F '"rid": "<request ID>"' journal.jsonl
@@ -26,7 +26,7 @@ The row of a completed request has `"terminal": "completed"` and `"status": 200`
 
 ## Path
 
-`narwhal-serve --journal PATH` sets the file. Without the option, the router writes `journal.jsonl` beside the profiles file that `profiles.path` names in the [router fleet file](../configuration/router-fleet-file.md).
+`narwhal-serve --journal PATH` sets the file. Without the option, the router writes `journal.jsonl` beside the profiles file at `profiles.path` in the [router fleet file](../configuration/router-fleet-file.md).
 
 | Target | Journal file |
 | --- | --- |
@@ -99,7 +99,7 @@ The router writes one request row when a client request ends, whatever its outco
 | `reason` | string or null | Reason label that the outcome metrics carry. `unclassified` when an outcome that counts reasons gave none. |
 | `terminal` | string | Outcome. See [Outcomes](#outcomes). |
 
-A request row also holds these fields when they apply:
+A request row also has these fields when they apply:
 
 | Field | Type | Written when |
 | --- | --- | --- |
@@ -172,7 +172,7 @@ For how placement uses resident prefixes, see [Prefix residency](../../concepts/
 
 ## Event rows
 
-Each event row holds `event`, the time `at` and the fields of its event. `at` is wall-clock time for `engine_lifecycle` events and a reading of the router's clock for the others.
+Each event row has `event`, the time `at` and the fields of its event. `at` is wall-clock time for `engine_lifecycle` events and a reading of the router's clock for the others.
 
 | `event` | Fields | Written when |
 | --- | --- | --- |

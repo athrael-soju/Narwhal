@@ -42,7 +42,7 @@ Set `profiles.path` to the path where `narwhal-profile` writes the profile store
 
 ### Set the credentials
 
-The router reads its control token from `NARWHAL_ROUTER_TOKEN` and does not start without one. The token holds at least 32 random bytes, as 64 hex digits or 43 base64url characters. Generate one and export it in the shell that starts the router:
+The router reads its control token from `NARWHAL_ROUTER_TOKEN` and does not start without one. The token is at least 32 random bytes, as 64 hex digits or 43 base64url characters. Generate one and export it in the shell that starts the router:
 
 ```bash
 export NARWHAL_ROUTER_TOKEN="$(python -c 'import secrets; print(secrets.token_hex(32))')"
@@ -68,14 +68,14 @@ Copy `config/engine-attestation.example.json` from the repository for each engin
 
 ### Start a sidecar beside each engine
 
-Start `narwhal-attest` on the host of the engine. `--host` and `--port` set the address that `attestation_url` names, and `--engine-pid` names the engine process:
+Start `narwhal-attest` on the host of the engine. `--host` and `--port` set the address in `attestation_url`, and `--engine-pid` is the PID of the engine process:
 
 ```bash
 narwhal-attest --document engine-attestation.json --engine-base http://127.0.0.1:8000 \
   --backend vllm --host <engine-host-address> --port 8010 --engine-pid <pid>
 ```
 
-For an engine in a container, pass `--engine-container` with the container in place of `--engine-pid`. When the engines require an API key, add `--engine-key-env` with the name of the variable that holds it.
+For an engine in a container, pass `--engine-container` with the container in place of `--engine-pid`. When the engines require an API key, add `--engine-key-env` with the name of the variable that contains it.
 
 `narwhal-attest` reads the version of the live engine at its start. It exits with an error when that version differs from `contract.engine_version` of the document. For every option, see [`narwhal-attest`](../reference/cli/narwhal-attest.md).
 
@@ -87,7 +87,7 @@ For an engine in a container, pass `--engine-container` with the container in pl
 python -m narwhal.deployment.attestation_contract.cli finalize-fleet --fleet fleet.json
 ```
 
-When every sidecar reports the same contract, `finalize-fleet` writes it to the fleet file as `engine_contract` and keeps the earlier file beside it as `fleet.before-attestation-<id>.json`. Its last line is `Router fleet contract verified across live sidecars: <fingerprint>`. When the file already holds a contract, `finalize-fleet` checks that contract against the sidecars and changes nothing.
+When every sidecar reports the same contract, `finalize-fleet` writes it to the fleet file as `engine_contract` and keeps the earlier file beside it as `fleet.before-attestation-<id>.json`. Its last line is `Router fleet contract verified across live sidecars: <fingerprint>`. When the file already has a contract, `finalize-fleet` checks that contract against the sidecars and changes nothing.
 
 The fleet file must be a regular file. `finalize-fleet` refuses a symbolic link.
 
@@ -111,7 +111,7 @@ The router refuses to start when the profile store lacks an engine of the fleet 
 narwhal-check --fleet fleet.json --evidence-out preflight-evidence.json
 ```
 
-When every gate passes, the last line starts with `all gates pass` and the exit status is 0. A failed gate gives exit status 1, and so does a skipped gate with `--evidence-out`. `--evidence-out` needs `engine_contract` in the fleet file.
+When every gate passes, the last line starts with `all gates pass` and the exit status is 0. A failed gate exits with status 1, and so does a skipped gate with `--evidence-out`. `--evidence-out` needs `engine_contract` in the fleet file.
 
 ### Calibrate the first-token deadline
 
@@ -125,7 +125,7 @@ Without a calibration file, the router starts and logs that the first-token dead
 narwhal-serve --fleet fleet.json --host <router-address> --port 8000
 ```
 
-The router appends the request journal to `journal.jsonl` beside the profile store, unless `--journal` names another file. When a startup check fails, `narwhal-serve` prints `narwhal-serve: start router: a startup check failed; the log above names it` and exits.
+The router appends the request journal to `journal.jsonl` beside the profile store, unless `--journal` sets another file. When a startup check fails, `narwhal-serve` prints `narwhal-serve: start router: a startup check failed; the log above names it` and exits.
 
 For a standby router and its lease, see [Router lease and failover](../concepts/router-failover.md). For every option, see [`narwhal-serve`](../reference/cli/narwhal-serve.md).
 
@@ -137,11 +137,11 @@ For a standby router and its lease, see [Router lease and failover](../concepts/
 curl -fsS http://<router-address>:8000/ready
 ```
 
-While the router is not ready, `/ready` returns HTTP 503 and names the cause in `reason`. For the states, see [Checking fleet state](../operate/state.md).
+While the router is not ready, `/ready` returns HTTP 503 with the cause in `reason`. For the states, see [Checking fleet state](../operate/state.md).
 
 ## Launch the engines with narwhal-engine
 
-`narwhal-engine` starts an engine from a checked launch plan, as the stages of `narwhal deploy` do. Each command reads or writes one launch directory. `prepare` takes its inputs from the launch record that `NARWHAL_ENGINE_LAUNCH_CONFIG` names and from the `NARWHAL_*` variables of the engine. See [Engine launch settings](../reference/configuration/engine-launch.md) and [Environment variables](../reference/configuration/environment.md).
+`narwhal-engine` starts an engine from a checked launch plan, as the stages of `narwhal deploy` do. Each command reads or writes one launch directory. `prepare` reads its inputs from the launch record in `NARWHAL_ENGINE_LAUNCH_CONFIG` and from the engine's `NARWHAL_*` variables. See [Engine launch settings](../reference/configuration/engine-launch.md) and [Environment variables](../reference/configuration/environment.md).
 
 Run the commands in this order on the engine host:
 

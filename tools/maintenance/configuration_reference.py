@@ -44,6 +44,8 @@ from tools.maintenance.configuration_reference_pages import (
     REASONS,
     SECRETS,
     SETTING_VALUES,
+    SKELETON_REQUIRED,
+    SKELETON_TARGETS,
     TEMPLATE_EXAMPLE,
     TEMPLATE_FIELDS,
     Page,
@@ -610,7 +612,7 @@ def _skeleton(argument: str) -> Table:
         if name == "local":
             target = "Local target only"
         else:
-            found = schema.TARGET_ONLY.get(f"spec.{name}")
+            found = SKELETON_TARGETS.get(name) or schema.TARGET_ONLY.get(f"spec.{name}")
             target = {"SSH": "SSH hosts only", None: SHARED}.get(found, f"{found} only")
         groups.setdefault(target, []).append(name)
     lines = [
@@ -622,8 +624,15 @@ def _skeleton(argument: str) -> Table:
     ]
     for target, names in groups.items():
         lines.append(f"  # {target}")
-        lines += [f"  {name}:" + ("  # required" if name in required else "") for name in names]
+        for name in names:
+            note = "required" if name in required else SKELETON_REQUIRED.get(name)
+            lines.append(f"  {name}:" + (f"  # {note}" if note else ""))
     return Table((), (), block=_fence("yaml", "\n".join(lines)))
+
+
+def _spec_lead(argument: str) -> Table:
+    """The description of a spec section, for a heading whose tables follow in subsections."""
+    return Table((), (), lead=_sentence(spec_fields()[argument].get("description") or ""))
 
 
 def _fleet_example(argument: str) -> Table:
@@ -988,6 +997,7 @@ BUILDERS: dict[str, Callable[[str], Table]] = {
     "local-sections": _local_table,
     "columns": _columns_table,
     "skeleton": _skeleton,
+    "spec-lead": _spec_lead,
     "fleet-example": _fleet_example,
     "template-example": _template_example,
     "conditions": _conditions_table,

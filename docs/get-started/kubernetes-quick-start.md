@@ -11,7 +11,7 @@ Install the `narwhal` chart, stage a checkpoint, deploy a fleet from one Narwhal
 | Input | Used for |
 | --- | --- |
 | A checkpoint directory with `config.json` at its top | The model that every engine loads |
-| Storage for a PersistentVolumeClaim that every engine node can mount | The model volume. The fleet file names the claim, and the engines read `config.json` at the root of its volume. |
+| Storage for a PersistentVolumeClaim that every engine node can mount | The model volume. The fleet file references the claim, and the engines read `config.json` at the root of its volume. |
 | A served model name | `spec.engines.model.name` in the fleet file, and the `model` field of each request |
 
 ## Prerequisites
@@ -37,7 +37,7 @@ The checkpoint must be in the volume before `narwhal deploy run`, because the `d
 
 ## Write the fleet file
 
-Save this resource as `narwhal-fleet.yaml`. Set `spec.engines.model.name` to the model name that the fleet serves, and `claimName` to the claim that holds the checkpoint:
+Save this resource as `narwhal-fleet.yaml`. Set `spec.engines.model.name` to the model name the fleet serves, and `claimName` to the claim with the checkpoint:
 
 ```yaml
 apiVersion: narwhal-inference.com/v1alpha1
@@ -88,7 +88,7 @@ Ask the serving router whether it is ready:
 curl -fsS http://127.0.0.1:18000/ready
 ```
 
-The response of a ready fleet holds `"status": "ready"`. Until the fleet is ready, `curl` exits with an error.
+The response of a ready fleet has `status` set to `ready`. Until the fleet is ready, `curl` exits with an error.
 
 Send a chat completion with the model name from the fleet file:
 

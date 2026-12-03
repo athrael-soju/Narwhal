@@ -5,7 +5,7 @@ description: "The two completion routes of the router: body checks, streaming, r
 
 # Completion routes
 
-The router serves the OpenAI completion routes `POST /v1/completions` and `POST /v1/chat/completions`. Each request runs a prefill leg on a prefill engine and a decode leg on a decode engine. The two routes share the body checks, the streaming behaviour and the [errors](#errors) below. They differ in the prompt field and in the response without `stream`. For the admission checks behind the 429 and 503 answers, see [Admission and retries](../../concepts/admission.md).
+The router serves the OpenAI completion routes `POST /v1/completions` and `POST /v1/chat/completions`. Each request runs a prefill leg on a prefill engine and a decode leg on a decode engine. The two routes share the body checks, the streaming behaviour and the [errors](#errors) below. They differ in the prompt field and in the response without `stream`. For the admission checks behind the 429 and 503 responses, see [Admission and retries](../../concepts/admission.md).
 
 | Route | Summary |
 | --- | --- |
@@ -22,7 +22,7 @@ Serves a chat completion request. The prompt is the `messages` array. Without `s
 
 ## Request body
 
-The router checks these rules before it places a request, and answers HTTP 400 with `invalid_request_error` for the first rule that fails. `param` names the field.
+The router checks these rules before it places a request, and returns HTTP 400 with `invalid_request_error` for the first rule that fails. `param` identifies the field.
 
 - The body is a JSON object of at most `serving.max_request_bytes` bytes.
 - `model` is a string, `stream` is a boolean, and `n`, `best_of`, `max_tokens` and `max_completion_tokens` are integers.
@@ -49,18 +49,18 @@ The router sets the reserved fields in the requests that it sends to the engines
 
 With `stream: true`, the router relays the server-sent events of the decode engine as `text/event-stream`. When the request deadline, `serving.request_timeout_s`, expires after the stream has started, the stream ends with one `data:` event whose `error` object has the phase as `type` and `expired` as `code`.
 
-Without `stream`, the router reads the decode stream and answers one JSON object with one choice, in the form of the route. A decode stream with more than one output sequence fails the request with HTTP 502.
+Without `stream`, the router reads the decode stream and returns one JSON object with one choice, in the form of the route. A decode stream with more than one output sequence fails the request with HTTP 502.
 
-Every answer carries `x-request-id`, the request ID that the router assigns. The router forwards an `x-request-id` header of the client to the engines and records it in the journal as `client_rid`.
+Every response carries `x-request-id`, the request ID the router assigns. The router forwards an `x-request-id` header of the client to the engines and records it in the journal as `client_rid`.
 
 ## Errors
 
-An error answer has the body `{"error": {"message": ..., "type": ...}}`. A 503 answer for an unready router adds `code` and `reason`, and a 400 answer adds `param`. Answers marked with `Retry-After` carry `Retry-After: 1`, except a queue refusal of predictive admission, which carries the seconds until the priced queue fits the TTFT budget.
+An error response has the body `{"error": {"message": ..., "type": ...}}`. A 503 response for an unready router adds `code` and `reason`, and a 400 response adds `param`. Answers marked with `Retry-After` carry `Retry-After: 1`, except a queue refusal of predictive admission, which carries the seconds until the priced queue fits the TTFT budget.
 
 | Outcome | Status | Error type | Retry-After |
 | --- | :---: | --- | --- |
 | A body check failed | 400 | `invalid_request_error` | |
-| `model` names another model | 404 | `invalid_request_error` | |
+| `model` is another model | 404 | `invalid_request_error` | |
 | Body larger than `serving.max_request_bytes` | 413 | `request_too_large` | |
 | Router in-flight limit and `serving.queue_capacity` are full | 429 | `server_overloaded_error` | yes |
 | Event-loop lag or request sizing delay reached the saturation threshold | 429 | `server_overloaded_error` | yes |
@@ -73,5 +73,5 @@ An error answer has the body `{"error": {"message": ..., "type": ...}}`. A 503 a
 | The admission queue wait reached `serving.queue_timeout_s` | 504 | `queue_expired` | |
 | A queue wait expired during placement | 504 | `expired` | |
 | The KV handoff bound passed before decode dispatch | 504 | `handoff_expired` | |
-| An engine timed out, or answered HTTP 408 or 504 | 504 | `admission`, `prefill` or `decode` | |
-| Any other engine failure or invalid engine answer | 502 | `admission`, `prefill` or `decode` | |
+| An engine timed out, or returned HTTP 408 or 504 | 504 | `admission`, `prefill` or `decode` | |
+| Any other engine failure or invalid engine response | 502 | `admission`, `prefill` or `decode` | |

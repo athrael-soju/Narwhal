@@ -4,7 +4,7 @@ description: Cluster requirements, the install and upgrade commands, the model v
 
 # Helm chart installation
 
-Install the `narwhal` Helm chart in the namespace that will hold the NarwhalFleet resource. The chart runs the fleet controller there, and the controller builds the fleet in the same namespace. Each namespace takes one release and one fleet, and runs nothing else.
+Install the `narwhal` Helm chart in the namespace where you will create the NarwhalFleet resource. The chart runs the fleet controller there, and the controller builds the fleet in the same namespace. Each namespace takes one release and one fleet, and runs nothing else.
 
 To deploy a fleet after the installation, see [Deploying to Kubernetes](kubernetes.md). For every chart value, see [Helm chart values](../reference/configuration/helm-values.md).
 
@@ -16,7 +16,7 @@ To deploy a fleet after the installation, see [Deploying to Kubernetes](kubernet
 | Workstation tools | `helm` and `kubectl`, with access that can create a CustomResourceDefinition, a ClusterRole and a ValidatingAdmissionPolicy |
 | Namespace | One namespace for each release. The namespace runs nothing else. |
 | Storage | A StorageClass that offers ReadWriteMany for the state claim. The claim requests 200Gi by default. |
-| Shared storage ownership | The storage keeps the numeric user and group that each client gives a file. |
+| Shared storage ownership | The storage keeps the numeric user and group each client sets on a file. |
 | GPU device plugin | On every engine node |
 | RDMA device plugin | On every engine node, for a fleet whose engines use `ucx_rdma` |
 | Network plugin | One that enforces NetworkPolicy |
@@ -53,19 +53,19 @@ Each other source of `spec.engines.modelVolume` needs its name in `modelVolumeSo
 
 | Source | Values to set |
 | --- | --- |
-| `hostPath` | A directory that holds the path in `modelHostPathPrefixes` |
-| `nfs` | The server in `modelNfsServers` and a directory that holds the path in `modelNfsPathPrefixes` |
+| `hostPath` | A directory under a path in `modelHostPathPrefixes` |
+| `nfs` | The server in `modelNfsServers` and a directory under a path in `modelNfsPathPrefixes` |
 | `csi` | The driver in `modelCsiDrivers` |
 
 !!! warning
 
-    The state claim holds the salt of every run. List no NFS directory that is, holds or lies in the export behind the state claim, and no CSI driver that can reach its storage.
+    The state claim stores the salt of every run. List no NFS directory that is, contains or lies in the export behind the state claim, and no CSI driver that can reach its storage.
 
 ### Allow the GPU RuntimeClass
 
 Skip this step when the default container runtime of the engine nodes exposes the GPUs.
 
-A pod in the namespace may name only a RuntimeClass that `runtimeClassNames` lists. Add `--set-json 'runtimeClassNames=["<class>"]'` to the install command, with the class that the fleet sets in `spec.engines.resources.runtimeClassName`.
+A pod in the namespace may name only a RuntimeClass that `runtimeClassNames` lists. Add `--set-json 'runtimeClassNames=["<class>"]'` to the install command, with the class the fleet sets in `spec.engines.resources.runtimeClassName`.
 
 ### Run the installation
 
@@ -90,7 +90,7 @@ The controller then waits for a NarwhalFleet named `fleet` in the namespace.
 
 ## What the chart installs
 
-After the installation, the namespace and the cluster hold these objects. The controller later builds the engines, the gate Jobs, the router pair and HAProxy from the NarwhalFleet and owns them.
+After the installation, the namespace and the cluster have these objects. The controller later builds the engines, the gate Jobs, the router pair and HAProxy from the NarwhalFleet and owns them.
 
 - The NarwhalFleet CustomResourceDefinition, `narwhalfleets.narwhal-inference.com`.
 - The controller Deployment `<release>-controller` with its ServiceAccount, ConfigMap, Role and RoleBinding, the Role and RoleBinding `<release>-controller-secrets`, and the ClusterRoles `<namespace>-<release>-narwhal-nodes` and `<namespace>-<release>-narwhal-secret-policy` with their bindings. The ClusterRoles read nodes, the CustomResourceDefinition and the admission policies of the namespace.
@@ -144,4 +144,4 @@ kubectl delete validatingadmissionpolicybinding narwhal-narwhal
 kubectl delete validatingadmissionpolicy narwhal-narwhal
 ```
 
-When the fleet is gone for good, delete the state claim or the namespace as well, because the run directories on the claim hold the salts.
+When the fleet is gone for good, delete the state claim or the namespace as well, because the run directories on the claim contain the salts.

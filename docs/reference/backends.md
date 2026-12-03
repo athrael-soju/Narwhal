@@ -7,7 +7,7 @@ description: "Connectors, role changes, launchers, cache capture, transfer measu
 
 Narwhal ships four engine backends: `llamacpp`, `sglang`, `trtllm` and `vllm`. Compare what each supports in [Capabilities](#capabilities) before you choose one. For how each connector moves the KV cache, see [KV handoff](../concepts/kv-handoff.md).
 
-A fleet sets two things in the router fleet file: `engine.backend` names the backend, and `engine.connector` its KV connector, which defaults to the backend's default connector. The role model is not a setting. It follows from the backend and the connector, as the Role change column of [Connectors](#connectors) shows.
+A fleet sets two things in the router fleet file: `engine.backend` sets the backend, and `engine.connector` its KV connector, which defaults to the backend's default connector. The role model is not a setting. It follows from the backend and the connector, as the Role change column of [Connectors](#connectors) shows.
 
 ## Capabilities
 
@@ -56,4 +56,4 @@ With engine-held roles on idle engines only, the role controller changes an engi
 | `trtllm` | TensorRT-LLM | `ucx` | 0 | `nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc3@sha256:aa9c10c5f547dc5924682c89c87fe2b7ce52503e259844f717b54ac8299347e0` | |
 | `vllm` | vLLM | `nixl` | 0 | `vllm/vllm-openai:v0.30.0@sha256:8a69ffad015f138d7170c4ddc429e230a3bc1c1719f67e14324749df200a4b90` | |
 
-The release manifest names the tested image of each backend. On Kubernetes it is the default of `spec.engines.image`. `deploy init` writes each launch default into `spec.engines.launch`. It also keeps the longest first-token calibration input the context shortfall below the model context, less the output tokens.
+The release manifest lists the tested image of each backend. On Kubernetes it is the default of `spec.engines.image`. `deploy init` writes each launch default into `spec.engines.launch`. It also keeps the longest first-token calibration input the context shortfall below the model context, less the output tokens.

@@ -38,7 +38,7 @@ With the tunnel open, list the scrape targets of Prometheus:
 curl -fsS http://127.0.0.1:9090/api/v1/targets
 ```
 
-Each entry of `activeTargets` names its scrape job in `scrapePool` and its state in `health`. The jobs are `narwhal-router`, `engines` and `sidecars`, with `narwhal-witness` for a router pair. A target reads `up` after a scrape succeeds, and a failed scrape gives its error in `lastError`.
+Each entry of `activeTargets` has its scrape job in `scrapePool` and its state in `health`. The jobs are `narwhal-router`, `engines` and `sidecars`, with `narwhal-witness` for a router pair. A target reads `up` after a scrape succeeds, and a failed scrape reports its error in `lastError`.
 
 ### Send alerts to an Alertmanager
 
@@ -53,7 +53,7 @@ spec:
       alertmanagerUrl: http://alertmanager.example:9093
 ```
 
-Run `narwhal deploy run` again. The changed setting reruns the stages that hold it, and Prometheus restarts with the new configuration.
+Run `narwhal deploy run` again. The changed setting reruns the stages that depend on it, and Prometheus restarts with the new configuration.
 
 ### Render the dashboard as an image
 
@@ -86,7 +86,7 @@ kubectl port-forward --address 127.0.0.1 --namespace <namespace> svc/prometheus 
 curl -fsS http://127.0.0.1:19090/api/v1/targets
 ```
 
-Run `curl` in a second terminal. Each entry of `activeTargets` gives its scrape job in `scrapePool` and reads `up` in `health` after a scrape succeeds.
+Run `curl` in a second terminal. Each entry of `activeTargets` has its scrape job in `scrapePool` and reads `up` in `health` after a scrape succeeds.
 
 ### Send alerts to an Alertmanager
 
@@ -111,7 +111,7 @@ helm upgrade --install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --versi
 
 `networkPolicy.monitoring` admits the cluster's Prometheus to the routers. In Grafana, choose the cluster's Prometheus in the **Data source** variable of the dashboard.
 
-While no router serves, the cluster's Prometheus reports the warning `PrometheusSDRefreshFailure` with `no such host` for the engines' `ScrapeConfig`. The warning clears about 10 minutes after HAProxy answers.
+While no router serves, the cluster's Prometheus reports the warning `PrometheusSDRefreshFailure` with `no such host` for the engines' `ScrapeConfig`. The warning clears about 10 minutes after HAProxy responds.
 
 The fleet's Prometheus scrapes only the fleet. Node GPU health, volume usage and Job outcomes come from the cluster's own monitoring, such as a GPU exporter, the kubelet volume statistics and kube-state-metrics.
 
@@ -144,7 +144,7 @@ Without a checkout, run the module that `make observe` runs:
 python -m narwhal.observability.stack.start.cli --router-url http://127.0.0.1:18000
 ```
 
-The command writes the Prometheus and Grafana files to `runs/observability/mounts` under the current directory, starts the containers and waits up to 60 seconds for the services and then for Prometheus to scrape the targets. It prints `<service> ready at <URL>` with the container ID and the image for Prometheus and for Grafana. It fails with `observability startup failed:` and the cause when another process holds a listener, when the router target is down or when an engine target is not up.
+The command writes the Prometheus and Grafana files to `runs/observability/mounts` under the current directory, starts the containers and waits up to 60 seconds for the services and then for Prometheus to scrape the targets. It prints `<service> ready at <URL>` with the container ID and the image for Prometheus and for Grafana. It fails with `observability startup failed:` and the cause when another process uses a listener port, when the router target is down or when an engine target is not up.
 
 ### Check the stack
 
@@ -191,7 +191,7 @@ These variables set the rest:
 
 With a Grafana address that is not loopback, Grafana asks for a login. The user is `admin`, and the password is in `runs/observability/grafana-admin-password` under the directory where the stack started.
 
-The fleet name holds lower-case letters, digits, `.`, `_` and `-`. Starting the stack from the same directory with another fleet name removes the containers of the earlier fleet and keeps their volumes.
+The fleet name can contain lower-case letters, digits, `.`, `_` and `-`. Starting the stack from the same directory with another fleet name removes the containers of the earlier fleet and keeps their volumes.
 
 For the options, see [Module commands](../reference/cli/modules.md). For the variables, see [Environment variables](../reference/configuration/environment.md).
 

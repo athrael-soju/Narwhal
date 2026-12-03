@@ -86,7 +86,7 @@ helm show crds oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
 
 ### Upgrade the chart
 
-`--reset-then-reuse-values` takes the defaults of the new chart, which hold the image digests of the new release, and then applies the values that the release was installed with:
+`--reset-then-reuse-values` takes the defaults of the new chart, which include the image digests of the new release, and then applies the values the release was installed with:
 
 ```bash
 helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
@@ -105,7 +105,7 @@ When the fleet file sets `spec.release`, set its `version` and `manifestSha256` 
 narwhal deploy run --target kubernetes
 ```
 
-The controller refuses a fleet whose pinned release names other images than the chart runs. The `Stalled` condition then names the image and the chart value.
+The controller refuses a fleet whose pinned release lists other images than the chart runs. The `Stalled` condition then reports the image and the chart value.
 
 ### Check the fleet
 

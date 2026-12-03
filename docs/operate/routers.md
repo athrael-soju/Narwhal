@@ -17,14 +17,14 @@ For the lease and the takeover mechanism, see [Router lease and failover](../con
 
 ## Prerequisites
 
-- Run the commands from the directory that holds the fleet file, or add `--fleet FILE`.
+- Run the commands from the directory that contains the fleet file, or add `--fleet FILE`.
 - Know the state of both routers from `narwhal fleet status`. See [Checking fleet state](state.md).
 
 ## Follow a takeover
 
 In a router pair, the standby takes over by itself. No command starts a takeover.
 
-The standby reads `/ready` and the state handoff of the lease holder every 0.25 seconds and reports `shadowing` on its own `/ready`. After 4 failed probes in a row, it claims the lease. The claim needs a handoff that is at most 30 seconds old, and it succeeds once the lease of the former holder has expired or was released. The `narwhal-serve` options `--standby-probe-interval`, `--standby-takeover-after` and `--standby-max-handoff-age` change these three values. The standby then applies the roles, the ejections, the lifecycle state and the counters of the handoff, checks the process of each engine, and serves. Its log holds a line that starts with `TAKEOVER: claimed epoch`.
+The standby reads `/ready` and the state handoff of the lease holder every 0.25 seconds and reports `shadowing` on its own `/ready`. After 4 failed probes in a row, it claims the lease. The claim needs a handoff that is at most 30 seconds old, and it succeeds once the lease of the former holder has expired or was released. The `narwhal-serve` options `--standby-probe-interval`, `--standby-takeover-after` and `--standby-max-handoff-age` change these three values. The standby then applies the roles, the ejections, the lifecycle state and the counters of the handoff, checks the process of each engine, and serves. Its log has a line that starts with `TAKEOVER: claimed epoch`.
 
 ### Confirm the new lease holder
 
@@ -58,7 +58,7 @@ Check the result with `narwhal fleet status`. One router line reads `holds the l
 
 ## Resume a single router from its saved state
 
-A fleet with one router has no standby that holds its state. By default, a restarted router starts from the fleet file: each engine has its configured role, and the counters start at zero. With `recovery.resume`, the router restores the roles, the ejections, the lifecycle state and the counters from the state handoff that it saved at `recovery.state_path`. A router with `--standby-of` ignores the setting, because it takes its state from the lease holder.
+A fleet with one router has no standby with a copy of its state. By default, a restarted router starts from the fleet file: each engine has its configured role, and the counters start at zero. With `recovery.resume`, the router restores the roles, the ejections, the lifecycle state and the counters from the state handoff that it saved at `recovery.state_path`. A router with `--standby-of` ignores the setting, because it takes its state from the lease holder.
 
 ### Turn resume on
 
@@ -74,21 +74,21 @@ A router that is started by hand takes the option `--resume` in place of the set
 
 ### Check the resumed router
 
-The router log holds a line that starts with `handoff applied:`. It names the gap since the handoff, the number of roles and of ejected engines that the router restored, and the restored request counters.
+The router log has a line that starts with `handoff applied:`. It reports the gap since the handoff, the number of roles and ejected engines the router restored, and the restored request counters.
 
 !!! warning
 
-    When the router refuses its saved handoff and the fleet has an engine contract, the router holds every engine out of placement and reports `whole-wave restart required: handoff rejected: ...` on `/ready`. Restart the engines as [Restarting engines](restart-engines.md#restart-every-engine-as-one-wave) describes.
+    When the router refuses its saved handoff and the fleet has an engine contract, the router keeps every engine out of placement and reports `whole-wave restart required: handoff rejected: ...` on `/ready`. Restart the engines as [Restarting engines](restart-engines.md#restart-every-engine-as-one-wave) describes.
 
-The router refuses a handoff that names other engines than the fleet, that was written under another `recovery.engine_restart_policy`, or that lacks the process identity of an available engine.
+The router refuses a handoff that lists other engines than the fleet, that was written under another `recovery.engine_restart_policy`, or that lacks the process identity of an available engine.
 
 ## Recover a fenced router
 
-A fenced router reports `fenced` on `/health` and returns HTTP 503 on `/ready`. The `reason` field of `/ready` names the cause:
+A fenced router reports `fenced` on `/health` and returns HTTP 503 on `/ready`. The `reason` field of `/ready` gives the cause:
 
 | `reason` | Action |
 | --- | --- |
-| `lease renewal failed` | The router lost contact with the lease store. When the store answers again and no other router claimed the lease, the router serves again by itself. Otherwise it exits, and its supervisor starts it as the standby. Restore the lease store: the witness on SSH hosts, the Lease on Kubernetes. |
+| `lease renewal failed` | The router lost contact with the lease store. When the store responds again and no other router claimed the lease, the router serves again by itself. Otherwise it exits, and its supervisor starts it as the standby. Restore the lease store: the witness on SSH hosts, the Lease on Kubernetes. |
 | `lease unavailable: ...` | The router cannot reach the lease store to claim the lease. Restore the lease store. |
 | `no fresh handoff` | The standby saw the lease holder fail, and its last handoff is older than `--standby-max-handoff-age`. It does not take over. Start the lease holder again. |
 | `no fresh handoff: incompatible handoff version ...` | The two routers run different releases. Stop both and start both on the same release. See [Upgrading a fleet](upgrade.md#upgrade-routers-that-run-by-hand). |

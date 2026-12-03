@@ -31,16 +31,16 @@ DESCRIPTION = (
     "and its base64 content. A failure prints its cause on standard error after narwhal-host:."
 )
 DESCRIPTIONS = {
-    "wait": "Wait for a URL to answer HTTP 200.",
-    "responses": "Return the health, readiness, state, metrics and lifecycle answers of a router. "
-    "Fail when a route answers a status other than HTTP 200.",
-    "status": "Print the HTTP status of a URL, or 0 when it gives no answer.",
-    "control": "Wait until exactly one router answers /narwhal/targets with HTTP 200, and print "
+    "wait": "Wait for a URL to return HTTP 200.",
+    "responses": "Return the health, readiness, state, metrics and lifecycle responses of a "
+    "router. Fail when a route answers a status other than HTTP 200.",
+    "status": "Print the HTTP status of a URL, or 0 when it does not respond.",
+    "control": "Wait until exactly one router returns HTTP 200 for /narwhal/targets, and print "
     "its base URL. Fail when more than one router answers.",
     "overhead": "Measure the time that the router adds before the first token and return "
     "overhead.json. The result is the median of the rounds, and overhead.json names the problem "
     "when the median exceeds --limit.",
-    "witness": "Print the lease that narwhal-witness holds.",
+    "witness": "Print the lease in narwhal-witness.",
     "readmit": "Request the readmission of restarted engines at a router and wait until the "
     "router serves the new process of each engine. Return readmission.json.",
     "fleet": "Run one narwhal fleet request at the routers and return result.json.",
@@ -463,7 +463,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="JSON body of one completion request to send and return as completion.json",
     )
     kept.add_argument(
-        "--serving", action="store_true", help="return only the /health and /ready answers"
+        "--serving", action="store_true", help="return only the /health and /ready responses"
     )
     answered = add("status")
     answered.add_argument("url", help="URL to request")

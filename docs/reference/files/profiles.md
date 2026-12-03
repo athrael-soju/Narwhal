@@ -15,7 +15,7 @@ Four files carry the measurements of a fleet. The router loads the fitted values
 
 The router never reads `profiles.samples.json`. Keep it with `profiles.json`: `--refit-samples` fits new prefill coefficients from its samples without a new sweep, and `--merge` and `--copy-from` refuse a store row that has no matching `profile` in it.
 
-This page lists the fields of the four files. For what the router does with them, see [Profiles and cost models](../../concepts/profiles.md).
+For what the router does with them, see [Profiles and cost models](../../concepts/profiles.md).
 
 ## `profiles.json`
 
@@ -42,7 +42,7 @@ A reader rejects any other top-level field, a non-finite number, an unknown row 
 | --- | --- | --- |
 | `iid` | string | Engine ID. |
 | `generation_digest` | string or null | `sha256:` digest that binds the profile to the engine process generation that was measured. |
-| `nominal` | boolean | Written only when `true`: the row holds stated figures and was not measured. A nominal row has no `generation_digest`. |
+| `nominal` | boolean | Written only when `true`: the row has stated figures and was not measured. A nominal row has no `generation_digest`. |
 | `ttft_a`, `ttft_b`, `ttft_c` | float | Coefficients of the cold prefill time, each zero or greater. |
 | `ttft_block_tokens` | integer | Block size in tokens of the split step. Set together with `ttft_split`. |
 | `ttft_split` | float | Seconds added to the prefill time of a prompt that ends inside a block. |
@@ -68,7 +68,7 @@ A reader rejects any other top-level field, a non-finite number, an unknown row 
 
 The nine `cached_*` fields are set together. The six `colocated_*` fields are set together.
 
-The row gives these predictions, with `x` the prompt length in tokens raised to at least `prefill_min_tokens`, `p` the cached prefix and `s` the uncached suffix. A negative prediction counts as zero:
+The row produces these predictions, with `x` the prompt length in tokens raised to at least `prefill_min_tokens`, `p` the cached prefix and `s` the uncached suffix. A negative prediction counts as zero:
 
 ```text
 prefill_time(x)       = ttft_a * x^2 + ttft_b * x + ttft_c + split_step(x)
@@ -80,7 +80,7 @@ The cached prediction applies only inside the measured prefix and suffix ranges.
 
 ## `profiles.samples.json`
 
-The sample sidecar holds the measurements behind the store: the raw prefill and decode samples of each engine and the row that was fitted from them. Its path is the store path with its suffix replaced by `.samples.json`. It has no `schema` field. `narwhal-profile` refuses to merge or copy a store row that has no matching `profile` in the sidecar.
+The sample sidecar has the measurements behind the store: the raw prefill and decode samples of each engine and the row that was fitted from them. Its path is the store path with its suffix replaced by `.samples.json`. It has no `schema` field. `narwhal-profile` refuses to merge or copy a store row that has no matching `profile` in the sidecar.
 
 A live sweep, `--refit-samples` and `--copy-from` write `method_version` 2:
 
@@ -94,7 +94,7 @@ A live sweep, `--refit-samples` and `--copy-from` write `method_version` 2:
 | `prefill_refit_source` | string | Sidecar whose prefill samples `--refit-samples` refitted. Written by a refit, which keeps the other fields of that sidecar. |
 | `engines` | object | Evidence of each engine, by engine ID. |
 
-Each entry of `engines` holds these fields:
+Each entry of `engines` has these fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -115,7 +115,7 @@ Each entry of `engines` holds these fields:
 | `error` | string | Error of a failed sweep, in place of `profile`. |
 | `copied_from` | object | Written by `--copy-from`: source `iid`, the source store path `profiles`, its `profiles_sha256` and `kv_capacity_tokens`. |
 
-`--merge` writes `method_version` 3. The file then holds `sources`, one entry for each merged store: `profiles` and `samples`, each a path relative to the output directory, with `profiles_sha256` and `samples_sha256`. A reader follows each source sidecar and rejects one whose digest changed.
+`--merge` writes `method_version` 3. The file then has `sources`, one entry for each merged store: `profiles` and `samples`, each a path relative to the output directory, with `profiles_sha256` and `samples_sha256`. A reader follows each source sidecar and rejects one whose digest changed.
 
 ## `first-token-calibration.json`
 
@@ -148,13 +148,13 @@ Each entry of `engines` holds these fields:
 | `unmeasured_groups` | list | Groups that were not measured, each a list of producer, consumer and prompt length. |
 | `attempts` | list | Every attempt. |
 
-Each entry of `groups` holds `producer`, `consumer`, `target_input_tokens`, `actual_input_tokens_min`, `actual_input_tokens_max`, `completed`, `failed` and `captured_at_unix`. A group with a completed attempt also holds `p99_seconds`, `maximum_seconds` and `candidate_deadline_s`:
+Each entry of `groups` has `producer`, `consumer`, `target_input_tokens`, `actual_input_tokens_min`, `actual_input_tokens_max`, `completed`, `failed` and `captured_at_unix`. A group with a completed attempt also has `p99_seconds`, `maximum_seconds` and `candidate_deadline_s`:
 
 ```text
 candidate_deadline_s = max(maximum_seconds, 1.2 * p99_seconds) + 0.5
 ```
 
-Each entry of `attempts` holds `producer`, `consumer`, `target_input_tokens`, `requested_output_tokens`, `attempt`, `round` and `status`. An attempt that reached the engines also holds `actual_input_tokens`, `prefill_seconds` and `first_token_seconds`. `status` is `completed`, `request_expired`, `observation_expired`, `failed_sizing`, `failed_prefill` or `failed_transfer`. A failed attempt also holds `error`.
+Each entry of `attempts` has `producer`, `consumer`, `target_input_tokens`, `requested_output_tokens`, `attempt`, `round` and `status`. An attempt that reached the engines also has `actual_input_tokens`, `prefill_seconds` and `first_token_seconds`. `status` is `completed`, `request_expired`, `observation_expired`, `failed_sizing`, `failed_prefill` or `failed_transfer`. A failed attempt also has `error`.
 
 `status` is `complete` when `samples_per_group` is at least 100, no group is unmeasured, every attempt of every group completed, no engine process changed, every generation was read, and the candidate deadline is below `serving.request_timeout_s`.
 

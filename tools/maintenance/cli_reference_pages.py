@@ -93,10 +93,10 @@ FLEET_OUTCOME_ROWS = (
     (
         "`refused`",
         "1",
-        "The router answered a request with another status. The line gives its reason.",
+        "The router returned another status for a request. The line shows its reason.",
     ),
 )
-NO_ROUTER = "No router controls the fleet or a router gave no answer."
+NO_ROUTER = "No router controls the fleet or a router did not respond."
 DRAIN_OUTCOMES = _table(
     FLEET_OUTCOME_HEADER,
     *FLEET_OUTCOME_ROWS,
@@ -113,8 +113,8 @@ READMIT_OUTCOMES = _table(FLEET_OUTCOME_HEADER, *FLEET_OUTCOME_ROWS, ("`failed`"
 GATE_ROWS = (
     (
         "reach",
-        "`/health` of each engine answers HTTP 200. The later gates run on the engines that "
-        "answer.",
+        "`/health` of each engine returns HTTP 200. The later gates run on the engines that "
+        "respond.",
     ),
     (
         "calibration",
@@ -128,7 +128,7 @@ GATE_ROWS = (
     ),
     (
         "profile",
-        "Each configured engine has a valid profile, and the profile store holds no row of an "
+        "Each configured engine has a valid profile, and the profile store has no row for an "
         "engine that is not configured.",
     ),
     (
@@ -139,8 +139,7 @@ GATE_ROWS = (
     (
         "pace",
         "A timed prefill on each live engine takes at most 1.5 times the fleet median, when "
-        "three or more engines answer, and at most 1.5 times the time that its own profile "
-        "predicts.",
+        "three or more engines respond, and at most 1.5 times the time its own profile predicts.",
     ),
     (
         "tokenize",
@@ -203,8 +202,8 @@ PAGES: tuple[Page, ...] = (
         ),
         intro="\n\n".join(
             (
-                "`narwhal` dispatches to five command families. This page holds the root options "
-                "and the options of `narwhal config` and `narwhal diagnostics`. The other three "
+                "`narwhal` dispatches to five command families. The root options and the options "
+                "of `narwhal config` and `narwhal diagnostics` are below. The other three "
                 "families have their own pages.",
                 _table(
                     ("Command", "Purpose", "Options"),
@@ -253,14 +252,14 @@ PAGES: tuple[Page, ...] = (
                         "`init` needs `--hosts`, `--known-hosts` and `--model`, and rejects "
                         "`--run`, `--template`, `--engine-count`, `--port-base` and "
                         "`--accelerator`.",
-                        "`--known-hosts` names an existing file.",
+                        "`--known-hosts` is an existing file.",
                         "`--out` and its secrets file must not exist, and their directory must "
                         "exist.",
-                        "`--name` holds lowercase letters, digits, `.`, `_` or `-`, starts with a "
-                        "letter or digit and has at most 63 characters.",
+                        "`--name` contains lowercase letters, digits, `.`, `_` or `-`, starts "
+                        "with a letter or digit and has at most 63 characters.",
                         "`--router-pair` needs three or more hosts.",
                         "`--skip-signature-check` needs `--release-manifest`.",
-                        "The variable that `--model-token-env` names is set and not empty.",
+                        "The variable in `--model-token-env` is set and not empty.",
                         "`--gpus-per-engine` is at least 1.",
                     )
                     + "\n\nWith `--target local`:\n\n"
@@ -269,8 +268,8 @@ PAGES: tuple[Page, ...] = (
                         "`--accelerator` and `--model`, ignores `--name` and rejects every other "
                         "option except `--format`.",
                         "`--engine-count` is from 2 to 8, and `--port-base` is from 1 to 65535.",
-                        "When the run directory already holds a fleet file, `init` keeps the "
-                        "file if its `spec.local` equals the options, and rejects the options "
+                        "When the run directory already has a fleet file, `init` keeps the file "
+                        "if its `spec.local` equals the options, and rejects the options "
                         "otherwise.",
                     ),
                 ),
@@ -283,7 +282,7 @@ PAGES: tuple[Page, ...] = (
                         "`--skip-signature-check` needs `--release-manifest`.",
                         "`--until trial` needs `--trial`.",
                         "`--concurrency` is at least 1.",
-                        "With `--target ssh`, `--reuse-from` names a directory other than the run "
+                        "With `--target ssh`, `--reuse-from` is a directory other than the run "
                         "directory, owned by the user, with no access for other users.",
                         "With `--target local`, `plan` rejects `--model`, `--release`, "
                         "`--release-manifest`, `--skip-signature-check`, `--until`, `--trial`, "
@@ -327,13 +326,14 @@ PAGES: tuple[Page, ...] = (
                         "`--delete` applies with `--target kubernetes` and `--target local`.",
                         "With `--target local`, `--delete` refuses a run directory whose fleet "
                         "file is not a local fleet. It also refuses a run directory with no "
-                        "started fleet that holds a file that `init` did not write.",
+                        "started fleet that contains a file `init` did not write.",
                     ),
                 ),
                 (
                     "discover",
                     SSH_ONLY.format(name="discover")
-                    + " `--out` must not exist, and `--config` must not hold the generated files.",
+                    + " `--out` must not exist, and `--config` must not contain the generated "
+                    "files.",
                 ),
                 ("access", SSH_ONLY.format(name="access")),
                 (
@@ -349,21 +349,21 @@ PAGES: tuple[Page, ...] = (
                 (
                     "fabric",
                     SSH_ONLY.format(name="fabric")
-                    + " `--out` must not exist. `--retained` names a directory that holds "
+                    + " `--out` must not exist. `--retained` is a directory that contains "
                     "`fabric.json`.",
                 ),
                 (
                     "shell",
                     SSH_ONLY.format(name="shell")
-                    + " `--role` names a role of the host inventory. `shell` rejects "
-                    "`--format json`.",
+                    + " `--role` is a role of the host inventory. `shell` rejects `--format "
+                    "json`.",
                 ),
                 (
                     "tunnel",
                     SSH_ONLY.format(name="tunnel")
-                    + " `--role` names a role of the host inventory. Each port of `--forward` is "
-                    "from 1 to 65535, and each `--forward` takes a distinct local port. `tunnel` "
-                    "rejects `--format json`.",
+                    + " `--role` is a role of the host inventory. Each port of `--forward` is "
+                    "from 1 to 65535, and each `--forward` takes a distinct local port. "
+                    "`tunnel` rejects `--format json`.",
                 ),
             ),
         ),
@@ -455,15 +455,14 @@ PAGES: tuple[Page, ...] = (
                 ),
                 (
                     "readmit",
-                    "The target rules of `status` apply. `--timeout` is positive.\n\n"
-                    "`readmit` prints one line for each engine, as "
-                    "`readmit <engine> at <router>: <outcome>`. When a readmission check fails, "
-                    "the outcome is `refused` and the line names the failed checks. After a "
-                    "request that the router does not accept, `readmit` sends no more and "
-                    "prints `not_sent` for each engine that remains. While the router holds a "
-                    "whole-wave restart, `readmit` sends the members of the wave in one request, "
-                    "and refuses without a request when the command does not name every "
-                    "member.\n\n" + READMIT_OUTCOMES,
+                    "The target rules of `status` apply. `--timeout` is positive.\n\n`readmit` "
+                    "prints one line for each engine, as `readmit <engine> at <router>: "
+                    "<outcome>`. When a readmission check fails, the outcome is `refused` and "
+                    "the line lists the failed checks. After a request that the router does not "
+                    "accept, `readmit` sends no more and prints `not_sent` for each engine that "
+                    "remains. During a whole-wave restart, `readmit` sends the members of the "
+                    "wave in one request, and refuses without a request when the command does "
+                    "not list every member.\n\n" + READMIT_OUTCOMES,
                 ),
                 (
                     "reset",
@@ -488,14 +487,13 @@ PAGES: tuple[Page, ...] = (
                 + ". For the tasks, see [Checking fleet state](../../operate/state.md) and "
                 "[Draining and readmitting engines](../../operate/drain.md).",
                 "Every command acts at the router that holds the lease. On SSH hosts, the "
-                "command reaches each router that the fleet file names through an SSH forward to "
-                "its host, or calls each `--router` URL directly. It requests `/narwhal/state` "
-                "from the routers in turn and uses the first that does not answer HTTP 503, "
-                "which is the answer of a router that does not control the fleet. With more "
-                "than one router, it repeats the request before each change that it sends. When "
-                "every router answers 503, the command retries and then reports "
-                "`no router controls the fleet`. On Kubernetes, the fleet controller runs each "
-                "request.",
+                "command reaches each router in the fleet file through an SSH forward to its "
+                "host, or calls each `--router` URL directly. It requests `/narwhal/state` from "
+                "the routers in turn and uses the first that does not return HTTP 503, which a "
+                "router returns when it does not control the fleet. With more than one router, "
+                "it repeats the request before each change that it sends. When every router "
+                "returns 503, the command retries and then reports `no router controls the "
+                "fleet`. On Kubernetes, the fleet controller runs each request.",
             )
         ),
     ),
@@ -516,7 +514,7 @@ PAGES: tuple[Page, ...] = (
                     "demo",
                     "`--concurrency`, `--phase-seconds` and `--interval` are positive. `demo` "
                     "rejects `--model-name`, `--accelerator`, `--engine-count` and `--port-base` "
-                    "when the run directory already holds a fleet file.",
+                    "when the run directory already has a fleet file.",
                 ),
             ),
         ),
@@ -524,13 +522,12 @@ PAGES: tuple[Page, ...] = (
         intro="\n\n".join(
             (
                 "`narwhal dev` works on the local fleet of one run directory, `runs/dev` unless "
-                "`--run` names another. Its three commands differ in whether they start the "
-                "fleet:",
+                "`--run` sets another. Its three commands differ in whether they start the fleet:",
                 _table(
                     ("Command", "Fleet", "Action"),
                     (
                         _links("narwhal dev", "demo"),
-                        "Writes the fleet file when the run directory holds none, and starts the "
+                        "Writes the fleet file when the run directory has none, and starts the "
                         "fleet when it is not up.",
                         "Sends long replies and then long prompts while the live view shows the "
                         "engines change roles.",
@@ -616,7 +613,7 @@ PAGES: tuple[Page, ...] = (
                 ("check", POD_EVIDENCE),
                 (
                     "measure-cache",
-                    "The launch directory must hold no `container.id`, `cache-probe.id` or "
+                    "The launch directory must not contain `container.id`, `cache-probe.id` or "
                     "`cache-layout.json`. `measure-cache` rejects a Kubernetes or native plan.",
                 ),
                 ("model-dimensions", "`model-dimensions` rejects a Kubernetes or native plan."),
@@ -633,13 +630,13 @@ PAGES: tuple[Page, ...] = (
                 ),
                 (
                     "start-shared",
-                    "`--run` names two to eight distinct launch directories. `--ready-seconds` "
-                    "is at least 1. Every plan uses the backend that `--backend` names and the "
-                    "same `shared_device` group, GPU and `device_allowance`.",
+                    "`--run` lists two to eight distinct launch directories. `--ready-seconds` "
+                    "is at least 1. Every plan uses the `--backend` backend and the same "
+                    "`shared_device` group, GPU and `device_allowance`.",
                 ),
                 (
                     "start-native",
-                    "`--run` names one to eight distinct launch directories of native plans with "
+                    "`--run` lists one to eight distinct launch directories of native plans with "
                     "no `shared_device`, each on a different GPU. `--ready-seconds` is at least "
                     "1.",
                 ),
@@ -701,12 +698,12 @@ PAGES: tuple[Page, ...] = (
                         "`--input-tokens`, `--calibration-out`, `--calibration-base`, "
                         "`--pairs-with`, `--router-url`, `--observation-timeout-s` and a "
                         "`--samples` other than 100 require `--calibrate-first-token`.",
-                        "`--input-tokens` holds distinct positive counts. `--samples` is at least "
-                        "1.",
+                        "`--input-tokens` lists distinct positive counts. `--samples` is at "
+                        "least 1.",
                         "`--observation-timeout-s` is above `engine.first_token_timeout_s` and at "
                         "most `serving.request_timeout_s`.",
-                        "`--router-url` is an `http://` or `https://` URL. `--pairs-with` names "
-                        "an engine of the fleet file.",
+                        "`--router-url` is an `http://` or `https://` URL. `--pairs-with` is an "
+                        "engine of the fleet file.",
                         "`--evidence-out` rejects `--ring`, `--no-kv` and `--verify-evidence`, "
                         "and requires `engine_contract` in the fleet file.",
                         "`--verify-evidence` rejects `--metrics-url`.",
@@ -747,14 +744,13 @@ PAGES: tuple[Page, ...] = (
                 ),
                 "`--print-example-config` and `--print-contract-versions` print a document and "
                 "exit without a fleet.",
-                "The exit status separates a failed gate from a missing input. A failed gate, "
-                "an evidence problem or an incomplete calibration gives status 1, and so does a "
-                "skipped gate with `--evidence-out`. A missing or conflicting option gives "
-                "status 2 with a usage message, before any engine is contacted. A fleet file "
-                "that does not load or an option value that the fleet rejects also gives "
-                "status 2. An I/O or HTTP error during the checks gives status 1. For the "
-                "procedure, see "
-                "[Running preflight and calibration](../../measure/preflight.md).",
+                "The exit status separates a failed gate from a missing input. A failed gate, an "
+                "evidence problem or an incomplete calibration exits with status 1, and so does "
+                "a skipped gate with `--evidence-out`. A missing or conflicting option exits "
+                "with status 2 and a usage message, before any engine is contacted. A fleet file "
+                "that does not load or an option value the fleet rejects also exits with status "
+                "2. An I/O or HTTP error during the checks exits with status 1. For the "
+                "procedure, see [Running preflight and calibration](../../measure/preflight.md).",
             )
         ),
         sections=(("Gates", GATES),),
@@ -786,13 +782,13 @@ PAGES: tuple[Page, ...] = (
                         "The profile store and its sidecar must be other files than the fleet "
                         "file.",
                         "`--prefill-lens`, `--decode-input-lens`, `--decode-concurrency`, "
-                        "`--cached-prefix-lens` and `--cached-suffix-lens` hold positive "
+                        "`--cached-prefix-lens` and `--cached-suffix-lens` are lists of positive "
                         "integers.",
-                        "`--prefill-lens` holds at least three distinct values. "
-                        "`--decode-input-lens` and `--decode-concurrency` hold at least two "
+                        "`--prefill-lens` has at least three distinct values. "
+                        "`--decode-input-lens` and `--decode-concurrency` have at least two "
                         "distinct values each.",
-                        "`--cached-prefix-lens` and `--cached-suffix-lens` hold at least two "
-                        "distinct values each and give at least five prefix and suffix cases.",
+                        "`--cached-prefix-lens` and `--cached-suffix-lens` have at least two "
+                        "distinct values each and produce at least five prefix and suffix cases.",
                         "`--decode-tokens` and `--prefill-repeats` are at least 3. "
                         "`--decode-repeats` is at least 1. `--warmup-requests` is zero or "
                         "greater.",
@@ -813,8 +809,8 @@ PAGES: tuple[Page, ...] = (
                     (
                         "Live sweep",
                         "None of `--refit-samples`, `--merge` and `--copy-from`.",
-                        "The running engines of the fleet file, or the engines that `--only` "
-                        "names.",
+                        "The running engines of the fleet file, or the engines selected with "
+                        "`--only`.",
                         "The profile store at `profiles.path` of the fleet file, or at `--out`.",
                     ),
                     (
@@ -862,7 +858,7 @@ PAGES: tuple[Page, ...] = (
                         "`--hca` is `DEVICE:PORT`, with a port from 1 to 999.",
                         "`--hca-host` requires `--hca` and is not blank.",
                         "`--pod` is `NAMESPACE/NAME`.",
-                        "The variable that `--engine-key-env` names is set and not empty.",
+                        "The variable in `--engine-key-env` is set and not empty.",
                     ),
                 ),
             ),
@@ -874,16 +870,16 @@ PAGES: tuple[Page, ...] = (
                 "attestation of that process to the router, so a fleet runs one sidecar for "
                 "each engine. A sidecar starts from these inputs:",
                 _list(
-                    "`--document` names the attestation document of the engine.",
-                    "`--engine-base` names the HTTP API of the engine, and `--engine-key-env` "
-                    "names the variable that holds its API key when the engine requires one.",
+                    "`--document` is the attestation document of the engine.",
+                    "`--engine-base` is the engine's HTTP API, and `--engine-key-env` is the "
+                    "variable with its API key when the engine requires one.",
                     "`--engine-container`, `--engine-pid` or `--engine-pod-container` "
                     "identifies the engine process. A backend whose engine does not report its "
                     "process start requires one of them.",
                     "`--kv-events` with `--model` turns on the residency routes, and `--hca` "
                     "turns on the HCA counter route.",
                 ),
-                "For the routes and their answers, see "
+                "For the routes and their responses, see "
                 "[Attestation sidecar routes](../http-api/sidecar.md). To start a sidecar by "
                 f"hand, see {MANUAL}.",
             )
@@ -905,11 +901,11 @@ PAGES: tuple[Page, ...] = (
         description="Every option of narwhal-witness, with types and defaults.",
         intro="\n\n".join(
             (
-                "`narwhal-witness` holds the lease through which a pair of routers elects its "
-                "primary. The two routers that name the witness with `narwhal-serve --lease-url` "
-                "acquire, renew and release the lease here, and the router that holds it is the "
-                "primary. The witness stores the lease in the `--state` file on local disk and "
-                "writes the file before it answers each grant and release.",
+                "`narwhal-witness` stores the lease through which a pair of routers elects its "
+                "primary. The two routers started with `narwhal-serve --lease-url` set to the "
+                "witness acquire, renew and release the lease here, and the router that holds it "
+                "is the primary. The witness stores the lease in the `--state` file on local "
+                "disk and writes the file before it responds to each grant and release.",
                 "The options set the listener, the state file and the longest lease. For the "
                 "lease routes, their signed headers and their status codes, see "
                 "[Witness routes](../http-api/witness.md). For the takeover, see "
@@ -935,14 +931,17 @@ PAGES: tuple[Page, ...] = (
                     "`narwhal.deployment.attestation_contract.cli` captures, serves and "
                     "verifies the attestation of an engine.",
                 ),
-                "Narwhal invokes the other seven, and their sections follow the four above:",
+                "`narwhal deploy run` also runs `narwhal.deployment.load_trial`, "
+                "`narwhal.observability.stack.start.cli` and "
+                "`narwhal.deployment.attestation_contract.cli`. Narwhal invokes the other "
+                "seven, and their sections follow the four above:",
                 _list(
                     "`narwhal.gateway.cli` is the endpoint picker that the Helm chart runs.",
                     "`narwhal.deployment.kubernetes_controller` is the fleet controller that "
                     "the Helm chart runs, and `narwhal.deployment.kubernetes_gate` wraps the "
-                    "command of each gate Job that the controller starts.",
-                    "`narwhal.deployment.host_http` holds the HTTP checks that "
-                    "`narwhal deploy run` runs from the host image.",
+                    "command of each gate Job of the controller that returns files.",
+                    "`narwhal.deployment.host_http` has the HTTP checks that `narwhal deploy "
+                    "run` runs from the host image.",
                     "`narwhal.backends.vllm.runtime`, `narwhal.backends.sglang.runtime` and "
                     "`narwhal.backends.trtllm.runtime` run inside the engine images. Each "
                     "subcommand whose name starts with `_` is an image check or capture that "
@@ -975,7 +974,7 @@ PAGES: tuple[Page, ...] = (
                             "`--base` and `--state-base` are `http` or `https` URLs without "
                             "credentials, a query or a fragment.",
                             "`--state-base` and `--state-socket` exclude each other.",
-                            "The variable that `--api-key-env` names is set and not empty.",
+                            "The variable in `--api-key-env` is set and not empty.",
                             "`--out` must not exist.",
                             "`run` rejects a `--run-seed` other than 0 for a workload that is not "
                             "shared-prefix, and a workload whose model differs from "
@@ -1001,7 +1000,7 @@ PAGES: tuple[Page, ...] = (
                             "`--router-url`, `--targets-url`, `--sidecar-url` and `--witness-url` "
                             "are `http` origins with an explicit host and port and without "
                             "credentials, a path, a query or a fragment.",
-                            "`--fleet-name` holds lowercase letters, digits, `.`, `_` or `-`, "
+                            "`--fleet-name` contains lowercase letters, digits, `.`, `_` or `-`, "
                             "starts with a letter or digit and has at most 63 characters.",
                             "`--alertmanager-url` is `http(s)://HOST:PORT` with an optional path "
                             "and without credentials or a query.",
@@ -1069,13 +1068,14 @@ PAGES: tuple[Page, ...] = (
                     "[Kubernetes controller](../../concepts/kubernetes-controller.md). For the "
                     "installation, see [Helm chart installation](../../deploy/helm-chart.md)."
                 ),
-                rules=(("", "`NARWHAL_POD_NAME` must hold the name of the pod."),),
+                rules=(("", "`NARWHAL_POD_NAME` must be set to the name of the pod."),),
             ),
             Command(
                 "python -m narwhal.deployment.kubernetes_gate",
                 "narwhal.deployment.kubernetes_gate:build_parser",
                 intro=(
-                    "The controller runs this command in each gate Job. For the mechanism, see "
+                    "The controller runs this command in each gate Job that returns files. For "
+                    "the mechanism, see "
                     "[Kubernetes controller](../../concepts/kubernetes-controller.md)."
                 ),
                 rules=(

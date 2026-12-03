@@ -11,7 +11,7 @@ A capacity trial offers a synthetic workload to a serving fleet at fixed request
 | The load client, `python -m narwhal.deployment.load_trial`, which the `trial` stage runs once to prepare the workload and once for each rate, and which you can run on its own | `workload/` and the files inside each `rate-<rate>/` that [Files of `load_trial`](#files-of-load_trial) lists |
 | The `trial` stage of `narwhal deploy run --trial`, on SSH hosts | `trial.json`, `trial-result.json`, `prefix-caching.json`, `series.json`, `host/ring.json`, the logs, and `journal-rows.json`, `samples.json` and `reconcile.json` in each `rate-<rate>/` |
 
-Run on its own, the load client writes only its own files, to its `--out` directory. This page lists the fields of the trial file and of the files of both writers. For the steps, see [Running a capacity trial](../../measure/capacity-trial.md).
+Run on its own, the load client writes only its own files, to its `--out` directory. For the steps, see [Running a capacity trial](../../measure/capacity-trial.md).
 
 ## Trial file
 
@@ -44,7 +44,7 @@ The stage refuses a trial before it offers load in these cases:
 
 - `checked.json` of an engine does not show `prefix_caching` as `false`.
 - `input_tokens` or `output_tokens` is outside the profiled range of an engine, or the two together exceed its `decode_max_kv_tokens`. See [Profile and calibration files](profiles.md#profile-row).
-- The profile store of the `fleet-limits` stage holds no profiles.
+- The profile store of the `fleet-limits` stage has no profiles.
 
 ## One rate from the trial file to its output
 
@@ -67,13 +67,13 @@ The values are those of a test fixture. A trial file with these fields offers tw
 
 For the rate `0.5`, the stage:
 
-1. Runs `load_trial run` with the rate and the limits of the trial file, and keeps its log in `rate-0.5.log`. Beside the options that name the router, the timeout and the workload, the command line holds:
+1. Runs `load_trial run` with the rate and the limits of the trial file, and keeps its log in `rate-0.5.log`. Besides the options for the router, the timeout, the workload and the expected model, the command line has:
 
     ```text
     --rate 0.5 --requests 100 --ttft 2 --tpot 0.1 --attainment 0.9 --max-inflight 64 --max-lag 0.05 --out <attempt directory>/rate-0.5
     ```
 
-2. Reads `rate-0.5/summary.json`, which the client wrote. Its inputs come back as `offered` 100, `offered_rate_rps` 0.5, `offer_window_s` 200 and `required_attainment` 0.9. The measured fields, such as `attainment`, depend on the run.
+2. Reads `rate-0.5/summary.json`, written by the client. Its inputs come back as `offered` 100, `offered_rate_rps` 0.5, `offer_window_s` 200 and `required_attainment` 0.9. The measured fields, such as `attainment`, depend on the run.
 3. Adds `journal-rows.json`, `samples.json` and `reconcile.json` to `rate-0.5/`.
 4. Records the rate as a row of `rates` in `trial-result.json`: `rate_rps` 0.5, the summary fields, `passed`, `control` and `reconciled`.
 
@@ -106,7 +106,7 @@ The stage writes these files to its attempt directory in the [run directory](run
 | `ring` | string or null | `passed` after the KV ring check passed. |
 | `failure` | string | Error that ended the trial. Written on failure. |
 
-Each row of `rates` holds `rate_rps`, the summary fields `offered`, `within_candidate_limits`, `attainment`, `required_attainment`, `client_schedule_valid`, `ttft_s` and `tpot_s`, and these:
+Each row of `rates` has `rate_rps`, the summary fields `offered`, `within_candidate_limits`, `attainment`, `required_attainment`, `client_schedule_valid`, `ttft_s` and `tpot_s`, and these:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -122,15 +122,15 @@ The stage adds three files to each `rate-<rate>/` directory:
 
 | File | Content |
 | --- | --- |
-| `journal-rows.json` | Rows of every router's [request journal](journal.md) that hold the run ID of the rate. |
+| `journal-rows.json` | Rows of every router's [request journal](journal.md) with the run ID of the rate. |
 | `samples.json` | State and metrics of each router, read before and after the rate. |
 | `reconcile.json` | Comparison of the client records with the journal rows and the counter changes. |
 
-`reconcile.json` holds `point`, the client counts in `client`, the journal counts in `journal`, `counter_deltas_by_run`, `role_timeline` and `diagnostics`. Each entry of `diagnostics` has a `kind` and names one disagreement. The rate reconciles when `diagnostics` is empty, which needs all router traffic during the rate to be trial traffic.
+`reconcile.json` has `point`, the client counts in `client`, the journal counts in `journal`, `counter_deltas_by_run`, `role_timeline` and `diagnostics`. Each entry of `diagnostics` has a `kind` and describes one disagreement. The rate reconciles when `diagnostics` is empty, which needs all router traffic during the rate to be trial traffic.
 
 ### `series.json`
 
-Each entry holds `series`, `meaning`, the PromQL `query`, the returned `samples`, `passed` and, on failure, `problem`. The stage requires these series over the window of the trial:
+Each entry has `series`, `meaning`, the PromQL `query`, the returned `samples`, `passed` and, on failure, `problem`. The stage requires these series over the window of the trial:
 
 | `series` | Requirement |
 | --- | --- |
@@ -162,7 +162,7 @@ Both commands write `manifest.json` first.
 
 ### `workload.json`
 
-`prepare` asks the router for its one served model, requests a 32-token completion of a fixed seed prompt and builds a token pool from the prompt token IDs of the reply, or from its output token IDs when the reply holds no prompt token IDs. It writes the reply to `seed-response.json` and the workload to `workload.json`. `run` copies the workload to its own `--out`.
+`prepare` asks the router for its one served model, requests a 32-token completion of a fixed seed prompt and builds a token pool from the prompt token IDs of the reply, or from its output token IDs when the reply has no prompt token IDs. It writes the reply to `seed-response.json` and the workload to `workload.json`. `run` copies the workload to its own `--out`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -176,9 +176,9 @@ Both commands write `manifest.json` first.
 | `seed_prompt` | string | Prompt of the seed completion. |
 | `recipe` | string | How each prompt is drawn from the pool. |
 | `prefix_tokens` | integer | Shared-prefix workload only: tokens of the prefix, at least 1 and below `input_tokens`. |
-| `families` | integer | Shared-prefix workload only: number of distinct prefixes. `0` gives every prompt its own prefix. |
+| `families` | integer | Shared-prefix workload only: number of distinct prefixes. With `0`, every prompt has its own prefix. |
 
-Each request is a streamed `/v1/completions` call whose prompt is a list of `input_tokens` token IDs, with `max_tokens` and `min_tokens` set to `output_tokens`, `ignore_eos` true, `add_special_tokens` false, `return_token_ids` true, usage in the stream and temperature 0. A `synthetic-token-length` prompt draws each token with `random.Random(seed + sequence).choice(token_pool)`. A `shared-prefix-token-ids` prompt is a prefix of `prefix_tokens` tokens and a suffix, each drawn from the pool with the seeds that `recipe` names.
+Each request is a streamed `/v1/completions` call whose prompt is a list of `input_tokens` token IDs, with `max_tokens` and `min_tokens` set to `output_tokens`, `ignore_eos` true, `add_special_tokens` false, `return_token_ids` true, usage in the stream and temperature 0. A `synthetic-token-length` prompt draws each token with `random.Random(seed + sequence).choice(token_pool)`. A `shared-prefix-token-ids` prompt is a prefix of `prefix_tokens` tokens and a suffix, each drawn from the pool with the seeds in `recipe`.
 
 ### Files of `run`
 
@@ -222,15 +222,15 @@ Each request is a streamed `/v1/completions` call whose prompt is a list of `inp
 | `error_body` | string | First 4096 characters of an error response or a stream error. |
 | `invalid_token_event` | object | `choice_keys`: the keys of each choice of a stream event that carried no token IDs. |
 
-A `client_schedule_miss` record holds only `sequence`, `client_rid`, `scheduled_mono`, `scheduled_at`, `schedule_lag_s`, `sent`, `outcome`, `status`, `output_tokens`, `ttft_s` and `tpot_s`.
+A `client_schedule_miss` record has only `sequence`, `client_rid`, `scheduled_mono`, `scheduled_at`, `schedule_lag_s`, `sent`, `outcome`, `status`, `output_tokens`, `ttft_s` and `tpot_s`.
 
 | `outcome` | Meaning |
 | --- | --- |
 | `completed` | The stream ended with `[DONE]` and finish reason `length`, with exactly `output_tokens` tokens and a usage that matches the prompt and the output. |
-| `http_error` | The router answered with a status other than 200. |
+| `http_error` | The router returned a status other than 200. |
 | `timeout` | The request passed `--timeout`. |
 | `transport_error` | The connection failed. |
-| `invalid_stream` | The stream broke one of the rules of a completed request. `error` names the rule. |
+| `invalid_stream` | The stream broke one of the rules of a completed request. `error` identifies the rule. |
 | `client_schedule_miss` | The request was not sent: it was due more than `--max-lag` late, or `--max-inflight` requests were in flight. |
 
 ### `summary.json`

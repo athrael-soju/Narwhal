@@ -29,7 +29,7 @@ The command reads the fleet in `runs/dev`. Pass `--run` for another run director
 narwhal fleet watch
 ```
 
-The command reads the routers that the fleet file names, over SSH. After a takeover it reads the router that holds the lease. To read a router that the workstation reaches directly, such as the local end of a tunnel, pass `--router` with its base URL, once for each router of a pair.
+The command reads the routers in the fleet file, over SSH. After a takeover it reads the router that holds the lease. To read a router that the workstation reaches directly, such as the local end of a tunnel, pass `--router` with its base URL, once for each router of a pair.
 
 `narwhal fleet watch` does not support `--target kubernetes`, because the workstation does not reach the routers of a cluster. Watch a Kubernetes fleet in Grafana, as in [Reading the dashboard](dashboard.md).
 
@@ -46,7 +46,7 @@ A role change shows in three places of the view. To see one on a local fleet, ru
 1. Find an engine in the engine table and note its `role`.
 2. Watch the row. In the frame in which the controller moves the engine, `role` shows the new role, highlighted.
 3. In the frames that follow, read the `role, last <seconds> s` column of the same row. A vertical mark separates the colour of the old role from the colour of the new one.
-4. Read the `role switches` line. Its count went up, and the list, newest first, names the engine with its new role.
+4. Read the `role switches` line. Its count went up, and the list, newest first, shows the engine with its new role.
 
 The `controller` line shows the decision behind the change while it is the last decision, as `moved to` and the new split.
 
@@ -54,7 +54,7 @@ The sections below describe each part of the view for lookup.
 
 ## Read the heading
 
-The first line shows the served model, the URL of the router that answered and the run directory or the fleet file. The second line shows the number of prefill and decode engines. `narwhal dev watch` adds the slots of each engine. After the second reading, the line ends with `figures cover the last <seconds> s`: the latency and throughput figures compare the newest reading with the oldest one that the view keeps, which is at most 30 seconds older.
+The first line shows the served model, the URL of the router that responded and the run directory or the fleet file. The second line shows the number of prefill and decode engines. `narwhal dev watch` adds the slots of each engine. After the second reading, the line ends with `figures cover the last <seconds> s`: the latency and throughput figures compare the newest reading with the oldest one in the view, which is at most 30 seconds older.
 
 ## Read the engine table
 
@@ -88,9 +88,9 @@ The line below the figures shows three counts since the router started:
 
 The `role switches` line shows the number of role switches that the router reports and the last five, newest first, each as the engine and its new role with the time since the view saw it.
 
-The `controller` line shows the last decision of the role controller. `moved to 3P:1D` means that the controller applied a split of three prefill and one decode engines. Any other line starts with the result and names the split that the fleet stays at and, when it differs, the split that the controller evaluated. The reason of the decision follows the split when the controller gives one. For the decisions, see [Role control](../concepts/role-control.md).
+The `controller` line shows the last decision of the role controller. `moved to 3P:1D` means that the controller applied a split of three prefill and one decode engines. Any other line starts with the result and shows the split the fleet stays at and, when it differs, the split the controller evaluated. The reason for the decision follows the split when the controller reports one. For the decisions, see [Role control](../concepts/role-control.md).
 
-During `narwhal dev demo`, a `load` line names the phase of the demo.
+During `narwhal dev demo`, a `load` line shows the phase of the demo.
 
 ## Recognise a lost or restarted router
 

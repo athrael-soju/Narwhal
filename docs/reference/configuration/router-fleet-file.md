@@ -5,7 +5,7 @@ description: "The narwhal.fleet document that a router reads: its sections, the 
 
 # Router fleet file
 
-A router reads its settings from a fleet file, a `narwhal.fleet` JSON document. `narwhal deploy` writes it from the NarwhalFleet; a router run by hand reads one that the operator writes. For that path, see [Running a router over existing engines](../../deploy/manual.md).
+A router reads its settings from a fleet file, a `narwhal.fleet` JSON document. `narwhal deploy` writes it from the NarwhalFleet; for a router run by hand, the operator writes it. For that path, see [Running a router over existing engines](../../deploy/manual.md).
 
 ## From a NarwhalFleet
 
@@ -38,7 +38,7 @@ spec:
 }
 ```
 
-The `discover` stage writes [`engines`](#engines) and [`hardware`](#hardware) from the hosts that it inspects, with [`shared_device`](#enginesshared_device) for engines that share a GPU. A fleet file written by hand sets them itself.
+The `discover` stage writes [`engines`](#engines) and [`hardware`](#hardware) from the hosts that it inspects. Only the local target writes [`shared_device`](#enginesshared_device), for engines that share a GPU. A fleet file written by hand sets them itself.
 
 ## Sections
 
@@ -68,7 +68,7 @@ An unknown key is an error at every level, so that a typo cannot fall back to a 
 | `engines[].role` | `"decode"` | `prefill` or `decode` | Role that the engine starts in. |
 | `engines[].pin` | `false` | `true` or `false` | Keep the engine in its starting role. A connector that fixes engine roles needs it on every engine. |
 | `engines[].attestation_url` | `""` | URL | Attestation endpoint of the engine's sidecar. Empty when the engine has none. |
-| `engines[].shared_device` | | Object | Share of one GPU that the engine takes in a group of engines on that GPU. |
+| `engines[].shared_device` | | Object | Share of one GPU the engine uses in a group of engines on that GPU. |
 
 ## `engines[].shared_device`
 
@@ -79,7 +79,7 @@ An unknown key is an error at every level, so that a typo cannot fall back to a 
 | `engines[].shared_device.device_allowance` | | Greater than 0, at most 1 | Fraction of the GPU's memory that the group may take. |
 | `engines[].shared_device.gpu_memory_utilization` | | Greater than 0, at most 1 | Fraction of the GPU's memory that this engine takes. |
 
-A group holds 2 to 8 engines with the same `gpu_uuid` and `device_allowance`, whose `gpu_memory_utilization` adds up to at most the allowance.
+A group has 2 to 8 engines with the same `gpu_uuid` and `device_allowance`, whose `gpu_memory_utilization` adds up to at most the allowance.
 
 ## `engine`
 
@@ -91,7 +91,7 @@ A group holds 2 to 8 engines with the same `gpu_uuid` and `device_allowance`, wh
 | `engine.tokenize` | `true` | `true` or `false` | Count prompt tokens through an engine's tokenize route. Off, the router estimates the count from `chars_per_token`. |
 | `engine.chars_per_token` | `3.8` | Greater than 0 | Characters per token of the estimate without tokenizing. |
 | `engine.tokenize_timeout_s` | `2.0` | Greater than 0 | Seconds a tokenize request may take. |
-| `engine.engine_api_key_env` | `""` | Variable name | Environment variable that holds the engines' API key. Empty when the engines take no key. |
+| `engine.engine_api_key_env` | `""` | Variable name | Environment variable with the engines' API key. Empty when the engines take no key. |
 | `engine.control_connections` | `0` | 0 or greater | Connections to each engine for control requests. 0 takes twice the engine count, at least 4. |
 | `engine.pool_timeout_s` | `5.0` | Greater than 0 | Seconds a request waits for a free connection to an engine. |
 | `engine.connect_timeout_s` | `10.0` | Greater than 0 | Seconds a connection to an engine may take to open. |
@@ -160,7 +160,7 @@ A field that the backend does not attest must stay unset.
 | `derived.data_keepalive_connections` | Idle data connections kept to each engine: half of `serving.max_connections`, at least 1. |
 | `derived.control_keepalive_connections` | Idle control connections kept to each engine: half of `derived.control_connections`, at least 1. |
 | `derived.max_concurrent` | Requests in flight at once: `serving.max_connections`. |
-| `derived.http_retained_limit` | Requests the router holds at once: `serving.max_connections` plus `serving.queue_capacity`. |
+| `derived.http_retained_limit` | Requests in the router at once: `serving.max_connections` plus `serving.queue_capacity`. |
 | `derived.uvicorn_graceful_timeout_s` | `serving.graceful_timeout_s` in whole seconds. |
 | `artifact_paths.profiles` | Absolute path of the profile store. |
 | `artifact_paths.state` | Absolute path of the handoff state file. |

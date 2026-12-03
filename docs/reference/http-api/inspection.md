@@ -16,11 +16,11 @@ The router exposes four inspection routes: `/health`, `/ready`, `/v1/models` and
 
 ## Health and readiness
 
-`/health` and `/ready` answer different questions about one router:
+`/health` and `/ready` report different things about one router:
 
 | Route | Question | HTTP 200 | HTTP 503 |
 | --- | --- | --- | --- |
-| `GET /health` | What state is this router in, and how many engines can it place on? | Every router that has not lost its lease, with the state in `status`. A standby and a router in maintenance answer HTTP 200 too. | The router lost its lease and is about to exit. |
+| `GET /health` | What state is this router in, and how many engines can it place on? | Every router that has not lost its lease, with the state in `status`. A standby and a router in maintenance return HTTP 200 too. | The router lost its lease and is about to exit. |
 | `GET /ready` | Should a load balancer send completion requests to this router? | The router admits traffic. | Every other router, with the cause in `reason`. |
 
 ## `GET /health`
@@ -43,13 +43,13 @@ Router state and engine counts.
 | --- | --- |
 | `ok` | Ready to serve. |
 | `fenced` | Its lease is fenced. |
-| `maintenance` | A whole-wave drain, recovery or restart holds placement. |
+| `maintenance` | A whole-wave drain, recovery or restart blocks placement. |
 | `standby` | Shadows the primary router. |
 | `degraded` | Not ready for another reason. |
 
 ## `GET /ready`
 
-Returns HTTP 200 while the router admits traffic, and HTTP 503 with `Retry-After: 1` otherwise. A load balancer in front of a router pair sends traffic to the router that answers HTTP 200.
+Returns HTTP 200 while the router admits traffic, and HTTP 503 with `Retry-After: 1` otherwise. A load balancer in front of a router pair sends traffic to the router that returns HTTP 200.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ Returns HTTP 200 while the router admits traffic, and HTTP 503 with `Retry-After
 
 ## `GET /v1/models`
 
-Returns the one model that the router serves, `model` of the fleet file, with `owned_by` set to `narwhal`. The answer is always HTTP 200.
+Returns the one model that the router serves, `model` of the fleet file, with `owned_by` set to `narwhal`. The response is always HTTP 200.
 
 ### Response
 
@@ -88,4 +88,4 @@ The model served by the router.
 
 Returns the router metrics in Prometheus text format 0.0.4. For the metrics, see [Traffic metrics](../telemetry/traffic-metrics.md), [Role control metrics](../telemetry/control-metrics.md), [Engine and runtime metrics](../telemetry/engine-metrics.md) and [Deployment and process metrics](../telemetry/process-metrics.md).
 
-The deployment status metrics appear when `narwhal-serve` runs with `--deployment-status`, and the restart count when `NARWHAL_SUPERVISOR_CONTAINER` names the container of the router.
+The deployment status metrics appear when `narwhal-serve` runs with `--deployment-status`, and the restart count when `NARWHAL_SUPERVISOR_CONTAINER` is set to the router's container.

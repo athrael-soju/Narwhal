@@ -75,12 +75,12 @@ The contract fingerprint that other files record is the first 16 hexadecimal dig
 | `image_id` | string | ID of the engine image. |
 | `expected_packages` | object | Pinned package versions of the plan. |
 | `model_config_sha256` | string | SHA-256 of the model configuration file. |
-| `model_sha256` | string | SHA-256 of the model file, when the plan holds one. |
+| `model_sha256` | string | SHA-256 of the model file, when the plan has one. |
 | `model_tree_sha256` | string | SHA-256 of the checkpoint tree. |
 | `model_revision` | string | Checkpoint revision. |
 | `launch_sha256` | string | SHA-256 of the launch settings of the engine. |
 | `launcher_code_sha256` | string | SHA-256 of the launcher code. |
-| `config_files` | object | Configuration files of the plan, when it holds any. |
+| `config_files` | object | Configuration files of the plan, when it has any. |
 | `cache_capture_code_sha256` | string | SHA-256 of the cache capture code, for a backend that captures the cache layout. |
 
 A backend can add fields of its own to the record.
@@ -109,7 +109,7 @@ See [Running preflight and calibration](../../measure/preflight.md).
 | `hca_unchecked` | list of strings | Engines with a same-host peer whose HCA has no counter files. Their same-host KV traffic was not checked. |
 | `status` | string | `passed` when `failed` and `skipped` are empty, `failed` otherwise. |
 
-Each record of `pairs` holds these fields:
+Each record of `pairs` has these fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -124,11 +124,11 @@ Each record of `pairs` holds these fields:
 | `transfer_seconds` | float | Increase of the consumer's transfer time, above zero. |
 | `output_tokens` | integer | Tokens that the consumer produced. |
 | `hca_transmitted_bytes` | integer | Bytes that left the producer's HCA port during a same-host transfer. |
-| `failure_kind`, `error` | string | Kind and text of a failure: `deadline_exceeded`, `request_deadline_exceeded` or `transfer_failed`. A failure outside the transfer holds only `error`. |
+| `failure_kind`, `error` | string | Kind and text of a failure: `deadline_exceeded`, `request_deadline_exceeded` or `transfer_failed`. A failure outside the transfer has only `error`. |
 
-A passed record also holds the handoff parameters that the connector reports for diagnostics.
+A passed record also has the handoff parameters the connector reports for diagnostics.
 
-Each process snapshot holds `iid`, `engine_version`, `process_start_time_seconds`, `attestation_digest`, `launch_digest` when the sidecar serves one, `contract_fingerprint`, `cache_layout_sources`, `connector_source`, `transfer_mode_source`, `transfer_count` and `transfer_seconds_sum`. Two snapshots describe the same process generation when `engine_version`, `process_start_time_seconds` and `attestation_digest` are equal.
+Each process snapshot has `iid`, `engine_version`, `process_start_time_seconds`, `attestation_digest`, `launch_digest` when the sidecar serves one, `contract_fingerprint`, `cache_layout_sources`, `connector_source`, `transfer_mode_source`, `transfer_count` and `transfer_seconds_sum`. Two snapshots describe the same process generation when `engine_version`, `process_start_time_seconds` and `attestation_digest` are equal.
 
 `--verify-evidence` reports a problem when the fleet file, the profile store, the contract fingerprint or the eligible pairs changed, when a pair lacks `repeats` passing records, or when an engine's current snapshot is another generation than the saved one.
 
@@ -148,7 +148,7 @@ Each process snapshot holds `iid`, `engine_version`, `process_start_time_seconds
 | `plan_sha256` | string | SHA-256 of the launch plan. |
 | `launcher_sha256` | string | SHA-256 of the launcher of the plan. |
 | `cache_capture_sha256` | string | SHA-256 of the cache capture hook. Written by a capture from a serving engine. |
-| `ranks` | list | One entry for each tensor-parallel rank: `rank`, `layers` and, when the engine names one, `kv_cache_layout`. |
+| `ranks` | list | One entry for each tensor-parallel rank: `rank`, `layers` and, when the engine reports one, `kv_cache_layout`. |
 | `ranks[].layers` | list | One entry for each cache layer: `layer`, `block_tokens`, `page_bytes` and `extra_blocks`. |
 
 ## `cache-groups.json`
@@ -226,7 +226,7 @@ The `fabric-budget` stage writes `budget/budget.json` for each cache group, with
 | `model_config_sha256`, `launch_config_sha256` | string | SHA-256 of the two input files. |
 | `cache_group` | list of strings | Roles of the group. |
 
-A budget from a cache layout also holds `runtime_layout_sha256`, `image`, `plan_sha256` and, when the layout names one, `kv_cache_layout`. A budget from a transfer record also holds `measured_series`, `measured_handoffs`, `transfer_record_sha256` and `transfer_metrics_sha256`.
+A budget from a cache layout also has `runtime_layout_sha256`, `image`, `plan_sha256` and, when the layout has one, `kv_cache_layout`. A budget from a transfer record also has `measured_series`, `measured_handoffs`, `transfer_record_sha256` and `transfer_metrics_sha256`.
 
 The declared workload comes from `spec.fabric`. See [Profiling, calibration and fabric](../configuration/measurement.md). The budget is:
 
@@ -257,7 +257,7 @@ The `fabric-edge` stage runs once for each directed pair of engine hosts, named 
 
 The stage reuses a retained sample when the link record is unchanged and every verdict on it passed. Otherwise it measures a new one.
 
-`link.json` holds exactly these fields:
+`link.json` has exactly these fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |

@@ -21,7 +21,7 @@ DESCRIPTIONS = {
     "serve": "Start the attestation sidecar of an engine once its attestation document matches "
     "the current evidence.",
     "verify": "Check the running sidecar against the live engine and its contract, and keep the "
-    "answers.",
+    "responses.",
     "fetch": "Copy the evidence of a Kubernetes engine pod from its attestation sidecar once the "
     "evidence is ready.",
     "finalize-fleet": "Verify the sidecar attestation of every engine and write the engine "
@@ -54,21 +54,21 @@ def build_parser() -> argparse.ArgumentParser:
     verified.add_argument(
         "--into",
         type=Path,
-        help="directory to create the check directory in (default: the directory that holds the "
-        "attestation)",
+        help="directory to create the check directory in (default: the directory that contains "
+        "the attestation)",
     )
     for command in (captured, served, verified):
         command.add_argument(
             "--pod-evidence",
             type=Path,
-            help="directory of the engine pod that holds its records and attestation, or a copy "
-            "that fetch wrote. A Kubernetes plan requires it, and other plans reject it",
+            help="directory of the engine pod with its records and attestation, or a copy from "
+            "fetch. A Kubernetes plan requires it, and other plans reject it",
         )
     fetched.add_argument(
         "--run",
         required=True,
         type=Path,
-        help="launch directory whose plan names the sidecar",
+        help="launch directory whose plan defines the sidecar",
     )
     fetched.add_argument(
         "--into", required=True, type=Path, help="directory to write the evidence of the pod to"

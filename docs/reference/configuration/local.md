@@ -5,7 +5,7 @@ description: "Every field of spec.local, the other sections of a local fleet fil
 
 # Local target and dev templates
 
-A local fleet file is a NarwhalFleet whose `spec.local` names a dev template, which pins the model, the engine runtime, the memory budget and the ports. Each field of `spec.local` except `template` overrides the template. For the task, see [Running a local fleet](../../deploy/local.md).
+A local fleet file is a NarwhalFleet whose `spec.local` selects a dev template, which pins the model, the engine runtime, the memory budget and the ports. Each field of `spec.local` except `template` overrides the template. For the task, see [Running a local fleet](../../deploy/local.md).
 
 ## `spec.local`
 
@@ -17,7 +17,7 @@ A fleet on one workstation, from a dev template that pins the model, the runtime
 | `local.templateSha256` | | 64 lower-case hex digits | The template file's SHA-256, which init writes; plan and run refuse a template that differs. |
 | `local.engineCount` | | 2 to 8 | Engines; the template's own count by default. |
 | `local.portBase` | | 1 to 65535 | The router's port. Engine HTTP ports start at +1, and for engines the template launches attestation ports at +101 and KV side-channel ports at +201. |
-| `local.accelerator` | | Build name, at most 32 characters | For a template that starts its engines directly, the engine build: auto selects by the host's devices, none keeps the model on the CPU, and another value names a build the template pins. Default auto. |
+| `local.accelerator` | | Build name, at most 32 characters | For a template that starts its engines directly, the engine build: auto selects by the host's devices, none keeps the model on the CPU, and another value selects a build the template pins. Default auto. |
 | `local.engineBinary` | | Path, 1 to 4096 characters | For a template that starts its engines directly, an engine server executable of the pinned build, in place of the one run downloads. |
 | `local.model` | | Path, 1 to 4096 characters | The model on the workstation, matching the template's checksums: a GGUF file, or a checkpoint directory. Default: the Hugging Face cache's copy, or one run downloads. |
 | `local.tokenizerDir` | | Path, 1 to 4096 characters | For a template that launches its engines, the directory with the tokenizer files and `config.json`. Default: the Hugging Face cache's copy, or one run downloads. |
@@ -33,7 +33,7 @@ Set `memory.engineMiB` and `memory.deviceMiB`, or `memory.engineFraction` and `m
 
 ## What the template supplies
 
-A fleet file selects a template and sets only what differs from it. `narwhal deploy init --target local` writes this `spec` for the default template, with `templateSha256` beside `template`. The table gives some of the values that the template supplies and the fleet file field that replaces each. For every template field, see [Dev template fields](#dev-template-fields).
+A fleet file selects a template and sets only what differs from it. `narwhal deploy init --target local` writes this `spec` for the default template, with `templateSha256` beside `template`. The table shows some of the values the template supplies and the fleet file field that replaces each. For every template field, see [Dev template fields](#dev-template-fields).
 
 ```yaml
 spec:
@@ -53,7 +53,7 @@ spec:
 
 ## Other sections
 
-A local fleet file takes these sections besides `spec.local`. `narwhal deploy` refuses every other section of `spec` with a message that names its replacement, where one exists.
+A local fleet file takes these sections besides `spec.local`. `narwhal deploy` refuses every other section of `spec` with a message that points to its replacement, where one exists.
 
 | Section | Page | Meaning |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ A dev template is a JSON document. A template whose `start` is `direct` download
 | `schema_version` | `1`. |
 | `name` | Name of the template. |
 | `start` | `direct` for a template that starts its engines directly from an engine server binary. Without it, `narwhal-engine` launches the engines. |
-| `setup_default` | `true` on the template that `narwhal deploy init --target local` takes when none is named. |
+| `setup_default` | `true` on the template that `narwhal deploy init --target local` uses when none is given. |
 | `model.repository` | Hugging Face repository of the model. |
 | `model.revision` | Commit of the model repository. |
 | `model.filename` | GGUF file of the model in the repository. A template without it serves a checkpoint directory. |
@@ -109,7 +109,7 @@ A dev template is a JSON document. A template whose `start` is `direct` download
 | `runtime.gguf_plugin_python_sha256` | SHA-256 of the GGUF plugin's Python sources, which the runtime check compares with the installed plugin. |
 | `runtime.gguf_plugin_extension_sha256` | SHA-256 of the GGUF plugin's compiled extension. |
 | `allocation.engine_count` | Number of engines, from 2 to 8. |
-| `allocation.gpu_memory_utilization` | Fraction of the GPU's memory that each engine takes. |
+| `allocation.gpu_memory_utilization` | Fraction of the GPU's memory each engine uses. |
 | `allocation.device_allowance` | Fraction of the GPU's memory that the engines on one GPU take. |
 | `allocation.engine_memory_mib` | GPU memory of each engine in MiB, in place of the fractions. |
 | `allocation.device_memory_mib` | GPU memory in MiB that the engines on one GPU take, in place of the fractions. |
@@ -121,9 +121,9 @@ A dev template is a JSON document. A template whose `start` is `direct` download
 | `ports.attestation_first` | Attestation sidecar port of the first engine. |
 | `ports.side_channel_first` | KV side-channel port of the first engine. |
 | `ports.ucx_range` | `LOW-HIGH` ports of the UCX TCP listeners. |
-| `slo.<name>` | `slo` section of the fleet file that the template writes. |
-| `controller.<name>` | `controller` section of the fleet file that the template writes. |
-| `serving.<name>` | `serving` section of the fleet file that the template writes. |
+| `slo.<name>` | `slo` section of the fleet file the template writes. |
+| `controller.<name>` | `controller` section of the fleet file the template writes. |
+| `serving.<name>` | `serving` section of the fleet file the template writes. |
 | `profile.<name>` | Option of the `narwhal-profile` run that profiles the engines: `profile.prefill_lens` is `--prefill-lens`. The `neighbour_` options apply only to engines that share a GPU. |
 | `request.<name>` | Body fields that `narwhal dev ask` and `narwhal dev demo` add to each request. |
 | `role_cycle.<name>` | Phases and expected role splits of the role-cycle measurement in the repository's measurement tools. No `narwhal` command reads it. |

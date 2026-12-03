@@ -9,6 +9,8 @@ description: "Every field of spec.ssh and of the secrets file that it names."
 
 ## `spec.ssh`
 
+SSH hosts only: the hosts, how the workstation reaches them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths are relative to the directory narwhal deploy runs in.
+
 ### Hosts
 
 The host inventory, the directories on each engine host and the settings of single engines.
@@ -37,12 +39,12 @@ How the workstation that runs `narwhal deploy` reaches the hosts, and the files 
 | --- | --- | --- | --- |
 | `ssh.knownHosts` | | Path, 1 to 4096 characters | The known-hosts file with the verified key of every host and of the jump host. narwhal deploy checks each key against it and never writes to it. Required. |
 | `ssh.jump` | | SSH destination, at most 253 characters | The one jump host every connection goes through, an alias or user@host. It authenticates with a key or the SSH agent. |
-| `ssh.secretsFile` | | Path, 1 to 4096 characters | The file that holds the router control token, the engine API key and the SSH passwords. It must be a regular file the user owns, readable by nobody else, mode 0600 or 0400. Required. |
+| `ssh.secretsFile` | | Path, 1 to 4096 characters | The file with the router control token, the engine API key and the SSH passwords. It must be a regular file the user owns, readable by nobody else, mode 0600 or 0400. Required. |
 | `ssh.modelCache` | | Path, 1 to 4096 characters | The workstation directory the model stage fetches `spec.engines.model.fetch` into before it streams the tree to each engine host. Defaults to runs/models. |
 
 ### Secrets file
 
-`spec.ssh.secretsFile` names a YAML mapping of secrets. `narwhal deploy` refuses the file unless it is a regular file that the user owns and no other user can read or write, and refuses any key besides these:
+`spec.ssh.secretsFile` is the path of a YAML mapping of secrets. `narwhal deploy` refuses the file unless it is a regular file that the user owns and no other user can read or write, and refuses any key besides these:
 
 | Key | Values | Meaning |
 | --- | --- | --- |

@@ -5,7 +5,7 @@ description: "Every option of narwhal-witness, with types and defaults."
 
 # `narwhal-witness`
 
-`narwhal-witness` holds the lease through which a pair of routers elects its primary. The two routers that name the witness with `narwhal-serve --lease-url` acquire, renew and release the lease here, and the router that holds it is the primary. The witness stores the lease in the `--state` file on local disk and writes the file before it answers each grant and release.
+`narwhal-witness` stores the lease through which a pair of routers elects its primary. The two routers started with `narwhal-serve --lease-url` set to the witness acquire, renew and release the lease here, and the router that holds it is the primary. The witness stores the lease in the `--state` file on local disk and writes the file before it responds to each grant and release.
 
 The options set the listener, the state file and the longest lease. For the lease routes, their signed headers and their status codes, see [Witness routes](../http-api/witness.md). For the takeover, see [Router lease and failover](../../concepts/router-failover.md).
 
@@ -19,7 +19,7 @@ narwhal-witness [-h] [--version] --state STATE [--host HOST] [--port PORT]
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--version` | flag | | Print the version of the installed narwhal-inference distribution and exit. |
-| `--state` | string | | Lease state file on local disk. The witness writes it before it answers each grant and release. Required. |
+| `--state` | string | | Lease state file on local disk. The witness writes it before it responds to each grant and release. Required. |
 | `--host` | string | `127.0.0.1` | Bind address. |
 | `--port` | integer | `8470` | TCP port. |
 | `--max-ttl` | float | `30.0` | Longest lease TTL in seconds that a router can request. A witness that starts without its state file grants no lease for this many seconds. |

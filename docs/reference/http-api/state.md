@@ -5,7 +5,7 @@ description: "Every field of the narwhal.state document that GET /narwhal/state 
 
 # State route
 
-`GET /narwhal/state` returns the live state of the router and its scheduler as the `narwhal.state` document. This page lists every field. For how to read the state during operation, see [Checking fleet state](../../operate/state.md).
+`GET /narwhal/state` returns the live state of the router and its scheduler as the `narwhal.state` document. For how to read the state during operation, see [Checking fleet state](../../operate/state.md).
 
 | Route | Summary |
 | --- | --- |
@@ -15,9 +15,9 @@ description: "Every field of the narwhal.state document that GET /narwhal/state 
 
 | Question | Fields |
 | --- | --- |
-| Does this router hold the lease, and at which epoch? | [`ha`](#ha): `role`, `epoch` and `holder`. `blocked` holds the lease or takeover problem of the router, and is empty without one. |
+| Does this router hold the lease, and at which epoch? | [`ha`](#ha): `role`, `epoch` and `holder`. `blocked` has the lease or takeover problem of the router, and is empty without one. |
 | Is an engine eligible for placement? | `accepts_new` of the engine in [`lifecycle.engines.*`](#lifecycleengines). |
-| Why is an engine out of placement? | `ejected`, `quarantined` and `draining` list the engines. [`holds`](#holds) and [`breaker`](#breaker) hold the detail of a quarantine or an ejection, and `state` in [`lifecycle.engines.*`](#lifecycleengines) that of a drain. |
+| Why is an engine out of placement? | `ejected`, `quarantined` and `draining` list the engines. [`holds`](#holds) and [`breaker`](#breaker) have the detail of a quarantine or an ejection, and `state` in [`lifecycle.engines.*`](#lifecycleengines) that of a drain. |
 | Which role does each engine have? | [`pools`](#pools): the engines of the prefill pool and of the decode pool. |
 | What did the role controller decide last? | [`control.last_decision`](#controllast_decision): the proposed split in `prefill` and `decode`, with `by`, `reason`, `result` and `applied`. |
 
@@ -27,7 +27,7 @@ Returns the state document of the router. The route needs no control token.
 
 | Parameter | In | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `x-narwhal-diagnostic` | header | boolean | `false` | `true` answers with this router's own document even when it does not control the fleet. Diagnostic bundles send it. |
+| `x-narwhal-diagnostic` | header | boolean | `false` | `true` returns this router's own document even when it does not control the fleet. Diagnostic bundles send it. |
 
 ### Response
 

@@ -7,7 +7,7 @@ description: "The lifecycle, membership, scrape target and handoff routes of the
 
 The control routes drain and readmit engines, add and remove engines, and publish the scrape targets and the state handoff of the router. For the tasks, see [Draining and readmitting engines](../../operate/drain.md) and [Adding and removing engines](../../operate/membership.md).
 
-The `POST` and `DELETE` routes change the fleet and need the control token: see [Authentication](#authentication). The `GET` routes need no token. They answer HTTP 503 with an `error` object of type and code `standby`, a `reason` and `Retry-After: 1` when the router does not control the fleet or is stopping.
+The `POST` and `DELETE` routes change the fleet and need the control token: see [Authentication](#authentication). The `GET` routes need no token. They return HTTP 503 with an `error` object of type and code `standby`, a `reason` and `Retry-After: 1` when the router does not control the fleet or is stopping.
 
 | Group | Route | Summary |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ Returns the [lifecycle document](../files/router-state.md#lifecycle-document): t
 
 | Parameter | In | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `x-narwhal-diagnostic` | header | boolean | `false` | `true` answers with this router's own document even when it does not control the fleet. Diagnostic bundles send it. |
+| `x-narwhal-diagnostic` | header | boolean | `false` | `true` returns this router's own document even when it does not control the fleet. Diagnostic bundles send it. |
 
 | Outcome | Status | Error type |
 | --- | :---: | --- |
@@ -36,7 +36,7 @@ Returns the [lifecycle document](../files/router-state.md#lifecycle-document): t
 
 ## Authentication
 
-Every request with a method other than `GET`, `HEAD` and `OPTIONS` to a path other than the two completion routes needs the router control token, the value of `NARWHAL_ROUTER_TOKEN` on the router, as `Authorization: Bearer <token>`. Without it the router answers HTTP 401 with `WWW-Authenticate: Bearer` and an `error` object of type `unauthenticated` and code `router_token_required`. The body of such a request is at most 64 KiB; a larger body gets HTTP 413. For the token, see [Security model](../../concepts/security.md).
+Every request with a method other than `GET`, `HEAD` and `OPTIONS` to a path other than the two completion routes needs the router control token, the value of `NARWHAL_ROUTER_TOKEN` on the router, as `Authorization: Bearer <token>`. Without it the router returns HTTP 401 with `WWW-Authenticate: Bearer` and an `error` object of type `unauthenticated` and code `router_token_required`. The body of such a request is at most 64 KiB; a larger body gets HTTP 413. For the token, see [Security model](../../concepts/security.md).
 
 This request drains the engine `e0`:
 
@@ -62,7 +62,7 @@ Engines to drain, as one engine or a whole wave.
 | `deadline_s` | number | `300.0` |
 | `restart` | boolean | `true` |
 
-A drain of one engine names exactly one engine. A whole-wave drain sets `wave` and names every engine of the membership, or none. `engine_restart_policy: whole_wave` allows only whole-wave drains, and a whole-wave drain needs `restart: true`. `deadline_s` is positive. A drain of the last schedulable engine must be a whole-wave drain, and only one lifecycle action runs at a time.
+A drain of one engine lists exactly one engine. A whole-wave drain sets `wave` and lists every engine of the membership, or none. `engine_restart_policy: whole_wave` allows only whole-wave drains, and a whole-wave drain needs `restart: true`. `deadline_s` is positive. A drain of the last schedulable engine must be a whole-wave drain, and only one lifecycle action runs at a time.
 
 | Outcome | Status |
 | --- | :---: |
@@ -74,7 +74,7 @@ A drain of one engine names exactly one engine. A whole-wave drain sets `wave` a
 
 ## `POST /narwhal/lifecycle/readmit`
 
-Validates drained engines and returns them to placement. Every answer carries the [lifecycle document](../files/router-state.md#lifecycle-document), with `error` set on a refusal.
+Validates drained engines and returns them to placement. Every response carries the [lifecycle document](../files/router-state.md#lifecycle-document), with `error` set on a refusal.
 
 ### Request body
 
@@ -85,7 +85,7 @@ Engines to validate and readmit, as one engine or a whole wave.
 | `engines` | list of strings | |
 | `wave` | boolean | `false` |
 
-A readmission of one engine names exactly one engine and is refused while a whole-wave drain is active. A whole-wave readmission sets `wave` and names every engine of the active wave, or none. Each engine must be `drained` or `blocked`, and an engine drained for a restart must have a recorded process identity.
+A readmission of one engine lists exactly one engine and is refused while a whole-wave drain is active. A whole-wave readmission sets `wave` and lists every engine of the active wave, or none. Each engine must be `drained` or `blocked`, and an engine drained for a restart must have a recorded process identity.
 
 | Outcome | Status |
 | --- | :---: |
@@ -155,7 +155,7 @@ Result of a join request, with the checks passed and failed.
 
 ## `POST /narwhal/engines`
 
-Validates one engine and adds it to the fleet. The body is one engine entry of the router fleet file. Every answer carries the membership document. A refusal sets `error`. `join` reports the checks that the engine passed and failed.
+Validates one engine and adds it to the fleet. The body is one engine entry of the router fleet file. Every response carries the membership document. A refusal sets `error`. `join` reports the checks that the engine passed and failed.
 
 ### Request body
 
@@ -197,7 +197,7 @@ An engine entry sent over HTTP cannot reference environment variables with `${..
 
 ## `DELETE /narwhal/engines/{iid}`
 
-Drains an engine and removes it from the fleet once its resident work ends. Every answer carries the membership document. A refusal sets `error`.
+Drains an engine and removes it from the fleet once its resident work ends. Every response carries the membership document. A refusal sets `error`.
 
 | Parameter | In | Type | Default | Description |
 | --- | --- | --- | :---: | --- |
@@ -220,7 +220,7 @@ The response has the fields of `GET /narwhal/engines`.
 
 ## `GET /narwhal/targets`
 
-Returns one Prometheus HTTP service discovery target group for each engine, with the labels `iid`, `backend`, `__scheme__` and `__metrics_path__`. When the fleet names an engine API key and the backend needs it to read the engine, the target is the `/v1/engine-metrics` route of the attestation sidecar of the engine. For the scrape setup, see [Setting up monitoring](../../observe/monitoring.md).
+Returns one Prometheus HTTP service discovery target group for each engine, with the labels `iid`, `backend`, `__scheme__` and `__metrics_path__`. When the fleet sets an engine API key and the backend needs it to read the engine, the target is the `/v1/engine-metrics` route of the engine's attestation sidecar. For the scrape setup, see [Setting up monitoring](../../observe/monitoring.md).
 
 | Outcome | Status | Error type |
 | --- | :---: | --- |

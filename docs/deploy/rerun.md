@@ -10,7 +10,7 @@ For how a stage decides to run again, see [Deployment stages and reuse](../conce
 
 ## Prerequisites
 
-- A run directory that an earlier `narwhal deploy run` wrote, as in [Deploying to SSH hosts](ssh.md), [Deploying to Kubernetes](kubernetes.md) or [Running a local fleet](local.md).
+- A run directory from an earlier `narwhal deploy run`, as in [Deploying to SSH hosts](ssh.md), [Deploying to Kubernetes](kubernetes.md) or [Running a local fleet](local.md).
 - The fleet file of that run. Pass the same `--target`, `--fleet` and `--run` as the first run to every command on this page.
 
 `--until` and `--reuse-from` apply on SSH hosts and with `--target kubernetes`. With `--target local`, `narwhal deploy` refuses both.
@@ -26,8 +26,8 @@ Edit the fleet file, or repair the host, image or checkpoint that a stage report
 ```yaml
 spec:
   slo:
-    ttftS: 2.5
-    tpotS: 0.05
+    ttftS: "2.5"
+    tpotS: "0.05"
 ```
 
 To keep the run record, leave the name of the fleet and `--run` as they are: the default run directory is `.narwhal/runs/NAME`, where `NAME` is `spec.ssh.monitoring.fleetName` on SSH hosts and `metadata.namespace` with `--target kubernetes`.
@@ -47,7 +47,7 @@ On SSH hosts, each stage runs, holds its recorded result or reuses the evidence 
 | `no attempt yet` | The stage has not run in this run directory. |
 | `attempt <n> <status>` | The last attempt did not pass. |
 | `resumes interrupted attempt <n>` | An interrupt stopped the last attempt. |
-| `output <path> changed` | An evidence file of the stage changed after the stage wrote it. |
+| `output <path> changed` | An evidence file of the stage changed after the stage finished. |
 | `the stage definition changed` | The definition of the stage differs from the recorded one. |
 | `<fact> changed` | An input, or a value that an earlier stage produced, differs from the recorded one. |
 | `<fact> is gone` | A process or object that the stage started no longer runs. |
@@ -88,7 +88,7 @@ For the fields, see [Run record and deployment status](../reference/files/run-re
 
 ## Stop at a stage
 
-`--until` names the last stage that `run` runs. Without it, the last stage is `monitoring` on SSH hosts, `trial` with `--trial`, and `router-start` with `--target kubernetes`. For the stage names of each target, see [Deployment stages](../reference/stages.md).
+`--until` sets the last stage that `run` runs. Without it, the last stage is `monitoring` on SSH hosts, `trial` with `--trial`, and `router-start` with `--target kubernetes`. For the stage names of each target, see [Deployment stages](../reference/stages.md).
 
 This command runs an SSH deployment up to the stage that profiles the engines and starts no router:
 
@@ -132,7 +132,7 @@ narwhal deploy run --run .narwhal/runs/second --reuse-from .narwhal/runs/first-f
 
 ### Reuse on Kubernetes
 
-The controller keeps the run directory of each fleet on the state volume under the UID of the NarwhalFleet. A NarwhalFleet that is deleted and created again has a new UID and a new run directory. `status.previousRuns` lists the UIDs of the earlier run directories that the controller still holds.
+The controller keeps the run directory of each fleet on the state volume under the UID of the NarwhalFleet. A NarwhalFleet that is deleted and created again has a new UID and a new run directory. `status.previousRuns` lists the UIDs of the earlier run directories the controller still keeps.
 
 Read the UIDs from the live fleet:
 
@@ -148,4 +148,4 @@ narwhal deploy run --target kubernetes --reuse-from <uid>
 
 `run` refuses a `--reuse-from` that differs from a `spec.reuseFrom` in the fleet file. After the run, it prints `<stage>: reuses run <id>'s evidence` for each stage that copied.
 
-The controller keeps `spec.retainRuns` run directories for a namespace, the current one included, and deletes the oldest beyond that count. It never deletes the directory that `spec.reuseFrom` names. When that directory is already gone, the controller logs a warning and measures again. For both fields, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).
+The controller keeps `spec.retainRuns` run directories for a namespace, the current one included, and deletes the oldest beyond that count. It never deletes the `spec.reuseFrom` directory. When that directory is already gone, the controller logs a warning and measures again. For both fields, see [NarwhalFleet](../reference/configuration/narwhalfleet.md).

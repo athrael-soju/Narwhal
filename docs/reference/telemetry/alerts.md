@@ -7,7 +7,7 @@ description: "Every shipped Prometheus alert rule: expression, duration, severit
 
 `NarwhalWatchdog` fires all the time by design. Route it to a dead man's switch: when the receiver stops getting it, Prometheus or its host is down, and no other Narwhal alert can fire. Check that the watchdog arrives before reading silence from the other rules as a healthy fleet. Every other rule fires on a fault.
 
-The monitoring stack and the Helm chart load the same rules. The table groups them by what failed, and a section for each rule gives its meaning and its expression. For sending the alerts to an Alertmanager, see [Setting up monitoring](../../observe/monitoring.md).
+The monitoring stack and the Helm chart load the same rules. The table groups them by what failed, and a section for each rule explains its meaning and its expression. For sending the alerts to an Alertmanager, see [Setting up monitoring](../../observe/monitoring.md).
 
 | What failed | Alert | Severity | For | Summary |
 | --- | --- | --- | --- | --- |
@@ -15,7 +15,7 @@ The monitoring stack and the Helm chart load the same rules. The table groups th
 | Engines | `NarwhalEngineDown` | `page` | 30s | Engine {{ $labels.iid }} stopped answering its scrape. |
 | Engines | `NarwhalHostDown` | `page` | 1m | The engine host of sidecar {{ $labels.instance }} stopped reporting. |
 | Engines | `NarwhalEngineNodeNotReady` | `page` | 1m | Engine {{ $labels.iid }} is on Kubernetes node {{ $labels.node }}, which is not Ready. |
-| Engines | `NarwhalEngineEjected` | `page` | 1m | The breaker is holding {{ $value }} engine(s) out of scheduling. |
+| Engines | `NarwhalEngineEjected` | `page` | 1m | The breaker is keeping {{ $value }} engine(s) out of scheduling. |
 | Routers | `NarwhalRouterDown` | `page` | 2m | Router {{ $labels.instance }} stopped answering its scrape, and no router is active. |
 | Routers | `NarwhalStandbyRouterDown` | `warn` | 2m | Router {{ $labels.instance }} stopped answering its scrape while another router is active. |
 | Routers | `NarwhalNoRouterReady` | `page` | 1m | No router of the fleet admits traffic. |
@@ -49,7 +49,7 @@ up{job="engines"} == 0
 
 ## `NarwhalHostDown`
 
-The attestation sidecar does not answer its scrape: the host, its engine or the sidecar is down. After a reboot, run narwhal deploy run to start them again.
+The attestation sidecar does not respond to its scrape: the host, its engine or the sidecar is down. After a reboot, run narwhal deploy run to start them again.
 
 ```promql
 up{job="sidecars"} == 0
@@ -57,7 +57,7 @@ up{job="sidecars"} == 0
 
 ## `NarwhalEngineNodeNotReady`
 
-The engine serves nothing until the node returns: Kubernetes makes no other pod for it while the node may still run it. The fleet's EngineNodesReady condition names the engines left on Ready nodes.
+The engine serves nothing until the node returns: Kubernetes makes no other pod for it while the node may still run it. The fleet's EngineNodesReady condition lists the engines left on Ready nodes.
 
 ```promql
 min by (fleet, iid, node) (narwhal_deployment_engine_node_ready{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_deployment_engine_node_ready{job="narwhal-router"}) > time() - 30)) == 0
@@ -89,7 +89,7 @@ The active router serves, and the pair has no standby to take over. Restart the 
 
 ## `NarwhalNoRouterReady`
 
-Every router of the fleet that answers its scrape answers /ready with HTTP 503: the fleet's only router, both routers of a pair, or the router a stopped one left active. Read the reason in each router's /ready.
+Every router of the fleet that responds to its scrape returns HTTP 503 for /ready: the fleet's only router, both routers of a pair, or the router a stopped one left active. Read the reason in each router's /ready.
 
 ```promql
 (max by (fleet) (narwhal_router_ready{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_ready{job="narwhal-router"}) > time() - 30)) or count by (fleet) (up{job="narwhal-router"}) * 0) < 1 and on (fleet) count by (fleet) (timestamp(up{job="narwhal-router"}) > time() - 30) >= 1 unless on (fleet) ((up{job="narwhal-router"} == 0 and on (fleet, instance) (timestamp(up{job="narwhal-router"}) > time() - 30)) unless on (fleet) (timestamp(narwhal_router_role{job="narwhal-router",role="active"}) > time() - 30 and narwhal_router_role{job="narwhal-router",role="active"} == 1))

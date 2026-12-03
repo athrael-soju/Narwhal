@@ -134,7 +134,7 @@ def rerun_table(graph: StageGraph) -> str:
     for fact in graph.facts.values():
         recorded = fact.digest
         if fact.per_run and any(stage.reusable for stage in graph.stages.values()):
-            recorded += ". It names the run, so reuse from an earlier run leaves it out"
+            recorded += ". It identifies the run, so reuse from an earlier run leaves it out"
         rows.append(
             [_code(fact.name), fact.kind, fact.change, recorded + ".", _reruns(graph, fact)]
         )

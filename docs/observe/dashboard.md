@@ -29,7 +29,7 @@ The dashboard opens on the last 15 minutes and refreshes every 5 seconds. The ta
 
 ### Know which router a panel reads
 
-A router pair exports two sets of series. The panels that show router state, such as the pools, admission, the queues and the retry credits, read the active router: the selected router that answered its last scrape and reports ready. When there is none, they read the scraped router with the highest lease epoch.
+A router pair exports two sets of series. The panels that show router state, such as the pools, admission, the queues and the retry credits, read the active router: the selected router whose last scrape succeeded and that reports ready. When there is none, they read the scraped router with the highest lease epoch.
 
 A router restart starts new histograms, so the latency quantiles restart with it.
 
@@ -62,7 +62,7 @@ The panels carry these vertical markers:
 
 ## Read the Engines row
 
-The table answers what each engine does now. It has one row for each engine, 8 engines to a page:
+The table shows what each engine does now. It has one row for each engine, 8 engines to a page:
 
 | Column | Shows |
 | --- | --- |
@@ -81,7 +81,7 @@ The table answers what each engine does now. It has one row for each engine, 8 e
 
 ## Read the Latency and token throughput row
 
-- **Time to first token**: The p50, p95 and p99 of the time from the arrival of a request at the router to the end of its prefill, with the SLO target as a line.
+- **Time to first token**: The p50, p95 and p99 of the time from a request's arrival at the router to the end of its prefill, with the SLO target as a line.
 - **Time per output token**: The p50, p95 and p99 of the mean decode interval of each completed request, with the SLO target as a line.
 - **Token throughput**: The prompt tokens per second that the engines report and the output tokens per second that the router observes.
 
@@ -95,19 +95,19 @@ The SLO line is named `SLO (configured)` or `SLO (derived)` after the origin of 
 
 ## Read the Pool assignments row
 
-**Pool assignments** plots the number of engines in the prefill pool and in the decode pool, and the number of ejected engines. Lines with the same count overlap, and the legend gives the last value of each.
+**Pool assignments** plots the number of engines in the prefill pool and in the decode pool, and the number of ejected engines. Lines with the same count overlap, and the legend shows the last value of each.
 
 ## Read the Pool pressure, admission and queue depth row
 
 - **Pool pressure**: How loaded is each pool against its latency target? The panel plots the scheduler's load of the prefill and the decode pool as a fraction of the target.
-- **Admission in-flight**: How close is the router to its in-flight limit? The panel plots the requests that hold an admission seat against the limit.
+- **Admission in-flight**: How close is the router to its in-flight limit? The panel plots the requests with an admission seat against the limit.
 - **Queue depth**: Where do requests wait? The panel plots the requests in the admission queue and those that wait for a prefill or a decode seat.
 
 For the limit and the queue, see [Admission and retries](../concepts/admission.md).
 
 ## Read the Request waiting time and retries row
 
-- **Request waiting time**: How long do requests wait at each stage? The panel plots the p95 wait in the admission queue, for a prefill seat and for a decode seat, and the p95 time that a request holds its admission seat.
+- **Request waiting time**: How long do requests wait at each stage? The panel plots the p95 wait in the admission queue, for a prefill seat and for a decode seat, and the p95 time a request keeps its admission seat.
 - **Retries and early exits**: The rates of retry attempts, of retries that the shared quota denied, of requests completed after a retry and of requests that ended before input sizing.
 - **Retry credits**: The retry credits that the router has for new retries.
 
@@ -134,6 +134,6 @@ For a stage that did not pass, see [Deployment stages](../troubleshooting/deploy
 The row is collapsed when the dashboard opens.
 
 - **Router roles**: Which router holds the lease? The timeline shows each router as Active, Standby, Fenced or Down, with its lease epoch in a lane below.
-- **Lease witness**: Does the witness of an SSH router pair agree? The timeline shows when the witness counts each router's lease as unexpired and shows the witness as Down while its scrape fails. The lanes below show the lease epoch, the claims that the witness refused in the last minute and the seconds left of the hold of a witness that started without its state file. When Prometheus scrapes no witness, one lane says `No witness is scraped for this fleet`.
+- **Lease witness**: Does the witness of an SSH router pair agree? The timeline shows when the witness counts each router's lease as unexpired and shows the witness as Down while its scrape fails. The lanes below show the lease epoch, the claims the witness refused in the last minute and the seconds left before a witness that started without its state file grants a lease. When Prometheus scrapes no witness, one lane says `No witness is scraped for this fleet`.
 
 For the lease and a takeover, see [Router lease and failover](../concepts/router-failover.md).

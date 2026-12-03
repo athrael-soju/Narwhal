@@ -21,7 +21,7 @@ description: "The attestation, process, residency, HCA, evidence, metrics and he
 
 ## Engine identity
 
-The sidecar binds to the engine process that it reads when it starts. `/health`, `/v1/attestation`, `/v1/hca`, `/v1/residency` and `/v1/residency/events` read the engine identity again on each request and answer HTTP 503 when it changed or cannot be read. A changed process needs a new sidecar. An error answer has the body `{"detail": "<message>"}`.
+The sidecar binds to the engine process it reads when it starts. `/health`, `/v1/attestation`, `/v1/hca`, `/v1/residency` and `/v1/residency/events` read the engine identity again on each request and return HTTP 503 when it changed or cannot be read. A changed process needs a new sidecar. An error response has the body `{"detail": "<message>"}`.
 
 ## `GET /health`
 
@@ -70,7 +70,7 @@ Returns the prefix blocks resident in the engine cache, from the cache events of
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `known` | boolean | Whether the sidecar holds the full cache state. |
+| `known` | boolean | Whether the sidecar has the full cache state. |
 | `reason` | string | Why the cache state is not known. |
 | `sequence` | integer or null | Sequence number of the latest cache event. |
 | `block_size` | integer or null | Tokens in one cache block. |
@@ -96,7 +96,7 @@ Returns the cache changes after the sequence number `after`, with `epoch`, `sequ
 | --- | :---: |
 | The changes were read | 200 |
 | The sidecar runs without `--kv-events` | 404 |
-| The sidecar no longer holds the changes after `after`: read `/v1/residency` again | 410 |
+| The sidecar no longer has the changes after `after`: read `/v1/residency` again | 410 |
 | `after` is missing or not an integer | 422 |
 | The engine process changed, or the sidecar cannot read the engine identity | 503 |
 
@@ -131,5 +131,5 @@ Returns the metrics of the engine, read from the engine with its API key when th
 
 | Outcome | Status |
 | --- | :---: |
-| The engine answered its metrics | 200 |
-| The engine is unreachable or answered another status | 503 |
+| The engine returned its metrics | 200 |
+| The engine is unreachable or returned another status | 503 |

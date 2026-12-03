@@ -5,7 +5,7 @@ description: "Fields of spec.serving: admission, limits, queue, retries and time
 
 # Serving
 
-`spec.serving` sets how the routers admit, queue, retry and bound requests. Each row gives a setting in its two spellings: the NarwhalFleet field, below `spec`, and the key of the [router fleet file](router-fleet-file.md) that `narwhal deploy` writes from it. A row without a NarwhalFleet field exists only in the fleet file. A NarwhalFleet takes decimals as strings, such as `"0.5"`, and the fleet file takes JSON numbers. A field left out keeps the router's default. For how admission and retries work, see [Admission and retries](../../concepts/admission.md).
+`spec.serving` sets how the routers admit, queue, retry and bound requests. Each row shows a setting in its two spellings: the NarwhalFleet field, below `spec`, and the [router fleet file](router-fleet-file.md) key that `narwhal deploy` writes from it. A row without a NarwhalFleet field exists only in the fleet file. A NarwhalFleet takes decimals as strings, such as `"0.5"`, and the fleet file takes JSON numbers. A field left out keeps the router's default. For how admission and retries work, see [Admission and retries](../../concepts/admission.md).
 
 ## Admission
 
@@ -22,7 +22,7 @@ description: "Fields of spec.serving: admission, limits, queue, retries and time
 
 | NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | :---: | --- | --- |
-| `serving.queueCapacity` | `serving.queue_capacity` | `0` | 0 or greater | Requests that wait for a seat; 0 answers 429 at once. |
+| `serving.queueCapacity` | `serving.queue_capacity` | `0` | 0 or greater | Requests that wait for a seat; 0 returns 429 at once. |
 | `serving.queueTimeoutS` | `serving.queue_timeout_s` | `0.0` | 0 or greater; greater than 0 with a queue | Seconds a queued request waits for prefill; positive with a queue. |
 
 A positive `queue_capacity` requires a positive `queue_timeout_s`.

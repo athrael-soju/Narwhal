@@ -39,7 +39,7 @@ For how the router excludes and readmits engines, see [Engine health](../../conc
 | `narwhal_health_windows_undersampled_total` | counter | `iid` | Drift windows that dropped gathered evidence too sparse to score. |
 | `narwhal_health_prefill_paused` | gauge | `iid` | Decode drift evidence paused until fresh gaps without local prefill interference. |
 | `narwhal_health_prefill_pauses_total` | counter | `iid` | Times local prefill interference restarted decode drift evidence. |
-| `narwhal_ejected_instances` | gauge | | Instances the breaker currently holds out of scheduling and both loads. |
+| `narwhal_ejected_instances` | gauge | | Instances the breaker currently keeps out of scheduling and both loads. |
 | `narwhal_ejected` | gauge | `iid` | 1 while this instance is ejected. |
 | `narwhal_engine_quarantined` | gauge | `iid` | 1 while a failure quarantine or inference-probe hold excludes the engine from placement. |
 | `narwhal_engine_held` | gauge | `iid`, `kind` | 1 while a hold of this kind, timed quarantine or inference, excludes the engine. |

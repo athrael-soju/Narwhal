@@ -12,7 +12,7 @@ A fleet has three kinds of caller, and each is handled differently. Clients send
 | Control token | An operator's tool such as `narwhal fleet`, and each router of a pair | The router, for its control routes. The witness, for lease requests. The standby, for the signature of the handoff. | Draining, readmitting, adding and removing engines. Claiming, renewing and releasing the router lease on a witness. |
 | Engine key | The router, `narwhal-check` and `narwhal-profile` | Each engine | Requests to the engine's own HTTP API. |
 
-The control token and the engine key are the two credentials of a fleet. The two values must differ, because every engine holds the engine key: the router refuses to start when they are equal, `narwhal deploy` rejects equal values in the secrets file, and the NarwhalFleet schema rejects a `spec.controlTokenSecret` that names the Secret and key of `spec.engines.apiKeySecret`.
+The control token and the engine key are the two credentials of a fleet. The two values must differ, because every engine has the engine key: the router refuses to start when they are equal, `narwhal deploy` rejects equal values in the secrets file, and the NarwhalFleet schema rejects a `spec.controlTokenSecret` that points to the Secret and key of `spec.engines.apiKeySecret`.
 
 To report a vulnerability, open a [GitHub security advisory](https://github.com/athrael-soju/Narwhal/security/advisories/new).
 
@@ -30,21 +30,21 @@ The control token is a shared secret of at least 32 random bytes, written as at 
 
 The router requires the token as `Authorization: Bearer <token>` on every request that is not a `GET`, `HEAD` or `OPTIONS` and is not a completion. These are the routes that drain and readmit engines and that add and remove them. A request without the token receives HTTP 401 with the error code `router_token_required`. The router compares the token in constant time. For the routes, see [Control routes](../reference/http-api/control.md).
 
-The witness of a router pair uses the same token. Each router signs its lease requests with the token, and the witness signs its answers, so both routers and the witness need the same value. See [Router lease and failover](router-failover.md).
+The witness of a router pair uses the same token. Each router signs its lease requests with the token, and the witness signs its responses, so both routers and the witness need the same value. See [Router lease and failover](router-failover.md).
 
 Each target supplies the token in its own way:
 
 - **SSH**: `routerToken` in the secrets file.
-- **Kubernetes**: The Secret that `spec.controlTokenSecret` names. Without that field, the controller generates a Secret that the fleet owns.
+- **Kubernetes**: The Secret in `spec.controlTokenSecret`. Without that field, the controller generates a Secret that the fleet owns.
 - **Router run by hand**: `NARWHAL_ROUTER_TOKEN` in the environment of `narwhal-serve`, of `narwhal-witness` and of `narwhal fleet`.
 
 ## Engine key
 
-The engine key is the API key that the engines require on their own HTTP APIs. When the router fleet file names a variable in `engine.engine_api_key_env`, the router reads the key from that variable and sends it to the engines as a bearer token. Each target supplies the key in its own way:
+The engine key is the API key that the engines require on their own HTTP APIs. When the router fleet file sets a variable in `engine.engine_api_key_env`, the router reads the key from that variable and sends it to the engines as a bearer token. Each target supplies the key in its own way:
 
 - **SSH**: `engineKey` in the secrets file. The key is optional.
-- **Kubernetes**: The Secret that `spec.engines.apiKeySecret` names. Without that field, the controller generates a Secret that the fleet owns.
-- **Router run by hand**: The variable that `engine.engine_api_key_env` names. The key is optional.
+- **Kubernetes**: The Secret in `spec.engines.apiKeySecret`. Without that field, the controller generates a Secret that the fleet owns.
+- **Router run by hand**: The variable in `engine.engine_api_key_env`. The key is optional.
 
 ### Process check
 
@@ -57,11 +57,11 @@ The fleet's `engine_contract` decides how the router trusts an engine:
 
 In an attested fleet, the router checks each new TCP connection that carries the key. It reads the engine's process start time, from the engine or from its attestation sidecar, and compares it with the trusted value. When the value differs or cannot be read, the router closes the connection before any request leaves, withdraws its trust in the engine and excludes the engine from placement. A failed connection to an engine has the same effect. The engine receives the key again after it passes attestation. To an engine that it does not trust, the router sends requests without the key.
 
-`narwhal-check` and `narwhal-profile` also hold the engine key. They trust the first process start time that they read from each configured engine, and they refuse a later connection to an engine whose process changed.
+`narwhal-check` and `narwhal-profile` also use the engine key. They trust the first process start time that they read from each configured engine, and they refuse a later connection to an engine whose process changed.
 
 ## Secrets file
 
-An SSH fleet keeps its credentials in the file that `spec.ssh.secretsFile` names, outside the fleet file. `narwhal deploy init` writes it with mode 0600. `narwhal deploy` refuses a secrets file that is not a regular file, that belongs to another user, or that has any group or other permission. For its keys, see [SSH target](../reference/configuration/ssh.md).
+An SSH fleet keeps its credentials in the `spec.ssh.secretsFile` file, outside the fleet file. `narwhal deploy init` writes it with mode 0600. `narwhal deploy` refuses a secrets file that is not a regular file, that belongs to another user, or that has any group or other permission. For its keys, see [SSH target](../reference/configuration/ssh.md).
 
 A local fleet keeps its control token in a `router-token` file, which it also creates with mode 0600. Both writes refuse a path that already exists, a symbolic link included.
 
@@ -83,7 +83,7 @@ The Helm chart installs a `ValidatingAdmissionPolicy` that is bound to the fleet
 - **Host access**: No container is privileged, and no pod shares the host's process or IPC namespace or binds a host port. Only the controller's engine pods and its fabric and transfer-measure gate Jobs use the host network or add a capability. Every container except an AMD GPU engine runs a confined seccomp profile, no pod runs without an AppArmor profile or with an SELinux type outside the container types, no container unmasks `/proc`, and a pod sets only the sysctls of the Pod Security baseline level. A pod's RuntimeClass must be one that the chart value `runtimeClassNames` lists.
 - **Images**: Every image is named by registry digest. Only the controller and the chart's installer change an image of the controller's pod or of a pod that the controller made, and no one adds an ephemeral container to such a pod.
 - **Model volume**: The model volume uses a source that the chart value `modelVolumeSources` lists. Every container except the controller's model-fetch gate mounts it read-only.
-- **State and identity**: Only the controller's Deployment runs as the controller's ServiceAccount, and only its router StatefulSet runs as the routers' ServiceAccount. Only the controller's Deployment and its gate Jobs mount the state claim. Only the controller sets the annotation that marks an engine pod's launch as checked and the annotation that names its attestation port.
+- **State and identity**: Only the controller's Deployment runs as the controller's ServiceAccount, and only its router StatefulSet runs as the routers' ServiceAccount. Only the controller's Deployment and its gate Jobs mount the state claim. Only the controller sets the annotation that marks an engine pod's launch as checked and the annotation with its attestation port.
 
 A second policy limits the Secrets that the controller creates to the ones it generates, Opaque, immutable and owned by the NarwhalFleet. The controller generates no Secret until that policy and its denying binding exist.
 

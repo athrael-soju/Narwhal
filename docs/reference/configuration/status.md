@@ -24,7 +24,7 @@ fleet   true      True    router-start   2/2       <age>
 | Engines | string | `.status.engines` |
 | Age | date | `.metadata.creationTimestamp` |
 
-The `Ready` column holds only the status of the condition. The reason and message of each condition are in `status.conditions`, which `kubectl describe narwhalfleet fleet` prints. [Conditions](#conditions) lists the types and [Reasons](#reasons) the reasons of each.
+The `Ready` column shows only the status of the condition. The reason and message of each condition are in `status.conditions`, which `kubectl describe narwhalfleet fleet` prints. [Conditions](#conditions) lists the types and [Reasons](#reasons) the reasons of each.
 
 ## Fields
 
@@ -42,7 +42,7 @@ What the controller observed. Per-instance detail stays in the run record.
 | `conditions[].message` | Text, at most 32768 characters | What the reason means for this fleet. Required. |
 | `serving` | `true` or `false` | The routers serve through HAProxy. |
 | `stage` | Text, at most 63 characters | The stage the latest pass runs or stopped at, or `stopped` once `spec.stopped` took effect. |
-| `engines` | `CHECKED/TOTAL` | Engines checked, of those the fleet names. |
+| `engines` | `CHECKED/TOTAL` | Engines checked, of those in the fleet. |
 | `stages` | Object | Each stage's instances. |
 | `stages.<stage>` | Object | One stage's instances. |
 | `stages.<stage>.passed` | 0 to 1000000 | Instances that passed. |
@@ -59,7 +59,7 @@ What the controller observed. Per-instance detail stays in the run record.
 | `exports[].sha256` | 64 lower-case hex digits | The SHA-256 of the pod's log. |
 | `exports[].size` | 0 or greater | The size of the pod's log in bytes. |
 | `exports[].error` | Text, at most 1024 characters | Why the export failed. |
-| `fleetRequests` | List of up to 4, unique by `nonce` | The controller's answers to the latest narwhal-inference.com/fleet-request values. |
+| `fleetRequests` | List of up to 4, unique by `nonce` | The controller's responses to the latest narwhal-inference.com/fleet-request values. |
 | `fleetRequests[].nonce` | 32 lower-case hex digits | The request's nonce. Required. |
 | `fleetRequests[].verb` | `status`, `drain`, `readmit` or `reset` | The request's verb. |
 | `fleetRequests[].job` | Text, at most 63 characters | The router-check Job's name. |
@@ -73,7 +73,7 @@ What the controller observed. Per-instance detail stays in the run record.
 
 | Type | Meaning |
 | --- | --- |
-| `Ready` | Every stage up to `spec.until` passed in the latest pass, and the routers hold no engine out of placement. |
+| `Ready` | Every stage up to `spec.until` passed in the latest pass, and the routers keep no engine out of placement. |
 | `Reconciling` | A pass runs or retries, or a node with engines is not Ready. |
 | `Stalled` | The controller waits for an edit of the fleet, and the message says what to change. |
 | `Stopped` | `spec.stopped` took effect: the routers, HAProxy, engines and Jobs are deleted, and the volumes stay. |
@@ -87,12 +87,12 @@ What the controller observed. Per-instance detail stays in the run record.
 | Condition | Reason | Meaning |
 | --- | --- | --- |
 | `Ready` | `Passed` | Every stage up to `status.stage` passed. |
-| `Ready` | `EnginesHeld` | Every stage passed, and the routers hold engines out of placement. The message names them. |
+| `Ready` | `EnginesHeld` | Every stage passed, and the routers keep engines out of placement. The message lists them. |
 | `Ready` | `EngineNodeNotReady` | A node with engines is not Ready. |
 | `Ready` | `EnginesStopped` | A stage failed and left the engines stopped. |
-| `Ready` | `Stalled` | The pass stalled; `Stalled` gives the reason. |
-| `Ready` | `Running` | A pass runs the stage that the message names. |
-| `Ready` | `Retrying` | The pass retries; the message gives the cause. |
+| `Ready` | `Stalled` | The pass stalled; `Stalled` has the reason. |
+| `Ready` | `Running` | A pass runs the stage in the message. |
+| `Ready` | `Retrying` | The pass retries; the message has the cause. |
 | `Ready` | `Stopping` | The fleet stops. |
 | `Ready` | `Stopped` | `spec.stopped` is true. |
 | `Reconciling` | `Running` | A pass runs. |
@@ -103,12 +103,12 @@ What the controller observed. Per-instance detail stays in the run record.
 | `Reconciling` | `Stalled` | The fleet waits for an edit. |
 | `Reconciling` | `Stopped` | The fleet is stopped. |
 | `Stalled` | `NameRefused` | The fleet is not named `fleet`. |
-| `Stalled` | `SchemaStale` | The installed CRD does not hold the controller's schema. Apply the CRD of the release's chart with `kubectl apply --server-side`. |
+| `Stalled` | `SchemaStale` | The installed CRD does not have the controller's schema. Apply the CRD of the release's chart with `kubectl apply --server-side`. |
 | `Stalled` | `AdmissionPolicyMissing` | An admission policy of the chart, or its binding that denies, is missing. |
 | `Stalled` | `InputRefused` | An input of the fleet is refused. The message lists each. |
 | `Stalled` | `RouterStorageImmutable` | The edit changes `spec.routers` storage that the router StatefulSet cannot change. |
-| `Stalled` | `SecretNotOwned` | A Secret that the controller generates exists and the fleet does not own it, or it holds no usable key. |
-| `Stalled` | `StageFailed` | A stage failed. The message gives the failure. |
+| `Stalled` | `SecretNotOwned` | A Secret the controller generates exists and the fleet does not own it, or it has no usable key. |
+| `Stalled` | `StageFailed` | A stage failed. The message describes the failure. |
 | `Stalled` | `Reconciling` | No stall: a pass runs. |
 | `Stalled` | `Ready` | No stall: every stage passed. |
 | `Stalled` | `Stopped` | No stall: the fleet is stopped. |
@@ -116,9 +116,9 @@ What the controller observed. Per-instance detail stays in the run record.
 | `Stopped` | `Stopping` | `spec.stopped` is true and the fleet stops. |
 | `Stopped` | `Running` | `spec.stopped` is false. |
 | `EngineNodesReady` | `NodesReady` | Every engine node is Ready. |
-| `EngineNodesReady` | `NodeNotReady` | A node is not Ready. The message names its engines and how many stay on Ready nodes. |
+| `EngineNodesReady` | `NodeNotReady` | A node is not Ready. The message lists its engines and how many stay on Ready nodes. |
 | `stage.narwhal-inference.com/<stage>` | `Passed` | Every instance passed. |
-| `stage.narwhal-inference.com/<stage>` | `Reused` | Every instance passed with evidence reused from an earlier run, which the message names. |
+| `stage.narwhal-inference.com/<stage>` | `Reused` | Every instance passed with evidence reused from an earlier run, which the message identifies. |
 | `stage.narwhal-inference.com/<stage>` | `Running` | An instance runs. |
 | `stage.narwhal-inference.com/<stage>` | `Failed` | An instance failed. |
 | `stage.narwhal-inference.com/<stage>` | `Timeout` | An instance ran past its timeout. |

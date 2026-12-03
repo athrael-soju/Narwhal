@@ -4,7 +4,7 @@ description: The mechanisms of the router, the engines and the deployment comman
 
 # Concepts
 
-Follow one completion request through the router, then one engine through its time in a fleet. Each step names the page that explains its mechanism. For exact settings, routes, fields and metrics, see [Reference](../reference/index.md).
+Follow one completion request through the router, then one engine through its time in a fleet. Each step links to the page that explains its mechanism. For exact settings, routes, fields and metrics, see [Reference](../reference/index.md).
 
 ## One request and one engine
 
@@ -13,7 +13,7 @@ A completion request meets the mechanisms in this order:
 | Step | Mechanism |
 | --- | --- |
 | The ingress counts the request against the in-flight limit and rejects it while the router is saturated. | Admission |
-| The router records the prompt length and the requested output as demand, then gives the request an admission seat or queues it. | Role control, admission |
+| The router records the prompt length and the requested output as demand, then admits the request or queues it. | Role control, admission |
 | The router tokenizes the prompt and counts the leading prefix blocks that each engine caches. | Prefix residency |
 | The scheduler prices the prefill engines and picks one. In `predictive` mode, the router refuses a request that would miss its time to first token or find no decode slot. | Placement, admission |
 | The prefill engine fills the KV cache, the scheduler picks a decode engine, and the decode engine takes the cache through the KV connector. | Placement, KV handoff |
@@ -73,7 +73,7 @@ These pages cover the mechanisms that act on a request.
 
 ## Fleet and deployment
 
-These pages cover the engines in service, the router pair and the checks that a deployment runs before a fleet serves.
+These pages cover the engines in service, the router pair and the checks a deployment runs before a fleet serves.
 
 <div class="grid cards" markdown>
 

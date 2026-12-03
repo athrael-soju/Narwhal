@@ -45,7 +45,7 @@ narwhal-serve [-h] [--version] --fleet FLEET [--host HOST] [--port PORT]
 | `--first-start-primary` | flag | | Start as the primary when the lease is absent or has never been held, or when a file or witness lease has no holder or expired more than `--standby-max-handoff-age` seconds ago. Start as the standby of `--standby-of` otherwise. |
 | `--standby-probe-interval` | float | 0.25 | Seconds between the standby's probes of the primary. Positive. |
 | `--standby-takeover-after` | integer | 4 | Consecutive failed probes before the standby attempts a takeover. At least 1. |
-| `--standby-max-handoff-age` | float | `30.0` | Oldest handoff state in seconds that the standby takes over with. Positive. |
+| `--standby-max-handoff-age` | float | `30.0` | Maximum age in seconds of the handoff state the standby takes over with. Positive. |
 | `--lease-path` | string | | Lease file on storage that the primary and the standby share. |
 | `--lease-witness` | string | | Marker file on the storage of `--lease-path`. The router reads and writes the lease only while the file exists. |
 | `--kubernetes-lease` | string | | Name of the coordination.k8s.io Lease that elects the primary. The router reaches it in the namespace of its pod with the ServiceAccount of the pod. Excludes `--lease-path` and `--lease-url`. |

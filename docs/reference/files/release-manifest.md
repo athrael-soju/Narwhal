@@ -4,7 +4,7 @@ description: Every field of the narwhal.release-manifest file, its validation ru
 
 # Release manifest
 
-A release manifest pins the container images and the Helm chart of one Narwhal release by digest. `narwhal deploy` reads it to pull and check the images of a fleet. This page lists its fields and the checks that a reader applies. For the steps, see [Verifying a release](../../deploy/release.md).
+A release manifest pins the container images and the Helm chart of one Narwhal release by digest. `narwhal deploy` reads it to pull and check the images of a fleet. For the steps, see [Verifying a release](../../deploy/release.md).
 
 | | |
 | --- | --- |
@@ -14,7 +14,7 @@ A release manifest pins the container images and the Helm chart of one Narwhal r
 | Published at | `https://github.com/athrael-soju/Narwhal/releases/download/v<version>/` |
 | Size limit | 1 MiB for the manifest and for the bundle |
 
-`narwhal deploy plan` and `narwhal deploy run` read the manifest from the GitHub release of `spec.release.version` over HTTPS, or from the file that `--release-manifest` names. The download refuses a redirect to a URL that is not HTTPS. On Kubernetes, the controller reads the manifest from the chart value `releaseManifest`.
+`narwhal deploy plan` and `narwhal deploy run` read the manifest from the GitHub release of `spec.release.version` over HTTPS, or from the `--release-manifest` file. The download refuses a redirect to a URL that is not HTTPS. On Kubernetes, the controller reads the manifest from the chart value `releaseManifest`.
 
 ## From a digest to its checks
 
@@ -51,11 +51,11 @@ The first two rows establish that the manifest is the one the release published.
 | `version` | yes | string | Release version, `MAJOR.MINOR.PATCH`. |
 | `images` | yes | object | The six images of the release, by name. |
 | `engines` | no | object | Tested engine image of each backend, by backend name. |
-| `charts` | yes | object | Charts of the release, by name. It holds the one name `narwhal`. |
+| `charts` | yes | object | Charts of the release, by name. Its only name is `narwhal`. |
 
 A reader rejects any other top-level field.
 
-`images` holds exactly these names:
+`images` has exactly these names:
 
 | Name | Image |
 | --- | --- |
@@ -66,7 +66,7 @@ A reader rejects any other top-level field.
 | `grafana` | Grafana. |
 | `grafana-image-renderer` | Grafana image renderer. |
 
-Each entry of `images` and `engines` holds these fields and no other:
+Each entry of `images` and `engines` has these fields and no other:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -76,11 +76,11 @@ Each entry of `images` and `engines` holds these fields and no other:
 | `platforms.<platform>.manifest` | string | `sha256:` digest of the image manifest of that platform. |
 | `platforms.<platform>.image_id` | string | `sha256:` image ID of that platform. |
 
-A host holds a pinned image when the ID of its local image equals `digest` or the `image_id` of the host's platform.
+A host has a pinned image when the ID of its local image equals `digest` or the `image_id` of the host's platform.
 
 A key of `engines` is a backend name: a lower case letter followed by up to 62 lower case letters, digits or hyphens.
 
-Each entry of `charts` holds these fields and no other:
+Each entry of `charts` has these fields and no other:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -97,7 +97,7 @@ A NarwhalFleet pins a manifest in `spec.release`. See [NarwhalFleet](../configur
 4. `version` equals `spec.release.version`.
 5. The signature verifies. `plan` and `run` check the signature for the SSH target only.
 
-When `spec.release` is unset and the command line names a manifest, the command stops and prints the `version` and `manifestSha256` to set.
+When `spec.release` is unset and the command line passes a manifest, the command stops and prints the `version` and `manifestSha256` to set.
 
 `narwhal deploy init` for the SSH target reads the manifest of `--release`, or of the installed Narwhal version, and stops when the `version` of the manifest differs from the installed version. It checks the signature and writes `spec.release` to the fleet file.
 

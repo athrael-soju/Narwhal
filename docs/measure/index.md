@@ -6,7 +6,7 @@ description: The measurements of a deployment, the stage that runs each and the 
 
 ## Measurements and their stages
 
-On SSH hosts and on Kubernetes, `narwhal deploy run` takes these measurements in this order, each in a stage of its own. The third column names the command that repeats a measurement outside a deployment:
+On SSH hosts and on Kubernetes, `narwhal deploy run` takes these measurements in this order, each in a stage of its own. The third column lists the command that repeats a measurement outside a deployment:
 
 | Stage | Measurement | Standalone command | Guide |
 | --- | --- | --- | --- |
@@ -22,7 +22,7 @@ On SSH hosts and on Kubernetes, `narwhal deploy run` takes these measurements in
 
 The stage graph of a local fleet has the `profile` stage and none of the other stages in the table. For the stage order and the facts that rerun a stage, see [Deployment stages](../reference/stages.md).
 
-`--until` stops a run after the stage that it names. This command runs an SSH deployment up to the profiles and leaves calibration and preflight for a later run:
+`--until` stops a run after the given stage. This command runs an SSH deployment up to the profiles and leaves calibration and preflight for a later run:
 
 ```bash
 narwhal deploy run --until profile

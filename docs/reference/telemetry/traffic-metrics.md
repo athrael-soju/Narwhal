@@ -47,14 +47,14 @@ One request can take more than one prefill attempt. These metrics count the HTTP
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
-| `narwhal_http_retained` | gauge | | Completion requests holding body, queue or response capacity. |
+| `narwhal_http_retained` | gauge | | Completion requests that use body, queue or response capacity. |
 | `narwhal_http_retained_limit` | gauge | | Maximum retained completion HTTP requests. |
 | `narwhal_http_retained_high_water` | gauge | | Largest number of retained completion HTTP requests. |
-| `narwhal_admission_inflight` | gauge | | Requests holding an admission seat. |
+| `narwhal_admission_inflight` | gauge | | Requests with an admission seat. |
 | `narwhal_admission_inflight_limit` | gauge | | Router in-flight limit: --max-concurrent, else serving.max_connections. |
 | `narwhal_router_loop_lag_seconds` | gauge | | Latest router event-loop wake-up lateness. |
 | `narwhal_request_sizing_delay_seconds` | gauge | | Median request sizing delay over the trailing window. |
-| `narwhal_saturation_threshold_seconds` | gauge | | Loop lag or sizing delay at which ingress answers a saturation 429. |
+| `narwhal_saturation_threshold_seconds` | gauge | | Loop lag or sizing delay at which ingress returns a saturation 429. |
 | `narwhal_admission_info` | gauge | `mode` | Admission mode set by serving.admission. |
 | `narwhal_admission_margin` | gauge | | Fraction serving.admission_margin adds to the TTFT budget. |
 | `narwhal_queued` | gauge | | Bounded request queue occupancy or capacity. |
@@ -63,11 +63,16 @@ One request can take more than one prefill attempt. These metrics count the HTTP
 | `narwhal_waiting_prefill` | gauge | | Bounded request queue occupancy or capacity. |
 | `narwhal_waiting_decode` | gauge | | Bounded request queue occupancy or capacity. |
 | `narwhal_engine_seats` | gauge | `iid`, `phase` | Engine seats by phase; 0 means no seat limit. |
+| `narwhal_seat_seconds` | histogram | `slo` | How long an admission seat was held. |
+| `narwhal_queue_wait_seconds` | histogram | `stage`, `slo` | Wait per original request at each stage it reached: admission, prefill or decode seat. |
+
+## Placement and KV handoff
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
 | `narwhal_kv_lease_seconds` | gauge | `iid` | Producer KV lease from the engine's attestation. |
 | `narwhal_handoff_bound_seconds` | gauge | `iid` | Time after prefill completion by which decode must reach its engine. |
 | `narwhal_unserved_total` | counter | | Phase placements with no SLO-eligible candidate. |
-| `narwhal_seat_seconds` | histogram | `slo` | How long an admission seat was held. |
-| `narwhal_queue_wait_seconds` | histogram | `stage`, `slo` | Wait per original request at each stage it reached: admission, prefill or decode seat. |
 
 ## SLO, latency and contract version
 
@@ -76,7 +81,7 @@ One request can take more than one prefill attempt. These metrics count the HTTP
 | `narwhal_contract_info` | gauge | `contract`, `version` | Machine-readable Narwhal metrics contract version. |
 | `narwhal_attainment_evidence_covered_seconds` | gauge | | Observed SLO outcome span, oldest bucket to now, capped at the retained span. |
 | `narwhal_attainment_evidence_outcomes` | gauge | | Completed-request outcomes currently held as SLO outcome diagnostics. |
-| `narwhal_attainment_evidence_buckets` | gauge | | Time buckets currently holding SLO outcome diagnostics. |
+| `narwhal_attainment_evidence_buckets` | gauge | | Time buckets that currently have SLO outcome diagnostics. |
 | `narwhal_attainment_evidence_pruned_total` | counter | `kind` | Attainment evidence dropped after aging beyond the retained span. |
 | `narwhal_slo_seconds` | gauge | `metric`, `slo`, `origin` | Service-level latency budget in seconds, configured or derived as origin says. |
 | `narwhal_ttft_seconds` | histogram | `slo` | Router arrival to prefill completion. |

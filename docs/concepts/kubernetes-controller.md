@@ -4,7 +4,7 @@ description: Reconcile passes, gate Jobs, controller fencing, fleet requests, ex
 
 # Kubernetes controller
 
-When a NarwhalFleet changes, the controller runs a reconcile pass on it, runs the checks of each stage that is due as gate Jobs and records the progress and the outcome in the `status` of the fleet. For the steps of a deployment, see [Deploying to Kubernetes](../deploy/kubernetes.md). For the status that the controller writes, see [NarwhalFleet status](../reference/configuration/status.md).
+When a NarwhalFleet changes, the controller runs a reconcile pass on it, runs the checks of each stage that is due as gate Jobs and records the progress and the outcome in the `status` of the fleet. For the steps of a deployment, see [Deploying to Kubernetes](../deploy/kubernetes.md). For the status the controller writes, see [NarwhalFleet status](../reference/configuration/status.md).
 
 The controller is one pod that the chart installs with `replicas: 1` and the `Recreate` strategy. It reconciles the NarwhalFleet of its own namespace by running the Kubernetes [stage graph](deployment-stages.md), the same mechanism that `narwhal deploy run` uses on the other targets. It keeps the run directory of the fleet on the state volume and reports through the `status` of the fleet.
 
@@ -39,10 +39,10 @@ One worker runs one pass at a time. A pass makes these decisions in order:
 
 The deploy checks of step 2 refuse a fleet in these cases:
 
-- The fleet has another name than the one name that a namespace may hold.
-- The installed CRD does not hold the schema of this controller.
+- The fleet is not named `fleet`, the only name a namespace allows.
+- The installed CRD does not have this controller's schema.
 - The admission policy of the chart or its binding is missing, or the binding does not deny.
-- An input of the fleet is invalid, or `spec.engines.resources.runtimeClassName` names a RuntimeClass that the chart values do not allow.
+- An input of the fleet is invalid, or `spec.engines.resources.runtimeClassName` is a RuntimeClass the chart values do not allow.
 - `spec.routers` changes the storage of the existing router StatefulSet.
 
 A pass ends in one of these outcomes:
@@ -63,7 +63,7 @@ When the fleet is edited while a pass runs, the controller compares the input di
 
 ### Engine nodes
 
-At the start of each pass, the controller reads the node of every engine and the engines that the lease holder among the routers holds out of placement. A fleet that passed every stage is not Ready while an engine node is not Ready or while the routers hold an engine out. The controller logs each engine node that is lost and each that returns.
+At the start of each pass, the controller reads the node of every engine and the engines that the lease-holding router keeps out of placement. A fleet that passed every stage is not Ready while an engine node is not Ready or while the routers keep an engine out. The controller logs each engine node that is lost and each that returns.
 
 ## Gate Jobs
 
@@ -76,7 +76,7 @@ A stage of the Kubernetes graph runs each of its checks in the cluster as a Job,
 - **Retries**: A Job does not retry a gate that fails (`backoffLimit: 0`). Kubernetes replaces a pod that a disruption ended, and the Job goes on.
 - **Name**: The name of a Job is its gate kind and a hash of the fleet UID, stage, instance, attempt and index, so a later attempt never reuses a name.
 
-The controller records the name and UID of each Job that an attempt creates. A new controller pod finds these Jobs in the run record and adopts those that are still live, so a long gate survives a controller restart. The controller adopts only a Job whose UID matches the record and whose specification digest matches the Job that it would create. It deletes a Job of the fleet with another specification, or one that no attempt recorded, and creates the gate again. A Job of the fleet whose UID differs from the record ends the attempt, and the next attempt deletes it. The controller deletes no Job that the fleet does not own: the stage fails and names the Job to remove.
+The controller records the name and UID of each Job that an attempt creates. A new controller pod finds these Jobs in the run record and adopts those that are still live, so a long gate survives a controller restart. The controller adopts only a Job whose UID matches the record and whose specification digest matches the Job that it would create. It deletes a Job of the fleet with another specification, or one that no attempt recorded, and creates the gate again. A Job of the fleet whose UID differs from the record ends the attempt, and the next attempt deletes it. The controller deletes no Job that the fleet does not own: the stage fails and reports the Job to remove.
 
 A gate fails its stage when its Job fails or exceeds the time limit. When the Job of a gate failed and a disruption ended its pod, or the node of the gate is not Ready, the pass is interrupted and a later pass runs the gate again. The controller deletes the Jobs of an attempt that passed.
 
@@ -97,7 +97,7 @@ When a pass shows no progress for 600 seconds, the controller stops renewing the
 
 ## Fleet requests and exports
 
-`narwhal fleet` and the export commands on the workstation write a request as an annotation on the NarwhalFleet, and the controller writes the answer to the `status` of the fleet. Each request carries a nonce that names its answer.
+`narwhal fleet` and the export commands on the workstation write a request as an annotation on the NarwhalFleet, and the controller writes the response to the fleet's `status`. Each request carries a nonce that identifies its response.
 
 For a fleet request, the controller runs a `router-check` Job that sends the `status`, `drain`, `readmit` or `reset` to the routers, and writes the result to `status.fleetRequests`. The controller appends each `drain`, `readmit` and `reset` to the action log in the run directory. For the commands, see [Draining and readmitting engines](../operate/drain.md).
 
@@ -107,18 +107,18 @@ Both kinds of request share these rules:
 
 - One request of a kind runs at a time. The controller refuses a second fleet request with `a fleet request is running; retry` and a second export with `an export is running; retry`.
 - The controller starts at most one request of a kind for a fleet every 5 seconds.
-- `status` keeps the last 4 answers of each kind.
+- `status` keeps the last 4 responses of each kind.
 - A fleet without a run record refuses both.
 
-When the controller restarts while a `drain`, `readmit` or `reset` runs, it answers the request with an error that says the outcome is unknown. Check with `narwhal fleet status` before you repeat the request.
+When the controller restarts while a `drain`, `readmit` or `reset` runs, it responds with an error that says the outcome is unknown. Check with `narwhal fleet status` before you repeat the request.
 
 ## State volume
 
-The controller mounts the claim that the chart value `state.claimName` names at `/narwhal-state`, or the claim of `directEngines.stateClaim` when `directEngines` is set. The volume holds what outlives a controller pod:
+The controller mounts the claim in the chart value `state.claimName` at `/narwhal-state`, or the claim of `directEngines.stateClaim` when `directEngines` is set. The volume stores what outlives a controller pod:
 
 - **`runs/<namespace>/<fleet UID>`**: The run directory of a fleet, with its run record and the evidence of every stage attempt. The directory is named by the UID, so a fleet that is deleted and created again starts a new run directory.
 - **`deploy/<run ID>`**: The work tree of a run.
 
-A pass reads the run record to decide which stages still hold, so a restarted controller resumes the run. A pass keeps the run directory of the fleet, the directory that `spec.reuseFrom` names and the newest `spec.retainRuns` minus one directories of earlier fleets. It deletes the older ones with their work trees. `status.previousRuns` lists the UIDs that a new fleet can name in `spec.reuseFrom`. For reuse, see [Rerunning a deployment](../deploy/rerun.md).
+A pass reads the run record to decide which stages still hold, so a restarted controller resumes the run. A pass keeps the fleet's run directory, the directory in `spec.reuseFrom` and the newest `spec.retainRuns` minus one directories of earlier fleets. It deletes the older ones with their work trees. `status.previousRuns` lists the UIDs that a new fleet can name in `spec.reuseFrom`. For reuse, see [Rerunning a deployment](../deploy/rerun.md).
 
 At startup the controller reads its mount table for the NFS export behind the state volume and refuses a model volume that reaches the same export. For the state claim and the model volume policy, see [Helm chart installation](../deploy/helm-chart.md) and [Helm chart values](../reference/configuration/helm-values.md).

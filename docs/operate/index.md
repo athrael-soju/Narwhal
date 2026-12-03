@@ -6,15 +6,15 @@ hide:
 
 # Operate
 
-This section covers a fleet that already serves on SSH hosts or on Kubernetes. To bring a fleet up, see [Deploy](../deploy/index.md). To find the cause of a failure, see [Troubleshooting](../troubleshooting/index.md).
+These guides are for a fleet that already serves on SSH hosts or on Kubernetes. To bring a fleet up, see [Deploy](../deploy/index.md). To find the cause of a failure, see [Troubleshooting](../troubleshooting/index.md).
 
 ## Commands and routes
 
-`narwhal fleet` sends each request to the router that controls the fleet. On SSH hosts, it reaches each router that the fleet file names through an SSH forward and reads the control token from the secrets file. On Kubernetes, the fleet controller runs the request in a Job. For the options, see [`narwhal fleet`](../reference/cli/fleet.md).
+`narwhal fleet` sends each request to the router that controls the fleet. On SSH hosts, it reaches each router in the fleet file through an SSH forward and reads the control token from the secrets file. On Kubernetes, the fleet controller runs the request in a Job. For the options, see [`narwhal fleet`](../reference/cli/fleet.md).
 
 The three tasks with a route have no command. Send the request to the router that controls the fleet, with the control token as a bearer token.
 
-Check state. These commands change nothing:
+Check state. These commands leave the fleet as it is:
 
 | Task | Command | The fleet needs |
 | --- | --- | --- |
@@ -44,7 +44,7 @@ Restart, upgrade and collect:
 | Restart engines, start a stopped router, upgrade | `narwhal deploy run` | The run directory of `narwhal deploy run` |
 | Collect a diagnostic bundle | `narwhal diagnostics collect` | A router that the workstation reaches |
 
-`narwhal fleet drain` and `narwhal fleet readmit` name engines one at a time. The router holds one engine out of service at a time, so a `drain` that names several engines stops at the second one.
+`narwhal fleet drain` and `narwhal fleet readmit` name engines one at a time. The router takes one engine out of service at a time, so a `drain` of several engines stops at the second one.
 
 On Kubernetes, the workstation needs write access to the NarwhalFleet, as in [Helm chart installation](../deploy/helm-chart.md#grant-write-access-to-the-fleet). `narwhal fleet watch` and `drain --wait` work on SSH hosts only.
 

@@ -19,7 +19,7 @@ Each `narwhal deploy` procedure takes a fleet from nothing to serving and back d
 
 ## Guides
 
-The other guides cover a deployed fleet and the release that it runs:
+The other guides cover a deployed fleet and its release:
 
 <div class="grid cards" markdown>
 

@@ -9,7 +9,7 @@ The setting `recovery.engine_restart_policy` of the fleet selects the procedure:
 | Policy | Procedure | Effect on serving |
 | --- | --- | --- |
 | `individual`, the default | [Restart one engine](#restart-one-engine) | The other engines serve while one engine restarts. |
-| `whole_wave` | [Restart every engine as one wave](#restart-every-engine-as-one-wave) | The router holds the fleet until every engine restarts and passes its checks as one set. |
+| `whole_wave` | [Restart every engine as one wave](#restart-every-engine-as-one-wave) | The router blocks the fleet until every engine restarts and passes its checks as one set. |
 
 In both procedures, the router checks each new engine process before it places requests on it. For an engine that stopped without a drain, see [Recover an engine that stopped by itself](#recover-an-engine-that-stopped-by-itself).
 
@@ -18,7 +18,7 @@ See [Engine recovery](../reference/configuration/recovery.md) for the setting, a
 ## Prerequisites
 
 - Know the engine IDs and the router that holds the lease from `narwhal fleet status`. See [Checking fleet state](state.md).
-- Run the commands from the directory that holds the fleet file, or add `--fleet FILE`.
+- Run the commands from the directory that contains the fleet file, or add `--fleet FILE`.
 - On Kubernetes, add `--target kubernetes` to each `narwhal fleet` command and leave out `--wait`.
 
 ## Restart one engine
@@ -67,24 +67,24 @@ narwhal fleet status
 
 ## Recover an engine that stopped by itself
 
-Under the `individual` policy, the router ejects an engine whose health or process identity check fails, and the other engines take its work. Once the engine answers `/health` again and its attestation sidecar answers, the router runs the readmission checks by itself and returns the engine to placement.
+Under the `individual` policy, the router ejects an engine whose health or process identity check fails, and the other engines take its work. Once the engine responds on `/health` again and its attestation sidecar responds, the router runs the readmission checks by itself and returns the engine to placement.
 
 When the checks fail, the router leaves the engine `blocked` and tries again after 5, 10, 20, 40 and then every 60 seconds. `narwhal fleet status` shows the engine with the failed check.
 
 When the engine process is gone, start it again as in [Restart the engine on SSH hosts](#restart-the-engine-on-ssh-hosts) or [Restart the engine on Kubernetes](#restart-the-engine-on-kubernetes).
 
-When `status` reports that the engine needs a relaunch, the KV transfers of its peers to its process fail, as after a long freeze. The engine answers its health check, so stop its container or delete its pod, and restart it as above.
+When `status` reports that the engine needs a relaunch, the KV transfers of its peers to its process fail, as after a long freeze. The engine passes its health check, so stop its container or delete its pod, and restart it as above.
 
 ## Restart every engine as one wave
 
 Under the `whole_wave` policy, the router changes engines only as one wave. A wave starts in one of two ways:
 
 - The operator requests a whole-wave drain.
-- The router ejects an engine, or finds that an engine process changed. It then takes every engine out of placement, holds each `blocked`, and reports `whole-wave restart required: <reason>` in the `/ready` reason.
+- The router ejects an engine, or finds that an engine process changed. It then takes every engine out of placement, marks each `blocked`, and reports `whole-wave restart required: <reason>` in the `/ready` reason.
 
 Under either policy, a router that refuses its saved handoff at a resume also requires a wave. See [Recovering a router](routers.md#check-the-resumed-router).
 
-While a wave is active, `/health` reports `maintenance`, `/ready` returns HTTP 503, and the router answers completion requests with HTTP 503. Close the ingress of the fleet first when clients must not see these errors.
+While a wave is active, `/health` reports `maintenance`, `/ready` returns HTTP 503, and the router returns HTTP 503 for completion requests. Close the ingress of the fleet first when clients must not see these errors.
 
 ### Request the wave drain
 
@@ -115,7 +115,7 @@ curl -s http://127.0.0.1:18000/narwhal/lifecycle
 
 On SSH hosts, stop the container of every engine with `docker stop`, then run `narwhal deploy run`. `run` starts the engines and asks the router to readmit the wave.
 
-For engines under a site supervisor, stop every engine process tree through the supervisor, and check that only the intended processes hold accelerator memory. Launch every engine from the same immutable image, and start a new attestation sidecar for each engine.
+For engines under a site supervisor, stop every engine process tree through the supervisor, and check that only the intended processes use accelerator memory. Launch every engine from the same immutable image, and start a new attestation sidecar for each engine.
 
 ### Readmit the wave
 

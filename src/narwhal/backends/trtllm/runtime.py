@@ -123,9 +123,7 @@ def build_parser() -> argparse.ArgumentParser:
         "the block reuse setting, as JSON after NARWHAL_IMAGE_RUNTIME=."
     )
     check = sub.add_parser("_check", help=description, description=description)
-    check.add_argument(
-        "expected", help="JSON object of the package versions that the image must hold"
-    )
+    check.add_argument("expected", help="JSON object of the package versions the image must have")
     check.add_argument("arguments", help="JSON list of the server arguments of the launch")
     return parser
 

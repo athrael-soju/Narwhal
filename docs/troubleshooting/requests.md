@@ -24,7 +24,7 @@ The router reports each outcome in three places:
 - **The metrics**: One counter for each outcome, with the reason as a label. See [Traffic metrics](../reference/telemetry/traffic-metrics.md).
 - **The journal**: One row for each request, with the reason, the `admission_price` and the `attempt_failures` of the request. See [Request journal](../reference/files/journal.md).
 
-For the names of the serving settings in a NarwhalFleet and in a router fleet file, see [Serving](../reference/configuration/serving.md).
+For the serving setting names in a NarwhalFleet and in a router fleet file, see [Serving](../reference/configuration/serving.md).
 
 ## HTTP 429 with a projected TTFT
 
@@ -48,7 +48,7 @@ When no prefill engine is live, the `queue` and `prompt` messages end with `Aggr
 
 The response is HTTP 429 with the error type `server_overloaded_error` and the message `router in-flight limit reached`. `narwhal_rejected_total{reason="inflight_limit"}` rises, and the `NarwhalRejectedRising` alert fires when rejections pass 1% of offered requests over 5 minutes.
 
-The router holds at most its in-flight limit plus `serving.queue_capacity` completion requests at once. The in-flight limit is `--max-concurrent` of `narwhal-serve`, and `serving.max_connections` by default. `narwhal_http_retained` reports the requests held, and `narwhal_http_retained_limit` reports the limit.
+The router accepts at most its in-flight limit plus `serving.queue_capacity` completion requests at once. The in-flight limit is `--max-concurrent` of `narwhal-serve`, and `serving.max_connections` by default. `narwhal_http_retained` reports the requests held, and `narwhal_http_retained_limit` reports the limit.
 
 1. Compare `narwhal_http_retained_high_water` with `narwhal_http_retained_limit` to confirm that the requests reached the limit.
 2. Compare `narwhal_served_total` with `narwhal_offered_total`. When the engines complete requests more slowly than clients offer them, the fleet needs more engines or less load.
@@ -72,8 +72,8 @@ The router rejects new requests while its event loop lag, or the median request 
 
 The response is HTTP 503 with the message `Router is not ready`, the error type `not_ready` or `standby`, and a `reason` field. `narwhal_rejected_total{reason="not_ready"}` rises.
 
-- **`standby`**: The router does not hold the lease. The reason `standby: the primary router is serving` means that the client reached the standby of a pair. Send requests to the load balancer of the pair, or to the router that `narwhal fleet status` names as the lease holder. `narwhal_standby_refusals_total` counts the requests that a standby refused while its primary served.
-- **`not_ready`**: The router holds the lease and cannot serve. The `reason` field holds the `/ready` reason.
+- **`standby`**: The router does not hold the lease. The reason `standby: the primary router is serving` means that the client reached the standby of a pair. Send requests to the load balancer of the pair, or to the router `narwhal fleet status` shows as the lease holder. `narwhal_standby_refusals_total` counts the requests that a standby refused while its primary served.
+- **`not_ready`**: The router holds the lease and cannot serve. The `reason` field has the `/ready` reason.
 
 For each reason, see [Routers and failover](routers.md).
 
@@ -91,7 +91,7 @@ The last two count in `narwhal_failed_total{reason="no_engine"}`.
 
 1. Run `narwhal fleet status` and read the state of each engine.
 2. For each engine that is ejected, quarantined or drained, follow [Engines](engines.md).
-3. When an alert names a role, such as `NarwhalPoolStarved`, read the controller decisions in [`/narwhal/state`](../reference/http-api/state.md).
+3. When an alert mentions a role, such as `NarwhalPoolStarved`, read the controller decisions in [`/narwhal/state`](../reference/http-api/state.md).
 
 ## HTTP 504
 
@@ -104,7 +104,7 @@ The router ends a request with HTTP 504 when a time limit passes before the firs
 | `queue_timeout` | `expired` | `Request deadline expired` | The wait limit of a prefill or decode queue |
 | `handoff` | `handoff_expired` | `KV handoff expired before decode dispatch` | The KV handoff bound of a prefilled request |
 
-A request whose engine answered HTTP 504, or did not answer in time, also returns HTTP 504. Its error type is the phase that failed, `prefill` or `decode`, its message is `Upstream request failed`, and it counts in `narwhal_failed_total{reason="engine_timeout"}`. A request that waited until its time limit for a free connection to the engine returns the same response and counts with the reason `local_pool`.
+A request whose engine returned HTTP 504, or did not respond in time, also returns HTTP 504. Its error type is the phase that failed, `prefill` or `decode`, its message is `Upstream request failed`, and it counts in `narwhal_failed_total{reason="engine_timeout"}`. A request that waited until its time limit for a free connection to the engine returns the same response and counts with the reason `local_pool`.
 
 1. Split `narwhal_expired_total` by `reason`.
 2. For `queue_timeout` and `deadline`, compare the queue depth and the wait by stage in the Grafana dashboard. See [Reading the dashboard](../observe/dashboard.md). A queue that stays full means more load than the engines complete.
@@ -114,27 +114,27 @@ A request whose engine answered HTTP 504, or did not answer in time, also return
 
 ## HTTP 502
 
-The response is HTTP 502 with the error type `admission`, `prefill` or `decode`, which names the phase that failed. `narwhal_failed_total` counts the request by `reason`, and the `NarwhalErrorBurst` alert fires above 0.5 failed requests per second over 5 minutes.
+The response is HTTP 502 with the error type `admission`, `prefill` or `decode`, the phase that failed. `narwhal_failed_total` counts the request by `reason`, and the `NarwhalErrorBurst` alert fires above 0.5 failed requests per second over 5 minutes.
 
 | `reason` | Message | Cause |
 | --- | --- | --- |
 | `engine_unreachable` | `Upstream request failed` | The router could not connect to the engine. A connection attempt that timed out returns HTTP 504. |
 | `engine_connection` | `Upstream request failed` | The connection to the engine broke. |
-| `engine_overloaded` | `Upstream request failed` | The engine answered HTTP 429. An engine answer of HTTP 408 has the same reason and returns HTTP 504. |
-| `engine_rejected` | `Upstream request failed` | The engine answered another 4xx status. |
-| `engine_error` | `Upstream request failed` | The engine answered a 5xx status. |
+| `engine_overloaded` | `Upstream request failed` | The engine returned HTTP 429. An engine response of HTTP 408 has the same reason and returns HTTP 504. |
+| `engine_rejected` | `Upstream request failed` | The engine returned another 4xx status. |
+| `engine_error` | `Upstream request failed` | The engine returned a 5xx status. |
 | `invalid_response` | `Invalid non-streaming upstream response` | The router could not assemble the reply of the engine. |
 | `response_limit` | `Response exceeds the configured limit` | The reply is larger than `serving.max_response_bytes`. |
 
 1. Split `narwhal_failed_total` by `reason`, and `narwhal_attempt_failures_total` by `phase` and `reason`.
-2. Find the journal row by the `x-request-id` of a failed response. Each entry of `attempt_failures` holds the `prefill_iid`, the `decode_iid`, the `status` and the `error_message` of one attempt.
-3. For a reason that names the engine, follow [Engines](engines.md) for the engines in those entries.
+2. Find the journal row by the `x-request-id` of a failed response. Each entry of `attempt_failures` has the `prefill_iid`, the `decode_iid`, the `status` and the `error_message` of one attempt.
+3. For a reason that points at the engine, follow [Engines](engines.md) for the engines in those entries.
 4. For `engine_rejected`, send the same body to the engine directly and read its error. The engine refuses a field or a length that the router passed on.
 5. For `response_limit`, raise `serving.max_response_bytes` or lower the output limit of the request.
 
 ## Failed attempts are not retried
 
-A request fails without a retry, and the last entry of `attempt_failures` in its journal row holds a `retry_reason` other than `allowed`. `narwhal_retry_denied_total` counts the retries that the shared budget denied, and the `NarwhalRetryDeniedRising` alert fires when they pass 1% of offered requests over 5 minutes. The router retries a transient failure while the request has attempts left, no output has started, the backoff ends before the deadline and the shared retry budget holds a credit.
+A request fails without a retry, and the last entry of `attempt_failures` in its journal row has a `retry_reason` other than `allowed`. `narwhal_retry_denied_total` counts the retries that the shared budget denied, and the `NarwhalRetryDeniedRising` alert fires when they pass 1% of offered requests over 5 minutes. The router retries a transient failure while the request has attempts left, no output has started, the backoff ends before the deadline and the shared retry budget has a credit.
 
 1. Read `retry_reason` in each entry of `attempt_failures` in the journal row:
 
@@ -144,11 +144,11 @@ A request fails without a retry, and the last entry of `attempt_failures` in its
     | `not_dispatched` | The attempt failed before the router sent it to an engine. |
     | `output_started` | The client already received output. |
     | `attempt_limit` | The request used `serving.max_attempts` attempts. |
-    | `non_transient` | Another attempt cannot succeed, as with an engine 4xx answer. |
+    | `non_transient` | Another attempt cannot succeed, as with an engine 4xx response. |
     | `original_deadline` | The backoff would pass the deadline of the request. |
     | `shared_budget` | The retry budget held no credit. |
 
-2. For `shared_budget`, read `narwhal_retry_credits`. The budget holds `serving.retry_budget` credits, and each completed request returns `serving.retry_replenish` of a credit. A budget at zero means that attempts fail faster than requests complete.
+2. For `shared_budget`, read `narwhal_retry_credits`. The budget has `serving.retry_budget` credits, and each completed request returns `serving.retry_replenish` of a credit. A budget at zero means that attempts fail faster than requests complete.
 3. Split `narwhal_attempt_failures_total` by `reason` to find the failures that spend the budget, and repair their cause as in [HTTP 502](#http-502).
 
 ## HTTP 400, 404 or 413

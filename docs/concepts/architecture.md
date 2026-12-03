@@ -14,7 +14,7 @@ An aggregated fleet runs both phases on every engine, where they compete for the
 
 ![Requests pass through a round-robin router to four identical replicas, and each replica serves both prefill and decode.](../assets/architectures/aggregated.svg)
 
-A disaggregated fleet gives each phase its own engines, and the prefill engine hands the KV cache of each request to a decode engine. With a fixed split, one pool can sit idle while the other is overloaded.
+A disaggregated fleet runs each phase on its own engines, and the prefill engine hands each request's KV cache to a decode engine. With a fixed split, one pool can sit idle while the other is overloaded.
 
 ![A phase-aware router sends requests to two fixed prefill engines, which hand the KV cache to two fixed decode engines.](../assets/architectures/static.svg)
 
@@ -36,7 +36,7 @@ Narwhal changes the role of a running engine. The model weights stay loaded, new
 | Standby router | `narwhal-serve` | Shadows the state of the active router and takes over when the active router stops. |
 | Witness | `narwhal-witness` | Holds the router lease for a router pair that uses a witness lease. |
 
-A fleet with one router needs only the router and the engines. A router pair also needs a lease and a load balancer that sends clients to the router whose `/ready` route answers HTTP 200. See [Router lease and failover](router-failover.md). On Kubernetes, the chart's controller creates and replaces these processes. See [Kubernetes controller](kubernetes-controller.md).
+A fleet with one router needs only the router and the engines. A router pair also needs a lease and a load balancer that sends clients to the router whose `/ready` route returns HTTP 200. See [Router lease and failover](router-failover.md). On Kubernetes, the chart's controller creates and replaces these processes. See [Kubernetes controller](kubernetes-controller.md).
 
 The engines of one fleet share a backend and a KV connector. For what each backend supports, see [Engine backends](../reference/backends.md).
 
@@ -44,8 +44,8 @@ The engines of one fleet share a backend and a KV connector. For what each backe
 
 A request to `POST /v1/completions` or `POST /v1/chat/completions` passes through these steps. Each part of the router is named at the step where it first works on the request:
 
-1. **Ingress.** The ingress middleware gives the request an ID and a deadline of `serving.request_timeout_s` from its arrival. It rejects the request with HTTP 429 when the in-flight limit is reached or the router is saturated.
-2. **Validation.** The router returns HTTP 503 while it is not ready. It rejects a body that is too large, is not valid JSON or names another model. It also rejects `n` or `best_of` above 1, because the prefill leg generates one token and the two legs would disagree on the sampling width, and an output limit below the minimum output of the KV connector.
+1. **Ingress.** The ingress middleware assigns the request an ID and a deadline of `serving.request_timeout_s` from its arrival. It rejects the request with HTTP 429 when the in-flight limit is reached or the router is saturated.
+2. **Validation.** The router returns HTTP 503 while it is not ready. It rejects a body that is too large, is not valid JSON or specifies another model. It also rejects `n` or `best_of` above 1, because the prefill leg generates one token and the two legs would disagree on the sampling width, and an output limit below the minimum output of the KV connector.
 3. **Arrival.** The router records the estimated prompt length and the requested output length as demand for the role controller, which uses it to move engines between prefill and decode. The request then takes an admission seat or waits for one.
 4. **Sizing.** The sizer asks the least busy live engine to tokenize the prompt, unless the prompt is already a list of token IDs. It hashes the token IDs into prefix blocks and looks up how many leading blocks each engine caches. See [Prefix residency](prefix-residency.md).
 5. **Prefill placement.** The scheduler prices the prefill engines for the request and picks one. In `predictive` admission mode, the router refuses the request with HTTP 429 when the projected time to first token exceeds the budget or no decode engine can take the request in time. See [Placement](placement.md) and [Admission and retries](admission.md).
@@ -65,7 +65,7 @@ The router is one process with one event loop. The first four parts below serve 
 
 - **Ingress**: The middleware that counts each completion request, enforces the in-flight limit and authenticates control requests.
 - **Sizer**: The part that counts the prompt tokens of a request and matches the prompt against the prefix caches of the engines.
-- **Scheduler**: The part that prices the engines for a request and picks one for each phase. It also holds the list of engines that are excluded from placement.
+- **Scheduler**: The part that prices the engines for a request and picks one for each phase. It also keeps the list of engines that are excluded from placement.
 - **Engine client**: The HTTP client that runs the prefill leg and the decode leg and probes engine health.
 - **Role controller**: The part that estimates demand and moves engines between prefill and decode.
 - **Monitoring loop**: The loop that runs role control, health checks, readmission and liveness sweeps. See [Monitoring loop](#monitoring-loop).
@@ -97,4 +97,4 @@ A stage that raises an error counts as a failed pass. After `controller.monitor_
 
 - `GET /narwhal/state` returns the live state of every part on this page: the pools, the loads, the last controller decision, the excluded engines and the monitoring stages. See [State route](../reference/http-api/state.md).
 - `GET /metrics` exposes the same state as Prometheus metrics. See [Traffic metrics](../reference/telemetry/traffic-metrics.md).
-- The journal holds one row for each request with its prefill engine, its decode engine and its outcome. See [Request journal](../reference/files/journal.md).
+- The journal has one row for each request with its prefill engine, its decode engine and its outcome. See [Request journal](../reference/files/journal.md).

@@ -4,11 +4,11 @@ description: Fields of the state handoff, the lease file, the witness state file
 
 # Router state files
 
-The files on this page answer two separate questions. The state handoff saves the work of a router: the membership, roles, ejections, lifecycle state and counters that a restarted or standby router restores. The lease says which router of a pair controls the fleet. It is in a lease file on shared storage or in the state file of the lease witness, and it holds no router state.
+The files on this page cover two separate things. The state handoff saves the work of a router: the membership, roles, ejections, lifecycle state and counters that a restarted or standby router restores. The lease says which router of a pair controls the fleet. It is in a lease file on shared storage or in the state file of the lease witness, and it contains no router state.
 
 | File | Holds | Written by | Read by |
 | --- | --- | --- | --- |
-| [State handoff](#state-handoff) | Saved router state | The router. A standby writes the handoff that it receives from the primary. | A router that starts with `--resume` or `recovery.resume` |
+| [State handoff](#state-handoff) | Saved router state | The router. A standby writes the handoff that it receives from the primary. | A router that starts with `--resume` or `recovery.resume`, and a standby when it starts |
 | [Lease file](#lease-file) | Lease epoch, holder and expiry | The router that claims, renews or releases the lease | Both routers of the pair |
 | [Witness state file](#witness-state-file) | Latest grant of the witness | The lease witness | The lease witness, when it starts |
 
@@ -46,7 +46,7 @@ The router writes the handoff at the end of every monitoring pass, after a role 
 | `lifecycle` | object | Lifecycle state. See the next table. |
 | `demand_risk` | object or null | Latest demand risk event: `kind`, its age `age_s` in seconds and the count of each event kind in `events`. Null when none occurred. |
 
-`lifecycle` holds these fields:
+`lifecycle` has these fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -74,7 +74,7 @@ The router writes the handoff at the end of every monitoring pass, after a role 
 
 ### Signature
 
-The standby reads the handoff from `GET /narwhal/handoff` of the primary, which answers with the header `X-Narwhal-Handoff-Signature: sha256=<hex>`. The value is the HMAC-SHA256, under the control token, of a JSON list of the handoff contract name, `epoch`, `holder` and `at`, a newline and the body. The standby refuses a handoff whose signature does not match, and one whose `schema_version` it cannot read. The file on disk carries no signature.
+The standby reads the handoff from `GET /narwhal/handoff` of the primary, which responds with the header `X-Narwhal-Handoff-Signature: sha256=<hex>`. The value is the HMAC-SHA256, under the control token, of a JSON list of the handoff contract name, `epoch`, `holder` and `at`, a newline and the body. The standby refuses a handoff whose signature does not match, and one whose `schema_version` it cannot read. The file on disk carries no signature.
 
 ## Lease file
 
@@ -95,7 +95,7 @@ The lease file is on storage that both routers mount. A router takes an exclusiv
 
 The router rejects a lease file with an unknown or missing field.
 
-The lease directory can also hold `.<name>.<pid>.<hex>.tmp` and `.<name>.<pid>.<hex>.now` files of a writer that crashed. A router deletes those older than ten lease TTLs.
+The lease directory can also contain `.<name>.<pid>.<hex>.tmp` and `.<name>.<pid>.<hex>.now` files of a writer that crashed. A router deletes those older than ten lease TTLs.
 
 ## Witness state file
 
@@ -105,7 +105,7 @@ The lease directory can also hold `.<name>.<pid>.<hex>.tmp` and `.<name>.<pid>.<
 | Path | `narwhal-witness --state`. On SSH hosts, `~/Narwhal-deploy/<run_id>/witness/lease.json` on the witness host. See [Run directory](run-directory.md). |
 | Written by | The lease witness |
 
-The witness writes and syncs the file before it answers each grant of a new epoch, each grant with a changed TTL and each release. A renewal does not write it.
+The witness writes and syncs the file before it responds to each grant of a new epoch, each grant with a changed TTL and each release. A renewal does not write it.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -114,7 +114,7 @@ The witness writes and syncs the file before it answers each grant of a new epoc
 | `ttl_s` | float | TTL of the latest grant in seconds. |
 | `released` | boolean | Whether the holder released the lease. |
 
-The file holds no expiry time. A witness that starts with an unreleased lease in the file treats it as held for `ttl_s` from its start. A witness that starts without the file grants no lease for `--max-ttl` seconds.
+The file has no expiry time. A witness that starts with an unreleased lease in the file treats it as held for `ttl_s` from its start. A witness that starts without the file grants no lease for `--max-ttl` seconds.
 
 For the witness routes, see [Witness routes](../http-api/witness.md).
 
@@ -141,12 +141,12 @@ The router builds the document on each request and does not write it to disk. Di
 | `process_starts` | object | Process start time of each engine. |
 | `error` | string | Error of the request that returned the document. |
 
-Each entry of `engines` holds these fields:
+Each entry of `engines` has these fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `state` | string | State of the engine. `active` for an engine with no drain record. |
-| `draining` | boolean | Whether the scheduler holds the engine as draining. |
+| `draining` | boolean | Whether the scheduler treats the engine as draining. |
 | `accepts_new` | boolean | Whether the engine is eligible for placement. |
 | `ready_to_stop` | boolean | Whether the operator can stop the engine process: it is drained, its process start is recorded, its wave is ready and no handoff is pending. |
 | `resident` | object | Requests on the engine, under `prefill` and `decode`. |

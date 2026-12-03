@@ -4,7 +4,7 @@ description: Files and manifest fields of a narwhal.diagnostic-bundle, the sourc
 
 # Diagnostic bundle
 
-`narwhal diagnostics collect` saves router responses and run files, redacted, in a new directory. Start with `manifest.json`: its `status` says whether every source was collected, and each row of `sources` names one source, its outcome and the file that holds its redacted copy. This page lists the files of the bundle, the fields of the manifest, the sources that the command selects and the redaction rules. For the steps, see [Collecting diagnostics](../../operate/diagnostics.md). For the options, see [`narwhal`](../cli/narwhal.md).
+`narwhal diagnostics collect` saves router responses and run files, redacted, in a new directory. Start with `manifest.json`: its `status` says whether every source was collected, and each row of `sources` lists one source, its outcome and the file with its redacted copy. For the steps, see [Collecting diagnostics](../../operate/diagnostics.md). For the options, see [`narwhal`](../cli/narwhal.md).
 
 ## Files
 
@@ -22,7 +22,7 @@ The command creates the `--out` directory with mode `0700`. The directory must n
 
 Every saved file is redacted, and so are the `source`, `error` and `content_type` fields of the manifest. Redaction removes credentials always, and request and response content unless `policy.include_request_content` of the manifest is `true`. Credential files are never copied. Before you share a bundle, check that policy field, and read the saved files against the rules in [Redaction](#redaction): the rules match known secrets and credential patterns, and a secret in neither form stays in the file.
 
-The command sends each router request with the header `x-narwhal-diagnostic: true`, so a router that does not control the fleet still answers with its own documents. It follows no redirect and reads no proxy settings from the environment.
+The command sends each router request with the header `x-narwhal-diagnostic: true`, so a router that does not control the fleet still returns its own documents. It follows no redirect and reads no proxy settings from the environment.
 
 ## Manifest
 
@@ -43,7 +43,7 @@ The command sends each router request with the header `x-narwhal-diagnostic: tru
 | `policy.overall_timeout_s` | float | Value of `--timeout`. |
 | `sources` | list | One row for each source. |
 
-Each row of `sources` holds these fields:
+Each row of `sources` has these fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -64,10 +64,10 @@ Each row of `sources` holds these fields:
 | `status` | Meaning |
 | --- | --- |
 | `ok` | The source was read in full and saved. |
-| `truncated` | The source passed the byte limit. The bundle holds its first bytes. |
+| `truncated` | The source passed the byte limit. The bundle has its first bytes. |
 | `excluded` | The inclusion policy excludes the file. |
 | `timeout` | The source or the whole collection passed its time limit. |
-| `http_error` | The router answered with a status outside 2xx. The bundle holds the body. |
+| `http_error` | The router returned a status outside 2xx. The bundle has the body. |
 | `error` | The read failed. |
 | `write_error` | The bundle file could not be written. |
 
@@ -78,7 +78,7 @@ The command exits with status 0 for a `success` bundle and 3 for a `partial` one
 | Option | Files |
 | --- | --- |
 | `--fleet` | The fleet file. |
-| `--instance` | `instance.json`, `lifecycle.json` and `fleet.json` of the directory, then the files of the run that `lifecycle.json` names in `run`. The run must be inside the directory. |
+| `--instance` | `instance.json`, `lifecycle.json` and `fleet.json` of the directory, then the files of the run in the `run` field of `lifecycle.json`. The run must be inside the directory. |
 | `--run` | The files of the run directory in the next list. |
 | `--artifact` | The named file. |
 
@@ -111,14 +111,14 @@ Redaction replaces each removed value with `[REDACTED]`. The command redacts eve
 It collects known secrets first:
 
 - The value of every environment variable whose name contains `KEY`, `TOKEN`, `PASSWORD`, `PASSWD`, `SECRET`, `CREDENTIAL` or `AUTHORIZATION`
-- In each selected JSON file, the string value of every credential field, and the value of the environment variable that a field ending in `_env` names
+- In each selected JSON file, the string value of every credential field, and the value of the environment variable in a field ending in `_env`
 
 A credential field is a field whose name is, or ends after `_` or `-` in, one of `password`, `passwords`, `passwd`, `secret`, `token`, `api_key`, `authorization`, `private_key`, `credential`, `credentials`, `access_key` or `engine_key`. A camel case name counts by its last word.
 
 In a JSON source, the command then:
 
 - Replaces the value of every credential field
-- Keeps a string field that ends in `_env`, which names a variable
+- Keeps a string field that ends in `_env`, whose value is a variable name
 - Replaces the list item that follows a `--<credential field>` option
 - Applies the text rules to every other string
 
@@ -131,7 +131,7 @@ In text, it removes:
 - The value of an assignment whose name ends in `key`, `token`, `password`, `passwd`, `secret`, `credential` or `authorization`, except a decimal number
 - Everything from the first credential word followed by `:` or `=` to the end of the string
 
-A source that is not one JSON document is redacted line by line. Each line that parses as JSON follows the JSON rules. On the first other line that holds a credential word followed by `:` or `=`, or request content when the bundle excludes it, the command cuts the line there and drops the rest of the source.
+A source that is not one JSON document is redacted line by line. Each line that parses as JSON follows the JSON rules. On the first other line with a credential word followed by `:` or `=`, or request content when the bundle excludes it, the command cuts the line there and drops the rest of the source.
 
 ### Request content
 

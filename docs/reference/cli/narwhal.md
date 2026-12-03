@@ -5,7 +5,7 @@ description: "Root options of narwhal and every option of narwhal config and nar
 
 # `narwhal`
 
-`narwhal` dispatches to five command families. This page holds the root options and the options of `narwhal config` and `narwhal diagnostics`. The other three families have their own pages.
+`narwhal` dispatches to five command families. The root options and the options of `narwhal config` and `narwhal diagnostics` are below. The other three families have their own pages.
 
 | Command | Purpose | Options |
 | --- | --- | --- |
@@ -79,7 +79,7 @@ narwhal diagnostics collect [-h] [--format {text,json}] --router ROUTER --out OU
 | `--router` | string | | Base URL of the router, with the http or https scheme. Required. |
 | `--out` | path | | Bundle directory to create. Its parent directory must exist. Required. |
 | `--fleet` | path | | Fleet file to copy into the bundle. |
-| `--instance` | path | | Run directory of a local fleet, such as runs/dev. The bundle takes its instance.json, lifecycle.json and fleet.json, and the files of the run that lifecycle.json names. |
+| `--instance` | path | | Run directory of a local fleet, such as runs/dev. The bundle includes its instance.json, lifecycle.json and fleet.json, and the files of the run in lifecycle.json. |
 | `--run` | path | | Run directory whose logs, stage records and engine files go into the bundle. |
 | `--artifact` | path, repeatable | | Additional regular file to copy. Repeat the option for each file. |
 | `--include-request-content` | flag | | Include journal.jsonl, completion.json and the request and response fields that redaction otherwise removes. |

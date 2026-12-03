@@ -5,20 +5,20 @@ description: "Every field of spec.engines: the engine image, the model and its v
 
 # Engines and model
 
-`spec.engines` names the engine image and the checkpoint that the engines serve, and sets how discover places and connects them. For a deployment, see [Deploying to Kubernetes](../../deploy/kubernetes.md) or [Deploying to SSH hosts](../../deploy/ssh.md).
+`spec.engines` sets the engine image and the checkpoint the engines serve, and how discover places and connects them. For a deployment, see [Deploying to Kubernetes](../../deploy/kubernetes.md) or [Deploying to SSH hosts](../../deploy/ssh.md).
 
 ## `spec.engines`
 
 ### Image and checkpoint
 
-What the engines run and serve, and on Kubernetes the volume that holds the checkpoint.
+What the engines run and serve, and on Kubernetes the volume with the checkpoint.
 
 | Field | Default | Values | Meaning |
 | --- | --- | --- | --- |
-| `engines.image` | | `sha256:<hex>` or `<repository>@sha256:<hex>` | The engine image: on SSH hosts its image ID, sha256:&lt;hex&gt;, or a registry digest, and required there; on Kubernetes a registry digest, &lt;repository&gt;@sha256:&lt;hex&gt;, by default the image the manifest of `spec.release` names for the engines' backend, else the narwhal chart's. |
+| `engines.image` | | `sha256:<hex>` or `<repository>@sha256:<hex>` | The engine image: on SSH hosts its image ID, sha256:&lt;hex&gt;, or a registry digest, and required there; on Kubernetes a registry digest, &lt;repository&gt;@sha256:&lt;hex&gt;, by default the image in the `spec.release` manifest for the engines' backend, else the narwhal chart's. |
 | `engines.model` | | Object | The checkpoint the engines serve. Required. |
 | `engines.model.name` | | Printable text, 1 to 256 characters | The served model name. Required. |
-| `engines.model.treeSha256` | | 64 lower-case hex digits | The checkpoint's `model_tree_sha256`, required on SSH hosts and with fetch. Without it on Kubernetes, the first discover that passes pins the tree every engine node holds, reports it in `status.model.treeSha256`, and every later discover of the fleet refuses another tree. |
+| `engines.model.treeSha256` | | 64 lower-case hex digits | The checkpoint's `model_tree_sha256`, required on SSH hosts and with fetch. Without it on Kubernetes, the first discover that passes pins the tree on every engine node, reports it in `status.model.treeSha256`, and every later discover of the fleet refuses another tree. |
 | `engines.model.file` | | Relative path, at most 1024 characters | For an engine that serves one model file, its path below `spec.ssh.modelDir` on SSH hosts, or in the model volume on Kubernetes. Must not hold a . or .. segment. |
 | `engines.model.fileSha256` | | 64 lower-case hex digits | The model file's SHA-256. |
 | `engines.model.fetch` | | Object | Where the model stage fetches the checkpoint from, before discovery. The stage writes the tree into the model volume, and runs again when a field here or `treeSha256` changes. Leave it out to stage the checkpoint by hand. |
@@ -26,17 +26,17 @@ What the engines run and serve, and on Kubernetes the volume that holds the chec
 | `engines.model.fetch.revision` | | 40 lower-case hex digits | For an hf:// source, the full 40-character commit hash to fetch. A branch or tag can move, so neither is accepted. |
 | `engines.model.fetch.endpoint` | | `https://` URL, at most 512 characters | The service's https URL, for a Hub mirror or an S3-compatible store other than AWS. Defaults to https://huggingface.co, or the AWS endpoint of region. |
 | `engines.model.fetch.region` | | Lower-case letters, digits and hyphens, at most 32 characters | For an s3:// source, the bucket's region, which signs each request. Defaults to us-east-1. |
-| `engines.model.fetch.tokenSecret` | | Object | The Secret that holds the access token: a Hub token, or &lt;access key ID&gt;:&lt;secret access key&gt;[:&lt;session token&gt;] for object storage. Only the model Job reads it. Kubernetes only. |
+| `engines.model.fetch.tokenSecret` | | Object | The Secret with the access token: a Hub token, or &lt;access key ID&gt;:&lt;secret access key&gt;[:&lt;session token&gt;] for object storage. Only the model Job reads it. Kubernetes only. |
 | `engines.model.fetch.tokenSecret.name` | | DNS subdomain name, at most 253 characters | The Secret's name. Required. |
 | `engines.model.fetch.tokenSecret.key` | | Secret key name, at most 253 characters | The key in the Secret. Required. |
 | `engines.modelVolume` | | Object | The volume that serves the staged checkpoint to every engine pod, read-only. Set exactly one source. Required on Kubernetes. |
 | `engines.modelVolume.persistentVolumeClaim` | | Object | A PersistentVolumeClaim in the fleet's namespace. |
 | `engines.modelVolume.persistentVolumeClaim.claimName` | | DNS subdomain name, at most 253 characters | The claim's name. Required. |
 | `engines.modelVolume.persistentVolumeClaim.readOnly` | `true` | `true` or `false` | Always true: engines read the model and never write it. |
-| `engines.modelVolume.hostPath` | | Object | A directory on every engine node. The controller refuses it unless the cluster admin lists `hostPath` in the narwhal chart's `modelVolumeSources` and a prefix that holds it in `modelHostPathPrefixes`, which is empty by default. |
+| `engines.modelVolume.hostPath` | | Object | A directory on every engine node. The controller refuses it unless the cluster admin lists `hostPath` in the narwhal chart's `modelVolumeSources` and a prefix of its path in `modelHostPathPrefixes`, which is empty by default. |
 | `engines.modelVolume.hostPath.path` | | Absolute path, at most 4096 characters | The directory's normalised absolute path on the node. Must not hold a . or .. segment. Must not be or lie in a node's system, kubelet or container runtime directory. Required. |
 | `engines.modelVolume.hostPath.type` | `"Directory"` | `Directory` | `Directory`: the kubelet refuses a path that is not an existing directory. |
-| `engines.modelVolume.nfs` | | Object | An NFS export. The controller refuses it unless the cluster admin lists nfs in the narwhal chart's `modelVolumeSources`, its server in `modelNfsServers` and a directory that holds its path in `modelNfsPathPrefixes`, and refuses one that is, holds or lies in the export behind the state volume. |
+| `engines.modelVolume.nfs` | | Object | An NFS export. The controller refuses it unless the cluster admin lists nfs in the narwhal chart's `modelVolumeSources`, its server in `modelNfsServers` and a directory above its path in `modelNfsPathPrefixes`, and refuses one that is, contains or lies in the export behind the state volume. |
 | `engines.modelVolume.nfs.server` | | Host name or address, at most 253 characters | The NFS server's host name or address. Required. |
 | `engines.modelVolume.nfs.path` | | Absolute path, at most 4096 characters | The exported directory. Must not hold a . or .. segment. Required. |
 | `engines.modelVolume.nfs.readOnly` | `true` | `true` or `false` | Always true: engines read the model and never write it. |
@@ -63,7 +63,7 @@ What discover reads to place the engines on nodes and GPUs, and the interface, p
 | --- | --- | --- | --- |
 | `engines.resources` | | Object | The device plugins' extended resources, and the engine pods' RuntimeClass. Kubernetes only. |
 | `engines.resources.gpu` | | Extended resource name, `<domain>/<name>`, at most 316 characters | The GPU device plugin's extended resource name, &lt;domain&gt;/&lt;name&gt;. Without it, access takes the one &lt;domain&gt;/gpu resource the engine nodes offer. |
-| `engines.resources.rdma` | | Extended resource name, `<domain>/<name>`, at most 316 characters | The RDMA device plugin's extended resource name, which `ucx_rdma` engines need. On each engine node it holds only the HCA the engine's `NARWHAL_TRANSFER_NET_DEVICES` names, shared by the engine pods and the fabric Jobs. |
+| `engines.resources.rdma` | | Extended resource name, `<domain>/<name>`, at most 316 characters | The RDMA device plugin's extended resource name, which `ucx_rdma` engines need. On each engine node it exposes only the HCA in the engine's `NARWHAL_TRANSFER_NET_DEVICES`, shared by the engine pods and the fabric Jobs. |
 | `engines.resources.runtimeClassName` | | DNS subdomain name, at most 253 characters | The RuntimeClass of nodes whose default container runtime exposes no GPUs. |
 | `engines.fabricInterface` | | Network interface name, 1 to 15 characters | The network interface that carries every engine's KV transfers, unless its entry of nodes sets its own. Without either, discover derives each engine's: the chosen HCA's interface for `ucx_rdma`, else the default route's. |
 | `engines.rdma` | | Object | The RDMA port settings of every `ucx_rdma` engine, unless its entry of nodes sets its own. Without either, discover derives each engine's from its HCA port. |
@@ -74,7 +74,7 @@ What discover reads to place the engines on nodes and GPUs, and the interface, p
 | `engines.ports.attestation` | | 1 to 65535 | The attestation sidecar's HTTP port. |
 | `engines.ports.sideChannel` | | 1 to 65535 | The port the engine's KV connector listens on for its peers' handshakes. |
 | `engines.ports.ucxTcpPortRange` | | `LOW-HIGH` port range | LOW-HIGH, the ports UCX TCP listeners take. |
-| `engines.nodes` | | List of 2 to 64 | The engines, one entry each, in place of the engines discover derives from the hosts or nodes. Without it, every host in `ssh.hosts`, or on Kubernetes the nodes `nodeCount` and `nodeSelector` choose, runs the fewest engines each that give the fleet two, and on Kubernetes keep two through the loss of any one node where their GPUs allow, each engine with an equal share of the GPUs. With `gpusPerEngine` on Kubernetes, each node runs as many engines as its GPUs hold. |
+| `engines.nodes` | | List of 2 to 64 | The engines, one entry each, in place of the engines discover derives from the hosts or nodes. Without it, every host in `ssh.hosts`, or on Kubernetes the nodes `nodeCount` and `nodeSelector` choose, runs the fewest engines each that give the fleet two, and on Kubernetes keep two through the loss of any one node where their GPUs allow, each engine with an equal share of the GPUs. With `gpusPerEngine` on Kubernetes, each node runs as many engines as its GPUs allow. |
 | `engines.nodes[].node` | | DNS subdomain name, at most 253 characters | On SSH hosts, the name of the engine's host in `spec.ssh.hosts`; on Kubernetes, the node its pod runs on. Required. |
 | `engines.nodes[].fabricInterface` | | Network interface name, 1 to 15 characters | The network interface that carries this engine's KV transfers, in place of `engines.fabricInterface` and the one discover derives. |
 | `engines.nodes[].rdma` | | Object | This engine's RDMA port settings, in place of `engines.rdma` and those discover derives. |
@@ -85,7 +85,7 @@ What discover reads to place the engines on nodes and GPUs, and the interface, p
 | `engines.nodes[].ports.attestation` | | 1 to 65535 | The attestation sidecar's HTTP port. |
 | `engines.nodes[].ports.sideChannel` | | 1 to 65535 | The port the engine's KV connector listens on for its peers' handshakes. |
 | `engines.nodes[].ports.ucxTcpPortRange` | | `LOW-HIGH` port range | LOW-HIGH, the ports UCX TCP listeners take. |
-| `engines.gpusPerEngine` | | 1 to 64 | How many GPUs each engine takes, which sets each engine pod's GPU request on Kubernetes. Without it, each engine takes an equal share of its host's or node's GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node runs as many engines as its GPUs hold. On SSH hosts it needs nodes, and each host needs that many GPUs for each engine nodes places there. |
+| `engines.gpusPerEngine` | | 1 to 64 | How many GPUs each engine takes, which sets each engine pod's GPU request on Kubernetes. Without it, each engine takes an equal share of its host's or node's GPUs. On Kubernetes without nodes, it must divide each node's GPUs, and each node runs as many engines as its GPUs allow. On SSH hosts it needs nodes, and each host needs that many GPUs for each engine nodes places there. |
 | `engines.nodeCount` | | 1 to 64 | How many nodes the engines run on: the first, by name, of the Ready, schedulable nodes that offer the GPU resource and match `nodeSelector`. Every such node by default. Kubernetes only. |
 | `engines.nodeSelector` | | Map of up to 16; each label value | The labels a node must carry for the engines to run on it. Kubernetes only. |
 | `engines.tolerations` | | List of up to 16 | The tolerations of the engine pods and of the gate Jobs that run on an engine node, so the engines run on nodes with these taints. Kubernetes only. |
@@ -94,7 +94,7 @@ What discover reads to place the engines on nodes and GPUs, and the interface, p
 | `engines.tolerations[].value` | | Label value | The taint value Equal matches. |
 | `engines.tolerations[].effect` | | `NoSchedule`, `PreferNoSchedule` or `NoExecute` | The taint effect it matches. Without it, every effect. |
 | `engines.tolerations[].tolerationSeconds` | | 0 to 604800 | With effect NoExecute, how long a pod stays on its node once the taint appears. Without it, the pod stays. |
-| `engines.apiKeySecret` | | Object | The Secret that holds the engines' API key. The key check refuses a key under 32 random bytes before any engine starts. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns. Kubernetes only. |
+| `engines.apiKeySecret` | | Object | The Secret with the engines' API key. The key check refuses a key under 32 random bytes before any engine starts. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns. Kubernetes only. |
 | `engines.apiKeySecret.name` | | DNS subdomain name, at most 253 characters | The Secret's name. Required. |
 | `engines.apiKeySecret.key` | | Secret key name, at most 253 characters | The key in the Secret. Required. |
 
@@ -117,7 +117,7 @@ For the inputs that an entry may name and the launch document that discover writ
 
 | Field | Default | Values | Meaning |
 | --- | --- | --- | --- |
-| `engines.launch` | | List of up to 64, unique by `name` | More launch inputs of the engine backend, as the variables discovery reads, such as `NARWHAL_ENGINE_BACKEND` or `NARWHAL_TRANSFER_NET_DEVICES`. A name another field of the fleet sets, or that names a credential, is refused. |
+| `engines.launch` | | List of up to 64, unique by `name` | More launch inputs of the engine backend, as the variables discovery reads, such as `NARWHAL_ENGINE_BACKEND` or `NARWHAL_TRANSFER_NET_DEVICES`. A name that another field of the fleet sets, or that looks like a credential, is refused. |
 | `engines.launch[].name` | | `NARWHAL_` and upper-case letters, digits and underscores, at most 128 characters | The variable's name. Required. |
 | `engines.launch[].value` | | Printable text, at most 4096 characters | The variable's value. Required. |
 

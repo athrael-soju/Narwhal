@@ -122,8 +122,8 @@ async def require_control_or_diagnostic(
     request: HTTPRequest,
     x_narwhal_diagnostic: bool = Header(
         False,
-        description="`true` answers with this router's own document even when it does not "
-        "control the fleet. Diagnostic bundles send it",
+        description="`true` returns this router's own document even when it does not control the "
+        "fleet. Diagnostic bundles send it",
     ),
 ) -> None:
     """Refuse the request unless this router controls the fleet or it is diagnostic."""

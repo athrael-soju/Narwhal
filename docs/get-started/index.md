@@ -27,7 +27,7 @@ Activate the environment in every shell that runs a Narwhal command.
 
 ## Verify the installation
 
-The wheel installs seven commands. Print the help of the `narwhal` command, which names each one in its last section:
+The wheel installs seven commands. Print the help of the `narwhal` command, which lists each one in its last section:
 
 ```bash
 narwhal --help

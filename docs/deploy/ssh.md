@@ -25,7 +25,7 @@ For every option and its default, see [`narwhal deploy`](../reference/cli/deploy
 | Option | Value |
 | --- | --- |
 | `--hosts` | The SSH destination of each host, such as `deploy@host-a`. Repeat the option or separate the hosts with commas. |
-| `--known-hosts` | The known-hosts file that holds the key of each host. |
+| `--known-hosts` | The known-hosts file with the key of each host. |
 | `--model` | The checkpoint directory on the engine hosts, or the source to fetch. See [Name the checkpoint source](#name-the-checkpoint-source). |
 
 Add any of these options to change the fleet:
@@ -36,7 +36,7 @@ Add any of these options to change the fleet:
 | `--jump DESTINATION` | Reaches the hosts through a jump host. |
 | `--router-pair` | Adds a standby router, HAProxy and the lease witness. Optional. See [Add a router pair](#add-a-router-pair). |
 | `--engine-key` | Generates an engine API key in the secrets file. Without it, the engines run without an API key. |
-| `--gpus-per-engine N` | Gives each engine `N` GPUs and places as many engines on a host as its GPUs hold. |
+| `--gpus-per-engine N` | Assigns each engine `N` GPUs and places as many engines on a host as its GPUs allow. |
 | `--interface NAME` | Names the network interface that every host serves on. The default is the interface of the default route. |
 | `--backend NAME` | Chooses the engine backend. See [Engine backends](../reference/backends.md). |
 | `--transport` | Fixes the transport of the KV handoff to `ucx_tcp` or `ucx_rdma`. Without it, `discover` derives the transport from the hosts. |
@@ -49,11 +49,11 @@ Add any of these options to change the fleet:
 
 | Value | Checkpoint |
 | --- | --- |
-| An absolute path | A directory that every engine host holds at that path. `init` reads its `config.json` and hashes it on every host. |
-| `hf://<owner>/<name>` | A Hugging Face Hub model repository. `init` records the commit that `main` names as `spec.engines.model.fetch.revision`. |
+| An absolute path | A directory that exists at that path on every engine host. `init` reads its `config.json` and hashes it on every host. |
+| `hf://<owner>/<name>` | A Hugging Face Hub model repository. `init` records the commit at the head of `main` as `spec.engines.model.fetch.revision`. |
 | `s3://<bucket>/<prefix>` | Every object under the prefix of an S3-compatible bucket. |
 
-`init` fetches an `hf://` or `s3://` source once into `runs/models` on the workstation to learn its digest. During `run`, the `model` stage reads that copy and stages it on each engine host below the home directory of the SSH user, in `narwhal/models/<name>`. The stage leaves a host that already holds the checkpoint as it is.
+`init` fetches an `hf://` or `s3://` source once into `runs/models` on the workstation to learn its digest. During `run`, the `model` stage reads that copy and stages it on each engine host below the home directory of the SSH user, in `narwhal/models/<name>`. The stage leaves a host that already has the checkpoint as it is.
 
 For a private source, export the token in a variable on the workstation and name the variable with `--model-token-env`. A Hugging Face token is the token itself. An S3 token is `<access key ID>:<secret access key>`, with `:<session token>` after them for temporary credentials. `init` writes the token to the secrets file as `modelToken`.
 
@@ -61,7 +61,7 @@ With either kind of source, `init` writes the digest of the checkpoint as `spec.
 
 ### Run init
 
-This command writes the fleet file for two engine hosts that hold the checkpoint at `/srv/models/served-model`:
+This command writes the fleet file for two engine hosts with the checkpoint at `/srv/models/served-model`:
 
 ```bash
 narwhal deploy init \
@@ -70,11 +70,11 @@ narwhal deploy init \
   --model /srv/models/served-model
 ```
 
-The fleet file names one router, on the host of the first engine. For a standby router, use the command in [Add a router pair](#add-a-router-pair) instead.
+The fleet file has one router, on the host of the first engine. For a standby router, use the command in [Add a router pair](#add-a-router-pair) instead.
 
 `init` prints the hosts with their GPUs, the engine layout and transport, the model and its context length, the engine image, the router URL, the release and the secrets it wrote. Its last lines name the `narwhal deploy plan` command to run next.
 
-Each field of the fleet file has a comment above it that names the source of its value. `init` leaves `slo.ttftS` and `slo.tpotS` unset, and the `fleet-limits` stage derives both from the measured fleet. Edit the file to change a value, and see [NarwhalFleet](../reference/configuration/narwhalfleet.md) for the fields.
+Each field of the fleet file has a comment above it with the source of its value. `init` leaves `slo.ttftS` and `slo.tpotS` unset, and the `fleet-limits` stage derives both from the measured fleet. Edit the file to change a value, and see [NarwhalFleet](../reference/configuration/narwhalfleet.md) for the fields.
 
 !!! warning
 
@@ -82,7 +82,7 @@ Each field of the fleet file has a comment above it that names the source of its
 
 ### Keep the secrets file private
 
-The secrets file holds the control token of the routers as `routerToken`, and `engineKey` and `modelToken` when the options asked for them. `init` writes it at mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access.
+The secrets file has the routers' control token as `routerToken`, and `engineKey` and `modelToken` when the options asked for them. `init` writes it at mode `0600`. Every later command refuses a secrets file that belongs to another user or whose mode grants its group or other users any access.
 
 For a host that logs in with a password, add the password to the file by hand. For its keys, see [SSH target](../reference/configuration/ssh.md).
 
@@ -108,9 +108,9 @@ narwhal deploy init \
   --router-pair
 ```
 
-`init` gives the routers port 8000 and HAProxy port 8080, and the witness listens on port 8470. HAProxy forwards the completion routes, `/v1/models`, `/health`, `/ready` and `/narwhal/targets` to a router that passes its health checks, and answers every other request with HTTP 404.
+`init` assigns the routers port 8000 and HAProxy port 8080, and the witness listens on port 8470. HAProxy forwards the completion routes, `/v1/models`, `/health`, `/ready` and `/narwhal/targets` to a router that passes its health checks, and returns HTTP 404 for every other request.
 
-A comment above `spec.ssh.standby` names the host losses that the fleet keeps serving through. To move a role, set the `host` of its section to another name from `spec.ssh.hosts`. `plan` prints the same survival note for the layout as edited. For how the pair elects its primary, see [Router lease and failover](../concepts/router-failover.md).
+A comment above `spec.ssh.standby` lists the host losses the fleet keeps serving through. To move a role, set the `host` of its section to another name from `spec.ssh.hosts`. `plan` prints the same survival note for the layout as edited. For how the pair elects its primary, see [Router lease and failover](../concepts/router-failover.md).
 
 ## Deploy the fleet
 
@@ -122,7 +122,7 @@ A comment above `spec.ssh.standby` names the host losses that the fleet keeps se
 narwhal deploy plan
 ```
 
-`plan` prints a note for each finding that does not stop a deployment, then each stage with whether `run` would run or skip it and why. It exits with status 1 and names the host when a check fails. Repair the host and run `plan` again.
+`plan` prints a note for each finding that does not stop a deployment, then each stage with whether `run` would run or skip it and why. It exits with status 1 and reports the host when a check fails. Repair the host and run `plan` again.
 
 ### Run the stages
 

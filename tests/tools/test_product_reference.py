@@ -142,8 +142,8 @@ def test_stage_table_leaves_out_columns_that_no_stage_uses():
 
 def test_rerun_table_groups_stages_by_instance_and_keeps_notes_apart(graph):
     assert rerun_table(graph).splitlines()[2:] == [
-        "| `release` | input | Release | The version. It names the run, so reuse from an earlier "
-        "run leaves it out. | `fetch`; `pull` and every stage after it |",
+        "| `release` | input | Release | The version. It identifies the run, so reuse from an "
+        "earlier run leaves it out. | `fetch`; `pull` and every stage after it |",
         "| `image` | live | Image removed | The image ID. | `pull` for that host; `budget` for "
         "the host's group; `measure` from idle |",
         "| `score` | product | Score | The score. | `pull` for every host |",

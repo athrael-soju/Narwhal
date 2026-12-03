@@ -14,7 +14,7 @@ Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` under the run
 | --- | --- |
 | `download of <file> failed`, `differs from the pinned`, `cannot be unpacked` | [A download fails](#a-download-fails) |
 | `pins no <build> engine build`, `the local target runs on Linux`, `the local target requires Python 3.11.4 or later` | [The template pins no engine build for the host](#the-template-pins-no-engine-build-for-the-host) |
-| `already holds a fleet whose spec.local differs in`, `the fleet file's settings differ from the` | [The run directory already holds a different fleet](#the-run-directory-already-holds-a-different-fleet) |
+| `already holds a fleet whose spec.local differs in`, `the fleet file's settings differ from the` | [The run directory already has a different fleet](#the-run-directory-already-has-a-different-fleet) |
 | `a fleet is already up in` | [Another fleet is up](#another-fleet-is-up) |
 | `port <port> is unavailable on 127.0.0.1` | [A port is unavailable](#a-port-is-unavailable) |
 | `host memory check failed` | [The host memory check fails](#the-host-memory-check-fails) |
@@ -55,25 +55,27 @@ Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` under the run
 2. Set `spec.local.accelerator` in `fleet.yaml` to `auto` or to one of the builds that the message lists.
 3. Run `narwhal deploy run --target local` again.
 
-## The run directory already holds a different fleet
+<a id="the-run-directory-already-holds-a-different-fleet"></a>
+
+## The run directory already has a different fleet
 
 `init` prints `<fleet file> already holds a fleet whose spec.local differs in <fields>; edit it, or name another --run`. `init` does not overwrite a fleet file, and the run directory needs no cleanup.
 
-1. Read the fields that the message names under `spec.local` of the fleet file, and compare them with the options of the `init` command.
+1. Read the fields listed in the message under `spec.local` of the fleet file, and compare them with the options of the `init` command.
 2. Run `narwhal deploy status --target local --run <run directory>` to see whether the existing fleet is up.
 3. To change the existing fleet, edit the named fields under `spec.local` in the fleet file.
 4. To keep the existing fleet and write a second one, pass another directory with `--run`.
 
 `run` and `plan` print `the fleet file's settings differ from the <state> fleet's; stop it with narwhal deploy down --target local --run <run directory>, then run again` when the fleet file changed while its fleet is up.
 
-1. Stop the fleet with the command that the message gives.
+1. Stop the fleet with the command in the message.
 2. Run `narwhal deploy run --target local` again. `run` writes the instance again from the fleet file.
 
 ## Another fleet is up
 
 `run` prints `a fleet is already up in <run directory>; stop it with narwhal deploy down --target local --run <run directory>, or pass --alongside to start this fleet beside it`.
 
-1. To replace the other fleet, stop it with the command that the message gives, then run again.
+1. To replace the other fleet, stop it with the command in the message, then run again.
 2. To run both fleets, give this fleet its own ports and pass `--alongside`. See [Running a local fleet](../deploy/local.md).
 
 ## A port is unavailable
@@ -104,7 +106,7 @@ Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` under the run
 The instance records the Python interpreter that prepared it and the version of the engine binary. The template pins the SHA-256 of the model file.
 
 1. For the first message, activate the virtual environment that ran the first `narwhal deploy run --target local` and run the command again.
-2. For the other messages, restore the file that `spec.local.engineBinary` or `spec.local.model` names. When `init` downloaded the files, copy the logs that you need out of the run directory, delete it with `narwhal deploy down --target local --delete`, then run `init` and `run` again. `--delete` removes the fleet file, the downloads and the logs.
+2. For the other messages, restore the file in `spec.local.engineBinary` or `spec.local.model`. When `init` downloaded the files, copy the logs that you need out of the run directory, delete it with `narwhal deploy down --target local --delete`, then run `init` and `run` again. `--delete` removes the fleet file, the downloads and the logs.
 
 ## `engine-start` fails
 
@@ -113,11 +115,11 @@ The instance records the Python interpreter that prepared it and the version of 
 - `process exited before <url> became healthy; inspect its log`
 - `health deadline expired: <url>`
 
-With a template that starts its engines directly, `engine-start` starts every engine and waits up to 180 s for each to answer `/health` with HTTP 200. When one fails, the stage stops all the engines that it started.
+With a template that starts its engines directly, `engine-start` starts every engine and waits up to 180 s for each to return HTTP 200 on `/health`. When one fails, the stage stops all the engines that it started.
 
 1. Open the log of the engine whose port is in the URL. The engines take consecutive ports in order, and the log of the first engine is `engine-1.log` in the `engine-start` attempt directory.
-2. When the log holds `CUDA error`, the NVIDIA driver does not support the CUDA version of the engine build. Set `spec.local.accelerator` in `fleet.yaml` to `cuda12` or to `none`, then run again.
-3. Otherwise repair the cause that the log names, then run `narwhal deploy run --target local` again.
+2. When the log has `CUDA error`, the NVIDIA driver does not support the CUDA version of the engine build. Set `spec.local.accelerator` in `fleet.yaml` to `cuda12` or to `none`, then run again.
+3. Otherwise repair the cause in the log, then run `narwhal deploy run --target local` again.
 
 `engine-start` fails with `the <backend> engines of this template take no API key: unset <variable> to run them without one` when the environment sets an engine API key that the template's engines cannot use. Unset the variable and run again.
 
@@ -129,7 +131,7 @@ With a template that starts its engines directly, `engine-start` starts every en
 2. When the URL ends in `/ready`, read the `reason` field of the response while the router runs. For the reasons, see [Routers and failover](routers.md).
 3. Repair the cause and run `narwhal deploy run --target local` again.
 
-`run` prints a message that starts with `NARWHAL_ROUTER_TOKEN must hold at least 32 random bytes` before the first stage when the variable holds a shorter token. When the `router-token` file of the run directory holds the short token, the message starts with the path of that file. Unset the variable, or delete the file, and run again. With the variable unset and no file, `run` writes a new token to the file.
+`run` prints a message that starts with `NARWHAL_ROUTER_TOKEN must hold at least 32 random bytes` before the first stage when the variable is set to a shorter token. When the `router-token` file of the run directory has the short token, the message starts with the path of that file. Unset the variable, or delete the file, and run again. With the variable unset and no file, `run` writes a new token to the file.
 
 ## `verify` fails
 
@@ -147,8 +149,8 @@ With a template that starts its engines directly, `engine-start` starts every en
 | --- | --- |
 | `<name> process identity expired` | The named engine, sidecar or router no longer runs. |
 | `owned process count differs from the configured engines` | The number of running processes differs from the engines and the router of the fleet. |
-| `<name> health: <error>` | The process runs and its `/health` does not answer with HTTP 200. |
-| `router readiness: <error>` | The router's `/ready` does not answer with HTTP 200. |
+| `<name> health: <error>` | The process runs and its `/health` does not return HTTP 200. |
+| `router readiness: <error>` | The router's `/ready` does not return HTTP 200. |
 | `<name>: surviving group PIDs <pids> require operator inspection` | The process exited and left child processes. |
 | `<stage record>: interrupted helper PIDs <pids>` | A stage command of an interrupted run still runs. |
 
@@ -163,13 +165,13 @@ With a template that starts its engines directly, `engine-start` starts every en
 
 `run` prints `interrupted; run narwhal deploy run --target local to resume, or narwhal deploy down --target local to stop the fleet` and exits with status 130 after Ctrl+C. The processes of the stages that passed keep running until one of the two commands runs.
 
-`run` prints `the fleet is <phase>; stop it with narwhal deploy down --target local --run <run directory>` when an earlier `down` could not stop every process and left the fleet in the `degraded` phase. Run the `down` command that the message gives, then run again.
+`run` prints `the fleet is <phase>; stop it with narwhal deploy down --target local --run <run directory>` when an earlier `down` could not stop every process and left the fleet in the `degraded` phase. Run the `down` command in the message, then run again.
 
 ## `down` fails
 
-`narwhal deploy down --target local` prints `narwhal: deploy down: <errors>` and exits with status 4 when it cannot stop a process. An entry of the form `<stage>: surviving helper PIDs <pids>` names processes that outlived their stage.
+`narwhal deploy down --target local` prints `narwhal: deploy down: <errors>` and exits with status 4 when it cannot stop a process. An entry of the form `<stage>: surviving helper PIDs <pids>` lists processes that outlived their stage.
 
 1. Inspect each listed PID and stop it.
 2. Run `narwhal deploy down --target local` again.
 
-`down --delete` refuses with `<run directory> holds <names>, which narwhal deploy init --target local did not write; <run directory> was not deleted` when the directory holds files of another origin. Move those files away, then run the command again.
+`down --delete` refuses with `<run directory> holds <names>, which narwhal deploy init --target local did not write; <run directory> was not deleted` when the directory contains files of another origin. Move those files away, then run the command again.

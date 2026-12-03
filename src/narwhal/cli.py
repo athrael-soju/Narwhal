@@ -193,7 +193,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--standby-max-handoff-age",
         type=float,
         default=MAX_HANDOFF_AGE_S,
-        help="oldest handoff state in seconds that the standby takes over with. Positive "
+        help="maximum age in seconds of the handoff state the standby takes over with. Positive "
         "(default: %(default)s)",
     )
     ap.add_argument(

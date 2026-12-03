@@ -32,7 +32,7 @@ A rejection or a refusal from the checks above is final for the router. No attem
 
 The router admits at most a fixed number of requests at once. The limit is the `--max-concurrent` option of `narwhal-serve`, and `serving.max_connections` when the option is absent. Each admitted request holds one admission seat until it ends.
 
-The ingress counts every completion request that the router holds, admitted or queued. It rejects a new request when that count has reached the limit plus `serving.queue_capacity`.
+The ingress counts every completion request in the router, admitted or queued. It rejects a new request when that count has reached the limit plus `serving.queue_capacity`.
 
 ## Saturation
 
@@ -46,8 +46,8 @@ A request that finds no free admission seat waits in the admission queue when `s
 
 The queue grants seats in arrival order. A request leaves the queue without a seat in these cases:
 
-- The queue already holds `serving.queue_capacity` requests when the request arrives. The router rejects the request.
-- The request has waited `serving.queue_timeout_s`. The router answers HTTP 504 with `queue_expired`. The same budget covers the wait for a prefill seat.
+- The queue already has `serving.queue_capacity` requests when the request arrives. The router rejects the request.
+- The request has waited `serving.queue_timeout_s`. The router returns HTTP 504 with `queue_expired`. The same budget covers the wait for a prefill seat.
 - The request reaches its deadline.
 - In `predictive` mode, the request no longer passes the admission checks at its current price. The router refuses it.
 
@@ -73,7 +73,7 @@ The refusal records one of three causes:
 
 - **`prompt`**: The prefill of this prompt alone exceeds the budget on every prefill engine. No wait changes that.
 - **`queue`**: The prompt fits, and the work ahead of it does not.
-- **`aggregate_unpriced`**: No engine holds the prefill role, and every candidate carries decode work. The profile has no prefill price for an engine in that state.
+- **`aggregate_unpriced`**: No engine has the prefill role, and every candidate carries decode work. The profile has no prefill price for an engine in that state.
 
 ### Decode checks
 
@@ -89,11 +89,11 @@ A `slot_wait` refusal is also a signal for the role controller. See [Role contro
 
 A refusal returns HTTP 429 with the type `server_overloaded_error` and a message that states the price and the budget. A `queue` refusal sets `retry-after` to the seconds by which the placement price exceeds the budget, rounded up and at least 1. A `prompt` refusal sets no `retry-after`. The other causes set `retry-after: 1`.
 
-The journal row of each request holds the terms of the projection in `admission_price`.
+Each request's journal row records the terms of the projection in `admission_price`.
 
 ## Request deadline
 
-Each request has `serving.request_timeout_s` from its arrival. Every wait and every engine call of the request ends at that deadline. A request that reaches it before any output answers HTTP 504 with `request_expired`.
+Each request has `serving.request_timeout_s` from its arrival. Every wait and every engine call of the request ends at that deadline. A request that reaches it before any output gets HTTP 504 with `request_expired`.
 
 ## Retries
 
@@ -104,7 +104,7 @@ An attempt is one prefill leg and one decode leg. When an attempt fails, the rou
 - The request has made fewer than `serving.max_attempts` attempts.
 - The failure is transient: a network error, a timeout, a protocol error, an engine status of 408, 429, 500, 502, 503 or 504, or an expired KV handoff. A timeout of the router's own connection pool is not transient.
 - The backoff ends before the request deadline.
-- The retry budget holds a credit.
+- The retry budget has a credit.
 
 The backoff before attempt `n + 1` is a random time between zero and this bound:
 

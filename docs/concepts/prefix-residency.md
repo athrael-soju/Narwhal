@@ -11,15 +11,15 @@ Take two prefill engines, A and B, and two requests that start with the same sys
 The router needs to know the cache contents of each engine without asking the engine for each request. The information reaches placement in four steps:
 
 1. The engine publishes an event each time it stores or removes cache blocks.
-2. The attestation sidecar of the engine applies the events to its residency index, the set of prefixes that the engine holds.
+2. The engine's attestation sidecar applies the events to its residency index, the set of prefixes the engine has cached.
 3. The router copies each index into a cache view and refreshes the view every `controller.monitor_interval_s`.
-4. For each request, the router counts the tokens of the prompt that each view holds, and the scheduler lowers the prefill price on those engines.
+4. For each request, the router counts the prompt tokens in each view, and the scheduler lowers the prefill price on those engines.
 
 vLLM and SGLang engines publish cache events. TensorRT-LLM and llama.cpp engines do not, and the router prices every prefill on them as cold.
 
 ## Block identities
 
-An engine caches a prompt in blocks of a fixed number of tokens. Narwhal gives each block an identity that names the whole prefix up to the end of that block:
+An engine caches a prompt in blocks of a fixed number of tokens. Narwhal gives each block an identity that covers the whole prefix up to the end of that block:
 
 ```text
 root        = SHA-256(version, model, tokenizer, adapter, cache_salt, block_size)
@@ -33,7 +33,7 @@ Both the sidecar and the router compute identities this way. The sidecar compute
 
 ## Residency index of the sidecar
 
-The attestation sidecar of an engine subscribes to the cache events of that engine when it starts with `--kv-events`. It keeps a residency index: the identities of the blocks that the engine holds on the GPU.
+The attestation sidecar of an engine subscribes to the cache events of that engine when it starts with `--kv-events`. It keeps a residency index: the identities of the blocks the engine has on the GPU.
 
 - A stored-blocks event adds identities. The event carries the tokens of the new blocks and the hash of their parent block, which the index maps to the identity of the parent.
 - A removed-blocks event removes identities.
@@ -48,17 +48,17 @@ SGLang publishes events for pages smaller than 64 tokens. The index merges them 
 The sidecar serves the index on two routes:
 
 - `GET /v1/residency` returns a full snapshot: every identity by cache group, the sequence number and an `epoch` that changes when the sidecar restarts.
-- `GET /v1/residency/events?after=<sequence>` returns the changes after a sequence number. It returns HTTP 410 when the sidecar no longer holds those changes.
+- `GET /v1/residency/events?after=<sequence>` returns the changes after a sequence number. It returns HTTP 410 when the sidecar no longer has those changes.
 
 ## Cache views of the router
 
-The active router keeps a view of each engine's index. Every `controller.monitor_interval_s`, it asks each sidecar for the changes after the sequence number of its view. It reads the full snapshot instead when it has no view, when the `epoch` changed, when the changes do not follow its sequence number, or when the sidecar answers HTTP 410.
+The active router keeps a view of each engine's index. Every `controller.monitor_interval_s`, it asks each sidecar for the changes after the sequence number of its view. It reads the full snapshot instead when it has no view, when the `epoch` changed, when the changes do not follow its sequence number, or when the sidecar returns HTTP 410.
 
 When a refresh fails, the router marks the view of that engine as unknown until a later refresh succeeds.
 
 ## Use in placement
 
-When the router sizes a request, it asks an engine to tokenize the prompt. With the token IDs, it computes the block identities of the prompt for each block size that the engines use. The last token of the prompt is left out. For each engine, it counts the leading blocks that the view holds. The count times the block size is the number of cached tokens of the request on that engine.
+When the router sizes a request, it asks an engine to tokenize the prompt. With the token IDs, it computes the block identities of the prompt for each block size that the engines use. The last token of the prompt is left out. For each engine, it counts the leading blocks in the view. The count times the block size is the number of cached tokens of the request on that engine.
 
 The router skips the lookup and treats the request as cold in these cases:
 
@@ -68,15 +68,15 @@ The router skips the lookup and treats the request as cold in these cases:
 - The prompt has fewer than two tokens.
 - The engine returns no token IDs.
 - The engine contract sets a `speculative_config` other than `disabled`.
-- The body holds content that is not text, or sets `truncate_prompt_tokens`, `documents` or `reasoning_effort`.
+- The body has content that is not text, or sets `truncate_prompt_tokens`, `documents` or `reasoning_effort`.
 
 A request can set `cache_salt`. The salt is part of the identity, so the request matches only blocks that were stored with the same salt.
 
 The scheduler uses the cached tokens in the prefill price of each engine. See [Placement](placement.md). The role controller uses them in the prefill work of the arrival. See [Role control](role-control.md).
 
-A cache can change while a request waits. The router matches the request against the views again when it places the request, and it drops an engine whose view no longer holds the prefix.
+A cache can change while a request waits. The router matches the request against the views again when it places the request, and it drops an engine whose view no longer has the prefix.
 
 ## What the operator observes
 
 - `residency` in `GET /narwhal/state` reports each view: `known`, `reason`, `epoch`, `sequence`, `block_size`, the resident blocks of each cache group and the number of full snapshots in `resyncs`. See [State route](../reference/http-api/state.md).
-- The journal row of a request holds `cached_tokens` for each engine and `cache_placement` for the choice. See [Request journal](../reference/files/journal.md).
+- A request's journal row has `cached_tokens` for each engine and `cache_placement` for the choice. See [Request journal](../reference/files/journal.md).

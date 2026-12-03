@@ -51,10 +51,10 @@ Add any of these options to change the fleet:
 
 | Option | Effect |
 | --- | --- |
-| `--template NAME` | Names the template that the fleet runs. |
+| `--template NAME` | The template the fleet runs. |
 | `--engine-count N` | Sets how many engines the fleet starts. |
 | `--accelerator BUILD` | Chooses the engine build that `init` downloads. |
-| `--run RUN` | Names the run directory that holds the fleet. |
+| `--run RUN` | The fleet's run directory. |
 
 `--accelerator` takes one of these values:
 
@@ -69,7 +69,7 @@ This command writes a fleet of eight Qwen3.5-0.8B engines that run on the CPU:
 narwhal deploy init --target local --template direct-qwen35-08b-v1.json --engine-count 8 --accelerator none
 ```
 
-`init` records the options in `spec.local` of the fleet file. Pass the same `--run` to every later command. When the run directory already holds a fleet file with different settings, `init` stops with an error and leaves the file as it is. To change a fleet after `init`, edit `spec.local` in `fleet.yaml`, stop the fleet with `narwhal deploy down --target local`, and run it again. For the fields, see [Local target and dev templates](../reference/configuration/local.md).
+`init` records the options in `spec.local` of the fleet file. Pass the same `--run` to every later command. When the run directory already has a fleet file with different settings, `init` stops with an error and leaves the file as it is. To change a fleet after `init`, edit `spec.local` in `fleet.yaml`, stop the fleet with `narwhal deploy down --target local`, and run it again. For the fields, see [Local target and dev templates](../reference/configuration/local.md).
 
 ### Preview the run
 
@@ -87,11 +87,11 @@ Before the first run, `plan` lists the five stages of a llama.cpp fleet: `packag
 narwhal deploy run --target local
 ```
 
-`run` downloads any pinned file that the run directory lacks, starts the engines and the router, and sends one completion through the router to verify the fleet. Its last line names the router URL, `http://127.0.0.1:18000` with the default ports.
+`run` downloads any pinned file that the run directory lacks, starts the engines and the router, and sends one completion through the router to verify the fleet. Its last line prints the router URL, `http://127.0.0.1:18000` with the default ports.
 
 With the default template and four engines, the first `run` after `init` takes about 2 s on the CPU and about 24 s on an NVIDIA GPU.
 
-When a stage fails, `run` names the stage. Repair the cause and run the command again, and `run` resumes at that stage. For the causes, see [Local fleets](../troubleshooting/local.md).
+When a stage fails, `run` reports the stage. Repair the cause and run the command again, and `run` resumes at that stage. For the causes, see [Local fleets](../troubleshooting/local.md).
 
 ### Check the fleet
 
@@ -159,7 +159,7 @@ narwhal deploy down --target local --delete
 
 ## Run a second fleet beside the first
 
-`run` refuses to start a fleet while another local fleet is up on the machine, and names the run directory of that fleet. A second fleet needs its own run directory, its own ports and the `--alongside` option. Each fleet downloads its own files and takes its own memory.
+`run` refuses to start a fleet while another local fleet is up on the machine, and reports that fleet's run directory. A second fleet needs its own run directory, its own ports and the `--alongside` option. Each fleet downloads its own files and takes its own memory.
 
 ### Write the second fleet file
 

@@ -37,7 +37,7 @@ The router adds these metrics to its `/metrics` when `narwhal-serve` runs with `
 
 ## Restart counts
 
-The router and the attestation sidecar report `narwhal_supervisor_restarts` at `/metrics` when `NARWHAL_SUPERVISOR_CONTAINER` names their container. A sidecar that runs with `--pod` also reports `narwhal_kubelet_restarts`.
+The router and the attestation sidecar report `narwhal_supervisor_restarts` at `/metrics` when `NARWHAL_SUPERVISOR_CONTAINER` is set to their container. A sidecar that runs with `--pod` also reports `narwhal_kubelet_restarts`.
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
@@ -65,7 +65,7 @@ The endpoint picker serves these metrics at `/metrics` on its `--metrics-port`, 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
 | `narwhal_endpoint_picker_picks_total` | counter | `router` | Requests the endpoint picker sent to the router that holds the Lease. |
-| `narwhal_endpoint_picker_no_router_total` | counter | `reason` | Requests the endpoint picker answered with 503, by reason. |
+| `narwhal_endpoint_picker_no_router_total` | counter | `reason` | Requests the endpoint picker returned 503 for, by reason. |
 | `narwhal_endpoint_picker_lease_changes_total` | counter | | Changes of the router Lease's holder or epoch the picker saw. |
 | `narwhal_endpoint_picker_held_total` | counter | | Requests the endpoint picker held while no ready router held the Lease. |
 | `narwhal_endpoint_picker_synced` | gauge | | 1 once the picker has read the Lease and every router pod. |

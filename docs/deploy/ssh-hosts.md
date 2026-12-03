@@ -20,7 +20,7 @@ To deploy the fleet once the hosts are ready, see [Deploying to SSH hosts](ssh.m
 | Images | Access to the registry of the release images, or the images already loaded on the host |
 | Checkpoint | One directory at the same absolute path on every engine host, or a source that the deployment fetches |
 | Ports | The ports in [Free the ports](#free-the-ports) free on each host and open between the hosts |
-| Network interface | One interface on each host that holds one address and reaches the other hosts |
+| Network interface | One interface on each host that has one address and reaches the other hosts |
 | Clock | Synchronised clocks on the router hosts and the witness host of a router pair |
 
 ## Where each step runs
@@ -51,7 +51,7 @@ A router pair needs three hosts or more. The standby router runs on a second hos
 
 ### Install Docker Engine
 
-Every step that the deployment runs on a host runs in a container of the release's host image, through the Docker socket at `/var/run/docker.sock`. Install Docker Engine on each host as root and run its daemon as root. The deployment refuses rootless Docker and a daemon that remaps user namespaces.
+Every step of the deployment on a host runs in a container of the release's host image, through the Docker socket at `/var/run/docker.sock`. Install Docker Engine on each host as root and run its daemon as root. The deployment refuses rootless Docker and a daemon that remaps user namespaces.
 
 ### Give the SSH user access to Docker
 
@@ -77,7 +77,7 @@ For the images of a release and how to build them, see [Verifying a release](rel
 
 Choose one of two ways to provide the checkpoint:
 
-- **A directory on the hosts**: Every engine host holds the checkpoint at the same absolute path, with `config.json` at its top. The path contains no `:` or `,`. `init` hashes the directory on every host and stops when two hosts differ.
+- **A directory on the hosts**: Every engine host has the checkpoint at the same absolute path, with `config.json` at its top. The path contains no `:` or `,`. `init` hashes the directory on every host and stops when two hosts differ.
 - **A source to fetch**: The workstation fetches an `hf://` or `s3://` source once, and the `model` stage copies it to each engine host. This path uses the link from the workstation to each host. Over a slow link, stage the checkpoint by hand or serve it from storage that the hosts share.
 
 To stage a Hugging Face checkpoint by hand, download one revision into the model directory on every engine host, at the same path:
@@ -109,7 +109,7 @@ To move a port, see [Engines and model](../reference/configuration/engines.md) a
 
 ### Keep the UCX ports out of the ephemeral range
 
-`plan` refuses a UCX TCP port range that shares ports with `net.ipv4.ip_local_port_range` of its host. Outgoing connections take their source ports from that range and hold them in TIME-WAIT for about one minute after an engine stops. Reserve the UCX ports as root on each engine host that keeps them inside the range:
+`plan` refuses a UCX TCP port range that shares ports with `net.ipv4.ip_local_port_range` of its host. Outgoing connections take their source ports from that range and keep them in TIME-WAIT for about one minute after an engine stops. Reserve the UCX ports as root on each engine host that keeps them inside the range:
 
 ```bash
 sudo sysctl -w net.ipv4.ip_local_reserved_ports=20000-20199
@@ -130,7 +130,7 @@ The example covers engines 1 and 2 with the default ranges.
 
 ## Check the network interface
 
-The routers, HAProxy, the engines and their sidecars listen on the address of one interface on their host. The default is the interface of the default route, so each host needs a default route unless `--interface` names another interface. The interface must hold one global address, or exactly one of the IP version of the default route.
+The routers, HAProxy, the engines and their sidecars listen on the address of one interface on their host. The default is the interface of the default route, so each host needs a default route unless `--interface` sets another interface. The interface must have one global address, or exactly one of the IP version of the default route.
 
 List the interfaces and their addresses on a host:
 
@@ -175,7 +175,7 @@ Every engine host must report the same GPU name.
 
 ## Record the host keys
 
-Run this step on the management workstation, in the directory that you deploy from. The deployment accepts only the host keys in the known-hosts file that `--known-hosts` names, and reads no other known-hosts file.
+Run this step on the management workstation, in the directory that you deploy from. The deployment accepts only the host keys in the `--known-hosts` file, and reads no other known-hosts file.
 
 Collect the key of each host into the file:
 

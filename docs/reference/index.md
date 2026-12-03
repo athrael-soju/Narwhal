@@ -8,8 +8,8 @@ Look up an exact name, default or error here. For tasks, see [Deploy](../deploy/
 
 | To look up | Go to |
 | --- | --- |
-| A command option | The page of the command under [Installed commands](#installed-commands). Each page gives the type, the default and the rules of every option. |
-| A fleet setting | [NarwhalFleet](configuration/narwhalfleet.md) for the file that `narwhal deploy` reads, or [Router fleet file](configuration/router-fleet-file.md) for the file that `narwhal-serve --fleet` reads. |
+| A command option | The page of the command under [Installed commands](#installed-commands). Each page lists the type, the default and the rules of every option. |
+| A fleet setting | [NarwhalFleet](configuration/narwhalfleet.md) for the file `narwhal deploy` reads, or [Router fleet file](configuration/router-fleet-file.md) for the file `narwhal-serve --fleet` reads. |
 | An HTTP response | [Completion routes](http-api/completions.md) for the status codes and error types of a client request, or [Control routes](http-api/control.md) for the lifecycle, engine, target and handoff routes. |
 
 Metrics, alert rules and written files are under [Telemetry](#telemetry) and [Files](#files).
@@ -39,11 +39,11 @@ The `narwhal` command has five subcommands: `config`, `diagnostics`, [`deploy`](
 | File | Sets | Reference |
 | --- | --- | --- |
 | NarwhalFleet | The whole fleet for `narwhal deploy`: the engines and the model, the target, the SLO, role control, serving, recovery and the measurements. `narwhal deploy init` writes it as `narwhal-fleet.yaml`. | [NarwhalFleet](configuration/narwhalfleet.md) |
-| Secrets file | The control token, the engine API key, the SSH passwords and the model token of a fleet on SSH hosts. `spec.ssh.secretsFile` names it. | [SSH target](configuration/ssh.md) |
-| Dev template | The model, the engine build, the ports and the role control settings of a local fleet. `spec.local.template` names it. | [Local target and dev templates](configuration/local.md) |
+| Secrets file | The control token, the engine API key, the SSH passwords and the model token of a fleet on SSH hosts. `spec.ssh.secretsFile` sets its path. | [SSH target](configuration/ssh.md) |
+| Dev template | The model, the engine build, the ports and the role control settings of a local fleet. `spec.local.template` selects it. | [Local target and dev templates](configuration/local.md) |
 | Router fleet file | The engines and the settings of one router. `narwhal-serve --fleet` reads it. | [Router fleet file](configuration/router-fleet-file.md) |
 | Engine launch document | The GPUs, the transfer devices and the runtime settings of each engine. | [Engine launch settings](configuration/engine-launch.md) |
-| Environment | The control token and the few other settings that a command reads from its environment. | [Environment variables](configuration/environment.md) |
+| Environment | The control token and the few other settings a command reads from its environment. | [Environment variables](configuration/environment.md) |
 | Helm values | The values of the Narwhal Helm chart. | [Helm chart values](configuration/helm-values.md) |
 
 ## CLI
@@ -288,7 +288,7 @@ The `narwhal` command has five subcommands: `config`, `diagnostics`, [`deploy`](
 
     ---
 
-    The layout of a run directory on each target and the evidence that each stage writes.
+    The layout of a run directory on each target and the evidence each stage writes.
 
 -   [Run record and deployment status](files/run-record.md)
 

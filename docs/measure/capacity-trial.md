@@ -41,7 +41,7 @@ The workload file is a `narwhal.capacity-trial` JSON document. It sets the promp
 }
 ```
 
-Choose `input_tokens` and `output_tokens` inside the range that the profiles cover. The stage fails before it offers load when a length is outside the profiled range of an engine, or when one request holds more tokens than the profiled resident KV tokens.
+Choose `input_tokens` and `output_tokens` inside the range that the profiles cover. The stage fails before it offers load when a length is outside an engine's profiled range, or when one request has more tokens than the profiled resident KV tokens.
 
 ### Run the stage
 
@@ -61,7 +61,7 @@ After the last rate, the stage queries Prometheus for the series that the trial 
 
 ### Read the result
 
-The stage directory of the run holds `trial-result.json` with one row for each rate, and one directory `rate-<rate>` for each rate with the request records and the summary. The summary of a rate keeps three figures apart:
+The run's stage directory contains `trial-result.json` with one row for each rate, and one `rate-<rate>` directory for each rate with the request records and the summary. The summary of a rate keeps three figures apart:
 
 | Figure | Field | Meaning |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ The stage directory of the run holds `trial-result.json` with one row for each r
 
 A fleet can complete every request at the offered rate and still fail the rate, when too many of them miss a latency limit.
 
-When the stage fails, `narwhal deploy run` names the cause and the file to read. See [Run directory](../reference/files/run-directory.md).
+When the stage fails, `narwhal deploy run` reports the cause and the file to read. See [Run directory](../reference/files/run-directory.md).
 
 To run the trial again with other rates or thresholds, change the workload file and repeat the command. A changed file reruns only the `trial` stage.
 
@@ -99,7 +99,7 @@ python -m narwhal.deployment.load_trial run --base http://127.0.0.1:8000 \
   --out trial/rate-0.5
 ```
 
-The command writes one record for each request to `requests.jsonl` and the summary to `summary.json` in `--out`, and prints the summary. The summary holds the offered rate, the achieved throughput, the attainment, the outcome counts, and the TTFT and TPOT at the 50th, 95th and 99th percentile of the completed requests. For how the first three differ, see [Read the result](#read-the-result).
+The command writes one record for each request to `requests.jsonl` and the summary to `summary.json` in `--out`, and prints the summary. The summary reports the offered rate, the achieved throughput, the attainment, the outcome counts, and the TTFT and TPOT at the 50th, 95th and 99th percentile of the completed requests. For how the first three differ, see [Read the result](#read-the-result).
 
 The client does not send a request that is due more than `--max-lag` seconds late or while `--max-inflight` requests are in flight. It counts such a request as a schedule miss, and one miss fails the run.
 
@@ -109,4 +109,4 @@ The client does not send a request that is due more than `--max-lag` seconds lat
 | 2 | The attainment is below `--attainment`, or the client missed its schedule. |
 | 1 | The run could not start or finish, for example because the warmup request failed or the router did not become idle. |
 
-When `--base` is a load balancer that forwards only the serving routes, pass `--state-base` with the origin of the router, where the client reads `/narwhal/state`. When the router needs a bearer token, name the environment variable that holds it with `--api-key-env`.
+When `--base` is a load balancer that forwards only the serving routes, pass `--state-base` with the origin of the router, where the client reads `/narwhal/state`. When the router needs a bearer token, pass the environment variable that contains it with `--api-key-env`.

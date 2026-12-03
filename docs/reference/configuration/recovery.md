@@ -5,7 +5,7 @@ description: "Fields of spec.recovery and spec.recovery.health, with their route
 
 # Engine recovery
 
-`spec.recovery` sets how the routers take a failing engine out of placement and back, and `spec.recovery.health` the latency drift checks. Each row gives a setting in its two spellings: the NarwhalFleet field, below `spec`, and the key of the [router fleet file](router-fleet-file.md) that `narwhal deploy` writes from it. A row without a NarwhalFleet field exists only in the fleet file. A NarwhalFleet takes decimals as strings, such as `"0.5"`, and the fleet file takes JSON numbers. A field left out keeps the router's default. For how the checks work, see [Engine health](../../concepts/engine-health.md).
+`spec.recovery` sets how the routers take a failing engine out of placement and back, and `spec.recovery.health` the latency drift checks. Each row shows a setting in its two spellings: the NarwhalFleet field, below `spec`, and the [router fleet file](router-fleet-file.md) key that `narwhal deploy` writes from it. A row without a NarwhalFleet field exists only in the fleet file. A NarwhalFleet takes decimals as strings, such as `"0.5"`, and the fleet file takes JSON numbers. A field left out keeps the router's default. For how the checks work, see [Engine health](../../concepts/engine-health.md).
 
 ## Recovery
 
@@ -20,13 +20,13 @@ These settings act on an engine that fails: failed request legs and missed liven
 | `recovery.engineRestartPolicy` | `recovery.engine_restart_policy` | `"individual"` | `individual` or `whole_wave` | Restart engines one at a time, or as a whole wave. |
 | `recovery.failureQuarantineS` | `recovery.failure_quarantine_s` | `0.0` | 0 or greater | Seconds an engine that failed a request leg stays out of placement; 0 turns it off. |
 | `recovery.resume` | `recovery.resume` | `false` | `true` or `false` | Resume from the router's saved state on start. |
-| | `recovery.state_path` | `"runs/state.json"` | Path | Handoff state file that the router writes and a standby or a resume reads. |
+| | `recovery.state_path` | `"runs/state.json"` | Path | Handoff state file, written by the router and read by a standby or a resume. |
 
 `engine_restart_policy` `whole_wave` requires a complete `engine_contract` in the fleet file and a positive `liveness_every`.
 
 ## Health
 
-These settings act on an engine that answers every request and decodes slower than its profile. Probation raises its placement price, and the router ejects it at `evict_windows`. See [Decode drift](../../concepts/engine-health.md#decode-drift).
+These settings act on an engine that serves every request and decodes slower than its profile. Probation raises its placement price, and the router ejects it at `evict_windows`. See [Decode drift](../../concepts/engine-health.md#decode-drift).
 
 | NarwhalFleet field | Router fleet file key | Default | Values | Meaning |
 | --- | --- | :---: | --- | --- |
