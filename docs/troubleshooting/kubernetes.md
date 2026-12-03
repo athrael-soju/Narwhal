@@ -8,7 +8,7 @@ This page covers a fleet on a cluster whose `Ready` condition stays `False`. For
 
 ## Read the fleet's conditions
 
-Every section of this page starts from a condition of the NarwhalFleet. Print the fleet's state from the workstation:
+Print the fleet's state from the workstation:
 
 ```bash
 narwhal deploy status --target kubernetes
@@ -52,7 +52,7 @@ Each stage has its own condition of type `stage.narwhal-inference.com/<stage>`. 
 
 ## `Stalled` is `True` with an input reason
 
-The controller creates nothing and waits for an edit. `run` and `status` print `the fleet is stalled: <reason>: <message>`.
+The controller creates nothing and waits for an edit. `run` prints `the fleet is stalled: <reason>: <message>`.
 
 | Reason | Message starts with | Action |
 | --- | --- | --- |
@@ -75,7 +75,7 @@ A stage failed or exceeded its time limit, and the controller stopped the pass. 
 2. Repair the cause. The next sections cover the failures of gate Jobs and engine pods.
 3. Run `narwhal deploy run --target kubernetes` again. `run` asks the controller for a new pass and prints `The fleet was stalled: <message>; it runs again.` An edit of the fleet's spec also starts a new pass.
 
-When the message ends with `engines stopped for discovery; the fleet is not serving`, the `discover` stage stopped the engines before it failed, and `Ready` has the reason `EnginesStopped`. The fleet serves again once a pass succeeds.
+When the message contains `engines stopped for discovery; the fleet is not serving`, the `discover` stage stopped the engines before it failed, and `Ready` has the reason `EnginesStopped`. The fleet serves again once a pass succeeds.
 
 ## A gate Job fails
 
@@ -85,14 +85,13 @@ The failure of the stage reads `<node>: Job <name> exited <status>: <cause>; ins
 | --- | --- |
 | `the kubelet on <node> refused the pod: <reason>: <message>` | Repair what the kubelet names, such as a missing device or volume on the node. |
 | `container <name>: CreateContainerConfigError: <message>` or `container <name>: InvalidImageName: <message>` | Correct the Secret, ConfigMap or image reference that the message names. |
-| `no node can schedule the pod: <message>` | Free the resource that the scheduler names, or correct the node selection in the fleet. |
 | `did not finish within its time limit` | Raise the limit of the stage in `spec.timeouts.stages`. |
 | `the Job is gone before it finished` | Run again. |
 | The last line that the check printed | Read the Job's log in the `Evidence` directory for the lines before it. |
 
 The controller reports `Job <name> exists and another owner controls it; this fleet's gate cannot run under its name, so remove it` when a Job of the same name does not belong to the fleet. Delete that Job.
 
-A message that starts with `the cluster ended pod <pod> on <node>:` reports an eviction, a preemption or a node shutdown. The controller runs the gate again without an edit.
+A message of the form `Job <name>: the cluster ended pod <pod> on <node>: <reason>: <message>; the next pass runs the gate again` reports an eviction, a preemption or a node shutdown. The controller runs the gate again without an edit.
 
 ## An engine pod does not start
 
@@ -111,7 +110,7 @@ Read the log of an engine that did not become ready:
 kubectl logs --namespace <namespace> engine-1 --container engine
 ```
 
-The stage fails with `the scheduler placed <role> on <node>, and discovery inspected <other node>` when the pod landed on a node other than the one that `discover` inspected for it. Free the inspected node for the engine, then run again.
+The stage fails with `<node>: <role> placement exited 1: the scheduler placed <role> on <node>, and discovery inspected <other node>` when the pod landed on a node other than the one that `discover` inspected for it. Free the inspected node for the engine, or set the engine's entry in `spec.engines.nodes` to the node that the scheduler chose, then run again.
 
 ## `Reconciling` has the reason `Retrying`
 

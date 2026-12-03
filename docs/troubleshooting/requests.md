@@ -92,12 +92,13 @@ The router ends a request with HTTP 504 when a time limit passes before the firs
 | `queue_timeout` | `expired` | `Request deadline expired` | The wait limit of a prefill or decode queue |
 | `handoff` | `handoff_expired` | `KV handoff expired before decode dispatch` | The KV handoff bound of a prefilled request |
 
-A request whose engine answered HTTP 504, or did not answer in time, also returns HTTP 504. Its error type is the phase that failed, `prefill` or `decode`, its message is `Upstream request failed`, and it counts in `narwhal_failed_total{reason="engine_timeout"}`.
+A request whose engine answered HTTP 504, or did not answer in time, also returns HTTP 504. Its error type is the phase that failed, `prefill` or `decode`, its message is `Upstream request failed`, and it counts in `narwhal_failed_total{reason="engine_timeout"}`. A request that waited until its time limit for a free connection to the engine returns the same response and counts with the reason `local_pool`.
 
 1. Split `narwhal_expired_total` by `reason`.
 2. For `queue_timeout` and `deadline`, compare the queue depth and the wait by stage in the Grafana dashboard. See [Reading the dashboard](../observe/dashboard.md). A queue that stays full means more load than the engines complete.
 3. For `handoff`, the decode engines had no free seat before the KV cache of the request expired. Check the decode pool as in [HTTP 429 with a projected TTFT](#http-429-with-a-projected-ttft). For the bound, see [KV handoff](../concepts/kv-handoff.md).
 4. For `engine_timeout`, read `attempt_failures` in the journal row for the engine and the phase, then follow [Engines](engines.md).
+5. For `local_pool`, compare the requests in flight with the connections to the engine. The router opens `serving.max_connections` data connections to each engine.
 
 ## HTTP 502
 
@@ -105,25 +106,23 @@ The response is HTTP 502 with the error type `admission`, `prefill` or `decode`,
 
 | `reason` | Message | Cause |
 | --- | --- | --- |
-| `engine_unreachable` | `Upstream request failed` | The router could not connect to the engine. |
+| `engine_unreachable` | `Upstream request failed` | The router could not connect to the engine. A connection attempt that timed out returns HTTP 504. |
 | `engine_connection` | `Upstream request failed` | The connection to the engine broke. |
 | `engine_overloaded` | `Upstream request failed` | The engine answered HTTP 429. An engine answer of HTTP 408 has the same reason and returns HTTP 504. |
 | `engine_rejected` | `Upstream request failed` | The engine answered another 4xx status. |
 | `engine_error` | `Upstream request failed` | The engine answered a 5xx status. |
-| `local_pool` | `Upstream request failed` | The router had no free connection to the engine. |
 | `invalid_response` | `Invalid non-streaming upstream response` | The router could not assemble the reply of the engine. |
 | `response_limit` | `Response exceeds the configured limit` | The reply is larger than `serving.max_response_bytes`. |
 
 1. Split `narwhal_failed_total` by `reason`, and `narwhal_attempt_failures_total` by `phase` and `reason`.
 2. Find the journal row by the `x-request-id` of a failed response. Each entry of `attempt_failures` holds the `prefill_iid`, the `decode_iid`, the `status` and the `error_message` of one attempt.
 3. For a reason that names the engine, follow [Engines](engines.md) for the engines in those entries.
-4. For `local_pool`, the request waited for a free connection to the engine until its time limit. The router opens `serving.max_connections` data connections to each engine.
-5. For `engine_rejected`, send the same body to the engine directly and read its error. The engine refuses a field or a length that the router passed on.
-6. For `response_limit`, raise `serving.max_response_bytes` or lower the output limit of the request.
+4. For `engine_rejected`, send the same body to the engine directly and read its error. The engine refuses a field or a length that the router passed on.
+5. For `response_limit`, raise `serving.max_response_bytes` or lower the output limit of the request.
 
 ## Failed attempts are not retried
 
-`narwhal_retry_denied_total` rises, or the `NarwhalRetryDeniedRising` alert fires. The router retries a transient failure while the request has attempts left, no output has started, the backoff ends before the deadline and the shared retry budget holds a credit.
+A request fails without a retry, and the last entry of `attempt_failures` in its journal row holds a `retry_reason` other than `allowed`. `narwhal_retry_denied_total` counts the retries that the shared budget denied, and the `NarwhalRetryDeniedRising` alert fires when they pass 1% of offered requests over 5 minutes. The router retries a transient failure while the request has attempts left, no output has started, the backoff ends before the deadline and the shared retry budget holds a credit.
 
 1. Read `retry_reason` in each entry of `attempt_failures` in the journal row:
 

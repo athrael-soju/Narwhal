@@ -19,7 +19,9 @@ Each section reads the state of a router from one of these sources:
 | Line | Cause |
 | --- | --- |
 | `narwhal-serve: error: <problem>` after the usage text | An option fails validation. |
-| `narwhal-serve: configure router from <fleet file>: <problem>` | The router fleet file, the control token or the lease store is unusable. |
+| `narwhal-serve: bind <host>:<port>: <error>` | The router cannot bind its address, such as a port that another process holds. |
+| `narwhal-serve: load fleet <fleet file>: <problem>` | The router fleet file cannot be read or fails validation. |
+| `narwhal-serve: configure router from <fleet file>: <problem>` | The control token or the lease store is unusable. |
 | `narwhal-serve: start router: a startup check failed; the log above names it` | A startup check raised an error. The log holds the problem. |
 
 1. Read the problem and find it in this table.
@@ -68,7 +70,7 @@ For every option of the command, see [`narwhal-serve`](../reference/cli/narwhal-
 
 ## The router is fenced
 
-`/health` reports `"status": "fenced"`, and `narwhal_router_role{role="fenced"}` is 1. The log of the router holds this line:
+`/health` answers HTTP 503 with `"status": "fenced"`, and `narwhal_router_role{role="fenced"}` is 1. The log of the router holds this line:
 
 ```text
 router fenced: lease renewal failed for epoch <epoch>
@@ -77,7 +79,7 @@ router fenced: lease renewal failed for epoch <epoch>
 A fenced router admits no request. It then waits until the lease store answers again, and logs `router fenced: waiting for the lease store to answer: <error>` on the first failed read. Two outcomes follow:
 
 - **No other router claimed the lease**: The router claims its own lease again and logs `router fenced at epoch <epoch> serves again at epoch <epoch>: the lease store answers again, and no other router claimed the lease meanwhile`.
-- **Another router holds the lease**: `/health` returns HTTP 503. The router logs `router fenced at epoch <epoch>: the lease store answers again; exiting with status 3 so that its supervisor starts it again as the standby`, and exits with status 3.
+- **Another router holds the lease**: The router logs `router fenced at epoch <epoch>: the lease store answers again; exiting with status 3 so that its supervisor starts it again as the standby`, and exits with status 3.
 
 1. Read the error in the `waiting for the lease store to answer` line, and repair the lease store as in [The lease store refuses or fails](#the-lease-store-refuses-or-fails).
 2. Run `narwhal fleet status` and confirm that one router holds the lease and is ready.
@@ -148,7 +150,7 @@ A completed takeover logs `TAKEOVER: claimed epoch <epoch> after <count> failed 
 A router that starts with no `--standby-of` while the other router holds the lease reports `lease held by another router` in `/ready`. It does not shadow the lease holder, so it never takes over.
 
 1. Stop the router.
-2. Start it again with `--standby-of` set to the URL of the router that holds the lease. With `--first-start-primary` as well, the router becomes the primary only when the lease is absent or expired, and the standby otherwise.
+2. Start it again with `--standby-of` set to the URL of the router that holds the lease. With `--first-start-primary` as well, the router becomes the primary only when the lease is absent, free or expired for longer than `--standby-max-handoff-age`, and the standby otherwise. With `--kubernetes-lease`, it becomes the primary only when the Lease has never been held.
 
 `narwhal deploy run` starts the routers of a pair with these options. See [Recovering a router](../operate/routers.md).
 

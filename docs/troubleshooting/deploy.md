@@ -8,7 +8,7 @@ This page covers a `narwhal deploy run` on SSH hosts that stops before the fleet
 
 ## A stage stops the run
 
-`run` stops at the first stage that does not pass and prints a panel titled `<stage>[<instance>] <status>` with the cause and four rows: `Log`, `Evidence`, `Recovery` and `Resume`. Without a terminal, it prints these lines on stderr:
+`run` stops at the first stage that does not pass and prints a panel titled `<stage>[<instance>] <status>` with the cause, followed by the rows `Log`, `Evidence`, `Recovery` and `Resume`. Without a terminal, it prints these lines on stderr:
 
 ```text
 narwhal: deploy run: <stage>[<instance>] <status>: <message>
@@ -20,11 +20,11 @@ The exit status names the kind of failure:
 
 | Exit status | Meaning |
 | :---: | --- |
-| 1 | A check of the stage failed. |
+| 1 | A check of the stage failed, or a command of the stage exited with status 1. |
 | 4 | A command of the stage failed, or the stage exceeded its time limit. |
 | 130 | The run was interrupted. |
 
-1. Read the file that the message names after `inspect`. It holds each script that the stage ran on the host, its exit status and its output.
+1. Read the file in the `Log` row, which the message names after `inspect`. It holds each script that the stage ran on the host, its exit status and its output.
 2. Read the files in the `Evidence` directory. For the files of each stage, see [Run directory](../reference/files/run-directory.md).
 3. Repair the cause.
 4. Run the command in the `Resume` row. `run` skips every stage whose recorded result still holds and starts at the stage that stopped.
@@ -49,18 +49,18 @@ narwhal: deploy run: <host>: <problem>
 | --- | --- |
 | `port <number>, where <process> will listen, is held by` | Stop the process that holds the port, or move the listener as the message says. |
 | `port <number>: <first> and <second> would both listen on it on this host` | Give one of the two another port. |
-| `the model directory <path>, which <roles> serve, does not exist on this host` | Stage the checkpoint in that directory, or name a checkpoint source in the fleet file. |
+| `the model directory <path>` | Stage the checkpoint in that directory, or name a checkpoint source in the fleet file. |
 | `the engine image <image>, which <roles> run, is not on this host` | Pull or load the image on the host, or name an image that the host holds. |
 | `this host's clock runs at least <seconds>s` | Synchronise the clocks of the router hosts and the witness host. |
-| `<role>'s UCX TCP port range` | Set the range that the message names to one of its own, outside the host's `net.ipv4.ip_local_port_range`. |
+| `<role>'s UCX TCP port range` | Set the range that the message names to one that overlaps no other engine's range on the host and lies outside the host's `net.ipv4.ip_local_port_range`. |
 
 For what each host needs, see [SSH host preparation](../deploy/ssh-hosts.md).
 
 ## A command on a host fails
 
-The stage reports `<host>: blocked at <operation>: <cause>; inspect <log>`. The operation names the step, such as `management access`, `pull the release images`, `check the image and plan`, `start the engine and wait for its health endpoint` or `run preflight`.
+An operation that runs over SSH, such as `management access` or `pull the release images`, reports `<host>: blocked at <operation>: <cause>; inspect <log>`. An operation that runs in the host image, such as `check the image and plan`, `start the engine and wait for its health endpoint` or `run preflight`, reports `<host>: <operation> exited <status>: <cause>; inspect <log>`.
 
-1. Read the cause. It is the last line that the step wrote for the operator, and it is absent when the command gave none.
+1. Read the cause. After `blocked at`, it is the last line that the script wrote for the operator, and it is absent when the script wrote none. After `exited`, it is the last line of the command's error output, or of its output when the error output is empty.
 2. Open the log and find the heading `[<stage>: <operation>]`. The lines below it hold the script, `exit=<status>` and the command's output.
 3. Repair the cause and run `narwhal deploy run` again.
 
@@ -99,12 +99,12 @@ When an earlier `run` died without releasing the directory, the next `run` conti
 | Message | Action |
 | --- | --- |
 | `the images stage needs the release manifest spec.release pins; run with --release-manifest FILE for a pre-release or air-gapped deploy` | Pass the manifest file. See [Verifying a release](../deploy/release.md). |
-| `<name> <reference> has image ID <id> on <platform>, which the release manifest does not record` | Remove that image from the host and run again, or pin the manifest of the release that the image belongs to. |
-| `<name> <reference>: the host reported no image ID` | Read the log of the `pull the release images` operation for the pull error. |
+| `<host>: <name> <reference> has image ID <id> on <platform>, which the release manifest does not record` | Remove that image from the host and run again, or pin the manifest of the release that the image belongs to. |
+| `<host>: <name> <reference>: the host reported no image ID` | Read the log of the `pull the release images` operation for the pull error. |
 
 ## `fabric-edge` measures below the budget
 
-The stage fails with `measured <rate> Gbit/s, below the <budget> Gbit/s budget of <role>`, and `run` exits with status 1. The edge between two engine hosts carries KV data more slowly than the role needs to meet the first-token target.
+The stage fails with `measured <rate> Gbit/s, below the <budget> Gbit/s budget of <role>; see <link>`, and `run` exits with status 1. The edge between two engine hosts carries KV data more slowly than the role needs to meet the first-token target.
 
 1. Read the sample files in the `Evidence` directory for the measured edge.
 2. Repair the network path between the two hosts.
@@ -114,7 +114,7 @@ For how the budget is derived, see [Fabric qualification](../concepts/fabric-qua
 
 ## `witness-start` cannot read the lease
 
-The stage fails with `<host> cannot read the lease at <witness URL>: <error>; let both router hosts reach the witness port on <witness host>`.
+The stage fails with `<host> cannot read the lease at <witness URL>: <error>; let both router hosts reach the witness port on <witness host>, as in <link>`.
 
 1. Open the witness port on the witness host to both router hosts.
 2. Run `narwhal deploy run` again.
@@ -138,7 +138,7 @@ The operation `start HAProxy` fails with one of these causes:
 
 ## `status` reports a degraded fleet
 
-`narwhal deploy status` exits with status 3 when every stage passed and a process that a stage recorded no longer matches its record. Each live check has one of these states:
+`narwhal deploy status` exits with status 3 when no stage is `failed` or `timeout` and a live check of a process that a stage recorded reports a state other than `holds` or `restarted and checked`:
 
 | State | Meaning |
 | --- | --- |
@@ -148,6 +148,7 @@ The operation `start HAProxy` fails with one of these causes:
 | `changed` | The process differs from the record. |
 | `gone` | The process no longer exists. |
 | `unreadable` | The check itself failed. |
+| `not observed` | Another runner holds the run, so `status` did not check the process. |
 
 Run `narwhal deploy run` again. It runs the stages whose recorded facts no longer hold. See [Rerunning a deployment](../deploy/rerun.md).
 

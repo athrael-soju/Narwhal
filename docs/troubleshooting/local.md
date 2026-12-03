@@ -8,7 +8,7 @@ This page covers the failures of `narwhal deploy init`, `run`, `status` and `dow
 
 `run` reports a failure in one of two forms. A failure before the first stage prints `narwhal: deploy run: <message>`. A failure inside a stage prints `narwhal: deploy run: <stage> failed: <message>`, followed by `Recovery: repair the cause and run again; run resumes at that stage`. For the stages, see [Deployment stages](../reference/stages.md).
 
-Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` under the run that `narwhal deploy status --target local` names, such as `runs/dev/run-<id>`.
+Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` under the run of the fleet, such as `runs/dev/run-<id>`. `narwhal deploy status --target local` prints the attempt directory of each stage.
 
 ## A download fails
 
@@ -76,14 +76,14 @@ Each stage writes its logs to `launch/stages/<stage>/attempt-<n>/` under the run
 
 ## The Python environment or a pinned file changed
 
-`run`, `status` or `down` prints one of these messages:
+`run` prints one of these messages. `status` and `down` also print the first one:
 
 - `run this instance with the Python environment that prepared it with narwhal deploy run --target local`
 - `engine binary changed after the instance was prepared`
 - `model file SHA-256 differs from the pinned model revision`
 - `model path must name a copy of <file>`
 
-The instance records the Python interpreter that prepared it, the version of the engine binary and the SHA-256 of the model file.
+The instance records the Python interpreter that prepared it and the version of the engine binary. The template pins the SHA-256 of the model file.
 
 1. For the first message, activate the virtual environment that ran the first `narwhal deploy run --target local` and run the command again.
 2. For the other messages, restore the file that `spec.local.engineBinary` or `spec.local.model` names. When `init` downloaded the files, delete the run directory with `narwhal deploy down --target local --delete`, then run `init` and `run` again.
@@ -95,7 +95,7 @@ The instance records the Python interpreter that prepared it, the version of the
 - `process exited before <url> became healthy; inspect its log`
 - `health deadline expired: <url>`
 
-`engine-start` starts every engine and waits up to 180 s for each to answer `/health` with HTTP 200. When one fails, the stage stops all the engines that it started.
+With a template that starts its engines directly, `engine-start` starts every engine and waits up to 180 s for each to answer `/health` with HTTP 200. When one fails, the stage stops all the engines that it started.
 
 1. Open the log of the engine whose port is in the URL. The engines take consecutive ports in order, and the log of the first engine is `engine-1.log` in the `engine-start` attempt directory.
 2. When the log holds `CUDA error`, the NVIDIA driver does not support the CUDA version of the engine build. Set `spec.local.accelerator` in `fleet.yaml` to `cuda12` or to `none`, then run again.
@@ -105,17 +105,17 @@ The instance records the Python interpreter that prepared it, the version of the
 
 ## `router-start` fails
 
-`run` prints `router-start failed:` with `process exited before <url> became healthy; inspect its log` or `health deadline expired: <url>`. The stage waits up to 30 s for the router's `/health` and up to 60 s for its `/ready`.
+`run` prints `router-start failed:` with `process exited before <url> became healthy; inspect its log` or `health deadline expired: <url>`. The stage waits up to 30 s for the router's `/health`. With a template that starts its engines directly, it then waits up to 60 s for `/ready`.
 
 1. Open `router.log` in the `router-start` attempt directory.
 2. When the URL ends in `/ready`, read the `reason` field of the response while the router runs. For the reasons, see [Routers and failover](routers.md).
 3. Repair the cause and run `narwhal deploy run --target local` again.
 
-`run` prints a message that starts with `NARWHAL_ROUTER_TOKEN must hold at least 32 random bytes` before the first stage when the variable holds a shorter token. The same message names the `router-token` file of the run directory when that file holds the token. Unset the variable, or delete the file, and run again. With the variable unset and no file, `run` writes a new token to the file.
+`run` prints a message that starts with `NARWHAL_ROUTER_TOKEN must hold at least 32 random bytes` before the first stage when the variable holds a shorter token. When the `router-token` file of the run directory holds the short token, the message starts with the path of that file. Unset the variable, or delete the file, and run again. With the variable unset and no file, `run` writes a new token to the file.
 
 ## `verify` fails
 
-`run` prints `verify failed:` and exits with status 1. The message is `the routed request returned no text`, or the HTTP error of the router's `/ready` or `/v1/completions` route. `verify` sends one completion through the router.
+`run` prints `verify failed:` and exits with status 1. With a template that starts its engines directly, `verify` sends one completion through the router, and the message is `the routed request returned no text` or the HTTP error of the router's `/ready` or `/v1/completions` route. With another template, `verify` runs the preflight check of the fleet and reads `/metrics` from the router and each engine.
 
 1. Open `router.log` in the `router-start` attempt directory and the engine logs in the `engine-start` attempt directory.
 2. Send one request with `narwhal dev ask "What is the capital of France?"` and read the error that it reports. For the error codes, see [Requests and latency](requests.md).
@@ -123,12 +123,12 @@ The instance records the Python interpreter that prepared it, the version of the
 
 ## `status` reports `degraded`
 
-`narwhal deploy status --target local` prints `<run directory>: degraded`, lists the problems below it and exits with status 3.
+`narwhal deploy status --target local` prints `<run directory>: degraded`, lists the problems below it and exits with status 3, or with status 1 when a stage failed or timed out.
 
 | Problem | Meaning |
 | --- | --- |
-| `<name> process identity expired` | The named engine or router no longer runs. |
-| `owned process count differs from the configured engines and router` | The number of running processes differs from the engines and the router of the fleet. |
+| `<name> process identity expired` | The named engine, sidecar or router no longer runs. |
+| `owned process count differs from the configured engines` | The number of running processes differs from the engines and the router of the fleet. |
 | `<name> health: <error>` | The process runs and its `/health` does not answer with HTTP 200. |
 | `router readiness: <error>` | The router's `/ready` does not answer with HTTP 200. |
 | `<name>: surviving group PIDs <pids> require operator inspection` | The process exited and left child processes. |

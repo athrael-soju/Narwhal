@@ -33,7 +33,7 @@ For the metrics, see [Engine and runtime metrics](../reference/telemetry/engine-
 | `health_probe` | Requests to it timed out or were refused as overloaded `recovery.eject_after` times in a row, and its `/health` then did not answer. |
 | `inference_probe` | Its requests failed `recovery.eject_after` times in a row, and the router's own probe request through it failed too. |
 | `drift` | Its decode token interval stayed above its profile while it was on probation. See [An engine is on probation](#an-engine-is-on-probation). |
-| `process_identity` | Its attested process changed, or the router could not read its attestation. |
+| `process_identity` | Its attested process changed, or the router could not read its attestation or found that it does not match the engine contract. |
 | `profile_generation` | Its stored profile does not match the engine that now runs. |
 | `role_switch` | It did not complete a role change that the role controller ordered. |
 
