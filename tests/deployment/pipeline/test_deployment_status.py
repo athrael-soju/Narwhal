@@ -1,4 +1,4 @@
-"""Test the deployment status document a run gives the routers."""
+"""Test the deployment status document written for the routers."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Provide the shared stage graph, fake fleet and runner fixtures."""
+"""Fixtures for the pipeline tests."""
 
 from __future__ import annotations
 

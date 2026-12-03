@@ -1,4 +1,4 @@
-"""Test the variables a deploy action reads and its input refusals."""
+"""Test deploy action variables and input refusals."""
 
 from __future__ import annotations
 
