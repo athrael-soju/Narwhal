@@ -67,11 +67,10 @@ narwhal config inspect [-h] --fleet FLEET [--format {text,json}]
 Save the router's /health, /ready, /narwhal/state, /narwhal/lifecycle and /metrics responses and the selected files, redacted, in a new bundle directory with a manifest.
 
 ```text
-narwhal diagnostics collect [-h] [--format {text,json}] --router ROUTER --out OUT
-                            [--fleet FLEET] [--instance INSTANCE | --run RUN]
-                            [--artifact ARTIFACT] [--include-request-content]
-                            [--source-timeout SOURCE_TIMEOUT] [--timeout TIMEOUT]
-                            [--max-source-bytes MAX_SOURCE_BYTES]
+narwhal diagnostics collect [-h] [--format {text,json}] --router ROUTER --out OUT [--fleet FLEET]
+                            [--instance INSTANCE | --run RUN] [--artifact ARTIFACT]
+                            [--include-request-content] [--source-timeout SOURCE_TIMEOUT]
+                            [--timeout TIMEOUT] [--max-source-bytes MAX_SOURCE_BYTES]
 ```
 
 | Option | Type | Default | Description |

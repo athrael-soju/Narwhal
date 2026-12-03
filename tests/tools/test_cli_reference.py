@@ -197,7 +197,24 @@ def test_usage_ignores_the_terminal(monkeypatch, page_text):
     monkeypatch.setenv("FORCE_COLOR", "1")
     assert render(PAGE, load(PAGE)) == page_text
     assert os.environ["COLUMNS"] == "40"
-    assert "\n          [--force] --token TOKEN [--home HOME]\n" in page_text
+    assert "\n          --token TOKEN [--home HOME] source [source ...] [target]\n" in page_text
+
+
+def test_usage_wraps_between_arguments_and_keeps_an_exclusive_group_whole():
+    parser = argparse.ArgumentParser(prog="tool wrap")
+    for index in range(7):
+        parser.add_argument(f"--option-{index}", metavar="FILE")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--release", metavar="VERSION")
+    group.add_argument("--release-manifest", metavar="FILE")
+
+    (section,) = sections(parser)
+
+    assert section.usage.splitlines() == [
+        "tool wrap [-h] [--option-0 FILE] [--option-1 FILE] [--option-2 FILE] [--option-3 FILE]",
+        "          [--option-4 FILE] [--option-5 FILE] [--option-6 FILE]",
+        "          [--release VERSION | --release-manifest FILE]",
+    ]
 
 
 def test_parser_without_subcommands_has_one_options_section():

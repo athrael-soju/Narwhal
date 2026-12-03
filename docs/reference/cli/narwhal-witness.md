@@ -12,8 +12,8 @@ The options set the listener, the state file and the longest lease. For the leas
 ## Options
 
 ```text
-narwhal-witness [-h] [--version] --state STATE [--host HOST] [--port PORT]
-                [--max-ttl MAX_TTL] [--log-level {debug,info,warning,error}]
+narwhal-witness [-h] [--version] --state STATE [--host HOST] [--port PORT] [--max-ttl MAX_TTL]
+                [--log-level {debug,info,warning,error}]
 ```
 
 | Option | Type | Default | Description |

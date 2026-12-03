@@ -40,12 +40,11 @@ Write a NarwhalFleet file for SSH hosts or for this workstation.
 ```text
 narwhal deploy init [-h] [--format {text,json}] [--target {ssh,local}] [--out OUT]
                     [--release VERSION | --release-manifest FILE] [--skip-signature-check]
-                    [--name NAME] [--router-pair] [--model-token-env NAME]
-                    [--gpus-per-engine N] [--interface NAME] [--run RUN] [--template NAME]
-                    [--engine-count N] [--port-base PORT] [--accelerator BUILD]
-                    [--hosts HOST[,HOST...]] [--known-hosts FILE] [--jump DESTINATION]
-                    [--model PATH] [--engine-key] [--backend NAME]
-                    [--transport {ucx_tcp,ucx_rdma}]
+                    [--name NAME] [--router-pair] [--model-token-env NAME] [--gpus-per-engine N]
+                    [--interface NAME] [--run RUN] [--template NAME] [--engine-count N]
+                    [--port-base PORT] [--accelerator BUILD] [--hosts HOST[,HOST...]]
+                    [--known-hosts FILE] [--jump DESTINATION] [--model PATH] [--engine-key]
+                    [--backend NAME] [--transport {ucx_tcp,ucx_rdma}]
 ```
 
 | Option | Type | Default | Description |
@@ -135,11 +134,11 @@ Deploy the fleet of a fleet file by running each stage whose recorded result is 
 narwhal deploy run [-h] [--format {text,json}] [--fleet FILE] [--run RUN]
                    [--target {ssh,kubernetes,local}] [--alongside] [--hosts HOST[,HOST...]]
                    [--known-hosts FILE] [--jump DESTINATION] [--model PATH] [--engine-key]
-                   [--backend NAME] [--transport {ucx_tcp,ucx_rdma}] [--name NAME]
-                   [--router-pair] [--model-token-env NAME] [--gpus-per-engine N]
-                   [--interface NAME] [--timeout SECONDS]
-                   [--release VERSION | --release-manifest FILE] [--skip-signature-check]
-                   [--until STAGE] [--trial WORKLOAD] [--concurrency N] [--reuse-from RUN]
+                   [--backend NAME] [--transport {ucx_tcp,ucx_rdma}] [--name NAME] [--router-pair]
+                   [--model-token-env NAME] [--gpus-per-engine N] [--interface NAME]
+                   [--timeout SECONDS] [--release VERSION | --release-manifest FILE]
+                   [--skip-signature-check] [--until STAGE] [--trial WORKLOAD] [--concurrency N]
+                   [--reuse-from RUN]
 ```
 
 | Option | Type | Default | Description |
@@ -183,8 +182,8 @@ narwhal deploy run [-h] [--format {text,json}] [--fleet FILE] [--run RUN]
 Print the state and evidence of each stage from the run record and check whether each process that the run started still runs.
 
 ```text
-narwhal deploy status [-h] [--format {text,json}] [--fleet FILE] [--namespace NAME]
-                      [--run RUN] [--target {ssh,kubernetes,local}]
+narwhal deploy status [-h] [--format {text,json}] [--fleet FILE] [--namespace NAME] [--run RUN]
+                      [--target {ssh,kubernetes,local}]
 ```
 
 | Option | Type | Default | Description |
@@ -205,9 +204,9 @@ narwhal deploy status [-h] [--format {text,json}] [--fleet FILE] [--namespace NA
 Stop the monitoring stack, load balancer, routers, sidecars and engines that the run started.
 
 ```text
-narwhal deploy down [-h] [--format {text,json}] [--fleet FILE] [--namespace NAME]
-                    [--run RUN] [--target {ssh,kubernetes,local}] [--timeout SECONDS]
-                    [--concurrency N] [--delete]
+narwhal deploy down [-h] [--format {text,json}] [--fleet FILE] [--namespace NAME] [--run RUN]
+                    [--target {ssh,kubernetes,local}] [--timeout SECONDS] [--concurrency N]
+                    [--delete]
 ```
 
 | Option | Type | Default | Description |
@@ -249,8 +248,7 @@ narwhal deploy discover [-h] [--format {text,json}] [--fleet FILE] [--config DIR
 Log in once to each host of the inventory with its pinned host key and record its hostname in a private log.
 
 ```text
-narwhal deploy access [-h] [--format {text,json}] [--fleet FILE] [--config DIR]
-                      [--hosts HOSTS]
+narwhal deploy access [-h] [--format {text,json}] [--fleet FILE] [--config DIR] [--hosts HOSTS]
 ```
 
 | Option | Type | Default | Description |
@@ -307,9 +305,8 @@ narwhal deploy cache-groups [-h] [--format {text,json}] [--config DIR] --out OUT
 Size the KV budget of each cache group and qualify every directed edge between engine hosts against it with iperf3 or ib_write_bw.
 
 ```text
-narwhal deploy fabric [-h] [--format {text,json}] [--fleet FILE] [--config DIR]
-                      [--hosts HOSTS] --out OUT [--run RUN] --groups GROUPS
-                      [--retained RETAINED]
+narwhal deploy fabric [-h] [--format {text,json}] [--fleet FILE] [--config DIR] [--hosts HOSTS]
+                      --out OUT [--run RUN] --groups GROUPS [--retained RETAINED]
 ```
 
 | Option | Type | Default | Description |
@@ -330,8 +327,7 @@ narwhal deploy fabric [-h] [--format {text,json}] [--fleet FILE] [--config DIR]
 Open an interactive shell on the host of a role.
 
 ```text
-narwhal deploy shell [-h] [--fleet FILE] [--config DIR] [--hosts HOSTS] --role ROLE
-                     [--run RUN]
+narwhal deploy shell [-h] [--fleet FILE] [--config DIR] [--hosts HOSTS] --role ROLE [--run RUN]
 ```
 
 | Option | Type | Default | Description |
@@ -349,9 +345,8 @@ narwhal deploy shell [-h] [--fleet FILE] [--config DIR] [--hosts HOSTS] --role R
 Forward loopback ports of the workstation to the host of a role until interrupted.
 
 ```text
-narwhal deploy tunnel [-h] [--fleet FILE] [--config DIR] [--hosts HOSTS] [--role ROLE]
-                      [--run RUN] --forward LOCAL_PORT:REMOTE_PORT
-                      [--remote-address REMOTE_ADDRESS]
+narwhal deploy tunnel [-h] [--fleet FILE] [--config DIR] [--hosts HOSTS] [--role ROLE] [--run RUN]
+                      --forward LOCAL_PORT:REMOTE_PORT [--remote-address REMOTE_ADDRESS]
 ```
 
 | Option | Type | Default | Description |

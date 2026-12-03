@@ -172,9 +172,17 @@ def round_trip(listing: Callable[[Mapping[str, str]], str]) -> Callable[..., str
     return encode
 
 
+# More stop commands than one test sends.
+STOPS = 100
+
+
 @pytest.fixture
 def answer(fp: Any) -> Callable[..., None]:
     """Function that registers the output of the next matching ssh command."""
+    # A failed host command stops the ones still running beside it. Whether one still runs
+    # depends on thread timing, so a stop command must not take the answer of the next command.
+    stop = ["ssh", fp.any(), fp.regex("(?s).*no command is running.*")]
+    fp.register(stop, stdout="already ended\n", occurrences=STOPS)
 
     def register(
         stdout: str = "",

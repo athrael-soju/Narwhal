@@ -43,9 +43,8 @@ Take each named engine out of placement with one drain request per engine to the
 
 ```text
 narwhal fleet drain [-h] [--format {text,json}] [--target {ssh,kubernetes}] [--fleet FILE]
-                    [--run RUN] [--router URL] [--namespace NAME] [--deadline SECONDS]
-                    [--wait] [--timeout SECONDS]
-                    ENGINE [ENGINE ...]
+                    [--run RUN] [--router URL] [--namespace NAME] [--deadline SECONDS] [--wait]
+                    [--timeout SECONDS] ENGINE [ENGINE ...]
 ```
 
 | Option | Type | Default | Description |
@@ -72,10 +71,9 @@ The target rules of `status` apply. `--deadline` is positive and at most 86400. 
 Return each named engine that is drained or blocked to placement with one request per engine.
 
 ```text
-narwhal fleet readmit [-h] [--format {text,json}] [--target {ssh,kubernetes}]
-                      [--fleet FILE] [--run RUN] [--router URL] [--namespace NAME]
-                      [--timeout SECONDS]
-                      ENGINE [ENGINE ...]
+narwhal fleet readmit [-h] [--format {text,json}] [--target {ssh,kubernetes}] [--fleet FILE]
+                      [--run RUN] [--router URL] [--namespace NAME] [--timeout SECONDS] ENGINE
+                      [ENGINE ...]
 ```
 
 | Option | Type | Default | Description |

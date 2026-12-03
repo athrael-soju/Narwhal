@@ -41,4 +41,5 @@ include deploy/vllm-gguf/check_packages.py deploy/vllm-gguf/install_plugin_sourc
 include src/narwhal/observability/stack/README.md
 recursive-include tools *.py
 recursive-include tests *.py
-include tests/data/fleet.json tests/data/vllm-0.30.0-nixl-startup.log
+include tests/data/fleet.json tests/data/metric_series.json
+include tests/data/vllm-0.30.0-nixl-startup.log

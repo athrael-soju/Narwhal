@@ -30,8 +30,7 @@ Send one prompt through the router of a launched fleet and report the reply and 
 
 ```text
 narwhal dev ask [-h] [--format {text,json}] [--run RUN] [--repeat REPEAT]
-                [--concurrency CONCURRENCY] [--max-tokens MAX_TOKENS]
-                [prompt]
+                [--concurrency CONCURRENCY] [--max-tokens MAX_TOKENS] [prompt]
 ```
 
 | Option | Type | Default | Description |
@@ -65,8 +64,8 @@ Send long replies and then long prompts through a local fleet while the live vie
 ```text
 narwhal dev demo [-h] [--format {text,json}] [--run RUN] [--concurrency CONCURRENCY]
                  [--phase-seconds PHASE_SECONDS] [--model-name MODEL_NAME]
-                 [--accelerator ACCELERATOR] [--engine-count ENGINE_COUNT]
-                 [--port-base PORT_BASE] [--interval INTERVAL]
+                 [--accelerator ACCELERATOR] [--engine-count ENGINE_COUNT] [--port-base PORT_BASE]
+                 [--interval INTERVAL]
 ```
 
 | Option | Type | Default | Description |

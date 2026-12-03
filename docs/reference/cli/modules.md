@@ -26,19 +26,16 @@ For the task, see [Running a capacity trial](../../measure/capacity-trial.md). F
 
 ```text
 python -m narwhal.deployment.load_trial [-h] --base BASE [--unix-socket UNIX_SOCKET]
-                                        [--state-socket STATE_SOCKET]
-                                        [--state-base STATE_BASE] --out OUT
-                                        [--api-key-env API_KEY_ENV] [--workload WORKLOAD]
+                                        [--state-socket STATE_SOCKET] [--state-base STATE_BASE]
+                                        --out OUT [--api-key-env API_KEY_ENV] [--workload WORKLOAD]
                                         [--expected-model EXPECTED_MODEL]
                                         [--input-tokens INPUT_TOKENS]
                                         [--output-tokens OUTPUT_TOKENS] [--seed SEED]
-                                        [--prefix-tokens PREFIX_TOKENS]
-                                        [--families FAMILIES] [--run-seed RUN_SEED]
-                                        [--rate RATE] [--requests REQUESTS] [--ttft TTFT]
-                                        [--tpot TPOT] [--attainment ATTAINMENT]
+                                        [--prefix-tokens PREFIX_TOKENS] [--families FAMILIES]
+                                        [--run-seed RUN_SEED] [--rate RATE] [--requests REQUESTS]
+                                        [--ttft TTFT] [--tpot TPOT] [--attainment ATTAINMENT]
                                         [--timeout TIMEOUT] [--max-inflight MAX_INFLIGHT]
-                                        [--max-lag MAX_LAG]
-                                        {prepare,run}
+                                        [--max-lag MAX_LAG] {prepare,run}
 ```
 
 | Option | Type | Default | Description |
@@ -255,8 +252,7 @@ Reconcile the NarwhalFleet of the namespace by running its stage graph while thi
 The Helm chart runs this command in the controller Deployment. For the mechanism, see [Kubernetes controller](../../concepts/kubernetes-controller.md). For the installation, see [Helm chart installation](../../deploy/helm-chart.md).
 
 ```text
-python -m narwhal.deployment.kubernetes_controller [-h] [--settings SETTINGS]
-                                                   [--state STATE]
+python -m narwhal.deployment.kubernetes_controller [-h] [--settings SETTINGS] [--state STATE]
 ```
 
 | Option | Type | Default | Description |
@@ -278,8 +274,7 @@ Unpack the inputs archive, run one gate command and print the files it returns.
 
 ```text
 python -m narwhal.deployment.kubernetes_gate run [-h] [--inputs INPUTS] [--into INTO]
-                                                 [--return NAME=PATH]
-                                                 ...
+                                                 [--return NAME=PATH] ...
 ```
 
 | Option | Type | Default | Description |
@@ -315,8 +310,7 @@ python -m narwhal.deployment.host_http wait [-h] url seconds
 Return the health, readiness, state, metrics and lifecycle responses of a router.
 
 ```text
-python -m narwhal.deployment.host_http responses [-h] [--completion COMPLETION] [--serving]
-                                                 base
+python -m narwhal.deployment.host_http responses [-h] [--completion COMPLETION] [--serving] base
 ```
 
 | Option | Type | Default | Description |
@@ -355,10 +349,9 @@ python -m narwhal.deployment.host_http control [-h] seconds BASE [BASE ...]
 Measure the time that the router adds before the first token and return overhead.json.
 
 ```text
-python -m narwhal.deployment.host_http overhead [-h] --completion COMPLETION --requests
-                                                REQUESTS --concurrency CONCURRENCY --limit
-                                                LIMIT --rounds ROUNDS --warmup WARMUP
-                                                base
+python -m narwhal.deployment.host_http overhead [-h] --completion COMPLETION --requests REQUESTS
+                                                --concurrency CONCURRENCY --limit LIMIT --rounds
+                                                ROUNDS --warmup WARMUP base
 ```
 
 | Option | Type | Default | Description |

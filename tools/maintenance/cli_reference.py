@@ -30,6 +30,7 @@ DESCRIPTION = "Write the CLI reference pages under docs/ from the argparse parse
 DOCS = ROOT / "docs"
 SCRIPT = "tools/maintenance/cli_reference.py"
 USAGE_COLUMNS = 100
+UNWRAPPED_COLUMNS = 100_000
 HEADER = "| Option | Type | Default | Description |\n| --- | --- | --- | --- |"
 TYPE_NAMES: dict[object, str] = {
     str: "string",
@@ -256,13 +257,30 @@ def _environment(fixed: Mapping[str, str], cleared: typing.Callable[[str], bool]
 
 
 def _usage(parser: argparse.ArgumentParser) -> str:
-    # argparse wraps usage at COLUMNS and, from Python 3.14, colours it unless NO_COLOR is set.
-    fixed = {"COLUMNS": str(USAGE_COLUMNS), "NO_COLOR": "1"}
+    # Each Python release wraps usage differently, and 3.14 colours it unless NO_COLOR is set.
+    fixed = {"COLUMNS": str(UNWRAPPED_COLUMNS), "NO_COLOR": "1"}
     with _environment(fixed, lambda name: name in ("FORCE_COLOR", "PYTHON_COLORS")):
         usage = parser.format_usage()
-    prefix = "usage: "
-    lines = usage.removeprefix(prefix).rstrip().splitlines()
-    return "\n".join(line.removeprefix(" " * len(prefix)).rstrip() for line in lines)
+    words = " ".join(usage.removeprefix("usage: ").split()).removeprefix(parser.prog)
+    indent = " " * (len(parser.prog) + 1)
+    lines = [parser.prog]
+    for part in _usage_parts(words.strip()):
+        if len(lines[-1]) + 1 + len(part) > USAGE_COLUMNS and len(lines[-1]) > len(indent):
+            lines.append(indent + part)
+        else:
+            lines[-1] += part if lines[-1] == indent else " " + part
+    return "\n".join(lines)
+
+
+def _usage_parts(usage: str) -> list[str]:
+    """Words of a usage line, with each bracketed group as one word."""
+    parts, depth, start = [], 0, 0
+    for index, char in enumerate(usage):
+        depth += (char in "[({") - (char in "])}")
+        if char == " " and depth == 0:
+            parts.append(usage[start:index])
+            start = index + 1
+    return [*parts, usage[start:]]
 
 
 def _sentence(description: str | None, choices: Choices) -> str:
