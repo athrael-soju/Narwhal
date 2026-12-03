@@ -1,4 +1,4 @@
-"""Build profile rows, stores, fleets and fake engines for the profiling tests."""
+"""Fixtures for the profiling tests."""
 
 from __future__ import annotations
 
@@ -198,7 +198,7 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
 
 
 async def pass_turn() -> None:
-    """Give the event loop to the other ready tasks once."""
+    """Yield to the event loop once."""
     loop = asyncio.get_running_loop()
     turn = loop.create_future()
     loop.call_soon(turn.set_result, None)
