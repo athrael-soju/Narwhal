@@ -1,4 +1,4 @@
-"""Test attestation captures and evidence for each launched backend."""
+"""Test the attestation captures and evidence of each launched backend."""
 
 from __future__ import annotations
 
