@@ -1,4 +1,4 @@
-"""Test direct-start fleet instances and the CPU quota."""
+"""Test the instances of direct-start fleets and the CPU quota."""
 
 from __future__ import annotations
 

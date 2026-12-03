@@ -1,4 +1,4 @@
-"""Test `narwhal dev` options, retired subcommands and failures."""
+"""Test the options, retired subcommands and failures of `narwhal dev`."""
 
 from __future__ import annotations
 
