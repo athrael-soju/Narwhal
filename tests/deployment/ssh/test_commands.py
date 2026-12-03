@@ -12,7 +12,7 @@ from narwhal.deployment.pipeline import run_record
 
 A, B, C = "deploy@host-a", "deploy@host-b", "deploy@host-c"
 RELEASE = ("--release-manifest", "manifest.json", "--skip-signature-check")
-# A model configuration that omits the fields priced by the first-token estimate.
+# A model configuration that omits the fields used by the first-token estimate.
 CONFIG = json.dumps({"architectures": ["TestForCausalLM"]})
 PLATFORM = "narwhal-platform linux/amd64\n"
 
