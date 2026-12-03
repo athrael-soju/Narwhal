@@ -12,9 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-DESCRIPTION = (
-    "Write the Prometheus router discovery targets for one deployed Narwhal router or pair."
-)
+DESCRIPTION = "Write the Prometheus discovery target files of one router or router pair."
 
 DEFAULT_TARGETS_DIR = Path("runs") / "observability" / "mounts" / "prometheus" / "targets"
 ENGINE_TARGETS_PATH = "/narwhal/targets"
@@ -172,8 +170,8 @@ def write_targets(
     return contract
 
 
-def main() -> int:
-    """Run the command that writes the router discovery targets."""
+def build_parser() -> argparse.ArgumentParser:
+    """Argument parser of the command that writes the router discovery targets."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "--router-url",
@@ -182,8 +180,23 @@ def main() -> int:
         help="router HTTP origin. For a router pair, repeat the option or separate the origins "
         "with commas",
     )
-    parser.add_argument("--targets-url", help="origin that reaches the active router of a pair")
-    parser.add_argument("--output-dir", type=Path, default=DEFAULT_TARGETS_DIR)
+    parser.add_argument(
+        "--targets-url",
+        help="origin of the load balancer that reaches the active router. A router pair requires "
+        "it",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=DEFAULT_TARGETS_DIR,
+        help="directory to write the target files to (default: %(default)s)",
+    )
+    return parser
+
+
+def main() -> int:
+    """Run the command that writes the router discovery targets."""
+    parser = build_parser()
     args = parser.parse_args()
     try:
         contract = write_targets(args.router_url, args.targets_url, args.output_dir)

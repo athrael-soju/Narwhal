@@ -28,7 +28,10 @@ from .readiness import DEFAULT_READY_TIMEOUT_S, HttpGet, http_get, wait_collecti
 from .services import Container, StartupError, configured_services
 from .stack import ComposeStack, Stack, compose_problem
 
-DESCRIPTION = "Start the shipped observability stack after proving listener and container identity."
+DESCRIPTION = (
+    "Start the monitoring stack of one fleet with Docker Compose, then wait until its services "
+    "are ready and Prometheus scrapes the targets of the fleet."
+)
 
 
 def start(
@@ -60,57 +63,59 @@ def start(
     return launched
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Run the command that starts the monitoring stack."""
+def build_parser() -> argparse.ArgumentParser:
+    """Argument parser of the command that starts the monitoring stack."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument(
         "--ready-timeout",
         type=float,
         default=DEFAULT_READY_TIMEOUT_S,
-        help="seconds to wait for both versioned health contracts",
+        help="seconds to wait for the services to become ready, and then for Prometheus to scrape "
+        "the targets (default: %(default)s)",
     )
     parser.add_argument(
         "--router-url",
         action="append",
-        help=(
-            "router HTTP origin that Prometheus scrapes. Repeat the option for each router of "
-            f"a pair (default: {ROUTER_URL_ENV}, with commas between the origins of a pair)"
-        ),
+        help="router HTTP origin that Prometheus scrapes. Repeat the option for each router of a "
+        f"pair (default: {ROUTER_URL_ENV}, with commas between the origins of a pair)",
     )
     parser.add_argument(
         "--targets-url",
         default=os.environ.get(TARGETS_URL_ENV),
-        help=(
-            "origin that Prometheus reads the engine targets from. A router pair requires it. Use "
-            f"the load balancer that reaches the active router (default: {TARGETS_URL_ENV}, "
-            "else the router)"
-        ),
+        help="origin that Prometheus reads the engine targets from. A router pair requires the "
+        "origin of the load balancer that reaches the active router (default: "
+        f"{TARGETS_URL_ENV}, else the router)",
     )
     parser.add_argument(
         "--sidecar-url",
         action="append",
-        help="attestation sidecar origin that Prometheus scrapes for the restart counts and the "
-        f"host down alert. Repeat the option for each engine (default: {SIDECAR_URLS_ENV}, "
-        "with commas between origins)",
+        help="attestation sidecar origin that Prometheus scrapes. Repeat the option for each "
+        f"engine (default: {SIDECAR_URLS_ENV}, with commas between the origins)",
     )
     parser.add_argument(
         "--witness-url",
         default=os.environ.get(WITNESS_URL_ENV) or None,
-        help="narwhal-witness origin Prometheus scrapes for the router pair's lease, when the "
-        f"pair elects its primary through one (default: {WITNESS_URL_ENV})",
+        help="narwhal-witness origin that Prometheus scrapes for the lease of a router pair "
+        f"(default: {WITNESS_URL_ENV})",
     )
     parser.add_argument(
         "--fleet-name",
         default=os.environ.get(FLEET_ENV) or DEFAULT_FLEET,
-        help=f"the fleet label of every scraped series (default: {FLEET_ENV}, else "
+        help=f"value of the fleet label on every scraped series (default: {FLEET_ENV}, else "
         f"{DEFAULT_FLEET})",
     )
     parser.add_argument(
         "--alertmanager-url",
         default=os.environ.get(ALERTMANAGER_ENV) or None,
-        help="Alertmanager that Prometheus sends alerts to. Without one, alerts show only on the "
-        f"Prometheus alerts page (default: {ALERTMANAGER_ENV})",
+        help="URL of the Alertmanager that Prometheus sends alerts to. Without it, alerts show "
+        f"only in Prometheus (default: {ALERTMANAGER_ENV})",
     )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the command that starts the monitoring stack."""
+    parser = build_parser()
     args = parser.parse_args(argv)
     if args.ready_timeout <= 0:
         parser.error("--ready-timeout must be positive")

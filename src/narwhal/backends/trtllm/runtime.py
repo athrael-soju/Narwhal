@@ -111,17 +111,32 @@ def settings(expected: dict[str, str], args: list[str]) -> dict:
     }
 
 
+def build_parser() -> argparse.ArgumentParser:
+    """Argument parser of the TensorRT-LLM launcher commands."""
+    parser = argparse.ArgumentParser(
+        description="Run the TensorRT-LLM server or check the engine image. serve passes the "
+        "arguments after it to the TensorRT-LLM server, without parsing them."
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    description = (
+        "Check the package versions of the engine image and print the TensorRT-LLM version and "
+        "the block reuse setting, as JSON after NARWHAL_IMAGE_RUNTIME=."
+    )
+    check = sub.add_parser("_check", help=description, description=description)
+    check.add_argument(
+        "expected", help="JSON object of the package versions that the image must hold"
+    )
+    check.add_argument("arguments", help="JSON list of the server arguments of the launch")
+    return parser
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the serve or the check command."""
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["serve"]:
         serve(argv[1:])
         return 0
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="command", required=True)
-    check = sub.add_parser("_check")
-    check.add_argument("expected")
-    check.add_argument("arguments")
+    parser = build_parser()
     args = parser.parse_args(argv)
     try:
         result = settings(json.loads(args.expected), json.loads(args.arguments))
