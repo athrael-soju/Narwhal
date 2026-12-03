@@ -33,36 +33,39 @@ Each fact lists the stages it reruns. A fact can rerun a stage for one instance,
 
 ## The run record
 
-The runner writes `run.json` in the run directory before and after each attempt. The entry of a stage instance holds the attempt number, the status, the digest of every fact that reruns the stage, the products, the processes the stage started, and the path, size, mode and digest of every output file. Each attempt writes its files to its own directory, `stages/<stage>/<instance>/attempt-<n>`.
+The runner writes `run.json` in the run directory before and after each attempt. The entry of a stage instance holds the attempt number, the status, the digest of every fact that reruns the stage, the products, the processes the stage started, and the path, size, mode and digest of every output file. Each attempt writes its files to its own directory, `stages/<stage>/<instance>/attempt-<n>`, or `stages/<stage>/attempt-<n>` for a stage that runs once per run.
 
-The record stores input and output digests keyed with a secret salt that the run directory holds in `run.salt`. For every field, see [Run record and deployment status](../reference/files/run-record.md). For the layout, see [Run directory](../reference/files/run-directory.md).
+The run directory holds a secret salt in `run.salt`. The record stores the digests of inputs and output files keyed with it. For every field, see [Run record and deployment status](../reference/files/run-record.md). For the layout, see [Run directory](../reference/files/run-directory.md).
 
 One runner works in a run directory at a time. The runner takes an exclusive lock on `run.lock` and records its process as the lock owner. A second `run` on the same directory stops with an error while the first still runs. When the owner ended without releasing the run, the next run moves the lock to `stale_locks` in the record and continues.
 
 ## When a stage instance runs again
 
-A stage instance keeps its recorded result only when the result passed and nothing it depends on changed. The runner runs the instance again when any of these is true:
+A stage instance keeps its recorded result only when its last attempt passed and nothing it depends on changed. The runner runs the instance again when any of these is true:
 
 - The record has no attempt for it.
 - The last attempt ended as `failed`, `timeout`, `cancelled` or `interrupted`.
+- A later stage or a changed output file invalidated the result. The reason is the recorded invalidation.
 - An output file of the last attempt is missing or differs from its recorded size, mode or digest. The runner then also invalidates the passed results of the later stages that depend on it.
 - The definition of the stage in the graph changed, for example after an upgrade of Narwhal.
 - A live fact that the stage produced is gone.
 - The digest of a fact that reruns the stage differs from the recorded digest.
 
-`narwhal deploy plan` makes the same decisions without running a stage and prints each reason, such as `discovery changed` or `attempt 2 failed`. When a decision depends on a product that an earlier pending stage has yet to produce, `plan` reports that the stage runs after that stage if the product changes.
+`narwhal deploy plan` makes these decisions without running a stage and prints each reason, such as `discovery changed` or `attempt 2 failed`. It does not run the check of a restarted process, and it lists the live facts that only a run can observe. A decision can depend on a product of an earlier stage that is itself due to run. `plan` then reports that the stage runs after the earlier one if the product changes.
 
 ### Live facts
 
-A probe reads each live fact from the fleet at the start of the stage that produced it. The probe compares the recorded identity of each process with the process that now runs. It returns one of these results:
+A probe reads each live fact from the fleet at the start of the stage that produced it. The probe returns the current value, and the runner compares its digest with the record. The probe of a supervised process compares the recorded identity with the process that now runs, and reports a restart when the start time of its container differs from the record. The probe returns one of these results:
 
 - **Unchanged**: The recorded result holds.
 - **Changed**: The value differs from the record. Every stage that the fact reruns sees a changed digest and runs again.
 - **Gone**: The process or object no longer exists. The stage runs again.
 - **Restarted and checked**: A supervised process restarted and passed the stage's check. The runner records the new identity and keeps the stage as passed. The later stages that the fact reruns see a changed digest and run again.
-- **Restarted, not checked**: The stage runs again.
+- **Restarted, not checked**: `plan`, or `status` while another runner holds the run, found a restarted process and did not run its check. `run` runs the check first and reruns the stage only if the check fails.
+- **Not observed**: In `plan`, or in `status` while another runner holds the run, the probe needs a stage that has not passed yet. The runner keeps the recorded value.
+- **Held**: On Kubernetes, a node of a fabric edge is lost. The runner keeps the recorded route of the edge and observes it again once the node returns.
 
-`narwhal deploy status` runs the same probes and reports each live fact as `holds`, `changed`, `gone`, `restarted and checked`, `restarted, not checked`, `not observed` or `unreadable`.
+`narwhal deploy status` runs the same probes and reports the state of each live fact. For the values, see [Checking fleet state](../operate/state.md).
 
 On Kubernetes, the controller accepts the recorded fabric route of an edge for 1800 s without a new probe. See [Kubernetes controller](kubernetes-controller.md).
 
@@ -74,17 +77,17 @@ A stage can find that a product of an earlier stage is no longer usable. The run
 
 `Ctrl+C` or `SIGTERM` ends the running attempts as `cancelled`. An attempt whose command exceeds the stage timeout ends as `timeout`. For the timeout of each stage, see `spec.timeouts` in [NarwhalFleet](../reference/configuration/narwhalfleet.md).
 
-When the runner itself dies, the entry stays `running`. The next run cleans up the helper processes that the attempt left, marks the attempt `interrupted` and runs the stage again. When a helper process survives the cleanup, the run stops and names the processes to stop by hand.
+When the runner itself dies, the entry stays `running`. The next run cleans up the helper processes that the attempt left, marks the attempt `interrupted` and runs the stage again. On Kubernetes, the runner resumes the same attempt instead when the Jobs that it recorded still exist and the stage definition and its fact digests are unchanged. When a helper process survives the cleanup, the run stops and names the processes to stop by hand.
 
 For the failures of each stage, see [Deployment stages](../troubleshooting/deploy.md) in Troubleshooting.
 
 ## Reuse from an earlier run
 
-A new run directory starts with no results, so every stage runs. `--reuse-from` names an earlier run of the same target. For each stage that the graph marks reusable, the runner copies the earlier output files into a new attempt and records the stage as passed without running it. On SSH hosts, the reusable stages are `profile` and `calibrate`.
+A new run directory starts with no results, so every stage runs. `--reuse-from` names an earlier run of the same target. For each stage that the graph marks reusable, the runner copies the earlier output files into a new attempt and records the stage as passed without running it. On SSH hosts, the reusable stages are `profile` and `calibrate`. For the other targets, see [Deployment stages](../reference/stages.md).
 
 The runner reuses a stage instance when all of these are true:
 
-- The stage passed in the earlier run, with the same stage definition.
+- The stage passed in the earlier run, with the same stage definition, the same products and no processes.
 - Every fact that reruns the stage has the same digest in both runs. A fact that names the run itself is left out of the comparison.
 - The host fingerprints of both runs match: the hardware, driver and interface facts that the earlier outputs were measured on.
 - Every earlier output file still matches the size, mode and digest in the earlier record.

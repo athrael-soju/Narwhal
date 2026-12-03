@@ -18,7 +18,7 @@ A router whose fleet file has no `engine_contract` attests nothing and trusts ev
 
 ## Process generation
 
-The identity of an engine is its version and the start time of its process. The start time separates one process from the next at the same URL: an engine that restarted has a new start time, and the router treats it as a different engine until it attests again.
+The identity of an engine is its version and the start time of its process. The start time separates one process from the next at the same URL. A restarted engine has a new start time, and the router ejects it until it attests again.
 
 A vLLM engine reports its process start over HTTP. SGLang, TensorRT-LLM and llama.cpp engines do not, so their sidecar reads the start time on the engine's host and serves it at `/v1/process`. `narwhal-attest` refuses to start for these backends without one of these options:
 
@@ -30,7 +30,7 @@ For every option, see [`narwhal-attest`](../reference/cli/narwhal-attest.md).
 
 ## The attestation document
 
-The `capture` command of `python -m narwhal.deployment.attestation_contract.cli` writes the document of a started engine as `engine-attestation.json`. It derives the contract from the launch plan, the runtime check of the engine and the captures of the engine's backend, such as the model dimensions and the startup log. Each populated contract field has an entry in `sources` that names the file the value came from and that file's SHA-256.
+The `capture` command of `python -m narwhal.deployment.attestation_contract.cli` writes the document of a started engine as `engine-attestation.json`. It derives the contract from the launch plan, the runtime check of the engine and the captures of the attempt: the startup log, the model dimensions and the captures of the engine's backend. Each populated contract field has an entry in `sources` that names the file the value came from and that file's SHA-256.
 
 The `launch` section records how the engine was started: the launch arguments without the values that differ between launches, the image ID, the pinned packages, the digests of the model configuration and the model files, and the digest of the launcher code.
 
@@ -58,27 +58,28 @@ In a Kubernetes engine pod, the sidecar is a container of the pod. It reads its 
 The router verifies a reply against its `engine_contract` and against the identity that it reads from the live engine. A reply fails when any of these is true:
 
 - A required field is missing, or the reply holds an unknown field.
+- The reply holds `launch` without `launch_digest`, or `launch_digest` without `launch`.
 - `launch_digest` does not match the contract and launch record of the reply.
 - `attestation_digest` does not match the reply.
 - A contract field differs from the same field of `engine_contract`.
 - `engine.version` differs from the version that the live engine reports.
 - `engine.process_start_time_seconds` differs from the live process start.
 
-For an SGLang or llama.cpp engine that requires an API key, the router first reads the process start from the sidecar and verifies the reply with the attested version. It sends the key to the engine and reads the live version only after that check passes and the process start equals the one it already trusts. See [Security model](security.md).
+For an SGLang or llama.cpp engine that requires an API key, the router first reads the process start from the sidecar and verifies the reply with the attested version. It sends the key to the engine and reads the live version only after that check passes. When the router already trusts a process start for the engine, the sidecar must also report the same one. See [Security model](security.md).
 
 The router attests the engines in service at these times:
 
 - At startup, when it controls the fleet.
 - When a standby takes over the fleet. See [Router lease and failover](router-failover.md).
-- On each liveness sweep, for the engines that answered `/health`.
+- On each liveness sweep, for the engines that answered `/health`. With `recovery.liveness_every` at 0, the router attests every 10 monitoring passes.
 - Before it readmits an engine. See [Engine lifecycle and membership](engine-lifecycle.md).
 
-When the attestation fails, the sidecar cannot be read, or the process start differs from the one that the router recorded, the router ejects the engine with the reason `process_identity` and records a `process_excluded` lifecycle event with the previous and the observed process start. Under the `whole_wave` restart policy, the router then requires a restart wave. When an engine refuses a health connection, the router holds it out of placement until it attests again. For the other causes of ejection, see [Engine health](engine-health.md).
+When the attestation fails, the sidecar cannot be read, or the process start differs from the one that the router recorded, the router ejects the engine with the reason `process_identity` and records a `process_excluded` lifecycle event with the previous and the observed process start. Under the `whole_wave` restart policy, the router then requires a restart wave. When an engine refuses a connection from the router, the router holds it out of placement until it attests again. For the other causes of ejection, see [Engine health](engine-health.md).
 
-A passed attestation gives the router three things. It trusts that process start with the engine key. It stores the launch record of the engine, with the sequence limit and the KV lease that the launch arguments set. It compares the binding digest of the reply with the generation digest of the engine's profiles, and it ejects the engine when they differ. The binding digest is the `launch_digest`, or the `attestation_digest` when the reply has no launch record. See [Profiles and cost models](profiles.md).
+When the attestation of an engine in service passes, the router compares the binding digest of the reply with the generation digest of the engine's profiles. It ejects the engine with the reason `process_identity` when the digests differ, when the engine has no loaded profile, or when its profile is nominal. When the profiles match, the router trusts that process start with the engine key and stores the launch record of the engine, with the sequence limit and the KV lease that the launch record gives. The binding digest is the `launch_digest`, or the `attestation_digest` when the reply has no launch record. See [Profiles and cost models](profiles.md).
 
 ## The engine contract
 
-The `finalize-fleet` command reads the sidecar of every engine in a router fleet file and verifies each reply against the live engine. It fails when two sidecars report different contracts or different model digests. Otherwise it saves a copy of the fleet file beside it as `<name>.before-attestation-<id>.json` and writes the shared contract as `engine_contract`. When the file already holds a contract, `finalize-fleet` checks it against the sidecars and writes nothing.
+The `finalize-fleet` command reads the sidecar of every engine in a router fleet file and verifies each reply against the live engine. It fails when two sidecars report different contracts or different model digests. Otherwise it saves a copy of the fleet file beside it and writes the shared contract as `engine_contract`. When the file already holds a contract, `finalize-fleet` checks it against the sidecars and writes nothing. For the command, see [Module commands](../reference/cli/modules.md).
 
-Each backend attests a subset of the contract fields. The router rejects a fleet file whose contract sets a field that its backend does not attest, omits `engine_version` or `connector`, or sets `enforce_handshake_compat` to `false`.
+Each backend attests a subset of the contract fields. For the rules that the router applies to the contract of a fleet file, see [Router fleet file](../reference/configuration/router-fleet-file.md).

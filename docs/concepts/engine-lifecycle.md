@@ -19,19 +19,20 @@ Every lifecycle and membership request needs a complete `engine_contract`, and o
 | `drained` | No request is resident and the router has recorded the start time of the engine process. |
 | `deadline_exceeded` | Requests were still resident when the drain deadline passed. |
 | `validating` | The readmission checks are running. |
-| `blocked` | A check failed, or the router could not read the engine's process identity. `error` holds the reason. |
+| `blocked` | A check failed, the router could not read the engine's process identity, a router takeover interrupted a validation, or the `whole_wave` policy requires a restart. `error` holds the reason. |
 
 A `deadline_exceeded` engine becomes `drained` once its last resident request ends.
 
 ## Drain
 
-A drain request names one engine, or every engine with `wave: true`. The router excludes each named engine from new placements at once and reads the start time of its process from the attestation sidecar. When the router cannot read the start time, the engine is `blocked` and the request returns HTTP 503. The same request sent again retries the read.
+A drain request names one engine, or every engine with `wave: true`. The router excludes each named engine from new placements at once and reads the start time of its process. A vLLM engine reports the start time itself. For a llama.cpp, SGLang or TensorRT-LLM engine, the router reads it from the attestation sidecar. When the router cannot read the start time, the engine is `blocked` and the request returns HTTP 503. The same request sent again retries the read.
 
 The router refuses a drain with HTTP 409 in these cases:
 
 - The request names an engine outside the membership.
 - A drain of one engine names more or fewer than one engine, or a whole-wave drain does not name every engine.
-- Another engine is already out of `active`.
+- `deadline_s` is not a positive number.
+- Any engine, the named one included, is already out of `active`. Two requests pass: a repeat that retries a failed read of the process start time, and a whole-wave drain when no wave is active and no engine is eligible for placement.
 - The engine is the last one eligible for placement. Only a whole-wave drain takes the last engine.
 - A whole-wave drain sets `restart: false`.
 
@@ -41,7 +42,7 @@ The lifecycle document reports `ready_to_stop: true` for an engine once it is `d
 
 ## Whole wave
 
-A whole-wave drain holds the fleet. From the moment the wave starts until every engine is readmitted, the router places no request, the role controller stops, `/health` reports `maintenance`, and `/ready` gives the wave as its reason. The engines of a wave are validated and readmitted as one set; the router refuses a readmission of one of them.
+A whole-wave drain holds the fleet. From the moment the wave starts until every engine is readmitted, the router places no request, `/health` reports `maintenance`, and `/ready` gives the wave as its reason. The router also skips its monitoring passes, so the role controller, the recovery probe, the liveness sweep, the peer release rounds and the completion of a leave all stop. The engines of a wave are validated and readmitted as one set; the router refuses a readmission of one of them.
 
 ## Readmission checks
 
@@ -49,12 +50,21 @@ A readmission request moves `drained` or `blocked` engines to `validating` and r
 
 1. **Health**: The engine answers `/health`.
 2. **Attestation**: The sidecar's attestation matches the engine contract, and the router grants trust to the process that it names.
-3. **Profile generation**: The attested launch matches the one that the engine's profiles were measured against.
-4. **Model**: The engine lists the fleet's model, and its attested model identity agrees with the engines in service.
-5. **Process identity**: With `restart: true`, the process started later than the one recorded at the drain. Otherwise the check fails with `engine process did not restart after drain`.
-6. **Generation**: The engine completes a one-token request. A connector that runs the prefill and decode legs concurrently skips this check.
-7. **Fabric**: A two-token completion passes from a prefill engine to a decode engine over the transfer fabric, for each pair that involves an engine under validation. A fleet of one engine skips this check.
-8. **Final health**: The engine answers `/health` again, and no process identity or attestation changed during the validation.
+3. **Role**: The router restores the role of the engine. A failure is recorded as `role switch failed`.
+4. **Profile generation**: The attested launch matches the one that the engine's profiles were measured against.
+5. **Model**: The engine lists the fleet's model, and its attested model identity agrees with the engines in service. In a wave, the router compares the engines under validation with each other.
+6. **Process identity**: With `restart: true`, the process must have started later than the one recorded at the drain. If it did not, the check fails with `engine process did not restart after drain`. With `restart: false`, the router records the start time and the check passes.
+7. **Generation**: The engine completes a one-token request. A connector that runs the prefill and decode legs concurrently skips this check.
+8. **Fabric**: A two-token completion passes from one engine to another over the transfer fabric, for each pair in the list below.
+9. **Final health**: The engine answers `/health` again, and no process identity or attestation changed during the validation.
+
+The router chooses the pairs of the fabric check from the role model of the backend:
+
+- **Router-assigned roles, one engine**: The engine hands off to the first live peer that can decode, and the first live peer that can prefill hands off to the engine. A `pin` decides what an engine can do, and its current role does not.
+- **Engine-held or fixed roles, one engine**: The router pairs the engine with the first live peer in the opposite role, and the handoff runs from the prefill engine to the decode engine. With no such peer, the validation fails with `fabric validation requires a peer in the opposite role`.
+- **Wave**: Every engine that can prefill hands off at least once, and every engine that can decode receives at least once. With engine-held or fixed roles, only the pairs from a prefill engine to a decode engine run.
+
+A fleet of one engine with router-assigned roles skips the fabric check.
 
 When every check passes, the engines return to `active` and to placement, and the record keeps the new process start time in `new_process_start`. When a check fails, every engine of the request becomes `blocked`, `checks` lists what passed and `error` what failed. A peer whose process changed before or during the validation is ejected.
 
@@ -66,7 +76,7 @@ With an engine contract, the router runs the same checks, without the restart re
 
 When no engine is eligible for placement, the router validates only once every engine answers, and readmits them as one wave.
 
-During operation, the router also attests each engine in service on every liveness sweep. It ejects an engine whose process start time changed or whose attestation fails, and records a `process_excluded` event. `recovery.readmit_every` sets the interval of the recovery probe and `recovery.liveness_every` the interval of the sweep. With `liveness_every` at 0 and an engine contract, the router attests every 10 monitoring passes. See [Engine recovery](../reference/configuration/recovery.md).
+During operation, the router also attests each engine in service on every liveness sweep. It ejects an engine whose process start time changed, whose attestation fails, whose attested launch no longer matches its profiles, or whose role cannot be restored after a process change, and records a `process_excluded` event. `recovery.readmit_every` sets the interval of the recovery probe and `recovery.liveness_every` the interval of the sweep. With `liveness_every` at 0 and an engine contract, the router attests every 10 monitoring passes. See [Engine recovery](../reference/configuration/recovery.md).
 
 ## Restart policy
 
@@ -90,12 +100,25 @@ The membership is the ordered set of engine entries that the router serves, with
 - The fleet's engines have fixed roles and the entry sets no `pin`.
 - Any engine is out of `active`.
 
-The router then reads the candidate's attestation against the engine contract, checks its profiles and calibration against the proposed engine set, and runs the readmission checks on it with a live peer in the opposite role. The candidate joins only when every check passes and neither the membership nor router control changed meanwhile. The router adopts the candidate's profiles with the new generation. A refused candidate leaves no state in the router.
+The router then reads the candidate's attestation against the engine contract, checks its profiles and calibration against the proposed engine set, and runs the [readmission checks](#readmission-checks) on it as for one engine. The candidate joins only when every check passes and neither the membership nor router control changed meanwhile. The router adopts the candidate's profiles with the new generation. A refused candidate leaves no state in the router.
 
 ### Leave
 
-`DELETE /narwhal/engines/{iid}` drains the engine under the same rules as a drain of one engine and marks its record `leaving`. The router also refuses the request when the remaining engines would number fewer than `controller.min_prefill + controller.min_decode`. An engine that is already `drained`, `deadline_exceeded` or `blocked` on its own can leave without a new drain.
+`DELETE /narwhal/engines/{iid}` drains the engine and marks its record `leaving`. The route answers HTTP 404 for an engine outside the membership. The router refuses the request with HTTP 409 in these cases:
 
-The route returns HTTP 202 while the engine drains. On a later monitoring pass, once the engine is `drained` with no resident request and no pending handoff, the router removes it, raises the generation and drops its lifecycle, health and trust state. A drain or readmission request for the engine cancels the leave.
+- `deadline_s` is not a positive number.
+- The engine belongs to a shared-device group.
+- Any engine is already out of `active`. An engine that is already `drained`, `deadline_exceeded` or `blocked` on its own can leave without a new drain.
+- The engine is the last one eligible for placement.
+- The remaining engines would number fewer than `controller.min_prefill + controller.min_decode`.
+
+The route returns HTTP 202 while the engine drains. When the router cannot read the start time of the engine process, the engine is `blocked` and the route returns HTTP 503. The router removes the engine once it is `drained` with no resident request and no pending handoff. It then raises the generation and drops the engine's lifecycle, health and trust state. The removal happens inside the request for an engine that is already drained and idle, and the route returns HTTP 200. Otherwise it happens on a later monitoring pass.
+
+These events cancel a leave:
+
+- A readmission request for the engine while it is `drained` or `blocked`. The router refuses a readmission of a `draining` or `deadline_exceeded` engine, and the leave continues.
+- A whole-wave drain that the router accepts.
+- The `restart_required` hold of the `whole_wave` policy.
+- An automatic recovery validation of the engine.
 
 The router counts joins and leaves by outcome and exports the generation and each engine's lifecycle state as metrics. See [Engine and runtime metrics](../reference/telemetry/engine-metrics.md).

@@ -11,13 +11,13 @@ A prefill engine hands the KV cache of a prompt to a decode engine. When the two
 Four stages answer it in order:
 
 1. `cache-capture` or `transfer-measure` finds the size of one handoff for each engine.
-2. `cache-groups` groups the engines whose handoffs have the same size.
+2. `cache-groups` groups the engines that have the same static inputs and cache geometry.
 3. `fabric-budget` computes the bitrate that each group needs.
 4. `fabric-edge` measures each directed edge and compares the rate with the budgets.
 
 ## Handoff size
 
-The budget starts from the bytes that one handoff moves. A backend supplies them in one of two ways. For the way that each backend uses, see [Engine backends](../reference/backends.md).
+The budget starts from the bytes that one handoff moves. A backend supplies them in one of two ways. A backend that supplies neither, such as `llamacpp`, fails fabric qualification. For the way that each backend uses, see [Engine backends](../reference/backends.md).
 
 - **Cache layout**: `cache-capture` records the KV cache layout of the running engine: for each tensor-parallel rank and each layer, the page size in bytes, the tokens in a block and the extra blocks. The payload is an upper bound that counts every padded page of every rank.
 - **Transfer record**: `transfer-measure` sends handoffs of `spec.fabric.workload.promptTokens` tokens from the engine to an idle peer and reads the payload of one handoff from the engine's metrics. The peer is another engine with the same image, model configuration, accelerator, tensor-parallel size, GPU visibility, runtime and transport. The stage fails for an engine that has no such peer.
@@ -51,7 +51,7 @@ The budget applies to one directed host edge and covers every tensor-parallel ra
 
 An edge is an ordered pair of engine hosts. The two directions of a link are separate edges, because each direction is measured and qualified on its own. A fleet whose engines all run on one host has no edge, and `fabric-edge` measures nothing. Preflight checks the transfers between engines of one host. See [Running preflight and calibration](../measure/preflight.md).
 
-Each edge holds one sample for every pair of a source endpoint and a destination endpoint. An endpoint is the fabric address, the interface and the transport of an engine, with the RDMA device, port and GID index for `ucx_rdma`. Engines of one host that share an endpoint share its samples. Both endpoints of a sample must use the same transport, and the TCP engines behind one endpoint must have one tensor-parallel size.
+Each edge holds one sample for every pair of a source endpoint and a destination endpoint. An endpoint is the fabric address, the interface and the transport of an engine, with the RDMA device, port, GID index and RoCE mode for `ucx_rdma`. Engines of one host that share an endpoint share its samples. Both endpoints of a sample must use the same transport, and the TCP engines behind one endpoint must have one tensor-parallel size.
 
 The sample tool depends on the transport:
 
@@ -62,7 +62,9 @@ The sample tool depends on the transport:
 
 The destination listens on `spec.fabric.testPort`.
 
-Before it samples, `fabric-edge` probes both hosts and writes a link record: the two hosts, their addresses, interfaces and routes, the transport, the tool version and the test parameters. After the sample, the stage checks that the tool ran what the link record states. For `ucx_tcp`, the streams must run from the source address to the destination address and port with the expected stream count. For `ucx_rdma`, the report must name the configured device, link type and GID index. A sample that fails this check fails the stage, whatever rate it measured.
+Before it samples, `fabric-edge` probes both hosts and writes a link record: the two hosts, their addresses, interfaces and routes, the transport, the tool version and the test parameters. The probe fails the stage when the route to the peer leaves through another interface than the fabric interface or uses another source address, or when the fabric address is not on that interface. For `ucx_rdma`, it also fails the stage when the port is not active, when the link layer or the GID type does not match the RoCE mode, or when the GID does not belong to the fabric interface and address.
+
+After the sample, the stage checks that the tool ran what the link record states. For `ucx_tcp`, the streams must run from the source address to the destination address and port with the expected stream count. For `ucx_rdma`, the report must name the configured device, the link type of the RoCE mode and the connection type `RC`. It must name the configured GID index on an Ethernet link, and on any link where it reports one. A sample that fails this check fails the stage, whatever rate it measured.
 
 ## Verdict
 
@@ -72,10 +74,10 @@ The stage compares the measured rate of a sample with the budget of each source 
 passed = measured_gbps >= required_gbps
 ```
 
-When a sample is below the budget of any source role, `fabric-edge` fails and names the edge, the sample, the measured rate, the required rate and the role. The stage writes one evidence file for each sample and source role, and the summary `fabric.json` with the budget of each group and the result of each sample.
+When a sample is below the budget of any source role, `fabric-edge` fails and names the edge, the sample, the measured rate, the required rate and the role. The stage writes one evidence file for each measured sample and source role, and `edge-results.json` with the result of each sample of the edge. `narwhal deploy fabric` writes the summary `fabric.json` with the budget of each group and the result of each sample. For the files, see [Attestation and fabric evidence](../reference/files/evidence.md).
 
 ## Retained samples
 
-The digest of a link record is its fingerprint. A later run reuses the sample of an earlier run when the earlier sample passed and the link record has the same fingerprint, which means the same hosts, addresses, interfaces, routes, tool version and test parameters. The stage then compares the retained rate with the current budget and writes a comparison file. When the retained rate is below the current budget, the stage discards it and measures the edge again.
+The digest of a link record is its fingerprint. A later run reuses the sample of an earlier run when the earlier sample passed and the link record has the same fingerprint. The fingerprint changes with a host, an address, an interface, a route, the transport, the tool version or a test parameter. The stage then compares the retained rate with the current budget and writes a comparison file. When the retained rate is below the current budget, the stage discards it and measures the sample again.
 
 A change of the workload therefore recomputes the budgets and the comparisons without a new measurement on an unchanged link, and a change of a route or an interface forces a new sample. For when each stage reruns, see [Deployment stages and reuse](deployment-stages.md).

@@ -36,15 +36,18 @@ The deploy checks of step 2 refuse a fleet in these cases:
 A pass ends in one of these outcomes:
 
 - **Passed**: Every stage up to `spec.until` passed. The pass does nothing more until the next event.
-- **Stalled**: A deploy check refused the fleet, or a stage failed or timed out. The controller records the failed stage in `controller-stall.json` in the run directory and repeats the stall without running a stage until `metadata.generation` or the `requested-at` annotation changes.
+- **Stalled**: A deploy check refused the fleet, a Secret that the controller generates exists and the fleet does not own it or cannot use it, the admission policy of the generated Secrets is missing, the stages refused a key or an input, or a stage failed or timed out.
 - **Retrying**: The pass was interrupted or raised an error. The controller queues the fleet again with a rate limit.
-- **Stopped** or **stopping**: `spec.stopped` is true.
+- **Stopped**: `spec.stopped` is true, and the pass deleted the workloads.
+- **Interrupted by an edit**: An edit of the fleet stopped the pass. The fleet stays not ready, and the controller runs a new pass for the new generation.
+
+A stage that failed or timed out and a refused key wait for an edit. The controller records a failed stage in `controller-stall.json` in the run directory and repeats either stall without running a stage until `metadata.generation` or the `requested-at` annotation changes. Every other stall is checked again on the next pass, so it clears within 60 seconds once its cause is fixed.
 
 The controller writes the outcome to the conditions of the fleet after the pass, and it writes the progress each time a stage announces work. For the conditions and their reasons, see [NarwhalFleet status](../reference/configuration/status.md). For the causes of a stall, see [Kubernetes fleets](../troubleshooting/kubernetes.md).
 
 ### An edit during a pass
 
-When the fleet is edited while a pass runs, the controller compares the input digests of the edited fleet with those of the running pass. It cancels the stages that the changed inputs rerun and leaves the others to finish. When the edit changes no stage, the pass stops at the next stage instance. When the edit sets `spec.stopped` or the fleet is deleted, the controller cancels every stage. For which input reruns which stage, see [Deployment stages](../reference/stages.md).
+When the fleet is edited while a pass runs, the controller compares the input digests of the edited fleet with those of the running pass. It cancels the stages that the changed inputs rerun, lets the instances that already run in any other stage finish, and stops the pass before the next stage instance. When the edit changes no stage, or the controller refuses the edited inputs, the pass also stops at the next stage instance. When the edit sets `spec.stopped` or the fleet is deleted, the controller cancels every stage. For which input reruns which stage, see [Deployment stages](../reference/stages.md).
 
 ### Engine nodes
 
@@ -57,12 +60,13 @@ A stage of the Kubernetes graph runs each of its checks in the cluster as a Job,
 - **Inputs**: The controller packs the input files of a gate into a ConfigMap with the name of the Job. The gate wrapper, `python -m narwhal.deployment.kubernetes_gate`, unpacks them before it runs the command.
 - **Returned files**: The wrapper prints each returned file to the Job log as one `narwhal-file-gz` line, followed by a `narwhal-manifest` line with the SHA-256 and size of each file. The controller reads the log, checks every file against the manifest and refuses a log whose files differ.
 - **Kept output**: A gate also writes its output and exit status under `jobs/<job name>` in the directory of its stage attempt on the state volume.
-- **Time limit**: Each gate kind has a time limit, which the Job carries as `activeDeadlineSeconds`. A Job runs its pod once, with `backoffLimit: 0`.
+- **Time limit**: A Job carries the time limit of its stage as `activeDeadlineSeconds`, or the limit of its gate kind when the stage has none.
+- **Retries**: A Job does not retry a gate that fails (`backoffLimit: 0`). Kubernetes replaces a pod that a disruption ended, and the Job goes on.
 - **Name**: The name of a Job is its gate kind and a hash of the fleet UID, stage, instance, attempt and index, so a later attempt never reuses a name.
 
-The controller records the name and UID of each Job that an attempt creates. A new controller pod finds these Jobs in the run record and adopts those that are still live, so a long gate survives a controller restart. The controller adopts only a Job whose UID matches the record and whose specification digest matches the Job that it would create. It deletes any other Job under the name and runs the gate again.
+The controller records the name and UID of each Job that an attempt creates. A new controller pod finds these Jobs in the run record and adopts those that are still live, so a long gate survives a controller restart. The controller adopts only a Job whose UID matches the record and whose specification digest matches the Job that it would create. It deletes a Job of the fleet with another specification, or one that no attempt recorded, and creates the gate again. A Job of the fleet whose UID differs from the record ends the attempt, and the next attempt deletes it. The controller deletes no Job that the fleet does not own: the stage fails and names the Job to remove.
 
-A gate fails its stage when its Job fails or exceeds the time limit. When the cluster evicts the pod of a gate, or the node of the gate is not Ready, the pass is interrupted and a later pass runs the gate again. The controller deletes the Jobs of an attempt that passed.
+A gate fails its stage when its Job fails or exceeds the time limit. When the Job of a gate failed and a disruption ended its pod, or the node of the gate is not Ready, the pass is interrupted and a later pass runs the gate again. The controller deletes the Jobs of an attempt that passed.
 
 For the wrapper's options, see [Module commands](../reference/cli/modules.md).
 
@@ -98,7 +102,7 @@ When the controller restarts while a `drain`, `readmit` or `reset` runs, it answ
 
 ## State volume
 
-The controller mounts the claim that the chart value `stateClaim` names at `/narwhal-state`. The volume holds what outlives a controller pod:
+The controller mounts the claim that the chart value `state.claimName` names at `/narwhal-state`, or the claim of `directEngines.stateClaim` when `directEngines` is set. The volume holds what outlives a controller pod:
 
 - **`runs/<namespace>/<fleet UID>`**: The run directory of a fleet, with its run record and the evidence of every stage attempt. The directory is named by the UID, so a fleet that is deleted and created again starts a new run directory.
 - **`deploy/<run ID>`**: The work tree of a run.
