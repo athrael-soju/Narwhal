@@ -94,6 +94,7 @@ class Adoptable:
     adopt: Callable[[Mapping[str, Any]], bool]
 
     def __call__(self, context: StageContext) -> Outcome | None:
+        """Run the action of the stage."""
         return self.action(context)
 
 

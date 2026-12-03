@@ -56,6 +56,7 @@ class Clock:
         self.now = now
 
     def __call__(self) -> float:
+        """Current time."""
         return self.now
 
     def advance(self, seconds: float) -> None:

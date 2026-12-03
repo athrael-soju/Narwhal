@@ -49,6 +49,7 @@ class Cached:
         self._at: float | None = None
 
     def __call__(self) -> dict[str, int]:
+        """Restart counts, read again after the cache period."""
         now = self._clock()
         if self._at is None or now - self._at >= CACHE_S:
             try:

@@ -48,6 +48,7 @@ class Sidecar:
         self.paths: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        """Serve the next scripted answer and record the path."""
         self.paths.append(request.url.path)
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):

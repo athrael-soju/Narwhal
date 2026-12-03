@@ -68,6 +68,7 @@ class Engines:
         self.completions = []
 
     def __call__(self, url, body=None):
+        """Answer a metrics request with the next snapshot, and record a completion."""
         if url.endswith("/metrics"):
             return self.snapshots.pop(0)
         self.completions.append((url, body))

@@ -134,6 +134,7 @@ class Clock:
         self.now = 0.0
 
     def __call__(self) -> float:
+        """Current time."""
         return self.now
 
     def sleep(self, seconds: float) -> None:

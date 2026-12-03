@@ -54,6 +54,7 @@ class ServingIngress:
         self.app, self.router, self.control_token = app, router, control_token
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Handle a request under the in-flight limit and the control token check."""
         if scope["type"] == "http" and scope["path"] not in COMPLETION_PATHS:
             if scope["method"] in READ_METHODS:
                 await self.app(scope, receive, send)

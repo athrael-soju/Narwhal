@@ -95,6 +95,7 @@ class FakeGet:
     def __call__(
         self, url: str, timeout_s: float, *, headers: dict[str, str] | None = None
     ) -> tuple[int, str]:
+        """Answer a GET from the longest route prefix that matches."""
         self.urls.append(url)
         for prefix in sorted(self.routes, key=len, reverse=True):
             if url.startswith(prefix):
@@ -176,6 +177,7 @@ class Clock:
         self.now = 0.0
 
     def __call__(self) -> float:
+        """Current time."""
         return self.now
 
     def sleep(self, seconds: float) -> None:

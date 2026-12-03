@@ -65,6 +65,7 @@ class Docker:
         return found or next((c for c in self.containers.values() if c["id"] == target), None)
 
     def __call__(self, argv, *, input=None):
+        """Answer a Docker command from the table of containers."""
         argv = list(argv)
         self.calls.append(argv)
         if input is not None:

@@ -108,6 +108,7 @@ class Primary:
         self.paths: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        """Serve the next scripted answer, or refuse the connection when none is left."""
         self.paths.append(request.url.path)
         if not self.answers:
             raise httpx.ConnectError("primary stopped", request=request)

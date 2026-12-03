@@ -38,6 +38,7 @@ class Clock:
         self.now = 100.0
 
     def __call__(self) -> float:
+        """Current time."""
         return self.now
 
 
