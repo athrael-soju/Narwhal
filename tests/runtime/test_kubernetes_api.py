@@ -37,7 +37,7 @@ def requests() -> list[httpx2.Request]:
 
 @pytest.fixture
 def delays() -> list[float]:
-    """Backoff delays the client slept."""
+    """Backoff delays slept by the client."""
     return []
 
 

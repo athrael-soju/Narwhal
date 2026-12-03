@@ -50,7 +50,7 @@ ENGINES = (("p0", Role.PREFILL), ("d0", Role.DECODE), ("d1", Role.DECODE))
 
 
 class Clock:
-    """Hold a time that a test moves with `advance`."""
+    """Manual clock, moved with `advance`."""
 
     def __init__(self, now: float = 1000.0) -> None:
         self.now = now

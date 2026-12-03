@@ -11,7 +11,7 @@ from narwhal.runtime.monitoring import MonitoringLedger, monitor_once, readmit, 
 
 @pytest.fixture
 def events() -> list[dict]:
-    """Journal rows the ledger wrote."""
+    """Journal rows written by the ledger."""
     return []
 
 
