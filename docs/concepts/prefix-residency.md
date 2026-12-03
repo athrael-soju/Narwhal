@@ -1,1 +1,75 @@
+---
+description: Prefix block identities, the residency index of the attestation sidecar, the router's cache views and their use in placement.
+---
+
 # Prefix residency
+
+This page explains how the router learns which prompt prefixes each engine holds in its KV cache and how placement uses them. For the sidecar routes, see [Attestation sidecar routes](../reference/http-api/sidecar.md).
+
+## Purpose
+
+An engine that caches a prefix of a prompt prefills only the rest of the prompt. The router therefore prices a prefill lower on an engine that holds the prefix, which sends requests with a shared prefix to the same engine. The router needs to know the cache contents of each engine without asking the engine for each request.
+
+Engines that publish cache events make this possible. vLLM and SGLang engines publish them. TensorRT-LLM and llama.cpp engines do not, and the router prices every prefill on them as cold.
+
+## Block identities
+
+An engine caches a prompt in blocks of a fixed number of tokens. Narwhal gives each block an identity that names the whole prefix up to the end of that block:
+
+```text
+root        = SHA-256(version, model, tokenizer, adapter, cache_salt, block_size)
+identity[0] = SHA-256(root, tokens of block 0)
+identity[n] = SHA-256(identity[n-1], tokens of block n)
+```
+
+Two prompts share an identity only when they share every token up to that block, the model, the cache salt and the block size. The `tokenizer` value is a digest of the engine contract, so engines with different contracts never match. See [Engine attestation](attestation.md).
+
+Both the sidecar and the router compute identities this way. The sidecar computes them from the tokens in the cache events. The router computes them from the tokens of the prompt.
+
+## Residency index of the sidecar
+
+The attestation sidecar of an engine subscribes to the cache events of that engine when it starts with `--kv-events`. It keeps a residency index: the identities of the blocks that the engine holds on the GPU.
+
+- A stored-blocks event adds identities. The event carries the tokens of the new blocks and the hash of their parent block, which the index maps to the identity of the parent.
+- A removed-blocks event removes identities.
+- A cleared event empties the index.
+
+Each event batch has a sequence number. When the sidecar starts or sees a gap, it asks the engine to replay the missing batches. The index is `known` only while it has applied every batch since the cache was last empty. It becomes unknown, with a `reason`, when a batch is missing or unreadable, or when the index passes its size limits. It stays unknown until the engine clears its cache.
+
+An unknown index reports no cached blocks. The router then prices prefill on that engine as cold.
+
+SGLang publishes events for pages smaller than 64 tokens. The index merges them into runs of at least 64 tokens and tracks the runs as blocks.
+
+The sidecar serves the index on two routes:
+
+- `GET /v1/residency` returns a full snapshot: every identity by cache group, the sequence number and an `epoch` that changes when the sidecar restarts.
+- `GET /v1/residency/events?after=<sequence>` returns the changes after a sequence number. It returns HTTP 410 when the sidecar no longer holds those changes.
+
+## Cache views of the router
+
+The active router keeps a view of each engine's index. Every `controller.monitor_interval_s`, it asks each sidecar for the changes after the sequence number of its view. It reads the full snapshot instead when it has no view, when the `epoch` changed, when the changes do not follow its sequence number, or when the sidecar answers HTTP 410.
+
+When a refresh fails, the router marks the view of that engine as unknown until a later refresh succeeds.
+
+## Use in placement
+
+When the router sizes a request, it asks an engine to tokenize the prompt. With the token IDs, it computes the block identities of the prompt for each block size that the engines use. The last token of the prompt is left out. For each engine, it counts the leading blocks that the view holds. The count times the block size is the number of cached tokens of the request on that engine.
+
+The router skips the lookup and treats the request as cold in these cases:
+
+- The fleet file has no engine contract.
+- No engine has a known view.
+- The engine returns no token IDs.
+- The engine contract sets a `speculative_config` other than `disabled`.
+- The body holds content that is not text, or sets `truncate_prompt_tokens`, `documents` or `reasoning_effort`.
+
+A request can set `cache_salt`. The salt is part of the identity, so the request matches only blocks that were stored with the same salt.
+
+The scheduler uses the cached tokens in the prefill price of each engine. See [Placement](placement.md). The role controller uses them in the prefill work of the arrival. See [Role control](role-control.md).
+
+A cache can change while a request waits. The router matches the request against the views again when it places the request, and it drops an engine whose view no longer holds the prefix.
+
+## What the operator observes
+
+- `residency` in `GET /narwhal/state` reports each view: `known`, `reason`, `epoch`, `sequence`, `block_size`, the resident blocks of each cache group and the number of full snapshots in `resyncs`. See [State route](../reference/http-api/state.md).
+- The journal row of a request holds `cached_tokens` for each engine and `cache_placement` for the choice. See [Request journal](../reference/files/journal.md).
