@@ -1,4 +1,4 @@
-"""Test the key check and recorded credential HMACs."""
+"""Test the key check and the recorded credential HMACs."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Test access stage checks for the fleet and GPU nodes."""
+"""Test the access stage checks of the fleet and its GPU nodes."""
 
 from __future__ import annotations
 

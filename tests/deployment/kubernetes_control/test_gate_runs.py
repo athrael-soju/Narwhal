@@ -1,4 +1,4 @@
-"""Test gate Job start, adoption, completion and returned files."""
+"""Test how gate Jobs start, get adopted, finish and return their files."""
 
 from __future__ import annotations
 
