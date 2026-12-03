@@ -12,9 +12,10 @@ venv_install = if $(VENV_PYTHON) -m pip --version >/dev/null 2>&1; then \
 	fi
 
 TEST_ARGS ?=
+UNIT_JOBS ?= 4
 DOCS_PORT ?= 8000
 
-.PHONY: setup sync test unit lint format types links publication versions boundary check docs-build observe generate
+.PHONY: setup sync test unit suite lint format types links publication versions boundary check docs-build observe generate
 .PHONY: chart-tools chart-check chart-e2e-tools chart-e2e release-tools release-dry-run
 .PHONY: docs-setup docs-serve
 .PHONY: help fix
@@ -42,6 +43,7 @@ help:
 	  '  fix          Apply safe Ruff lint fixes, then format Python files' \
 	  '  types        Check the package and tools types with mypy' \
 	  '  links        Check documentation paths and heading anchors' \
+	  '  suite        Check the tests against their budgets and rules' \
 	  '  publication  Check tracked files for private data' \
 	  '  boundary     Check engine terms and the import rules of CONTRIBUTING.md' \
 	  '  versions     Check publication version metadata' \
@@ -61,12 +63,12 @@ help:
 	  '  PYTHON         Interpreter for environment creation and metadata checks (python3)' \
 	  '  VENV_PYTHON    Existing Python for package targets (.venv/bin/python)' \
 	  '  TEST_ARGS      pytest options for test only (empty)' \
+	  '  UNIT_JOBS      Worker processes for unit (4)' \
 	  '  DOCS_PORT      Loopback preview port for docs-serve (8000)' \
 	  '  RELEASE_TOOLS  Directory of helm, cosign and syft for release-dry-run (local/bin)'
 
-# pytest exits 5 when it collects no tests.
 test: $(BOOTSTRAP)
-	$(VENV_PYTHON) -m pytest $(TEST_ARGS); status=$$?; [ $$status -eq 5 ] || exit $$status
+	$(VENV_PYTHON) -m pytest $(TEST_ARGS)
 
 generate: $(BOOTSTRAP)
 	$(VENV_PYTHON) tools/maintenance/crd_schema.py
@@ -78,7 +80,7 @@ generate: $(BOOTSTRAP)
 REQUIRE_TOOLS ?=
 
 unit: $(BOOTSTRAP)
-	NARWHAL_REQUIRE_TOOLS=$(REQUIRE_TOOLS) $(VENV_PYTHON) -m pytest -q; status=$$?; [ $$status -eq 5 ] || exit $$status
+	NARWHAL_REQUIRE_TOOLS=$(REQUIRE_TOOLS) $(VENV_PYTHON) -m pytest -q -n $(UNIT_JOBS)
 
 SOURCES := src tools tests overrides
 
@@ -98,6 +100,9 @@ types: $(BOOTSTRAP)
 links: $(BOOTSTRAP)
 	$(VENV_PYTHON) tools/maintenance/check_links.py
 
+suite:
+	$(PYTHON) tools/maintenance/check_tests.py
+
 publication:
 	$(PYTHON) tools/maintenance/check_publication.py
 
@@ -109,7 +114,7 @@ boundary:
 
 # The `checks` job of `.github/workflows/ci.yml` runs this target and no other.
 check: REQUIRE_TOOLS = helm
-check: publication versions boundary lint format types chart-check unit links docs-build
+check: publication versions boundary lint format types suite chart-check unit links docs-build
 
 docs-setup: $(BOOTSTRAP)
 	$(call venv_install,-e '.[docs]' -c constraints-dev.txt)
