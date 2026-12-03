@@ -17,7 +17,7 @@ For every option, see [`narwhal fleet`](../reference/cli/fleet.md). For the life
 
 ## Drain an engine
 
-The router holds one engine out of service at a time. It refuses a drain while another engine is draining, drained, validating or blocked, and it refuses to drain the last engine that is eligible for placement.
+The router holds one engine out of service at a time. It refuses a drain while another engine is draining, drained, past its deadline, validating or blocked, and it refuses to drain the last engine that is eligible for placement. Drain one engine and readmit it before you drain the next.
 
 This command drains the engine `n1` and waits until it is drained:
 
@@ -25,9 +25,13 @@ This command drains the engine `n1` and waits until it is drained:
 narwhal fleet drain n1 --wait
 ```
 
-The router stops placing new requests on the engine at once and moves it to the state `draining`. The requests that the engine already holds run to their end. When the engine holds no request, its state is `drained`.
+The router stops placing new requests on the engine at once and moves it to the state `draining`. It reads the process identity of the engine from its attestation sidecar. The requests that the engine already holds run to their end. When the engine holds no request, its state is `drained`.
+
+When the sidecar does not answer, the router answers HTTP 503 and holds the engine `blocked`. Return it with `readmit` once the sidecar answers.
 
 `drain` prints one line for each engine, in the form `drain <engine> at <router>: <outcome>`, with the reason when the router refused the request.
+
+`drain` accepts several engine IDs and sends one request for each, in order. The router accepts the first request and refuses the second while the first engine is out of service. `drain` then stops, prints `not_sent` for the engines after the second, and exits with status 1.
 
 ### Set the deadline
 
@@ -37,7 +41,7 @@ The router allows each engine 300 seconds to drain. `--deadline SECONDS` sets an
 narwhal fleet drain n1 --deadline 900 --wait
 ```
 
-When the deadline passes while requests remain, the state is `deadline_exceeded`, and the engine reports how many requests remain. The router keeps the engine out of placement, and the state changes to `drained` once the last request ends.
+When the deadline passes while requests remain, the state is `deadline_exceeded`, and the `error` of the engine in the lifecycle document names how many requests remain. The router keeps the engine out of placement, and the state changes to `drained` once the last request ends.
 
 ### Wait for the drain
 
@@ -49,7 +53,7 @@ Without `--wait`, `drain` returns as soon as the router accepts the request. Wit
 | The engine is `deadline_exceeded` | 3 |
 | The engine is in another state when the wait ends | 4 |
 
-`--wait` applies on SSH hosts. On Kubernetes, the fleet controller runs the drain request, so follow the drain with `narwhal fleet status --target kubernetes`.
+`--timeout` also limits each request to the router. `--wait` applies on SSH hosts. On Kubernetes, the fleet controller runs the drain request, so follow the drain with `narwhal fleet status --target kubernetes`.
 
 ## Readmit the engine
 
@@ -59,9 +63,11 @@ Without `--wait`, `drain` returns as soon as the router accepts the request. Wit
 narwhal fleet readmit n1
 ```
 
-The router moves the engine to `validating` and runs its readmission checks: the health of the engine, its attestation against the engine contract, its profiles, its model, its process identity, a one-token completion and one KV handoff with a peer engine. When every check passes, the engine is `active` and takes new requests.
+The router moves the engine to `validating` and runs its readmission checks: the health of the engine, its attestation against the engine contract, its profile generation, its model, its process identity, a one-token completion and a KV handoff with a peer engine in each direction that the engine serves. When every check passes, the engine is `active` and takes new requests.
 
-When a check fails, the router leaves the engine `blocked`, and `readmit` prints the failed check and exits with status 1. Repair the cause and run `readmit` again. For the causes, see [Engines](../troubleshooting/engines.md).
+An engine drained with `narwhal fleet drain` passes the process identity check with the process that it ran before the drain or with a new one.
+
+When a check fails, the router leaves the engine `blocked`, and `readmit` prints the failed checks and exits with status 1. Repair the cause and run `readmit` again. For the causes, see [Engines](../troubleshooting/engines.md).
 
 ## Check the result
 

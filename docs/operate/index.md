@@ -1,5 +1,5 @@
 ---
-description: Day-two tasks on a serving fleet and the guide for each.
+description: Day-two tasks on a serving fleet, the command or route for each, what the fleet needs for it, and the guide for each.
 hide:
   - toc
 ---
@@ -10,7 +10,28 @@ hide:
 
     This section covers a fleet that already serves on SSH hosts or on Kubernetes. To bring a fleet up, see [Deploy](../deploy/index.md). To find the cause of a failure, see [Troubleshooting](../troubleshooting/index.md).
 
-Most of these tasks use `narwhal fleet`, which sends each request to the router that holds the lease. For its options, see [`narwhal fleet`](../reference/cli/fleet.md).
+## Commands and routes
+
+`narwhal fleet` sends each request to the router that controls the fleet. On SSH hosts, it reaches each router that the fleet file names through an SSH forward and reads the control token from the secrets file. On Kubernetes, the fleet controller runs the request in a Job. For the options, see [`narwhal fleet`](../reference/cli/fleet.md).
+
+Three tasks have no command. They are HTTP requests to the router that controls the fleet, with the control token as a bearer token:
+
+| Task | Command or route | The fleet needs |
+| --- | --- | --- |
+| Read the routers, the lease and the engines | `narwhal fleet status` | A fleet file, or `--router` |
+| Read the deployment stages and live checks | `narwhal deploy status` | The run directory of `narwhal deploy run` |
+| Drain one engine, readmit it | `narwhal fleet drain`, `narwhal fleet readmit` | `individual` restart policy, a complete engine contract, no other engine out of service |
+| Drain every engine as one wave | `POST /narwhal/lifecycle/drain` | A complete engine contract |
+| Readmit a wave | `narwhal fleet readmit` with every engine of the wave | A drained or blocked wave whose engines run new processes |
+| Add one engine | `POST /narwhal/engines` | `individual` restart policy, a complete engine contract, no engine out of service, a profile for the new engine |
+| Remove one engine | `DELETE /narwhal/engines/<engine>` | `individual` restart policy, a complete engine contract, no other engine out of service |
+| Return the fleet to its fleet file | `narwhal fleet reset` | The run directory of `narwhal deploy run` |
+| Restart engines, start a stopped router, upgrade | `narwhal deploy run` | The run directory of `narwhal deploy run` |
+| Collect a diagnostic bundle | `narwhal diagnostics collect` | A router that the workstation reaches |
+
+`narwhal fleet drain` and `narwhal fleet readmit` name engines one at a time. The router holds one engine out of service at a time, so a `drain` that names several engines stops at the second one.
+
+On Kubernetes, the workstation needs write access to the NarwhalFleet, as in [Helm chart installation](../deploy/helm-chart.md#grant-write-access-to-the-fleet). `narwhal fleet watch` and `drain --wait` work on SSH hosts only.
 
 <div class="grid cards" markdown>
 

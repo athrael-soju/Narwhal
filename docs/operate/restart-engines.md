@@ -76,15 +76,17 @@ When `status` reports that the engine needs a relaunch, the KV transfers of its 
 Under the `whole_wave` policy, the router changes engines only as one wave. A wave starts in one of two ways:
 
 - The operator requests a whole-wave drain.
-- The router ejects an engine, or finds that an engine process changed. It then takes every engine out of placement and reports `whole-wave restart required` in the `/ready` reason.
+- The router ejects an engine, or finds that an engine process changed. It then takes every engine out of placement, holds each `blocked`, and reports `whole-wave restart required: <reason>` in the `/ready` reason.
+
+Under either policy, a router that refuses its saved handoff at a resume also requires a wave. See [Recovering a router](routers.md#check-the-resumed-router).
 
 While a wave is active, `/health` reports `maintenance`, `/ready` returns HTTP 503, and the router answers completion requests with HTTP 503. Close the ingress of the fleet first when clients must not see these errors.
 
 ### Request the wave drain
 
-A wave drain names every engine, so `narwhal fleet drain` cannot request it. Send the request to the router that holds the lease, with the control token as a bearer token. On SSH hosts, forward the router port first, as [Collecting diagnostics](diagnostics.md#forward-a-router-port) shows.
+`narwhal fleet drain` sends one engine in each request and cannot start a wave. Send the request to the router that holds the lease, with the control token as a bearer token. On SSH hosts, forward the router port first, as [Collecting diagnostics](diagnostics.md#forward-a-router-port) shows.
 
-This request drains every engine with a deadline of 300 seconds:
+With `"wave": true` and no `engines` list, the router drains every member engine. This request drains them with a deadline of 300 seconds:
 
 ```bash
 curl -s -X POST http://127.0.0.1:18000/narwhal/lifecycle/drain \
@@ -99,7 +101,7 @@ For the request fields and the lifecycle document, see [Control routes](../refer
 
 ### Wait until the wave can stop
 
-Read the lifecycle document until `wave.ready_to_stop` is `true`. Every engine is then `drained`.
+Read the lifecycle document until `wave.ready_to_stop` is `true`. Every engine is then `drained`. The route needs no control token.
 
 ```bash
 curl -s http://127.0.0.1:18000/narwhal/lifecycle

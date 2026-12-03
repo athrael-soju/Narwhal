@@ -41,7 +41,7 @@ An engine differs from the fleet file in one of these ways:
 | `not a member` | The fleet file names the engine and the membership lacks it. |
 | `not in fleet file` | The engine is a member and the fleet file does not name it. |
 | `draining`, `drained`, `deadline exceeded`, `validating`, `blocked` | The lifecycle state of an engine that is out of service. See [Draining and readmitting engines](drain.md). |
-| `ejected` | The router took the engine out of placement after a failed health or identity check. |
+| `ejected` | The router took the engine out of placement after a failed check. |
 | `quarantined` | The router holds the engine out of placement after a failed request. |
 
 For why a router ejects or quarantines an engine, see [Engine health](../concepts/engine-health.md).
@@ -52,7 +52,7 @@ The exit status of `status` reports the result:
 | :---: | --- |
 | 0 | Every engine matches the fleet file, the lease holder is ready and the other router of a pair shadows it. |
 | 3 | An engine differs from the fleet file, the lease holder is not ready, or no router stands by to take over. |
-| 4 | No router controls the fleet, or no router answered. |
+| 4 | No router controls the fleet, no router answered, or the SSH forward to a router failed. |
 
 To return every engine to the fleet file, see [Adding and removing engines](membership.md#return-the-fleet-to-its-fleet-file).
 
@@ -72,7 +72,7 @@ Repeat `--router` for each router of a pair. Without a fleet file, every action 
 
 ## Check the deployment
 
-`narwhal deploy status` prints the state of each stage from the run record and checks whether each process that the run started still runs.
+`narwhal deploy status` prints the state of each stage from the run record and checks each live fact that the run recorded, such as the processes that it started and the images on each host.
 
 ```bash
 narwhal deploy status
@@ -82,15 +82,15 @@ On SSH hosts, `status` prints one line for each stage with its state, its attemp
 
 | Live check state | Meaning |
 | --- | --- |
-| `holds` | The recorded process still runs. |
+| `holds` | The recorded fact still holds. |
 | `restarted and checked` | The process restarted and passed its check. `status` records the new process in the run record. |
 | `restarted, not checked` | The process restarted. Another command holds the run directory, so `status` did not check or record it. |
 | `changed` | The recorded fact no longer holds. |
-| `gone` | The process no longer exists. |
+| `gone` | The recorded process or fact no longer exists. |
 | `unreadable` | `status` could not read the fact from the host. |
-| `not observed` | `status` does not observe this fact. |
+| `not observed` | `status` cannot observe this fact. |
 
-`status` also prints the SLO targets of the fleet, and each container on a host that the run never recorded.
+`status` also prints the SLO targets of the fleet, and each container on a host that the run never recorded. The next `narwhal deploy run` or `narwhal deploy down` removes such a container.
 
 On SSH hosts, `status` exits with 1 when a stage failed or timed out, and with 3 when a live check is in a state other than `holds` and `restarted and checked`. `narwhal deploy run` starts again whatever is gone or changed. See [Rerunning a deployment](../deploy/rerun.md).
 
@@ -106,7 +106,7 @@ Each router reports its own state on `/health` and `/ready`. On SSH hosts, call 
 
 | `status` | Meaning |
 | --- | --- |
-| `ok` | The router controls the fleet and has an engine to serve with. |
+| `ok` | The router controls the fleet and has a verified engine to serve with. |
 | `fenced` | The router lost its lease, or a problem blocks its takeover. |
 | `maintenance` | A whole-wave drain, recovery or restart holds the fleet. |
 | `standby` | The router is the standby. |

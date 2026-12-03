@@ -13,7 +13,7 @@ A join or a leave changes the membership of the router only. The fleet file stay
 ## Prerequisites
 
 - The fleet runs with `recovery.engine_restart_policy` set to `individual` and has a complete engine contract. A router with the `whole_wave` policy refuses every join and leave.
-- No engine is draining, drained, validating or blocked. The router refuses a join or a leave while a lifecycle action is active for another engine.
+- No engine is draining, drained, past its drain deadline, validating or blocked. The router refuses a join while any engine is out of service, and a leave while another engine is out of service.
 - The workstation has `curl`, and `NARWHAL_ROUTER_TOKEN` holds the control token of the fleet.
 - The router that holds the lease is reachable. On SSH hosts, forward its port as [Collecting diagnostics](diagnostics.md#forward-a-router-port) shows. The examples use `http://127.0.0.1:18000`.
 
@@ -23,7 +23,7 @@ A join or a leave changes the membership of the router only. The fleet file stay
 
 Before the request, the new engine must meet these conditions:
 
-- The engine and its attestation sidecar run, and the sidecar attests a launch that matches the engine contract of the fleet.
+- The engine and its attestation sidecar run, and the sidecar attests a launch that matches the engine contract of the fleet. The entry names the sidecar in `attestation_url`.
 - The profiles file of the router holds a profile for the engine. See [Profiling engines](../measure/profiling.md).
 - The engine has its own `iid` and its own URL. The `iid` holds only letters, digits, `.`, `_` and `-`.
 - The engine belongs to no shared-device group.
@@ -42,13 +42,13 @@ curl -s -X POST http://127.0.0.1:18000/narwhal/engines \
   -d '{"iid": "n5", "url": "http://<engine host>:<port>", "attestation_url": "http://<engine host>:<attestation port>/v1/attestation", "role": "decode"}'
 ```
 
-The router checks the attestation, the profiles and the first-token calibration of the new engine set, then runs the readmission checks on the engine, with one KV handoff between the engine and a member engine. When every check passes, the router adds the engine and returns HTTP 200 with the new membership. `join.joined` is `true`, and `generation` is the generation of the new membership.
+The router reads the profiles file again and checks the attestation, the profiles and the first-token calibration of the new engine set. It then runs the readmission checks on the engine, with KV handoffs between the engine and a member engine. When every check passes, the router adds the engine and returns HTTP 200 with the new membership. `join.joined` is `true`, and `generation` is the generation of the new membership.
 
-A refused join returns HTTP 409 with the reason in `error` and the failed checks in `join.failures`. The membership stays as it was.
+A refused join returns HTTP 409 with the reason in `error` and the failed checks in `join.failures`. An entry that the router cannot read returns HTTP 422. The membership stays as it was.
 
 ## Remove an engine
 
-The router drains the engine first and removes it once it holds no request. `deadline_s` sets the drain deadline, and the default is 300 seconds.
+The router drains the engine first and removes it once it holds no request. `deadline_s` sets the drain deadline, and the default is 300 seconds. An engine that is already drained, past its deadline or blocked can leave when it is the only engine out of service.
 
 This request removes the engine `n5`:
 
@@ -65,12 +65,13 @@ The router answers with one of these statuses:
 | 202 | The engine is draining. `leaving` lists it until it leaves. |
 | 404 | The membership has no engine of this name. |
 | 409 | The router refused the leave, with the reason in `error`. |
+| 503 | The router could not read the process identity of the engine, or does not control the fleet. `error` names the cause. |
 
 The router refuses to remove the last engine that is eligible for placement, an engine in a shared-device group, and an engine whose removal leaves fewer engines than `min_prefill + min_decode`.
 
 ### Check the membership
 
-Read the membership until the engine no longer appears in `engines`:
+Read the membership until the engine no longer appears in `engines`. The route needs no control token:
 
 ```bash
 curl -s http://127.0.0.1:18000/narwhal/engines

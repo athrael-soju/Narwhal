@@ -17,7 +17,7 @@ For the lease and the takeover mechanism, see [Router lease and failover](../con
 
 In a router pair, the standby takes over by itself. No command starts a takeover.
 
-The standby reads `/ready` and the state handoff of the lease holder every 0.25 seconds and reports `shadowing` on its own `/ready`. After 4 failed probes in a row, it claims the lease. The claim needs a handoff that is at most 30 seconds old, and it succeeds once the lease of the former holder has expired or was released. The standby then applies the roles, the ejections, the lifecycle state and the counters of the handoff, checks the process of each engine, and serves. Its log holds a line that starts with `TAKEOVER: claimed epoch`.
+The standby reads `/ready` and the state handoff of the lease holder every 0.25 seconds and reports `shadowing` on its own `/ready`. After 4 failed probes in a row, it claims the lease. The claim needs a handoff that is at most 30 seconds old, and it succeeds once the lease of the former holder has expired or was released. The `narwhal-serve` options `--standby-probe-interval`, `--standby-takeover-after` and `--standby-max-handoff-age` change these three values. The standby then applies the roles, the ejections, the lifecycle state and the counters of the handoff, checks the process of each engine, and serves. Its log holds a line that starts with `TAKEOVER: claimed epoch`.
 
 ### Confirm the new lease holder
 
@@ -65,7 +65,7 @@ A router that is started by hand takes the option `--resume` in place of the set
 
 ### Check the resumed router
 
-The router log holds a line that starts with `handoff applied:` and names the gap since the handoff, the roles and the ejected engines that the router restored.
+The router log holds a line that starts with `handoff applied:`. It names the gap since the handoff, the number of roles and of ejected engines that the router restored, and the restored request counters.
 
 !!! warning
 
@@ -80,8 +80,8 @@ A fenced router reports `fenced` on `/health` and returns HTTP 503 on `/ready`. 
 | `reason` | Action |
 | --- | --- |
 | `lease renewal failed` | The router lost contact with the lease store. When the store answers again and no other router claimed the lease, the router serves again by itself. Otherwise it exits, and its supervisor starts it as the standby. Restore the lease store: the witness on SSH hosts, the Lease on Kubernetes. |
-| `lease unavailable: ...` | The standby cannot reach the lease store. Restore it. |
-| `no fresh handoff` | The standby saw the lease holder fail, and its last handoff is older than 30 seconds. It does not take over. Start the lease holder again. |
+| `lease unavailable: ...` | The router cannot reach the lease store to claim the lease. Restore the lease store. |
+| `no fresh handoff` | The standby saw the lease holder fail, and its last handoff is older than `--standby-max-handoff-age`. It does not take over. Start the lease holder again. |
 | `no fresh handoff: incompatible handoff version ...` | The two routers run different releases. Stop both and start both on the same release. See [Upgrading a fleet](upgrade.md#upgrade-routers-that-run-by-hand). |
 | `lease held by another router` | A router without a peer started while another router holds its lease. Stop the other router, or start this one with `--standby-of`. |
 
