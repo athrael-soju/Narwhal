@@ -1,4 +1,4 @@
-"""Test the fleet's listen ports and the host check of `plan`."""
+"""Test fleet listen ports and the `plan` host check."""
 
 from __future__ import annotations
 
