@@ -16,7 +16,7 @@ A capacity trial offers a synthetic workload to a serving fleet at fixed request
 The `trial` stage copies the file to `trial.json` in its attempt directory.
 
 | Field | Required | Type | Default | Meaning |
-| --- | --- | --- | --- | --- |
+| --- | --- | --- | :---: | --- |
 | `schema` | yes | string | | `narwhal.capacity-trial`. |
 | `schema_version` | yes | integer | | `1`. |
 | `input_tokens` | yes | integer | | Prompt tokens of each request, at least 1. |

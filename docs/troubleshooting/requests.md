@@ -145,7 +145,7 @@ The response is HTTP 502 with the error type `admission`, `prefill` or `decode`,
 The router rejects a request body before it places the request, and `narwhal_invalid_requests_total` rises. Change the request as the message says:
 
 | Status | Error type | Message |
-| --- | --- | --- |
+| :---: | --- | --- |
 | 404 | `invalid_request_error` | `model '<name>' is not served here; this router serves '<name>'` |
 | 400 | `invalid_request_error` | `<field> > 1 cannot be served across a split: the prefill leg runs with max_tokens=1 and the two legs would disagree on sampling width`, for `n` and `best_of` |
 | 400 | `invalid_request_error` | `an output limit below <count> tokens cannot be served across a split: the decode leg returns at least <count>` |

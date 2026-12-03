@@ -60,7 +60,7 @@ curl -s -X DELETE "http://127.0.0.1:18000/narwhal/engines/n5?deadline_s=300" \
 The router answers with one of these statuses:
 
 | Status | Meaning |
-| --- | --- |
+| :---: | --- |
 | 200 | The engine held no request and has left the membership. |
 | 202 | The engine is draining. `leaving` lists it until it leaves. |
 | 404 | The membership has no engine of this name. |

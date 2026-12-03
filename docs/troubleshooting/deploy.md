@@ -19,7 +19,7 @@ Evidence: <attempt directory>
 The exit status names the kind of failure:
 
 | Exit status | Meaning |
-| --- | --- |
+| :---: | --- |
 | 1 | A check of the stage failed. |
 | 4 | A command of the stage failed, or the stage exceeded its time limit. |
 | 130 | The run was interrupted. |

@@ -146,7 +146,7 @@ While the router is not ready, `/ready` returns HTTP 503 and names the cause in 
 Run the commands in this order on the engine host:
 
 | Step | Command | Result |
-| --- | --- | --- |
+| :---: | --- | --- |
 | 1 | `narwhal-engine inspect-host --out <dir>` | Checks the host against the launch record and writes `host-inspection.json` |
 | 2 | `narwhal-engine prepare --out <launch>` | Writes a new launch directory with the launch plan |
 | 3 | `narwhal-engine check --run <launch>` | Runs the runtime check of the plan and writes `checked.json` |

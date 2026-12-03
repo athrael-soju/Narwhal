@@ -79,7 +79,7 @@ A witness that starts without its state file grants no lease for `--max-ttl` sec
 ## Status codes
 
 | Status | Routes | Meaning |
-| --- | --- | --- |
+| :---: | --- | --- |
 | 200 | All | The witness granted the operation or answered the read. |
 | 400 | `acquire`, `renew`, `release` | The body is not a JSON object, or a field is missing or invalid. The answer holds only `error`. |
 | 401 | Lease routes | The request failed authentication. |
@@ -124,7 +124,7 @@ Grants the lease to a holder when the lease is free, released or expired, or whe
 A new grant takes the epoch that is one above the larger of the stored epoch and `after_epoch`. The witness writes the grant to its state file before it answers. A holder whose lease is unexpired keeps its epoch, and the lease expires `ttl_s` seconds after the request.
 
 | Outcome | Status | `error` |
-| --- | --- | --- |
+| --- | :---: | --- |
 | Granted | 200 | |
 | Another holder's lease is unexpired | 409 | `another router holds the lease` |
 | The witness started without its state file and still holds | 409 | `the witness started without its state` |
@@ -166,7 +166,7 @@ Extends the unexpired lease of its holder to `ttl_s` seconds after the request. 
 ```
 
 | Outcome | Status | `error` |
-| --- | --- | --- |
+| --- | :---: | --- |
 | Renewed | 200 | |
 | The lease expired, was released, or has another holder or epoch | 409 | `the lease is not this holder's epoch` |
 | `ttl_s` differs from the TTL of the grant | 409 | `renew with the ttl the lease was acquired with` |
@@ -190,7 +190,7 @@ Frees the lease of its holder, so that another router can acquire it at once. Th
 ```
 
 | Outcome | Status | `error` |
-| --- | --- | --- |
+| --- | :---: | --- |
 | Released | 200 | |
 | The lease is already released, or has another holder or epoch | 409 | `the lease is not this holder's epoch` |
 | `holder` or `epoch` is missing or has the wrong type | 400 | `give the holder and its epoch` |

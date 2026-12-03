@@ -40,7 +40,7 @@ The bundle holds these sources:
 `collect` prints a JSON object with the `status` and the `bundle` directory. `manifest.json` in the bundle lists every source with its outcome, its size and its SHA-256.
 
 | `status` | Exit status | Meaning |
-| --- | --- | --- |
+| --- | :---: | --- |
 | `success` | 0 | Every source was collected in full. |
 | `partial` | 3 | A source failed, timed out, was excluded or was cut at the byte limit. `manifest.json` names it. |
 

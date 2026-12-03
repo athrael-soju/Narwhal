@@ -97,7 +97,7 @@ budget      = deadline + prefill + router overhead
 The estimate prices the prefill at 100 TFLOPS for each GPU of an engine, and the KV transfer by transport:
 
 | Transfer path | Fixed delay | Rate |
-| --- | --- | --- |
+| --- | :---: | --- |
 | `ucx_rdma` | 0.05 s | 10 GB/s |
 | `ucx_tcp` | 0.3 s | 1.6 GB/s |
 | `ucx_tcp`, every engine on one SSH host | 0.05 s | 3 GB/s |

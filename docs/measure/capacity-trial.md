@@ -88,7 +88,7 @@ The command writes one record for each request to `requests.jsonl` and the summa
 The client does not send a request that is due more than `--max-lag` seconds late or while `--max-inflight` requests are in flight. It counts such a request as a schedule miss, and one miss fails the run.
 
 | Exit status | Meaning |
-| --- | --- |
+| :---: | --- |
 | 0 | The attainment reached `--attainment` and the client kept its schedule. |
 | 2 | The attainment is below `--attainment`, or the client missed its schedule. |
 | 1 | The run could not start or finish, for example because the warmup request failed or the router did not become idle. |

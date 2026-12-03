@@ -44,7 +44,7 @@ When the deadline passes while requests remain, the state is `deadline_exceeded`
 Without `--wait`, `drain` returns as soon as the router accepts the request. With `--wait`, it reads the lifecycle state every second until each engine is `drained` or `deadline_exceeded`. `--timeout SECONDS` limits the wait, and the default is 600 seconds.
 
 | Result of the wait | Exit status |
-| --- | --- |
+| --- | :---: |
 | The engine is `drained` | 0 |
 | The engine is `deadline_exceeded` | 3 |
 | The engine is in another state when the wait ends | 4 |

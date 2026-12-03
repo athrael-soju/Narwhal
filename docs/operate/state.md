@@ -49,7 +49,7 @@ For why a router ejects or quarantines an engine, see [Engine health](../concept
 The exit status of `status` reports the result:
 
 | Exit status | Meaning |
-| --- | --- |
+| :---: | --- |
 | 0 | Every engine matches the fleet file, the lease holder is ready and the other router of a pair shadows it. |
 | 3 | An engine differs from the fleet file, the lease holder is not ready, or no router stands by to take over. |
 | 4 | No router controls the fleet, or no router answered. |

@@ -31,7 +31,7 @@ For the shortest path to a first reply, see [Local quick start](../get-started/l
 A dev template pins the model, the engine build, the ports and the role control settings of a fleet. Choose one of the two templates whose engines are llama.cpp servers:
 
 | Template | Model | Engines | Memory check on the CPU |
-| --- | --- | --- | --- |
+| --- | --- | :---: | --- |
 | `direct-ernie45-03b-v1.json` (default) | ERNIE-4.5-0.3B | 4 | 450 MiB available for each engine |
 | `direct-qwen35-08b-v1.json` | Qwen3.5-0.8B | 4 | 700 MiB available for each engine |
 
