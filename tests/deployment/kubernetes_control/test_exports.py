@@ -1,4 +1,4 @@
-"""Test export requests, their Jobs and the answers the controller writes."""
+"""Test export requests, Jobs and controller answers."""
 
 from __future__ import annotations
 

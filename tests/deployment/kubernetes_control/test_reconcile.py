@@ -1,4 +1,4 @@
-"""Test reconcile passes and the fleet status they publish."""
+"""Test reconcile passes and the published fleet status."""
 
 from __future__ import annotations
 

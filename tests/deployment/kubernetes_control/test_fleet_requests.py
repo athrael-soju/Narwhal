@@ -1,4 +1,4 @@
-"""Test fleet requests and the answers the controller writes."""
+"""Test fleet requests and controller answers."""
 
 from __future__ import annotations
 

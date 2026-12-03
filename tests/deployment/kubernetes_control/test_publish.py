@@ -1,4 +1,4 @@
-"""Test the stage conditions, counts and serving state of the fleet status."""
+"""Test fleet status stage conditions, counts and serving state."""
 
 from __future__ import annotations
 
